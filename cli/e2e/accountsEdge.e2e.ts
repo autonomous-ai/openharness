@@ -105,9 +105,11 @@ describe('the accounts beside the other services of the edge host', () => {
     expect(d.log()).toContain('[service accounts] did not start')
 
     const rowsOf = (frame: DialMessage): Json[] => ((frame.items ?? []) as Json[]).filter((row) => QUOTA_ROW_ID.test(String(row.id)) && row.agentId === id)
-    // One ring a stop (#5343): the row's, or its failed turn's card's when that card came first, as the row then takes the
-    // card's place and rings no second time (CableSession.quotaReplaced). Which comes first is the engine's order (#5860).
-    const rangOf = (frame: DialMessage): boolean => ((frame.items ?? []) as Json[]).some((row) => row.agentId === id && row.ring !== undefined)
+    // One ring a stop (#5343): the row's, or its failed turn's card's when that card came first. The card rings as its own
+    // `turn.error` frame, and the row then takes its place and rings no second time (CableSession.quotaReplaced). Which comes
+    // first is the engine's order (#5860), so both are counted.
+    const rings = (frame: DialMessage): boolean => frame.t === 'turn.error' ? frame.agentId === id
+      : frame.t === 'needs' && ((frame.items ?? []) as Json[]).some((row) => row.agentId === id && row.ring !== undefined)
     const from = dial.messages.length
     c.send('message', { agentId: id, content: '!fail usage' })
     const [row] = rowsOf(await dial.next((m) => m.t === 'needs' && rowsOf(m).length > 0, 60_000, 'the limit on the dial', from))
@@ -116,7 +118,7 @@ describe('the accounts beside the other services of the edge host', () => {
     const since = dial.messages.length
     await c.turn(id, 'go on')
     await dial.next((m) => m.t === 'needs' && rowsOf(m).length === 0, 60_000, 'the row gone', since)
-    expect(dial.messages.slice(from).filter((m) => m.t === 'needs' && rangOf(m))).toHaveLength(1)
+    expect(dial.messages.slice(from).filter(rings)).toHaveLength(1)
   })
 
   it('a 200 MB setup brought into a folder Harness makes: the host goes on answering, is started once, and holds 64 MiB more at most', async () => {

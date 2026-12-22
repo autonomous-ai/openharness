@@ -224,6 +224,9 @@ bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previ
 // glass moved); else M1's EMPTY or OVERVIEW. Clamps f->page to the list and f->apps_page to the cards first. A linked
 // screen carries the notice while it lasts.
 void max_feed_screen(max_feed_t *f, max_screen_t *out);
+// The screen's name for the alive line (#5906): a fixed word, never content. The agent page of a done agent is
+// "recap" (its Done recap, max_view.c page_settled), a Needs you card "need", as the Pro's frames line names them.
+const char *max_screen_name(const max_screen_t *s);
 
 // The Apps page (frame 09): pod_apps_cards' cards, six a page. Back (max_feed_back) closes it onto the Overview's page
 // as it was; so do a link drop, an agent's page opening and the card taking the glass.

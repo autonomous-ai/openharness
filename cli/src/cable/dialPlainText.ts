@@ -55,6 +55,88 @@ const GREETED = new Set<string>()
 
 export interface PlainTail { lines: string[]; held: number }
 
+/** What a log line can echo, a URL, a path, an email, an id or a token, replaced by its kind; the build's hash stays: a
+ *  plain line's, and the start of what a port sent. */
+function redact(text: string): string {
+  if (IMAGE_HASH.test(text)) return text
+  for (const [pattern, kind] of REDACTIONS) text = text.replace(pattern, kind)
+  return text
+}
+
+/** The start of what a port sent, kept to say what a board that is no dial sent as it is let go (#5905). */
+export const HEAD_BYTES = 256
+/** The ports whose start is given in one process: once each, for this many. */
+export const HEAD_PORTS = 64
+/** The stray bytes a reset leaves before the first line it prints. */
+const STRAY_MAX = 4
+const HEADED = new Set<string>()
+
+/** True the first time for [dial] (its log's folder) in this process, while fewer than HEAD_PORTS were: the fleet makes
+ *  a new session at each try of a port, every few seconds, and its start is the same each time. */
+export function headOnce(dial: string): boolean {
+  if (HEADED.has(dial) || HEADED.size >= HEAD_PORTS) return false
+  HEADED.add(dial)
+  return true
+}
+
+/**
+ * The start of what a port sent, for its log (#5905): a board stuck in a boot loop or a panic that never greets says why.
+ * Printable ASCII as itself, a backslash doubled, CR and LF as \r and \n, any other byte as \xNN. Each run of printable
+ * bytes is redacted alone, as a plain line is, so a redaction never reaches across a byte it cannot read. As for the plain
+ * lines, a line ends at a CR or an LF, and only one that starts as the device's own is shown; any other is <text>, as is
+ * one with a frame's JSON or a letter past ASCII in it: a person's words can be there (the port may open in the middle
+ * of them), or a board of someone's own printing theirs.
+ * [more]: the port sent more than [bytes], so the word under way at the cut is <cut> too: the start of a token or an
+ * address is too short for its pattern to know it.
+ */
+export function plainHead(bytes: Uint8Array, more: boolean): string {
+  let end = bytes.length
+  if (more) while (end > 0 && bytes[end - 1] > 0x20 && bytes[end - 1] < 0x7f) end--
+  let shown = ''
+  let start = 0
+  // A CR ends a line as an LF does, as for the plain lines: what follows it is judged on its own.
+  for (let i = 0; i <= end; i++) {
+    if (i < end && bytes[i] !== 0x0a && bytes[i] !== 0x0d) continue
+    shown += headLine(bytes.subarray(start, i))
+    if (i < end) shown += bytes[i] === 0x0a ? '\\n' : '\\r'
+    start = i + 1
+  }
+  return shown + (more ? '<cut>' : '')
+}
+
+/** Where the device's own line starts, after any colour code or a reset's few stray bytes before it; -1 when it is none.
+ *  More stray bytes than a reset leaves are someone's words, a letter past ASCII readable from its escapes. */
+function deviceStart(line: Uint8Array): number {
+  const text = Buffer.from(line).toString('latin1')
+  const at = /^(?:[^\x20-\x7e\x1b]|\x1b\[[0-9;]*m)*/.exec(text)![0].length
+  if (text.slice(0, at).replace(/\x1b\[[0-9;]*m/g, '').length > STRAY_MAX) return -1
+  const rest = text.slice(at)
+  return LOG_LINE.test(rest) || DEVICE_PREFIXES.some((p) => rest.startsWith(p)) ? at : -1
+}
+
+function headLine(line: Uint8Array): string {
+  if (!line.length) return ''
+  const at = deviceStart(line)
+  // A frame's JSON, or a letter past ASCII after the line's start, spoils it whole, as for the plain lines.
+  if (at < 0 || line.some((b, i) => b === 0x7b || b === 0x7d || b === 0x22 || (i >= at && b >= 0x80))) return '<text>'
+  let shown = ''
+  let run = ''
+  const flush = () => {
+    shown += redact(run).replaceAll('\\', '\\\\')
+    run = ''
+  }
+  for (const b of line) {
+    if (b >= 0x20 && b < 0x7f) {
+      run += String.fromCharCode(b)
+      continue
+    }
+    flush()
+    shown += `\\x${b.toString(16).padStart(2, '0')}`
+  }
+  flush()
+  return shown
+}
+
 export class DialPlainText {
   private line = ''
   /** The line under way is over long or holds a byte that is not printable ASCII: it is dropped whole at its end. */
@@ -132,9 +214,7 @@ export class DialPlainText {
     this.spoiled = false
     if (!line || spoiled || FRAME_TEXT.test(line)) return
     if (!LOG_LINE.test(line) && !DEVICE_PREFIXES.some((p) => line.startsWith(p))) return
-    let kept = line
-    if (!IMAGE_HASH.test(line)) for (const [pattern, kind] of REDACTIONS) kept = kept.replace(pattern, kind)
-    kept = kept.slice(0, PLAIN_LINE_MAX)
+    const kept = redact(line).slice(0, PLAIN_LINE_MAX)
     this.lines.push(kept)
     this.bytes += kept.length + 1
     this.kept++

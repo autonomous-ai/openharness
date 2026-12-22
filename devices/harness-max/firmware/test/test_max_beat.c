@@ -42,9 +42,9 @@ static void test_window(void)
 static void test_line(void)
 {
     max_beat_t b = {0};
-    max_beat_frame(&b, 7600, 9100);
-    max_beat_frame(&b, 300, 400);
-    max_beat_frame(&b, 500, 9000);
+    max_beat_frame(&b, "home", 7600, 9100);
+    max_beat_frame(&b, "need", 300, 400);
+    max_beat_frame(&b, "home", 500, 9000);
 
     char line[MAX_BEAT_LINE];
     const max_vitals_t v = {
@@ -56,7 +56,8 @@ static void test_line(void)
         .tx_send_max_us = 100000,
     };
     CHECK(max_beat_line(&b, &v, line, sizeof line));
-    CHECK(strcmp(line, "alive up=13 frames=3 raster_max_us=7600 frame_max_us=9100 heap=312 heap_min=300 psram=31000 "
+    CHECK(strcmp(line, "alive up=13 frames=3 screen=home,need raster_max_us=7600 frame_max_us=9100 heap=312 "
+                       "heap_min=300 psram=31000 "
                        "psram_min=30900 touch=0x14 session=1 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
                        "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=1 ppa_cpu=5 link_dropped_logs=6") == 0);
     // The send times on their own line beside it (#5475).
@@ -73,7 +74,8 @@ static void test_line(void)
     none.session = false;
     none.ppa = false;
     CHECK(max_beat_line(&b, &none, line, sizeof line));
-    CHECK(strcmp(line, "alive up=13 frames=3 raster_max_us=0 frame_max_us=0 heap=312 heap_min=300 psram=31000 "
+    CHECK(strcmp(line, "alive up=13 frames=3 screen=home raster_max_us=0 frame_max_us=0 heap=312 heap_min=300 "
+                       "psram=31000 "
                        "psram_min=30900 touch=none session=0 seq_gaps=0 corrupt=2 discarded=17 isr_rx=123456 "
                        "ring_drop=0 talk=3 sent=2 cancel=1 silent=1 vfail=4 ppa=0 ppa_cpu=5 link_dropped_logs=6") == 0);
 
@@ -96,12 +98,39 @@ static void test_line(void)
     // A buffer too small for the line: cut and NUL-terminated, nothing written past it, and the maxima restart.
     char buf[48];
     memset(buf, 'x', sizeof buf);
-    max_beat_frame(&b, 42, 43);
+    max_beat_frame(&b, "need", 42, 43);
     CHECK(!max_beat_line(&b, &v, buf, 40));
-    CHECK(strlen(buf) == 39 && strncmp(buf, "alive up=13 frames=4 raster_max_us=42 f", 39) == 0);
+    CHECK(strlen(buf) == 39 && strncmp(buf, "alive up=13 frames=4 screen=home,need r", 39) == 0);
     for (size_t i = 40; i < sizeof buf; i++) CHECK(buf[i] == 'x');
     CHECK(max_beat_line(&b, &v, line, sizeof line));
     CHECK(strstr(line, " raster_max_us=0 frame_max_us=0 ") != NULL);
+}
+
+// The screens on the glass in the line's window (#5906), so a Needs you card or a Done recap shows in the log: the one
+// on at the window's start, then each other one painted, in the order first painted, each once.
+static void test_screens(void)
+{
+    max_beat_t b = {0};
+    const max_vitals_t v = {.touch_addr = -1};
+    char line[MAX_BEAT_LINE];
+    CHECK(max_beat_line(&b, &v, line, sizeof line) && strstr(line, " frames=0 screen=none raster_max_us=") != NULL);
+
+    max_beat_frame(&b, "unlinked", 1, 1);
+    max_beat_frame(&b, "home", 1, 1);
+    max_beat_frame(&b, "need", 1, 1);
+    max_beat_frame(&b, "home", 1, 1);
+    max_beat_frame(&b, "need", 1, 1);
+    CHECK(max_beat_line(&b, &v, line, sizeof line));
+    CHECK(strstr(line, " screen=unlinked,home,need raster_max_us=") != NULL);
+
+    // A window with no frame painted: the screen still on the glass.
+    CHECK(max_beat_line(&b, &v, line, sizeof line) && strstr(line, " frames=5 screen=need raster_max_us=") != NULL);
+
+    // The next window starts with the screen that was on, then the ones it moves to.
+    max_beat_frame(&b, "agent", 1, 1);
+    max_beat_frame(&b, "recap", 1, 1);
+    CHECK(max_beat_line(&b, &v, line, sizeof line) && strstr(line, " screen=need,agent,recap raster_max_us=") != NULL);
+    CHECK(max_beat_line(&b, &v, line, sizeof line) && strstr(line, " screen=recap raster_max_us=") != NULL);
 }
 
 // The longest lines, every number at UINT32_MAX, fit the MAX_BEAT_LINE bytes the caller gives them, and the cable's cut
@@ -109,7 +138,11 @@ static void test_line(void)
 #define LOG_PREFIX_MAX (sizeof "I (4294967295) max: " - 1)
 static void test_longest(void)
 {
-    max_beat_t b = {.frames = UINT32_MAX, .raster_max_us = UINT32_MAX, .frame_max_us = UINT32_MAX};
+    max_beat_t b = {.frames = UINT32_MAX - MAX_BEAT_SCREENS};
+    // Every screen max_screen_name names (max_feed.c), all in one window: the longest list.
+    const char *every[MAX_BEAT_SCREENS] = {"unlinked", "empty", "home", "agent", "recap", "talk", "need", "update",
+                                           "apps"};
+    for (int i = 0; i < MAX_BEAT_SCREENS; i++) max_beat_frame(&b, every[i], UINT32_MAX, UINT32_MAX);
     const max_vitals_t v = {
         .up_s = UINT32_MAX, .heap_kb = UINT32_MAX, .heap_min_kb = UINT32_MAX, .psram_kb = UINT32_MAX,
         .psram_min_kb = UINT32_MAX, .touch_addr = 0x5D, .touch_reads = UINT32_MAX, .touch_read_timeouts = UINT32_MAX,
@@ -122,6 +155,8 @@ static void test_longest(void)
     };
     char line[MAX_BEAT_LINE];
     CHECK(max_beat_line(&b, &v, line, sizeof line));
+    CHECK(strstr(line, " frames=4294967295 screen=unlinked,empty,home,agent,recap,talk,need,update,apps "
+                       "raster_max_us=4294967295 ") != NULL);
     CHECK(strstr(line, " touch=0x5D session=1 seq_gaps=4294967295 ") != NULL);
     CHECK(strstr(line, " ring_drop=4294967295 ") != NULL);
     // The die clamped, last.
@@ -140,6 +175,7 @@ int main(void)
 {
     test_window();
     test_line();
+    test_screens();
     test_longest();
     printf("test_max_beat: %d checks passed\n", checks);
     return 0;
