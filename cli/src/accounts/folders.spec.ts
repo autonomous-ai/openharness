@@ -613,9 +613,10 @@ describe('a folder made whose login is another added account\'s, taken away', ()
     await kept('claude')
     const account = await adding('claude')
     signIn(account.home)
-    expect(await folders({ logoutMs: 0 }).takeTwin(account.id)).toBe(false)
-    expect(existsSync(account.home)).toBe(true)
-  }, SLOW)
+    // The login shell says nothing, so no sign-out can run: no clock races the logout.
+    expect(await folders({ shellAnswers: async () => false }).takeTwin(account.id)).toBe(false)
+    expect([existsSync(account.home), signedIn(account.home)]).toEqual([true, true])
+  })
 })
 
 describe('an account removed', () => {
