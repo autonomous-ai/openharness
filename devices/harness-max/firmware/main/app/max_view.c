@@ -155,8 +155,10 @@
 #define IVORY 0xE9DCC9     // the word, the wave and the glint
 #define WARM 0xECD6BA      // the light's tint, (236, 214, 186)
 #define DOTS 0x3A3D44      // Sending's settled wave
-#define TALK_PET_SIDE PAGE_PET_SIDE   // at Working's 1.75x the mockup's 187 x 102 listening pose; Working's 280 px
-                                     // square would draw it 2.3x that, 226 px tall
+// The pet in Working's square, its body as wide as the Working chef's (151 px, the leader's review): each scene's art has
+// its own scale, so at Working's 1.75x the post box's body is 152 px but the listening one's 224. Listening draws at 9
+// eighths, 144 px: the zoom steps in eighths, and 10 would be 160.
+#define TALK_LISTEN_ZOOM8 9
 #define TALK_MID (RIGHT_X + RIGHT_W / 2)   // x 1420
 #define WAVE_PITCH 10
 #define BAR_W 4            // round ends: radius 2
@@ -1197,7 +1199,7 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     const bool sending = t->phase == MAX_TALK_SENDING;
     stage_light(s, &TALK_LIGHT);
     uint32_t next = pet_at(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, STAGE_PET_X, STAGE_FEET,
-                           TALK_PET_SIDE, STAGE_PET_ROOM, STAGE_PET_ZOOM8, now_ms);
+                           STAGE_PET_SIDE, STAGE_PET_ROOM, sending ? STAGE_PET_ZOOM8 : TALK_LISTEN_ZOOM8, now_ms);
     header(s, t->host, t->name, RIGHT_X);
     centred(s, RIGHT_X, RIGHT_W, VERB_TOP, &mx_sb_30, IVORY, sending ? SENDING : LISTENING);
     char clock[16];

@@ -2452,7 +2452,7 @@ static int body_width(void)
     return w[n / 2];
 }
 
-// The pet on the stage, its feet on Working's floor: its ink centred on x 448 with its feet on y 430, under the header
+// The pet on the stage, Claude's ink centred on x 448 with its feet on Working's floor, y 430; every pet under the header
 // and inside the light's box (x 60..880), clear of the right column (its ink is what stands out of the light under
 // it); nothing but the light left of x 240, where the page's strip was (Talk has no Back).
 static void check_talk_pet(const char *engine, pod_scene_t scene)
@@ -2464,7 +2464,8 @@ static void check_talk_pet(const char *engine, pod_scene_t scene)
         if (s.runs[i].bitmap.pixels && same_rect(b, 60, 120, 820, 360)) light = &s.runs[i];
         else CHECK(b.x >= 240);
     }
-    CHECK(light != NULL && runs_in(240, 120, 880, 474) >= (int)pod_pet_runs(engine, scene));
+    // With no pet, pet_at draws the engine's logo alone.
+    CHECK(light != NULL && runs_in(240, 120, 880, 474) >= (pod_pet_for(engine) ? (int)pod_pet_runs(engine, scene) : 1));
     int x0 = 1920, x1 = 0, y0 = 480, y1 = 0;
     for (int y = 100; y < 474; y++)
         for (int x = 0; x < 960; x++) {
@@ -2475,9 +2476,12 @@ static void check_talk_pet(const char *engine, pod_scene_t scene)
             if (y < y0) y0 = y;
             if (y + 1 > y1) y1 = y + 1;
         }
-    if (abs((x0 + x1) / 2 - 448) > 6 || abs(y1 - 430) > 6 || y0 < 127 || x0 < 60 || x1 > 880)
+    // The player places a scene by its whole loop, not one frame, so only Claude's frames are held to the middle and
+    // the floor; every pet stays on the stage.
+    const bool placed = strcmp(engine, "claude") || (abs((x0 + x1) / 2 - 448) <= 6 && abs(y1 - 430) <= 6);
+    if (!placed || y0 < 127 || y1 > 474 || x0 < 60 || x1 > 880)
         fprintf(stderr, "%s's pet ink at x %d..%d, y %d..%d\n", engine, x0, x1, y0, y1);
-    CHECK(abs((x0 + x1) / 2 - 448) <= 6 && abs(y1 - 430) <= 6 && y0 >= 127 && x0 >= 60 && x1 <= 880);
+    CHECK(placed && y0 >= 127 && y1 <= 474 && x0 >= 60 && x1 <= 880);
 }
 
 // Talk's pet is drawn as large as Working's (#5956, the leader's review): Claude's body, listening and posting, within
@@ -2501,6 +2505,24 @@ static void test_talk_pet_as_large_as_working(void)
     const int sending = body_width();
     fprintf(stderr, "body: Talk listening %d px, sending %d px\n", listening, sending);
     CHECK(abs(listening - work) <= 8 && abs(sending - work) <= 8);
+
+    // At that size every engine's pet, listening and posting, over its loop, stays on the stage: under the header,
+    // inside the light's box and clear of the right column.
+    static const char *const engines[] = {"claude", "codex", "muse", "fo", "cursor", "zz-unknown"};
+    for (unsigned e = 0; e < sizeof engines / sizeof engines[0]; e++) {
+        fresh();
+        listen_from(agent(0, "a", engines[e], POD_WORKING), mic);
+        talk_screen();
+        for (uint32_t ms = 0; ms < 4000; ms += 100) {
+            draw_page_at(NOW + ms);
+            check_talk_pet(engines[e], POD_SCENE_LISTEN);
+        }
+        CHECK(max_talk_tap(&talk, false, false, NOW) == MAX_TALK_DO_SEND);
+        for (uint32_t ms = 0; ms < 4000; ms += 100) {
+            draw_page_at(NOW + ms);
+            check_talk_pet(engines[e], POD_SCENE_SEND);
+        }
+    }
 }
 
 // The ✕: a 44 px disc at (1830, 38), a 2 px rim round the card colour, and a ✕ 14 px across through its middle
