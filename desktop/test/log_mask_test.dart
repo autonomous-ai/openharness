@@ -220,24 +220,11 @@ void main() {
     );
   });
 
-  test('a name holding a listed key is not one, nor a StateError', () {
+  test('a name holding a listed key is not one', () {
     const line =
-        'errorCode: E1, accountId=a1, baseUrl: <27 chars>, accounts: [2 items] '
-        'err=Bad state: no element';
+        'errorCode: E1, statusCode=200, codeUrls: 2, callbacks: [2 items]';
     file.append(line);
     expect(file.currentFile.readAsStringSync(), '$line\n');
-  });
-
-  // Only the words Dart puts before a StateError's message: a key after any
-  // other `bad ` is one.
-  test('a listed key after "bad" is still one', () {
-    file.append('sign-in · bad code: $_userCode');
-    file.append('Bad callback=$_accountId');
-    expect(
-      file.currentFile.readAsStringSync(),
-      'sign-in · bad code: <redacted>\n'
-      'Bad callback=<redacted>\n',
-    );
   });
 
   // Every line pays for the mask on the UI isolate, and an error can quote a

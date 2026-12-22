@@ -277,14 +277,10 @@ String _maskKeyed(String text) {
 /// A listed key starting at [at], in any case, bare or quoted (a JSON string
 /// inside a string escapes its quotes), then `:`, `=`, `=>` or `->`: where
 /// its value starts, whether a query's `&` ends it, and whether the key is
-/// `code`. Not a key that only ends in one (`errorCode`), nor
-/// Dart's `Bad state: <message>`, which every StateError a log keeps begins
-/// with and which names no field: only those words as Dart writes them, so
-/// `bad code: <code>` is still a key.
+/// `code`. Not a key that only ends in one (`errorCode`).
 ({int value, bool query, bool code})? _keyAt(String text, int at) {
   if (!_keyStarts.contains(text.codeUnitAt(at) | 0x20)) return null;
   if (at > 0 && _isWordUnit(text.codeUnitAt(at - 1))) return null;
-  if (at >= 4 && text.startsWith('Bad state:', at - 4)) return null;
   for (final key in _keysLongestFirst) {
     final after = at + key.length;
     if (after > text.length || !_isKeyAt(text, at, key)) continue;
