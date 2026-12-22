@@ -2,6 +2,8 @@
 /// tapped as a person does.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
@@ -44,10 +46,37 @@ class _Refusal extends WsRequestFailure {
   Json get payload => answer;
 }
 
+/// Its computer, whose answers can be held back.
+class _Conn extends EdgeConn {
+  _Conn(super.answers, super.respond);
+
+  /// Holds back each question of a type until its gate completes.
+  final gates = <String, Completer<void>>{};
+
+  /// Each question as it is asked, before it is held back.
+  final asked = <(String, Json)>[];
+
+  List<Json> get switches => [
+    for (final (type, payload) in asked)
+      if (type == 'accounts_switch') payload,
+  ];
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    asked.add((type, payload));
+    await gates[type]?.future;
+    return super.request(type, payload: payload, timeout: timeout);
+  }
+}
+
 /// The page of agent `b`, on a phone.
 class _Page {
   _Page(this.tester, {this.engine = 'claude', Machine? machine}) {
-    conn = EdgeConn(
+    conn = _Conn(
       const {
         'engines_probe': {
           'engines': [
@@ -91,7 +120,7 @@ class _Page {
 
   final WidgetTester tester;
   final String engine;
-  late final EdgeConn conn;
+  late final _Conn conn;
   late final AppNotifier app;
   Json choices = namedChoice();
   Json answer = const {'ok': true};
@@ -163,6 +192,14 @@ class _Page {
 
   Future<void> tap(String label) async {
     await tester.tap(button(label));
+    await frames(tester);
+  }
+
+  /// Its menu's `Account`.
+  Future<void> accountsOf() async {
+    await menu();
+    await tester.tap(find.text('Account'));
+    await frames(tester);
     await frames(tester);
   }
 
@@ -527,10 +564,289 @@ void main() {
       await tester.tap(find.text('Account'));
       await frames(tester);
       await frames(tester);
+      // Its accounts, with a door to all of them as the row was before (#5897).
+      expect(find.text('In use'), findsOneWidget);
+      await tester.tap(find.text('All accounts'));
+      await frames(tester);
+      await frames(tester);
       expect(find.byType(AccountsPage), findsOneWidget);
       await page.close();
     },
   );
+
+  group("from the agent's menu, it goes on with another account (#5897)", () {
+    /// Claude Code's accounts on its computer: Personal, which it runs on, and Work; Spare is signed out, Busy at its limit,
+    /// Key an API key's, and Twin Personal's own login in a second folder: another account, which takes it (#5907).
+    /// [own]: how Personal is signed in.
+    Json claudeAccounts({String own = 'in'}) => {
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': [
+            accountJson(
+              'id-from',
+              name: 'Personal',
+              state: own,
+              usage: [windowJson(12, at: DateTime.now())],
+            ),
+            accountJson(
+              'id-to',
+              number: 1,
+              name: 'Work',
+              usage: [windowJson(37, at: DateTime.now())],
+            ),
+            accountJson('id-out', number: 2, name: 'Spare', state: 'out'),
+            accountJson(
+              'id-busy',
+              number: 3,
+              name: 'Busy',
+              limitedUntil: DateTime.now().add(const Duration(hours: 2)),
+            ),
+            accountJson('id-key', number: 4, name: 'Key', state: 'apiKey'),
+            accountJson('id-twin', key: 'key-id-from', number: 5, name: 'Twin'),
+          ],
+          'newAgents': 'id-from',
+        },
+      ],
+    };
+
+    _Page onPersonal(WidgetTester tester) => _Page(tester)
+      ..accounts = claudeAccounts()
+      ..on = 'id-from';
+
+    testWidgets(
+      'Account lists the accounts of its engine there: the one it is on, and why it goes to none of some',
+      (tester) async {
+        final page = onPersonal(tester);
+        await page.open(null);
+        await page.accountsOf();
+        expect(find.text('Claude Code · studio'), findsOneWidget);
+        expect(find.text('System default · Personal'), findsOneWidget);
+        expect(find.text('In use'), findsOneWidget);
+        expect(find.text('Work'), findsOneWidget);
+        expect(find.text('37% used'), findsOneWidget);
+        expect(find.text('Signed out'), findsOneWidget);
+        expect(find.textContaining('Limited'), findsOneWidget);
+        expect(find.text('Uses an API key'), findsOneWidget);
+        // None of those takes it, nor the one it is on: a tap asks nothing and leaves the list open.
+        for (final name in [
+          'System default · Personal',
+          'Spare',
+          'Busy',
+          'Key',
+        ]) {
+          await tester.tap(find.text(name));
+          await frames(tester);
+          expect(find.text('Work'), findsOneWidget, reason: name);
+        }
+        expect(page.sent, isEmpty);
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      "on an added account with System default's login, it goes to System default, and so leaves the added one (#5907)",
+      (tester) async {
+        final page = _Page(tester)
+          ..accounts = claudeAccounts()
+          ..on = 'id-twin';
+        await page.open(null);
+        await page.accountsOf();
+        await tester.tap(find.text('System default · Personal'));
+        await frames(tester);
+        expect(page.sent, [
+          {'agentId': 'b', 'to': 'id-from'},
+        ]);
+        await page.close();
+      },
+    );
+
+    testWidgets('on an API key, it goes to no account', (tester) async {
+      final page = _Page(tester)
+        ..accounts = claudeAccounts(own: 'apiKey')
+        ..on = 'id-from';
+      await page.open(null);
+      await page.accountsOf();
+      expect(find.text('In use'), findsOneWidget);
+      await tester.tap(find.text('Work'));
+      await frames(tester);
+      expect(find.text('Work'), findsOneWidget);
+      expect(page.conn.switches, isEmpty);
+      await page.close();
+    });
+
+    testWidgets(
+      'a tap on another switches it there, asked once, and its card follows the switch',
+      (tester) async {
+        final page = onPersonal(tester);
+        final gate = page.conn.gates['accounts_switch'] = Completer();
+        await page.open(null);
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(find.text('37% used'), findsNothing);
+        expect(page.conn.switches, [
+          {'agentId': 'b', 'to': 'id-to'},
+        ]);
+        // Again before its computer answered: nothing more.
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(page.conn.switches, hasLength(1));
+        gate.complete();
+        await frames(tester);
+        expect(page.sent, hasLength(1));
+        expect(find.byType(SnackBar), findsNothing);
+        // A working agent's switch waits for its turn, and can be made now or cancelled.
+        await page.frame({'show': 'waiting', 'from': 'id-from', 'to': 'id-to'});
+        expect(page.button('Now'), findsOneWidget);
+        expect(page.button('Cancel'), findsOneWidget);
+        await page.tap('Now');
+        expect(page.sent.last, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      'it opens on what the menu read, and asks nothing more: a tap at once switches',
+      (tester) async {
+        final page = onPersonal(tester);
+        await page.open(null);
+        await page.menu();
+        final asked = page.conn.asked.length;
+        // Its computer is slow by now.
+        final gate = page.conn.gates['accounts_list'] = Completer();
+        await tester.tap(find.text('Account'));
+        await frames(tester);
+        expect(find.text('In use'), findsOneWidget);
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(
+          [for (final (type, _) in page.conn.asked.skip(asked)) type],
+          ['accounts_switch'],
+        );
+        expect(page.conn.switches, [
+          {'agentId': 'b', 'to': 'id-to'},
+        ]);
+        gate.complete();
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      'asked again before its computer answered, the answer is told once',
+      (tester) async {
+        final page = onPersonal(tester)
+          ..answer = const {
+            'error': 'REFUSED',
+            'why': 'commands',
+            'commands': 2,
+          };
+        final gate = page.conn.gates['accounts_switch'] = Completer();
+        await page.open(null);
+        for (var i = 0; i < 2; i++) {
+          await page.accountsOf();
+          await tester.tap(find.text('Work'));
+          await frames(tester);
+        }
+        gate.complete();
+        await frames(tester);
+        expect(page.conn.switches, hasLength(1));
+        expect(find.text('2 background commands will stop.'), findsOneWidget);
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      'where its background commands would stop, it asks first, and Switch anyway lets them',
+      (tester) async {
+        final page = onPersonal(tester)
+          ..answer = const {
+            'error': 'REFUSED',
+            'why': 'commands',
+            'commands': 2,
+          };
+        await page.open(null);
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(find.text('2 background commands will stop.'), findsOneWidget);
+        await tester.tap(find.text('Cancel'));
+        await frames(tester);
+        expect(page.sent, hasLength(1));
+        await page.accountsOf();
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        page.answer = const {'ok': true};
+        await tester.tap(find.text('Switch anyway'));
+        await frames(tester);
+        expect(page.sent.last, {'agentId': 'b', 'to': 'id-to', 'mayEnd': 2});
+        expect(page.sent, hasLength(3));
+        expect(find.byType(SnackBar), findsNothing);
+        await page.close();
+      },
+    );
+
+    for (final (answer, line) in <(Json, String?)>[
+      ({'error': 'REFUSED', 'why': 'draft'}, 'Send or clear your text first'),
+      (
+        {'error': 'REFUSED', 'why': 'two_panes'},
+        'This conversation is open somewhere else. Close it first.',
+      ),
+      (
+        {'error': 'REFUSED', 'why': 'other_copy'},
+        'Work already has another copy of this conversation',
+      ),
+      ({'error': 'NO_ACCOUNTS'}, "Couldn't switch the account. Try again."),
+      ({'error': 'UNSUPPORTED'}, 'Update Harness on studio.'),
+      // It is there already, goes there already, or its computer went: its frames tell.
+      ({'error': 'ALREADY_ON'}, null),
+      ({'error': 'ALREADY'}, null),
+      ({'error': 'UNREACHABLE'}, null),
+    ]) {
+      testWidgets(
+        'answered ${answer['why'] ?? answer['error']}, it says ${line ?? 'nothing'}',
+        (tester) async {
+          final page = onPersonal(tester)..answer = answer;
+          await page.open(null);
+          await page.accountsOf();
+          await tester.tap(find.text('Work'));
+          await frames(tester);
+          if (line == null) {
+            expect(find.byType(SnackBar), findsNothing);
+          } else {
+            expect(find.text(line), findsOneWidget);
+          }
+          expect(page.sent, hasLength(1));
+          await page.close();
+        },
+      );
+    }
+
+    testWidgets("a Codex agent's Account opens Settings ▸ Accounts", (
+      tester,
+    ) async {
+      final page = _Page(tester, engine: 'codex')
+        ..accounts = {
+          'engines': [
+            {
+              'engine': 'codex',
+              'accounts': [
+                accountJson('id-from', name: 'Personal'),
+                accountJson('id-to', number: 1, name: 'Work'),
+              ],
+              'newAgents': 'id-from',
+            },
+          ],
+        }
+        ..on = 'id-from';
+      await page.open(null);
+      await page.accountsOf();
+      expect(find.byType(AccountsPage), findsOneWidget);
+      expect(page.sent, isEmpty);
+      await page.close();
+    });
+  });
 
   testWidgets(
     "the agent's account row fits a narrow phone at twice the text: the name and what is used, cut short",
