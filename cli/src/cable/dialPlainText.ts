@@ -80,9 +80,9 @@ export function headOnce(dial: string): boolean {
 /**
  * The start of what a port sent, for its log (#5905): a board stuck in a boot loop or a panic that never greets says why.
  * Printable ASCII as itself, a backslash doubled, CR and LF as \r and \n, any other byte as \xNN. Each run of printable
- * bytes is redacted alone, as a plain line is, so a redaction never reaches across a byte it cannot read. A line with a
- * frame's JSON in it is <text> whole: a person's words can be there, with letters of theirs that are no ASCII between them.
- * Its first line is <cut> unless it starts as a device's line: the port may have opened in the middle of a frame's words.
+ * bytes is redacted alone, as a plain line is, so a redaction never reaches across a byte it cannot read. As for the plain
+ * lines, only a line that starts as the device's own is shown; any other is <text>, as is one with a frame's JSON in it: a
+ * person's words can be there (the port may open in the middle of them), or a board of someone's own printing theirs.
  * [more]: the port sent more than [bytes], so the word under way at the cut is <cut> too: the start of a token or an
  * address is too short for its pattern to know it.
  */
@@ -91,23 +91,23 @@ export function plainHead(bytes: Uint8Array, more: boolean): string {
   if (more) while (end > 0 && bytes[end - 1] > 0x20 && bytes[end - 1] < 0x7f) end--
   const lines: string[] = []
   let start = 0
-  for (let i = 0; i <= end; i++) {
+  for (let i = 0; i <= end && end > 0; i++) {
     if (i < end && bytes[i] !== 0x0a) continue
-    const line = bytes.subarray(start, i)
-    lines.push(start === 0 && !deviceStart(line) ? '<cut>' : headLine(line))
+    lines.push(headLine(bytes.subarray(start, i)))
     start = i + 1
   }
   return lines.join('\\n') + (more ? '<cut>' : '')
 }
 
-/** The line starts as one of the device's own, after any colour code. */
+/** The line starts as one of the device's own, after any colour code or stray byte (a reset's) before it. */
 function deviceStart(line: Uint8Array): boolean {
-  const text = Buffer.from(line).toString('latin1').replace(/^\x1b\[[0-9;]*m/, '')
+  const text = Buffer.from(line).toString('latin1').replace(/^(?:[^\x20-\x7e\x1b]|\x1b\[[0-9;]*m)*/, '')
   return LOG_LINE.test(text) || DEVICE_PREFIXES.some((p) => text.startsWith(p))
 }
 
 function headLine(line: Uint8Array): string {
-  if (line.some((b) => b === 0x7b || b === 0x7d || b === 0x22)) return '<text>'
+  if (!line.length) return ''
+  if (line.some((b) => b === 0x7b || b === 0x7d || b === 0x22) || !deviceStart(line)) return '<text>'
   let shown = ''
   let run = ''
   const flush = () => {
