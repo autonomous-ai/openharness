@@ -1321,6 +1321,34 @@ describe('the lists of the folders linked by hand (#5896)', () => {
   })
 })
 
+describe('at its start, what an earlier release left (#5896)', () => {
+  it("old removals run once the core answers, with its rows: a folder of the person's agents go to System default, then its links and its path", async () => {
+    const mine = ofHome('mine'), projects = join(mine, 'projects')
+    mkdirSync(join(home, '.claude', 'projects'), { recursive: true })
+    symlinkSync(join(home, '.claude', 'projects'), projects, 'junction')
+    await linkClaudeProfile(mine, '')
+    let all = [{ agentId: 'a1', engine: 'claude', sessionId: null, claudeHome: mine, transcriptPath: null, registeredAt: 1, active: false } as unknown as AgentView]
+    // Whether its links were there still as it was moved.
+    const moved: [string, boolean][] = []
+    let connect = (): void => {}
+    const service = started({
+      // System default is the home's own .claude, which Harness's link in the folder leads to.
+      connected: new Promise((resolve) => { connect = resolve }), rows: async () => all, env: async () => ({ PATH: '', HOME: home }),
+      door: { ...CORE, usage: async () => null, endSignIn: async () => {}, signInStands: async () => 'none', toDefault: async (agentId) => {
+        moved.push([agentId, existsSync(projects)])
+        all = []
+        return 'done'
+      } },
+    })
+    await isUp(service)
+    const listed = (): string[] => JSON.parse(readFileSync(LINKED_FILE, 'utf8'))
+    expect([moved, existsSync(projects), listed(), logged.filter((line) => line.includes("folder of the person's"))]).toEqual([[], true, [mine], []])
+    connect()
+    await vi.waitFor(() => expect(logged).toContain("[accounts] claude folder of the person's · off the list"), { timeout: 10_000 })
+    expect([moved, existsSync(projects), listed()]).toEqual([[['a1', true]], false, []])
+  })
+})
+
 /** A turn Claude Code refused at the 5-hour limit, as it wrote it, [at] that time and with three hours to its reset. */
 function refused(at: number): string {
   const lines = readFileSync(new URL('../accounts/__fixtures__/stops/claude-five-hour.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean)

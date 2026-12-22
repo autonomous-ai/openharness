@@ -6,11 +6,12 @@
  * - Claude Code's account by a redirect and Codex's by its one-time code: added, signed in, on the list with its usage,
  *   removed, its folder deleted. System default stays as it was, the files behind the folder's junctions and its hard-linked
  *   history.jsonl too, and no console window opens;
- * - a setup of many files comes while other requests are answered at once: nothing holds the core's thread.
+ * - a setup of many files comes while other requests are answered at once: nothing holds the core's thread;
+ * - a folder of the person's on the list loses Harness's junction and its path at the next start, and nothing else.
  * Windows only: the Linux and macOS e2e runs find this file and skip it.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
@@ -174,4 +175,38 @@ describe.runIf(process.platform === 'win32')('the accounts on Windows', () => {
     expect(waits.length).toBeGreaterThan(10)
     expect(Math.max(...waits)).toBeLessThan(AT_ONCE_MS)
   })
+
+  // An earlier release took a folder of the person's as an account (#5844). The next start takes Harness's junction out of
+  // it and its path off the list, and leaves everything else of it as it was (#5896). Last: it starts the core again.
+  it("a folder of the person's on the list: at the next start it loses Harness's junction and its path, and nothing else", async () => {
+    showLog()
+    const standard = join(profile, '.claude'), mine = join(profile, 'mine'), elsewhere = join(profile, 'elsewhere')
+    mkdirSync(join(standard, 'projects', '-mine-app'), { recursive: true })
+    for (const name of ['a', 'b', 'c']) writeFileSync(join(standard, 'projects', '-mine-app', `${name}.jsonl`), `{"${name}":1}\n`)
+    mkdirSync(mine)
+    mkdirSync(elsewhere)
+    for (const name of ['n', 'm']) writeFileSync(join(elsewhere, `${name}.md`), `${name}.\n`)
+    writeFileSync(join(mine, 'settings.json'), '{}')
+    // Harness's, to System default's entry of the same name; and the person's own, elsewhere.
+    symlinkSync(join(standard, 'projects'), join(mine, 'projects'), 'junction')
+    symlinkSync(elsewhere, join(mine, 'notes'), 'junction')
+    // As an older Desktop linked one.
+    expect(await client.request('claude_profile_link', { path: mine }, 60_000)).toHaveProperty('profile')
+    const listed = (): string[] => JSON.parse(readFileSync(join(d.dataDir, 'claude-profiles.json'), 'utf8'))
+    expect(listed()).toContain(mine)
+    const projects = filesIn(join(standard, 'projects')), notes = filesIn(elsewhere), own = readlinkSync(join(mine, 'notes'))
+    expect([Object.keys(projects).length >= 3, Object.keys(notes).sort()]).toEqual([true, [join(elsewhere, 'm.md'), join(elsewhere, 'n.md')].sort()])
+
+    // The accounts service runs in the core's process here: the core started again is the service's next start.
+    const cores = (): number[] => [...d.log().matchAll(/core ready \(pid (\d+)\)/g)].map(([, pid]) => Number(pid))
+    const before = cores()
+    process.kill(before.at(-1)!)
+    await until('the next core', () => cores().length > before.length, 60_000)
+    client = await a.reconnect()
+    await until("the folder of the person's off the list", () => d.log().includes("[accounts] claude folder of the person's · off the list"), 60_000)
+    expect(existsSync(join(mine, 'projects'))).toBe(false)
+    expect([filesIn(join(standard, 'projects')), filesIn(elsewhere), readlinkSync(join(mine, 'notes')), readFileSync(join(mine, 'settings.json'), 'utf8')])
+      .toEqual([projects, notes, own, '{}'])
+    expect(listed()).not.toContain(mine)
+  }, 180_000)
 })

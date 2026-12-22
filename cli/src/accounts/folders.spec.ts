@@ -25,7 +25,8 @@ import { createIdentities } from './identity.js'
 import { createAccountStore, linkedFolders, readAccountFolder, type AccountStore } from './store.js'
 import { claudeHomeListed } from '../lib/claudeHomes.js'
 import type { Account, AccountEngine } from './types.js'
-import type { Stays } from './stoppedToDefault.js'
+import { moveStoppedToDefault, type Stays } from './stoppedToDefault.js'
+import { unlinkHarnessLinks } from './harnessLinks.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -351,20 +352,205 @@ describe('at a start', () => {
   }, SLOW)
 })
 
-describe("a folder of the person's, which an earlier release took as an account", () => {
-  it.each(ENGINES)('%s: leaves the list at a start, once, with nothing in it touched, and its agents still resume there', async (engine) => {
-    const account = await mine(engine), before = readdirSync(account.home).sort()
+describe('at a start, what an earlier release left (#5896)', () => {
+  /** The accounts service's own move of an account's stopped agents to System default (#5895), its core's part faked: a
+   *  running one is not its to move, and stays. */
+  const toDefault = (account: { engine: AccountEngine; home: string }, on: AgentView[]) =>
+    moveStoppedToDefault({ carry: async () => ({ path: null }), toDefault: async () => 'done', now: Date.now, log: () => {} }, account, on)
+  const running = (folder: string) => async () => [row({ agentId: 'running', claudeHome: folder, active: true })]
+
+  /** A folder of the person's on the list, as an earlier release took one: links to System default's entries of the same
+   *  name, which Harness put there, a link of its own to a folder elsewhere, and files. [left]: what is to be left of it. */
+  async function linkedTheirs(engine: AccountEngine) {
+    const standard = join(home, `.${engine}`)
+    for (const [at, text] of [['projects/p/a.jsonl', '{"a":1}\n'], ['projects/p/b.jsonl', '{"b":1}\n'], ['projects/q/c.jsonl', '{"c":1}\n'], ['history.jsonl', '{"display":"hi"}\n']]) {
+      mkdirSync(dirname(join(standard, at)), { recursive: true })
+      writeFileSync(join(standard, at), text)
+    }
+    const folder = join(root, 'mine'), elsewhere = join(root, 'elsewhere')
+    mkdirSync(folder)
+    mkdirSync(elsewhere)
+    signIn(folder)
+    writeFileSync(join(elsewhere, 'n.md'), 'Mine.')
+    writeFileSync(join(folder, 'settings.json'), '{}')
+    symlinkSync(join(standard, 'projects'), join(folder, 'projects'), 'junction')
+    if (canLinkFiles) symlinkSync(join(standard, 'history.jsonl'), join(folder, 'history.jsonl'), 'file')
+    symlinkSync(elsewhere, join(folder, 'notes'), 'junction')
+    const account = await theirs(engine, folder)
+    const left = { 'fake-account.json': JSON.stringify({ email: EMAIL, orgId: 'org-1' }), 'settings.json': '{}', notes: `-> ${elsewhere}` }
+    return { account, folder, standard, elsewhere, before: contents(standard), left }
+  }
+
+  it.each(ENGINES)("%s: a folder of the person's still on the list loses Harness's links and leaves the list, once", async (engine) => {
+    const { account, folder, standard, elsewhere, before, left } = await linkedTheirs(engine)
+    logged = []
+    await folders().finishRemovals(NONE, STAYS)
+    expect(contents(folder)).toEqual(left)
+    expect([contents(standard), contents(elsewhere), signedIn(folder), started]).toEqual([before, { 'n.md': 'Mine.' }, true, []])
+    expect([linkedFolders(engine).has(account.home), added(engine), store.removedFolders()])
+      .toEqual([false, [], [expect.objectContaining({ id: account.id, made: false })]])
+    if (engine === 'claude') expect(claudeHomeListed(account.home, { home })).toBe(false)
+    await folders().finishRemovals(NONE, STAYS)
+    expect(logged).toEqual([`[accounts] ${engine} folder of the person's · off the list`])
+  })
+
+  it('an old removal of a folder Harness made is finished: unlinked, following none, deleted, off the list and forgotten; a second start does nothing', async () => {
+    const account = await made(), standard = join(home, '.claude')
+    mkdirSync(join(standard, 'projects', 'p'), { recursive: true })
+    writeFileSync(join(standard, 'projects', 'p', 's.jsonl'), '{}')
+    symlinkSync(join(standard, 'projects'), join(account.home, 'linked-projects'), 'junction')
+    const before = contents(standard)
+    // As an earlier release left it: marked removed, its folder there and on the list.
+    await store.remove(account.id)
+    logged = []
+    const walked = walks()
+    await folders({ removeFolder: walked.removeFolder }).finishRemovals(NONE, STAYS)
+    expect([existsSync(account.home), contents(standard), started, walked.calls.length]).toEqual([false, before, [], 1])
+    expect([listed('claude', account.home), store.removedFolders()]).toEqual([false, []])
+    expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 0'])
+    const files = (): string[] => [join(data, 'accounts.json'), CLAUDE_LINKED].map((file) => readFileSync(file, 'utf8'))
+    const written = files()
+    await folders({ removeFolder: walked.removeFolder }).finishRemovals(NONE, STAYS)
+    expect([walked.calls.length, logged.length, files()]).toEqual([1, 1, written])
+  }, SLOW)
+
+  it('a removed record whose folder is gone leaves the list and the store', async () => {
+    const account = await made()
+    await store.remove(account.id)
+    rmSync(account.home, { recursive: true })
+    logged = []
+    await folders().finishRemovals(NONE, STAYS)
+    expect([listed('claude', account.home), store.removedFolders()]).toEqual([false, []])
+    expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 0'])
+  }, SLOW)
+
+  // A link put in its place: beside it, still in Harness's folder, it is one Harness made; elsewhere, it is the person's now.
+  it.each<[string, () => string]>([['beside it', () => join(places('claude'), 'moved')], ['elsewhere', () => join(root, 'moved')]])(
+    'a removed record whose folder is a link to another, %s, leaves the list, and nothing behind the link is walked or touched', async (_, at) => {
+      const account = await made(), moved = at()
+      renameSync(account.home, join(root, 'was'))
+      mkdirSync(join(root, 'notes'))
+      writeFileSync(join(root, 'notes', 'n.md'), 'Mine.')
+      mkdirSync(moved)
+      writeFileSync(join(moved, 'mine.md'), 'Mine.')
+      symlinkSync(join(root, 'notes'), join(moved, 'notes'), 'junction')
+      symlinkSync(moved, account.home, 'junction')
+      await store.look()
+      const [now] = added('claude')
+      await store.remove(now!.id)
+      const before = contents(moved), walked = walks()
+      logged = []
+      await folders({ removeFolder: walked.removeFolder }).finishRemovals(NONE, STAYS)
+      expect([walked.calls, contents(moved), lstatSync(account.home).isSymbolicLink()]).toEqual([[], before, true])
+      expect([listed('claude', account.home), store.removedFolders()]).toEqual([false, [expect.objectContaining({ id: now!.id })]])
+      expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 0'])
+    }, SLOW)
+
+  it("a removed person's folder still listed loses Harness's links and leaves the list; one off the list is not looked at", async () => {
+    const { account, folder, standard, before, left } = await linkedTheirs('claude')
+    await store.remove(account.id)
+    // One an earlier release took off already, a Harness link still in it: nothing of it is asked for.
+    const other = await mine('claude', 'other')
+    symlinkSync(join(standard, 'projects'), join(other.home, 'projects'), 'junction')
+    await store.remove(other.id)
+    await unlink('claude', other.home)
+    const untouched = contents(other.home), looked: string[] = []
+    logged = []
+    await folders({ unlinkHarnessLinks: (at, ...rest) => { looked.push(at); return unlinkHarnessLinks(at, ...rest) } }).finishRemovals(NONE, STAYS)
+    expect([contents(folder), contents(standard), listed('claude', account.home)]).toEqual([left, before, false])
+    expect([looked, contents(other.home)]).toEqual([[account.home], untouched])
+    expect(store.removedFolders().map(({ id, made }) => [id, made]).sort()).toEqual([[account.id, false], [other.id, false]].sort())
+    expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 0'])
+  })
+
+  // The leader's rule (#5896): the account's stopped agents go first, as Remove takes them, and their conversations stay.
+  it('the stopped agents on a removed folder go to System default before anything of it goes, and the files of those that stay are kept', async () => {
+    const account = await made(), file = join(account.home, 'kept', 's.jsonl')
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, '{"uuid":"1"}\n')
+    await store.remove(account.id)
+    let all = [row({ agentId: 'moves', claudeHome: account.home, active: false }), row({ agentId: 'stays', claudeHome: account.home, transcriptPath: file, active: false }),
+      row({ agentId: 'other', claudeHome: join(root, 'other') })]
+    const given: [string, string[], boolean][] = []
+    const leave = async (to: { home: string }, on: AgentView[]): Promise<{ stays: Stays[] }> => {
+      given.push([to.home, on.map(({ agentId }) => agentId), existsSync(to.home)])
+      all = all.filter(({ agentId }) => agentId !== 'moves')
+      return { stays: [{ agentId: 'stays', why: 'history_apart', files: [file] }] }
+    }
+    logged = []
+    await folders().finishRemovals(async () => all, leave)
+    expect(given).toEqual([[account.home, ['moves', 'stays'], true]])
+    expect([contents(account.home), listed('claude', account.home)]).toEqual([{ 'kept/s.jsonl': '{"uuid":"1"}\n' }, false])
+    expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 1'])
+    // Finished: the next start leaves what stays as it is.
+    await folders().finishRemovals(async () => all, leave)
+    expect([given.length, logged.length, contents(account.home)]).toEqual([1, 1, { 'kept/s.jsonl': '{"uuid":"1"}\n' }])
+  }, SLOW)
+
+  it('with agents still to move later, nothing of the folder goes, and the next start finishes it', async () => {
+    const account = await made()
+    await store.remove(account.id)
+    const before = contents(account.home), walked = walks()
+    const later = async (): Promise<{ stays: Stays[] }> => ({ stays: [{ agentId: 'later', why: 'later', files: [] }] })
+    logged = []
+    await folders({ removeFolder: walked.removeFolder }).finishRemovals(async () => [row({ agentId: 'later', claudeHome: account.home, active: false })], later)
+    expect([walked.calls, contents(account.home), listed('claude', account.home)]).toEqual([[], before, true])
+    expect(logged).toEqual(['[accounts] claude folder left for the next start · agents to move 1'])
+    await folders().finishRemovals(NONE, STAYS)
+    expect([existsSync(account.home), listed('claude', account.home)]).toEqual([false, false])
+  }, SLOW)
+
+  describe('a folder an agent runs in is left for the next start, which finishes it once none does', () => {
+    it('one Harness made, removed', async () => {
+      const account = await made()
+      await store.remove(account.id)
+      const before = contents(account.home)
+      logged = []
+      await folders().finishRemovals(running(account.home), toDefault)
+      expect([contents(account.home), listed('claude', account.home)]).toEqual([before, true])
+      expect(logged).toEqual(['[accounts] claude folder not removed · IN_USE'])
+      await folders().finishRemovals(NONE, toDefault)
+      expect([existsSync(account.home), listed('claude', account.home)]).toEqual([false, false])
+    }, SLOW)
+
+    it("one of the person's, on the list", async () => {
+      const { account, folder, left } = await linkedTheirs('claude'), before = contents(folder)
+      logged = []
+      await folders().finishRemovals(running(folder), toDefault)
+      expect([contents(folder), listed('claude', account.home), added('claude').map(({ id }) => id)]).toEqual([before, true, [account.id]])
+      expect(logged).toEqual(["[accounts] claude folder of the person's · still on the list · IN_USE"])
+      await folders().finishRemovals(NONE, toDefault)
+      expect([contents(folder), listed('claude', account.home)]).toEqual([left, false])
+    })
+  })
+
+  it("a folder of the person's whose links can't be taken stays on the list as it was, said by its kind", async () => {
+    const { account, folder } = await linkedTheirs('claude'), before = contents(folder)
+    logged = []
+    const busy = async (): Promise<never> => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }) }
+    await folders({ unlinkHarnessLinks: busy }).finishRemovals(NONE, STAYS)
+    expect([contents(folder), listed('claude', account.home), added('claude').map(({ id }) => id)]).toEqual([before, true, [account.id]])
+    expect(logged).toEqual(["[accounts] claude folder of the person's · still on the list · EBUSY"])
+  })
+
+  it('never rejects: with no answer from the core, every folder is left as it was for the next start, each said by its kind', async () => {
+    const account = await made()
+    await store.remove(account.id)
+    const { account: person } = await linkedTheirs('claude')
+    logged = []
+    const silent = async (): Promise<never> => { throw Object.assign(new Error('late'), { code: 'TIMEOUT' }) }
+    await expect(folders().finishRemovals(silent, STAYS)).resolves.toBeUndefined()
+    expect([existsSync(account.home), listed('claude', account.home), listed('claude', person.home)]).toEqual([true, true, true])
+    expect(logged.sort()).toEqual(["[accounts] claude folder not removed · TIMEOUT", "[accounts] claude folder of the person's · still on the list · TIMEOUT"].sort())
+  }, SLOW)
+
+  it("setUpAll brings no setup to a folder of the person's, and leaves taking it off the list to the walk", async () => {
+    hasSetup()
+    const account = await mine(), before = contents(account.home)
     logged = []
     await folders().setUpAll()
-    await store.look()
-    expect(added(engine)).toEqual([])
-    expect([readdirSync(account.home).sort(), signedIn(account.home), started]).toEqual([before, true, []])
-    // The core still knows it: a conversation there resumes there (#5751).
-    expect(linkedFolders(engine).has(account.home)).toBe(true)
-    if (engine === 'claude') expect(claudeHomeListed(account.home, { home })).toBe(true)
-    await folders().setUpAll()
-    expect(logged.filter((line) => line.includes("folder of the person's"))).toEqual([`[accounts] ${engine} folder of the person's · off the list`])
-  }, SLOW)
+    expect([contents(account.home), existsSync(setupRecord(account)), added('claude').map(({ id }) => id), logged]).toEqual([before, false, [account.id], []])
+  })
 })
 
 describe('a folder made that nobody signed in to, taken away', () => {
