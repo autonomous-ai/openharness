@@ -355,7 +355,7 @@ the middle three after `--now` stopped a turn, with `result` one of `switched`,
 | `code` | When | Exit |
 |---|---|---|
 | `UNKNOWN_ACCOUNT` | No account has that label, or it has an `@` | 1 |
-| `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM` | As for `harness new --account` | 5 |
+| `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM`, `PAUSED` | As for `harness new --account` | 5 |
 | `CODEX_STAYS` | A Codex agent: the line says how to start a new one there | 5 |
 | `NO_ACCOUNTS` | Another engine, an API key, a local or API model | 5 |
 | `DRAFT`, `COMMANDS` | It has unsent text, or background commands that would stop | 5 |
