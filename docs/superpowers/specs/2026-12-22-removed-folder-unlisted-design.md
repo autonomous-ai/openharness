@@ -1,0 +1,283 @@
+# A removed account's folder leaves the lists and can't be launched (#5896)
+
+## Why
+
+Remove today only marks the account `removed` (`cli/src/accounts/store.ts`, `remove`). The folder stays on disk, signed
+out, still in `claude-profiles.json` (or `codex-profiles.json`), with its links into System default's folder. The core
+still takes it as a home: `claudeHomeListed` (`cli/src/lib/claudeHomes.ts`) accepts any path under Harness's
+`claude-profiles`, and `named()` lists those folders again once they hold `.claude.json`. So an agent can still be
+created or resumed there, signed out. This is part of finishing the accounts model (Ken, 2026-12-22: complete and
+coherent).
+
+## Goals
+
+- Remove of a folder Harness made signs out, unlinks every link in it without following any, deletes the folder, and
+  takes it off its engine's list. Then neither the lists nor the core take it as a home.
+- A folder Harness didn't make also leaves the lists, and is never deleted nor signed out. Only Harness's links in it go
+  (see A folder Harness didn't make); its path leaves its engine's list and its record is marked `removed`. The same
+  holds where such an account is taken off today without the person asking: at a start, and for one an earlier release
+  took off. #5895 (Builder10) moves its agents to System default first, so nothing here relies on the list keeping the
+  path for a resume.
+- A create that names a Claude home no longer listed starts on System default, with a log line that names no folder
+  (Ken's rule; the same rule as #5895's). The one exception is an old Desktop's "Add Claude account" (see The core).
+- Remove's confirm says what goes and what stays (R7).
+
+## Non-goals
+
+- **The resume, restart and restore side** (an agent whose record names the removed home): that is #5895 (Builder10).
+  This item shares #5895's one rule for falling back to System default and adds no second one.
+- **Which agents block Remove, and switching running agents first:** #5895.
+- **Sharing Codex's history** (R6): until then, a Codex folder's `sessions` and `archived_sessions` stay.
+- **The phone** (R8).
+- **Folders an old Desktop made under `claude-profiles` and never linked** (before #5722). They are not adopted: they
+  leave every picker, and an agent on one falls back by #5895's rule.
+
+## Anti-goals
+
+- A delete that follows a link or junction into System default's folder, or anywhere else.
+- Deleting a folder Harness didn't make, signing it out, or touching any file in it or any link of the person's own.
+- Reading System default's folders to remove an account: the tests count what is behind each link, Remove doesn't.
+- Losing a conversation: a history folder that isn't shared (`keptApart`) is never deleted.
+- A second fallback rule beside #5895's.
+
+## Decisions (the leader, standing in for the user, on #5896)
+
+- **A:** a Harness-made folder is deleted after every link in it is unlinked, signed out first. A history that isn't
+  shared stays, counted in the log.
+- **One writer per list, in the accounts service.** Writing `claude-profiles.json` and `codex-profiles.json`, with link
+  and unlink, moves out of the models service, which is no longer maintained, into the accounts service, which owns
+  accounts. The models service keeps nothing of it. The old request names keep working for Desktops already out there.
+  Unlink is owner only and idempotent: unlinking a path that isn't on the list is ok. The moved requests and the
+  unlinks keep the models service's `asker.owner` check, so every answer stays the same.
+- **No synchronous look in the accounts service.** Both list functions, and link's look at its folder, become async,
+  each look bounded. The core's `claudeHomeListed` stays synchronous.
+- **One fallback rule, shared with #5895:** `listedHomeOr(engine, home)` in `cli/src/lib/claudeHomes.ts`, beside
+  `claudeHomeListed`. It answers the home while it is listed, and `null` (System default) when it isn't. Whichever of
+  #5895 and #5896 lands first adds it, and the other rebases on it.
+- **Removals already done** on existing installs are finished once, at the accounts service's start, by the same walk.
+  A made folder is walked and deleted; a folder of the person's still listed has its Harness links unlinked and leaves
+  the list. Idempotent; counted in the log, with no path.
+- **A folder Harness didn't make leaves the lists too.** Only its Harness links go: a link at the folder's top whose
+  target is System default's entry of the same name (the history folders, `history.jsonl`, and the setup's shared-folder
+  links). Any other link, and every file, stays untouched. Its path leaves the list, its record is marked `removed`;
+  nothing is deleted and it is not signed out. A made account whose folder became a link elsewhere is neither signed out
+  nor walked: it leaves the list and is marked `removed`.
+- **The core lists by list only.** The path-prefix rule in `claudeHomeListed` goes, and `named()` no longer discovers
+  Harness's own `claude-profiles` folders. A made folder is on the list before anything launches in it; a test proves
+  it.
+- **The order:**
+  1. sign out;
+  2. unlink every link, following none and reading nothing of System default (the tests count the files behind each
+     link before and after, on every platform);
+  3. delete;
+  4. take it off the list;
+  5. drop the record, or mark it `removed` while the folder stays (see The record).
+
+  A failure stops there. The account stays listed, the log says why with no path, and Remove may be asked again.
+- **A create into an unlisted Claude home** starts on System default and is not refused, but for an unlisted folder
+  under Harness's `claude-profiles` that is still there: that is refused as today (`INVALID_CLAUDE_HOME`), as only an
+  old Desktop's "Add Claude account" names one.
+- **R7 is in this item:** the confirm's words, the design doc, the gallery and a click-through test.
+- **Only this computer's folder goes.**
+
+## Design
+
+### Remove, in the accounts service (`cli/src/accounts/folders.ts`)
+
+`removeOne` keeps its checks (#5895 changes which agents count) and its sign-out. After the sign-out, for an account
+whose folder is there:
+
+1. **Unlink.** Walk the folder with `lstat` at every entry, never `stat` and never following.
+   - A link (a symbolic link, or a junction on Windows, which `lstat` reports as a link) is removed: `unlink`, falling
+     back to `rmdir` on Windows where a directory link refuses `unlink`.
+   - The walk goes into real folders only.
+   - It reads nothing behind a link. The tests count the files behind each link before and after (see Tests).
+   - On Windows, `history.jsonl` is a hard link to System default's. It is a file, not a link: deleting it takes this
+     name away and leaves System default's copy.
+2. **Keep what isn't shared.**
+   - For Claude, a history folder (`CLAUDE_HISTORY_FOLDERS`) that is still a real folder (the folder's history was
+     `keptApart`, or never linked) stays.
+   - Every `<name>.harness-merge` and `.harness-replaced` entry stays, also beside a link: it holds a clash or
+     entries still to move, which are conversations (`claudeHistory.ts`).
+   - `history.jsonl` stays unless it is a link, or on Windows a hard link to System default's file (the same identity
+     as System default's `history.jsonl`, as `sharePrompts` compares them).
+   - For Codex, `sessions` and `archived_sessions` stay.
+   - What stays is counted in the log line.
+3. **Delete.** Bottom-up, by the same walk, of what is left.
+   - Only for an account whose `made` is true, and whose real folder is right under Harness's `<engine>-profiles` and
+     is not System default's. That is the check `takeUnused`'s `whyKept` makes; the two share it.
+   - The folder itself goes once it is empty. With something kept, it stays, holding only that.
+   - On Windows a file just closed may be held a moment: bounded retries, as `takeAway` has.
+4. **The list.** `door.unlink(engine, account.home)` asks the list's writer to drop that path text.
+5. **The record.** Once the folder is gone, its record is dropped, not marked `removed`. Otherwise the next account
+   made gets the same `claude-profiles/<n>` path (`newFolder` takes the first free number), and `look` would give it the
+   removed record: its id and its old login. The shared account row (name, number, by login) is a separate record and
+   stays as today. While the folder stays (something kept), the record is marked `removed` as today, and the path stays
+   taken. Then `forgetSetup`.
+
+A made account whose folder is another folder now (a link put in its place, or System default's): no sign-out and no
+walk. It leaves the list and is marked `removed`.
+
+`takeAway` (an account added but never signed in to) uses the same unlink-then-delete walk, so there is one way to delete
+an account folder.
+
+**Log lines.** No path and no name:
+- `[accounts] <engine> folder removed · unlinked N · kept M`;
+- or `[accounts] <engine> folder not removed · <errorKind>`.
+
+### A folder Harness didn't make (`made` false)
+
+Remove, and the two steps at a start that take one off (see Old removals and the person's folders, at the start), do
+the same:
+
+1. **No sign-out**, as today.
+2. **Unlink its Harness links.** Only at the folder's top, by `lstat`: a symbolic link (a junction on Windows) whose
+   target, read with `readlink` and made absolute, is System default's entry of the same name, as the history and the
+   setup wrote it. That covers the history folders, `history.jsonl` and the setup's shared-folder links. Any other link,
+   and every file, stays untouched. Nothing is followed and nothing of System default is read but one `lstat`, below.
+   - On Windows, Harness's `history.jsonl` is a hard link (a file). One whose file id is System default's
+     `history.jsonl`'s (device and inode by `lstat`, never its name or bytes) is Harness's: its name goes, with
+     `history.jsonl.harness-link` beside it. Any other `history.jsonl` stays (the leader, on #5896).
+3. **The list.** Its path leaves its engine's list.
+4. **The record** is marked `removed`. Nothing is deleted.
+
+A failure stops there, as for a made folder: the account stays listed, and the log says why with no path.
+
+### The list's writer moves to the accounts service
+
+**Requests.** `claude_profiles_list`, `claude_profile_link`, `codex_profiles_list` and `codex_profile_link` leave
+`MODELS_REQUESTS` and their handlers in `cli/src/services/models.ts`. They join `ACCOUNTS_REQUESTS` (`core/api.ts`) with
+the same names, payloads and answers, so a Desktop or phone already out there keeps working.
+- The new `claude_profile_unlink` and `codex_profile_unlink` join them. They are owner only, like link (the
+  `asker.owner` check the models service makes), and are sealed both ways in `MACHINE_REQUESTS`
+  (`lib/e2ee/applicationFrames.ts`), with no change to the Desktop or the phone.
+- The lists move with link: the models service keeps nothing of the profiles.
+
+**Functions.** `unlinkClaudeProfile(path)` and `unlinkCodexProfile(path)` sit beside the link functions
+(`lib/claudeProfiles.ts`, `lib/codexProfiles.ts`) and use the same atomic write. Each drops the entry equal to `path`;
+with no such entry, nothing is written.
+
+**No synchronous look.** In the accounts service's process nothing waits on a folder. `listClaudeProfiles` and
+`listCodexProfiles`, and link's look at the folder it links, ask with `node:fs/promises`, each look bounded as the
+accounts' other looks are (`accounts/answered.ts`). A folder that doesn't answer is not listed this time. The Claude
+list leaves `lib/claudeHomes.ts`, which the core loads, for `lib/claudeProfiles.ts`; the name rules of the discovery
+stay one, in `claudeHomes.ts`. The core's `claudeHomeListed` stays synchronous.
+
+**One writer.**
+- In the accounts service every write to a list file goes through one queue, so a link and an unlink at once don't lose
+  each other.
+- The accounts service's own make and remove call the functions in process. `door.link` stops asking the core, so the
+  folders service no longer reaches the models service.
+- No other process writes the files. A test lists the writers.
+
+### Old removals and the person's folders, at the start
+
+Once the core answers, with its agents' rows, the accounts service finishes what an earlier release left. A folder an
+agent uses is left for the next start.
+- **A folder of the person's still on the list** (today `setUpAll`'s `folder of the person's · off the list` step,
+  which moves here so it can see the agents): steps 2–4 of A folder Harness didn't make. Its log line stays
+  `[accounts] <engine> folder of the person's · off the list`. `setUpAll` keeps the setups, and brings none to a folder
+  Harness didn't make.
+- **A record marked `removed`:**
+  - a made folder that is still there and its own: the Remove walk from step 1 on, under the same checks (the sign-out
+    was done when it was removed); its path leaves the list and its record is dropped once the folder is gone;
+  - a made folder that is gone: its path leaves the list and its record is dropped;
+  - a made folder that is another folder now: its path leaves the list, nothing is walked;
+  - a folder of the person's whose path is still listed: its Harness links are unlinked and its path leaves the list.
+- Idempotent: a second start finds nothing to do.
+- One log line per engine for the removals: `[accounts] <engine> old removals finished · N · kept M`.
+
+### The core (`cli/src/lib/claudeHomes.ts`, `cli/src/core/agents/launches.ts`)
+
+- `claudeHomeListed`: a home is listed only by the linked list, or by discovery of the person's own folders (the
+  inherited `CLAUDE_CONFIG_DIR`, `~/.claude-*` and the other app's homes). The prefix rule goes. `named()` stops
+  listing Harness's `claude-profiles` entries; `folderLabel` keeps its `Claude N` label for a linked one.
+- **Create** (`launches.ts`, the `claudeHome` check): an unlisted `claudeHome` no longer replies `INVALID_CLAUDE_HOME`.
+  The create goes on with no `claudeHome` (System default), through `listedHomeOr`; the create logs
+  `[launch] claude home not listed · System default`.
+  - **An old Desktop's "Add Claude account"** makes `claude-profiles/<n>`, then creates an agent there and asks for
+    `/login`; on System default that `/login` would replace System default's sign-in. So an unlisted `claudeHome` under
+    Harness's `claude-profiles` that is still there is refused as today (`INVALID_CLAUDE_HOME`). One that is gone, as a
+    removed account's now is, starts on System default. `unlistedHarnessFolder` in `lib/claudeHomes.ts` says which: the
+    prefix rule's text test, not listed, and an `lstat` that finds something there.
+  - A malformed `claudeHome` is dropped to System default, as today. One for another engine or with a grid is still
+    refused.
+  - Codex keeps today's rules but for the fallback. For an asker whose home must be listed (anyone but the owner's
+    app): an unlisted `codexHome` on a drive that answers starts on System default by the same `listedHomeOr`, not
+    `INVALID_CODEX_HOME`; a malformed one, or one on a drive that doesn't answer, is still refused.
+  - The owner's app may still name any Codex folder that is there (R10 removes that picker). One that isn't there
+    starts on System default (`[launch] codex home not there · System default`). One on a drive that doesn't answer
+    launches as today.
+- **A restart that asks for a home** (`agent_restart`'s `home`, a switch) still refuses an unlisted one. A switch names
+  its target, and landing elsewhere would be a wrong switch. Resume and restore of a record's own home are #5895's.
+
+Core files touched: `lib/claudeHomes.ts` (with `listedHomeOr` and `unlistedHarnessFolder`; `listClaudeProfiles`
+leaves it), `core/agents/launches.ts`, `core/main.ts` (wiring), `core/api.ts` (the request lists). Core review by
+Builder12. The core gains no record. The prefix rule no longer lists a folder: it only refuses a create into one of
+Harness's own folders that is there and unlisted.
+
+### Remove's confirm (Desktop, R7)
+
+`kRemoveLine` (`desktop/lib/accounts/account_lines.dart`) becomes what goes and what stays. Proposed:
+
+> Its folder and sign-in are deleted. Its conversations stay.
+
+The dialog already names the computer. "Its conversations stay" holds in every case: shared Claude history lives in
+System default's folder, and history kept apart, or Codex's `sessions`, stays in the account's folder. The Desktop
+shows only made accounts (a folder of the person's leaves the list at a start), so the line is about a made folder.
+
+- The design doc's accounts entry and the gallery (`test/elements_gallery_test.dart`) change in the same PR.
+- `test/accounts_actions_test.dart`'s Remove click-through asserts the new words.
+- The PR shows a screenshot of the dialog.
+
+### Other computers (AGENTS.md 14)
+
+A folder is one computer's own. Remove on one computer deletes only that computer's folder. The shared account record
+(name, number, limits) changes as today. The other computers keep their own folders for that account and are told
+nothing new. Remove for another computer, from this Desktop, runs on that computer, as today.
+
+## Tests (each fails first)
+
+1. **Unlink never follows** (accounts, real file system). The account folder holds a link to a System default folder
+   with files, a link to a file, and on Windows a junction and a hard-linked `history.jsonl`.
+   - Remove deletes the account folder.
+   - The test counts every file behind each link before and after, and the counts are equal.
+   - It runs on macOS and Linux (symbolic links) and on Windows (junctions) in CI.
+2. **History that isn't shared stays.** A real `projects` folder (`keptApart`) and its files are kept, and the log
+   counts it. For Codex, `sessions` is kept.
+3. **A folder Harness didn't make is never deleted.** The walk's check refuses one whose `made` is false, and one whose
+   real folder is not right under Harness's `<engine>-profiles` (a link put in its place): nothing in it is touched.
+   - **Its Harness links go, and the rest stays.** A person's folder holds links to System default's `projects` and
+     `history.jsonl` and a shared-folder link, a link of its own to a folder elsewhere, and files. After Remove, and
+     after the start's step: the Harness links are gone and the files behind them are counted equal; its own link and
+     every file are byte-equal; its path is off the list; it was not signed out.
+   - A made account whose folder became a link elsewhere: not signed out, nothing behind the link touched, off the
+     list, marked `removed`.
+4. **A failure stops there.** A delete that fails (a file that can't be removed) leaves the account listed and in the
+   list file, and a second Remove finishes it.
+5. **The record.** After a Remove that deleted `claude-profiles/1`, the next account made there is a new one: a new
+   record, `adding`, with no old login.
+6. **The list.** `claude_profile_unlink` drops the path, is idempotent, and refuses a guest. The same for Codex.
+7. **The core.**
+   - `claudeHomeListed` refuses a folder under Harness's `claude-profiles` that is not on the list.
+   - A made folder is on the list before its first launch (the make → link → launch path).
+8. **The move.** Each moved request answers as before through the accounts service, the models service answers none of
+   them, and an old Desktop's `claude_profile_link` still links.
+9. **Old removals.** A record marked `removed` whose made folder is still there and still listed is finished at start:
+   unlinked without following, deleted, and off the list. A removed person's folder still listed has its Harness links
+   unlinked and leaves the list, the rest untouched. A folder an agent uses is left. A second start does nothing.
+10. **Create into an unlisted home**, three cases for Claude:
+    - an unlisted folder under Harness's `claude-profiles` that is there is refused `INVALID_CLAUDE_HOME`;
+    - one there that is gone starts on System default with the log line;
+    - any other unlisted home starts on System default with the log line.
+
+    For Codex (non-owner), an unlisted home starts on System default; for the owner's app, a folder that isn't there
+    does.
+11. **No synchronous look.** A list asked while one listed folder doesn't answer answers in its bound, without that
+    folder.
+12. **Desktop:** the confirm shows the new words, in the click-through test.
+
+## Left to the builder
+
+- Where the shared walk lives (`accounts/files.ts` or its own file) and its entry bound.
+- The confirm's final words, within Dee's rules, as the PO passes them.
