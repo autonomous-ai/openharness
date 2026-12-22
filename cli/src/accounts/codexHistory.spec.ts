@@ -250,6 +250,14 @@ describe('an earlier release\'s home', () => {
       expect([isLinked('sessions'), existsSync(join(home, 'sessions.harness-aside'))]).toEqual([true, false])
     })
 
+    it('with the folder made again beside the one set aside: what both hold moves, and the link is made', async () => {
+      const other = `${DAY}/rollout-2026-12-20T14-00-00-019b0000-0000-7000-8000-000000000006.jsonl`
+      put(`sessions.harness-aside/${ROLLOUT.slice('sessions/'.length)}`, lines('a'))
+      put(other, lines('b'))
+      expect(await share()).toEqual({ linked: 3, moved: 2, same: 0, kept: 0, left: 0 })
+      expect([files(source), isLinked('sessions'), existsSync(join(home, 'sessions.harness-aside'))]).toEqual([[ROLLOUT, other].sort(), true, false])
+    })
+
     it('with the link made and the emptied folder still aside: the folder goes', async () => {
       await share({})
       mkdirSync(join(home, 'sessions.harness-aside', '2026'), { recursive: true })

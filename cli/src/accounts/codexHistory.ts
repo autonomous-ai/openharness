@@ -189,6 +189,8 @@ async function shareFolder(name: string, move: Move, free: () => Promise<string 
     const waits = await free()
     if (waits) return waits
     if (!await moveAll(own, shared, move, name)) return 'more next time'
+    // One set aside by a call cut short before its link: emptied first, as no folder is renamed onto one that holds anything.
+    if (await present(aside) && !await emptied(aside, shared, move, name)) return 'more next time'
     await onceFree(process.platform, () => rename(own, aside))
   } else if (!await present(aside)) {
     // A home with nothing there yet, as a new one: nothing moves, and the link is all.
