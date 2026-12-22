@@ -219,19 +219,18 @@ String _maskKeyed(String text) {
 /// inside a string escapes its quotes), then `:` or `=`: where its value
 /// starts, and whether a query's `&` ends it. Not a key that only ends in one
 /// (`errorCode`, `redirect_url`), nor Dart's `Bad state: <message>`, which
-/// every StateError a log keeps begins with and which names no field.
+/// every StateError a log keeps begins with and which names no field: only
+/// those words as Dart writes them, so `bad code: <code>` is still a key.
 ({int value, bool query})? _keyAt(String text, int at) {
   if (!_keyStarts.contains(text.codeUnitAt(at) | 0x20)) return null;
   if (at > 0 && _isWordUnit(text.codeUnitAt(at - 1))) return null;
+  if (at >= 4 && text.startsWith('Bad state:', at - 4)) return null;
   for (final key in _keysLongestFirst) {
     final after = at + key.length;
     if (after > text.length || !_isKeyAt(text, at, key)) continue;
     for (final quote in _quotesBefore(text, at)) {
       final open = at - quote.length;
       if (open > 0 && _isWordUnit(text.codeUnitAt(open - 1))) continue;
-      if (open >= 4 && text.substring(open - 4, open).toLowerCase() == 'bad ') {
-        continue;
-      }
       if (!text.startsWith(quote, after)) continue;
       var i = _skipBlanks(text, after + quote.length);
       if (i >= text.length) continue;
