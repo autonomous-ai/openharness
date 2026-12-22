@@ -566,7 +566,8 @@ void main() {
 
   group("from the agent's menu, it goes on with another account (#5897)", () {
     /// Claude Code's accounts on its computer: Personal, which it runs on, and Work; Spare is signed out, Busy at its limit,
-    /// Key an API key's, and Twin Personal's own login in a second folder. [own]: how Personal is signed in.
+    /// Key an API key's, and Twin Personal's own login in a second folder: another account, which takes it (#5907).
+    /// [own]: how Personal is signed in.
     Json claudeAccounts({String own = 'in'}) => {
       'engines': [
         {
@@ -623,13 +624,29 @@ void main() {
           'Spare',
           'Busy',
           'Key',
-          'Twin',
         ]) {
           await tester.tap(find.text(name));
           await frames(tester);
           expect(find.text('Work'), findsOneWidget, reason: name);
         }
         expect(page.sent, isEmpty);
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      "on an added account with System default's login, it goes to System default, and so leaves the added one (#5907)",
+      (tester) async {
+        final page = _Page(tester)
+          ..accounts = claudeAccounts()
+          ..on = 'id-twin';
+        await page.open(null);
+        await page.accountsOf();
+        await tester.tap(find.text('System default · Personal'));
+        await frames(tester);
+        expect(page.sent, [
+          {'agentId': 'b', 'to': 'id-from'},
+        ]);
         await page.close();
       },
     );
