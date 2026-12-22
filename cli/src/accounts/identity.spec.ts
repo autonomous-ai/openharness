@@ -58,25 +58,29 @@ async function readText(path: string): Promise<string | null> {
   return settingsText(await readFile(path))
 }
 
-/** No engine is started: [claude] is what its status prints, [codex] its exit code, [read] what its app-server says. */
-function signedIn({ claude = SIGNED_IN, codex = 0, read = CODEX_READ, env = {} }: {
+/** No engine is started: [claude] is what its status prints, [codex] its exit code, [read] what its app-server says.
+ *  [ends]: what each run was given to tell of its end by Harness, in turn; undefined for one given none. */
+function signedIn({ claude = SIGNED_IN, codex = 0, read = CODEX_READ, env = {}, platform = 'linux' }: {
   claude?: Record<string, unknown> | string | null; codex?: number | null; read?: CodexRateLimits; env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
 } = {}) {
   const says = { claude: claude as Record<string, unknown> | string | null, codex, read, now: 1_000_000 }
   const runs: Array<{ engine: string; args: readonly string[]; env: NodeJS.ProcessEnv }> = []
   const reads: Array<string | undefined> = [], asked: Array<boolean | undefined> = []
-  const run = vi.fn<EngineStatusRun>(async (engine, args, under) => {
+  const ends: Array<(() => void) | undefined> = [], counted = vi.fn()
+  const run = vi.fn<EngineStatusRun>(async (engine, args, under, ended) => {
     runs.push({ engine, args, env: under })
+    ends.push(ended)
     if (engine === 'codex') return says.codex === null ? null : { code: says.codex, stdout: '' }
     if (says.claude === null) return null
     const out = typeof says.claude !== 'string' && says.claude.loggedIn === false
     return { code: out ? 1 : 0, stdout: typeof says.claude === 'string' ? says.claude : JSON.stringify(says.claude) }
   })
   const identities = createIdentities({
-    readText, run, now: () => says.now, env: async () => ({ HOME: root, ...env }),
+    readText, run, now: () => says.now, env: async () => ({ HOME: root, ...env }), platform, statusEndedByHarness: counted,
     codex: async ({ codexHome, fresh }) => { reads.push(codexHome); asked.push(fresh); return says.read },
   })
-  return { says, run, runs, reads, asked, read: identities.read }
+  return { says, run, runs, reads, asked, ends, counted, read: identities.read }
 }
 
 describe('who a Claude Code folder is signed in as', () => {
@@ -362,6 +366,76 @@ describe('when the engine is asked', () => {
     run.mockRejectedValueOnce(new Error(`${SECRET} in ${root}`))
     expect(await read(work)).toEqual({ state: 'unknown' })
     expect(await read(work)).toEqual(CLAUDE_IN)
+  })
+})
+
+/** What a Codex folder's unknown sign-in says on a Mac while its last status run there is one Harness ended (#6006). */
+const KEYCHAIN = "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh."
+
+describe('a Codex folder whose last status run Harness ended (#6006)', () => {
+  /** [platform]'s reader, whose first Codex run there hung and was ended by Harness after its unknown. */
+  async function endedOnce(platform: NodeJS.Platform, account = added('codex', folder('codex'))) {
+    const asks = signedIn({ codex: null, platform })
+    expect(await asks.read(account)).toEqual({ state: 'unknown' })
+    asks.ends[0]!()
+    return { ...asks, account }
+  }
+
+  it('on a Mac, an unknown read there says so from then on, and the end is still counted', async () => {
+    const { read, account, counted } = await endedOnce('darwin')
+    expect(await read(account)).toEqual({ state: 'unknown', unknownLine: KEYCHAIN })
+    expect(await read(account, true)).toEqual({ state: 'unknown', unknownLine: KEYCHAIN })
+    expect(counted).toHaveBeenCalledOnce()
+  })
+
+  it('System default the same, by the folder a launch finds', async () => {
+    const { read } = await endedOnce('darwin', systemDefault('codex'))
+    expect(await read(systemDefault('codex'))).toEqual({ state: 'unknown', unknownLine: KEYCHAIN })
+  })
+
+  it.each<NodeJS.Platform>(['linux', 'win32'])('on %s, nothing is said', async (platform) => {
+    const { read, account, counted } = await endedOnce(platform)
+    expect(await read(account)).toEqual({ state: 'unknown' })
+    expect(counted).toHaveBeenCalledOnce()
+  })
+
+  it('a later run there that answers takes it off, whatever it says', async () => {
+    const { read, account, says } = await endedOnce('darwin')
+    says.codex = 1
+    expect(await read(account)).toEqual({ state: 'out' })
+    says.codex = null
+    expect(await read(account, true)).toEqual({ state: 'unknown' })
+  })
+
+  it('an answer that leaves it unknown takes it off too: only a run that did not answer says so', async () => {
+    const { read, account, says } = await endedOnce('darwin')
+    Object.assign(says, { codex: 0, read: { ok: false, reason: 'signedOut' } })
+    expect(await read(account)).toEqual({ state: 'unknown' })
+  })
+
+  it('a run ended after a later one answered does not put it back', async () => {
+    const asks = signedIn({ codex: null, platform: 'darwin' }), account = added('codex', folder('codex'))
+    expect(await asks.read(account)).toEqual({ state: 'unknown' })
+    asks.says.codex = 1
+    expect(await asks.read(account)).toEqual({ state: 'out' })
+    asks.ends[0]!()
+    asks.says.codex = null
+    expect(await asks.read(account, true)).toEqual({ state: 'unknown' })
+  })
+
+  it('is of that folder alone', async () => {
+    const { read } = await endedOnce('darwin')
+    expect(await read(added('codex', folder('other')))).toEqual({ state: 'unknown' })
+  })
+
+  it('a Claude Code account never says it, and its runs are given nothing to tell', async () => {
+    const asks = signedIn({ codex: null, claude: null, platform: 'darwin' }), home = folder('both')
+    expect(await asks.read(added('codex', home))).toEqual({ state: 'unknown' })
+    asks.ends[0]!()
+    expect(await asks.read(added('claude', home))).toEqual({ state: 'unknown' })
+    expect(await asks.read(systemDefault('claude'))).toEqual({ state: 'unknown' })
+    expect(asks.runs.map(({ engine }) => engine)).toEqual(['codex', 'claude', 'claude'])
+    expect(asks.ends.slice(1)).toEqual([undefined, undefined])
   })
 })
 
