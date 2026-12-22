@@ -3,8 +3,11 @@
 /// which that computer's folder list gives by the account's id.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/core/codex_profiles.dart';
 import 'package:harness_mobile/phone/find_row.dart';
 import 'package:harness_mobile/phone/new_agent_draft.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
@@ -252,6 +255,81 @@ void main() {
     final (:app, :conn) = await openNew(tester);
     expect(accountRow(tester).value, 'Work');
     expect((await start(tester, conn))!['codexHome'], '/made/up/work');
+    await close(tester, app);
+  });
+  Future<void> pickWork(WidgetTester tester) async {
+    await openAccounts(tester);
+    await tapInView(tester, find.text('Work', findRichText: true).last);
+    await frames(tester);
+    expect(accountRow(tester).value, 'Work');
+  }
+
+  /// The computer's accounts are read again, as another screen or a Start asks for them.
+  Future<void> readAgain(WidgetTester tester, AppNotifier app) async {
+    unawaited(app.accounts.refresh());
+    await frames(tester);
+  }
+
+  /// Start, with the pick gone bad: no agent, the line said, and Account opened to choose another.
+  Future<void> expectBlocked(
+    WidgetTester tester,
+    EdgeConn conn,
+    String line,
+  ) async {
+    expect(find.text(line), findsWidgets);
+    expect(find.text('Choose an account'), findsOneWidget);
+    expect(await start(tester, conn), isNull);
+    expect(find.text('Account'), findsOneWidget);
+    expect(find.text(line), findsWidgets);
+  }
+
+  const signedOut = 'Not signed in. Choose an account.';
+  const removed = 'This account is unavailable. Choose an account.';
+
+  testWidgets('an account signed out since it was picked starts nothing', (
+    tester,
+  ) async {
+    final (:app, :conn) = await openNew(tester);
+    await pickWork(tester);
+    computer.workState = 'out';
+    await readAgain(tester, app);
+    expect(accountRow(tester).value, 'Work');
+    await expectBlocked(tester, conn, signedOut);
+    await close(tester, app);
+  });
+
+  testWidgets('an account removed since it was picked starts nothing', (
+    tester,
+  ) async {
+    final (:app, :conn) = await openNew(tester);
+    await pickWork(tester);
+    computer.workListed = false;
+    await readAgain(tester, app);
+    await expectBlocked(tester, conn, removed);
+    await close(tester, app);
+  });
+
+  testWidgets('Start reads the accounts again first', (tester) async {
+    final (:app, :conn) = await openNew(tester);
+    await pickWork(tester);
+    computer.workState = 'out';
+    expect(await start(tester, conn), isNull);
+    expect(find.text(signedOut), findsWidgets);
+    await close(tester, app);
+  });
+
+  testWidgets('a draft\'s account is checked the same way', (tester) async {
+    computer.workState = 'out';
+    newAgentDraft = const NewAgentDraft(
+      machineId: 'm',
+      engine: 'codex',
+      permissionMode: 'default',
+      folder: '/code/web',
+      codexProfile: LocalCodexProfile('/made/up/work', 'Work', id: 'work'),
+    );
+    final (:app, :conn) = await openNew(tester);
+    expect(accountRow(tester).value, 'Work');
+    await expectBlocked(tester, conn, signedOut);
     await close(tester, app);
   });
 }
