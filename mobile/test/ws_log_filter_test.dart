@@ -43,49 +43,24 @@ void main() {
   test("a sign-in's frames never reach the log", () async {
     const code = 'K7QX9M2P';
     final lines = <String>[];
-    final before = appLog;
-    appLog = _Log(lines);
-    addTearDown(() => appLog = before);
     final heard = StreamController<Map<String, dynamic>>();
     addTearDown(heard.close);
-    final conn = WsConn(
-      wsBaseUrl: 'ws://fixture.invalid',
-      connectChannel: (_, {protocols}) {
-        final (client, server) = MemoryWebSocket.pair();
-        void send(String type, Map<String, dynamic> payload) =>
-            server.sink.add(jsonEncode({'type': type, 'payload': payload}));
-        server.stream.listen((raw) {
-          final frame = jsonDecode(raw as String) as Map<String, dynamic>;
-          final type = frame['type'] as String;
-          final payload = frame['payload'] as Map<String, dynamic>;
-          if (type == 'machine_select') {
-            send('connected', {'machineId': 'm'});
-            return;
-          }
-          final requestId = payload['requestId'];
-          send(
-            '${type}_result',
-            payload['callback'] == null
-                ? {'requestId': requestId, 'userCode': code}
-                : {'requestId': requestId, 'error': 'REFUSED', 'detail': code},
-          );
-          if (type == 'engine_sign_in') {
-            send('engine_sign_in_result', {'requestId': 'gone', 'code': code});
-          }
-        });
-        client.accept();
-        return client;
-      },
-      autonomousEnv: 'test',
-      machineId: 'm',
-      accessTokenProvider: (_, _) async => 'token',
-      onAuthFailure: (_) {},
-      onEvent: heard.add,
-      onStatus: (_) {},
-    );
-    addTearDown(conn.close);
-    unawaited(conn.connect());
-    await conn.waitUntilReady(timeout: const Duration(seconds: 5));
+    final conn = await _connected(lines, onEvent: heard.add, (
+      type,
+      payload,
+      send,
+    ) {
+      final requestId = payload['requestId'];
+      send(
+        '${type}_result',
+        payload['callback'] == null
+            ? {'requestId': requestId, 'userCode': code}
+            : {'requestId': requestId, 'error': 'REFUSED', 'detail': code},
+      );
+      if (type == 'engine_sign_in') {
+        send('engine_sign_in_result', {'requestId': 'gone', 'code': code});
+      }
+    });
     final late = StreamIterator(heard.stream);
     addTearDown(late.cancel);
 
@@ -179,6 +154,135 @@ void main() {
       expect(line, isNot(contains('id-')), reason: type);
     }
   });
+
+  // An account's answers name it (`accounts_add`/`accounts_list` in
+  // cli/src/services/accounts.ts): an added one whole, its id and its folder,
+  // whose path holds the computer's user's name; the one an agent is on; where
+  // new agents start. Each request the phone sends of them, answered so.
+  test(
+    "nor is it, or an account's folder, in any answer's line (#5897)",
+    () async {
+      const home = '/home/someone.example.invalid/x';
+      final account = {
+        'id': 'id-acc-9',
+        'engine': 'claude',
+        'home': home,
+        'name': 'id-name',
+        'number': 2,
+      };
+      final engines = [
+        {
+          'engine': 'claude',
+          'accounts': [account],
+          'newAgents': 'id-acc-9',
+          'newAgentsHome': home,
+        },
+      ];
+      final answers = <(String, Map<String, dynamic>, Map<String, dynamic>)>[
+        (
+          'accounts_add',
+          {'engine': 'claude', 'creationId': 'c'},
+          {'account': account},
+        ),
+        (
+          'accounts_list',
+          {'agentId': 'a'},
+          {'agentId': 'a', 'account': 'id-acc-9'},
+        ),
+        ('accounts_list', {'newAgents': true}, {'engines': engines}),
+        ('accounts_list', {'refresh': 'id-acc-9'}, {'engines': engines}),
+        (
+          'accounts_update',
+          {'engine': 'claude', 'action': 'use', 'id': 'id-acc-9'},
+          {'engines': engines},
+        ),
+        ('accounts_remove', {'id': 'id-acc-9'}, {'ok': true}),
+        (
+          'accounts_switch',
+          {'agentId': 'a', 'to': 'id-acc-9'},
+          {'state': 'asked'},
+        ),
+        (
+          'accounts_choices',
+          {},
+          {
+            'choices': [account],
+            'refused': [],
+          },
+        ),
+      ];
+      final lines = <String>[];
+      var next = 0;
+      final conn = await _connected(lines, (type, payload, send) {
+        send('${type}_result', {
+          ...answers[next++].$3,
+          'requestId': payload['requestId'],
+        });
+      });
+
+      for (final (type, payload, _) in answers) {
+        await conn.request(type, payload: payload);
+      }
+
+      final told = lines.where((line) => line.contains('← accounts_')).toList();
+      expect(told, hasLength(answers.length));
+      for (final line in told) {
+        expect(line, isNot(contains('id-')), reason: line);
+        expect(line, isNot(contains('someone')), reason: line);
+      }
+      // What someone reading it acts on stays: how it ended, and how many.
+      expect(told, contains(contains('ok: true')));
+      expect(told, contains(contains('state: asked')));
+      expect(told, contains(contains('engines: [1 item]')));
+    },
+  );
+}
+
+/// A connection to a computer that answers each request as [answer] does,
+/// every line it writes in [lines].
+Future<WsConn> _connected(
+  List<String> lines,
+  void Function(
+    String type,
+    Map<String, dynamic> payload,
+    void Function(String type, Map<String, dynamic> payload) send,
+  )
+  answer, {
+  void Function(Map<String, dynamic>)? onEvent,
+}) async {
+  final before = appLog;
+  appLog = _Log(lines);
+  addTearDown(() => appLog = before);
+  final conn = WsConn(
+    wsBaseUrl: 'ws://fixture.invalid',
+    connectChannel: (_, {protocols}) {
+      final (client, server) = MemoryWebSocket.pair();
+      void send(String type, Map<String, dynamic> payload) =>
+          server.sink.add(jsonEncode({'type': type, 'payload': payload}));
+      server.stream.listen((raw) {
+        final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+        final type = frame['type'] as String;
+        final payload = frame['payload'] as Map<String, dynamic>;
+        if (type == 'machine_select') {
+          send('connected', {'machineId': 'm'});
+          return;
+        }
+        answer(type, payload, send);
+      });
+      client.accept();
+      return client;
+    },
+    autonomousEnv: 'test',
+    machineId: 'm',
+    accessTokenProvider: (_, _) async => 'token',
+    onAuthFailure: (_) {},
+    onEvent: onEvent ?? (_) {},
+    onStatus: (_) {},
+  );
+  addTearDown(conn.close);
+  unawaited(conn.connect());
+  await conn.waitUntilReady(timeout: const Duration(seconds: 5));
+  return conn;
 }
 
 class _Log implements AppLog {
