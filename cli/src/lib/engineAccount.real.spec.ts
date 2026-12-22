@@ -1,6 +1,6 @@
 /**
- * The sign-in status read on real processes: nothing of Harness's ends one, and one goes on whatever becomes of the process
- * that asked. The real engines are never run: a fake is a Node script in a throwaway folder, that folder the whole search
+ * The sign-in status read on real processes: nothing of Harness's ends one, but Codex's still running a minute after its
+ * answer (#5995), and one goes on whatever becomes of the process that asked. The real engines are never run: a fake is a Node script in a throwaway folder, that folder the whole search
  * path, and it ends by itself. engineAccount.spec.ts has the rest, on both ends of a fake's output. The clock of these cases
  * is faked: 5 s and a minute are moved past.
  */
@@ -24,11 +24,12 @@ const SOURCE = new URL('./engineAccount.ts', import.meta.url).href
 const realTimeout = setTimeout, realNow = performance.now.bind(performance)
 
 /** What it prints as it starts. */
-const PRINTS = { answers: '{"loggedIn":true}', half: '{"loggedIn":tr', silent: '', floods: '', dies: '' }
+const PRINTS = { answers: '{"loggedIn":true}', half: '{"loggedIn":tr', silent: '', forks: '', floods: '', dies: '' }
 type Mode = keyof typeof PRINTS
 
-/** Its pid comes after what it prints as it starts. Then [mode] `floods` writes on until it has written 1 MiB, waiting while
- *  its pipe is full, and ends; `dies` is ended by a signal; the others end once the file `go` is there. */
+/** Its pid comes after what it prints as it starts, and after the pid of what `forks` starts in its group, which waits a
+ *  minute. Then [mode] `floods` writes on until it has written 1 MiB, waiting while its pipe is full, and ends; `dies` is
+ *  ended by a signal; the others end once the file `go` is there. */
 const program = (dir: string, mode: Mode): string => `#!${process.execPath}
 const { appendFileSync, existsSync, writeFileSync, writeSync } = require('node:fs')
 const at = (name) => ${JSON.stringify(dir)} + '/' + name
@@ -38,6 +39,10 @@ process.on('exit', noteEnd)
 setTimeout(() => process.exit(1), 60000)
 const prints = ${JSON.stringify(PRINTS[mode])}
 if (prints) writeSync(1, prints)
+if (${JSON.stringify(mode)} === 'forks') {
+  const child = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', ${JSON.stringify(dir)}], { stdio: 'ignore' })
+  writeFileSync(at('child'), String(child.pid))
+}
 appendFileSync(at('pid'), process.pid + '\\n')
 if (${JSON.stringify(mode)} === 'floods') {
   for (let part = 0; part < 1024; part++) writeSync(1, ' '.repeat(1024))
@@ -179,6 +184,27 @@ describe.skipIf(process.platform === 'win32')('the status command on real proces
     expect(noted('signals')).toBeNull()
     process.kill(pid, 'SIGKILL')
     await soon(() => expect(log.slice(1)).toEqual([`[account] claude status ended · pid ${pid}`]))
+    // Killed, it noted no end: its pid may be another process's by the cleanup.
+    rmSync(at('pid'))
+  })
+
+  it('Codex\'s still running a minute after its answer is ended with its group: TERM, then KILL', async () => {
+    const { pid, signedIn } = await ask('codex', 'forks')
+    const child = Number(noted('child'))
+    onTestFinished(() => { if (commandLines([child]).get(child)?.includes(dir)) process.kill(child, 'SIGKILL') })
+    await advance(5_000)
+    expect(await signedIn).toBeNull()
+    await advance(59_999)
+    expect([alive(pid), alive(child)]).toEqual([true, true])
+    await advance(1)
+    // The TERM reaches its group: what it started goes, and the fake notes it and stays.
+    await soon(() => expect(alive(child)).toBe(false))
+    await soon(() => expect(noted('signals')).toBe('SIGTERM '))
+    expect(alive(pid)).toBe(true)
+    expect(log).toEqual([])
+    await advance(5_000)
+    await soon(() => expect(log).toEqual([`[account] codex status ended by harness · pid ${pid}`]))
+    expect(alive(pid)).toBe(false)
     // Killed, it noted no end: its pid may be another process's by the cleanup.
     rmSync(at('pid'))
   })
