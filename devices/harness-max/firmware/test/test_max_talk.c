@@ -160,6 +160,135 @@ static void test_silence(void)
     CHECK(t.silent == 1);
 }
 
+// The Max's mic is quieter than the Pro's, so the recorder's gate (an unbroken 320 ms over its bar) can miss speech
+// that dips between words: the wave's envelope counts it too (#5912). `runs` (10 s of them) through the Pro's real
+// meter, with the gate shut, one tick every MAX_TALK_WAVE_MS from the mic's opening: what the step answers at the
+// silence rule's moment.
+static max_talk_do_t listen_through(max_talk_t *t, const talk_run_t *runs, unsigned n_runs)
+{
+    uint32_t env[MAX_TALK_SILENCE_MS / MAX_TALK_WAVE_MS];
+    const unsigned n = talk_envelopes(runs, n_runs, env, sizeof env / sizeof env[0]);
+    CHECK(n == sizeof env / sizeof env[0]);
+    listening(t, 1000);
+    for (unsigned k = 0; k + 1 < n; k++) {
+        const max_voice_t v = {.open = true, .envelope = env[k]};
+        CHECK(max_talk_tick(t, &v, 1000 + (k + 1) * MAX_TALK_WAVE_MS) == MAX_TALK_DO_NOTHING);
+    }
+    const max_voice_t v = {.open = true, .envelope = env[n - 1]};
+    return max_talk_tick(t, &v, 1000 + MAX_TALK_SILENCE_MS);
+}
+
+#define RUNS(r) r, sizeof r / sizeof r[0]
+
+// The mic records 6 dB louder than when these talks were logged (MAX_MIC_GAIN_DB 36 -> 42, #5912): each span doubled,
+// to the meter's ceiling. `out` holds at least n_runs.
+static unsigned louder(const talk_run_t *runs, unsigned n_runs, talk_run_t *out)
+{
+    for (unsigned i = 0; i < n_runs; i++)
+        out[i] = (talk_run_t){runs[i].span * 2 < 65534 ? runs[i].span * 2 : 65534, runs[i].ms};
+    return n_runs;
+}
+
+// A replay's numbers as its log line gives them: its first 99 samples (the silence rule cancels before the 100th),
+// ended, then taken.
+static void logged(const talk_run_t *runs, unsigned n_runs, uint32_t min, uint32_t median, uint32_t max)
+{
+    uint32_t env[MAX_TALK_SILENCE_MS / MAX_TALK_WAVE_MS - 1];
+    const unsigned n = talk_envelopes(runs, n_runs, env, sizeof env / sizeof env[0]);
+    max_talk_t t;
+    listening(&t, 1000);
+    for (unsigned k = 0; k < n; k++) {
+        const max_voice_t v = {.open = true, .envelope = env[k]};
+        (void)max_talk_tick(&t, &v, 1000 + (k + 1) * MAX_TALK_WAVE_MS);
+    }
+    max_talk_drop(&t);
+    max_talk_levels_t l;
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 99 && l.min == min && l.median == median && l.max == max);
+}
+
+static void test_silence_envelope(void)
+{
+    max_talk_t t;
+    // Talks the gate never heard, cut at 10 s (Max USB log 2026-12-22): logged are each one's 99 samples' least,
+    // median and greatest envelope; the shape within them is assumed: syllables of 120-300 ms mostly at 1.5k-4k with
+    // short gaps, one peak reaching the greatest, and a pause of a few seconds between sentences over a floor of
+    // 719-900. Diego's two card Replies at 03:37Z on the image with the 4,096 band at 36 dB (739/1,024/26,429 and
+    // 719/1,218/47,706) and the 02:36:24 talk on fw 0.0.7 (724/2,896/46,215).
+    const talk_run_t reply1[] = {
+        {739, 500},  {2600, 180}, {880, 60},   {3100, 240}, {850, 80},   {1900, 150}, {900, 120},  {3400, 200},
+        {2800, 60},  {26429, 10}, {2800, 150}, {820, 100},  {2300, 220}, {900, 90},   {3600, 180}, {880, 70},
+        {1800, 160}, {900, 120},  {2500, 210}, {850, 100},  {1600, 190}, {860, 3000}, {2200, 200}, {880, 70},
+        {3300, 260}, {900, 100},  {1700, 140}, {870, 80},   {2900, 220}, {900, 90},   {2100, 180}, {850, 120},
+        {3200, 240}, {880, 80},   {2400, 200}, {780, 1830}};
+    const talk_run_t reply2[] = {
+        {719, 700},  {1900, 200}, {860, 70},   {2700, 260}, {900, 90},   {3500, 180}, {880, 60},   {2200, 230},
+        {47706, 10}, {2200, 140}, {850, 100},  {1700, 160}, {900, 80},   {3000, 250}, {870, 90},   {2400, 190},
+        {900, 110},  {3700, 220}, {880, 70},   {1600, 180}, {820, 3360}, {2600, 210}, {880, 80},   {3400, 240},
+        {900, 90},   {1800, 150}, {860, 70},   {2800, 230}, {900, 100},  {2300, 200}, {870, 80},   {3100, 260},
+        {850, 110},  {2500, 220}, {760, 1210}};
+    const talk_run_t talk0236[] = {
+        {724, 400},  {3200, 220}, {900, 40},   {3600, 260}, {880, 50},   {3900, 180}, {3300, 150}, {900, 40},
+        {3500, 250}, {46215, 10}, {3500, 170}, {850, 50},   {3100, 200}, {3800, 170}, {900, 40},   {3400, 250},
+        {880, 50},   {3700, 220}, {3000, 160}, {900, 50},   {3600, 230}, {3300, 190}, {850, 40},   {9800, 10},
+        {3500, 200}, {880, 30},   {900, 2400}, {3400, 240}, {880, 40},   {3800, 200}, {3100, 180}, {900, 50},
+        {3600, 260}, {870, 40},   {3300, 190}, {7800, 10},  {3900, 220}, {880, 50},   {3200, 210}, {3700, 180},
+        {900, 40},   {3500, 250}, {860, 50},   {3000, 200}, {3600, 230}, {850, 40},   {3400, 220}, {880, 50},
+        {3100, 190}, {800, 800}};
+    talk_run_t up[64];
+    logged(RUNS(reply1), 739, 1024, 26429);
+    CHECK(listen_through(&t, up, louder(RUNS(reply1), up)) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
+    logged(RUNS(reply2), 719, 1218, 47706);
+    CHECK(listen_through(&t, up, louder(RUNS(reply2), up)) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
+    logged(RUNS(talk0236), 724, 2896, 46215);
+    CHECK(listen_through(&t, up, louder(RUNS(talk0236), up)) == MAX_TALK_DO_NOTHING);
+    CHECK(t.phase == MAX_TALK_LISTENING && t.heard && t.silent == 0);
+
+    // The room's floor alone is silence, as the louder mic records it: its median and its loudest quiet samples (level
+    // 9 in the 04:05Z talk's series, up to 2,047) doubled stay under the band, the last of them only just.
+    const talk_run_t room[] = {{724, 2000}, {1000, 3000}, {812, 2500}, {979, 2500}};
+    CHECK(listen_through(&t, up, louder(RUNS(room), up)) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
+    const talk_run_t hush[] = {{866, 1000}, {2047, 2000}, {1100, 3000}, {1448, 2000}, {980, 2000}};
+    CHECK(listen_through(&t, up, louder(RUNS(hush), up)) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
+
+    // A knock is one 10 ms read: the meter holds its peak and fades it 31/32 a read, over the band for 3 samples
+    // (12,000) or 7 (46,000), but never a sound held across a sample. Three knocks seconds apart are not speech.
+    const talk_run_t knocks[] = {{800, 500},   {12000, 10}, {800, 2490}, {46000, 10},
+                                 {800, 2490},  {30000, 10}, {800, 4490}};
+    CHECK(listen_through(&t, RUNS(knocks)) == MAX_TALK_DO_CANCEL);
+    CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
+
+    // The band's edge: just under held all along never counts; the band counts each sample it is held across, 3 in all.
+    const uint32_t band = MAX_TALK_SPEECH_ENVELOPE;
+    const talk_run_t under[] = {{band - 1, 10000}};
+    CHECK(listen_through(&t, RUNS(under)) == MAX_TALK_DO_CANCEL && t.silent == 1);
+    // A sample under the band ends a hold, though the next is over it again.
+    talk_run_t sway[100];
+    for (unsigned k = 0; k < 100; k++) sway[k] = (talk_run_t){k % 2 ? band - 1 : band, 100};
+    CHECK(listen_through(&t, RUNS(sway)) == MAX_TALK_DO_CANCEL && t.silent == 1);
+    const talk_run_t two[] = {{band, 300}, {800, 9700}};
+    CHECK(listen_through(&t, RUNS(two)) == MAX_TALK_DO_CANCEL && t.silent == 1);
+    const talk_run_t three[] = {{band, 300}, {800, 1000}, {band, 200}, {800, 8500}};
+    CHECK(listen_through(&t, RUNS(three)) == MAX_TALK_DO_NOTHING && t.heard && t.silent == 0);
+
+    // The count starts again with the next talk's mic: two held samples there and one here are not three.
+    const max_voice_t loud = {.open = true, .envelope = 5000};
+    listening(&t, 1000);
+    for (uint32_t ms = 1100; ms <= 1300; ms += MAX_TALK_WAVE_MS)
+        CHECK(max_talk_tick(&t, &loud, ms) == MAX_TALK_DO_NOTHING);
+    CHECK(t.speech_n == 2 && !t.heard);
+    CHECK(max_talk_tap(&t, true, false, 1400) == MAX_TALK_DO_CANCEL);
+    CHECK(max_talk_start(&t, &A, false, 2000) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&t, true, 2000);
+    CHECK(max_talk_tick(&t, &OPEN, 2000) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_LISTENING);
+    for (uint32_t ms = 2100; ms <= 2200; ms += MAX_TALK_WAVE_MS)
+        CHECK(max_talk_tick(&t, &loud, ms) == MAX_TALK_DO_NOTHING);
+    CHECK(t.speech_n == 1 && !t.heard);
+}
+
 static void test_send(void)
 {
     max_talk_t t;
@@ -403,9 +532,10 @@ static void test_traces(void)
     CHECK(hi == 15 && lo >= 12);   // loud: at the top
 }
 
-// A session's levels, for its one log line: the count, the least and greatest envelope, and the median to a quarter
-// octave (1.5 dB), the lower edge of its bin. Taken once, after the session has left listening; a session with no
-// sample has none; the next session starts them again when its mic opens.
+// A session's levels, for its two log lines: the count, the least and greatest envelope, the median to a quarter
+// octave (1.5 dB), the lower edge of its bin, and the series, its first 100 samples' levels in hex. Taken once, after
+// the session has left listening; a session with no sample has none; the next session starts them again when its mic
+// opens.
 static void test_levels_take(void)
 {
     max_talk_t t;
@@ -420,6 +550,7 @@ static void test_levels_take(void)
     CHECK(max_talk_tap(&t, false, false, 2000) == MAX_TALK_DO_SEND);
     // 400 is 2^8.64: its bin starts at 2^8.5, 362.
     CHECK(max_talk_levels_take(&t, &l) && l.n == 5 && l.min == 0 && l.max == 5000 && l.median == 362);
+    CHECK(strcmp(l.series, "15c05") == 0);   // 100 and 400 levels 1 and 5, 5,000 level 12
     CHECK(!max_talk_levels_take(&t, &l));   // once
 
     // The next session on the same Talk, its numbers its own: the mic's opening started them again.
@@ -432,7 +563,7 @@ static void test_levels_take(void)
         CHECK(max_talk_tick(&t, &v, 2600 + 100 * k) == MAX_TALK_DO_NOTHING);
     }
     CHECK(max_talk_tap(&t, true, false, 2900) == MAX_TALK_DO_CANCEL);
-    CHECK(max_talk_levels_take(&t, &l) && l.n == 2 && l.min == 2000 && l.max == 3000);
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 2 && l.min == 2000 && l.max == 3000 && strcmp(l.series, "9b") == 0);
     // A Talk refused before its mic opens logs nothing again.
     CHECK(max_talk_start(&t, &A, false, 3500) == MAX_TALK_DO_BEGIN);
     max_talk_begun(&t, false, 3500);
@@ -445,12 +576,14 @@ static void test_levels_take(void)
     for (unsigned k = 0; k < 6000; k++) max_talk_tick(&t, &v, 10100 + 100 * k);
     max_talk_link_lost(&t);
     CHECK(max_talk_levels_take(&t, &l) && l.n == 6000 && l.min == 65535 && l.max == 65535 && l.median == 65535);
+    CHECK(strlen(l.series) == MAX_TALK_SERIES && strspn(l.series, "f") == MAX_TALK_SERIES);   // the first 100 only
 
     // A dead mic: all zeros, the median 0 too.
     listening(&t, 700000);
     for (unsigned k = 0; k < 20; k++) max_talk_tick(&t, &OPEN, 700100 + 100 * k);
     max_talk_drop(&t);
     CHECK(max_talk_levels_take(&t, &l) && l.n == 20 && l.min == 0 && l.median == 0 && l.max == 0);
+    CHECK(strcmp(l.series, "00000000000000000000") == 0);
 
     // A session sent before its first sample has none.
     listening(&t, 800000);
@@ -544,6 +677,7 @@ int main(void)
     test_begin_pending();
     test_begun();
     test_silence();
+    test_silence_envelope();
     test_send();
     test_cap();
     test_result();

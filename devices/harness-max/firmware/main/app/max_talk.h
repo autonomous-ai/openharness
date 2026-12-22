@@ -17,6 +17,21 @@
 #define MAX_TALK_LEVEL_BINS 64        // quarter octaves of the envelope (1.5 dB), for a session's median
 #define MAX_TALK_WAVE_MS 100u         // at most one sample this often, while listening
 #define MAX_TALK_SILENCE_MS 10000u    // nothing heard this long after the mic opened: cancelled, nothing sent
+#define MAX_TALK_SERIES (MAX_TALK_SILENCE_MS / MAX_TALK_WAVE_MS)   // a session's first levels: the 10 s the rule judges
+// Heard: the recorder's gate (pro_rec_heard), or this many wave samples of a sound held at or over the speech envelope
+// across a whole sample (over it at the last sample too, and not only fading since), in total: about 300 ms of it at
+// one sample per MAX_TALK_WAVE_MS. A lone knock or pop never counts. The Max's mic is quieter than the Pro's, so speech
+// dips under the gate's bar between words and it can miss a whole talk (#5912). The band is 6 dB over the loudest
+// room-floor median, at the mic's 42 dB (MAX_MIC_GAIN_DB): logged at 36 dB, the floor's median was at most 1,024 and
+// its quiet samples at most level 9 (2,048), speech mostly 1.5k-4k (Max USB log 2026-12-22); each doubles at 42.
+// Speech then mostly sits at 3k-8k (levels 11-13); the band is the start of level 12.
+#define MAX_TALK_SPEECH_ENVELOPE 4096u
+#define MAX_TALK_SPEECH_SAMPLES 3u
+// Held, not the fade of an earlier peak: over 4/5 of the last sample. The meter holds a peak and fades it 31/32 a 10 ms
+// read (voice_level_feed), to at most x0.728 in a sample's 10 reads, so a knock's fade never counts however loud; 4/5
+// leaves margin for a sample up to 2 reads short.
+#define MAX_TALK_SPEECH_HOLD_NUM 4u
+#define MAX_TALK_SPEECH_HOLD_DEN 5u
 #define MAX_TALK_CAP_S 600u           // the clock stops by 10:00 (usually 9:59: pro_voice.c's cap counts from the begin)
 #define MAX_TALK_NOTICE_MS 3000u
 #define MAX_TALK_NOTICE_BYTES 128     // cut on a codepoint; the view ends a longer one with an ellipsis
@@ -32,14 +47,16 @@ typedef enum {
 // The voice, read under the Max's lock once a render step: pro_voice_open/_waiting/_start_pending, pro_rec_heard and
 // pro_rec_envelope.
 typedef struct { bool open, waiting, start_pending, heard; uint32_t envelope; } max_voice_t;
-// A Talk session's envelope, for its one log line: the samples, the least and greatest, and the median to a quarter
-// octave (its bin's lower edge). Numbers only: no audio is kept.
-typedef struct { uint32_t n, min, median, max; } max_talk_levels_t;
+// A Talk session's envelope, for its two log lines: the samples, the least and greatest, the median to a quarter
+// octave (its bin's lower edge), and its first MAX_TALK_SERIES samples' levels as hex digits, 0..f, NUL-terminated:
+// what the silence rule judged, step by step. Numbers only: no audio is kept.
+typedef struct { uint32_t n, min, median, max; char series[MAX_TALK_SERIES + 1]; } max_talk_levels_t;
 
 typedef struct {
     max_talk_phase_t phase;                        // Talk is on the glass while not IDLE
     bool begin_pending;                            // between max_talk_start's BEGIN and max_talk_begun
-    bool heard;                                    // speech seen while listening: the silence rule is off for this talk
+    bool heard;                                    // speech seen while listening (the gate or the speech samples): the
+                                                   // silence rule is off for this talk
     bool voice_gone;                               // a step took Talk down for its voice closed: a reply that read it
                                                    // open before pro_voice_tick closed it may still come, and shows
     bool result_arriving;                          // a reply is closing the voice: the step does nothing, leaving Talk
@@ -52,7 +69,10 @@ typedef struct {
     uint32_t mic_ms;                               // LISTENING began (the mic opened)
     uint32_t clock_s;                              // the clock, frozen at the send
     uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;   // levels, 0..MAX_TALK_LEVELS - 1
-    uint32_t level_n, level_min, level_max;        // this session's samples, kept after it ends for its log line
+    uint32_t level_n, level_min, level_max;        // this session's samples, kept after it ends for its log lines
+    uint8_t series[MAX_TALK_SERIES];               // its first samples' levels, as many as level_n counts up to this
+    uint32_t speech_n, speech_last;                // its held samples at or over MAX_TALK_SPEECH_ENVELOPE, until
+                                                   // heard, and the last sample's envelope
     uint16_t level_bins[MAX_TALK_LEVEL_BINS];
     bool levels_taken;                             // its log line written (max_talk_levels_take)
     char notice[MAX_TALK_NOTICE_BYTES]; uint32_t notice_until; bool notice_on;
