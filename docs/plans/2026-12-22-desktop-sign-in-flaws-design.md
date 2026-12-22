@@ -14,7 +14,8 @@ computer never gets it, and the sign-in fails at 2 minutes.
 - `_request` lets it go at the computer's first answer. The computer hands a callback to the login once, however often it arrives, so
   the redirect is delivered once.
 - `takesWithin` still ends it after 2 minutes, so it is held no longer than with the panel open.
-- It is in memory only: in no file and no log. Sign-in frames are not logged (#5910).
+- It is in memory only: in no file and no log. Sign-in frames are not logged (`ws_conn.dart`), and a log file masks any `callback`
+  (#5910).
 
 ## 2. Copy link for Codex's System default
 
@@ -32,8 +33,9 @@ one-time code, which the computer takes. No change and no test (leader).
 ## Tests (red first)
 
 - `desktop/test/account_sign_in_test.dart`: "sends what the page gave no more" becomes "sends what the page gave until it is answered".
-  Caught with the line down, left, line back: the callback reaches the computer, then is sent no more.
-- `desktop/test/account_sign_in_panel_test.dart` or `accounts_flow_test.dart`: a person signs in, the page returns, the line is down, they
-  close the panel, the line comes back, and the computer gets the callback; macOS and Windows.
+  Caught with the line down, left, line back: the callback reaches the computer, then is sent no more. "a redirect left with nobody
+  taking it ends at its 2 minutes" keeps the old test's bound.
+- `desktop/test/accounts_flow_test.dart`: a person signs in, the page returns with the line down, they close the panel, the line comes
+  back, and the computer gets the callback once; macOS and Windows.
 
 Platforms: Desktop, macOS and Windows (and Linux, same code).

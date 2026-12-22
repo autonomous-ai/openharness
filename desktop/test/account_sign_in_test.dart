@@ -1001,7 +1001,12 @@ void main() {
         desk.async.flushMicrotasks();
         desk.leave();
         // For the time it had, and no cancel, as it may be finishing there.
-        desk.async.elapse(AccountSignIn.takesWithin);
+        desk.async.elapse(
+          AccountSignIn.takesWithin - const Duration(seconds: 1),
+        );
+        expect(desk.asked.last['callback'], _redirect);
+        expect(desk.over, 0);
+        desk.async.elapse(const Duration(seconds: 1));
         expect(desk.over, 1);
         expect(desk.cancels, isEmpty);
         desk.expectOver();
