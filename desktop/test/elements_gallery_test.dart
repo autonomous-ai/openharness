@@ -6,9 +6,11 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/accounts/account_lines.dart' show accountName;
+import 'package:harness/accounts/account_lines.dart'
+    show accountName, kRemove, kRemoveLine, kRemoving, removeTitle;
 import 'package:harness/accounts/account_note.dart';
-import 'package:harness/accounts/accounts_models.dart' show AccountEngine;
+import 'package:harness/accounts/accounts_models.dart'
+    show AccountEngine, EngineAccount;
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -26,6 +28,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/experimental_features.dart';
+import 'package:harness/settings/sections/accounts/account_menu.dart';
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
@@ -1560,6 +1563,28 @@ class _Gallery extends StatelessWidget {
               ),
             ],
           ),
+          section('account-remove', 'Remove an account: the confirm, in red', [
+            SizedBox(
+              width: 500,
+              height: 200,
+              child: AccountConfirm(
+                title: removeTitle(
+                  const EngineAccount(
+                    id: 'work',
+                    engine: AccountEngine.claude,
+                    isDefault: false,
+                    number: 2,
+                    name: 'Work',
+                  ),
+                ),
+                computer: 'Mac Studio',
+                line: kRemoveLine,
+                action: kRemove,
+                working: kRemoving,
+                danger: true,
+              ),
+            ),
+          ]),
           section(
             'footer',
             'The footer: every Claude account\'s percent and Codex\'s on the '

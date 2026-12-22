@@ -1087,7 +1087,7 @@ void main() {
       here,
     ) async {
       const said =
-          'Its conversations stay on disk, and a folder Harness made is signed out.';
+          'Its folder and sign-in are deleted. Its conversations stay.';
       final service = _Service();
       final desk = _Desk(tester, service, here: here);
       await desk.show();
@@ -1121,6 +1121,7 @@ void main() {
           {'error': 'SIGN_OUT_FAILED'},
           'Work is still signed in, so it stays. Try again.',
         ),
+        ({'error': 'FOLDER_NOT_REMOVED'}, "Couldn't remove Work. Try again."),
       ]) {
         service.refuse['accounts_remove'] = refusal;
         await desk.tap(remove);
