@@ -66,7 +66,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `commands`, at a limit; not at one | `<A> hit its limit (resets 3:45 pm) · 2 background commands will stop`; `2 background commands will stop` |
   | `other_copy` | `<B> already has another copy of this conversation`, with `<leave>` alone: a switch would be refused again |
   | `two_panes` | `This conversation is open somewhere else. Close it first.` |
-  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `The agent is still working. Try again.` |
+  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `The agent is still working. Try when it's done.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
   | `moved` with `unsure` | `Switched to <B>. Check that it went on.` |

@@ -359,7 +359,7 @@ String heldLine(
               : null,
         );
   return switch (held['why']) {
-    'working' => "$agent is working. Try when it's done.",
+    'busy' => busyLine(agent),
     'signed_out' => 'System default is signed out.',
     'commands' => '$agent has $commands background ${_noun(commands)} running.',
     _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
@@ -401,6 +401,13 @@ String? _computerError(Map<String, dynamic> answer, String computer) =>
 /// Leaves a limit as it is: with Claude Code's own menu open in the pane, which then goes on by itself at the reset, and
 /// anywhere else. The second also takes a line away that is about none.
 const kWait = 'Wait', kNotNow = 'Not now';
+
+/// What the agent at work is told to do, by the switch and by Remove alike: one line for one state (#6005). Another try
+/// at once would only be refused again.
+String busyLine(String agent) => "$agent is still working. Try when it's done.";
+
+/// Restarts the agent, as its pane does: offered where only a restart tells which account it is on (#6005).
+const kRestart = 'Restart';
 const kUseCodex = 'Use Codex';
 const kCancelSwitch = 'Cancel';
 
@@ -511,7 +518,7 @@ String? switchWhyLine(
     SwitchWhy.twoPanes =>
       'This conversation is open somewhere else. Close it first.',
     SwitchWhy.signedOut => _signInTo(name, computer),
-    SwitchWhy.busy => 'The agent is still working. Try again.',
+    SwitchWhy.busy => busyLine('The agent'),
     SwitchWhy.waited => "Its turn didn't end in 30 minutes. Try again.",
     SwitchWhy.disk => 'Not enough disk space to switch',
     SwitchWhy.wentBack =>

@@ -1333,9 +1333,11 @@ stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. 
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; so has
-`Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell).
-`The agent is still working. Try again.` is said only of an agent at work. `Couldn't switch just now. Try again.`
+disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again.
+`Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell),
+has `Restart`, the pane's own restart, and `Not now`; either closes the line. `The agent is still working. Try when it's
+done.` is said only of an agent at work, and Remove says the same of one it names: `Fix the login is still working. Try
+when it's done.` `Couldn't switch just now. Try again.`
 (something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
 `Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
 can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered no switch yet

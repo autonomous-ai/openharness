@@ -1234,6 +1234,7 @@ class _TerminalPageState extends State<TerminalPage>
     machineId: widget.machineId,
     agentId: widget.agentId,
     onUseCodex: (agent) => unawaited(_changeAgent(agent)),
+    onRestart: (agent) => unawaited(_restart(agent)),
   );
 
   /// The line above the mic, highest first: a two-second message (`✓ 1 yes`, or an error in red),
