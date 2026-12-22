@@ -55,6 +55,9 @@ export interface EngineAccountDeps {
   /** False: whether it is signed in only, without the session folders' scan (`lastUsedAt` null). The gateway's
    *  first-launch count asks this, once per installation (gateway/productUsage.ts). */
   lastUsed?: boolean
+  /** Told once for each status run of this ask's that Harness ended past its bound, as it ends: Codex's alone. Its caller
+   *  counts it (`account_status_codex_ended_by_harness`), with nothing of the run. */
+  statusEndedByHarness?: () => void
 }
 
 /** Not answered by then, it is unknown. */
@@ -79,7 +82,8 @@ const readJson = (path: string) => readFile(path).then(bytes => JSON.parse(setti
  * exit code. Then its end is watched: Claude Code's gets no signal, and one that stays is named in the log; Codex's still
  * running a minute after its answer is ended. With 4 of an engine still running an ask starts none.
  */
-async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string[], env: NodeJS.ProcessEnv, start = startEngine): Promise<EngineStatus> {
+async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string[], env: NodeJS.ProcessEnv, start = startEngine,
+  statusEndedByHarness?: () => void): Promise<EngineStatus> {
   if (unfinished[engine] >= MAX_UNFINISHED) return null
   let started: EngineProcess
   try {
@@ -101,7 +105,10 @@ async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string
     unfinished[engine]--
     clearTimeout(leaving)
     if (left) console.log(`[account] ${engine} status ended · pid ${pid}`)
-    else if (ending) console.log(`[account] ${engine} status ended by Harness · pid ${pid}`)
+    else if (ending) {
+      console.log(`[account] ${engine} status ended by Harness · pid ${pid}`)
+      statusEndedByHarness?.()
+    }
   })
   const leave = () => {
     left = true
@@ -186,7 +193,7 @@ function claudeStatusOf(output: string): ClaudeStatus | null {
   }
 }
 
-type StatusDeps = Pick<EngineAccountDeps, 'run' | 'start'>
+type StatusDeps = Pick<EngineAccountDeps, 'run' | 'start' | 'statusEndedByHarness'>
 
 /** What Claude Code itself says of its sign-in under [env], or null when it cannot say. Never to be logged: it names the
  *  account. */
@@ -195,7 +202,8 @@ export async function claudeStatus(env: NodeJS.ProcessEnv, { start, run = (...as
 }
 
 /** Whether Codex itself says it is signed in under [env], or null when it cannot say. */
-export async function codexSignedIn(env: NodeJS.ProcessEnv, { start, run = (...ask) => runEngineStatus(...ask, start) }: StatusDeps = {}): Promise<boolean | null> {
+export async function codexSignedIn(env: NodeJS.ProcessEnv,
+  { start, statusEndedByHarness, run = (...ask) => runEngineStatus(...ask, start, statusEndedByHarness) }: StatusDeps = {}): Promise<boolean | null> {
   const status = await run('codex', ['login', 'status'], env)
   return status ? status.code === 0 : null
 }
