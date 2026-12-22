@@ -194,6 +194,23 @@ WINDOWS_E2E_HARNESS_PATHS = (
     # build-bundle.mjs, fakeDial.ts greets with the firmware's version, reaper.ts starts reaperProcess.mjs.
     "cli/build-bundle.mjs", "devices/harness-device/firmware/version.txt", "cli/e2e/harness/reaperProcess.mjs",
 )
+# windows-e2e: what each file in windows.yml's e2e config (cli/vitest.e2e.windows.config.ts, `include`) proves through
+# the daemon it starts from the run's bundle, which no import walk finds, and what it imports from cli/src/ directly
+# that no other rule selects. By folder where it can. test_ci_plan holds every include file to an entry.
+WINDOWS_E2E_DRIVES = {
+    # The dial's devices, the cable and its app hosts, and the devices' pipe: their folder rules select them already.
+    "cli/e2e/dialWindows.e2e.ts": ("cli/src/devices/", "cli/src/cable/", "cli/src/lib/windows/"),
+    "cli/e2e/dialWindowsTools.e2e.ts": ("cli/src/lib/windows/", "cli/scripts/windows-dial-e2e/"),
+    "cli/e2e/dialWindowsAppSessions.e2e.ts": ("cli/src/cable/", "cli/src/devices/"),
+    # Accounts added, signed in and removed, through the service in the core's process (#5838 broke it unplanned).
+    "cli/e2e/accountsWindows.e2e.ts": ("cli/src/accounts/", "cli/src/services/accounts.ts",
+                                       "cli/src/lib/quotaReports.ts"),
+    # The switch, and the agent's own `harness accounts`, `switch` and `wait` with what they say of accounts.
+    "cli/e2e/accountSwitchWindows.e2e.ts": ("cli/src/accounts/", "cli/src/services/accounts.ts",
+                                            "cli/src/agentClient/accounts.ts", "cli/src/agentClient/switch.ts",
+                                            "cli/src/agentClient/accountEvents.ts",
+                                            "cli/src/agentClient/agentAccounts.ts"),
+}
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).
 WINDOWS_FOLLOWER_PATHS = ("cli/src/inboxEntry.ts", "cli/src/deviceClaude/inboxCommand.ts")
@@ -903,14 +920,15 @@ def windows_e2e(path):
     specs with what they import and the modules they test, the inbox follower its install check runs, what says what
     an engine's command does, the Store's pipe test with what it imports,
     and the dial desk bundle dialWindowsTools.e2e.ts builds and runs, with the harness and the testing helpers it and
-    windows.yml's e2e config run."""
+    windows.yml's e2e config run, and what that config's files drive through the daemon they start."""
     return windows_only(path) or not windows_docs(path) and (
         path.startswith(("cli/src/lib/windows/", "cli/src/devices/", "cli/src/cable/", "cli/hook/",
                          "website/src/app/flash-circle.ps1/", "cli/scripts/windows-dial-e2e/"))
         or re.match(r"plugins/harness-device[^/]*/", path) is not None
         or path in WINDOWS_SPEC_MODULES or path in WINDOWS_E2E_HARNESS_PATHS or path in WINDOWS_STORE_PIPE_PATHS
         or path in WINDOWS_FOLLOWER_PATHS or path in WINDOWS_ENGINE_PATHS or path in WINDOWS_SPEC_IMPORTS
-        or any(covers(spec, path) for spec in WINDOWS_SPECS))
+        or any(covers(spec, path) for spec in WINDOWS_SPECS)
+        or any(covers(entry, path) for entries in WINDOWS_E2E_DRIVES.values() for entry in entries))
 
 
 def listed(entry, path):
