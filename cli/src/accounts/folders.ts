@@ -170,26 +170,34 @@ export function createFolders({
     // and leaves the lists once the core says where its agents are (finishRemovals).
     for (const account of added('claude')) {
       if (!account.made) continue
-      try { if (await historyShared(account.home)) continue } catch (error) {
-        log(`[accounts] claude setup not brought · ${errorKind(error)}`)
-        continue
-      }
-      await setUp(account)
+      // The look is part of the step: a Remove that comes during it waits for the whole step.
+      await setting(account, async () => {
+        try { if (await historyShared(account.home)) return } catch (error) {
+          log(`[accounts] claude setup not brought · ${errorKind(error)}`)
+          return
+        }
+        await prepare(account)
+      })
     }
   }
 
   /** The person's setup, as far as it can come: without it the account is one all the same, and it is brought again before
    *  an agent moves there. */
-  async function setUp(account: Account): Promise<void> {
-    const run = (async () => {
-      try {
-        const launch = await env()
-        await prepareSetup(account, defaultFolder(account.engine, launch), { dataDir, env: launch })
-      } catch (error) { log(`[accounts] ${account.engine} setup failed · ${errorKind(error)}`) }
-    })()
+  const setUp = (account: Account): Promise<void> => setting(account, () => prepare(account))
+
+  /** [step] of [account]'s setup, which never rejects, in [settingUp] from its start: a Remove waits for it. */
+  async function setting(account: Account, step: () => Promise<void>): Promise<void> {
+    const run = step()
     settingUp.set(account.id, run)
     await run
-    settingUp.delete(account.id)
+    if (settingUp.get(account.id) === run) settingUp.delete(account.id)
+  }
+
+  async function prepare(account: Account): Promise<void> {
+    try {
+      const launch = await env()
+      await prepareSetup(account, defaultFolder(account.engine, launch), { dataDir, env: launch })
+    } catch (error) { log(`[accounts] ${account.engine} setup failed · ${errorKind(error)}`) }
   }
 
   /** What a session launches with, once the login shell has said its part: until then System default may be any folder. */
