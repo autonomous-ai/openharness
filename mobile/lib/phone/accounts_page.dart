@@ -363,7 +363,12 @@ class _ComputerAccounts extends StatelessWidget {
           Semantics(
             container: true,
             liveRegion: true,
-            child: _Line(changeError(_name), isError: true),
+            child: _Line(
+              accounts.changeNeedsUpdate(_id)
+                  ? updateLine(_name)
+                  : changeError(_name),
+              isError: true,
+            ),
           ),
         if (isAway)
           const _Line('Offline')
@@ -475,13 +480,17 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final actions = _actions(context, engine, account);
+    final detail = [
+      if (account.paused) kPaused,
+      ?usageLine(account, accounts.usageOf(account), DateTime.now()),
+    ].join(' · ');
     final idle = adding == null;
     // The computer signs in to an added account alone.
     final signsIn =
         !account.isDefault && account.state == AccountState.signedOut;
     final row = SettingsRow(
       title: accountTitle(account),
-      detail: usageLine(account, accounts.usageOf(account), DateTime.now()),
+      detail: detail.isEmpty ? null : detail,
       value: account.id == engine.newAgents ? kActive : null,
       // Under the words, as an account on another computer has it: at the row's right it cuts the name on a small
       // phone at a large text size.
@@ -656,7 +665,7 @@ class _ComputerAccounts extends StatelessWidget {
           value: limit,
           onTap: () => unawaited(_moveAll(context, engine, account)),
         ),
-      if (!account.isDefault) ...[
+      if (!account.isDefault)
         PhoneSheetAction(
           icon: LucideIcons.pencil300,
           label: kRename,
@@ -675,6 +684,14 @@ class _ComputerAccounts extends StatelessWidget {
             );
           },
         ),
+      // Whose it is: System default's too. One with none is nobody's account to keep out.
+      if (account.key != null)
+        PhoneSheetAction(
+          icon: account.paused ? LucideIcons.play300 : LucideIcons.pause300,
+          label: account.paused ? kResume : kPause,
+          onTap: () => unawaited(accounts.pause(_id, account, !account.paused)),
+        ),
+      if (!account.isDefault) ...[
         // One whose folder is gone has nowhere to sign in.
         if (account.state != AccountState.missing)
           PhoneSheetAction(

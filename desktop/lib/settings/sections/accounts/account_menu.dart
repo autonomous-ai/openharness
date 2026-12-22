@@ -16,13 +16,14 @@ import '../../../widgets/terminal_prompt.dart';
 import 'computer_accounts.dart' show AccountMoves, MoveAllRow, kNoMoves;
 import 'keyed_menu.dart';
 
-/// The ⋯ of an account. System default can be used, and nothing else: it has no name of its own, can't be removed, and
-/// the computer signs it in nowhere.
+/// The ⋯ of an account. System default can be used and paused, and nothing else: it has no name of its own, can't be
+/// removed, and the computer signs it in nowhere.
 class AccountMenu extends StatelessWidget {
   const AccountMenu({
     super.key,
     required this.account,
     required this.onUse,
+    required this.onPause,
     required this.onRename,
     required this.onSignIn,
     required this.onRemove,
@@ -35,6 +36,9 @@ class AccountMenu extends StatelessWidget {
 
   /// Null: it is in use already, or can't be.
   final VoidCallback? onUse;
+
+  /// Pauses it, or resumes one that is paused. Null: nobody has signed in to it, so it is no account yet.
+  final VoidCallback? onPause;
   final VoidCallback onRename, onSignIn, onRemove;
   final AccountMoves moves;
 
@@ -54,12 +58,21 @@ class AccountMenu extends StatelessWidget {
           detail: moveAll.detail,
           onPressed: moveAll.run,
         ),
-      if (!account.isDefault) ...[
+      if (!account.isDefault)
         AppMenuItem(
           label: kRename,
           focusNode: onUse == null && moveAll == null ? first : null,
           onPressed: onRename,
         ),
+      if (onPause case final pause?)
+        AppMenuItem(
+          label: account.paused ? kResume : kPause,
+          focusNode: onUse == null && moveAll == null && account.isDefault
+              ? first
+              : null,
+          onPressed: pause,
+        ),
+      if (!account.isDefault) ...[
         // One whose folder is gone has nowhere to sign in.
         if (account.state != AccountState.missing)
           AppMenuItem(label: kSignInAgain, onPressed: onSignIn),

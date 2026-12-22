@@ -271,7 +271,7 @@ export function createAutomatic(deps: AutomaticDeps): {
     if (look.state === 'unknown') return done(run, agentId, undefined)
     // Checked first: a Now switch stops the turn before it finds that the account can't take it. Any other reason is the switch's,
     // which waits out one of a moment, as just after a restart.
-    const no = await switcher.check(found.row, run.to, look.commands)
+    const no = await switcher.check(found.row, run.to, look.commands, 'tap')
     if (!here()) return
     if (no && TAKES_NONE.has(no.why)) return stays(run, agentId, no.why)
     waiting.delete(agentId)

@@ -28,14 +28,15 @@ const AccountMoves kNoMoves = (up: null, down: null);
 /// `Move all agents here` of an account (#5820). [run] null: it is at its limit, which [detail] says with its reset.
 typedef MoveAllRow = ({VoidCallback? run, String? detail});
 
-/// The ⋯ of one account. [onUse] has new agents start on it; null: they do already, or it can't be used. Null: there is
-/// nothing to do with it.
+/// The ⋯ of one account. [onUse] has new agents start on it; null: they do already, or it can't be used. [moveAll]: its
+/// `Move all agents here`. [onPause] pauses or resumes it; null: it has no key. Null: there is nothing to do with it.
 typedef AccountMenuSlot = Widget? Function(
   AccountsComputer computer,
   EngineAccount account,
   AccountMoves moves,
   VoidCallback? onUse,
   MoveAllRow? moveAll,
+  VoidCallback? onPause,
 );
 
 /// Signs in to [account] on [computer]. Answers the error to show under the rows, or null.
@@ -431,6 +432,17 @@ class _EngineState extends State<_Engine> {
                   detail: limited
                       ? withReset('Limited', account.limitedUntil, widget.now)
                       : null,
+                ),
+          account.key == null
+              ? null
+              : () => unawaited(
+                  _change(
+                    widget.accounts.pause(
+                      computer.id,
+                      account,
+                      !account.paused,
+                    ),
+                  ),
                 ),
         ),
         below: moving == null || moving.to != account.id

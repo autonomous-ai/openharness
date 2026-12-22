@@ -8,13 +8,17 @@ import 'accounts_models.dart';
 /// The account new agents start on.
 const kActive = 'Active';
 const kRename = 'Rename', kMoveUp = 'Move up', kMoveDown = 'Move down';
+const kPause = 'Pause', kResume = 'Resume', kPaused = 'Paused';
+
+/// A stopped agent's line where only paused accounts are left.
+const kOthersPaused = 'Others are paused';
 const kAccountName = 'Account name';
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
 /// The account's automatic switch (the Desktop's `switch_toggle.dart` and `experimental_features.dart`).
 const kSwitchAccounts = 'Switch accounts automatically';
 const kSwitchAccountsLine =
-    'At a usage limit, agents move to the next account in this order and carry on.';
+    'At a usage limit, agents move to the account whose limit resets soonest, and carry on.';
 const kSwitchWarning =
     'The labs may treat this as avoiding their limits and lock the account.';
 const kBeta = 'Beta', kRefresh = 'Refresh';
@@ -217,10 +221,11 @@ String stayedWhy(SwitchWhy? why, String to) => switch (why) {
   SwitchWhy.noRoom => '$to hit its limit',
   SwitchWhy.historyApart => 'History on another disk',
   SwitchWhy.notReady => "$to isn't ready yet",
+  SwitchWhy.paused => '$to is paused',
   SwitchWhy.unsure || null => "Couldn't switch",
 };
 
-/// Why a rename, a move or a pick was not kept.
+/// Why a rename, a Pause, a move or a pick was not kept.
 String changeError(String computer) =>
     "Couldn't change it on $computer. Try again.";
 
@@ -322,6 +327,10 @@ String? agentAccountLine(
       limit,
       if (state.commands > 0) _commandsLine(state.commands),
     ].join(' · '),
+    AgentAccountShow.none when state.paused => [
+      limit,
+      kOthersPaused,
+    ].join(' · '),
     AgentAccountShow.none => [
       _everyLimited(engine),
       if (reset != null)
@@ -381,6 +390,7 @@ String? switchWhyLine(
       '$first keeps its history on another disk. Still on ${from ?? 'this account'}.',
     // Its history is linked at the next try.
     SwitchWhy.notReady => "$first isn't ready yet. Try again.",
+    SwitchWhy.paused => '$first is paused',
   };
 }
 
