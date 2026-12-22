@@ -7,7 +7,7 @@
 //     migrate-db's and docs-pass's pages; page-working-start: auth-refactor's before its first step (no live step, no
 //     count);
 //     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with eleven more lines after a 2-row drag;
-//     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
+//     talk-listening, talk-sending: Talk from auth-refactor's page, 8 s in, before and after the send tap;
 //     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
 //     overview-ghostty: page 1 under Ghostty;
 //     overview-99: the Overview of 7 agents under Harness, its count drawn as 99 (the roster holds 32; the column's
@@ -35,6 +35,7 @@
 
 // A fixed clock, so the working clock and the ages read the same on every run.
 #define NOW 1000000u
+#define TALK_MS (MAX_TALK_WAVE * MAX_TALK_WAVE_MS)   // Talk's fixtures: one sample a bar, the wave full
 
 static pod_model_t m;
 static max_feed_t f;
@@ -224,11 +225,11 @@ static const char *needs(const char *name)
         if (max_feed_talk_tap(&f, false, false, T_PRESS + 3000) != MAX_TALK_DO_SEND) return "the tap did not send";
         max_feed_voice_result(&f, true, false, "Didn't catch that", T_PRESS + 4000);
     }
-    if (!strcmp(name, "card-reply-talk")) {   // as talk(): 7 s in, at the same spread of levels
-        if (!reply(NOW - 7000)) return "the Reply is not listening";
-        for (unsigned k = 1; k <= 70; k++)
+    if (!strcmp(name, "card-reply-talk")) {   // as talk(): a whole wave in, at the same spread of levels
+        if (!reply(NOW - TALK_MS)) return "the Reply is not listening";
+        for (unsigned k = 1; k <= MAX_TALK_WAVE; k++)
             max_feed_talk_tick(&f, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)},
-                               NOW - 7000 + k * 100);
+                               NOW - TALK_MS + k * MAX_TALK_WAVE_MS);
     }
     max_feed_card_tick(&f, NOW);
     max_feed_screen(&f, &screen);
@@ -336,16 +337,18 @@ static const char *tabs_page(const char *name)
                : "the tab picker is not on the glass";
 }
 
-// Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears the speech trace, so
-// the wave and the clock read the same on every run. False when Talk is not listening.
+// Talk from the open page: the mic opens a whole wave before now (8 s), then a render step every 100 ms hears the
+// speech trace, so every bar holds a level and the wave and the clock read the same on every run. False when Talk is
+// not listening.
 static bool talk(void)
 {
-    if (max_talk_start(&f.talk, pod_model_find(&m, f.page_agent), false, NOW - 7000) != MAX_TALK_DO_BEGIN)
+    if (max_talk_start(&f.talk, pod_model_find(&m, f.page_agent), false, NOW - TALK_MS) != MAX_TALK_DO_BEGIN)
         return false;
-    max_talk_begun(&f.talk, true, NOW - 7000);
-    max_talk_tick(&f.talk, &(max_voice_t){.open = true}, NOW - 7000);
-    for (unsigned k = 1; k <= 70; k++)
-        max_talk_tick(&f.talk, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)}, NOW - 7000 + k * 100);
+    max_talk_begun(&f.talk, true, NOW - TALK_MS);
+    max_talk_tick(&f.talk, &(max_voice_t){.open = true}, NOW - TALK_MS);
+    for (unsigned k = 1; k <= MAX_TALK_WAVE; k++)
+        max_talk_tick(&f.talk, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)},
+                      NOW - TALK_MS + k * MAX_TALK_WAVE_MS);
     return f.talk.phase == MAX_TALK_LISTENING;
 }
 

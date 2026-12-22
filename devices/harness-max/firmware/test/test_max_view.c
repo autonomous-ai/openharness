@@ -2683,7 +2683,10 @@ static void test_talk_sending(void)
     check_talk_frame("claude", POD_SCENE_SEND, "auth-refactor", "Sending", "0:07");
     CHECK(text_run(&mx_sb_30, "Listening") == NULL);
     check_dots(base + 600);
-    CHECK(glint_of(12, base + 600) != DOTS && glint_of(0, base + 600) == DOTS && glint_of(BARS - 1, base + 600) == DOTS);
+    // 600 ms into a pass the glint's head is on dot 24 (168 ms into its 170 ms rise, 98 % mint); dot 0 has faded and the
+    // last has not begun.
+    CHECK(glint_of(24, base + 600) == mix_of(MINT, DOTS, 98) && glint_of(0, base + 600) == DOTS &&
+          glint_of(BARS - 1, base + 600) == DOTS);
     for (int i = 0; i < s.count; i++) CHECK(!(ht_run_bounds(&s.runs[i]).w == 4 && ht_run_bounds(&s.runs[i]).h > 4));
     check_talk_hits("auth-refactor", true);
 
