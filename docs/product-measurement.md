@@ -196,6 +196,29 @@ each stop that was offered another account, `account_offered_<claude|codex>`, an
   label, no room, the 10 minutes, a Codex agent) is in neither, so `agent` `refused` reads low.
 - `auto` is the automatic setting, which nothing has yet.
 
+## Account add, sign-in and remove
+
+The daemon counts each account add, sign-in and remove as it ends, so every app that asks for one is counted alike,
+once: `account_add_<claude|codex>_<ok|too_many|failed>`, `account_sign_in_<claude|codex>_<done|failed|refused|expired|cancelled|not_started>`
+and `account_remove_<claude|codex>_<ok|in_use|failed>` (#5944). Read the last word so:
+
+- Add: `ok` only when a new account was made; a retry of the same add returns that account and counts nothing.
+  `too_many` is the account limit, `failed` anything else that went wrong. A request refused before any attempt
+  (invalid, a refused folder, not the owner) counts nothing.
+- Sign in: one count per sign-in, when it ends. `done` the engine signed in; `failed` it exited with an error or the
+  redirect could not be handed back; `refused` the page was not the engine's own or none came; `expired` the 15
+  minutes ran out; `cancelled` the person cancelled it or Try again replaced it; `not_started` the engine could not
+  start. An account's sign-in and System default's share these names. Polls, a repeat after `done`, a read of the
+  saved state, a refusal before any sign-in starts (one already running, not the owner, no such account) and a
+  sign-in ended because its account was removed count nothing.
+- Remove: `ok` the account is gone; `in_use` an agent uses it or is switching to it; `failed` its sign-out failed or
+  took too long, or anything else went wrong. A remove answered `NOT_FOUND` counts nothing: an app retries a remove
+  that already worked, and a gone account's engine is not known.
+
+Each is a name and a day's total, with no account, email, path, computer or error text. They go by the product usage
+report: on the computer, per UTC day, while signed in and sharing is on, days older than 35 dropped; on the backend,
+one total per day and name, kept 396 days.
+
 ## Runtime and storage budget
 
 Desktop/CLI health adds separate marginal totals for the numeric public release and broad OS
