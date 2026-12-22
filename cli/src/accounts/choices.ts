@@ -25,9 +25,10 @@ import type { Account, AccountEngine, AccountState, Cooldown, Identity, Stop, Us
  *  agent's own engine is left.
  *
  *  `state` is for a frame that a guest may see, so it holds ids and codes only. `choice` with `to` is a switch to it, and
- *  `none` has there whose reset is first. `choice` with neither `to` nor `why` is the stop alone, with nothing known to go
- *  to, so that its person hears of it once. `choice` with `why: 'signed_out'` is a sign-in: in the folder `to`, or of the
- *  account `elsewhere`, by its key, which is signed in on another computer and on no folder here. */
+ *  `none` has there whose reset is first, or with `paused` its own reset alone. `choice` with neither `to` nor `why` is the
+ *  stop alone, with nothing known to go to, so that its person hears of it once. `choice` with `why: 'signed_out'` is a
+ *  sign-in: in the folder `to`, or of the account `elsewhere`, by its key, which is signed in on another computer and on no
+ *  folder here. */
 export interface Choice { agentId: string; stop: Stop; model: string | null; state: AccountState; codex: boolean; elsewhere?: string }
 
 export interface ChoiceDeps extends DefaultsDeps {
@@ -155,8 +156,9 @@ export function createChoices(deps: ChoiceDeps): Choices {
     const limits = [...store.cooldowns(at), limit], paused = store.paused(engine)
     const next = nextAccount({ key, model }, candidates, limits, at, paused)
     its.again = next.to === null ? next.firstReset?.until ?? Infinity : Infinity
+    const isSpent = (other: string): boolean => other === key || blocked(other, model, limits, at) !== null
     // The person keeps a paused one out of every "next": not offered to sign in to, nor waited on as one that may have room.
-    const isOut = (other: string): boolean => other === key || paused.has(other) || blocked(other, model, limits, at) !== null
+    const isOut = (other: string): boolean => paused.has(other) || isSpent(other)
     if (next.to) {
       const commands = await round.of('commands not counted', () => deps.commands(row))
       return show(its, { ...chosen, state: { show: 'choice', ...base, to: next.to.id, ...resetsAt, ...(commands ? { commands } : {}) } })
@@ -169,8 +171,9 @@ export function createChoices(deps: ChoiceDeps): Choices {
       })
     }
     // One of them may have room, so it can't be said that all are at their limit.
-    const unknown = candidates.filter((each) => each.identity.state === 'unknown' && each.account.id !== account.id
-      && (each.account.key === null || !isOut(each.account.key)))
+    const unknownOf = (out: (key: string) => boolean): Candidate[] => candidates.filter((each) => each.identity.state === 'unknown'
+      && each.account.id !== account.id && (each.account.key === null || !out(each.account.key)))
+    const unknown = unknownOf(isOut)
     if (unknown.length) {
       const offered = its.shown?.state.show === 'choice' && its.shown.state.to
       return unknown.some((each) => each.account.id === offered) ? undefined : show(its, alone)
@@ -181,12 +184,13 @@ export function createChoices(deps: ChoiceDeps): Choices {
     if (!others && store.list(engine).every((each) => each.key === null || each.key === key)) return show(its, alone)
     const codex = engine === 'claude' && hasRoom(await round.candidates('codex'), store.cooldowns(at), at, store.paused('codex'))
     if (!isOpen(its)) return
-    show(its, { ...chosen, codex, state: {
-      show: 'none', ...base, ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}),
-      ...(next.paused ? { paused: true } : {}),
-    } })
-    // Not every account is at its limit: the person paused the others.
-    if (next.paused) return
+    // Not every account is at its limit where a Pause is all that kept one from being offered or waited on.
+    const byPause = next.paused || toSignIn(engine, candidates, isSpent) !== null || unknownOf(isSpent).length > 0
+    show(its, { ...chosen, codex, state: byPause
+      // Its line names its own limit, so the reset is its own: one of another account would be said as its.
+      ? { show: 'none', ...base, ...resetsAt, paused: true }
+      : { show: 'none', ...base, ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) } })
+    if (byPause) return
     if (!its.saidAllLimited) tell(() => deps.allLimited(stop))
     its.saidAllLimited = true
   }

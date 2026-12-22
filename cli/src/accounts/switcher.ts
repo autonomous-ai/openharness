@@ -973,10 +973,11 @@ export function createSwitcher(deps: SwitchDeps): {
       throw await deps.offers(job.row, to) ? refused(job, 'busy') : new Over(next.to ? 'refused' : 'no_account', null)
     }
     if (next.to) return next.to
-    throw new Over('no_account', {
-      ...shown(job, 'none'), ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}),
-      ...(next.paused ? { paused: true } : {}),
-    })
+    const its = job.stop?.resetsAt ?? null
+    throw new Over('no_account', next.paused
+      // Its row names its own limit, so the reset is its own: one of another account would be said as its.
+      ? { ...shown(job, 'none'), ...(its === null ? {} : { resetsAt: its }), paused: true }
+      : { ...shown(job, 'none'), ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) })
   }
 
   async function cool(spent: readonly Cooldown[]): Promise<void> {

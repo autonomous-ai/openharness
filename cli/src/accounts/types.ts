@@ -98,7 +98,8 @@ export type SwitchWaits = 'turn' | 'queue'
  *  has `stop` after a limit alone. `commands`: of `waiting`, the background commands that run now, which a Now stops; of
  *  `moved`, those it stopped. `uncounted`: of `waiting`, its background commands can't be counted here (Windows), and a Now
  *  stops any it runs. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after.
- *  `paused`: of `none`, only a Pause kept an account from being offered, so not every account is at its limit (#5904). */
+ *  `paused`: of `none`, only a Pause kept an account from being offered, so not every account is at its limit (#5904); its
+ *  `resetsAt` is then the agent's own, and it has no `to`. */
 export interface AccountState {
   show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
   stop?: string
