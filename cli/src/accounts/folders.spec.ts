@@ -382,8 +382,8 @@ describe('at a start', () => {
     expect([existsSync(account.home), existsSync(setupRecord(account))]).toEqual([false, false])
   }, SLOW)
 
-  // The other way round: a step that came once the Remove was past its wait wrote into the folder it deletes, and a record
-  // written after the Remove forgot its own would be the next account's at that path, which has its id.
+  // The other way round: a step that came once the Remove was past its wait wrote into the folder it deletes, and a
+  // record written after the Remove forgot its own would be the next account's at that path, which has its id.
   it('an account a Remove is taking off gets no setup step', async () => {
     hasSetup()
     const account = await made(), walking = held(), walked = held()
@@ -822,8 +822,8 @@ describe('a folder made that nobody signed in to, taken away', () => {
     expect([there('claude'), added('claude'), walks]).toEqual([[], [], 1])
   }, SLOW)
 
-  // The take-away forgets its record. A folder made next at its path would have its id (store.ts `look`), and the Remove,
-  // whose delete comes after, would sign out and delete the new account.
+  // The take-away forgets its record. A folder made next at its path would have its id (store.ts `look`), and the
+  // Remove, whose delete comes after, would sign out and delete the new account.
   it('an account made while a Remove of it waits for its delete is never that Remove\'s', async () => {
     const account = await adding(), walking = held(), walked = held(), signedOut = held()
     let walks = 0, ends = 0

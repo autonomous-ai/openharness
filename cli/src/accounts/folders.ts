@@ -120,9 +120,9 @@ export function createFolders({
   const making = new Map<string, Promise<Made>>()
   /** The removals under way, by account: [atStart], the start's own. */
   const removing = new Map<string, { atStart: boolean; run: Promise<object> }>()
-  /** The paths of the accounts those found, until each is over. A take-away under way may forget such a record meanwhile
-   *  ([takeUnusedOne]): a folder made then at its path would have its id (store.ts `look`), and that Remove would sign it
-   *  out and delete it. None is made at one. */
+  /** The paths of the accounts those found, until each is over. A take-away under way may forget such a record
+   *  meanwhile ([takeUnusedOne]): a folder made then at its path would have its id (store.ts `look`), and that Remove
+   *  would sign it out and delete it. None is made at one. */
   const leaving = new Set<string>()
   /** The setups on their way, by account. */
   const settingUp = new Map<string, Promise<void>>()
@@ -178,8 +178,8 @@ export function createFolders({
     // is one Harness made, by a sign-in (#5844): a folder of the person's that an earlier release took as one gets nothing,
     // and leaves the lists once the core says where its agents are (finishRemovals).
     for (const account of added('claude')) {
-      // Nor one a Remove takes off now, or took off since this list was read: its step would write into a folder that is no
-      // account's, and move the history it keeps. Asked in the same turn as the step starts: a Remove after it waits for it.
+      // Nor one a Remove takes off now, or took off since this list was read: its step would write into a folder that
+      // is no account's, and move the history it keeps. Asked in the turn its step starts in: a later Remove waits.
       if (!account.made || removing.has(account.id) || !find(account.id)) continue
       // The look is part of the step: a Remove that comes during it waits for the whole step.
       await setting(account, async () => {
