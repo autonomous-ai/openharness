@@ -48,6 +48,20 @@ next ask says so, as each ask is its own.
 Claude Code's own 8.5 s cut. A daemon that goes while a process runs: the output pipe closes (it has printed its answer), its own
 exit follows as before. Locks a killed process leaves are not ours.
 
+## Later: Codex's status is ended past its bound (#5995)
+
+Four `codex login status` runs on one Mac never ended, so all four places stayed taken and every later ask answered
+"unknown" until the daemon restarted. "Never signalled" protects a login being saved: Claude Code renews while it answers.
+Codex's status does not. By Codex's own source (`rust-v0.177.4`, `cli/src/login.rs`) it loads the config and the login and
+prints a line: it saves no renewal, takes no lock and reads no input. So ending it cuts no write.
+
+So a Codex status run still running 60 s after its answer is ended: `SIGTERM` to its own process group (`startEngine` starts
+it in a session of its own), then `SIGKILL` 5 s later. On Windows the runner is ended, and its job ends codex with it. Each
+signal is sent only while its end is not yet seen, so a reused pid is never signalled. A sign-in (`codex login`) runs in a
+session of its own and is never reached. Its end is logged once, `[account] codex status ended by harness · pid N`, and
+frees its place. The cap of 4 stays. If it cannot be signalled, it is left and logged as before. Claude Code's run is still
+never signalled.
+
 ## Constraints
 
 Core untouched. No login file named. Fake engines only. macOS, Linux, Windows (one small Node per ask on Windows, #4689). No
