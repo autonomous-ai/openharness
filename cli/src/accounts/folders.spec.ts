@@ -4,7 +4,7 @@ import {
 } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, delimiter, dirname, join } from 'node:path'
+import { basename, delimiter, dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { harnessPath } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
@@ -1347,6 +1347,19 @@ describe('an account removed', () => {
   })
 
   // A logout can outlast an app's wait, and the app then asks again.
+  // One folder listed by more than one text, all one account: Remove takes each off, as one left on the list would list the
+  // folder still.
+  it.each<[string, () => Promise<Account & { home: string }>]>([['Harness made', () => made()], ["of the person's", () => mine()]])(
+    'a folder %s, listed by its path, with a separator at its end and by a link: after Remove, none of them is', async (_, which) => {
+      const account = await which(), way = join(root, 'way')
+      symlinkSync(account.home, way, 'junction')
+      for (const text of [account.home + sep, way]) await link('claude', text)
+      await store.look()
+      expect(added('claude').map(({ id }) => id)).toEqual([account.id])
+      expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+      expect([account.home, account.home + sep, way].map((text) => listed('claude', text))).toEqual([false, false, false])
+    }, SLOW)
+
   it('asked twice at once: one logout and one walk, and both hear how it went', async () => {
     const account = await made(), walked = walks(), service = folders({ removeFolder: walked.removeFolder })
     expect(await Promise.all([service.remove(account.id, NONE, STAYS), service.remove(account.id, NONE, STAYS)])).toEqual([{ ok: true, stays: [] }, { ok: true, stays: [] }])
@@ -1366,6 +1379,15 @@ describe('an account removed', () => {
     rmSync(account.home, { recursive: true })
     expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
     expect([started, ended, added('claude'), listed('claude', account.home), store.removedFolders()]).toEqual([[], [], [], false, []])
+  })
+
+  // Gone, no text leads to it: the one that names it but for a separator at its end is still its own.
+  it('whose folder is gone, listed also with a separator at its end: neither stays listed', async () => {
+    const account = await made()
+    await link('claude', account.home + sep)
+    rmSync(account.home, { recursive: true })
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect([listed('claude', account.home), listed('claude', account.home + sep)]).toEqual([false, false])
   })
 
   it.each<[string, AccountEngine, string, boolean]>([
