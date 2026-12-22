@@ -102,7 +102,7 @@ it('with several that do not answer, a healthy folder is missed until one has', 
   await vi.waitFor(async () => expect((await answered(join(dir, 'c'), () => stat(join(dir, 'c')))).isDirectory()).toBe(true))
 }, 10_000)
 
-// Last: before the fix the place stays held, which leaves one turn fewer to the tests after it.
+// These two are last: without the fix each leaves its place held, a turn fewer for every test after it.
 it('an ask that throws at once lets its place be asked again', async () => {
   const place = folder('throws')
   const throws = (() => { throw new Error('bad') }) as () => Promise<string[]>

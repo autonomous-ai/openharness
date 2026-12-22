@@ -63,9 +63,9 @@ async function inTime<T>(question: Question, ask: () => Promise<T>, late?: (answ
   try { return await Promise.race([asked, tooLong]) } finally { clearTimeout(timer) }
 }
 
-/** What [ask] answers, a throw before its first await as a rejection: the turn is already held, and only a promise gives it
- *  back. Started at once, as a disk question is. A throw is a bug in who asks, so it is logged; a rejection is the disk's
- *  answer. Only its kind: the message may name a path. */
+/** What [ask] answers, and a throw as it is called as a rejection: the turn is already held, and only the promise's end gives
+ *  it back. Started at once, as a disk question is. Such a throw is a bug in who asks, so it is logged; a rejection is the
+ *  disk's answer. Only its kind: the message may name a path. */
 function started<T>(ask: () => Promise<T>): Promise<T> {
   try { return ask() } catch (error) {
     console.log(`[accounts] disk question threw at once · ${errorKind(error)}`)
