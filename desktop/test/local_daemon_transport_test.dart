@@ -13,6 +13,8 @@ import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/local_daemon_transport.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/test_home.dart';
+
 const _computerId = '0123456789abcdef0123456789abcdef';
 
 /// "No socket can exist" is the macOS and Linux data folder too long for one. Windows has no such
@@ -222,6 +224,18 @@ void main() {
           isWindows: false,
         ),
         isNull,
+      );
+    });
+
+    test('with no environment handed in, its folders and home are the test\'s (#5923)', () {
+      useEnvironment({
+        'HOME': '/h',
+        'USERPROFILE': '/h',
+        'ADAPTER_DATA_DIR': '/${'x' * 100}',
+      });
+      expect(
+        defaultDaemonSocketPath(1, isWindows: false, look: offLinux),
+        '/h/.harness/s/e50e7828cbafcbee/daemon-1.sock',
       );
     });
 
