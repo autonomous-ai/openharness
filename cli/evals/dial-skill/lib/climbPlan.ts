@@ -106,7 +106,8 @@ export function passArgs(p: Pass, codex: CodexPassFlags | null): string[] {
 }
 
 /** The runner's exec cap counts every exec the flow ever made, so a chunk's cap is those plus its own: two turns a
- *  case-rep and the probe. */
+ *  case-rep and the probe. A run once more after a rejected login is in none of them: it has room of its own beyond the cap
+ *  (lib/codexLedger.ts), which `execsIn` does not count either. */
 export function execCapOf(flowExecs: number, caseReps: number): number {
   return flowExecs + 2 * caseReps + 1
 }

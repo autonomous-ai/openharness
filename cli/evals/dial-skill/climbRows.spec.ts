@@ -159,6 +159,22 @@ describe('a climb flow\'s rows', () => {
     ])
   })
 
+  // run-eval.mjs runs a case whose login was rejected once more, and pauses its pass after a second: the login's, as an
+  // account limit is, not the case failing.
+  it('keeps running a case-rep whose login was rejected', () => {
+    const errors = Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'login_rejected'))
+
+    expect(pendingOf([], errors, ['a.codex'], 1)).toEqual([{ id: 'a.codex', reps: [0] }])
+  })
+
+  // lib/codexExec.ts writes auth_temp at a new .auth-* beside the shared login, likely the Codex app's refresh in flight,
+  // and the pass pauses: the login's, as an account limit is, not the case failing.
+  it('keeps running a case-rep whose run met a new .auth-* beside the login', () => {
+    const errors = Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'auth_temp'))
+
+    expect(pendingOf([], errors, ['a.codex'], 1)).toEqual([{ id: 'a.codex', reps: [0] }])
+  })
+
   it('drops a case-rep after three models the service swapped in, so a swapped service stops spending', () => {
     const errors = [
       ...Array.from({ length: 3 }, () => errorRow('a.claude.crowd', 0, 'serving_substitution')),
