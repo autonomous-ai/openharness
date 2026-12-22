@@ -122,7 +122,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
   })
   const lists = createProfileLists({ machineId: () => core.daemon.machineId(), own: ownAccount, accountHomes: store.homes })
-  const folders = createFolders({ store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home })
+  const folders = createFolders({
+    store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home,
+    addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
+    removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) },
+  })
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
     take: async (id) => {
@@ -664,7 +668,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!isText(id)) return INVALID
     // One on its way there isn't on it yet. From here on it is leaving: no switch goes to it (switcher.ts `fits`).
     const agents = switcher.goingTo(id)
-    if (agents.length) return { error: 'IN_USE', agents }
+    if (agents.length) {
+      // folders.remove counts its own ends. None for an id no added account has, as there: System default is none.
+      const engine = all().find(({ id: its, home }) => its === id && home !== null)?.engine
+      if (engine) core.count?.(`account_remove_${engine}_in_use`)
+      return { error: 'IN_USE', agents }
+    }
     const answer = await folders.remove(id, async () => eachOnce(await rows()), leave)
     if (!('ok' in answer)) return answer
     // Added again, it is read again.

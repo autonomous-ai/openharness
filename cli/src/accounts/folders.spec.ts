@@ -1700,3 +1700,73 @@ describe('an account removed', () => {
     ]))
   }, SLOW)
 })
+
+describe('is counted as it ends (#5944)', () => {
+  let counts: string[] = []
+  beforeEach(() => { counts = [] })
+  const counting = (over: Partial<FoldersDeps> = {}) => folders({
+    addEnded: (engine, end) => { counts.push(`${engine} ${end}`) },
+    removeEnded: (engine, end) => { counts.push(`${engine} ${end}`) },
+    ...over,
+  })
+  /** An account Harness made whose folder is gone, so that a remove wants no logout. */
+  async function gone(): Promise<Account & { home: string }> {
+    const account = await made()
+    rmSync(account.home, { recursive: true })
+    return account
+  }
+
+  it('an add made once: ok, and the same creationId again counts nothing', async () => {
+    const service = counting()
+    await service.make('claude', 'c1')
+    await service.make('claude', 'c1')
+    expect(counts).toEqual(['claude ok'])
+  })
+
+  it('the same add asked twice at once counts once', async () => {
+    const service = counting()
+    await Promise.all([service.make('claude', 'c1'), service.make('claude', 'c1')])
+    expect(counts).toEqual(['claude ok'])
+  })
+
+  it('an add with 32 already: too_many', async () => {
+    for (let i = 1; i <= 32; i++) {
+      mkdirSync(join(root, `linked-${i}`))
+      await linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
+    }
+    expect(await counting().make('claude', 'c1')).toEqual({ error: 'TOO_MANY' })
+    expect(counts).toEqual(['claude too_many'])
+  })
+
+  it.each<[string, FoldersDeps['lists']['link']]>([
+    ['refused', async () => ({ error: 'NOT_FOUND' })],
+    ['throws', async () => { throw new Error('gone') }],
+  ])('an add whose folder is not linked, as its link %s: failed', async (_, answer) => {
+    expect(await counting({ lists: { link: answer, unlink } }).make('codex', 'c1')).toEqual({ error: 'FAILED' })
+    expect(counts).toEqual(['codex failed'])
+  })
+
+  it('a remove: ok; in use: in_use; a sign-out that failed: failed; one that is none: nothing', async () => {
+    const used = await made('claude', 'used'), failing = await made('claude', 'failing'), removed = await gone()
+    expect(await counting().remove(used.id, async () => [row({ claudeHome: used.home })], STAYS)).toMatchObject({ error: 'IN_USE' })
+    expect(await counting({ shellAnswers: async () => false }).remove(failing.id, NONE, STAYS)).toEqual({ error: 'SIGN_OUT_FAILED' })
+    expect(await counting().remove(removed.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect(await counting().remove('nobody', NONE, STAYS)).toEqual({ error: 'NOT_FOUND' })
+    expect(counts).toEqual(['claude in_use', 'claude failed', 'claude ok'])
+  })
+
+  it('the same remove asked twice at once counts once', async () => {
+    const { id } = await gone(), service = counting()
+    expect(await Promise.all([service.remove(id, NONE, STAYS), service.remove(id, NONE, STAYS)])).toEqual([{ ok: true, stays: [] }, { ok: true, stays: [] }])
+    expect(counts).toEqual(['claude ok'])
+  })
+
+  it('a remove that throws once its account is found: failed, and it still throws; one that throws before: nothing', async () => {
+    const { id } = await gone()
+    const broken = Object.assign(new Error('full'), { code: 'ENOSPC' })
+    await expect(counting({ store: { ...store, look: async () => { throw broken } } }).remove(id, NONE, STAYS)).rejects.toBe(broken)
+    expect(counts).toEqual([])
+    await expect(counting().remove(id, async () => { throw broken }, STAYS)).rejects.toBe(broken)
+    expect(counts).toEqual(['claude failed'])
+  })
+})

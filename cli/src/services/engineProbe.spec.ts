@@ -14,8 +14,9 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { supportsFirstPrompt } from '../lib/engineLaunch.js'
 import type { EngineAvailability, probeEngines } from '../lib/engineProbe.js'
 import { EngineSignIns, SIGN_IN_PINS, type EngineLogin } from '../lib/engineSignIn.js'
+import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS } from '../lib/productUsageContract.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { startEngineProbe } from './engineProbe.js'
+import { startEngineProbe, type EngineProbeDeps } from './engineProbe.js'
 import { processCoreApi } from './processCoreApi.js'
 
 /** The real one, which a test may hold back. */
@@ -108,7 +109,7 @@ describe('which engines this machine has, asked before a create', () => {
   // Chat UI's Sign in (Pixel, 2026-11-26): the engine's own login on this computer, asked by its owner alone.
   it('signs an engine in for this computer\'s owner, and never for a guest', async () => {
     const read = vi.fn(async (payload: Record<string, unknown>) => ({ ok: true, state: 'page', asked: payload.engine }))
-    const requests = startEngineProbe(fakeCore(), { signIns: { read } })
+    const requests = startEngineProbe(fakeCore(), { signIns: () => ({ read }) })
     expect(await requests.engine_sign_in!({ operationId: 'op1', engine: 'claude' }, OWNER)).toEqual({ ok: true, state: 'page', asked: 'claude' })
     expect(await requests.engine_sign_in!({ operationId: 'op1', engine: 'claude' }, GUEST)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(read).toHaveBeenCalledTimes(1)
@@ -124,8 +125,8 @@ describe('an added account signed in, named by its id', () => {
   const folder = (name: string): string => { const path = join(root, name); mkdirSync(path, { recursive: true }); return path }
   const idOf = (home: string): string => (['claude', 'codex'] as const).flatMap((engine) => store.list(engine)).find((account) => account.home === home)!.id
   /** The service as the edge host runs it: the core it is given there knows no machine id and no agent. */
-  const requestsWith = (signIns: Pick<EngineSignIns, 'read'>) => startEngineProbe(processCoreApi(data, 'engineProbe'), { signIns })
-  const asks = (payload: Record<string, unknown>, asker: Asker = OWNER) => requestsWith({ read }).engine_sign_in!({ operationId: 'op1', ...payload }, asker)
+  const requestsWith = (signIns: NonNullable<EngineProbeDeps['signIns']>) => startEngineProbe(processCoreApi(data, 'engineProbe'), { signIns })
+  const asks = (payload: Record<string, unknown>, asker: Asker = OWNER) => requestsWith(() => ({ read })).engine_sign_in!({ operationId: 'op1', ...payload }, asker)
 
   beforeEach(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'account-sign-in-')))
@@ -211,7 +212,7 @@ describe('an added account signed in, named by its id', () => {
   })
 
   it('holds up none after it when the look at one fails', async () => {
-    const { engine_sign_in: signIn } = requestsWith({ read }), account = idOf(join(root, 'work'))
+    const { engine_sign_in: signIn } = requestsWith(() => ({ read })), account = idOf(join(root, 'work'))
     shell.fails = true
     const failed = expect(signIn!({ operationId: 'op1', account, start: true }, OWNER)).rejects.toThrow('fixture')
     const next = signIn!({ operationId: 'op2', account }, OWNER)
@@ -250,7 +251,7 @@ describe('an added account signed in, named by its id', () => {
     vi.mocked(readAccountFolder)
       .mockImplementationOnce(() => new Promise((resolve) => { answers = () => resolve(account) }))
       .mockImplementationOnce(async () => account)
-    const { engine_sign_in: signIn } = requestsWith({ read })
+    const { engine_sign_in: signIn } = requestsWith(() => ({ read }))
     const start = signIn!({ operationId: 'op1', account: 'a1', start: true }, OWNER)
     const cancel = signIn!({ operationId: 'op1', account: 'a1', cancel: true }, OWNER)
     await new Promise((resolve) => { setImmediate(resolve) })
@@ -278,7 +279,7 @@ describe('an added account signed in, named by its id', () => {
 
     beforeEach(() => {
       for (const mock of [start, replay, recorded]) mock.mockClear()
-      const { engine_sign_in: signIn } = requestsWith(new EngineSignIns(start, replay, undefined, recorded, recorded, recorded))
+      const { engine_sign_in: signIn } = requestsWith((ended) => new EngineSignIns(start, replay, undefined, recorded, recorded, recorded, undefined, ended))
       ask = (payload) => signIn!({ operationId: 'op1', ...payload }, OWNER)
     })
 
@@ -286,6 +287,19 @@ describe('an added account signed in, named by its id', () => {
       const account = idOf(join(root, 'team'))
       for (const engine of ['codex', 'claude', null]) expect(await ask({ account, engine, start: true })).toEqual({ error: 'INVALID_REQUEST' })
       expect(start).not.toHaveBeenCalled()
+    })
+
+    it('counts a sign-in as it ends, an account\'s and System default\'s alike, by name alone (#5944)', async () => {
+      const count = vi.fn()
+      const { engine_sign_in: signIn } = startEngineProbe(fakeCore({ dataDir: data, count }),
+        { signIns: (ended) => new EngineSignIns(start, replay, undefined, recorded, recorded, recorded, undefined, ended) })
+      expect(await signIn!({ operationId: 'op1', account: idOf(join(root, 'team')), start: true }, OWNER)).toEqual({ ok: true, state: 'starting' })
+      login.emit('close', 0)
+      expect(await signIn!({ operationId: 'op2', engine: 'codex' }, OWNER)).toEqual({ ok: true, state: 'starting' })
+      login.emit('close', 0)
+      expect(start).toHaveBeenCalledTimes(2)
+      expect(count.mock.calls).toEqual([['account_sign_in_codex_done'], ['account_sign_in_codex_done']])
+      expect(PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS).toContain('account_sign_in_codex_done')
     })
 
     it('one removed while its page is open takes no redirect', async () => {

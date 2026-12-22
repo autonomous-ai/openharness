@@ -129,11 +129,12 @@ export function runWorkspacesService(options: WorkspacesServiceOptions): Service
   const renamed = (agentId: string): void => { void core?.query('branchNamed', { agentId }).catch(() => {}) }
   const api = workspacesCoreApi(options.dataDir, { live: () => live }, renamed)
   api.agents.follow = lifecycle.follow
-  api.usage = processCoreApi(options.dataDir, 'workspaces', {
+  // Its usage and counts are the light services' (processCoreApi.ts); the rest of its API is its own.
+  const light = processCoreApi(options.dataDir, 'workspaces', {
     ask: (query, payload) => core?.query(query, payload) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
-  }).usage
-  // A count the core cannot take now is lost: counters are measures, never state.
-  api.count = metric => { void core?.query('count', { metric }).catch(() => {}) }
+  })
+  api.usage = light.usage
+  api.count = light.count
   const answers = (options.start ?? startWorkspaces)(publisher.scope(api), ports) ?? {}
   if (!ports.workspaces) throw new Error('workspaces did not start')
   const workspaces = ports.workspaces

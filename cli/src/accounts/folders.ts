@@ -55,7 +55,13 @@ export interface FoldersDeps {
   unlinkHarnessLinks?: typeof unlinkHarnessLinks
   /** The start's look at whether a Claude Code account's history is System default's already: a spec's own waits. */
   isShared?: typeof isShared
+  /** How each add and each remove ended, once each: a repeat that [once] merges, or of a [creationId] made before, is none. */
+  addEnded?: (engine: AccountEngine, end: AddEnd) => void
+  removeEnded?: (engine: AccountEngine, end: RemoveEnd) => void
 }
+
+export type AddEnd = 'ok' | 'too_many' | 'failed'
+export type RemoveEnd = 'ok' | 'in_use' | 'failed'
 
 export interface Folders {
   /** A new folder of Harness's, linked, with the person's setup in it. Not signed in. Asked again with the [creationId] it
@@ -116,7 +122,7 @@ type NotRemoved = { error: 'SIGN_OUT_FAILED' | 'FOLDER_NOT_REMOVED' }
 export function createFolders({
   store, door, lists, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
   signOutMs = SIGN_OUT_MS, removeFolder: walk = removeFolder, unlinkHarnessLinks: unlinkLinks = unlinkHarnessLinks,
-  isShared: historyShared = isShared,
+  isShared: historyShared = isShared, addEnded = () => {}, removeEnded = () => {},
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
   const making = new Map<string, Promise<Made>>()
@@ -164,12 +170,17 @@ export function createFolders({
         if ('error' in linked) throw Object.assign(new Error('not linked'), { code: linked.error })
         return store.add(engine, linked.path)
       })
-      if (!account) return { error: 'TOO_MANY' }
+      if (!account) {
+        addEnded(engine, 'too_many')
+        return { error: 'TOO_MANY' }
+      }
       await setUp(account)
+      if (made) addEnded(engine, 'ok')
       return { account }
     } catch (error) {
       log(`[accounts] ${engine} folder not made · ${errorKind(error)}`)
       if (made) await takeBack(made, mark)
+      addEnded(engine, 'failed')
       return { error: 'FAILED' }
     }
   }
@@ -263,13 +274,21 @@ export function createFolders({
     return answer === true
   }
 
+  /** Counted only once its account is found: a gone one's engine is not known, and an app that asks again reads NOT_FOUND
+   *  as done. */
   async function removeOne<L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>, leave: Leave<Added, L>,
     atStart: boolean): Promise<Removed | L> {
     await store.look()
     const account = find(id)
     if (!account) return { error: 'NOT_FOUND' }
     leaving.add(account.home)
-    try { return await removeFound(account, rows, leave, atStart) } finally { leaving.delete(account.home) }
+    let answer: Removed | L
+    try { answer = await removeFound(account, rows, leave, atStart) } catch (error) {
+      removeEnded(account.engine, 'failed')
+      throw error
+    } finally { leaving.delete(account.home) }
+    removeEnded(account.engine, 'ok' in answer ? 'ok' : answer.error === 'IN_USE' ? 'in_use' : 'failed')
+    return answer
   }
 
   async function removeFound<L extends { error: string }>(account: Added, rows: () => Promise<readonly AgentView[]>,

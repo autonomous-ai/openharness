@@ -18,7 +18,7 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
+import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createSavedHomeRequest } from '../core/agents/lifecycle.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
@@ -987,6 +987,46 @@ describe('an account', () => {
     ['accounts_add', { engine: 'claude', creationId: '' }], ['accounts_remove', {}],
   ])('%s of %j is no request', async (type, payload) => {
     expect(await started().ask(type, payload)).toEqual({ error: 'INVALID_REQUEST' })
+  })
+
+  describe('add and remove counts (#5944)', () => {
+    const changes = () => counted.filter((metric) => /^account_(add|remove)_/.test(metric))
+
+    it('an add and a remove are counted under their names, and nothing else (#5944)', async () => {
+      const service = started()
+      const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
+      expect(await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })).toEqual({ account })
+      rmSync(account.home, { recursive: true })
+      expect(await service.ask('accounts_remove', { id: account.id })).toEqual({ ok: true })
+      expect(counted).toEqual(['account_add_claude_ok', 'account_remove_claude_ok'])
+      for (const metric of counted) expect(PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS).toContain(metric)
+    })
+
+    it("a refused add, a remove of none, and one not the owner's count nothing", async () => {
+      link('work')
+      const service = started(), guest: Asker = { local: false, owner: false, guest: 'kim@example.invalid' }
+      expect(await service.ask('accounts_add', { engine: 'claude', path: ofHome('mine') })).toEqual({ error: 'FOLDER_REFUSED' })
+      for (const payload of [{ engine: 'claude' }, { engine: 'gemini', creationId: 'c' }, { engine: 'claude', creationId: '' }]) {
+        expect(await service.ask('accounts_add', payload)).toEqual({ error: 'INVALID_REQUEST' })
+      }
+      expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'NOT_FOUND' })
+      expect(await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' }, guest)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect(await service.ask('accounts_remove', { id: idOf('work') }, guest)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect(changes()).toEqual([])
+    })
+
+    it('a remove whose agents could not be listed: failed, and answered as before', async () => {
+      link('work')
+      let fails = false
+      const service = started({ rows: async () => { if (fails) throw new Error('no list'); return [] } })
+      await list(service)
+      fails = true
+      expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'INTERNAL' })
+      // None, and System default, which is no account to remove: NOT_FOUND before its agents are listed, and counted as none.
+      expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'NOT_FOUND' })
+      expect(await service.ask('accounts_remove', { id: idOf('claude default') })).toEqual({ error: 'NOT_FOUND' })
+      expect(changes()).toEqual(['account_remove_claude_failed'])
+    })
   })
 })
 
@@ -2543,6 +2583,7 @@ describe('an agent that stops at its limit', () => {
       await tap(id)
       await soon(() => expect(restarts).toHaveLength(1))
       expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ error: 'IN_USE', agents: ['one'] })
+      expect(counted).toContain('account_remove_claude_in_use')
       go()
       await isMoved()
     })

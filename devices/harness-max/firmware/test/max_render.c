@@ -138,8 +138,12 @@ static const char *needs(const char *name)
                          "of logins last week. · Suggest: keep it");
     ht_need_t rate = need("n2", "rate-limiter", "codex", HT_NEED_CARD, HT_NEED_VOICE, "",
                           "Limit by user or by IP? By user is fairer to teams behind one office IP.");
-    const ht_need_t perm = need("n3", "auth-refactor", "claude", HT_NEED_WAIT, 0, "Orca",
-                                "Claude needs your permission to use Bash: npm publish --tag next");
+    ht_need_t perm = need("n3", "auth-refactor", "claude", HT_NEED_WAIT, 0, "Orca",
+                          "Claude needs your permission to use Bash: npm publish --tag next");
+    // How long ago each was asked, as the daemon's ageSeconds (#5973): the card's corner reads 4m, 2m and 1h.
+    fix.age_s = 240;
+    rate.age_s = 120;
+    perm.age_s = 3600;
     max_feed_needs_on(&f, true, true, false);
     if (!strcmp(name, "bell-2")) {   // two rows that wait in Notices: neither takes the glass
         fix.take = rate.take = false;
@@ -186,6 +190,7 @@ static const char *needs(const char *name)
     // Claude Code's usage-limit menu (#5326) on a pane row, as the daemon words it (cli limitMenu.ts).
     ht_need_t menu = need("u1", "firmware-pro", "claude", HT_NEED_PANE, HT_NEED_PICK, "",
                           "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    menu.age_s = 1800;
     static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
     for (int i = 0; i < 3; i++) {
         menu.opt[i].key = (uint8_t)i;

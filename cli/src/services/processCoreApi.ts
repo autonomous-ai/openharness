@@ -16,6 +16,7 @@ import { usageTarget, usageTargetKey, usageSnapshot, validUsage, validUsageTarge
  */
 import { CONNECTOR_VAULT_OFF, CONVERSATIONS_OFF, DAEMON_UNKNOWN, DELIVERIES_OFF, LANE_OFF, OBSERVER_KEY_OFF, resolveAgent, TAB_KEY_OFF, TAB_RELAY_OFF, TERMINALS_OFF, WIFI_OFF, type AgentView, type CloudCore, type CoreApi, type DaemonAddress, type TerminalWatch } from '../core/api.js'
 import type { AgentDshContext } from '../lib/agentFrame.js'
+import { coreLinks } from './coreLinks.js'
 import type { turnsLink } from './turnsLink.js'
 
 type Payload = Record<string, unknown>
@@ -88,7 +89,6 @@ export const UNASKED = {
   wifi: CoreApi['wifi']
   lastTurn: CoreApi['transcripts']['lastTurn']
 }
-
 
 export function processCoreApi(dataDir: string, service: string, view: AgentsView = {}): CoreApi {
   const live = (): ShownAgent[] => view.live?.() ?? []
@@ -216,8 +216,9 @@ export function processCoreApi(dataDir: string, service: string, view: AgentsVie
     },
     wifi: UNASKED.wifi,
     // A service's counters (lib/serviceMetrics.ts), handed to the core (core/agentQueries.ts `count`), which refuses
-    // any other name. A count the core cannot take now is lost: counters are measures, never state.
-    count: (metric) => { void ask?.('count', { metric }).catch(() => {}) },
+    // any other name, over its own link when it asks nothing else. A count the core cannot take now is lost: counters
+    // are measures, never state.
+    count: (metric) => { void (ask ?? coreLinks.get(service)?.query)?.('count', { metric }).catch(() => {}) },
     // The cloud agents' doors (core/experimentQueries.ts): told to the core in order, never waited on. A core
     // that is not connected hears it all again when it is (services/cloudProcess.ts `republish`). A question's
     // id travels as `questionId`: `requestId` is the query's own, which the link writes over.
