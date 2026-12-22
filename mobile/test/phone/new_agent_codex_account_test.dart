@@ -26,6 +26,9 @@ class _Computer {
   /// Work is one of its accounts: false once it was removed.
   bool workListed = true;
 
+  /// Work was paused on the Accounts page.
+  bool workPaused = false;
+
   /// Personal was added, with its folder.
   bool personal = false;
 
@@ -49,7 +52,13 @@ class _Computer {
         'accounts': [
           accountJson('system'),
           if (workListed)
-            accountJson('work', number: 1, name: 'Work', state: workState),
+            accountJson(
+              'work',
+              number: 1,
+              name: 'Work',
+              state: workState,
+              paused: workPaused,
+            ),
           if (personal) accountJson('personal', number: 2, name: 'Personal'),
         ],
         'newAgents': newAgents,
@@ -264,6 +273,23 @@ void main() {
       await close(tester, app);
     });
   }
+  // A paused account is kept off every next account, never off the person's own pick (#5904): it is offered and
+  // picked, and says Paused, as its row on the Accounts page does.
+  testWidgets('a paused account says Paused, and a tap picks it', (
+    tester,
+  ) async {
+    computer.workPaused = true;
+    final (:app, conn: _) = await openNew(tester);
+    await openAccounts(tester);
+    final work = choice(tester, 'Work');
+    expect(work.enabled, isTrue);
+    expect(work.detail, 'Paused');
+    await tapInView(tester, find.text('Work', findRichText: true).last);
+    await frames(tester);
+    expect(accountRow(tester).value, 'Work');
+    await close(tester, app);
+  });
+
   Future<Json?> start(WidgetTester tester, EdgeConn conn) async {
     await tapInView(tester, find.text('Start'));
     await frames(tester, count: 20);

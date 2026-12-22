@@ -50,7 +50,8 @@ enum SwitchWhy {
   stopped('stopped'),
   noRoom('no_room'),
   historyApart('history_apart'),
-  notReady('not_ready');
+  notReady('not_ready'),
+  paused('paused');
 
   const SwitchWhy(this.code);
 
@@ -71,6 +72,7 @@ class AgentAccountState {
     this.uncounted = false,
     this.stoppedTurn = false,
     this.survivors = 0,
+    this.paused = false,
   });
 
   final AgentAccountShow show;
@@ -94,6 +96,9 @@ class AgentAccountState {
 
   /// The background commands still running after a switch made at once.
   final int survivors;
+
+  /// Of [AgentAccountShow.none]: an account would have been offered but for the person's Pause.
+  final bool paused;
 
   /// Null also for a state or a reason that only a newer Harness knows: nothing is said then, and nothing is offered.
   static AgentAccountState? read(Object? value) {
@@ -123,6 +128,7 @@ class AgentAccountState {
       uncounted: value['uncounted'] == true,
       stoppedTurn: value['stoppedTurn'] == true,
       survivors: survivors > 0 ? survivors : 0,
+      paused: value['paused'] == true,
     );
   }
 
@@ -169,6 +175,7 @@ class AgentAccountState {
     uncounted: uncounted,
     stoppedTurn: stoppedTurn,
     survivors: survivors,
+    paused: paused,
   );
 
   Object get _all => (
@@ -182,6 +189,7 @@ class AgentAccountState {
     uncounted,
     stoppedTurn,
     survivors,
+    paused,
   );
 
   @override
@@ -358,6 +366,7 @@ class EngineAccount {
     this.usage,
     this.usageUnavailable = false,
     this.sameAs,
+    this.paused = false,
   });
 
   final String id;
@@ -402,15 +411,21 @@ class EngineAccount {
   /// The first account in the list that is the same one.
   final String? sameAs;
 
+  /// The person keeps it out of every "next account": the same on each of their computers.
+  final bool paused;
+
   EngineAccount named(String? name) => _with(name: name, inUse: inUse);
   EngineAccount used(bool inUse) => _with(name: name, inUse: inUse);
   EngineAccount gone() =>
       _with(name: name, inUse: inUse, state: AccountState.missing);
+  EngineAccount pausedAs(bool paused) =>
+      _with(name: name, inUse: inUse, paused: paused);
 
   EngineAccount _with({
     required String? name,
     required bool inUse,
     AccountState? state,
+    bool? paused,
   }) => EngineAccount(
     id: id,
     engine: engine,
@@ -427,6 +442,7 @@ class EngineAccount {
     usage: usage,
     usageUnavailable: usageUnavailable,
     sameAs: sameAs,
+    paused: paused ?? this.paused,
   );
 
   static EngineAccount? _from(
@@ -459,6 +475,7 @@ class EngineAccount {
       usage: AccountUsage.listFrom(value['usage']),
       usageUnavailable: value['usageUnavailable'] == true,
       sameAs: _text(value['sameAs']),
+      paused: value['paused'] == true,
     );
   }
 }
@@ -470,6 +487,7 @@ class AccountElsewhere {
     this.number,
     this.name,
     this.computers = const [],
+    this.paused = false,
   });
 
   final String key;
@@ -479,12 +497,21 @@ class AccountElsewhere {
   /// The ids of the computers that have it.
   final List<String> computers;
 
-  AccountElsewhere named(String? name) => AccountElsewhere(
-    key: key,
-    number: number,
-    name: name,
-    computers: computers,
-  );
+  /// The person keeps it out of every "next account", as on the computers that have it.
+  final bool paused;
+
+  AccountElsewhere named(String? name) => _with(name: name, paused: paused);
+
+  AccountElsewhere pausedAs(bool paused) => _with(name: name, paused: paused);
+
+  AccountElsewhere _with({required String? name, required bool paused}) =>
+      AccountElsewhere(
+        key: key,
+        number: number,
+        name: name,
+        computers: computers,
+        paused: paused,
+      );
 
   static AccountElsewhere? _from(Object? value) {
     if (value is! Map) return null;
@@ -495,6 +522,7 @@ class AccountElsewhere {
       number: _number(value['number']),
       name: _text(value['name']),
       computers: [for (final id in _list(value['computers'])) ?_text(id)],
+      paused: value['paused'] == true,
     );
   }
 }

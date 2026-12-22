@@ -597,6 +597,34 @@ void main() {
   );
 
   testWidgets(
+    'one signed in on another computer only says Paused where it is',
+    (tester) async {
+      final f = _Fixture(tester);
+      f.add(
+        'Mac Studio',
+        _Service(_people())
+          ..notHere = [
+            {
+              'key': 't',
+              'name': 'Team',
+              'computers': <String>[],
+              'paused': true,
+            },
+            {'key': 'u', 'name': 'Lab', 'computers': <String>[]},
+          ],
+        here: true,
+      );
+      await f.show();
+      Finder within(String key, String text) => find.descendant(
+        of: find.byKey(ValueKey('account-elsewhere:$key')),
+        matching: find.text(text),
+      );
+      expect(within('t', 'Paused'), findsOneWidget);
+      expect(within('u', 'Paused'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'the other computers have the same rows, menus and buttons under Other machines',
     (tester) async {
       final f = _Fixture(tester);
@@ -631,7 +659,7 @@ void main() {
       await f.show(
         addAccount: (computer, engine) =>
             Text('add ${engine.engine.name} on ${computer.name}'),
-        menu: (computer, account, _, _) => Tooltip(
+        menu: (computer, account, _, _, _) => Tooltip(
           message: 'menu ${account.id} on ${computer.name}',
           child: const Icon(AppIcons.ellipsis),
         ),
@@ -921,7 +949,7 @@ void main() {
         text: text,
         addAccount: (_, _) =>
             OutlinedButton(onPressed: () {}, child: const Text('Add account')),
-        menu: (_, _, _, _) =>
+        menu: (_, _, _, _, _) =>
             AppIconButton(icon: AppIcons.ellipsis, onPressed: () {}),
         onSignIn: (_, _, _) async => null,
       );

@@ -124,10 +124,12 @@ OpenAI may see moving at a limit as avoiding it, and lock an account.
 
 ```
 Before heavy work:    harness accounts. Yours has no room: harness switch --account <label>, then end your turn.
-An agent at a limit:  harness wait and harness watch say so. harness accounts --next claude --for <name>, then
-                      harness switch <name> --account <label>. Never back and forth.
+An agent at a limit:  with Switch accounts automatically on, it moves to the account whose limit resets soonest, and
+                      carries on. Else harness wait and harness watch say so, and harness accounts --next claude
+                      --for <name> names that account: harness switch <name> --account <label>. Never back and forth.
 Every account spent:  harness accounts --next claude says the first reset. Tell the person, or come back then: switch
                       the agent to that account, or, if it is on it already, harness tell <name> -- go on
+Paused:               harness accounts says paused. The person keeps it for other work: never choose it.
 Codex:                its agents stay on their account, for now. At a limit, harness accounts --next codex --for <name>,
                       then a new one there: harness new codex --account <label> --name <name> -- <task>
 Several agents:       spread them, never all on one account. Short work goes first to the one with room that resets
