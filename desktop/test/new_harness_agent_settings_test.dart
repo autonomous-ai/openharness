@@ -179,14 +179,8 @@ void main() {
     );
   }
 
-  void setting(NewHarnessController box, String id) {
-    if (id == NewHarnessController.permissionsId ||
-        id == NewHarnessController.profileId) {
-      box.openAgentSetting(box.selected!.engine!, id);
-    } else {
+  void setting(NewHarnessController box, String id) =>
       box.accept(box.options.singleWhere((row) => row.id == id));
-    }
-  }
 
   testWidgets('setup launches with the chosen account and approvals', (
     tester,
@@ -247,7 +241,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     box.focusField(NewHarnessField.agent);
     box.setQuery('codex');
-    setting(box, NewHarnessController.profileId);
+    box.focusField(NewHarnessField.profile);
     await tester.pump();
     expect(box.loadingProfiles, isTrue);
     box.back();
@@ -258,7 +252,7 @@ void main() {
     box.accept();
     await tester.pump(const Duration(milliseconds: 200));
     box.focusField(NewHarnessField.agent);
-    setting(box, NewHarnessController.profileId);
+    box.focusField(NewHarnessField.profile);
     await tester.pump();
     expect(
       box.options
@@ -309,13 +303,13 @@ void main() {
       addTearDown(box.dispose);
       await tester.pump(const Duration(milliseconds: 200));
       box.focusField(NewHarnessField.agent);
-      setting(box, NewHarnessController.profileId);
+      box.focusField(NewHarnessField.profile);
       await tester.pump();
       expect(box.error, 'Could not load accounts on M2. Try again.');
       connection.failProfiles = false;
       box.back();
       box.focusField(NewHarnessField.agent);
-      setting(box, NewHarnessController.profileId);
+      box.focusField(NewHarnessField.profile);
       await tester.pump();
       expect(box.error, isNull);
       expect(connection.lists, 2);
@@ -324,26 +318,21 @@ void main() {
       expect(box.field, NewHarnessField.agent);
       expect(box.draft.profile!.path, '/profiles/m/work');
       box.setQuery('Claude');
-      expect(box.agentSettingsFor('claude'), hasLength(1));
       expect(box.engine, 'codex');
       box.back();
       expect(box.draft.profile!.path, '/profiles/m/work');
       box.focusField(NewHarnessField.agent);
-      setting(box, NewHarnessController.profileId);
+      box.focusField(NewHarnessField.profile);
       setting(box, NewHarnessController.defaultProfileId);
       expect(box.draft.profile, isNull);
       expect(box.draft.profileChosen, isTrue);
       box.setQuery('claude');
       box.accept();
+      expect(box.usesProfile, isFalse);
       box.focusField(NewHarnessField.agent);
-      expect(
-        box.options.any((row) => row.id == NewHarnessController.profileId),
-        isFalse,
-      );
       box.setQuery('Terminal');
       box.accept();
-      box.focusField(NewHarnessField.agent);
-      expect(box.agentSettingsFor('terminal'), isEmpty);
+      expect(box.usesProfile, isFalse);
       expect(connection.creates, isEmpty);
     },
   );
@@ -364,7 +353,7 @@ void main() {
     addTearDown(box.dispose);
     await tester.pump(const Duration(milliseconds: 200));
     box.focusField(NewHarnessField.agent);
-    setting(box, NewHarnessController.profileId);
+    box.focusField(NewHarnessField.profile);
     expect(box.profileHelp, contains('Update Harness CLI on M2'));
     expect(box.options.single.id, NewHarnessController.defaultProfileId);
     expect(connection.lists, 0);

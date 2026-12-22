@@ -899,51 +899,6 @@ void main() {
       expect(fixture.app.agentPreference.permissionModeFor('terminal'), isNull);
     });
 
-    test(
-      'previewed agent approvals stay separate until explicitly accepted',
-      () async {
-        final storage = _Store()
-          ..values[_agentKey] = _storedModes({
-            'codex': 'readOnly',
-            'claude': 'plan',
-          });
-        final fixture = _Fixture(storage: storage);
-        final box = fixture.open();
-        await _settle();
-        expect(
-          box
-              .agentSettingsFor('claude')
-              .singleWhere(
-                (row) => row.id == NewHarnessController.permissionsId,
-              )
-              .detail,
-          'Plan first',
-        );
-        box.focusField(NewHarnessField.agent);
-        box.openAgentSetting('claude', NewHarnessController.permissionsId);
-        expect(box.selected!.id, 'plan');
-        box.setQuery('skip all');
-        expect(box.selected!.id, 'full');
-        box.back();
-        expect(box.engine, 'codex');
-        expect(box.mode, 'readOnly');
-        box.openAgentSetting('claude', NewHarnessController.permissionsId);
-        box.accept(box.options.singleWhere((row) => row.id == 'acceptEdits'));
-        await _settle();
-        expect(box.engine, 'claude');
-        expect(box.mode, 'acceptEdits');
-        expect(
-          fixture.app.agentPreference.permissionModeFor('claude'),
-          'acceptEdits',
-        );
-        expect(
-          fixture.app.agentPreference.permissionModeFor('codex'),
-          'readOnly',
-        );
-        expect(fixture.connections['m']!.creates, isEmpty);
-      },
-    );
-
     test('unsupported remembered modes use the engine default and never cross engines', () async {
       final storage = _Store()
         ..values[_agentKey] = _storedModes({

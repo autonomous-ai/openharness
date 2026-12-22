@@ -441,7 +441,7 @@ class NewHarnessOption {
   /// What choosing the row sets, on the project field.
   final NewHarnessProject? project;
 
-  /// A profile folder on [machineId], never on an implicitly different host.
+  /// An account's folder on [machineId], never on an implicitly different host.
   final LocalCodexProfile? profile;
   final GridModel? model;
   final String? group;
@@ -1489,8 +1489,7 @@ class NewHarnessController extends ChangeNotifier {
       : engine;
   String get _base => _engine;
 
-  // Browsing previews an engine without changing the launch draft. Keep that
-  // engine while its settings are open in a child picker.
+  // Browsing previews an engine without changing the launch draft.
   String? _agentPreview;
   String get _settingsEngine => _agentPreview ?? _engine;
   LocalCodexProfile? get _settingsProfile =>
@@ -1533,50 +1532,6 @@ class NewHarnessController extends ChangeNotifier {
       : _machine?.engines.loaded == true
       ? pickUpdateLine(machineLabel)
       : 'Checking account support on $machineLabel…';
-
-  /// Settings are offered separately so browsing never inserts list rows.
-  List<NewHarnessOption> agentSettingsFor(String engine) {
-    final modes = permissionModesOf(_baseOf(engine));
-    final mode =
-        modes.where((mode) => mode.id == _permissionFor(engine)).firstOrNull ??
-        modes.where((mode) => mode.id == kDefaultPermissionMode).firstOrNull;
-    return [
-      if (mode != null)
-        NewHarnessOption(
-          id: permissionsId,
-          title: 'Permissions',
-          detail: mode.label,
-          synthetic: true,
-        ),
-      if (_baseOf(engine) == 'codex')
-        NewHarnessOption(
-          id: profileId,
-          title: 'Account',
-          detail: engine == _engine ? profileLabel ?? 'Default' : 'Default',
-          synthetic: true,
-        ),
-    ];
-  }
-
-  void openAgentSetting(String engine, String setting) {
-    if (locked ||
-        field != NewHarnessField.agent ||
-        !options.any((row) => row.engine == engine) ||
-        !agentSettingsFor(engine).any((row) => row.id == setting)) {
-      return;
-    }
-    _agentPreview = engine;
-    focusField(
-      setting == profileId ? NewHarnessField.profile : NewHarnessField.mode,
-      previewAgent: true,
-    );
-  }
-
-  void openLaunchSetting(NewHarnessField setting) {
-    if (locked) return;
-    _agentPreview = null;
-    focusField(setting);
-  }
 
   /// The arguments exposed by the launch menu. Machine sets the context;
   /// permissions and profiles belong to the selected agent's picker.
@@ -1881,22 +1836,19 @@ class NewHarnessController extends ChangeNotifier {
 
   // ---- moving along the line ----------------------------------------------
 
-  ({NewHarnessField field, String query, String? agentPreview}) _machineOrigin =
-      (field: NewHarnessField.launch, query: '', agentPreview: null);
+  ({NewHarnessField field, String query}) _machineOrigin = (
+    field: NewHarnessField.launch,
+    query: '',
+  );
 
-  void focusField(NewHarnessField next, {bool previewAgent = false}) {
+  void focusField(NewHarnessField next) {
     if (locked) return;
-    // Form fields edit the saved agent. Only an explicit nested setting may
-    // use the agent currently being previewed in the choices list.
-    if (!previewAgent) _agentPreview = null;
+    // Form fields edit the saved agent, never the one previewed in the choices list.
+    _agentPreview = null;
     if (field == next || !_supportsField(next)) return;
     _visibleFolder = folderRefreshError = null;
     if (next == NewHarnessField.machine) {
-      _machineOrigin = (
-        field: field,
-        query: query,
-        agentPreview: _agentPreview,
-      );
+      _machineOrigin = (field: field, query: query);
     }
     if (next == NewHarnessField.mode || next == NewHarnessField.profile) {
       // A list that did not load is asked for again each time Account opens.
@@ -1905,15 +1857,12 @@ class NewHarnessController extends ChangeNotifier {
           !loadingProfiles) {
         _profilesMachine = null;
       }
-      if (field != NewHarnessField.agent) _agentPreview = null;
       _agentSettingsOrigin = (
         field: field == NewHarnessField.agent
             ? NewHarnessField.agent
             : NewHarnessField.launch,
         query: field == NewHarnessField.agent ? query : '',
       );
-    } else {
-      _agentPreview = null;
     }
     if (field == NewHarnessField.projectMenu) _projectFilter = query;
     if (next == NewHarnessField.projectMenu &&
@@ -2168,8 +2117,6 @@ class NewHarnessController extends ChangeNotifier {
   static const defaultModelId = 'model:subscription';
   static const manageModelsId = 'model:manage';
   static const refreshModelsId = 'model:refresh';
-  static const permissionsId = 'agent:permissions';
-  static const profileId = 'agent:profile';
   static const defaultProfileId = 'profile:default';
   static const retryProfilesId = 'profile:retry';
   static const _store = NewHarnessOption(
@@ -2266,14 +2213,6 @@ class NewHarnessController extends ChangeNotifier {
       warn('Choose an agent compatible with $harnessLabel on $machineLabel.');
       return;
     }
-    if (option?.id == permissionsId) {
-      focusField(NewHarnessField.mode, previewAgent: true);
-      return;
-    }
-    if (option?.id == profileId) {
-      focusField(NewHarnessField.profile, previewAgent: true);
-      return;
-    }
     if (option?.id == changeMachineId) {
       focusField(NewHarnessField.machine);
       return;
@@ -2356,8 +2295,6 @@ class NewHarnessController extends ChangeNotifier {
             field == NewHarnessField.machine ||
             field == NewHarnessField.mode ||
             field == NewHarnessField.profile ||
-            selected?.id == permissionsId ||
-            selected?.id == profileId ||
             selected?.id == changeMachineId ||
             selected?.id == newProjectId)) {
       accept();
@@ -2737,7 +2674,7 @@ class NewHarnessController extends ChangeNotifier {
 
   void _returnFromMachine({bool changed = false}) {
     field = _machineOrigin.field;
-    _agentPreview = _machineOrigin.agentPreview;
+    _agentPreview = null;
     // A path filter belongs to its machine; a task, name, or URL can travel.
     query =
         changed &&
@@ -2747,7 +2684,7 @@ class NewHarnessController extends ChangeNotifier {
         : _machineOrigin.query;
     _cycle = null;
     error = null;
-    _refresh(resetCursor: true, agentSelection: _agentPreview);
+    _refresh(resetCursor: true);
   }
 
   /// Escape closes a nested machine chooser before it closes the agent draft.

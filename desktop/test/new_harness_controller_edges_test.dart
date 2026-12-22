@@ -360,18 +360,10 @@ void main() {
     },
   );
 
-  test('agent preview navigation never commits a runner and settings retain its provider', () async {
+  test('agent preview navigation never commits a runner', () async {
     final fixture = _Fixture();
     final box = fixture.box(harnessId: 'autonomous/blender');
     await _settle();
-    expect(
-      box.agentSettingsFor('autonomous/blender').first.detail,
-      'Auto-approve',
-    );
-    expect(
-      box.agentSettingsFor('unknown/tool').first.id,
-      NewHarnessController.permissionsId,
-    );
     box.focusField(NewHarnessField.agent);
     box.move(1);
     expect(box.engine, 'codex');
@@ -437,8 +429,6 @@ void main() {
       final box = fixture.box();
       await _settle();
       for (final (id, field) in [
-        (NewHarnessController.permissionsId, NewHarnessField.mode),
-        (NewHarnessController.profileId, NewHarnessField.profile),
         (NewHarnessController.changeMachineId, NewHarnessField.machine),
         (NewHarnessController.repositoryId, NewHarnessField.projectRepository),
       ]) {
