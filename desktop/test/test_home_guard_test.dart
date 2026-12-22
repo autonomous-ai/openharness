@@ -5,6 +5,7 @@ import 'package:harness/core/harness_file_store.dart';
 import 'package:harness/core/home_dir.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/real_home_guard.dart';
 import 'support/test_home.dart';
 
 /// The home of whoever runs the tests: the process's own, not the one each test file gets.
@@ -50,6 +51,32 @@ void main() {
       directory: _Untouchable(p.join(_realHome, '.harness', 'desktop-app-v2')),
     );
     await expectLater(() => store.read('k'), throwsA(isA<StateError>()));
+  });
+
+  group('a temp folder that holds the real home lets none of it through', () {
+    final state = p.join(_realHome, '.harness', 'desktop-app-v2');
+
+    /// [body] where the temp folder is the real home's parent, as with a HOME under TMPDIR.
+    Future<void> homeInTemp(Future<void> Function() body) =>
+        IOOverrides.runZoned(
+          body,
+          getSystemTempDirectory: () => _Untouchable(p.dirname(_realHome)),
+        );
+
+    test(
+      'to the guard',
+      () => homeInTemp(() async {
+        expect(() => RealHomeGuard().createFile(state), throwsStateError);
+      }),
+    );
+
+    test(
+      'to a store',
+      () => homeInTemp(() async {
+        final store = HarnessFileStore(directory: _Untouchable(state));
+        await expectLater(() => store.read('k'), throwsStateError);
+      }),
+    );
   });
 
   group('the test home environment', () {
