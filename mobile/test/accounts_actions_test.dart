@@ -533,8 +533,9 @@ void main() {
     await close(tester, rig);
   });
 
-  testWidgets('a refusal stays in the question, naming the agent as the phone '
-      'does', (tester) async {
+  testWidgets('a refusal stays in the question, counting its agents', (
+    tester,
+  ) async {
     final service = withSide()
       ..onRemove = const WsRequestFailure(
         responseType: 'result',
@@ -553,7 +554,7 @@ void main() {
     await tapAndWait(tester, find.text('Remove…'));
 
     await tapAndWait(tester, removeButton());
-    const inUse = 'Side is in use by Fix the login and 1 more.';
+    const inUse = 'Side is in use by 2 agents.';
     expect(
       find.descendant(of: question('Remove Side?'), matching: find.text(inUse)),
       findsOneWidget,
@@ -574,6 +575,80 @@ void main() {
     await tapAndWait(tester, find.text('Cancel'));
     expect(question('Remove Side?'), findsNothing);
     expect(row('m', 'Side'), findsOneWidget);
+    await close(tester, rig);
+  });
+
+  // As the Desktop's Remove (#5895): its running agents go to System default, their background commands stopping; one that
+  // can't go now is named with a Switch, and what stays in its folder is said under the rows.
+  testWidgets('Remove held by an agent: Switch sends it to System default, '
+      'then Remove goes and says what stays', (tester) async {
+    final service = studio()
+      ..engines['claude']!.add({
+        ...accountJson('side', number: 2, name: 'Side'),
+        'agents': ['a1'],
+      })
+      ..onRemove = const WsRequestFailure(
+        responseType: 'result',
+        code: 'AGENT_STAYS',
+        payload: {
+          'agents': [
+            {'agentId': 'a1', 'why': 'draft'},
+          ],
+        },
+      );
+    final rig = await phone(
+      tester,
+      first: service,
+      agents: [agentJson('a1', name: 'Fix the login')],
+    );
+    rig.conn('m').answers['accounts_switch'] = (_) => {'state': 'moving'};
+    await openAccounts(tester, rig.app);
+    await tapAndWait(tester, row('m', 'Side'));
+    await tapAndWait(tester, find.text('Remove…'));
+    expect(
+      find.text(
+        'Its conversations stay on disk, and a folder Harness made is signed '
+        'out. Background commands stop; each agent is told to start them '
+        'again.',
+      ),
+      findsOneWidget,
+    );
+
+    await tapAndWait(tester, removeButton());
+    Finder inQuestion(Finder finder) =>
+        find.descendant(of: question('Remove Side?'), matching: finder);
+    expect(inQuestion(find.text('Side is in use by 1 agent.')), findsOneWidget);
+    expect(
+      inQuestion(find.text('Fix the login: Send or clear your text first.')),
+      findsOneWidget,
+    );
+    expect(rig.conn('m').payloadsOf('accounts_switch'), isEmpty);
+
+    await tapAndWait(tester, inQuestion(find.text('Switch')));
+    expect(rig.conn('m').payloadsOf('accounts_switch'), [
+      {'agentId': 'a1', 'to': 'system'},
+    ]);
+    expect(inQuestion(find.text('Switching…')), findsOneWidget);
+
+    // It went: Remove goes, and a stopped agent's conversation that couldn't go stays in its folder.
+    service.onRemove = null;
+    rig.conn('m').answers['accounts_remove'] = (payload) => {
+      ...service.answerRemove(payload),
+      'stays': [
+        {'agentId': 'a2'},
+      ],
+    };
+    await tapAndWait(tester, removeButton());
+    expect(question('Remove Side?'), findsNothing);
+    expect(row('m', 'Side'), findsNothing);
+    expect(
+      underEngine(
+        'm',
+        'claude',
+        find.text("1 conversation stays in Side's folder."),
+      ),
+      findsOneWidget,
+    );
     await close(tester, rig);
   });
 

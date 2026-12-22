@@ -371,6 +371,16 @@ class _EngineState extends State<_Engine> {
                   ? null
                   : () => _signIn(AccountNotHere(account)),
             ),
+          // What its last removal left in that account's folder (#5895).
+          if (widget.accounts.staysNote(widget.computer.id, _engine)
+              case final stays?)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                stays,
+                style: AppType.body(color: AppPalette.textSecondary),
+              ),
+            ),
           if (_error case final error?)
             Semantics(
               liveRegion: true,
