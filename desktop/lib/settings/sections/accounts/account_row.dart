@@ -130,6 +130,7 @@ class AccountElsewhereRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _Row(
     title: elsewhereTitle(account),
+    detail: account.paused ? kPaused : null,
     line: signInOnLine(account, computer),
     actions: [if (onSignIn case final signIn?) _SignIn(adding ? null : signIn)],
   );

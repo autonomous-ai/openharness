@@ -1290,7 +1290,7 @@ sealed class _Change {
 
   static List<Object?> _said(EngineAccounts engine) => [
     for (final each in engine.accounts) (each.id, each.name, each.paused),
-    for (final each in engine.notHere) each.name,
+    for (final each in engine.notHere) (each.name, each.paused),
   ];
 }
 
@@ -1342,6 +1342,10 @@ class _Pause extends _Change {
                     machineId == this.machineId && each.id == account.id
                 ? each.pausedAs(paused)
                 : each,
+        ],
+        notHere: [
+          for (final each in engine.notHere)
+            each.key == account.key ? each.pausedAs(paused) : each,
         ],
       );
 }

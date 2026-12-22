@@ -487,6 +487,7 @@ class AccountElsewhere {
     this.number,
     this.name,
     this.computers = const [],
+    this.paused = false,
   });
 
   final String key;
@@ -496,12 +497,21 @@ class AccountElsewhere {
   /// The ids of the computers that have it.
   final List<String> computers;
 
-  AccountElsewhere named(String? name) => AccountElsewhere(
-    key: key,
-    number: number,
-    name: name,
-    computers: computers,
-  );
+  /// The person keeps it out of every "next account", as on the computers that have it.
+  final bool paused;
+
+  AccountElsewhere named(String? name) => _with(name: name, paused: paused);
+
+  AccountElsewhere pausedAs(bool paused) => _with(name: name, paused: paused);
+
+  AccountElsewhere _with({required String? name, required bool paused}) =>
+      AccountElsewhere(
+        key: key,
+        number: number,
+        name: name,
+        computers: computers,
+        paused: paused,
+      );
 
   static AccountElsewhere? _from(Object? value) {
     if (value is! Map) return null;
@@ -512,6 +522,7 @@ class AccountElsewhere {
       number: _number(value['number']),
       name: _text(value['name']),
       computers: [for (final id in _list(value['computers'])) ?_text(id)],
+      paused: value['paused'] == true,
     );
   }
 }
