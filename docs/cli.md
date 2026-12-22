@@ -581,7 +581,12 @@ signs a folder Harness made out with the engine's own logout, then deletes it. E
 to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions` and
 `archived_sessions`, and the conversations of agents that could not move to System default. A folder the person linked is
 never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
-Each row of `accounts_list` says which it is (`made`), so the Desktop's Remove says what goes.
+Each row of `accounts_list` says which it is (`made`), so the Desktop's Remove says what goes. Every text the folder is
+listed by leaves the list, and the number of a folder Harness made is never given to another: the next account made has
+a new folder and a new id, and a request naming the removed one's id answers `NOT_FOUND`.
+`claude_profiles_list`, `claude_profile_link`, `codex_profiles_list` and `codex_profile_link` answer the computer's
+person alone, at it or at another of theirs, as `accounts_list` does: another account the computer is shared with gets
+`OWNER_REQUIRED`. A list takes the first 256 of `observedPaths`.
 `claude_profile_unlink` and `codex_profile_unlink` (`{ path }`) take a folder linked by hand off its list, for the
 computer's person alone, as `accounts_remove` is; an account's own path is refused (`ACCOUNT_FOLDER`), as it leaves only
 by Remove.
@@ -595,7 +600,7 @@ same holds for all of an engine's added accounts while its list of linked folder
 | In Harness's data folder | What it holds |
 |---|---|
 | `claude-profiles/<n>`, `codex-profiles/<n>` | The folders Harness made. The engine keeps the account's settings and conversations there |
-| `cli/data/accounts.json` | The folders, the one picked, each account's name, number and place, and what linked computers last said. An account is a hashed key: no email, organization or login |
+| `cli/data/accounts.json` | The folders, the one picked, each account's name, number and place, what linked computers last said, and of each engine the highest number a folder Harness made has had. An account is a hashed key: no email, organization or login |
 | `cli/data/accounts-state.json` | Which accounts are at a limit, and until when |
 | `cli/data/accounts-setup/<id>.json` | Hashes of what Harness wrote in a folder it made, never the content |
 
