@@ -23,8 +23,9 @@ before your task; this plan only adds what the code made concrete.
   left: **`Others are paused`**; the toggle: **`At a usage limit, agents move to the next account in this order and
   carry on. Paused ones are skipped.`**
 - Wire: `accounts_update {engine, action: 'pause', id, paused: boolean}`; each `accounts_list` account row gets
-  `paused: true` when paused, the field left out otherwise; `AccountState` of `show: 'none'` gets `paused: true` when
-  only a Pause kept an account from being offered; a refusal of an agent's ask is `PAUSED` (`SwitchWhy` `'paused'`).
+  `paused: true` when paused, the field left out otherwise, as each `notHere` entry does; `AccountState` of
+  `show: 'none'` gets `paused: true` when only a Pause kept an account from being offered (then with the agent's own
+  `resetsAt` and no `to`); a refusal of an agent's ask is `PAUSED` (`SwitchWhy` `'paused'`).
 - An agent's request is `by: 'agent'`, the person's `by: 'tap'`. The Harness CLI sets it from `o.caller`
   (`agentClient/switch.ts:157`) and, for `harness new`, from `origin` (`lib/newCommand.ts`). A request without `by` (an
   older CLI) is the person's. As `askByLabel.ts`'s header says, `by` is the client's own word and grants nothing.

@@ -50,7 +50,8 @@ lower down with a recent reading goes ahead of one higher up. Ken asked for both
    switch or a new agent on a paused account by name, asked by an agent, is refused with the reason `paused`.
 4. **Pausing a System default with no shared record creates its record** (2A of the second round). It takes the next
    "Account N" number, as an added account does, and other computers then know it by name: their "signed in on another
-   computer" list (`notHere`) can show it. The Pause stays one field in one record.
+   computer" list (`notHere`) can show it, with `paused: true` when it is paused. The Pause stays one field in one
+   record.
 
 ## Approaches considered
 
@@ -111,9 +112,12 @@ lower down with a recent reading goes ahead of one higher up. Ken asked for both
   same way. An agent's ask is the agent CLI's request (`agentClient`); what the person types runs as the person's.
   How each request says who asked is checked against the code in the plan.
 - **Only paused accounts are left** (builder's call): a stopped agent's row no longer reads as "every account at its
-  limit". The `none` state gets `paused: true` when an unpaused account would have been offered had none been paused.
-  The row then says "Others are paused." on the Desktop and the phone. The `all_limited` notice and count are not sent
-  for it.
+  limit". The `none` state gets `paused: true` when an unpaused account would have been offered, or a sign-in or an
+  account that may have room, had none been paused. It then carries the agent's own reset and no `to`, as its line
+  names its own limit. The row then says "<account> hit its limit (resets …) · Others are paused" on the dial, the
+  Desktop and the phone. The `all_limited` notice and count are not sent for it. A switch an agent asked for that is
+  refused as `paused` shows the row's choice, the next account, where there is one; alone it says "<account> is
+  paused" with Not now.
 
 ### The Desktop
 
