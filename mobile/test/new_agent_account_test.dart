@@ -1,4 +1,4 @@
-/// Which account a new agent starts on (#5661): the one in use on its computer, unless a Codex profile was picked for it.
+/// Which account a new agent starts on (#5661): the one in use on its computer, unless a Codex account was picked for it.
 /// That computer says which and where at each start, and one that doesn't is held: never on System default in silence.
 library;
 
@@ -106,7 +106,7 @@ void main() {
       });
     }
 
-    test('keeps the profile that was picked by hand', () async {
+    test('keeps the Codex account that was picked by hand', () async {
       conn().answers['engines_probe'] = (_) => {
         'engines': [
           {'engine': 'codex', 'installed': true, 'supportsCodexHome': true},

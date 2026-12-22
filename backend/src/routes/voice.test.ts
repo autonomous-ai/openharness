@@ -670,6 +670,18 @@ describe('POST /api/voice/stt', () => {
       expect(recordVoiceUsage).toHaveBeenCalledOnce()
     })
 
+    it('a fallback answer in another script is no words, and Deepgram is not asked (#5955)', async () => {
+      const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
+      transcribeFallback.mockResolvedValueOnce({ transcript: '', outcome: 'script', ms: 900 })
+      const res = await ask(app, 'lang=vi&fallback=1', 'user-1', DIAL)
+      expect(res.json().data).toEqual({ transcript: '', lang: 'vi', fallback: true })
+      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
+      expect(info).toHaveBeenCalledWith('voice-stt fallback',
+        { user: 'user-1', model: 'openai/gpt-4o-transcribe', lang: 'vi', ms: 900, chars: 0, outcome: 'script' })
+      expect(info).not.toHaveBeenCalledWith('voice-stt', expect.anything())
+      expect(statuses()).toEqual(['committed'])
+    })
+
     it('says once at start that the fallback is off with no key, whitespace alone being none', async () => {
       const info = vi.spyOn(logger, 'info').mockImplementation(() => {})
       env.JEV_OPENROUTER_API_KEY = undefined

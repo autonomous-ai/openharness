@@ -1,13 +1,16 @@
 /// The accounts on the person's own computers (cli/src/services/accounts.ts): their lists while a screen shows them, where a
-/// new agent starts, and what the agents say of theirs. The phone's part of the Desktop's `accounts_controller.dart`.
+/// new agent starts, what the agents say of theirs, and an account added, signed in or removed there. The phone's part of
+/// the Desktop's `accounts_controller.dart`.
 library;
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 
 import 'account_lines.dart';
+import 'account_sign_in.dart';
 import 'accounts_models.dart';
 
 /// Asks a computer, and answers what it said, with its refusal as `error`. Never throws.
@@ -16,6 +19,16 @@ typedef AccountsAsk = Future<Map<String, dynamic>> Function(
   String type,
   Map<String, dynamic> payload,
 );
+
+/// An account of another computer's that the person asked to sign in to on [machineId].
+typedef SignInAsked = ({
+  String machineId,
+  AccountEngine engine,
+  AccountElsewhere account,
+});
+
+/// The sign-in to begin, or null while the lists that were read don't have its account.
+typedef SignInFinder = SignInAsked? Function();
 
 typedef _AgentId = ({String machine, String agent});
 
@@ -33,6 +46,7 @@ class AccountsController extends ChangeNotifier {
     required this._nameOf,
     required this._computers,
     this._now = DateTime.now,
+    this._agentName,
   });
 
   final AccountsAsk _ask;
@@ -45,7 +59,12 @@ class AccountsController extends ChangeNotifier {
   final Iterable<String> Function() _computers;
   final DateTime Function() _now;
 
-  /// Before each further try of a read whose service did not answer: it may have started a moment after the daemon.
+  /// What the phone calls an agent, or null for one it doesn't list.
+  final String? Function(String machineId, String agentId)? _agentName;
+
+  /// Before each further try of a request whose service did not answer: it may have started a moment after the daemon, or,
+  /// for an add, be copying a large setup for longer than the daemon waits for it. The same add again answers that same
+  /// account.
   static const _waits = [
     Duration(seconds: 1),
     Duration(seconds: 3),
@@ -89,6 +108,14 @@ class AccountsController extends ChangeNotifier {
   /// The open forms for a new agent, agents' menus, Find and All harnesses, each with the computer whose accounts it
   /// shows.
   final _forms = <Object, String>{};
+
+  /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
+  final _adding = <(String, AccountEngine), String>{};
+
+  /// The sign-ins that are not over, also those that a person left finishing, each with its computer.
+  final _signIns = <AccountSignIn, String>{};
+
+  static const _unreachable = <String, dynamic>{'error': 'UNREACHABLE'};
   bool _disposed = false;
 
   AccountsStatus statusOf(String machineId) =>
@@ -259,6 +286,117 @@ class AccountsController extends ChangeNotifier {
     );
   }
 
+  /// Adds a new account on [machineId] in a folder Harness makes, not signed in yet. Asked twice before it has answered,
+  /// or again after an error, it is still one account. Its computer lists it once somebody has signed in there, and takes
+  /// its folder away when nobody does.
+  Future<({String? id, String? error})> add(
+    String machineId,
+    AccountEngine engine,
+  ) async {
+    final payload = {
+      'engine': engine.name,
+      'creationId': _adding[(machineId, engine)] ??= _newId(),
+    };
+    for (var tries = 0; ; tries++) {
+      final answer = await _askIfReachable(machineId, 'accounts_add', payload);
+      if (answer['error'] == 'SERVICE_UNAVAILABLE' && tries < _waits.length) {
+        await Future<void>.delayed(_waits[tries]);
+        continue;
+      }
+      final account = answer['account'];
+      final id = account is Map ? account['id'] : null;
+      if (id is! String) {
+        _readIfUnsure(machineId, answer);
+        return (
+          id: null,
+          error: addError(answer['error'], engine, _nameOf(machineId)),
+        );
+      }
+      _adding.remove((machineId, engine));
+      unawaited(_readAfresh(machineId));
+      return (id: id, error: null);
+    }
+  }
+
+  /// Signs the account [id] of [machineId] in, or with none System default, trusting [folder] once done. Whoever it is
+  /// given to disposes it. Once it is over the account is read, however it ended: Codex has signed the folder out even for
+  /// one that was cancelled. Then [onOver] is told, but not of one let go as its computer left or its person signed out.
+  AccountSignIn signIn(
+    String machineId,
+    AccountEngine engine,
+    String? id, {
+    String? folder,
+    VoidCallback? onOver,
+  }) {
+    late final AccountSignIn signIn;
+    signIn = AccountSignIn(
+      engine: engine.name,
+      accountId: id,
+      folder: folder,
+      ask: (payload) => askSignIn(machineId, payload),
+      onOver: () {
+        if (_signIns.remove(signIn) == null) return;
+        if (id != null) unawaited(_readAfresh(machineId, refresh: id));
+        onOver?.call();
+      },
+    );
+    _signIns[signIn] = machineId;
+    return signIn;
+  }
+
+  /// The one way the phone asks `engine_sign_in`. No answer from a computer out of reach says nothing of the sign-in:
+  /// `UNAVAILABLE`, which a sign-in looks past until its time is up.
+  Future<Map<String, dynamic>> askSignIn(
+    String machineId,
+    Map<String, dynamic> payload,
+  ) async {
+    final answer = await _askIfReachable(machineId, 'engine_sign_in', payload);
+    return answer['error'] == 'UNREACHABLE'
+        ? const {'error': 'UNAVAILABLE'}
+        : answer;
+  }
+
+  /// Ends the sign-ins left finishing on [machineId], or every sign-in.
+  void _letSignInsGo([String? machineId]) {
+    final gone = [
+      for (final MapEntry(key: signIn, value: on) in _signIns.entries)
+        if (machineId == null || on == machineId && signIn.isLeft) signIn,
+    ];
+    for (final signIn in gone) {
+      _signIns.remove(signIn);
+      signIn.letGo();
+    }
+  }
+
+  /// Takes [account] out of Harness on [machineId], signed out first when Harness made its folder. New agents start on
+  /// System default there when it was theirs. Null once it is gone, else the line to show.
+  Future<String?> remove(String machineId, EngineAccount account) async {
+    final answer = await _askIfReachable(machineId, 'accounts_remove', {
+      'id': account.id,
+    });
+    // One that is gone already is what was asked for.
+    if (answer['ok'] != true && answer['error'] != 'NOT_FOUND') {
+      _readIfUnsure(machineId, answer);
+      return removeError(
+        answer,
+        account,
+        _nameOf(machineId),
+        (agentId) => _agentName?.call(machineId, agentId),
+      );
+    }
+    final computer = _lists[machineId];
+    if (_disposed || computer == null) return null;
+    computer
+      // A list asked for until now may have it still.
+      ..asked = ++_asked
+      ..engines = [
+        for (final engine in computer.engines) engine.without(account.id),
+      ];
+    notifyListeners();
+    unawaited(_readAfresh(machineId));
+    return null;
+  }
+
   /// Asks [machineId] for a change that is shown at once. [on]: an engine's accounts with it, on any computer that has
   /// them. [target]: what it changes; of two with the same one, the later is so.
   Future<void> _change(
@@ -300,7 +438,7 @@ class AccountsController extends ChangeNotifier {
       computer.changeFailed = true;
       notifyListeners();
       // It may have been made all the same.
-      return _readAfresh(machineId, computer);
+      return _readAfresh(machineId);
     }
     change
       ..isDone = true
@@ -312,30 +450,44 @@ class AccountsController extends ChangeNotifier {
         if (each.isDone && each.isOf(change)) each,
     ];
     done.take(done.length - 1).forEach(_changes.remove);
-    if (asked < computer.asked) return _readAfresh(machineId, computer);
+    if (asked < computer.asked) return _readAfresh(machineId);
     change.waitsFor.remove(machineId);
     _take(machineId, computer, asked, answer);
   }
 
-  /// Whether a screen shows [machineId]'s accounts, and it can be asked for them.
+  /// Whether a screen shows [machineId]'s accounts, and it can be asked for them. Never once this is disposed of: an add
+  /// answered after that reads nothing.
   bool _isWanted(String machineId) =>
+      !_disposed &&
       (_isOpen || _forms.containsValue(machineId)) &&
       _computers().contains(machineId) &&
       _canAsk(machineId);
 
-  Future<void> _readList(String machineId) async {
+  Future<void> _readList(String machineId, {String? refresh}) async {
     if (!_isWanted(machineId)) return;
     final computer = _lists.putIfAbsent(machineId, _Computer.new);
-    await (computer.reading ??= _read(machineId, computer));
+    await (computer.reading ??= _read(machineId, computer, refresh));
   }
 
-  /// [machineId]'s list, not the one that may be on its way from before.
-  Future<void> _readAfresh(String machineId, _Computer computer) {
-    computer.reading = null;
-    return _readList(machineId);
+  /// [machineId]'s list, not the one that may be on its way from before. [refresh]: the account whose sign-in and usage
+  /// it reads anew, not as last known.
+  Future<void> _readAfresh(String machineId, {String? refresh}) {
+    _lists[machineId]?.reading = null;
+    return _readList(machineId, refresh: refresh);
   }
 
-  Future<void> _read(String machineId, _Computer computer) async {
+  /// A change that got no [answer] may have been made all the same.
+  void _readIfUnsure(String machineId, Map<String, dynamic> answer) {
+    if (answer['error'] == 'UNREACHABLE' && _lists.containsKey(machineId)) {
+      unawaited(_readAfresh(machineId));
+    }
+  }
+
+  Future<void> _read(
+    String machineId,
+    _Computer computer,
+    String? refresh,
+  ) async {
     final turn = ++computer.turn;
     bool isOver() =>
         _disposed ||
@@ -343,7 +495,7 @@ class AccountsController extends ChangeNotifier {
         computer.turn != turn;
     for (var tries = 0; ;) {
       final asked = ++_asked;
-      final answer = await _askList(machineId, const {});
+      final answer = await _askList(machineId, {'refresh': ?refresh});
       if (isOver()) return;
       if (asked < computer.asked) {
         // A change was answered over this one from memory, which has not all that this one read: the next has.
@@ -478,20 +630,71 @@ class AccountsController extends ChangeNotifier {
   AccountChoice? choice(String machineId, String agentId) {
     final id = (machine: machineId, agent: agentId), agent = _agents[id];
     if (agent == null || agent.isOver) return null;
+    final _AgentAccount(:engine, :state) = agent;
     final to = _name(agent.to);
     return AccountChoice(
       machineId: machineId,
       agentId: agentId,
-      engine: agent.engine,
-      state: agent.state,
+      engine: engine,
+      state: state,
       from: _name(agent.from),
       to: to,
       isNaming: to == null && agent.isOwed,
       codex: agent.codex,
+      // An offer is its computer's: it takes no switch before it says so. A refusal stands until a list of its computer
+      // says the account is signed in by now.
+      signsIn:
+          state.why == SwitchWhy.signedOut &&
+          (state.isOffer ||
+              !(_accountOf(machineId, engine, state.to)?.hasLogin ?? false)),
       busy: agent.held || _switching.containsKey(id),
       error: agent.error,
     );
   }
+
+  /// Finds the sign-in that [shown] asks for, of an account that only other computers have: its choices name it, without an
+  /// id. Null where the account is on its computer already. It finds none where that isn't one account's name alone, once
+  /// that limit is over, and until a list has the account: one read before its computer told of it doesn't, so that is
+  /// read again.
+  SignInFinder? signInOffered(AccountChoice shown) {
+    final AccountChoice(:machineId, :agentId, :engine, :state) = shown;
+    if (state.to != null) return null;
+    SignInAsked? find() {
+      final said = _agents[(machine: machineId, agent: agentId)]?.to;
+      final account = said == null ? null : _elsewhere(machineId, engine, said);
+      return account == null
+          ? null
+          : (machineId: machineId, engine: engine, account: account);
+    }
+
+    if (find() == null) unawaited(_readAfresh(machineId));
+    return find;
+  }
+
+  /// The account [id] of [engine] on [machineId], as its list that was read has it.
+  EngineAccount? _accountOf(
+    String machineId,
+    AccountEngine engine,
+    String? id,
+  ) => id == null
+      ? null
+      : of(machineId)
+            .where((each) => each.engine == engine)
+            .expand((each) => each.accounts)
+            .where((each) => each.id == id)
+            .firstOrNull;
+
+  /// The one account not on [machineId] that its computer calls [name].
+  AccountElsewhere? _elsewhere(
+    String machineId,
+    AccountEngine engine,
+    String name,
+  ) =>
+      of(machineId)
+          .where((each) => each.engine == engine)
+          .expand((each) => each.notHere)
+          .where((each) => (each.name ?? elsewhereName(each)) == name)
+          .singleOrNull;
 
   /// The person's [tap] under [shown]. One that comes after the agent went on, or while another is on its way, is none.
   /// [to] and [mayEnd]: the account that the button named as the finger went down, and how many background commands, where
@@ -734,12 +937,15 @@ class AccountsController extends ChangeNotifier {
     _agents.removeWhere((id, _) => id.machine == machineId);
     _switching.removeWhere((id, _) => id.machine == machineId);
     _picks.removeWhere((id, _) => id.machine == machineId);
+    _letSignInsGo(machineId);
   }
 
   /// The person signed out: nothing of their accounts stays.
   void reset() {
+    _letSignInsGo();
     _lists.clear();
     _changes.clear();
+    _adding.clear();
     _agents.clear();
     _switching.clear();
     _picks.clear();
@@ -789,7 +995,26 @@ class AccountsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _letSignInsGo();
     super.dispose();
+  }
+
+  /// [machineId]'s answer, or that it is out of reach without asking: it is off, or this is disposed of.
+  Future<Map<String, dynamic>> _askIfReachable(
+    String machineId,
+    String type,
+    Map<String, dynamic> payload,
+  ) async => _disposed || !_canAsk(machineId)
+      ? _unreachable
+      : await _ask(machineId, type, payload);
+
+  /// An add's: whose answer is the same account, however often it is asked.
+  static String _newId() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
   }
 }
 

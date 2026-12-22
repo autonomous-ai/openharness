@@ -1082,9 +1082,37 @@ class WsConn {
       // Nor whose, or what it is called.
       case 'accounts_update':
         return '{engine: ${payload['engine']}, action: ${payload['action']}}';
+      case 'accounts_remove':
+        return '{id: <redacted>}';
+      // The read after a sign-in names the account just added.
+      case 'accounts_list' when payload.containsKey('refresh'):
+        return summariseForLog({...payload, 'refresh': '<redacted>'});
     }
     return summariseForLog(payload);
   }
+
+  /// [answer] for the log line of a [type] request's answer.
+  ///
+  /// An account's answers name it (cli/src/services/accounts.ts): `accounts_add`'s is the whole account, its id and its
+  /// folder, whose path holds the computer's user's name; `accounts_list`'s for an agent the id it is on. Of every
+  /// `accounts_` answer the line keeps how it ended and how many, which is what someone reading it acts on: its words
+  /// below, a yes or no, a number, a list as its count, and a null (on no account). Anything else is `<redacted>`, so a
+  /// field added later is too.
+  @visibleForTesting
+  static String answerOf(String type, Map<String, dynamic> answer) {
+    if (!type.startsWith('accounts_')) return summariseForLog(answer);
+    return summariseForLog({
+      for (final MapEntry(:key, :value) in answer.entries)
+        key: switch (value) {
+          null || List() || bool() || num() => value,
+          String() when _accountWords.contains(key) => value,
+          _ => '<redacted>',
+        },
+    });
+  }
+
+  /// The fields of an account's answer that are words of Harness's own: a refusal's code and why, a switch's state.
+  static const _accountWords = {'requestId', 'error', 'why', 'state'};
 
   Future<void> _handleE2ee(Map<String, dynamic> frame) async {
     final decrypted = await onE2eeFrame!(frame);
@@ -1197,7 +1225,7 @@ class WsConn {
       // handles its own error, so the caller's handling is unchanged and nothing
       // becomes an unhandled rejection.
       completer.future.then(
-        (value) => appLog.debug('ws', '← $type ${summariseForLog(value)}'),
+        (value) => appLog.debug('ws', '← $type ${answerOf(type, value)}'),
         onError: (Object error) =>
             appLog.warn('ws', '← $type failed', error: error),
       );
