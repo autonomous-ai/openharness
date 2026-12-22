@@ -186,10 +186,11 @@ describe('their auto-memory (#5832)', () => {
     expect(readFileSync(join(memory(source), 'learned.md'), 'utf8')).toBe('on the account\n')
   })
 
+  // A Codex account's own folders come as links too (codexSetup.ts), but no Claude Code history step runs for it.
   it('is no Codex account\'s', async () => {
     mkdirSync(join(source, 'projects', 'p', 'memory'), { recursive: true })
     await prepare({}, account({ engine: 'codex' }))
-    expect(existsSync(join(home, 'projects'))).toBe(false)
+    expect([existsSync(join(source, 'history.jsonl')), existsSync(join(home, 'history.jsonl'))]).toEqual([false, false])
   })
 })
 

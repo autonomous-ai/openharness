@@ -40,7 +40,7 @@ const RUNTIME = new Set(['active-time.json',
  */
 const OWN_NAME = /^(?:\.|daemon|agent-memory)|auth|credential|token/i
 /** A saved or half-written copy of a file, which can hold keys gone from the file itself. */
-const SAVED_COPY = /\.(?:bak|backup|orig|old)\d*(?:[-_ ~][^.]*)?(?:\.[\d\-_:tz]+)*$|\.tmp$|~$|\.tmp\.(?:[0-9a-f]{8}|\d+\.[0-9a-f]{12})$|\.json\.(?:bak|backup|orig|old)\d*(?:\.[^.]+)*$|\.(?:bak|backup|orig|old)\d*\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$| (?:- )?copy(?: \d+| \(\d+\))?\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$/
+export const SAVED_COPY = /\.(?:bak|backup|orig|old)\d*(?:[-_ ~][^.]*)?(?:\.[\d\-_:tz]+)*$|\.tmp$|~$|\.tmp\.(?:[0-9a-f]{8}|\d+\.[0-9a-f]{12})$|\.json\.(?:bak|backup|orig|old)\d*(?:\.[^.]+)*$|\.(?:bak|backup|orig|old)\d*\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$| (?:- )?copy(?: \d+| \(\d+\))?\.(?:json[5cl]?|ya?ml|toml|txt|ini|env|conf|cfg|xml|plist|db|sqlite3?)$/
 /** The person's own memory, read where it is, so it is theirs as it changes. */
 const MEMORY = '@~/.claude/CLAUDE.md\n'
 /** What an earlier release merged in `plugins/`, which is linked now. */
@@ -83,7 +83,7 @@ export const claudeSetup: EngineSetup = {
     file: (name) => !isOwn(name) && name.toLowerCase() !== 'settings.json' && (name.toLowerCase() === 'settings.local.json' || !SAVED_COPY.test(name.toLowerCase())),
   },
   says: (path, { source }, personal) => path === 'CLAUDE.md' && resolve(source) === resolve(personal, '.claude') ? MEMORY : null,
-  merges: PLUGIN_RECORDS,
+  writtenInEach: (path) => PLUGIN_RECORDS.includes(path),
   stays: () => false,
   merged: [
     jsonFile('settings.json', function* (root) {

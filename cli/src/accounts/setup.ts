@@ -17,6 +17,7 @@ import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } 
 import { answered, answeredAt } from './answered.js'
 import { shareHistory } from './claudeHistory.js'
 import { claudeSetup } from './claudeSetup.js'
+import { shareCodexHistory } from './codexHistory.js'
 import { codexSetup } from './codexSetup.js'
 import { asideOf, COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
 import type { Account, AccountEngine } from './types.js'
@@ -31,8 +32,9 @@ export interface EngineSetup {
   /** What a file at [path] says in the account when that is not a copy of System default's, for a person whose home is
    *  [personal]. */
   says?(path: string, folders: SetupFolders, personal: string): string | null
-  /** Files an earlier release merged in a folder that is linked now: Harness's own, when the link takes that folder's place. */
-  merges?: readonly string[]
+  /** What each account's folder had written in a folder that is linked now, by an earlier release or by the engine itself:
+   *  no change of the account's, when the link takes that folder's place. */
+  writtenInEach?(path: string): boolean
   /** What below them stays behind. */
   stays(path: string): boolean
   /** Merged by key once the files are there, in this order. */
@@ -65,6 +67,9 @@ export interface SetupDeps {
   env: NodeJS.ProcessEnv
   /** Injected, so a spec makes no 10,000 files. */
   most?: { files: number; bytes: number }
+  /** Whether an agent's row uses the account's folder now: a Codex account's own conversations move only while none does
+   *  (codexHistory.ts). Without it they wait. */
+  inUse?(): Promise<boolean>
 }
 
 /** `changed`: files and keys written. `left`: what System default has that could not come. */
@@ -109,9 +114,10 @@ export function prepareSetup(account: Account, source: string, deps: SetupDeps):
   if (under) return under
   const home = account.home
   const run = bringSetup(account.id, account.engine, home, part, source, deps)
-    // Its history too, System default's: an agent that moves finds its conversations and what it learned (#5832, #5844).
+    // Its history too, System default's: an agent that moves finds its conversations and what it learned (#5832, #5844, #5900).
     .then(async (done) => {
       if (account.engine === 'claude') await shareHistory({ home, source, number: account.number })
+      else await shareCodexHistory({ home, source }, { inUse: deps.inUse })
       return done
     })
     .finally(() => running.delete(account.id))
@@ -207,7 +213,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       const filled = new Set(entries.map(({ parentPath }) => parentPath))
       for (const entry of entries) {
         const there = join(entry.parentPath, entry.name), path = `${folder}/${relative(at, there).split(sep).join('/')}`
-        if (part.merges?.includes(path) && entry.isFile()) continue
+        if (part.writtenInEach?.(path) && entry.isFile()) continue
         if (entry.isDirectory() ? !filled.has(there) : await hashThere(there) !== wrote.get(path)) return false
         wrote.delete(path)
       }

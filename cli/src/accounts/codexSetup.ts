@@ -1,18 +1,21 @@
 /**
- * What of the person's Codex setup comes to an account's folder (setup.ts). config.toml comes by key, the tables in a
- * table each as one. The sign-in is the account's own, so nothing comes that takes Codex off it or to another folder;
- * and what Harness or Codex writes into each folder itself doesn't either.
+ * What of the person's Codex setup comes to an account's folder (setup.ts): all of it but the sign-in and what Codex keeps
+ * of each folder's own as it runs (#5900). Every other folder of System default's is that folder, linked, so a rule approved,
+ * a skill installed or an update is in every account at once; a file at the top is a copy; config.toml comes by key, the
+ * tables in a table each as one. Nothing comes that takes Codex off the account's sign-in or to another folder, and what
+ * Harness writes into each folder itself doesn't either. The conversations, `sessions` and `archived_sessions`, are linked
+ * by the history step (codexHistory.ts), which first moves what the account has there.
  *
  * The account's config.toml is edited as text, as engines/kit/hookReview.ts edits it: only what Harness wrote there is
  * replaced, and every other line stays as it is.
  */
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { parse as parseToml, stringify } from 'smol-toml'
 import { DIAL_PLUGIN_ID } from '../devices/dialSkill.js'
 import { headers, structure } from '../engines/kit/hookReview.js'
-import { staysInside } from '../lib/pathContainment.js'
-import { holdsKey, isConnection } from './claudeSetup.js'
+import { holdsKey, isConnection, SAVED_COPY } from './claudeSetup.js'
+import { CODEX_HISTORY_FOLDERS } from './codexHistory.js'
 import type { EngineSetup, MergedFile, OpenFile, SetupFolders } from './setup.js'
 
 type Table = Record<string, unknown>
@@ -22,15 +25,44 @@ interface Span { start: number; end: number }
 /** A header and its fields; or, with no path, the fields above the first header. */
 interface Block extends Span { path: readonly string[] }
 
-const COPIED = ['AGENTS.md', 'AGENTS.override.md', 'rules', 'skills', 'prompts']
+/**
+ * What Codex keeps of each folder's own as it runs. Linked, it would be every account's: one sign-in for all of them, and
+ * two accounts' agents in one daemon and one database (app-server-transport/src/transport/mod.rs). By its reason:
+ * - the sign-in, and the locks Codex takes to renew it;
+ * - the databases (`*.sqlite` below) and their backups, the daemon's folders, the writer locks and the shell snapshots;
+ * - what is keyed to the sign-in or to this folder: the models' cache, the cloud's configuration, the version check, the
+ *   installation's id;
+ * - `hooks.json`, which Harness writes in each folder at each start;
+ * - the prompts typed and the threads' names: files, which Windows can't link, and Codex rewrites the names by a rename;
+ * - `.env`, which can hold a key;
+ * - the conversations, which the history step links (codexHistory.ts).
+ */
+const RUNTIME = new Set(['auth.json', 'auth.lock', 'auth.json.lock', 'secrets', 'mcp-oauth-locks',
+  'db-backups', 'app-server-control', 'app-server-daemon', 'packages', 'ipc', 'proxy', 'tmp', 'thread-writer-locks', 'rollout-migrations',
+  'shell_snapshots', 'log', 'models_cache.json', 'cloud-config-bundle-cache.json', 'version.json', 'installation_id',
+  'hooks.json', 'history.jsonl', 'session_index.jsonl', ...CODEX_HISTORY_FOLDERS])
+/**
+ * Codex's own too: hidden (`.env`, `.credentials.json`, `.tmp` and the sandbox's), a database with its journal, a managed
+ * configuration a server sent, the pickers' usage, the Windows sandbox's files, a profile's own config (`<profile>.config.toml`,
+ * which can name another provider: Harness never picks a profile), and anything named for a sign-in, so one a later Codex
+ * adds stays with its account without being listed here.
+ */
+const OWN_NAME = /^\.|\.sqlite(?:-wal|-shm|-journal)?$|^managed-config-.*\.json$|usage|sandbox|.\.config\.toml$|auth|credential|token/i
 
-/** The skills Codex puts in each folder at its start; Harness's own rules (engines/codex/hookContract.ts), which it writes
- *  in each itself; and a clone's git config, whose address can hold a token. */
-const STAYS = /^rules\/harness\.rules$|^skills\/\.system(?:\/|$)|(?:^|\/)\.git\/(?:modules\/.+\/)?config(?:\.worktree)?$/
+/** Lowercase: on a disk that ignores case, `Auth.JSON` is auth.json. */
+const isOwn = (name: string): boolean => RUNTIME.has(name.toLowerCase()) || OWN_NAME.test(name)
+
+/** What Harness and Codex write in each folder of a folder that an earlier release copied and that is linked now: Harness's
+ *  own rules (engines/codex/hookContract.ts), and the skills Codex puts there at its start. No change of the account's. */
+const WRITTEN_IN_EACH = /^rules\/harness\.rules$|^skills\/\.system\//
 
 /** What names another provider, address, sign-in or place for Codex's records than the account's own. A provider that
- *  nothing names does nothing, so none comes. `profile` picks one of `profiles`, whose provider can be another. */
-const ELSEWHERE = /^(?:profile|model_providers?|sqlite_home)$|_base_url$|^forced_|_credentials_store$|^experimental_thread_store/
+ *  nothing names does nothing, so none comes. `profile` picks one of `profiles`, whose provider can be another. `log_dir`
+ *  would put every account's logs database in one place (core/src/config/mod.rs). */
+const ELSEWHERE = /^(?:profile|model_providers?|sqlite_home|log_dir)$|_base_url$|^forced_|_credentials_store$|^experimental_thread_store/
+/** Features that rewrite rollouts in `sessions`, which is every account's, checking only their own folder's writer locks:
+ *  an agent of another account that writes the same one meanwhile would lose what it wrote. Off by default (0.175.0). */
+const REWRITES_ROLLOUTS = new Set(['local_thread_store_compression', 'background_paginated_rollout_migration'])
 /** Chosen from the provider's models. */
 const OF_ITS_PROVIDER = /^(?:review_)?model/
 /** They name a file, from config.toml's own folder when the path is not whole. Codex doesn't start without some. */
@@ -65,11 +97,23 @@ const config: MergedFile = {
   open: (text) => openConfig(text ?? ''),
 }
 
-export const codexSetup: EngineSetup = { copied: COPIED, stays: (path) => STAYS.test(path), merged: [config] }
+export const codexSetup: EngineSetup = {
+  copied: [],
+  shared: {
+    folder: (name) => !isOwn(name),
+    // config.toml is merged by key: Codex replaces a linked one's target, and a sign-in of the person's in it must not come.
+    file: (name) => !isOwn(name) && !SAVED_COPY.test(name.toLowerCase()),
+  },
+  writtenInEach: (path) => WRITTEN_IN_EACH.test(path),
+  stays: () => false,
+  merged: [config],
+}
 
-/** Harness writes a folder's trust, its hooks' reviews and the dial's plugin into each folder itself. */
+/** Harness writes its hooks' reviews and the dial's plugin into each folder itself. A folder's trust comes: it is the
+ *  person's choice, not the sign-in's (#5900). */
 function staysBehind([outer, inner]: Path, value: unknown): boolean {
-  return outer === 'projects' || ELSEWHERE.test(outer)
+  return ELSEWHERE.test(outer)
+    || outer === 'features' && inner !== undefined && REWRITES_ROLLOUTS.has(inner)
     || outer === 'hooks' && inner === 'state'
     || outer === 'profiles' && isTable(value) && Object.keys(value).some((name) => ELSEWHERE.test(name))
     || outer === 'plugins' && inner === DIAL_PLUGIN_ID
@@ -100,15 +144,12 @@ function hasHeaders(value: unknown): boolean {
   return isTable(value) && Object.entries(value).some(([name, item]) => isTable(item) && /headers$/i.test(name) || hasHeaders(item))
 }
 
-/** [value] with each path under System default's folder whole, and to the account's copy where there is one. */
+/** [value] with each file it names from System default's folder whole: the person's own, which the account's links lead to. */
 function moved(value: unknown, name: string, folders: SetupFolders): unknown {
   if (Array.isArray(value)) return value.map((item) => moved(item, name, folders))
   if (isTable(value)) return Object.fromEntries(Object.entries(value).map(([inner, item]) => [inner, moved(item, inner, folders)]))
   if (typeof value !== 'string') return value
-  const path = FILES.has(name) && !value.startsWith('~') ? resolve(folders.source, value) : value
-  if (!isAbsolute(path)) return value
-  const inside = [folders.source, folders.real].map((folder) => relative(folder, path)).find(staysInside)
-  return inside !== undefined && COPIED.includes(inside.split(sep)[0]) ? join(folders.home, inside) : path
+  return FILES.has(name) && !value.startsWith('~') ? resolve(folders.source, value) : value
 }
 
 function openConfig(before: string): OpenFile {
