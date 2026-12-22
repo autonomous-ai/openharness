@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
@@ -29,6 +30,8 @@ class AccountsController extends ChangeNotifier {
     required this._nameOf,
     required this._computers,
     this._now = DateTime.now,
+    this._agentName,
+    this._agentWorking,
   });
 
   final AccountsAsk _ask;
@@ -40,6 +43,10 @@ class AccountsController extends ChangeNotifier {
   /// The person's own computers. Never one that is shared with them.
   final Iterable<String> Function() _computers;
   final DateTime Function() _now;
+
+  /// What a computer calls its agent, and whether it works now, as its frames say.
+  final String? Function(String machineId, String agentId)? _agentName;
+  final bool Function(String machineId, String agentId)? _agentWorking;
 
   /// Before each further try of a read whose service did not answer: it may have started a moment after the daemon.
   static const _waits = [
@@ -178,6 +185,53 @@ class AccountsController extends ChangeNotifier {
     isItsAlone: true,
     (engine, _) => engine.startingOn(account.id),
   );
+
+  /// The agents running on [machineId] on other accounts move to [account], one after another (#5820): each once its
+  /// turn ended, or with [now] at once, its turn stopped. The move's id makes one that is sent twice one move.
+  Future<void> moveAllHere(
+    String machineId,
+    EngineAccount account, {
+    bool now = false,
+  }) => _change(
+    machineId,
+    account.engine,
+    {
+      'action': 'move',
+      'id': account.id,
+      'moveId': _newMoveId(),
+      if (now) 'now': true,
+    },
+    target: (machineId, account.engine, 'move all'),
+    isItsAlone: true,
+    (engine, _) => engine,
+  );
+
+  /// Move all on [machineId] stops: the agents not asked for yet stay where they are.
+  Future<void> stopMoving(String machineId, AccountEngine engine) => _change(
+    machineId,
+    engine,
+    {'action': 'stop'},
+    target: (machineId, engine, 'move all'),
+    isItsAlone: true,
+    (engine, _) => engine,
+  );
+
+  /// What [machineId] calls its agent [agentId], or null when it has none of that id.
+  String? agentNameOf(String machineId, String agentId) =>
+      _agentName?.call(machineId, agentId);
+
+  /// How many of [agentIds] work on [machineId] now.
+  int workingOf(String machineId, List<String> agentIds) => agentIds
+      .where((id) => _agentWorking?.call(machineId, id) ?? false)
+      .length;
+
+  static String _newMoveId() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
 
   /// [name] null takes the person's name off.
   Future<void> rename(String machineId, EngineAccount account, String? name) {
@@ -441,7 +495,7 @@ class AccountsController extends ChangeNotifier {
     final engines = [
       for (final each in computer.engines)
         switch (left[each.engine]) {
-          final count? => each.withLeft(count),
+          final left? => each.withLeft(left),
           null => each,
         },
     ];

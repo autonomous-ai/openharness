@@ -659,6 +659,12 @@ state at once; a refused write turns it back, with the Desktop's words in error 
 and `Refresh`. Until it is read, and from a backend without it, nothing is drawn.
 Each engine's line over its accounts says `Moving 3 agents` at the right while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
+An account's sheet has `Move all agents here` while agents run there on other accounts
+(dimmed, with `Limited · resets in 3h` as its value, at the account's limit), and `Use
+on Mac Studio` asks first as on the Desktop: the platform's alert, with the Desktop's
+words and buttons, the last one filled (#5820). Under the account's row, `Moving · 7
+left` with `Stop`; once it ends, `10 moved · 1 stayed` and a line for each that stayed,
+`Builder03: Unsent text`.
 
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
