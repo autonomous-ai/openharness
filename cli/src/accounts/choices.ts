@@ -15,7 +15,7 @@ import { isDeepStrictEqual } from 'node:util'
 import type { AgentView } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
-import { blocked, cooldownOf, counts, nextAccount, showsRoom, untilOf, type Candidate } from './rules.js'
+import { blocked, cooldownOf, counts, fromReading, nextAccount, showsRoom, untilOf, type Candidate } from './rules.js'
 import { byPlace, nameOf } from './shared.js'
 import type { FoundStop } from './stops.js'
 import { defaultFolders, isOne, launchEnv, see, type AccountStore, type DefaultsDeps, type readAccountKeys } from './store.js'
@@ -152,10 +152,11 @@ export function createChoices(deps: ChoiceDeps): Choices {
     if (store.held(now()).some((each) => each.ended !== undefined && each.ended >= stop.at && isSameLimit(each, limit))) return end(its)
 
     const candidates = await round.candidates(engine), at = now()
-    const limits = [...store.cooldowns(at), limit]
-    const next = nextAccount({ key, model }, candidates, limits, at)
+    const limits = [...store.cooldowns(at), limit], paused = store.paused(engine)
+    const next = nextAccount({ key, model }, candidates, limits, at, paused)
     its.again = next.to === null ? next.firstReset?.until ?? Infinity : Infinity
-    const isOut = (other: string): boolean => other === key || blocked(other, model, limits, at) !== null
+    // The person keeps a paused one out of every "next": not offered to sign in to, nor waited on as one that may have room.
+    const isOut = (other: string): boolean => other === key || paused.has(other) || blocked(other, model, limits, at) !== null
     if (next.to) {
       const commands = await round.of('commands not counted', () => deps.commands(row))
       return show(its, { ...chosen, state: { show: 'choice', ...base, to: next.to.id, ...resetsAt, ...(commands ? { commands } : {}) } })
@@ -178,9 +179,14 @@ export function createChoices(deps: ChoiceDeps): Choices {
     const others = store.elsewhere().flatMap(({ accounts }) => accounts)
       .some((each) => each.engine === engine && each.key !== key && store.known(engine, each.key))
     if (!others && store.list(engine).every((each) => each.key === null || each.key === key)) return show(its, alone)
-    const codex = engine === 'claude' && hasRoom(await round.candidates('codex'), store.cooldowns(at), at)
+    const codex = engine === 'claude' && hasRoom(await round.candidates('codex'), store.cooldowns(at), at, store.paused('codex'))
     if (!isOpen(its)) return
-    show(its, { ...chosen, codex, state: { show: 'none', ...base, ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) } })
+    show(its, { ...chosen, codex, state: {
+      show: 'none', ...base, ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}),
+      ...(next.paused ? { paused: true } : {}),
+    } })
+    // Not every account is at its limit: the person paused the others.
+    if (next.paused) return
     if (!its.saidAllLimited) tell(() => deps.allLimited(stop))
     its.saidAllLimited = true
   }
@@ -390,10 +396,11 @@ export async function accountOf(row: AgentView, accounts: readonly Account[], { 
   return null
 }
 
-/** Whether one of [candidates] is signed in and its reading shows room: such a one is the next account before any other. */
-function hasRoom(candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number): boolean {
-  const { to } = nextAccount({ key: null, model: null }, candidates, cooldowns, now)
-  return showsRoom(candidates.find(({ account }) => account === to)?.windows ?? [], null, now)
+/** Whether one of [candidates] is signed in, not [paused], at no limit, and its reading shows room. */
+function hasRoom(candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number, paused: ReadonlySet<string>): boolean {
+  return candidates.some(({ account, identity, windows }) => identity.state === 'in' && !paused.has(identity.key)
+    && !blocked(identity.key, null, [...cooldowns, ...fromReading(account.engine, identity.key, windows ?? [], now).cool], now)
+    && showsRoom(windows ?? [], null, now))
 }
 
 const isSameLimit = (a: Cooldown, b: Cooldown): boolean =>

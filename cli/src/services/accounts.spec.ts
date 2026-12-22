@@ -1537,11 +1537,11 @@ describe('an agent that stops at its limit', () => {
 
     const says = (...accounts: Heard['accounts']) => async () => ({ at: Date.now(), cooldowns: [], shared: [], accounts })
     it.each<[string, () => void, string]>([
-      ['the first has room', () => {}, 'claude default'],
-      ['the first is spent', () => { other.answer = says(there(W, room(100))) }, 'spare'],
-      ['the first is signed out', () => { people['claude default'] = { state: 'out' } }, 'spare'],
-      ['the first has not been read, and the next one has room', () => { other.answer = says(there(Y, room(20))) }, 'spare'],
-      ['none has been read', () => { other.answer = null }, 'claude default'],
+      ['the one after its own has room', () => {}, 'spare'],
+      ['the one after its own is spent', () => { other.answer = says(there(W, room(50)), there(Y, room(100))) }, 'claude default'],
+      ['the one after its own is signed out', () => { people.spare = { state: 'out' } }, 'claude default'],
+      ['the one after its own has not been read, and the next one has room', () => { other.answer = says(there(W, room(20))) }, 'spare'],
+      ['none has been read', () => { other.answer = null }, 'spare'],
     ])('and the next account by label is the one it goes to: %s', async (_, change, to) => {
       folder('.claude')
       people['claude default'] = signedIn(W)
@@ -3099,8 +3099,8 @@ describe('the list by label, for the tools of the person\'s agents', () => {
   it('the next one right after the start is picked by the readings of them all, not by whether they were taken', async () => {
     link('work')
     people = { 'claude default': signedIn(W), work: signedIn(X) }
-    // What is known of System default is hours old, so nobody knows whether it has room.
-    usage = { 'claude default': { key: W, windows: [read(10, NOW - 2 * HOUR)] }, work: { key: X, windows: [read(40)] } }
+    // System default is spent by its reading, which is the one thing that says so.
+    usage = { 'claude default': { key: W, windows: [read(100)] }, work: { key: X, windows: [read(40)] } }
     expect(await started().ask('accounts_list', { labels: true, next: 'claude' })).toMatchObject({ next: { label: 'Account 1', fiveHour: { usedPercent: 40 } } })
   })
 
@@ -3192,7 +3192,8 @@ describe('the list by label, for the tools of the person\'s agents', () => {
       await service.ask('accounts_list', { labels: true, next: 'claude', agentId: 'planted' }),
     ]
     expect(claude(answers[0]).accounts).toHaveLength(33)
-    expect(answers[1]).toMatchObject({ labels: true, next: { label: 'Account 1' } })
+    // The one after its own, planted-13's: Account 5, by its number, as its name was an email.
+    expect(answers[1]).toMatchObject({ labels: true, next: { label: 'Account 5' } })
     const text = JSON.stringify(answers) + logged.join('\n')
     expect(text).not.toMatch(/planted|@|example|accounts-service-/i)
     for (const { id, key } of accounts) for (const secret of [id, key]) if (secret) expect(text).not.toContain(secret)

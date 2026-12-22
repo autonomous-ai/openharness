@@ -71,25 +71,30 @@ const concerns = (name: WindowName, model: string | null): boolean =>
 /** An account folder, who is signed in there now, and that account's newest reading. `windows` null: none. */
 export type Candidate = { account: Account; identity: Identity; windows: readonly UsageWindow[] | null }
 
-/** Where an agent on [from] goes: the first of [candidates], in the person's order, that is signed in, at no limit and
- *  another account, those whose reading shows room before the rest. None: `firstReset` is the first of those signed in to
- *  come back from its limit, [from]'s own among them. `key` null: no account is left out. */
+/** Where an agent on [from] goes: the first of [candidates] after [from]'s own, going round the person's order, that is signed
+ *  in, at no limit, not [paused] and another account. A candidate is its signed-in key, else whose the folder was; of two
+ *  folders with one key the first is [from]'s place. None: `firstReset` is the first of those signed in and not paused to come
+ *  back from its limit, [from]'s own among them, paused or not; `paused` that a paused one would have been taken. `key` null:
+ *  no account is left out, and the walk starts at the top. */
 export function nextAccount(
   from: { key: string | null; model: string | null }, candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number,
-): { to: Account } | { to: null; firstReset: { account: Account; until: number } | null } {
-  const free: Candidate[] = []
-  let firstReset: { account: Account; until: number } | null = null
-  for (const candidate of candidates) {
-    const { account, identity, windows } = candidate
+  paused: ReadonlySet<string>,
+): { to: Account } | { to: null; firstReset: { account: Account; until: number } | null; paused?: true } {
+  const keyOf = ({ account, identity }: Candidate): string | null => identity.state === 'in' ? identity.key : account.key
+  // From [from]'s own place, which is never taken: of two that reset together, its own is named.
+  const start = from.key === null ? 0 : Math.max(candidates.findIndex((each) => keyOf(each) === from.key), 0)
+  let firstReset: { account: Account; until: number } | null = null, noted = false
+  for (const { account, identity, windows } of [...candidates.slice(start), ...candidates.slice(0, start)]) {
     if (identity.state !== 'in') continue
     const { cool } = fromReading(account.engine, identity.key, windows ?? [], now)
     const limit = blocked(identity.key, from.model, [...cooldowns, ...cool], now)
-    if (!limit) {
-      if (identity.key !== from.key) free.push(candidate)
+    const isFrom = identity.key === from.key
+    if (paused.has(identity.key) && !isFrom) noted ||= !limit
+    else if (!limit) {
+      if (!isFrom) return { to: account }
     } else if (!firstReset || limit.until < firstReset.until) firstReset = { account, until: limit.until }
   }
-  const next = free.find(({ windows }) => showsRoom(windows ?? [], from.model, now)) ?? free[0]
-  return next ? { to: next.account } : { to: null, firstReset }
+  return { to: null, firstReset, ...(noted ? { paused: true as const } : {}) }
 }
 
 /** Of an account at no limit: whether each window its reading has was read lately, or has reset since. One the reading

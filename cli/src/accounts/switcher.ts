@@ -973,7 +973,10 @@ export function createSwitcher(deps: SwitchDeps): {
       throw await deps.offers(job.row, to) ? refused(job, 'busy') : new Over(next.to ? 'refused' : 'no_account', null)
     }
     if (next.to) return next.to
-    throw new Over('no_account', { ...shown(job, 'none'), ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) })
+    throw new Over('no_account', {
+      ...shown(job, 'none'), ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}),
+      ...(next.paused ? { paused: true } : {}),
+    })
   }
 
   async function cool(spent: readonly Cooldown[]): Promise<void> {
@@ -991,7 +994,8 @@ export function createSwitcher(deps: SwitchDeps): {
     }))
     const asked = new Set<Account>(), spent: Cooldown[] = []
     for (;;) {
-      const next = nextAccount(from, candidates, store.cooldowns(now()), now()), { to } = next
+      // Read each time round: the person may pause one while another is read.
+      const next = nextAccount(from, candidates, store.cooldowns(now()), now(), store.paused(engine)), { to } = next
       if (!to || asked.has(to)) return { next, spent }
       asked.add(to)
       const it = await afresh(to)

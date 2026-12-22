@@ -97,7 +97,8 @@ export type SwitchWaits = 'turn' | 'queue'
 /** What an agent's row says of its account. A guest or a shared tab may see it, so it holds ids and codes only. `moved`
  *  has `stop` after a limit alone. `commands`: of `waiting`, the background commands that run now, which a Now stops; of
  *  `moved`, those it stopped. `uncounted`: of `waiting`, its background commands can't be counted here (Windows), and a Now
- *  stops any it runs. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after. */
+ *  stops any it runs. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after.
+ *  `paused`: of `none`, only a Pause kept an account from being offered, so not every account is at its limit (#5904). */
 export interface AccountState {
   show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
   stop?: string
@@ -109,6 +110,7 @@ export interface AccountState {
   uncounted?: true
   stoppedTurn?: true
   survivors?: number
+  paused?: true
 }
 
 /** A switch under way, saved before each step. */

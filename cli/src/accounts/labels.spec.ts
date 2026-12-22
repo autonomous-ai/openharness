@@ -262,7 +262,7 @@ describe('the next account by label', () => {
   })
 
   it('is picked once what was never read, or is old, has been read: for an agent that can be switched alone', async () => {
-    const readings: World['readings'] = {}, renew = vi.fn(async () => { readings['key-spare'] = [five(7)] })
+    const readings: World['readings'] = {}, renew = vi.fn(async () => { readings['key-default'] = [five(100)]; readings['key-work'] = [week(100)] })
     const { answer } = world({ accounts: three(), readings }, { renew })
     expect(await answer({ next: 'claude', agentId: 'x' })).toEqual({ error: 'NOT_FOUND' })
     expect(renew).not.toHaveBeenCalled()

@@ -48,7 +48,7 @@ export interface LabelledAccount {
 }
 
 export interface LabelDeps extends DefaultsDeps {
-  store: Pick<AccountStore, 'look' | 'list' | 'picked' | 'cooldowns'>
+  store: Pick<AccountStore, 'look' | 'list' | 'picked' | 'cooldowns' | 'paused'>
   /** Every agent of this computer, each once, as the core says now. */
   rows(): Promise<readonly AgentView[]>
   nameOf(row: AgentView): string
@@ -200,7 +200,7 @@ export function createLabels(deps: LabelDeps): {
     }
     const known = async () => {
       const left = whose(leaves && deps.identity(leaves.account.id))
-      return 'error' in left ? left : nextAccount(left, await candidates(engine), store.cooldowns(now()), now())
+      return 'error' in left ? left : nextAccount(left, await candidates(engine), store.cooldowns(now()), now(), store.paused(engine))
     }
     return await Promise.race([afresh(), late]) ?? known()
   }

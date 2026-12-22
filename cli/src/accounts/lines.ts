@@ -19,7 +19,7 @@ const ENGINES: Record<AccountEngine, string> = { claude: 'Claude Code', codex: '
 const ACCOUNTS: Record<AccountEngine, string> = { claude: 'Claude', codex: 'Codex' }
 
 /** [from] and [to] are the accounts' names, [computer] the agent's own: none of them where it is not known. */
-export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resetsAt' | 'commands'> {
+export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resetsAt' | 'commands' | 'paused'> {
   engine: AccountEngine
   from?: string
   to?: string
@@ -62,6 +62,7 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     not_ready: (_, to) => `${to || 'The other account'} isn't ready yet · Try again`,
   }
   const line = show === 'refused' ? refused[why ?? 'unsure']
+    : show === 'none' && parts.paused ? (from: string) => `${limit(from)} · Others are paused`
     : show === 'none' ? (_: string, to: string) => `Every ${ACCOUNTS[engine]} account hit its limit${resets && ` · ${to ? `${to} resets` : 'first reset'} ${resets}`}`
       : (from: string, to: string) => [limit(to || why ? from : ENGINES[engine]), why === 'signed_out' ? signIn(to) : ending].filter(Boolean).join(' · ')
 

@@ -548,7 +548,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { account } = store.picked(engine), key = whose(account), at = now()
     if (key === null || !blocked(key, null, store.cooldowns(at), at) || !await settingNow()) return account
     // The candidates reject nowhere: each one's reading is what this process holds.
-    return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at).to ?? account
+    return nextAccount({ key, model: null }, await labels.candidates(engine), store.cooldowns(at), at, store.paused(engine)).to ?? account
   }
 
   /** The account that agent is on, for an app that marks it: as light as [newAgents]. Null: none of those listed, as for an
