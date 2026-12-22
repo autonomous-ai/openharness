@@ -1200,6 +1200,16 @@ void main() {
       expect(f.account('work').paused, isFalse);
       expect(f.claude('book').accounts.last.paused, isFalse);
     });
+
+    test('a computer that knows no Pause says to update it', () async {
+      final f = _Fixture();
+      await f.has('studio', [_default, _work]);
+      final pause = f.controller.pause('studio', f.account('work'), true);
+      // An older Harness takes no `pause` action.
+      await f.answer(1, {'error': 'INVALID_REQUEST'});
+      expect(await pause, 'Update Harness on studio.');
+      expect(f.account('work').paused, isFalse);
+    });
   });
 
   group('an order', () {
