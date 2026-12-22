@@ -142,6 +142,18 @@ void main() {
     expect(file.currentFile.readAsStringSync(), '$line\n');
   });
 
+  // Only the words Dart puts before a StateError's message: a key after any
+  // other `bad ` is one.
+  test('a listed key after "bad" is still one', () {
+    file.append('sign-in · bad code: $_userCode');
+    file.append('Bad account=$_accountId');
+    expect(
+      file.currentFile.readAsStringSync(),
+      'sign-in · bad code: <redacted>\n'
+      'Bad account=<redacted>\n',
+    );
+  });
+
   // The CLI's own rule (cli/src/lib/secretMask.ts, TOKENS and looksRandom), on
   // a few of its vectors (secretMask.spec.ts).
   test('a value shaped like a token is masked, as the CLI masks it', () {
