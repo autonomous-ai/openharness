@@ -1452,13 +1452,30 @@ describe("an account's stopped agents, to System default", () => {
     expect(logged).toContain('[accounts] codex stopped agents to System default · 0 · 1 stays')
   })
 
-  it('takes none that runs, is of another engine, or is on another home', async () => {
+  // #5896's walk deletes none of a folder that one runs in: it is named.
+  it('takes none that runs, is of another engine, or is on another home; one that runs on it stays', async () => {
     const { row } = await stoppedCodex()
     await start('a')
     rows = [{ ...row, active: true }, { ...row, agentId: 'other', codexHome: folder('a'), transcriptPath: join(folder('a'), 'x.jsonl') }]
-    expect(await move(account('b', 'codex'))).toEqual({ moved: [], stays: [] })
+    expect(await move(account('b', 'codex'))).toEqual({ moved: [], stays: [{ agentId: 'agent-1', why: 'running', files: [row.transcriptPath] }] })
     expect(await move({ ...account('b', 'codex'), engine: 'claude' })).toEqual({ moved: [], stays: [] })
     expect(asked).toEqual([])
+  })
+
+  // Stopped agents never hold Remove: a record the core doesn't move, or refuses to, stays where it is, its files kept.
+  it('one the core does not move, or refuses to, stays where it is, and the others go on', async () => {
+    const { row } = await stoppedCodex()
+    rmSync(row.transcriptPath!)
+    rows = [row, { ...row, agentId: 'refused' }, { ...row, agentId: 'agent-3' }]
+    const answers: Record<string, () => Promise<'done' | 'elsewhere'>> = {
+      'agent-1': async () => 'elsewhere', refused: async () => { throw new Error('NOT_SAVED') },
+    }
+    const moving = await moveStoppedToDefault({ carry: switcher.carry, now: () => now, log: (line) => logged.push(line),
+      toDefault: (agentId, ...rest) => answers[agentId]?.() ?? toDefault(agentId, ...rest) }, account('b', 'codex') as Account & { home: string }, rows)
+    expect(moving).toEqual({ moved: ['agent-3'], stays: [
+      { agentId: 'agent-1', why: 'unsure', files: [row.transcriptPath] }, { agentId: 'refused', why: 'unsure', files: [row.transcriptPath] },
+    ] })
+    expect(logged).toContain('[accounts] codex stopped agents to System default · 1 · 2 stays')
   })
 
   it('those past 64, or 2 minutes, stay where they are', async () => {
