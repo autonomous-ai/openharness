@@ -26,9 +26,8 @@ final RegExp _secretKey = RegExp(
 );
 
 /// Keys whose values are a sign-in's (#5910): the code its page shows, the
-/// redirect it returns with, its page and that page's `state`, the account it
-/// signs in, Codex's one-time code and its page, and an OAuth device sign-in's
-/// codes as its reply names them. No log file keeps one, at
+/// redirect it returns with, Codex's one-time code and its page, and an OAuth
+/// device sign-in's codes as its reply names them. No log file keeps one, at
 /// any depth, whatever its type: a frame shows `<redacted>` for it, and
 /// [maskLogText] masks it in any line a log file is written. Only Harness's
 /// own error words under `code` are kept ([_harnessCodes]). The phone's
@@ -36,9 +35,6 @@ final RegExp _secretKey = RegExp(
 const Set<String> signInKeys = {
   'code',
   'callback',
-  'url',
-  'state',
-  'account',
   'userCode',
   'codeUrl',
   'user_code',
@@ -170,18 +166,19 @@ final List<_Redaction> _textRedactions = [
 /// [text] as a log file keeps it (#5910). Every log file this app writes goes
 /// through here, so a line a caller formats is covered as a frame is.
 ///
-/// Two rules. The value after any [signInKeys] key is `<redacted>`, in each
-/// form a line holds one: `key: value` (a nested `{…}` whole), `key=value` (a
-/// query's, to its `&`) and `"key": value` (JSON's), the key in any case. And
-/// any run shaped like a token is, by the CLI's rule for what leaves the
-/// machine (`cli/src/lib/secretMask.ts`, `TOKENS` and `looksRandom`). A value
-/// ends at its line: a log entry is one, and a stack below it is not its value.
+/// The value after any [signInKeys] key is `<redacted>`, in each form a line
+/// holds one: `key: value` (a nested `{…}` whole), `key=value` (a query's, to
+/// its `&`), `key => value` and `"key": value` (JSON's), the key in any case.
+/// So are each query value and the fragment of any URL ([_maskUrls]). And any
+/// run shaped like a token is, by the CLI's rule for what leaves the machine
+/// (`cli/src/lib/secretMask.ts`, `TOKENS` and `looksRandom`). A value ends at
+/// its line: a log entry is one, and a stack below it is not its value.
 ///
-/// Both are scans by hand, one pass each, because every line pays for them on
+/// Each is a scan by hand, one pass, because every line pays for them on
 /// the UI isolate: as regular expressions they took 40 µs on a 336-character
 /// frame line, more than its unsynced append (23-32 µs); by hand 5.5 µs, and
 /// about 1 µs for a short line (`flutter test` on a Mac, 2026-12-22).
-String maskLogText(String text) => _maskTokens(_maskKeyed(text));
+String maskLogText(String text) => _maskUrls(_maskTokens(_maskKeyed(text)));
 
 /// [text] cut to [max] characters and `…`, as a log keeps a long line or a
 /// long value. Masked first when it is cut: a cut through a token leaves fewer
@@ -292,7 +289,7 @@ String _maskKeyed(String text) {
 /// A listed key starting at [at], in any case, bare or quoted (a JSON string
 /// inside a string escapes its quotes), then `:`, `=`, `=>` or `->`: where
 /// its value starts, whether a query's `&` ends it, and whether the key is
-/// `code`. Not a key that only ends in one (`errorCode`, `redirect_url`), nor
+/// `code`. Not a key that only ends in one (`errorCode`), nor
 /// Dart's `Bad state: <message>`, which every StateError a log keeps begins
 /// with and which names no field: only those words as Dart writes them, so
 /// `bad code: <code>` is still a key.
@@ -397,6 +394,61 @@ bool _isWordUnit(int unit) =>
 
 bool _atLineEnd(String text, int at) =>
     at >= text.length || text.codeUnitAt(at) == 0x0a;
+
+/// Each URL's query values and fragment in [text], masked: a sign-in's page and
+/// redirect carry its code and state in the query, and a link its key in the
+/// fragment. A URL is `scheme://` up to where a value ends ([_valueEnds]) or a
+/// `\` (escaped JSON's quote). Its scheme, host and path stay, and each query
+/// value's name, so a line still says where it went. A query part with no `=`
+/// is masked whole: nothing says it is a name.
+String _maskUrls(String text) {
+  StringBuffer? out;
+  var at = 0;
+  void mask(int start, int end) {
+    if (end <= start) return;
+    (out ??= StringBuffer())
+      ..write(text.substring(at, start))
+      ..write('<redacted>');
+    at = end;
+  }
+
+  for (var i = text.indexOf('://'); i >= 0; i = text.indexOf('://', i)) {
+    if (i == 0 || !_isWordUnit(text.codeUnitAt(i - 1))) {
+      i += 3;
+      continue;
+    }
+    i += 3;
+    while (!_atUrlEnd(text, i) && text[i] != '?' && text[i] != '#') {
+      i++;
+    }
+    while (!_atUrlEnd(text, i) && text[i] != '#') {
+      // At the `?` or `&` before a part.
+      var value = ++i;
+      var named = false;
+      while (!_atUrlEnd(text, i) && text[i] != '&' && text[i] != '#') {
+        if (!named && text[i] == '=') {
+          named = true;
+          value = i + 1;
+        }
+        i++;
+      }
+      mask(value, i);
+    }
+    if (!_atUrlEnd(text, i)) {
+      final fragment = ++i;
+      while (!_atUrlEnd(text, i)) {
+        i++;
+      }
+      mask(fragment, i);
+    }
+  }
+  final masked = out;
+  if (masked == null) return text;
+  return (masked..write(text.substring(at))).toString();
+}
+
+bool _atUrlEnd(String text, int at) =>
+    _atLineEnd(text, at) || _valueEnds.contains(text[at]) || text[at] == '\\';
 
 const Map<String, String> _closers = {'{': '}', '[': ']', '(': ')', '<': '>'};
 
