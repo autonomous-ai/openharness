@@ -699,6 +699,43 @@ describe('a folder made that nobody signed in to, taken away', () => {
     expect([next.home, await signInStands(next.id)]).toEqual([account.home, 'none'])
   }, SLOW)
 
+  it('while a Remove of it is under way: it is left to that Remove', async () => {
+    const account = await adding(), signingOut = held()
+    let calls = 0
+    const service = folders({ door: { signInStands, endSignIn: async (id) => {
+      if (calls++ === 0) await signingOut.promise
+      return endSignIn(id)
+    } } })
+    const asked = service.remove(account.id, NONE, STAYS)
+    await vi.waitFor(() => { expect(calls).toBe(1) }, WAIT)
+    await service.takeUnused(account.id, [])
+    stays(account)
+    signingOut.settle()
+    expect(await asked).toEqual({ ok: true, stays: [] })
+    expect([there('claude'), added('claude')]).toEqual([[], []])
+  }, SLOW)
+
+  it('a Remove asked while it is taken away is answered as removed once it is gone, and walks nothing more', async () => {
+    const account = await adding(), walking = held(), walked = held()
+    let walks = 0
+    const service = folders({ removeFolder: async (...asked) => {
+      if (walks++ === 0) {
+        walked.settle()
+        await walking.promise
+      }
+      return removeFolder(...asked)
+    } })
+    const taking = service.takeUnused(account.id, [])
+    await walked.promise
+    const asked = service.remove(account.id, NONE, STAYS)
+    // Its sign-out is over: the sign-ins ended once by the take, then twice by the Remove, before and after its logout.
+    await vi.waitFor(() => { expect(ended).toHaveLength(3) }, WAIT)
+    walking.settle()
+    await taking
+    expect(await asked).toEqual({ ok: true, stays: [] })
+    expect([there('claude'), added('claude'), walks]).toEqual([[], [], 1])
+  }, SLOW)
+
   it('cut short before its record went: the next one finishes it', async () => {
     const account = await adding()
     rmSync(account.home, { recursive: true })
