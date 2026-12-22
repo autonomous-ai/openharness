@@ -48,7 +48,8 @@ export async function moveStoppedToDefault(deps: StoppedToDefaultDeps, account: 
     const carried = await deps.carry(row, account, standard)
     if ('why' in carried) { stay(row, carried.why); continue }
     const from = (engine === 'codex' ? row.codexHome : row.claudeHome) ?? account.home
-    const done = await deps.toDefault(row.agentId, from, carried.path).catch((error: unknown) => {
+    // The core says where its conversation is there: the place the copy put it.
+    const done = await deps.toDefault(row.agentId, from).catch((error: unknown) => {
       deps.log(`[accounts] ${engine} stopped agent not moved · ${errorKind(error)}`)
       return 'refused' as const
     })

@@ -156,7 +156,7 @@ export class BackendSocket {
   stopProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
   /** Answers `agent_saved_home`: a stopped agent's record onto System default, as its account is taken off (main.ts binds
    *  core/agents/lifecycle.ts). Null answers UNSUPPORTED. */
-  savedHomeProvider: ((payload: Record<string, unknown>) => Record<string, unknown>) | null = null
+  savedHomeProvider: ((payload: Record<string, unknown>) => Promise<Record<string, unknown>>) | null = null
   /** The purge service: an agent being deleted takes no other lifecycle request meanwhile. */
   purgeAgentService: PurgeAgentService | null = null
   /** Answers `agent_purge` and `agent_worktree_delete` through its last argument, for the owner alone
@@ -1357,7 +1357,7 @@ export class BackendSocket {
         // A stopped agent's record onto System default (core/agents/lifecycle.ts, bound by main.ts). The accounts service asks
         // it as a tool on this computer does (accounts/coreDoor.ts): nothing elsewhere moves a record.
         case 'agent_saved_home':
-          answer(!local ? { error: 'LOCAL_ONLY' } : this.savedHomeProvider ? this.savedHomeProvider(payload) : { error: 'UNSUPPORTED' })
+          answer(!local ? { error: 'LOCAL_ONLY' } : this.savedHomeProvider ? await this.savedHomeProvider(payload) : { error: 'UNSUPPORTED' })
           return
 
         // A saved conversation resumed, or a live process relaunched in its pane (core/agents/launches.ts).

@@ -2,7 +2,7 @@ import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { execFileSync } from 'node:child_process'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { registry, type RegisteredSession } from './registry.js'
 import { StoppedAgentStore } from './stoppedAgents.js'
@@ -174,8 +174,9 @@ describe('selected session and worktree cleanup', () => {
     expect(await service.request({ ...target, mode: 'delete', reviewId: String(plan.reviewId), choices: choices(false, true), path: tree.path })).toMatchObject({ deleted: true, historyKept: true })
     expect(stopped.get(session.agentId)).toMatchObject({ codexHome: session.codexHome, transcriptPath: session.transcriptPath })
     const copy = join(root, 'default', 'sessions', 'selected-session.jsonl')
-    const toDefault = createSavedHomeRequest({ live: (id) => registry.byAgent(id), stopped })
-    expect(toDefault({ agentId: session.agentId, home: session.codexHome, transcriptPath: copy })).toEqual({ ok: true })
+    mkdirSync(dirname(copy), { recursive: true }); writeFileSync(copy, readFileSync(session.transcriptPath!))
+    const toDefault = createSavedHomeRequest({ live: (id) => registry.byAgent(id), stopped, standard: async () => join(root, 'default') })
+    expect(await toDefault({ agentId: session.agentId, home: session.codexHome })).toEqual({ ok: true })
     expect(stopped.get(session.agentId)).toMatchObject({ codexHome: null, transcriptPath: copy })
   })
   // A worktree's removal is git's, in the workspaces service: asked again before the stop, the harness's first step that

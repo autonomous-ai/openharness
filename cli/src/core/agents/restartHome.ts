@@ -117,7 +117,7 @@ function typedHome(engine: SessionStoreEngine, path: string): string | null {
 /** [path], which is in the home [from], at its place in [to]; null when it is not in [from]. An engine started by hand names
  *  its transcript by the home as it was typed: through a link, in other letters, or by a Windows short name. So that home is
  *  looked up where the text differs, and nothing below it, as its conversations may be kept elsewhere by a link. */
-function carried(engine: SessionStoreEngine, path: string, from: string, to: string): string | null {
+export function carried(engine: SessionStoreEngine, path: string, from: string, to: string): string | null {
   const place = transcriptIn(path, from, to)
   if (place !== null) return place
   const typed = typedHome(engine, path)
@@ -182,12 +182,8 @@ async function listedOrDefault(session: RegisteredSession & { engine: SessionSto
 Promise<RegisteredSession | 'not-answering'> {
   if (!await answers(named)) return 'not-answering'
   if (listedHomeOr(session.engine, named) !== null) return session
-  const environment = await launchEnvironment()
-  if (!environment) return session
-  let standard: string
-  try {
-    standard = homeIn(session.engine, Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)))
-  } catch { return session }
+  const standard = await defaultHome(session.engine)
+  if (standard === null) return session
   if (!await answers(standard)) return 'not-answering'
   const { transcriptPath } = session, path = transcriptPath ? transcriptIn(transcriptPath, named, standard) : null
   if (transcriptPath && (path === null || real(path) === null)) {
@@ -196,6 +192,15 @@ Promise<RegisteredSession | 'not-answering'> {
   }
   console.log(`[${what}] ${sid(session.agentId)} · home · not listed · System default`)
   return path === null ? { ...session, [session.engine === 'codex' ? 'codexHome' : 'claudeHome']: null } : rowWith(session, { home: null, transcriptPath: path })
+}
+
+/** [engine]'s System default home, as a launch now reads it; null while that can't be read. */
+export async function defaultHome(engine: SessionStoreEngine): Promise<string | null> {
+  const environment = await launchEnvironment()
+  if (!environment) return null
+  try {
+    return homeIn(engine, Object.fromEntries(Object.entries(environment).filter((entry): entry is [string, string] => entry[1] !== undefined)))
+  } catch { return null }
 }
 
 /** Why a restore holds a harness whose home [inItsHome] found 'not-answering': its account folder is away, not the folder

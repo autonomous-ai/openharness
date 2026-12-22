@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PurgeDeps } from '../../lib/purgeAgentService.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createResumeAgentService } from '../../lib/resumeAgentService.js'
@@ -369,14 +372,25 @@ describe('agent_delete', () => {
   })
 })
 
-// An account taken off takes its stopped agents to System default (#5895): the accounts service asks for each record.
+// An account taken off takes its stopped agents to System default (#5895): the accounts service asks for each record, and
+// the core says where its conversation is there.
 describe('agent_saved_home', () => {
-  const WORK = '/home/ada/.harness/claude-profiles/work'
+  let root = '', WORK = '', STD = '', CODEX = '', CODEX_STD = ''
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(join(tmpdir(), 'saved-home-')))
+    WORK = join(root, 'harness', 'claude-profiles', 'work'); STD = join(root, '.claude')
+    CODEX = join(root, 'harness', 'codex-profiles', '2'); CODEX_STD = join(root, '.codex')
+    // An added account's projects are System default's, through a link (#5844).
+    mkdirSync(join(STD, 'projects', 'p'), { recursive: true }); mkdirSync(WORK, { recursive: true })
+    symlinkSync(join(STD, 'projects'), join(WORK, 'projects'))
+    writeFileSync(join(STD, 'projects', 'p', 's1.jsonl'), '{}\n')
+  })
+  afterEach(() => { if (root) rmSync(root, { recursive: true, force: true }) })
   const saved = (over: Partial<RegisteredSession> = {}) => ({
-    agentId: 'a1', engine: 'claude', sessionId: 's1', claudeHome: WORK, transcriptPath: `${WORK}/projects/p/s1.jsonl`, ...over,
+    agentId: 'a1', engine: 'claude', sessionId: 's1', claudeHome: WORK, transcriptPath: join(WORK, 'projects', 'p', 's1.jsonl'), ...over,
   }) as RegisteredSession
-  const to = '/home/ada/.claude/projects/p/s1.jsonl'
-  function setup(record: RegisteredSession | null, { running = false, resuming = false } = {}) {
+  const to = () => join(STD, 'projects', 'p', 's1.jsonl')
+  function setup(record: RegisteredSession | null, { running = false, resuming = false, standard = true } = {}) {
     const records = new Map(record ? [[record.agentId, record]] : [])
     const patched: object[] = []
     const request = createSavedHomeRequest({
@@ -386,6 +400,7 @@ describe('agent_saved_home', () => {
         patch: (id, patch) => { patched.push(patch); records.set(id, { ...records.get(id)!, ...patch }); return true },
         resumeReservedAt: () => resuming ? 1 : null,
       },
+      standard: async (engine) => standard ? engine === 'codex' ? CODEX_STD : STD : null,
     })
     return { records, patched, request }
   }
@@ -393,58 +408,94 @@ describe('agent_saved_home', () => {
   afterEach(() => { logged = [] })
   const quiet = () => vi.spyOn(console, 'log').mockImplementation((...line) => { logged.push(line.join(' ')) })
 
-  it('puts a stopped record on System default in its own conversation, and says so with no id or path', () => {
+  it('puts a stopped record on System default in its own conversation there, and says so with no id or path', async () => {
     quiet()
     const { records, patched, request } = setup(saved())
-    expect(request({ agentId: 'a1', home: WORK, transcriptPath: to })).toStrictEqual({ ok: true })
-    expect(records.get('a1')).toMatchObject({ claudeHome: null, transcriptPath: to, sessionId: 's1' })
-    expect(patched).toEqual([{ claudeHome: null, transcriptPath: to }])
+    expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ ok: true })
+    expect(records.get('a1')).toMatchObject({ claudeHome: null, transcriptPath: to(), sessionId: 's1' })
+    expect(patched).toEqual([{ claudeHome: null, transcriptPath: to() }])
     expect(logged).toEqual(['[agents] stopped claude · to System default'])
   })
 
-  it("moves a Codex record's own home, and one started by hand that names none, by where its conversation is", () => {
+  // Any client on this computer can ask, an agent's tool too: a path it names is never the record's.
+  it('refuses a request that names a path, and writes nothing', async () => {
+    const planted = join(root, 'planted', 'projects', 'p', 's1.jsonl')
+    mkdirSync(dirname(planted), { recursive: true }); writeFileSync(planted, '{}\n')
+    for (const transcriptPath of [planted, to(), null]) {
+      const { records, patched, request } = setup(saved())
+      expect(await request({ agentId: 'a1', home: WORK, transcriptPath })).toStrictEqual({ error: 'INVALID_REQUEST' })
+      expect([patched, records.get('a1')]).toEqual([[], saved()])
+    }
+  })
+
+  it("moves a Codex record's own home to the same place under System default's, and one started by hand that names none", async () => {
     quiet()
-    const codex = setup(saved({ engine: 'codex', claudeHome: undefined, codexHome: '/c/2', transcriptPath: '/c/2/sessions/r.jsonl' }))
-    expect(codex.request({ agentId: 'a1', home: '/c/2', transcriptPath: '/c/sessions/r.jsonl' })).toStrictEqual({ ok: true })
-    expect(codex.patched).toEqual([{ codexHome: null, transcriptPath: '/c/sessions/r.jsonl' }])
+    const rollout = join('sessions', '2026', '12', '22', 'rollout-2026-12-22T10-00-00-r.jsonl')
+    for (const home of [CODEX, CODEX_STD]) { mkdirSync(dirname(join(home, rollout)), { recursive: true }); writeFileSync(join(home, rollout), '{}\n') }
+    const codex = setup(saved({ engine: 'codex', claudeHome: undefined, codexHome: CODEX, transcriptPath: join(CODEX, rollout) }))
+    expect(await codex.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ ok: true })
+    expect(codex.patched).toEqual([{ codexHome: null, transcriptPath: join(CODEX_STD, rollout) }])
     const byHand = setup(saved({ claudeHome: null }))
-    expect(byHand.request({ agentId: 'a1', home: WORK, transcriptPath: to })).toStrictEqual({ ok: true })
-    expect(byHand.patched).toEqual([{ claudeHome: null, transcriptPath: to }])
+    expect(await byHand.request({ agentId: 'a1', home: WORK })).toStrictEqual({ ok: true })
+    expect(byHand.patched).toEqual([{ claudeHome: null, transcriptPath: to() }])
+  })
+
+  it("refuses one whose conversation is not on System default, but takes one never written where it would be", async () => {
+    quiet()
+    const rollout = join('sessions', '2026', '12', '22', 'rollout-2026-12-22T10-00-00-r.jsonl')
+    mkdirSync(dirname(join(CODEX, rollout)), { recursive: true }); writeFileSync(join(CODEX, rollout), '{}\n')
+    const codex = saved({ engine: 'codex', claudeHome: undefined, codexHome: CODEX, transcriptPath: join(CODEX, rollout) })
+    // Not copied there.
+    const notCopied = setup(codex)
+    expect(await notCopied.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ error: 'NOT_ON_DEFAULT' })
+    expect(notCopied.patched).toEqual([])
+    // Not under its home's sessions: no place there.
+    const outside = setup({ ...codex, transcriptPath: join(CODEX, 'elsewhere.jsonl') })
+    expect(await outside.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ error: 'NOT_ON_DEFAULT' })
+    // System default's home can't be read.
+    expect(await setup(saved(), { standard: false }).request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'NOT_ON_DEFAULT' })
+    expect(logged).toContain('[agents] stopped codex · not to System default · no conversation')
+    rmSync(join(CODEX, rollout))
+    const never = setup(codex)
+    expect(await never.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ ok: true })
+    expect(never.patched).toEqual([{ codexHome: null, transcriptPath: join(CODEX_STD, rollout) }])
   })
 
   // A command that arrives twice does its work once.
-  it('asked twice, writes once and answers the same', () => {
+  it('asked twice, writes once and answers the same', async () => {
     quiet()
     const { patched, request } = setup(saved())
-    const ask = { agentId: 'a1', home: WORK, transcriptPath: to }
-    expect([request(ask), request(ask)]).toStrictEqual([{ ok: true }, { ok: true }])
+    const ask = { agentId: 'a1', home: WORK }
+    expect([await request(ask), await request(ask)]).toStrictEqual([{ ok: true }, { ok: true }])
     expect(patched).toHaveLength(1)
     expect(logged).toHaveLength(1)
   })
 
-  it('refuses a record that runs, or is being resumed, one on another home, one that is none, and a request that is none', () => {
-    const ask = { agentId: 'a1', home: WORK, transcriptPath: to }
-    expect(setup(saved(), { running: true }).request(ask)).toStrictEqual({ error: 'RUNNING' })
-    expect(setup(saved(), { resuming: true }).request(ask)).toStrictEqual({ error: 'RUNNING' })
-    expect(setup(saved({ claudeHome: '/elsewhere' })).request(ask)).toStrictEqual({ error: 'NOT_ON_HOME' })
-    expect(setup(saved({ claudeHome: null, transcriptPath: '/elsewhere/projects/p/s1.jsonl' })).request(ask)).toStrictEqual({ error: 'NOT_ON_HOME' })
-    expect(setup(saved({ engine: 'gemini' } as never)).request(ask)).toStrictEqual({ error: 'NOT_FOUND' })
-    expect(setup(null).request(ask)).toStrictEqual({ error: 'NOT_FOUND' })
-    for (const bad of [{ ...ask, agentId: 1 }, { ...ask, home: 'relative' }, { ...ask, home: `/${'x'.repeat(4096)}` }, { ...ask, transcriptPath: 'p.jsonl' }, { ...ask, transcriptPath: undefined }]) {
-      expect(setup(saved()).request(bad)).toStrictEqual({ error: 'INVALID_REQUEST' })
+  it('refuses a record that runs, or is being resumed, one on another home, one that is none, and a request that is none', async () => {
+    const ask = { agentId: 'a1', home: WORK }
+    expect(await setup(saved(), { running: true }).request(ask)).toStrictEqual({ error: 'RUNNING' })
+    expect(await setup(saved(), { resuming: true }).request(ask)).toStrictEqual({ error: 'RUNNING' })
+    expect(await setup(saved({ claudeHome: '/elsewhere' })).request(ask)).toStrictEqual({ error: 'NOT_ON_HOME' })
+    expect(await setup(saved({ claudeHome: null, transcriptPath: '/elsewhere/projects/p/s1.jsonl' })).request(ask)).toStrictEqual({ error: 'NOT_ON_HOME' })
+    expect(await setup(saved({ engine: 'gemini' } as never)).request(ask)).toStrictEqual({ error: 'NOT_FOUND' })
+    expect(await setup(null).request(ask)).toStrictEqual({ error: 'NOT_FOUND' })
+    for (const bad of [{ ...ask, agentId: 1 }, { ...ask, home: 'relative' }, { ...ask, home: `/${'x'.repeat(4096)}` }]) {
+      expect(await setup(saved()).request(bad)).toStrictEqual({ error: 'INVALID_REQUEST' })
     }
     // One with no conversation keeps none.
+    quiet()
     const none = setup(saved({ transcriptPath: null }))
-    expect(none.request({ ...ask, transcriptPath: null })).toStrictEqual({ ok: true })
+    expect(await none.request(ask)).toStrictEqual({ ok: true })
     expect(none.patched).toEqual([{ claudeHome: null, transcriptPath: null }])
   })
 
-  it('says a record it could not read or write was not moved', () => {
+  it('says a record it could not read or write was not moved', async () => {
     const request = createSavedHomeRequest({
       live: () => undefined,
       stopped: { get: () => { throw new Error('unreadable') }, patch: () => true, resumeReservedAt: () => null },
+      standard: async () => STD,
     })
-    expect(request({ agentId: 'a1', home: WORK, transcriptPath: to })).toStrictEqual({ error: 'NOT_SAVED' })
+    expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'NOT_SAVED' })
   })
 })
 

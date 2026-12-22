@@ -19,6 +19,8 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
+import type { RegisteredSession } from '../lib/registry.js'
+import { createSavedHomeRequest } from '../core/agents/lifecycle.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
@@ -936,7 +938,7 @@ describe('an account', () => {
         return 'done'
       } } })
     expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ ok: true })
-    expect(moved).toEqual([['a2', join(places(), 'work'), null]])
+    expect(moved).toEqual([['a2', join(places(), 'work')]])
     expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'NOT_FOUND' })
   })
 
@@ -1030,9 +1032,11 @@ describe('an account removed, with agents on it', () => {
         service.tell({ kind: 'running', session: moved })
         return { ran: 'new', sessionId }
       },
-      toDefault: async (agentId, from, path) => {
-        toDefault.push([agentId, from, path])
-        all = all.map((each) => each.agentId === agentId ? { ...each, claudeHome: null, codexHome: null, transcriptPath: path } : each)
+      // The core's own: it says where the conversation is on System default.
+      toDefault: async (agentId, from) => {
+        const answer = await savedHome({ agentId, home: from })
+        toDefault.push([agentId, from, all.find((each) => each.agentId === agentId)!.transcriptPath ?? null])
+        if (answer.ok !== true) throw new Error(String(answer.error))
         return 'done'
       },
       ...over,
@@ -1047,6 +1051,15 @@ describe('an account removed, with agents on it', () => {
     all.push(row)
     return row
   }
+  const savedHome = createSavedHomeRequest({
+    live: () => undefined,
+    stopped: {
+      get: (agentId) => (all.find((each) => each.agentId === agentId) ?? null) as RegisteredSession | null,
+      patch: (agentId, patch) => { all = all.map((each) => each.agentId === agentId ? { ...each, ...patch } as AgentView : each); return true },
+      resumeReservedAt: () => null,
+    },
+    standard: async (engine) => join(home, engine === 'codex' ? '.codex' : '.claude'),
+  })
   const remove = (name = 'work'): Promise<Json> => service.ask('accounts_remove', { id: name === 'cx' ? codexIdOf('cx') : idOf(name) })
   const listed = async (): Promise<string[]> => (await service.ask('accounts_list')).engines.flatMap((engine: Json) => engine.accounts.map(({ id }: Json) => id))
 
@@ -1214,8 +1227,8 @@ describe('an account removed, with agents on it', () => {
     let clock = Date.now()
     onWork('one'); onWork('second')
     service = started({ now: () => clock, rows: async () => all, door: { ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null,
-      signInStands: async () => 'none', endSignIn: async () => { people.work = { state: 'out' } }, toDefault: async (agentId, from, path) => {
-        toDefault.push([agentId, from, path])
+      signInStands: async () => 'none', endSignIn: async () => { people.work = { state: 'out' } }, toDefault: async (agentId, from) => {
+        toDefault.push([agentId, from, null])
         all = all.map((each) => each.agentId === agentId ? { ...each, claudeHome: null } : each)
         clock += 3 * MINUTE
         return 'done'
