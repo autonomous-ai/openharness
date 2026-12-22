@@ -393,6 +393,18 @@ describe('when the engine is asked', () => {
     expect(runs).toHaveLength(8)
   })
 
+  it('again after an unknown within half an hour, however many came in a row', async () => {
+    const work = added('codex', folder('codex')), { read, runs, says } = signedIn({ codex: null })
+    const at: number[] = []
+    for (let minute = 0; minute <= 120; minute++) {
+      const before = runs.length
+      await read(work)
+      if (runs.length > before) at.push(minute)
+      says.now += 60_000
+    }
+    expect(at).toEqual([0, 1, 3, 7, 15, 31, 61, 91])
+  })
+
   it('an ask that fails is unknown, and the next fresh one is asked', async () => {
     const work = added('claude', folder('work')), { read, run } = signedIn()
     run.mockRejectedValueOnce(new Error(`${SECRET} in ${root}`))
