@@ -91,10 +91,12 @@ class PhoneSearchController extends ChangeNotifier {
   void _readAccounts() {
     for (final machine in notifier.accountsMachines) {
       final id = machine.machine.machineId;
-      if (machine.agents.any((agent) => phoneAccountEngine(agent) != null) &&
-          _accountsRead.add(id)) {
-        unawaited(notifier.accounts.openFor((this, id), id));
+      if (_accountsRead.contains(id) ||
+          !machine.agents.any((agent) => phoneAccountEngine(agent) != null)) {
+        continue;
       }
+      _accountsRead.add(id);
+      unawaited(notifier.accounts.openFor((this, id), id));
     }
   }
 
