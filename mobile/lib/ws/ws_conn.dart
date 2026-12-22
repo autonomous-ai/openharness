@@ -1091,6 +1091,28 @@ class WsConn {
     return summariseForLog(payload);
   }
 
+  /// [answer] for the log line of a [type] request's answer.
+  ///
+  /// An account's answers name it (cli/src/services/accounts.ts): `accounts_add`'s is the whole account, its id and its
+  /// folder, whose path holds the computer's user's name; `accounts_list`'s for an agent the id it is on. Of every
+  /// `accounts_` answer the line keeps how it ended and how many, which is what someone reading it acts on: its words
+  /// below, a yes or no, a number, a list as its count. Anything else is `<redacted>`, so a field added later is too.
+  @visibleForTesting
+  static String answerOf(String type, Map<String, dynamic> answer) {
+    if (!type.startsWith('accounts_')) return summariseForLog(answer);
+    return summariseForLog({
+      for (final MapEntry(:key, :value) in answer.entries)
+        key: switch (value) {
+          List() || bool() || num() => value,
+          String() when _accountWords.contains(key) => value,
+          _ => '<redacted>',
+        },
+    });
+  }
+
+  /// The fields of an account's answer that are words of Harness's own: a refusal's code and why, a switch's state.
+  static const _accountWords = {'requestId', 'error', 'why', 'state'};
+
   Future<void> _handleE2ee(Map<String, dynamic> frame) async {
     final decrypted = await onE2eeFrame!(frame);
     if (decrypted != null) await _dispatch(decrypted, sealed: true);
@@ -1202,7 +1224,7 @@ class WsConn {
       // handles its own error, so the caller's handling is unchanged and nothing
       // becomes an unhandled rejection.
       completer.future.then(
-        (value) => appLog.debug('ws', '← $type ${summariseForLog(value)}'),
+        (value) => appLog.debug('ws', '← $type ${answerOf(type, value)}'),
         onError: (Object error) =>
             appLog.warn('ws', '← $type failed', error: error),
       );
