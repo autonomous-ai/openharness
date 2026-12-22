@@ -131,8 +131,8 @@ describe('harness settings', () => {
     const agent = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's' }
     const d = daemon(() => ({ status: 200, body: { ...OFF, signedIn: true } }), agent)
     expect(await d.run('switch-accounts', 'on')).toBe(5)
-    expect(d.err.join('\n')).toContain('"May agents that reach a usage limit move to your next account by themselves? The labs may treat this as '
-      + 'avoiding their limits and lock the account." Only if they say yes, run `harness settings switch-accounts on --person-said-yes`')
+    expect(d.err.join('\n')).toMatch(/^switch-accounts is off\. Ask the person, .* Only if they say yes, run `harness settings switch-accounts on --person-said-yes` .*/)
+    expect(d.err.join('\n')).toMatch(/ Tell them with your question: "Agents that reach a usage limit then move to your next account by themselves\. The labs may treat this as avoiding their limits and lock the account\."$/)
     expect(d.sent).toEqual([])
     expect(await d.run('switch-accounts', 'on', '--person-said-yes')).toBe(0)
     expect(d.sent.at(-1)).toEqual({ action: 'automatic', enabled: true, byAgent: 'Claude Code' })

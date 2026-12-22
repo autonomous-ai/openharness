@@ -69,12 +69,11 @@ export const AGENT_SETTING_QUESTIONS: Record<keyof AgentSettings, string> = {
  * and a refusal that sent them to a terminal, or to a Settings switch the app does not show, left the work undone
  * (2026-10-26). Harness takes the agent's word for the yes (the `--person-said-yes` flag), so the words say plainly that
  * the person answers it, never the agent. [otherwise] is what to do if they say no. [value] is the one that grants:
- * `off` for the summary switch, which is stored inverted. [asked]: the question of a setting outside these lists
- * (agentClient/settings.ts `switch-accounts`).
+ * `off` for the summary switch, which is stored inverted.
  */
-export function askThePersonFirst(name: string, otherwise: string, value: 'on' | 'off' = 'on', asked?: string): string {
+export function askThePersonFirst(name: string, otherwise: string, value: 'on' | 'off' = 'on'): string {
   const key = AGENT_SETTING_NAMES[name]
-  const question = asked ?? (key ? AGENT_SETTING_QUESTIONS[key] : `May I turn ${value} ${name}?`)
+  const question = key ? AGENT_SETTING_QUESTIONS[key] : `May I turn ${value} ${name}?`
   return `${name} is ${value === 'on' ? 'off' : 'on'}. Ask the person, with your tool for asking them (Claude Code: AskUserQuestion; Codex: request_user_input), `
     + `or in your reply, and wait for their answer: "${question}" Only if they say yes, run \`harness settings ${name} ${value} ${PERSON_SAID_YES}\` `
     + `(through MCP: harness_settings with person_said_yes), then try again. Never answer it for them. If they say no: ${otherwise}`

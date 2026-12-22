@@ -23,13 +23,13 @@ const REFUSED = 5
 /** Said to an agent that tries to turn a setting on without the person's yes: the consent is theirs to give, and the
  *  agent asks them for it (lib/agentSettings.ts `askThePersonFirst`). */
 export const settingsOnlyThePerson = (name: string, value: 'on' | 'off' = 'on'): string =>
-  askThePersonFirst(name, 'leave it as it is, and do the work another way.', value, name === SWITCH ? SWITCH_QUESTION : undefined)
+  askThePersonFirst(name, 'leave it as it is, and do the work another way.', value) + (name === SWITCH ? SWITCH_WARNING : '')
 
 /** The automatic account switch (accounts/automatic.ts), Settings ▸ Accounts' own: an experiment of the account like the
  *  others, written through the accounts service, which reads it. The core keeps no list of it: an experiment never touches
  *  the core (AGENTS.md). Its question says what the person risks (PO, 2026-12-22). */
 const SWITCH = 'switch-accounts'
-const SWITCH_QUESTION = 'May agents that reach a usage limit move to your next account by themselves? The labs may treat this as avoiding their limits and lock the account.'
+const SWITCH_WARNING = ' Tell them with your question: "Agents that reach a usage limit then move to your next account by themselves. The labs may treat this as avoiding their limits and lock the account."'
 const SWITCH_ABOUT = 'agents at a usage limit move to the account whose limit resets soonest'
 /** Every setting `harness settings` names (mcp.ts `harness_settings`). */
 export const SETTING_NAMES: readonly string[] = [...Object.keys(AGENT_SETTING_NAMES), SWITCH]
