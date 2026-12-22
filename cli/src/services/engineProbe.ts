@@ -15,7 +15,7 @@ import { ENGINES, type AgentEngine } from '../engines/types.js'
 import { engineInstallLine, engineInstallRecipe } from '../lib/engineInstall.js'
 import { supportsFirstPrompt } from '../lib/engineLaunch.js'
 import { probeEngines } from '../lib/engineProbe.js'
-import { EngineSignIns } from '../lib/engineSignIn.js'
+import { EngineSignIns, type SignInEnd, type SignInEngine } from '../lib/engineSignIn.js'
 import { loginShellAnswers } from '../lib/loginShellEnv.js'
 
 export { ENGINE_PROBE_REQUESTS }
@@ -23,8 +23,8 @@ export { ENGINE_PROBE_REQUESTS }
 export interface EngineProbeDeps {
   /** Swapped in tests for one that starts no shell. */
   probe?: typeof probeEngines
-  /** Swapped in tests for one that starts no login. */
-  signIns?: Pick<EngineSignIns, 'read'>
+  /** Swapped in tests for one that starts no login. [ended] is told how each sign-in ended. */
+  signIns?: (ended: (engine: SignInEngine, end: SignInEnd) => void) => Pick<EngineSignIns, 'read'>
 }
 
 const SHELL_NOT_READ = { error: 'SHELL_NOT_READ', detail: "Couldn't read your shell's setup. Try again." }
@@ -38,7 +38,9 @@ const installRecipeLine = (engine: AgentEngine): string | undefined => {
 
 export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): ServiceRequests {
   const probe = deps.probe ?? probeEngines
-  const signIns = deps.signIns ?? new EngineSignIns()
+  const signIns = (deps.signIns ?? ((ended) => new EngineSignIns(undefined, undefined, undefined, undefined, undefined, undefined, undefined, ended)))(
+    // An account's sign-in and System default's alike, by name alone (#5944).
+    (engine, end) => { core.count?.(`account_sign_in_${engine}_${end}`) })
   /** The last look for an account's folder. */
   let looked: Promise<unknown> = Promise.resolve()
   return {

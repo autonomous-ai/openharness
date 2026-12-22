@@ -208,6 +208,64 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect([its.code, its.out]).toEqual([EXIT.needsInput, ['bob: needs the person · at its usage limit on Personal', '  14:00:10Z limit: usage limit on Personal', 'Next: tell the person: no switch helps with this limit']])
   })
 
+  it('whose stop its machine is still working as its turn ends: the limit, though that machine answers after 2 s (#5964)', async () => {
+    // Its service waits up to 1.5 s for the stop's work before it answers an ask for one agent (accounts/events.ts FRESH_MS), and
+    // on a busy computer a Windows core, which runs every service in the core's process, took over 2 s for the whole answer.
+    const p = place(where), { bob } = p
+    const late = () => {
+      bob.idles('bob')
+      bob.service.instead = (ask) => ask.after !== undefined ? null : new Promise((done) => {
+        setTimeout(() => {
+          bob.service.instead = null
+          bob.service.tell('bob', { kind: 'limit', limit: LIMIT }, { account: 'Personal', limit: STANDS })
+          done(bob.service.answer(ask))
+        }, 3_000)
+      })
+    }
+    const its = await wait(p, { 10_000: late })
+    expect([its.code, its.err, its.out[0]]).toEqual([EXIT.needsInput, [], 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
+    expect(its.out.at(-1)).toBe(NEXT(p.option))
+  })
+
+  it('that stops at its limit while the first ask is still on its way: the limit, though that ask is answered after 2 s (#5964)', async () => {
+    // The first ask is what the wait has of the machine until it is answered, and the same busy computer answers it as late.
+    const p = place(where), { bob } = p
+    bob.service.instead = (ask) => ask.after !== ALL ? null : new Promise((done) => {
+      setTimeout(() => {
+        bob.service.instead = null
+        done(bob.service.answer(ask))
+      }, 3_000)
+    })
+    // Its turn ends within that ask; here that is pushed twice, so the wait looks at it before the ask is answered.
+    const its = await wait(p, { 500: stops(p), 600: () => { bob.idles('bob') } })
+    expect([its.code, its.err, its.out[0]]).toEqual([EXIT.needsInput, [], 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
+    expect(its.out.at(-1)).toBe(NEXT(p.option))
+  })
+
+  it.each<[string, (ask: Json) => boolean]>([
+    ['its own ask', (ask) => ask.after === undefined],
+    ['the first ask, and every one after it', () => true],
+  ])('whose machine does not answer %s for its account: that is said, on stderr, and exit 1, not idle and done (#5964)', async (_, silent) => {
+    // No answer is not "no limit": the wait can't tell whether it stopped at one, and says so.
+    const p = place(where), { bob } = p
+    bob.service.instead = (ask) => silent(ask) ? new Promise(() => {}) : null
+    const its = await wait(p, { 10_000: () => { bob.idles('bob') } })
+    expect([its.code, its.out[0], its.err]).toEqual([EXIT.failed, `bob: idle · read it: harness show${p.option} bob`,
+      [`bob: its machine did not say whether it is at a usage limit; read it: harness show${p.option} bob`]])
+    const q = place(where)
+    q.bob.service.instead = bob.service.instead
+    expect(waited(await wait(q, { 10_000: () => { q.bob.idles('bob') } }, '--json'))).toMatchObject({ state: 'idle', accountUnknown: true })
+  })
+
+  it('whose limit was told before its machine stopped answering: it ends on that limit, in --json too, and says no answer came (#5964)', async () => {
+    const hangs = (p: Place) => () => { stops(p)(); p.bob.service.instead = () => new Promise(() => {}) }
+    const p = place(where), text = await wait(p, { 10_000: hangs(p) })
+    expect([text.code, text.out[0], text.err]).toEqual([EXIT.needsInput, 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm',
+      [`bob: its machine did not say whether it is at a usage limit; read it: harness show${p.option} bob`]])
+    const q = place(where), json = waited(await wait(q, { 10_000: hangs(q) }, '--json'))
+    expect(json).toMatchObject({ state: 'needs-input', accountUnknown: true, account: 'Personal', limit: { window: '5h', resetsAt: ISO, next: 'Work' } })
+  })
+
   it('ends a wait for any while another still works', async () => {
     const p = place(where, 'zed'), its = await ran(waitCommand, [...p.at, 'bob,zed', '--any'], p.here, { office: p.office, then: { 10_000: stops(p) } })
     expect([its.code, its.out[0]]).toEqual([EXIT.needsInput, 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
@@ -255,7 +313,14 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
       return (await wait(p, { 10_000: stops(p, { limit: { ...LIMIT, next: null } }) })).out.at(-1)!
     }
     expect(await its({ labels: true, after: 'Personal', next: null, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: every Claude Code account is at its limit, first reset 3:30 pm')
-    expect(await its({ error: 'BUSY' })).toBe('Next: tell the person: every Claude Code account is at its limit')
+    // No answer, or one with nothing in it, says nothing of the other accounts: a busy machine's is not "every account" (#5964).
+    const unsaid = `Next: its machine did not say which account is next; read it: harness accounts --next claude${place(where).option}`
+    expect(await its({ error: 'BUSY' })).toBe(unsaid)
+    expect(await its(new Promise(() => {}))).toBe(unsaid)
+    // As --next says it: not every account is at its limit.
+    const paused = { labels: true, after: 'Personal', next: null, firstReset: null, paused: true }
+    expect(await its(paused)).toBe('Next: tell the person: the other Claude Code accounts are paused')
+    expect(await its({ ...paused, firstReset: { label: 'Work', until: RESET - 15 * MINUTE } })).toBe('Next: tell the person: the other Claude Code accounts are paused, first reset 3:30 pm')
     expect(await its({ labels: true, after: 'Personal', next: { label: 'Spare one', email: EMAIL }, firstReset: null })).toBe(`Next: harness switch bob --account "Spare one"${place(where).option}  (to have it go on there)`)
   })
 
@@ -403,6 +468,7 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
   const IDLE = 'bob: idle · read it: harness show', DONE = 'bob: done: Done.'
   it.each<[string, Partial<AccountEvent>, string, Json?]>([
     ['no room there', { to: 'Work', why: 'no_room' }, 'Work is at its limit'],
+    ['the account paused', { to: 'Work', why: 'paused' }, 'Work is paused'],
     ['the account signed out', { to: 'Work', why: 'signed_out' }, 'Work is signed out'],
     ['the account removed meanwhile', { to: 'Unknown account', why: 'signed_out' }, 'the other account is signed out'],
     ['unsent text', { to: 'Work', why: 'draft' }, 'it has unsent text', { activity: 'draft' }],
@@ -462,16 +528,29 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect(Date.parse(json[1].at) - Date.parse(json[0].at)).toBeGreaterThan(7 * MINUTE - 5_000)
   })
 
-  it.each<[string, (service: Service) => void]>([
-    ['is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }],
-    ['stops answering', (service) => { service.instead = () => new Promise(() => {}) }],
-    ['starts again without its file', (service) => { service.agents.clear(); service.seq = 0 }],
-  ])('whose accounts service %s while the switch waits is what it looks like', async (_, makes) => {
+  it.each<[string, (service: Service) => void, number]>([
+    ['is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, EXIT.ok],
+    // No answer can't say it has not stopped at a limit: the wait says so, with 1 (#5964).
+    ['stops answering', (service) => { service.instead = () => new Promise(() => {}) }, EXIT.failed],
+    ['starts again without its file', (service) => { service.agents.clear(); service.seq = 0 }, EXIT.ok],
+  ])('whose accounts service %s while the switch waits is what it looks like', async (_, makes, idleCode) => {
     const then = (p: Place, what: () => void) => ({ 5_000: () => { makes(p.bob.service); p.bob.service.close() }, 10_000: what })
-    const [code, out, said] = await bothSay((p) => then(p, () => { p.bob.idles('bob', 'Done.') }))
-    expect([code, out, said]).toEqual([EXIT.ok, [expect.stringContaining(IDLE)], [DONE]])
+    const [code, out, said, err] = await bothSay((p) => then(p, () => { p.bob.idles('bob', 'Done.') }))
+    expect([code, out, said, err.length]).toEqual([idleCode, [expect.stringContaining(IDLE)], [DONE], idleCode === EXIT.ok ? 0 : 1])
     const [ended, , stopped] = await bothSay((p) => then(p, closes(p)))
     expect([ended, stopped]).toEqual([EXIT.stopped, ['bob: stopped']])
+  })
+
+  it('whose accounts service stops answering while the switch waits, and that works again until the wait times out: no word of an answer it did not end on (#5964)', async () => {
+    // Its idle look found no answer and was held back for the switch the first ask told, then it worked again: that look is not how
+    // it ended.
+    const p = place(where)
+    p.bob.service.tell('bob', null, waits)
+    const its = await wait(p, {
+      5_000: () => { p.bob.service.instead = () => new Promise(() => {}); p.bob.service.close() },
+      10_000: () => { p.bob.idles('bob', 'Done.') }, 18_000: () => { p.bob.works('bob', 'and this') },
+    }, '--timeout', '40s', '--json')
+    expect([its.code, its.err, waited(its).state, waited(its).accountUnknown]).toEqual([EXIT.timeout, [], 'timeout', undefined])
   })
 
   it('whose accounts service is back with the switch still waiting: the switch is heard of', async () => {
@@ -589,26 +668,31 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect(said.out.map((line) => line.replace(/^\S+ /, ''))).toEqual(['bob: working: asked: fix it', 'bob: not switched: it has unsent text, still on Personal', 'bob: done: Done.'])
   })
 
-  it.each<[string, (service: Service) => void]>([
-    ['an older machine', (service) => { service.instead = () => ({ error: 'UNSUPPORTED' }) }],
-    ['one that answers with its apps\' list', (service) => { service.instead = () => ({ engines: [{ engine: 'codex', accounts: [{ email: EMAIL, name: EMAIL }] }] }) }],
-    ['a service that is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }],
-    ['one that never answers', (service) => { service.instead = () => new Promise(() => {}) }],
-    ['a line that fails', (service) => { service.instead = () => Promise.reject(new AgentClientError('DISCONNECTED', EMAIL)) }],
-  ])('%s: what both verbs always said, byte for byte', async (_, makes) => {
+  // One that answers, with nothing to say, changes nothing. One that gives no answer can't say whether it stopped at a limit:
+  // the wait says so and ends with 1, and the watch says what it saw (#5964).
+  it.each<[string, (service: Service) => void, boolean]>([
+    ['an older machine', (service) => { service.instead = () => ({ error: 'UNSUPPORTED' }) }, true],
+    ['one that answers with its apps\' list', (service) => { service.instead = () => ({ engines: [{ engine: 'codex', accounts: [{ email: EMAIL, name: EMAIL }] }] }) }, true],
+    ['a service that is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, true],
+    ['one that never answers', (service) => { service.instead = () => new Promise(() => {}) }, false],
+    ['a line that fails', (service) => { service.instead = () => Promise.reject(new AgentClientError('DISCONNECTED', EMAIL)) }, false],
+  ])('%s: what both verbs always said, byte for byte, but that no answer came', async (_, makes, isAnswered) => {
     for (const json of [[], ['--json']]) {
       const p = place(where), q = place(where)
       makes(p.bob.service)
       makes(q.bob.service)
       const stopped = await wait(p, { 10_000: () => { stops(p)(); p.bob.turns.set('bob', { ask: 'fix it', answer: 'Limit.' }) } }, ...json)
-      expect(stopped.code).toBe(EXIT.ok)
       const read = `harness show ${p.office ? '--machine office ' : ''}bob`
-      if (json.length) expect(JSON.parse(stopped.out.join('\n'))).toEqual({ harnesses: [{ name: 'bob', id: 'bob', state: 'idle', next: [{ run: read, when: 'to read its answer' }] }] })
+      expect([stopped.code, stopped.err]).toEqual(isAnswered ? [EXIT.ok, []]
+        : [EXIT.failed, [`bob: its machine did not say whether it is at a usage limit; read it: ${read}`]])
+      const unknown = isAnswered ? {} : { accountUnknown: true }
+      if (json.length) expect(JSON.parse(stopped.out.join('\n'))).toEqual({ harnesses: [{ name: 'bob', id: 'bob', state: 'idle', ...unknown, next: [{ run: read, when: 'to read its answer' }] }] })
       else expect(stopped.out).toEqual([`bob: idle · read it: ${read}`])
       const said = await watch(q, { 10_000: () => { stops(q)(); q.bob.turns.set('bob', { ask: 'fix it', answer: 'Limit.' }) } }, ...json)
       if (json.length) expect(lines(said).map(({ event, state }) => [event, state])).toEqual([['working', 'working'], ['done', 'idle']])
       else expect(said.out.map((line) => line.replace(/^\S+ /, ''))).toEqual(['bob: working: asked: fix it', 'bob: done: Limit.'])
-      expect([stopped.out, stopped.err, said.out, said.err].join('\n')).not.toMatch(/example\.invalid|account/i)
+      // No account is named, nor anything the machine planted; the field that says none answered names none.
+      expect([stopped.out, stopped.err, said.out, said.err].join('\n').replace('"accountUnknown"', '')).not.toMatch(/example\.invalid|account/i)
     }
   })
 
@@ -818,7 +902,7 @@ describe('followAccounts', () => {
     its.close()
   })
 
-  it('fresh: asked by itself within 2 s, with what happened until then, which the held ask doesn\'t tell again', async () => {
+  it('fresh: asked by itself within 10 s, with what happened until then, which the held ask doesn\'t tell again', async () => {
     const service = new Service(), { its, heard } = on(service)
     await vi.advanceTimersByTimeAsync(0)
     // Told to the one that asks, before those that are held hear of it.
@@ -830,10 +914,14 @@ describe('followAccounts', () => {
     expect([kinds(its.news('bob')), heard()]).toEqual([[], 0])
     expect(service.asks.slice(2, 4).map(({ after }) => after)).toEqual([undefined, ALL])
     service.instead = () => new Promise(() => {})
-    const asked = its.fresh('bob')
-    await vi.advanceTimersByTimeAsync(2_000)
-    // Not known any more either.
-    expect([await asked, its.now('bob')]).toEqual([null, null])
+    let asked: LabelledAgent | null | 'unanswered' | 'not yet' = 'not yet'
+    void its.fresh('bob').then((value) => { asked = value })
+    // Past the service's own wait for a stop being worked, and its answer (#5964).
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(asked).toBe('not yet')
+    await vi.advanceTimersByTimeAsync(1)
+    // No answer, which is not "nothing to say" (#5964), and not known any more either.
+    expect([asked, its.now('bob')]).toEqual(['unanswered', null])
     its.close()
   })
 
@@ -852,8 +940,9 @@ describe('followAccounts', () => {
     const service = new Service()
     service.instead = () => new Promise(() => {})
     const { its } = on(service), from = Date.now(), asked = its.fresh('bob').then((value) => [value, Date.now() - from])
-    await vi.advanceTimersByTimeAsync(10 * SECOND)
-    expect(await asked).toEqual([null, 2_000])
+    await vi.advanceTimersByTimeAsync(20 * SECOND)
+    // As long as its own asks: the first one is what it has of the machine until then (#5964).
+    expect(await asked).toEqual(['unanswered', 10_000])
     expect(service.asks).toHaveLength(1)
     // It is back before anything else was asked.
     service.instead = null
@@ -908,6 +997,7 @@ describe('how an event is said', () => {
     ['one whose message may be lost', went({ why: 'unsure' }), 'switched: Personal to Work, by an agent, check that it went on'],
     ['one that came back', not({ why: 'went_back' }), 'not switched: Work did not start, still on Personal'],
     ['to one at its limit', not({ why: 'no_room' }), 'not switched: Work is at its limit, still on Personal'],
+    ['to one the person paused', not({ why: 'paused' }), 'not switched: Work is paused, still on Personal'],
     ['with none to go to', not({ why: 'no_room', to: undefined }), 'not switched: no account has room, still on Personal'],
     ['to one that is signed out', not({ why: 'signed_out' }), 'not switched: Work is signed out, still on Personal'],
     ['with background commands', not({ why: 'commands' }), 'not switched: background commands would stop, still on Personal'],
@@ -971,8 +1061,8 @@ describe('what a look means', () => {
   })
 
   it('a limit never offers an account by a name that is none, and reads well with none', () => {
-    const end = (over: Partial<LabelledAgent>, next: string | null) => limitEnd({ ...at, ...over, limit: { ...LIMIT, next } }, 'Codex', NOW, null, (label) => ({ run: `switch ${label}`, when: 'to go on' }))
-    expect(end({ account: 'Unknown account' }, 'Unknown account')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ tell: 'tell the person: every Codex account is at its limit' }] })
+    const end = (over: Partial<LabelledAgent>, next: string | null) => limitEnd({ ...at, ...over, limit: { ...LIMIT, next } }, 'Codex', NOW, null, (label) => ({ run: `switch ${label}`, when: 'to go on' }), 'accounts --next codex')
+    expect(end({ account: 'Unknown account' }, 'Unknown account')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ tell: 'its machine did not say which account is next; read it: accounts --next codex' }] })
     expect(end({ account: undefined }, 'Work')).toEqual({ said: 'at its 5-hour limit, resets 3:45 pm', next: [{ run: 'switch Work', when: 'to go on' }] })
     expect(end({ account: null }, null).said).toBe('at its 5-hour limit, resets 3:45 pm')
     expect(end({ account: 'System default' }, null).said).toBe('at its 5-hour limit, resets 3:45 pm')

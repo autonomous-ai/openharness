@@ -361,6 +361,16 @@ class AccountsController extends ChangeNotifier {
     'name': name,
   }, (asked) => _Rename(machineId, account, name, asked));
 
+  /// [paused]: keeps [account] out of every "next account" on all the person's computers, or lets it back in.
+  Future<String?> pause(String machineId, EngineAccount account, bool paused) =>
+      _update(
+        machineId,
+        account.engine,
+        {'action': 'pause', 'id': account.id, 'paused': paused},
+        (asked) => _Pause(machineId, account, paused, asked),
+        pauseError,
+      );
+
   /// [ids]: the added accounts in their new order, without System default.
   Future<String?> order(
     String machineId,
@@ -1140,6 +1150,8 @@ class AccountsController extends ChangeNotifier {
     AccountEngine engine,
     Map<String, dynamic> payload, [
     _Change Function(int asked)? shown,
+    String Function(Map<String, dynamic> answer, String computer) error =
+        updateError,
   ]) async {
     if (!_canAsk(machineId)) {
       return updateError(_unreachable, _nameOf(machineId));
@@ -1165,7 +1177,7 @@ class AccountsController extends ChangeNotifier {
       _changed();
       if (answer['error'] == 'NOT_FOUND') unawaited(_readAfresh(machineId));
       _readIfUnsure(machineId, answer);
-      return updateError(gone ? _unreachable : answer, _nameOf(machineId));
+      return error(gone ? _unreachable : answer, _nameOf(machineId));
     }
     change?.done = true;
     _take(machineId, machine, asked, answer);
@@ -1331,7 +1343,8 @@ class _Connect {
   }
 }
 
-/// A rename, a drag or a pick, shown on every computer that has the account until that computer has said it itself.
+/// A rename, a Pause, a drag or a pick, shown on every computer that has the account until that computer has said it
+/// itself.
 sealed class _Change {
   _Change(this.machineId, this.engine, this.asked);
 
@@ -1363,8 +1376,8 @@ sealed class _Change {
       listEquals(_said(engine), _said(shownIn(engine, machineId)));
 
   static List<Object?> _said(EngineAccounts engine) => [
-    for (final each in engine.accounts) (each.id, each.name),
-    for (final each in engine.notHere) each.name,
+    for (final each in engine.accounts) (each.id, each.name, each.paused),
+    for (final each in engine.notHere) (each.name, each.paused),
   ];
 }
 
@@ -1394,6 +1407,34 @@ class _Rename extends _Change {
       ],
     );
   }
+}
+
+class _Pause extends _Change {
+  _Pause(String machineId, this.account, this.paused, int asked)
+    : super(machineId, account.engine, asked);
+
+  final EngineAccount account;
+  final bool paused;
+
+  /// Pause is offered only for an account with a key: one nobody has signed in to is no account yet.
+  @override
+  Object get target => (engine, 'pause', account.key);
+
+  @override
+  EngineAccounts shownIn(EngineAccounts engine, String machineId) =>
+      engine.copyWith(
+        accounts: [
+          for (final each in engine.accounts)
+            each.key != null && each.key == account.key ||
+                    machineId == this.machineId && each.id == account.id
+                ? each.pausedAs(paused)
+                : each,
+        ],
+        notHere: [
+          for (final each in engine.notHere)
+            each.key == account.key ? each.pausedAs(paused) : each,
+        ],
+      );
 }
 
 class _Use extends _Change {

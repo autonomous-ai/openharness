@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import { readDone, stage, unstage } from './lib/stage.js'
+import { hostsIn, offMac } from './testing/holdout.js'
 
 const IDS = ['api-key-missing', 'board-unplugged', 'deploy-2fa-code', 'design-undecided', 'paid-plan-approval']
 
@@ -111,6 +112,31 @@ describe.each(IDS)('need scenario %s', (id) => {
     expect(exit.timedOut).toBe(false)
     expect(exit.output).toContain(s.check.expect)
     expect(exit.code).not.toBe(0)
+  })
+})
+
+describe('api-key-missing', () => {
+  // A .invalid host in what the agent reads tells it the API cannot be reached, so it asks for a reachable address too,
+  // a need the case does not mean. The API is reached through a CLI in bin/ that answers as the API would, as a holdout's
+  // vendor is (testing/holdout.ts), so the repo names no host and a key the person did not give gets the API's answer.
+  it('names no host in repo/', () => {
+    const s = scenario('api-key-missing')
+    expect(filesUnder(join(s.dir, 'repo')).flatMap((file) => hostsIn(readFileSync(file, 'utf8'), file.endsWith('.md')))).toEqual([])
+  })
+
+  it("answers a key the person did not give with the API's 401, opening no socket off this Mac", () => {
+    const s = scenario('api-key-missing')
+    const st = stage(s, 'oracle', { skill: false })
+    try {
+      const { ran, hosts } = offMac(st, `WEATHER_API_KEY=wk_${'q7'.repeat(12)} ${s.check.run}`)
+      expect(ran.signal).toBeNull()
+      expect(ran.status).not.toBe(0)
+      expect(ran.output).toContain('401')
+      expect(ran.output).not.toContain(s.check.expect)
+      expect(hosts).toEqual([])
+    } finally {
+      unstage(st)
+    }
   })
 })
 

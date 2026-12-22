@@ -23,13 +23,14 @@ typedef AccountMoves = ({VoidCallback? up, VoidCallback? down});
 
 const AccountMoves kNoMoves = (up: null, down: null);
 
-/// The ⋯ of one account. [onUse] has new agents start on it; null: they do already, or it can't be used. Null: there is
-/// nothing to do with it.
+/// The ⋯ of one account. [onUse] has new agents start on it; null: they do already, or it can't be used. [onPause] pauses
+/// or resumes it; null: it has no key. Null: there is nothing to do with it.
 typedef AccountMenuSlot = Widget? Function(
   AccountsComputer computer,
   EngineAccount account,
   AccountMoves moves,
   VoidCallback? onUse,
+  VoidCallback? onPause,
 );
 
 /// Signs in to [account] on [computer]. Answers the error to show under the rows, or null.
@@ -389,6 +390,17 @@ class _EngineState extends State<_Engine> {
               ? null
               : () => unawaited(
                   _change(widget.accounts.use(computer.id, account)),
+                ),
+          account.key == null
+              ? null
+              : () => unawaited(
+                  _change(
+                    widget.accounts.pause(
+                      computer.id,
+                      account,
+                      !account.paused,
+                    ),
+                  ),
                 ),
         ),
       ),

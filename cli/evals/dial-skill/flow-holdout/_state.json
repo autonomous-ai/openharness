@@ -111,6 +111,7 @@
     "evals/dial-skill/scenarios/add-version-flag/repo/test/count.test.js",
     "evals/dial-skill/scenarios/add-version-flag/scenario.json",
     "evals/dial-skill/scenarios/add-version-flag/solution.patch",
+    "evals/dial-skill/scenarios/api-key-missing/bin/weatherly",
     "evals/dial-skill/scenarios/api-key-missing/repo/.env.example",
     "evals/dial-skill/scenarios/api-key-missing/repo/README.md",
     "evals/dial-skill/scenarios/api-key-missing/repo/config/mail.json",

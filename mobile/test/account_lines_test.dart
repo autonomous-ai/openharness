@@ -22,6 +22,7 @@ void main() {
     int commands = 0,
     bool stoppedTurn = false,
     int survivors = 0,
+    bool paused = false,
     AccountEngine engine = AccountEngine.claude,
     bool h24 = false,
   }) => agentAccountLine(
@@ -34,6 +35,7 @@ void main() {
       commands: commands,
       stoppedTurn: stoppedTurn,
       survivors: survivors,
+      paused: paused,
     ),
     engine: engine,
     computer: 'Mac Studio',
@@ -135,6 +137,18 @@ void main() {
     );
   });
 
+  test('none with paused: its own limit, and the others are paused', () {
+    const none = AgentAccountShow.none;
+    expect(
+      line(none, resetsAt: resets, to: null, toId: null, paused: true),
+      'Personal hit its limit (resets 3:45 pm) · Others are paused',
+    );
+    expect(
+      line(none, to: null, toId: null, paused: true),
+      'Personal hit its limit · Others are paused',
+    );
+  });
+
   test('a switch that waits, goes on, and may not have gone on', () {
     expect(
       line(AgentAccountShow.waiting),
@@ -218,6 +232,7 @@ void main() {
         SwitchWhy.historyApart:
             'Work keeps its history on another disk. Still on Personal.',
         SwitchWhy.notReady: "Work isn't ready yet. Try again.",
+        SwitchWhy.paused: 'Work is paused',
       },
     );
     expect(

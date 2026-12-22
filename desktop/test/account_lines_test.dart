@@ -449,6 +449,7 @@ void main() {
       int commands = 0,
       bool stoppedTurn = false,
       int survivors = 0,
+      bool paused = false,
       AccountEngine engine = AccountEngine.claude,
       bool h24 = false,
     }) => agentAccountLine(
@@ -461,6 +462,7 @@ void main() {
         commands: commands,
         stoppedTurn: stoppedTurn,
         survivors: survivors,
+        paused: paused,
       ),
       engine: engine,
       computer: 'Mac Studio',
@@ -562,6 +564,34 @@ void main() {
       );
     });
 
+    test('every other account paused: its own limit, and why none is next', () {
+      expect(
+        (kPause, kResume, kPaused, kOthersPaused),
+        ('Pause', 'Resume', 'Paused', 'Others are paused'),
+      );
+      const none = AgentAccountShow.none;
+      expect(
+        line(none, to: null, toId: null, resetsAt: resets, paused: true),
+        'Personal hit its limit (resets 3:45 pm) · Others are paused',
+      );
+      expect(
+        line(none, to: null, toId: null, paused: true),
+        'Personal hit its limit · Others are paused',
+      );
+      AccountChoice choice({required bool paused}) => AccountChoice(
+        machineId: 'm',
+        agentId: 'a',
+        engine: AccountEngine.claude,
+        state: AgentAccountState(show: none, stop: 'stop', paused: paused),
+        from: 'Personal',
+      );
+      expect(limitNeed(choice(paused: true)), 'Personal hit its limit');
+      expect(
+        limitNeed(choice(paused: false)),
+        'Every Claude account hit its limit',
+      );
+    });
+
     test('a switch that waits, goes on, and may not have gone on', () {
       expect(
         line(AgentAccountShow.waiting),
@@ -648,6 +678,7 @@ void main() {
           SwitchWhy.historyApart:
               'Work keeps its history on another disk. Still on Personal.',
           SwitchWhy.notReady: "Work isn't ready yet. Try again.",
+          SwitchWhy.paused: 'Work is paused',
         },
       );
       expect(

@@ -43,7 +43,13 @@ export interface FoldersDeps {
   start?: StartEngine
   logoutMs?: number
   signOutMs?: number
+  /** How each add and each remove ended, once each: a repeat that [once] merges, or of a [creationId] made before, is none. */
+  addEnded?: (engine: AccountEngine, end: AddEnd) => void
+  removeEnded?: (engine: AccountEngine, end: RemoveEnd) => void
 }
+
+export type AddEnd = 'ok' | 'too_many' | 'failed'
+export type RemoveEnd = 'ok' | 'in_use' | 'failed'
 
 export interface Folders {
   /** A new folder of Harness's, linked, with the person's setup in it. Not signed in. Asked again with the [creationId] it
@@ -83,7 +89,7 @@ type Removed = { ok: true; stays: Stays[] } | { error: 'IN_USE'; agents: string[
 
 export function createFolders({
   store, door, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
-  signOutMs = SIGN_OUT_MS,
+  signOutMs = SIGN_OUT_MS, addEnded = () => {}, removeEnded = () => {},
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
   const making = new Map<string, Promise<Made>>(), removing = new Map<string, Promise<object>>()
@@ -119,12 +125,17 @@ export function createFolders({
         if ('error' in linked) throw Object.assign(new Error('not linked'), { code: linked.error })
         return store.add(engine, linked.path)
       })
-      if (!account) return { error: 'TOO_MANY' }
+      if (!account) {
+        addEnded(engine, 'too_many')
+        return { error: 'TOO_MANY' }
+      }
       await setUp(account)
+      if (made) addEnded(engine, 'ok')
       return { account }
     } catch (error) {
       log(`[accounts] ${engine} folder not made · ${errorKind(error)}`)
       if (made) await takeBack(made, mark)
+      addEnded(engine, 'failed')
       return { error: 'FAILED' }
     }
   }
@@ -207,11 +218,25 @@ export function createFolders({
     return answer === true
   }
 
+  /** Counted only once its account is found: a gone one's engine is not known, and an app that asks again reads NOT_FOUND
+   *  as done. One held by its agents, by one that can't leave it now too (AGENT_STAYS), is `in_use`. */
   async function removeOne<L extends { error: string }>(id: string, rows: () => Promise<readonly AgentView[]>,
     leave: (account: Account, on: AgentView[]) => Promise<L | { stays: Stays[] }>): Promise<Removed | L> {
     await store.look()
     const account = find(id)
     if (!account) return { error: 'NOT_FOUND' }
+    let answer: Removed | L
+    try { answer = await removeFound(account, rows, leave) } catch (error) {
+      removeEnded(account.engine, 'failed')
+      throw error
+    }
+    removeEnded(account.engine, 'ok' in answer ? 'ok' : answer.error === 'IN_USE' || answer.error === 'AGENT_STAYS' ? 'in_use' : 'failed')
+    return answer
+  }
+
+  async function removeFound<L extends { error: string }>(account: Added, rows: () => Promise<readonly AgentView[]>,
+    leave: (account: Account, on: AgentView[]) => Promise<L | { stays: Stays[] }>): Promise<Removed | L> {
+    const { id } = account
     const left = await leave(account, await rowsOn(account, await rows()))
     if (!('stays' in left)) return left
     // One that runs holds it, also one resumed as it was being moved.
