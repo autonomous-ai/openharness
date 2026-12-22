@@ -418,8 +418,9 @@ export async function sync(vault: Store, env: NodeJS.ProcessEnv = process.env, l
 
 /**
  * Give the agent about to run under [folder] (its Claude profile or Codex profile) the same entries the default home has. The
- * default home, a Codex folder this machine does not list as a profile and a link out of the folder change nothing. Called as an
- * agent launches, so it waits for the vault's lock for seconds, not the half minute a connection change may.
+ * default home, a Codex folder this machine does not list as a profile, a folder that is not there and a link out of the folder
+ * change nothing. Called as an agent launches, so it waits for the vault's lock for seconds, not the half minute a connection
+ * change may.
  */
 export async function syncProfileHome(vault: Store, engine: 'claude' | 'codex', folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   const agent = profileAgent(engine, folder, env)
@@ -435,7 +436,11 @@ export async function syncProfileHome(vault: Store, engine: 'claude' | 'codex', 
     }
     waitMs = Math.min(3_000, LAUNCH_SYNC_MS - (Date.now() - started))
   }
-  // Desktop's "Add Claude account" names the folder before Claude Code makes it.
-  if (engine === 'claude') mkdirSync(folder, { recursive: true, mode: 0o700 })
+  // Not made: a Remove may have just deleted it (accounts/folders.ts), and made again it would be the folder of no account
+  // (#5896). Looked at last: from here to the write, the vault's lock and its wait too, this process runs nothing else.
+  if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+    console.warn(`[connections] ${engine} profile home not there · nothing written`)
+    return []
+  }
   return project(vault, env, () => ({ agents: [agent], remember: [agent.name] }), waitMs)[agent.name] ?? []
 }
