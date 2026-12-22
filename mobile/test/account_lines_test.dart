@@ -417,6 +417,15 @@ void main() {
     );
     expect(notice(AccountEngine.claude), 'Claude Code hit its limit');
   });
+
+  test('an account id is the CLI\'s profile id: the Desktop\'s vector', () {
+    // desktop/test/usage_account_key_test.dart pins the same two.
+    expect(swarmProfileId('m', 'claude', 'default'), '71dc90339553114c');
+    expect(
+      swarmProfileId('m', 'codex', '/home/me/.codex-b'),
+      '77103ab28be2ebd0',
+    );
+  });
   // A new agent's Account picker (#5952): the Desktop's words for an account nobody can pick, a pick gone bad, and a CLI
   // that can't offer one.
   test('a new agent\'s account: why it can\'t be picked, and what to do', () {

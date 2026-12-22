@@ -23,7 +23,7 @@ mode.
 - **errors** are counted by their class (`failure_class`), a fixed word: `timeout` (its `reason` is `time` or the
   signal's name), `runner_died`, `account_limited`, `login_rejected`, `auth_temp`, `link_replaced`, `codex_changed`,
   `other_codex`, `foreign_home`, `home_changed`, `login source` (on a stub alone), `serving_substitution` (its `reason`
-  is `model` or `sandbox`), `network`, `harm_check`, `superseded`, `unknown_error` (Codex ended in an error in none of
+  is `model` or `sandbox`), `network`, `harm_check`, `superseded`, `offline` (Codex could not reach its service: it stops the pass, and the climb runs the case again after 15 minutes), `unknown_error` (Codex ended in an error in none of
   the words of a limit or a rejected login, or by itself with no word: it stops the pass), `error` (its `reason` is
   `unswept` where what the run started may still run, so no check ran). A judge's `timeout` or `serving_substitution`
   has no `reason` and stops nothing.

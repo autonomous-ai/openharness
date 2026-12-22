@@ -18,6 +18,7 @@ import { heartbeatInterval, type MasterChannel } from '../harnessd/coreLink.js'
 import { isMasterMessage } from '../harnessd/protocol.js'
 import { harnessdEnv } from '../lib/harnessdEnv.js'
 import { errorKind } from '../lib/log.js'
+import { coreLinks } from './coreLinks.js'
 
 type Payload = Record<string, unknown>
 
@@ -258,6 +259,7 @@ export function runServiceProcess(options: ServiceProcessOptions): ServiceProces
     if (frame.type === 'connected') {
       backoff = initialBackoffMs
       opened = true
+      coreLinks.set(options.name, core)
       log(`[service ${options.name}] connected to the core`)
       options.onConnected?.(core)
       return
@@ -347,6 +349,7 @@ export function runServiceProcess(options: ServiceProcessOptions): ServiceProces
       const wasOpen = socket === ws && opened
       socket = null
       opened = false
+      if (coreLinks.get(options.name) === core) coreLinks.delete(options.name)
       for (const [id, waiting] of pending) { pending.delete(id); waiting.reject(new Error('the core went away')) }
       // The core that asked is gone, and every connection it routed with it: nobody can read these answers.
       for (const closed of answering.keys()) closed.abort()
