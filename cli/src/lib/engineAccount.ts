@@ -119,9 +119,10 @@ async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string
     }
   }
   // Four `codex login status` that never ended held every place for good, and each ask after them was unknown until a
-  // restart (#5995). Unlike Claude Code's, it can be ended: by Codex's own source (rust-v0.177.4, cli/src/login.rs) it only
+  // restart (#5995): Codex waits with no deadline on a keyring or keychain prompt no one answers. Unlike Claude Code's, it can be ended: by Codex's own source (rust-v0.177.4, cli/src/login.rs) it only
   // loads the config and the login and prints a line, and saves no renewal and takes no lock, so ending it cuts no write.
-  // Only its own group is signalled: a sign-in, `codex login`, runs in a session of its own.
+  // Only its own group is signalled, which holds nothing but this run and what it started: a sign-in, `codex login`, is
+  // started apart (lib/engineSignIn.ts) and is never in it.
   const end = () => {
     if (!signal('SIGTERM')) return leave()
     ending = true
