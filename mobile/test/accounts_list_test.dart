@@ -364,6 +364,89 @@ void main() {
       expect(f.titles('m').take(3), ['System default', 'Work', 'Account']);
       expect(f.account('a').state, AccountState.unknown);
     });
+
+    test('an account signed in on another computer only is read, once', () {
+      EngineAccounts claude(List<Object?> notHere) => EngineAccounts.listFrom({
+        'engines': [
+          {
+            'engine': 'claude',
+            'accounts': [accountJson('system'), accountJson('a')],
+            'newAgents': 'system',
+            'notHere': notHere,
+          },
+        ],
+      }, _now)!.single;
+
+      final accounts = claude([
+        {
+          'key': 'team',
+          'number': 3,
+          'name': 'Team',
+          'computers': ['n'],
+        },
+        {'key': 'team'},
+        {'name': 'no key'},
+        'odd',
+      ]);
+      final team = accounts.notHere.single;
+      expect((team.key, team.number, team.name), ('team', 3, 'Team'));
+      expect(team.computers, ['n']);
+      // A change of the list's own rows keeps them.
+      expect(accounts.having(const []).notHere.single.key, 'team');
+      expect(accounts.startingOn('a').notHere.single.key, 'team');
+      expect(accounts.without('a').notHere.single.key, 'team');
+
+      // Another computer sent it: as many as a row of each is read, no more.
+      expect(
+        claude([
+          for (var i = 0; i < 100; i++) {'key': 'k$i'},
+        ]).notHere,
+        hasLength(64),
+      );
+      expect(claude(const []).notHere, isEmpty);
+    });
+
+    test('without an account, and System default for new agents where it was '
+        'theirs', () {
+      final claude = EngineAccounts.listFrom(
+        _list(newAgents: 'a'),
+        _now,
+      )!.single;
+      final withoutA = claude.without('a');
+      expect(
+        [for (final each in withoutA.accounts) each.id],
+        ['system', 'b', 'c'],
+      );
+      expect(withoutA.newAgents, 'system');
+      final withoutB = claude.without('b');
+      expect(
+        [for (final each in withoutB.accounts) each.id],
+        ['system', 'a', 'c'],
+      );
+      expect(withoutB.newAgents, 'a');
+    });
+
+    test('whether somebody may be signed in to an account there', () {
+      final accounts = EngineAccounts.listFrom(
+        FakeAccounts({
+          'claude': [
+            for (final state in ['in', 'out', 'apiKey', 'missing', 'unknown'])
+              accountJson(state, state: state),
+          ],
+        }).list,
+        _now,
+      )!.single.accounts;
+      expect(
+        {for (final each in accounts) each.id: each.hasLogin},
+        {
+          'in': true,
+          'out': false,
+          'apiKey': true,
+          'missing': false,
+          'unknown': true,
+        },
+      );
+    });
   });
 
   group('a change', () {
