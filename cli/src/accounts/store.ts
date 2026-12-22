@@ -123,6 +123,9 @@ export interface AccountStore {
   /** The folders marked removed whose record is kept, for what a removal left to finish. [linked]: whether the last look
    *  found its path on its engine's list. */
   removedFolders(): readonly { id: string; engine: AccountEngine; home: string; made: boolean; linked: boolean }[]
+  /** Every path a folder record of [engine] holds, as it was linked and as it really is: removed or not, there or not. A new
+   *  folder is never made at one (folders.ts), which would be given that record and its sign-in (`look`). */
+  homes(engine: AccountEngine): ReadonlySet<string>
   /** What is chosen by: none ended, none set aside here. */
   cooldowns(now: number): Cooldown[]
   /** What is shown: none ended. */
@@ -398,6 +401,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     }),
     removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, removed }) =>
       removed && home !== null ? [{ id, engine, home, made, linked }] : []),
+    homes: (engine) => new Set(accounts.kept().folders.flatMap((folder) =>
+      folder.engine === engine && folder.home !== null ? [folder.home, folder.real] : [])),
     cooldowns: (now) => {
       const aside = accounts.kept().aside.filter((each) => each.until > now)
       return limits(now).filter((each) => !aside.some((one) => isSameLimit(one, each)))

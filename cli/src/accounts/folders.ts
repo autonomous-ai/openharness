@@ -128,7 +128,7 @@ export function createFolders({
       const account = await inTurn(async () => {
         const before = await markedBy(folders, mark)
         if (!before && await isFull(engine)) return null
-        const folder = before ?? (made = await newFolder(folders))
+        const folder = before ?? (made = await newFolder(folders, store.homes(engine)))
         if (made) for (const name of [mark, ADDING]) await writeFile(join(made, name), '', { flag: 'wx', mode: 0o600 })
         const linked = await lists.link(engine, folder)
         if ('error' in linked) throw Object.assign(new Error('not linked'), { code: linked.error })
@@ -383,11 +383,13 @@ async function markedBy(folders: string, mark: string): Promise<string | undefin
 }
 
 /** Named by the first number that is free, as Desktop's `Add Claude account…` names them. Never one that is there: it may be
- *  a removed account's. */
-async function newFolder(folders: string): Promise<string> {
+ *  a removed account's. Nor one a record still holds, [taken], whose folder is gone: a removal cut short before it dropped
+ *  that record would leave it, and its sign-in, to the account made there. */
+async function newFolder(folders: string, taken: ReadonlySet<string>): Promise<string> {
   await mkdir(folders, { recursive: true, mode: 0o700 })
   for (let number = 1; ; number++) {
     const folder = join(folders, String(number))
+    if (taken.has(folder)) continue
     try {
       await mkdir(folder, { mode: 0o700 })
       return folder
