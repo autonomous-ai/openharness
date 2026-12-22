@@ -693,11 +693,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     // One on its way there isn't on it yet. From here to the removal nothing is waited for: a switch sees the one or the other.
     const agents = switcher.goingTo(id)
     if (agents.length) return { error: 'IN_USE', agents }
+    const engine = ENGINES.find((each) => store.list(each).some((account) => account.id === id))
     const answer = await folders.remove(id, all)
     // Added again, it is read again.
     if ('ok' in answer) {
       seen.delete(id)
       choices.again()
+      // A Move all there ends: those still in line stay where they are.
+      if (engine && automatic.batch(engine)?.to === id) automatic.stopAll(engine)
     }
     return answer
   }

@@ -3001,6 +3001,22 @@ describe('an agent that stops at its limit', () => {
             expect(restarts).toEqual([])
           })
 
+          it('its account removed meanwhile, those still in line stay where they are', async () => {
+            looks = { 'member-1': { ...IDLE, state: 'working' }, 'member-2': { ...IDLE, state: 'working' } }
+            await crew()
+            await use()
+            await settled()
+            // Its sign-out is folders.spec's: here its folder is gone, which wants none.
+            rmSync(join(places(), 'spare'), { recursive: true })
+            expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ ok: true })
+            expect(await moving()).toMatchObject({ left: 0, moved: [], stayed: [] })
+            looks = {}
+            for (const { tell, agentIds } of lines) for (const agentId of agentIds) tell(agentId, 'turn_ended')
+            await settled()
+            expect(restarts).toEqual([])
+            expect(logged).toContain('[accounts] move all · claude · stopped · 2')
+          })
+
           it('one kept for an account that is no longer there goes no further', async () => {
             const state = join(root, 'data', 'accounts-state.json')
             mkdirSync(join(root, 'data'), { recursive: true })
