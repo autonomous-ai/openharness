@@ -67,6 +67,8 @@ function redact(text: string): string {
 export const HEAD_BYTES = 256
 /** The ports whose start is given in one process: once each, for this many. */
 export const HEAD_PORTS = 64
+/** The stray bytes a reset leaves before the first line it prints. */
+const STRAY_MAX = 4
 const HEADED = new Set<string>()
 
 /** True the first time for [dial] (its log's folder) in this process, while fewer than HEAD_PORTS were: the fleet makes
@@ -102,10 +104,12 @@ export function plainHead(bytes: Uint8Array, more: boolean): string {
   return shown + (more ? '<cut>' : '')
 }
 
-/** Where the device's own line starts, after any colour code or a reset's stray bytes before it; -1 when it is none. */
+/** Where the device's own line starts, after any colour code or a reset's few stray bytes before it; -1 when it is none.
+ *  More stray bytes than a reset leaves are someone's words, a letter past ASCII readable from its escapes. */
 function deviceStart(line: Uint8Array): number {
   const text = Buffer.from(line).toString('latin1')
   const at = /^(?:[^\x20-\x7e\x1b]|\x1b\[[0-9;]*m)*/.exec(text)![0].length
+  if (text.slice(0, at).replace(/\x1b\[[0-9;]*m/g, '').length > STRAY_MAX) return -1
   const rest = text.slice(at)
   return LOG_LINE.test(rest) || DEVICE_PREFIXES.some((p) => rest.startsWith(p)) ? at : -1
 }

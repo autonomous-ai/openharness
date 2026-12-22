@@ -228,7 +228,10 @@ describe('the start of what a port that is no dial sent (#5905)', () => {
     expect(head('rst:0x1\rWiFi: MyHome pass hunter2\r\n')).toBe('rst:0x1\\r<text>\\r\\n')
     // A letter past ASCII spoils its line, as for the plain lines: the ASCII beside it is a person's words.
     expect(head('I (5) x: jos\xc3\xa9@example.com\r\n')).toBe('<text>\\r\\n')
-    // A colour code, or a reset's stray bytes, before the line.
+    // A device's line with a frame's JSON in it.
+    expect(head('I (5) x: "secret"\r\n')).toBe('<text>\\r\\n')
+    // A colour code, or a reset's stray bytes (a few), before the line; more than a few are someone's words.
+    expect(head('\xe4\xbd\xa0\xe5\xa5\xbdrst:0x1\r\n')).toBe('<text>\\r\\n')
     expect(head('\x1b[0;32mI (5) boot: up\x1b[0m\r\n')).toBe('\\x1b[0;32mI (5) boot: up\\x1b[0m\\r\\n')
     expect(head('\x00\xffESP-ROM:esp32s3-20210327\r\n\nrst:0x1')).toBe('\\x00\\xffESP-ROM:esp32s3-20210327\\r\\n\\nrst:0x1')
   })
