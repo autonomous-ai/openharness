@@ -507,7 +507,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 17000);
+  tester.view.physicalSize = const Size(760, 18000);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1566,7 +1566,7 @@ class _Gallery extends StatelessWidget {
           section('account-remove', 'Remove an account: the confirm, in red', [
             SizedBox(
               width: 500,
-              height: 200,
+              height: 260,
               child: AccountConfirm(
                 title: removeTitle(
                   const EngineAccount(

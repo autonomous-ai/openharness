@@ -119,9 +119,10 @@ String menuLabel(EngineAccount account) => 'More for ${accountName(account)}';
 
 String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
 
-/// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
+/// Of a folder Harness made, the only kind a list keeps. Its conversations stay where they are: shared history in System
+/// default's folder, history kept apart in the account's folder, which Remove leaves.
 const kRemoveLine =
-    'Its conversations stay on disk, and a folder Harness made is signed out.';
+    'Its folder and sign-in are deleted. Its conversations stay.';
 
 const kAccountRemoved = 'That account was removed.';
 

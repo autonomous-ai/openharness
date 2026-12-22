@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `footer`, `account-note` and
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -1286,7 +1286,9 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. System default's is `Use` alone, there also while
+red, `Remove…`, which asks first (`AccountConfirm`; gallery `account-remove`): `Remove Work?`, the computer,
+`Its folder and sign-in are deleted. Its conversations stay.`, `Cancel`, focused, and `Remove` in red. A refusal
+says why in the dialog, which stays. System default's is `Use` alone, there also while
 it is signed out, and goes with it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
 it is refused, with why under the engine's rows. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
