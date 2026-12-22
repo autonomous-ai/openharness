@@ -4,6 +4,7 @@
  * conversations and their writer locks (accounts/codexHistory.ts, #5900). Every other reparse point is still refused
  * (docs/superpowers/specs/2026-10-16-windows-native-cli-design.md).
  */
+import { realpathSync } from 'node:fs'
 import { join, win32 } from 'node:path'
 import { harnessPath } from '../../config/harnessHome.js'
 import { accountHome } from '../../lib/accountHome.js'
@@ -28,13 +29,22 @@ export const historyRoots = (): HistoryRoots => [
  *  at its end, in one case (NTFS's names ignore it). */
 const plain = (path: string): string => win32.normalize(path.replace(/^\\\\\?\\/, '')).replace(/\\+$/, '').toLowerCase()
 
+/** Whether [x] and [y] name one folder: as written, or else by Windows' own long name of each. A folder can have a short
+ *  (8.3) name too, as a GitHub runner's home `C:\Users\RUNNER~1`, and the daemon's home, an agent's row and a junction's
+ *  target each say whichever they were given. One not there is as written. */
+function isSame(x: string, y: string): boolean {
+  if (plain(x) === plain(y)) return true
+  const long = (path: string): string => { try { return realpathSync.native(path) } catch { return path } }
+  return plain(long(x)) === plain(long(y))
+}
+
 /** Where the link at [link], which says [target], may be followed to: System default's folder of its name, when [link] is
  *  one of those history folders of an account folder right under the accounts Harness made for that engine. Null for every
  *  other link. */
 export function historyLinkTarget(link: string, target: string, roots: HistoryRoots): string | null {
   const name = win32.basename(link).toLowerCase(), account = win32.dirname(link)
-  const root = roots.find(({ profiles, folders }) => folders.includes(name) && plain(win32.dirname(account)) === plain(profiles))
+  const root = roots.find(({ profiles, folders }) => folders.includes(name) && isSame(win32.dirname(account), profiles))
   if (!root) return null
   const shared = win32.join(root.systemDefault, name)
-  return plain(target) === plain(shared) ? shared : null
+  return isSame(target, shared) ? shared : null
 }
