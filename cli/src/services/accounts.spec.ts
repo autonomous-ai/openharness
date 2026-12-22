@@ -2903,6 +2903,82 @@ describe('an agent that stops at its limit', () => {
           expect([restarts, await left()]).toEqual([[], 2])
           expect(logged.join('\n')).not.toContain('ada')
         })
+
+        // Use an account for the running agents too (#5820): the person's Move all, whatever the automatic setting says.
+        describe('Move all', () => {
+          beforeEach(() => { switchOn = false })
+          const use = (over: Json = {}): Promise<Json> =>
+            service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('spare'), move: true, moveId: 'move-1', ...over })
+          const moving = async (): Promise<Json> => (await list(service)).moving
+
+          it('each account row says how many of the person\'s agents here could move from it', async () => {
+            await crew()
+            expect(rows(await list(service), 'name', 'agents')).toEqual(expect.arrayContaining([['work', 2], ['spare', 0]]))
+          })
+
+          it('Use with move uses the account and moves the agents on others to it, one after another, as a tap each', async () => {
+            await crew()
+            const answer = await use()
+            expect(rows(claude(answer), 'name', 'inUse')).toEqual(expect.arrayContaining([['spare', true]]))
+            await moved(1, 2)
+            expect(restarts.map(({ row: { agentId }, home: to }) => [agentId, to]))
+              .toEqual([['member-1', join(places(), 'spare')], ['member-2', join(places(), 'spare')]])
+            await soon(async () => expect(await moving()).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1', 'member-2'], stayed: [] }))
+            expect(said).toEqual([])
+            expect(logged).toContain('[accounts] move all · claude · ended · 2 moved · 0 stayed')
+          })
+
+          it('asked twice, each moves once; without move, Use moves none', async () => {
+            await crew()
+            await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('spare') })
+            await settled()
+            expect([restarts, await moving()]).toEqual([[], undefined])
+            await Promise.all([use(), use()])
+            await moved(1, 2)
+            expect(restarts).toHaveLength(2)
+          })
+
+          it('one that stays says why, and Stop leaves what has not begun', async () => {
+            let go!: () => void
+            hold = new Promise((resolve) => { go = resolve })
+            team = [member(1), member(2), member(3)]
+            looks = { 'member-2': { ...IDLE, state: 'draft' } }
+            await crew()
+            await use()
+            await soon(() => expect(restarts).toHaveLength(1))
+            expect(await service.ask('accounts_update', { engine: 'claude', action: 'stop' })).toEqual({ ok: true })
+            go()
+            await moved(1)
+            await settled()
+            expect(await moving()).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1'], stayed: [] })
+            await use({ moveId: 'move-2' })
+            await soon(async () => expect((await moving()).left).toBe(0))
+            expect(await moving()).toMatchObject({ moveId: 'move-2', stayed: [{ agentId: 'member-2', why: 'draft', name: expect.any(String) }] })
+          })
+
+          it('a daemon that restarts midway goes on with what was not asked for', async () => {
+            let go!: () => void
+            hold = new Promise((resolve) => { go = resolve })
+            await crew()
+            await use()
+            await soon(() => expect(restarts).toHaveLength(1))
+            const kept = JSON.parse(readFileSync(join(root, 'data', 'accounts-state.json'), 'utf8')).moves
+            expect(kept).toEqual([expect.objectContaining({ engine: 'claude', moveId: 'move-1', waiting: ['member-2'], asked: 'member-1' })])
+            hold = null
+            go()
+            restarts = []
+            await crew()
+            await moved(2)
+            expect(restarts.map(({ row: { agentId } }) => agentId)).toContain('member-2')
+          })
+
+          it('an engine, an account or a request not known is refused', async () => {
+            await crew()
+            expect(await use({ id: 'nobody' })).toEqual({ error: 'NOT_FOUND' })
+            expect(await use({ moveId: 7 })).toEqual({ error: 'INVALID_REQUEST' })
+            expect(await service.ask('accounts_update', { engine: 'grok', action: 'stop' })).toEqual({ error: 'INVALID_REQUEST' })
+          })
+        })
       })
     })
 
