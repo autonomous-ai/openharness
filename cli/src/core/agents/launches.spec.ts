@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { harnessPath } from '../../config/harnessHome.js'
 import { installedDsh } from '../../dsh/installed.js'
 import { dshSupportedEngines } from '../../dsh/manifest.js'
 import { loadEngine } from '../../engines/inProcess.js'
@@ -10,6 +11,7 @@ import type { NativeLaunchResult } from '../../engines/nativeLaunch.js'
 import { createNativeLaunchPreparer } from '../../engines/prepareNativeLaunch.js'
 import { AgentCreationReceiptError, AgentCreationReceipts, creationFingerprint, type AgentCreationOutcome } from '../../lib/agentCreationReceipt.js'
 import type { AgentFrame } from '../../lib/agentFrame.js'
+import { claudeHomeListed, unlistedHarnessFolder } from '../../lib/claudeHomes.js'
 import { MAX_FIRST_PROMPT_CHARS, permissionModeApproves, permissionModeFlags, supportsFirstPrompt, supportsNamedAgent, unsupportedLaunchModelFlag } from '../../lib/engineLaunch.js'
 import { parseGridLaunchOverride } from '../../lib/gridLaunchWire.js'
 import { parseNewAgentModel } from '../../lib/newAgentModel.js'
@@ -220,12 +222,15 @@ describe('agent_create, refused before any pane exists', () => {
       .mockResolvedValueOnce({ ok: false, error: 'GRID_UNAVAILABLE', unavailable: 'models', detail: 'Waiting for models.' })
       .mockImplementation(async (_input, authority) => ({ ok: true, dispatch: async () => { expect(authority.current()).toBe(true); return dispatch() } }))
     const first = setup({ prepareCreate })
-    const input = { creationId: CREATION, engine: 'codex', cwd: '/fixture/work', codexHome: '/fixture/profile', prompt: 'fixture first prompt' }
+    // There: the owner's app's Codex home is looked at, and one that is not starts on System default.
+    const profile = join(dir, 'profile')
+    mkdirSync(profile)
+    const input = { creationId: CREATION, engine: 'codex', cwd: '/fixture/work', codexHome: profile, prompt: 'fixture first prompt' }
     await first.ask(input, false)
     await vi.waitFor(() => expect(first.replies[0]).toMatchObject({ state: 'pending', held: { service: 'native' } }))
     const label = prepareCreate.mock.calls[0]![1].label
     const saved = first.deps.receipts.pendingIntent(CREATION)!
-    expect(saved.request).toMatchObject({ local: false, label, input: { prompt: 'fixture first prompt', codexHome: '/fixture/profile' } })
+    expect(saved.request).toMatchObject({ local: false, label, input: { prompt: 'fixture first prompt', codexHome: profile } })
     first.requests.stop()
     const second = setup({ prepareCreate, receipts: first.deps.receipts })
     await second.ask(input, true)
@@ -293,45 +298,83 @@ describe('agent_create, refused before any pane exists', () => {
     expect(vi.mocked(create!).mock.calls.map(([input]) => 'claudeHome' in input)).toEqual([false, false, false, false])
   })
 
-  it('claudeHome is accepted only when it is a profile this machine lists', async () => {
-    const { ask, create } = setup({ claudeHomeListed: (home) => home === '/homes/listed' })
-    expect(await ask({ engine: 'claude', cwd: '/w', claudeHome: '/homes/other' })).toStrictEqual({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' })
-    expect(create).not.toHaveBeenCalled()
+  // A home no longer listed (a removed account's) starts on System default, as at a resume (#5895, #5896), from anyone.
+  it('a listed claudeHome is used, and any other starts on System default with a line that names no folder', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { ask, create } = setup({ claudeHomeListed: (home) => home === '/homes/listed', unlistedHarnessFolder: () => false })
+    for (const ownerApp of [true, false]) expect(await ask({ engine: 'claude', cwd: '/w', claudeHome: '/homes/other' }, true, ownerApp)).toStrictEqual({ agent: { id: 'new-agent' } })
     await ask({ engine: 'claude', cwd: '/w', claudeHome: '/homes/listed' })
-    expect(vi.mocked(create!).mock.calls[0][0]).toMatchObject({ claudeHome: '/homes/listed' })
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.claudeHome)).toEqual([undefined, undefined, '/homes/listed'])
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith('[launch]'))).toEqual([
+      ['[launch] claude home not listed · System default'], ['[launch] claude home not listed · System default']])
   })
 
-  // A home's settings run commands as the owner, so a tool (`harness new`, a package, an MCP server) is held to the list.
-  it('a codexHome from anyone but the owner\'s app is accepted only when this machine lists it', async () => {
+  // An old Desktop's "Add Claude account" makes claude-profiles/<n> and creates an agent there to `/login` before it is
+  // linked: on System default that `/login` would replace System default's sign-in. With the deps as core/main.ts wires them.
+  it('an unlisted folder under Harness\'s claude-profiles that is there is refused, and one that is gone starts on System default', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { ask, create } = setup({ claudeHomeListed, unlistedHarnessFolder })
+    const profiles = harnessPath('claude-profiles'), there = join(profiles, '3'), gone = join(profiles, '4')
+    mkdirSync(there, { recursive: true })
+    writeFileSync(join(there, '.claude.json'), '{}')
+    try {
+      expect(await ask({ engine: 'claude', cwd: '/w', claudeHome: there }, true, false)).toStrictEqual({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' })
+      expect(create).not.toHaveBeenCalled()
+      expect(await ask({ engine: 'claude', cwd: '/w', claudeHome: gone }, true, false)).toStrictEqual({ agent: { id: 'new-agent' } })
+      expect('claudeHome' in vi.mocked(create!).mock.calls[0][0]).toBe(false)
+      expect(log).toHaveBeenCalledWith('[launch] claude home not listed · System default')
+      expect(existsSync(gone)).toBe(false)
+    } finally {
+      rmSync(there, { recursive: true, force: true })
+    }
+  })
+
+  // A home's settings run commands as the owner, so a tool (`harness new`, a package, an MCP server) is held to the list: one
+  // it does not hold starts on System default, as at a resume (#5895, #5896).
+  it('a codexHome from anyone but the owner\'s app is launched as its listed folder, an unlisted one on System default, and one that is no path is refused', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     // The folder the look at it found: a link is followed once, there.
     const listed = vi.fn((home: string) => ['/homes/listed', '/homes/link'].includes(home) ? '/homes/listed' : null)
-    const { ask, create, status } = setup({ listedCodexHome: listed })
+    const { ask, create } = setup({ listedCodexHome: listed })
     const refused = { error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }
-    expect(await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/other' }, true, false)).toStrictEqual(refused)
-    // With a receipt too: nothing starts, and the id stays free for the create sent again with a listed home.
-    expect(await ask({ creationId: CREATION, engine: 'codex', cwd: '/w', codexHome: '/homes/other' }, true, false)).toStrictEqual(refused)
-    expect(await status({ creationId: CREATION })).toStrictEqual({ creationId: CREATION, state: 'missing' })
-    // One that is no plain absolute path is refused as well: dropped, the agent would run on another account.
+    // One that is no plain absolute path is refused: dropped, the agent would run on another account.
     for (const codexHome of ['relative', '\\\\server\\share\\.codex', '/with\nnewline', 7]) {
       expect(await ask({ engine: 'codex', cwd: '/w', codexHome }, true, false), String(codexHome)).toStrictEqual(refused)
     }
     expect(create).not.toHaveBeenCalled()
 
+    expect(await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/other' }, true, false)).toStrictEqual({ agent: { id: 'new-agent' } })
     await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/listed' }, true, false)
     // A link can be pointed elsewhere by the time it is launched, and at every resume after that.
     await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/link' }, true, false)
     // A client with no home to name sends none, or null.
     await ask({ engine: 'codex', cwd: '/w' }, true, false)
     await ask({ engine: 'codex', cwd: '/w', codexHome: null }, true, false)
-    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual(['/homes/listed', '/homes/listed', null, null])
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual([null, '/homes/listed', '/homes/listed', null, null])
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith('[launch]'))).toEqual([['[launch] codex home not listed · System default']])
   })
 
-  it('the owner\'s app starts Codex in any absolute codexHome, listed or not, and the list is not asked', async () => {
+  it('the owner\'s app starts Codex in any folder that is there, listed or not, without the list, and on System default where none is', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const listed = vi.fn(() => null)
     const { ask, create } = setup({ listedCodexHome: listed })
-    await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/other' })
-    expect(vi.mocked(create!).mock.calls[0][0]).toMatchObject({ codexHome: '/homes/other' })
+    const there = join(dir, 'codex-there'), file = join(dir, 'codex-file'), gone = join(dir, 'codex-gone')
+    mkdirSync(there)
+    writeFileSync(file, '')
+    for (const codexHome of [there, file, gone]) expect(await ask({ engine: 'codex', cwd: '/w', codexHome })).toStrictEqual({ agent: { id: 'new-agent' } })
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual([there, null, null])
     expect(listed).not.toHaveBeenCalled()
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith('[launch]'))).toEqual([
+      ['[launch] codex home not there · System default'], ['[launch] codex home not there · System default']])
+  })
+
+  // Its look would wait on the drive (43 s on Windows): the owner's app's home there is launched as it was, unlooked at.
+  it('the owner\'s app\'s codexHome on a drive that does not answer is launched as named', async () => {
+    const { ask, create } = setup()
+    vi.mocked(folderNotAnswering).mockResolvedValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: 'not answering' })
+    await ask({ engine: 'codex', cwd: '/w', codexHome: '/far/codex' })
+    expect(folderNotAnswering).toHaveBeenCalledWith('/far/codex')
+    expect(vi.mocked(create!).mock.calls[0][0]).toMatchObject({ codexHome: '/far/codex' })
   })
 
   // The look at the home is synchronous: on a drive whose computer does not answer it held the core for 43 s on Windows.
@@ -350,8 +393,9 @@ describe('agent_create, refused before any pane exists', () => {
   it('on Windows a drive-letter codexHome or claudeHome reaches the create input, and a POSIX one is dropped', async () => {
     host.win32 = true
     try {
-      const { ask, create } = setup()
-      await ask({ engine: 'codex', cwd: '/w', codexHome: 'C:\\Users\\u\\.codex-work' })
+      // A tool's, which the list answers for: the owner's app's would be looked at, and on this computer is not there.
+      const { ask, create } = setup({ listedCodexHome: (home) => home })
+      await ask({ engine: 'codex', cwd: '/w', codexHome: 'C:\\Users\\u\\.codex-work' }, true, false)
       await ask({ engine: 'claude', cwd: '/w', claudeHome: 'C:\\Users\\u\\.claude-work' })
       await ask({ engine: 'claude', cwd: '/w', claudeHome: '/Users/u/.claude-work' })
       const inputs = vi.mocked(create!).mock.calls.map(([input]) => input)
@@ -489,10 +533,12 @@ describe('agent_create, launched', () => {
     vi.mocked(installedDsh).mockReturnValueOnce({ id: 'acme/notes', manifest: { kind: 'agent' } } as never)
     vi.mocked(permissionModeApproves).mockReturnValueOnce(true)
     const { ask, create } = setup()
-    const reply = await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/codex', dsh: 'acme/notes', prompt: '  fix the build  ', name: '  Builder  ',
+    const profile = join(dir, 'codex')
+    mkdirSync(profile)
+    const reply = await ask({ engine: 'codex', cwd: '/w', codexHome: profile, dsh: 'acme/notes', prompt: '  fix the build  ', name: '  Builder  ',
       agent: 'reviewer', permissionMode: 'auto' })
     expect(reply).toStrictEqual({ agent: { id: 'new-agent' } })
-    expect(create).toHaveBeenCalledWith({ engine: 'codex', cwd: '/w', bypassPermission: true, permissionMode: 'auto', grid: null, codexHome: '/homes/codex',
+    expect(create).toHaveBeenCalledWith({ engine: 'codex', cwd: '/w', bypassPermission: true, permissionMode: 'auto', grid: null, codexHome: profile,
       dsh: 'acme/notes', prompt: 'fix the build', name: 'Builder', agent: 'reviewer', resumeSessionId: null, takeOver: null })
     expect(Object.keys(vi.mocked(create!).mock.calls[0][0])).toEqual(['engine', 'cwd', 'bypassPermission', 'permissionMode', 'grid', 'codexHome', 'dsh', 'prompt', 'name', 'agent', 'resumeSessionId', 'takeOver'])
   })
@@ -1021,15 +1067,16 @@ describe('agent_create with a receipt', () => {
   // read and written in ~/.codex alone, so it got Codex's trust prompt in a folder Harness had just made.
   it('asks and records a Codex agent\'s trust in its own profile', async () => {
     const { ask, replies } = setup()
-    const empty = join(root.projects, 'fresh-profile')
+    const empty = join(root.projects, 'fresh-profile'), profile = join(dir, 'work')
     mkdirSync(empty)
+    mkdirSync(profile)
     vi.mocked(codexTrusts).mockReturnValueOnce(true)
-    await ask({ creationId: `${CREATION}-1`, engine: 'codex', codexHome: '/profiles/work', projectSource: 'worktree', gitSource: '/repo', branchName: 'feature' })
-    await ask({ creationId: `${CREATION}-2`, engine: 'codex', codexHome: '/profiles/work', cwd: empty })
+    await ask({ creationId: `${CREATION}-1`, engine: 'codex', codexHome: profile, projectSource: 'worktree', gitSource: '/repo', branchName: 'feature' })
+    await ask({ creationId: `${CREATION}-2`, engine: 'codex', codexHome: profile, cwd: empty })
     await vi.waitFor(() => expect(replies).toHaveLength(2))
-    expect(codexTrusts).toHaveBeenCalledWith('/repo', '/profiles/work')
-    expect(preTrustCodexProject).toHaveBeenNthCalledWith(1, join(root.projects, 'worktrees', 'repo', 'feature'), '/profiles/work')
-    expect(preTrustCodexProject).toHaveBeenNthCalledWith(2, empty, '/profiles/work')
+    expect(codexTrusts).toHaveBeenCalledWith('/repo', profile)
+    expect(preTrustCodexProject).toHaveBeenNthCalledWith(1, join(root.projects, 'worktrees', 'repo', 'feature'), profile)
+    expect(preTrustCodexProject).toHaveBeenNthCalledWith(2, empty, profile)
   })
 
   it('trusts an empty workspace this machine\'s own window made in the projects folder, and nothing else', async () => {

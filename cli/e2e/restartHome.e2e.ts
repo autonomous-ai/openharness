@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
 import { HOLD_REFUSAL_TEXT } from '../src/lib/hostMove/gate.js'
 import { sid } from '../src/lib/log.js'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
@@ -93,6 +94,24 @@ class Moving {
   ask(to: Home, transcriptBytes: number, more: Row = {}): Promise<Row> {
     this.launchedAt = this.d.log().length
     return this.tool.request('agent_restart', { agentId: this.agentId, home: to.home, sessionId: this.sessionId, transcriptBytes, ...more }, 100_000)
+  }
+
+  /** A tool's create in this harness's folder that names [home], run on System default: its row once its engine runs, and
+   *  a turn, which System default's files hold. It is deleted then, so that it takes nothing of the harnesses after it.
+   *  System default trusts the folder first: it asks nothing. */
+  async createdOn(home: string): Promise<Row> {
+    const standard = defaultHome(this.d, this.engine)
+    trustFolder(this.engine, standard, this.cwd)
+    this.launchedAt = this.d.log().length
+    const created = await this.tool.request('agent_create', { engine: this.engine, cwd: this.cwd, bypassPermission: true, [homeField(this.engine)]: home }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const row = await bound(this.window, created.agent.id)
+    await this.read(created.agent.id)
+    await this.window.turn(created.agent.id, 'on System default')
+    expect(timesSaid(this.engine, standard, row.sessionId, 'on System default')).toBe(1)
+    const deleted = await this.window.request('agent_delete', { agentId: created.agent.id }, 90_000)
+    expect(deleted.error, JSON.stringify(deleted)).toBeUndefined()
+    return row
   }
 
   /** The window's own restart or resume, which names no home. */
@@ -327,17 +346,38 @@ describe.each(ENGINES)('%s: a harness brought back in another home', (engine) =>
     } finally { writeFileSync(release, '') }
   })
 
-  it('is refused a folder that is not listed, at a restart and at a create, and nothing is written there', async () => {
+  // A switch names its target, and landing elsewhere would be a wrong switch. A create's home no longer listed (a removed
+  // account's) starts on System default, as at a resume (#5895, #5896).
+  it('is refused a folder that is not listed at a restart, and a create there starts on System default, and nothing is written there', async () => {
     const m = await Moving.begin(engine, on, 'unlisted')
     const running = enginesOf(m.d, m.sessionId), other = makeHome(m.d, engine, 'not-listed')
     const files = () => readdirSync(other.home!).map((name) => [name, readFileSync(join(other.home!, name), 'utf8')])
     const before = files()
     expect(await m.ask(other, await m.copy())).toMatchObject({ error: 'INVALID_HOME' })
-    const created = await m.tool.request('agent_create', { engine, cwd: m.cwd, bypassPermission: true, [homeField(engine)]: other.home }, 90_000)
-    expect(created).toMatchObject({ error: engine === 'claude' ? 'INVALID_CLAUDE_HOME' : 'INVALID_CODEX_HOME' })
+    const from = m.d.log().length
+    const row = await m.createdOn(other.home!)
+    expect(m.d.log().slice(from)).toContain(`[launch] ${engine} home not listed · System default`)
+    // The machine's default: Codex's row names it, Claude Code's does not.
+    expect(row[homeField(engine)]).toBe(engine === 'codex' ? defaultHome(m.d, engine).files : null)
     expect(files()).toEqual(before)
-    await m.untouched(running, 'after the refusals')
+    await m.untouched(running, 'after the refusal')
     expect(resumesOf(m.d, m.sessionId)).toBe(0)
+  })
+
+  // An old Desktop's "Add Claude account" makes one and creates an agent there to `/login` before it links it: on System
+  // default that `/login` would replace System default's sign-in. A removed account's, gone, is no such folder.
+  it.runIf(engine === 'claude')('is refused an unlisted claude-profiles folder that is there at a create, and one that is gone starts on System default', async () => {
+    const m = await Moving.begin(engine, on, 'harness-folder')
+    const profiles = harnessPath('claude-profiles', m.d.env.HOME!, process.platform, thisComputer(m.d.env))
+    const there = join(profiles, '3'), gone = join(profiles, '4')
+    mkdirSync(there, { recursive: true })
+    const created = await m.tool.request('agent_create', { engine, cwd: m.cwd, bypassPermission: true, claudeHome: there }, 90_000)
+    expect(created).toMatchObject({ error: 'INVALID_CLAUDE_HOME' })
+    expect(readdirSync(there)).toEqual([])
+    const from = m.d.log().length
+    expect((await m.createdOn(gone)).claudeHome).toBeNull()
+    expect(m.d.log().slice(from)).toContain('[launch] claude home not listed · System default')
+    expect(existsSync(gone)).toBe(false)
   })
 
   it('comes back on its own home when the new one refuses it, and reads what was sent meanwhile there', async () => {
