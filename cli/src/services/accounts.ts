@@ -596,12 +596,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const same = accounts.slice(1).find((_, i) => keys[0] !== null && keys[i + 1] === keys[0])
     return {
       engine,
-      accounts: accounts.map(({ id, key: kept, number, name }, i) => {
+      accounts: accounts.map(({ id, key: kept, number, name, made }, i) => {
         const key = keys[i], first = keys.indexOf(key)
         const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
-          id, key: key ?? kept, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
+          // `made`: Harness made its folder, which its Remove deletes; a person's own stays (the Desktop's Remove says which).
+          id, key: key ?? kept, number, name, made, email, organization, plan, state: identity.state, inUse: id === inUse,
           limitedUntil: limits.filter((limit) => limit.key === key).reduce<number | null>((last, { until }) => Math.max(last ?? 0, until), null),
           usage,
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).

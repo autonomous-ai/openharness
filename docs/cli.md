@@ -581,6 +581,7 @@ signs a folder Harness made out with the engine's own logout, then deletes it. E
 to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions` and
 `archived_sessions`, and the conversations of agents that could not move to System default. A folder the person linked is
 never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
+Each row of `accounts_list` says which it is (`made`), so the Desktop's Remove says what goes.
 `claude_profile_unlink` and `codex_profile_unlink` (`{ path }`) take a folder linked by hand off its list, for the
 computer's person alone, as `accounts_remove` is; an account's own path is refused (`ACCOUNT_FOLDER`), as it leaves only
 by Remove.

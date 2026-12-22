@@ -13,7 +13,7 @@ import { harnessPath } from '../config/harnessHome.js'
 import { isAdded, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
-import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { linkClaudeProfile, unlinkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
@@ -294,7 +294,7 @@ describe('the list', () => {
       engine: 'claude',
       accounts: [
         { id: idOf('claude default'), key: W, number: null, name: null, made: false, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)] },
-        { id: idOf('work'), key: X, number: 1, name: null, made: false, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
+        { id: idOf('work'), key: X, number: 1, name: null, made: true, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
       ],
       newAgents: idOf('claude default'), left: 0, notHere: [],
     }, {
@@ -866,6 +866,11 @@ describe('an account', () => {
     await service.ask('accounts_list', { refresh: account.id }, asker)
     // `made`: the Desktop's Remove says its folder is deleted, where a person's own stays.
     expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id', 'made')).toEqual([[idOf('claude default'), false], [account.id, true]])
+    // A folder of the person's, as an earlier release linked it, until the start's walk takes it off the list.
+    const mine = ofHome('mine')
+    await linkClaudeProfile(mine, '')
+    expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id', 'made')[2]).toEqual([profileId('', 'claude', mine), false])
+    await unlinkClaudeProfile(mine)
     // Its sign-out is folders.spec's: here its folder is gone, which wants none.
     rmSync(account.home, { recursive: true })
     expect(await service.ask('accounts_remove', { id: account.id }, asker)).toEqual({ ok: true })
