@@ -1,9 +1,9 @@
 /**
  * What the accounts service keeps, in two files of this computer, and the one writer of both:
  * - `accounts.json`: the account folders, whose each was when last read, the one in use, the removed; by key, the names,
- *   places and numbers (shared.ts), also of accounts only other computers have; the limits set aside here, and when one
- *   was last picked; what each linked computer last said; and of each engine the highest number a folder Harness made has
- *   had. An account is its key there: no email, organization, plan or login.
+ *   places, numbers and Pauses (shared.ts), also of accounts only other computers have; the limits set aside here, and
+ *   when one was last picked; what each linked computer last said; and of each engine the highest number a folder
+ *   Harness made has had. An account is its key there: no email, organization, plan or login.
  * - `accounts-state.json`: the cooldowns, of each agent the stops that were answered, its switch under way and when the
  *   person picked an account for it, and the last of what happened to the agents (events.ts).
  *
@@ -109,6 +109,12 @@ export interface AccountStore {
   order(engine: AccountEngine, ids: readonly string[]): Promise<SharedAccount[] | null>
   /** Null also for a name no computer would keep. */
   rename(id: string, name: string | null): Promise<SharedAccount[] | null>
+  /** Pauses or resumes the account [key], by key: the Pause is the account's, not its folder's. Answers the record it
+   *  changed, for the other computers. One with no record yet, as System default's may have, is given one as an added
+   *  account is, last with the next number, so that the other computers know it by name (#5904). */
+  pause(engine: AccountEngine, key: string, paused: boolean): Promise<SharedAccount[]>
+  /** The keys of [engine]'s accounts that are paused. */
+  paused(engine: AccountEngine): ReadonlySet<string>
   shared(): SharedAccount[]
   /** What an account shows, also one that is on no folder here. Null: it was never added on any computer. */
   known(engine: AccountEngine, key: string): { name: string | null; number: number } | null
@@ -362,6 +368,23 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       // Also when it reads the same: another computer may have given another since, and this is the later word.
       return put(draft, [{ ...row, name: { value: typed, at: changeAt(deps.now(), row.name?.at) } }])
     }),
+    pause: (engine, key, paused) => change(accounts, (draft) => {
+      const now = deps.now()
+      const known = draft.accounts.find((each) => each.engine === engine && each.key === key)
+      if (known) {
+        // Also when it reads the same: another computer may have said otherwise since, and this is the later word.
+        return put(draft, [{ ...known, paused: { value: paused, at: changeAt(now, known.paused?.at) } }])
+      }
+      const made: SharedAccount = {
+        engine, key, place: lastPlace(draft, engine, now), number: nextNumber(draft, engine, now),
+        paused: { value: paused, at: now },
+      }
+      draft.accounts.push(made)
+      forgetOldest(draft)
+      return [made]
+    }),
+    paused: (engine) => new Set(accounts.kept().accounts
+      .filter((each) => each.engine === engine && each.paused?.value).map((each) => each.key)),
     shared: () => accounts.kept().accounts,
     known: (engine, key) => {
       const from = accounts.kept()
@@ -647,14 +670,14 @@ function becomes(folder: Folder, key: string | null, now: number): void {
 /** Gives [folder] a row when it has none: last in the order, with the next number. */
 function stand(draft: Accounts, folder: Folder, now: number): void {
   if (rowOf(draft, folder)) return
-  const places = records(draft, folder.engine).map((each) => each.place.value)
   delete folder.account
-  folder.own = {
-    // Added in the same moment, or after one whose computer's clock is ahead, it is last all the same.
-    place: { value: Math.max(now, ...places.map((place) => place + 1)), at: 0 },
-    number: nextNumber(draft, folder.engine, now),
-  }
+  folder.own = { place: lastPlace(draft, folder.engine, now), number: nextNumber(draft, folder.engine, now) }
 }
+
+/** Last in the order, and nobody dragged it. Added in the same moment, or after one whose computer's clock is ahead, it
+ *  is last all the same. */
+const lastPlace = (draft: Accounts, engine: AccountEngine, now: number): SharedAccount['place'] =>
+  ({ value: Math.max(now, ...records(draft, engine).map((each) => each.place.value + 1)), at: 0 })
 
 const nextNumber = (draft: Accounts, engine: AccountEngine, now: number): SharedAccount['number'] =>
   ({ value: Math.max(0, ...numbersOf(records(draft, engine)).values()) + 1, at: now })
@@ -693,7 +716,8 @@ const idOf = ({ engine, key }: SharedAccount): string => `${engine} ${key}`
 /** Past SHARED_MAX of an engine, those on no folder here go, the longest unchanged first. */
 function forgetOldest(draft: Accounts): void {
   const here = new Set(draft.folders.filter((folder) => !folder.removed).flatMap(({ key, account }) => [key, account]))
-  const changedAt = ({ name, place, number }: SharedAccount) => Math.max(name?.at ?? 0, place.at, number.at)
+  const changedAt = ({ name, place, number, paused }: SharedAccount) =>
+    Math.max(name?.at ?? 0, place.at, number.at, paused?.at ?? 0)
   for (const engine of ENGINES) {
     const all = draft.accounts.filter((each) => each.engine === engine)
     const oldest = all.filter((each) => !here.has(each.key)).sort((a, b) => changedAt(a) - changedAt(b))

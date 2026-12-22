@@ -169,19 +169,21 @@ class _AccountsScreenState extends State<AccountsScreen> {
     );
   }
 
-  /// None for System default while it can't be used: there is nothing else to do with it.
+  /// None for System default while it can be neither used nor paused: there is nothing else to do with it.
   Widget? _menu(
     AccountsComputer computer,
     EngineAccount account,
     AccountMoves moves,
     VoidCallback? onUse,
-  ) => account.isDefault && onUse == null
+    VoidCallback? onPause,
+  ) => account.isDefault && onUse == null && onPause == null
       ? null
       : AccountMenu(
           account: account,
           moves: moves,
           enabled: _adding == null,
           onUse: onUse,
+          onPause: onPause,
           onRename: () => unawaited(
             showRenameAccount(context, _accounts, computer, account),
           ),

@@ -32,7 +32,7 @@ const BY: Record<SwitchBy, true> = { tap: true, agent: true, auto: true }
 const WAITS: Record<SwitchWaits, true> = { turn: true, queue: true }
 const WHY: Record<SwitchWhy, true> = { draft: true, commands: true, other_copy: true, two_panes: true, signed_out: true, busy: true,
   waited: true, disk: true, went_back: true, lab_refused: true, unsure: true, stopped: true, no_room: true, history_apart: true,
-  not_ready: true }
+  not_ready: true, paused: true }
 
 /** All of [daemon]'s agents, or those named, by their ids. Null where it isn't known: an older Harness, a service that is down, one
  *  that takes too long. It never rejects. */
@@ -51,12 +51,13 @@ export async function accountsAnswer(daemon: Pick<Daemon, 'request'>, ask: { age
 }
 
 /** Where the next switch of that agent would go, as its machine finds it now, and with no account to go to when the first of them
- *  resets. Null: not known. */
-export async function nextAccountOf(daemon: Pick<Daemon, 'request'>, engine: string, agentId: string): Promise<{ to: string | null; firstReset: number | null } | null> {
-  const { labels, next, firstReset } = await daemon.request('accounts_list', { labels: true, next: engine, agentId }, ANSWER_MS).catch(() => ({}) as Record<string, unknown>)
+ *  resets, and whether the others are paused. Null: not known. */
+export async function nextAccountOf(daemon: Pick<Daemon, 'request'>, engine: string, agentId: string):
+  Promise<{ to: string | null; firstReset: number | null; paused?: true } | null> {
+  const { labels, next, firstReset, paused } = await daemon.request('accounts_list', { labels: true, next: engine, agentId }, ANSWER_MS).catch(() => ({}) as Record<string, unknown>)
   if (labels !== true) return null
   const { until } = fields(firstReset)
-  return { to: labelIn(fields(next).label), firstReset: isTime(until) ? until : null }
+  return { to: labelIn(fields(next).label), firstReset: isTime(until) ? until : null, ...(paused === true ? { paused } : {}) }
 }
 
 /** Null for one with anything in it that can't be so. */

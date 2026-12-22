@@ -113,7 +113,7 @@ describe('the account in use', () => {
 })
 
 describe('the account of a label', () => {
-  const at = { machine: 'Mac Studio', env: {}, now: () => 0, sleep: async () => {} }
+  const at = { machine: 'Mac Studio', by: 'tap' as const, env: {}, now: () => 0, sleep: async () => {} }
   const UPDATE = 'Update Harness on Mac Studio to switch accounts.', UNREAD = 'Couldn\'t read the accounts on Mac Studio. Try again.'
 
   it('is asked of the machine by its label, for as long as the core waits for one to be read, and is its folder', async () => {
@@ -121,8 +121,14 @@ describe('the account of a label', () => {
     expect(await accountByLabel(claude, 'claude', 'wORK', at)).toEqual({ claudeHome: WORK })
     expect(await accountByLabel(codex, 'codex', 'Team 🦊', at)).toEqual({ codexHome: TEAM })
     expect([...claude.asked, ...codex.asked]).toEqual([
-      ['accounts_list', { labels: true, engine: 'claude', start: 'wORK' }, 30_000], ['accounts_list', { labels: true, engine: 'codex', start: 'Team 🦊' }, 30_000],
+      ['accounts_list', { labels: true, engine: 'claude', start: 'wORK', by: 'tap' }, 30_000], ['accounts_list', { labels: true, engine: 'codex', start: 'Team 🦊', by: 'tap' }, 30_000],
     ])
+  })
+
+  it("an agent's is asked as the agent's, and one the person paused is refused with its line (#5904)", async () => {
+    const paused = machine({ error: 'PAUSED', account: 'Work' })
+    await expect(accountByLabel(paused, 'claude', 'Work', { ...at, by: 'agent' })).rejects.toMatchObject({ code: 'PAUSED', message: 'Work is paused. Choose another account: harness accounts' })
+    expect(paused.asked).toEqual([['accounts_list', { labels: true, engine: 'claude', start: 'Work', by: 'agent' }, 30_000]])
   })
 
   it('is no folder for System default, when the machine says that it is that one', async () => {

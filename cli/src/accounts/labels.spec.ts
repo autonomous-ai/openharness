@@ -85,19 +85,19 @@ const signedIn = (key: string): Identity => ({ state: 'in', key, email: MAIL, or
 /** What the service knows, and what of it is asked for anew. */
 interface World {
   accounts: Account[]; identities: Record<string, Identity>; readings: Record<string, UsageWindow[]>; cooldowns: Cooldown[]
-  inUse: string; rows: AgentView[]; asked: string[]; logged: string[]
+  inUse: string; rows: AgentView[]; asked: string[]; logged: string[]; paused: ReadonlySet<string>
 }
 function world(over: Partial<World> = {}, deps: Partial<LabelDeps> = {}) {
   const accounts = over.accounts ?? [standard(), added('work', { name: 'Work' })]
   const its: World = {
     identities: Object.fromEntries(accounts.map(({ id, key }) => [id, signedIn(key!)])), readings: {}, cooldowns: [], inUse: 'id-default', rows: [],
-    asked: [], logged: [], ...over, accounts,
+    asked: [], logged: [], paused: new Set(), ...over, accounts,
   }
   const list = (engine: AccountEngine): Account[] => its.accounts.filter((each) => each.engine === engine)
   const labels = createLabels({
     home, env: async () => ({}), now: () => NOW,
     store: {
-      look: async () => {}, list, cooldowns: () => its.cooldowns,
+      look: async () => {}, list, cooldowns: () => its.cooldowns, paused: () => its.paused,
       picked: (engine) => ({ account: list(engine).find(({ id }) => id === its.inUse) ?? standard({ engine, id: '' }), there: true }),
     },
     rows: async () => its.rows, nameOf: (row) => row.title ?? '', leaving: () => false, renew: async () => {},
@@ -109,7 +109,7 @@ function world(over: Partial<World> = {}, deps: Partial<LabelDeps> = {}) {
       its.asked.push(`next ${from.key} ${from.model}`)
       return nextAccount(from, list(engine).map((account) => ({
         account, identity: its.identities[account.id] ?? { state: 'unknown' }, windows: its.readings[account.key!] ?? null,
-      })), its.cooldowns, NOW)
+      })), its.cooldowns, NOW, its.paused)
     },
     log: (line) => { its.logged.push(line) },
     ...deps,
@@ -176,6 +176,17 @@ describe('the list by label', () => {
     expect((await claude()).map(({ label }) => label)).toEqual(['System default'])
     delete its.accounts[1].adding
     expect((await claude()).map(({ label }) => label)).toEqual(['System default', 'Account 3'])
+  })
+
+  it('a paused account is listed with paused: true, the field left out otherwise (#5904)', async () => {
+    const { claude } = world({ paused: new Set(['key-work']) })
+    const [first, work] = await claude()
+    expect([first.label, 'paused' in first, work.label, work.paused]).toEqual(['System default', false, 'Work', true])
+  })
+
+  it('one that is paused and signed out says paused, by whose it was, as the app\'s list does (#5904)', async () => {
+    const { claude } = world({ paused: new Set(['key-work']), identities: { 'id-default': signedIn('key-default'), 'id-work': { state: 'out' } } })
+    expect((await claude()).map(({ label, state, paused }) => [label, state, paused])).toEqual([['System default', 'ready', undefined], ['Work', 'signed_out', true]])
   })
 
   it('one that is signed out is at no limit', async () => {
@@ -262,7 +273,7 @@ describe('the next account by label', () => {
   })
 
   it('is picked once what was never read, or is old, has been read: for an agent that can be switched alone', async () => {
-    const readings: World['readings'] = {}, renew = vi.fn(async () => { readings['key-spare'] = [five(7)] })
+    const readings: World['readings'] = {}, renew = vi.fn(async () => { readings['key-default'] = [five(100)]; readings['key-work'] = [week(100)] })
     const { answer } = world({ accounts: three(), readings }, { renew })
     expect(await answer({ next: 'claude', agentId: 'x' })).toEqual({ error: 'NOT_FOUND' })
     expect(renew).not.toHaveBeenCalled()
@@ -387,6 +398,38 @@ describe('the next account by label', () => {
       const { came } = await late({ identities: { 'id-default': { state: 'out' }, 'id-work': signedIn('key-work'), 'id-spare': signedIn('key-spare') } }, {}, (id) => id === 'id-spare')
       expect(came).toEqual({ labels: true, after: 'Work', next: null, firstReset: null })
     })
+  })
+
+  it('skips a paused account, asked afresh and from what is known (#5904)', async () => {
+    const over = { accounts: three(), rows: [agent('one', 'work')], readings: { 'key-spare': [five(7)] }, paused: new Set(['key-spare']) }
+    expect(await world(over).answer({ next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Work', next: { label: 'System default' } })
+    let reject!: (error: Error) => void
+    const { answer } = world(over, { next: () => new Promise((_, fail) => { reject = fail }) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const answered = answer({ next: 'claude', agentId: 'one' })
+    while (!reject) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await answered).toMatchObject({ after: 'Work', next: { label: 'System default' } })
+    reject(new Error('late'))
+  })
+
+  it('is the one whose week resets soonest, asked afresh and from what is known (#5904)', async () => {
+    const readings = { 'key-spare': [five(7), week(10)], 'key-default': [five(7), week(10, { resetsAt: NOW + DAY })] }
+    const over = { accounts: three(), rows: [agent('one', 'work')], readings }
+    expect(await world(over).answer({ next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Work', next: { label: 'System default' } })
+    let reject!: (error: Error) => void
+    const { answer } = world(over, { next: () => new Promise((_, fail) => { reject = fail }) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const answered = answer({ next: 'claude', agentId: 'one' })
+    while (!reject) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await answered).toMatchObject({ after: 'Work', next: { label: 'System default' } })
+    reject(new Error('late'))
+  })
+
+  it('next with only paused ones left answers paused: true (#5904)', async () => {
+    const { answer } = world({ accounts: three(), rows: [agent('one', 'work')], paused: new Set(['key-default', 'key-spare']) })
+    expect(await answer({ next: 'claude', agentId: 'one' })).toEqual({ labels: true, after: 'Work', next: null, firstReset: null, paused: true })
   })
 
   it('fails as the accounts do, when they can\'t be read', async () => {

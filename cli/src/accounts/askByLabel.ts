@@ -7,11 +7,12 @@
  * (switcher.ts), and its end is told by what the agent's row says then. Nobody is held here for longer than the core waits for a
  * service: `harness wait` is for that.
  *
- * The start that a tool asks for by a label, `accounts_list { labels: true, engine, start }`, is looked up and judged the same way
- * (`start` below). Its answer alone holds a folder, for that computer's own `agent_create`: no tool prints it.
+ * The start that a tool asks for by a label, `accounts_list { labels: true, engine, start, by? }`, is looked up and judged the same
+ * way (`start` below), `by` as `answer` takes it; one without it, from an older CLI, is the person's. Its answer alone holds a folder,
+ * for that computer's own `agent_create`: no tool prints it.
  *
- * `by` is the client's own word. It decides who goes first and whether the switch counts for `heldUntil`, and allows nothing: one
- * that says `tap` can do what the person at that terminal can.
+ * `by` is the client's own word. It decides who goes first, whether the switch counts for `heldUntil` and whether a paused account
+ * is refused, and allows nothing: one that says `tap` can do what the person at that terminal can.
  */
 import type { AgentView } from '../core/api.js'
 import { accountOf } from './choices.js'
@@ -117,7 +118,7 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
       const left = until - now()
       return { error: 'TOO_SOON', ...both, minutes: Math.ceil(left / MINUTE_MS), ago: Math.floor((HOLD_MS - left) / MINUTE_MS) }
     }
-    const no = await switcher.check(row, to, mayEnd)
+    const no = await switcher.check(row, to, mayEnd, by)
     if (no) return refusal(its, no.why, { resetsAt: no.until, commands: no.commands })
     // The queue may be busy with another agent, so it is asked here whether this one waits.
     const waits = self || ['working', 'asks'].includes((await door.look(row)).state)
@@ -185,13 +186,13 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
           ?? (its && !signal.aborted ? heard(agentId, its, signal) : null), closed)
       return answer ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
     },
-    async start({ engine, start: label }, closed) {
-      if (engine !== 'claude' && engine !== 'codex' || typeof label !== 'string') return INVALID
+    async start({ engine, start: label, by = 'tap' }, closed) {
+      if (engine !== 'claude' && engine !== 'codex' || typeof label !== 'string' || by !== 'agent' && by !== 'tap') return INVALID
       if (!canBeLabel(label)) return { error: 'UNKNOWN_ACCOUNT' }
       return await inTime(HELD_MS, async (): Promise<Answer> => {
         const to = await meant(engine, label)
         if ('error' in to) return to
-        const no = await switcher.takesNew(to)
+        const no = await switcher.takesNew(to, by)
         if (no) return refusal({ to, from: undefined }, no.why, { resetsAt: no.until })
         return { labels: true, account: labelOf(to), ...(to.home === null ? {} : { [engine === 'claude' ? 'claudeHome' : 'codexHome']: to.home }) }
       }, closed) ?? { error: 'BUSY' }
@@ -216,6 +217,7 @@ const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
   busy: (to) => `the switch to ${to} did not go through`,
   history_apart: (to) => `${to} keeps its history on another disk`,
   not_ready: (to) => `${to} isn't ready yet`,
+  paused: (to) => `${to} is paused`,
 }
 
 /** What an agent that ended its turn to be switched is told when it stays on [from]. Null: nothing. */

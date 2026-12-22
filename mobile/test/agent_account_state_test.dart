@@ -65,6 +65,7 @@ void main() {
       ('no_room', SwitchWhy.noRoom),
       ('history_apart', SwitchWhy.historyApart),
       ('not_ready', SwitchWhy.notReady),
+      ('paused', SwitchWhy.paused),
     ]) {
       expect(_agent({'show': 'refused', 'why': said}).accountState!.why, why);
     }
@@ -179,6 +180,32 @@ void main() {
     expect(same(now, {...now, 'survivors': 1}), isFalse);
     const waits = {'show': 'waiting', 'to': 'lab'};
     expect(same(waits, {...waits, 'uncounted': true}), isFalse);
+  });
+
+  test('only a Pause kept an account from being offered', () {
+    const none = {'show': 'none', 'from': 'work', 'stop': 'stop-1'};
+    expect(_agent({...none, 'paused': true}).accountState!.paused, isTrue);
+    // An older Harness never says it, and what can't be read is not said.
+    for (final said in const <Map<String, Object?>>[
+      none,
+      {...none, 'paused': 'yes'},
+      {...none, 'paused': 1},
+    ]) {
+      expect(_agent(said).accountState!.paused, isFalse, reason: '$said');
+    }
+    expect(
+      AppNotifier.agentsEqual(
+        [_agent(none)],
+        [
+          _agent({...none, 'paused': true}),
+        ],
+      ),
+      isFalse,
+    );
+    expect(
+      _agent({...none, 'paused': true}).accountState!.withTo('lab').paused,
+      isTrue,
+    );
   });
 
   test('it stays with the agent through a change of something else', () {
