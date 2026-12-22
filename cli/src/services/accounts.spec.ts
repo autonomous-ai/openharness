@@ -938,6 +938,15 @@ describe('an account', () => {
       await vi.waitFor(async () => expect(await known()).toBe(!refused))
     })
 
+    it('a sign-in in a folder no account being added has is never refused', async () => {
+      link('work')
+      people = { work: signedIn(X) }
+      const service = started()
+      await list(service)
+      expect(await isAnothers()!(join(places(), 'work'))).toBe(false)
+      expect(await isAnothers()!(join(root, 'nobody'))).toBe(false)
+    })
+
     it('and cancelled: its folder goes as the sign-in is over', async () => {
       const service = started(), { home: folder } = await adds(service)
       stands = 'left'
