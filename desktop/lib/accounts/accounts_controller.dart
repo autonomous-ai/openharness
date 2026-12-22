@@ -35,7 +35,7 @@ typedef AccountsAsk = Future<Map<String, dynamic>> Function(
 typedef SwitchAnswer = ({AgentAccountState? refused, String? error});
 
 /// An agent that holds an account its removal was refused for (#5895): what is said of it, and whether a Switch can take it
-/// to System default, which can't take one while it is signed out.
+/// to System default, which can't take one while it is signed out, nor a stopped one.
 typedef HeldAgent = ({String agentId, String line, bool switches});
 
 /// What the last reading of a computer came to. [unsupported]: its Harness has no accounts. [away]: it is off.
@@ -454,7 +454,9 @@ class AccountsController extends ChangeNotifier {
               (
                 agentId: each['agentId'] as String,
                 line: heldLine(each, account, name),
-                switches: each['why'] != 'signed_out',
+                // System default takes none while it is signed out, and no switch takes a stopped one.
+                switches:
+                    each['why'] != 'signed_out' && each['stopped'] != true,
               ),
         ];
         _changed();

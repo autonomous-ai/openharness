@@ -703,7 +703,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const row of stopped) {
       if (moved >= STOPPED_MOST || now() - began > STOPPED_MS) { left++; continue }
       const carried = await switcher.carry(row, account, standard)
-      if ('why' in carried) return stays([held(row, carried.why)])
+      // No switch takes a stopped one: the window shows it with none.
+      if ('why' in carried) return stays([{ ...held(row, carried.why), stopped: true }])
       const from = (account.engine === 'codex' ? row.codexHome : row.claudeHome) ?? account.home!
       if (await door.toDefault(row.agentId, from, carried.path) === 'done') moved++
       else left++
@@ -878,8 +879,8 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 /** An agent that stays on the account, by a switch's reason or `working`, as its turn runs. With a switch's `resetsAt` and
- *  `commands` where it says them. */
-type Held = { agentId: string; why: SwitchWhy | 'working'; resetsAt?: unknown; commands?: unknown }
+ *  `commands` where it says them, and `stopped` for one that isn't running. */
+type Held = { agentId: string; why: SwitchWhy | 'working'; resetsAt?: unknown; commands?: unknown; stopped?: true }
 const held = ({ agentId }: AgentView, why: Held['why'], { resetsAt, commands }: Record<string, unknown> = {}): Held =>
   ({ agentId, why, ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}) })
 /** Why a removal stopped: the agents [kept] stay on the account. The first is said on its own too, as a window that reads one
