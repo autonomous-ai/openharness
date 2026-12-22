@@ -281,10 +281,16 @@ describe('when the engine is asked', () => {
     expect(runs).toHaveLength(2)
   })
 
-  it('again after an unknown, which is no answer to keep', async () => {
+  it('again after an unknown by a fresh read, or once its minute is over', async () => {
     const work = added('claude', folder('work')), { read, says } = signedIn({ claude: null })
     expect(await read(work)).toEqual({ state: 'unknown' })
     says.claude = SIGNED_IN
+    expect(await read(work)).toEqual({ state: 'unknown' })
+    expect(await read(work, true)).toEqual(CLAUDE_IN)
+    says.claude = null
+    expect(await read(work, true)).toEqual({ state: 'unknown' })
+    says.claude = SIGNED_IN
+    says.now += 60_000
     expect(await read(work)).toEqual(CLAUDE_IN)
   })
 
@@ -354,7 +360,7 @@ describe('when the engine is asked', () => {
     expect(await read(added('claude', home), true)).toEqual({ state: 'unknown' })
     expect([silentDisk.asked.length, runs.length]).toEqual([1, 1])
     answers()
-    await vi.waitFor(async () => expect(await read(added('claude', home))).toEqual(CLAUDE_IN))
+    await vi.waitFor(async () => expect(await read(added('claude', home), true)).toEqual(CLAUDE_IN))
   })
 
   // An idle daemon logged an unplaceable Codex sign-in every 30 s all night, two engine processes each time: `codex login
@@ -387,11 +393,11 @@ describe('when the engine is asked', () => {
     expect(runs).toHaveLength(8)
   })
 
-  it('an ask that fails is unknown, and the next one is asked', async () => {
+  it('an ask that fails is unknown, and the next fresh one is asked', async () => {
     const work = added('claude', folder('work')), { read, run } = signedIn()
     run.mockRejectedValueOnce(new Error(`${SECRET} in ${root}`))
     expect(await read(work)).toEqual({ state: 'unknown' })
-    expect(await read(work)).toEqual(CLAUDE_IN)
+    expect(await read(work, true)).toEqual(CLAUDE_IN)
   })
 })
 
