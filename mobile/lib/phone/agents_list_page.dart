@@ -59,6 +59,9 @@ class _AgentsListPageState extends State<AgentsListPage> {
   /// See [PhoneSearchCatalogCache].
   final _catalog = PhoneSearchCatalogCache();
 
+  /// The account lists its rows name, read as Find reads them (#5901).
+  late final PhoneAccountLists _accountLists;
+
   @override
   void initState() {
     super.initState();
@@ -68,6 +71,7 @@ class _AgentsListPageState extends State<AgentsListPage> {
     // rather than line by line as rows scroll in. Prioritised — this screen is on top, so its
     // agents are the ones worth the next reads.
     final notifier = widget.notifier;
+    _accountLists = PhoneAccountLists(notifier);
     notifier.sessionPreviews.warm([
       for (final entry in recentAgents(agentIndex(notifier)))
         if (!entry.machine.machine.shared)
@@ -77,6 +81,7 @@ class _AgentsListPageState extends State<AgentsListPage> {
 
   @override
   void dispose() {
+    _accountLists.dispose();
     _controller.dispose();
     _focus.dispose();
     super.dispose();
