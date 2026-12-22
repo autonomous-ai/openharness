@@ -726,6 +726,12 @@ state at once; a refused write turns it back, with the Desktop's words in error 
 and `Refresh`. Until it is read, and from a backend without it, nothing is drawn.
 Each engine's heading says `Moving 3 agents` before its `Add account` while its
 agents move on that computer, in secondary tabular figures, asked as on the Desktop.
+An account's sheet has `Move all agents here` while agents run there on other accounts
+(dimmed, with `Limited · resets in 3h` as its value, at the account's limit), and `Use
+on Mac Studio` asks first as on the Desktop: the platform's alert, with the Desktop's
+words and buttons, the last one filled (#5820). Under the account's row, `Moving · 7
+left` with `Stop`; once it ends, `10 moved · 1 stayed` and a line for each that stayed,
+`Builder03: Unsent text`.
 
 **Phone's Pause** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/account_lines.dart`, #5904): as on the Desktop. A paused account's
@@ -1403,7 +1409,19 @@ Work`) pause together. Once paused it is `Resume`. It is there for any account s
 `Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
 `Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
 back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
-computer knows no `Pause`). The other computers are folded
+computer knows no `Pause`). While the person's Claude Code agents there run on other accounts,
+`Move all agents here` follows `Use`; at the account's limit it is dimmed, with `Limited · resets in 3h` under it.
+
+**Move all** (`MoveAllPrompt`, `MoveProgress`; gallery `accounts`; #5820) — `Use` asks first, wherever it is offered
+(this page, the accounts menu, Models), while agents there run on other accounts: a prompt dialog, `Use Work on Mac
+Studio`, the account's usage line, `11 agents are running on other accounts. Moving them keeps their conversations,
+but uses some of Work's quota.`, then `Cancel`, `New only` and, filled, `Move all`. Return is `New only`; Esc and a
+click outside cancel. With none to move, or a Harness too old to name them, `Use` asks nothing. `Move all agents here`
+asks `Move 6 agents to Work?`, the computer, `2 are working. Background commands stop; each agent is told to start
+them again.` and `Cancel`, `When idle` and, filled, `Now`; with none working, the line alone and `Move`. Return
+cancels. Under the account, in its row and in the accounts menu, `Moving · 7 left` in secondary tabular figures with
+`Stop`; once it ends, `10 moved · 1 stayed`, whose tooltip names each agent that stayed and why (`Unsent text`, `Work
+hit its limit`), one per line. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.
