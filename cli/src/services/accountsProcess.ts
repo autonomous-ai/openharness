@@ -30,9 +30,6 @@ export function runAccountsService(options: AccountsServiceOptions): ServiceProc
   const publisher = createFramePublisher(null)
   const api = processCoreApi(options.dataDir, 'accounts')
   api.agents.follow = lifecycle.follow
-  // Its switches, adds and removals (#5661, #5944), to the core. A count the core cannot take now is lost: counters are
-  // measures, never state.
-  api.count = (metric) => { void core?.query('count', { metric }).catch(() => {}) }
   return (options.run ?? runServiceProcess)({
     name: 'accounts',
     socketPath: options.socketPath,
