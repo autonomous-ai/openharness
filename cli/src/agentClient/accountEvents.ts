@@ -6,7 +6,7 @@
  */
 import type { AccountEvent, LabelledAgent, LabelledLimit } from '../accounts/events.js'
 import type { SwitchBy, SwitchWhy } from '../accounts/types.js'
-import { accountsAnswer, isOnAnother, limitSaid, nextAccountOf, timed, type AccountsAnswer } from './agentAccounts.js'
+import { accountsAnswer, accountsAsked, isOnAnother, limitSaid, nextAccountOf, timed, type AccountsAnswer } from './agentAccounts.js'
 import type { WatchEvent } from './commands.js'
 import type { Daemon } from './daemon.js'
 import type { NextStep } from './next.js'
@@ -28,6 +28,11 @@ const HELD_MS = 30_000
 const AGAIN_MS = 25_000
 /** The same after one that had something to tell: the rest of it comes in the next seconds. */
 const MORE_MS = 3_000
+/** How long `fresh` waits for each of its asks, and for the first ask, which it waits for while that is on its way: `fresh` is what
+ *  ends a wait or says what a watch saw. Past the service's own wait for a stop being worked (accounts/events.ts FRESH_MS, 1.5 s)
+ *  and its answer. The 2 s the verbs give it beside today's was too little for a Windows core that runs every service in its process
+ *  on a busy computer: a wait read no answer as no limit and said idle (#5964). */
+const FRESH_ANSWER_MS = 10_000
 /** What a machine calls an account that was taken off since, or that nobody could tell (accounts/events.ts). */
 const UNKNOWN = 'Unknown account'
 
@@ -46,7 +51,7 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
   const told = new Set<string>()
   /** When each agent's last stop was. */
   const stops = new Map<string, number>()
-  let cursor: number | null = null, asking: Promise<void> | null = null, againAt = -Infinity, isClosed = false
+  let cursor: number | null = null, asking: Promise<boolean> | null = null, againAt = -Infinity, isClosed = false
 
   const named = (): string[] => [...agentIds].slice(0, AGENTS_MAX)
 
@@ -72,15 +77,18 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
     return isNews
   }
 
-  async function ask(): Promise<void> {
+  /** True: its machine answered, whatever it said. */
+  async function ask(): Promise<boolean> {
     const at = now(), ids = named(), since = cursor
-    const answer = await accountsAnswer(daemon, { agents: ids, after: since ?? ALL }, since === null ? undefined : HELD_MS)
+    const asked = await accountsAsked(daemon, { agents: ids, after: since ?? ALL }, since === null ? FRESH_ANSWER_MS : HELD_MS)
+    const answer = asked === 'unanswered' ? null : asked, isAnswered = asked !== 'unanswered'
     asking = null
-    if (isClosed) return
+    if (isClosed) return isAnswered
     const isNews = !!answer && take(answer, ids, since)
     againAt = answer && since === null ? at : at + (isNews ? MORE_MS : AGAIN_MS)
     if (isNews) heard()
     look()
+    return isAnswered
   }
 
   /** Asks, unless an ask is on its way or it is too soon for another. */
@@ -92,19 +100,22 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
     look,
     /** How it stood when it was last told. Null: not known. */
     now: (id: string): LabelledAgent | null => standing.get(id) ?? null,
-    /** How it stands, asked afresh, with every event until then among its news. Null: no answer in time, and no more is known. */
-    async fresh(id: string): Promise<LabelledAgent | null> {
+    /** How it stands, asked afresh, with every event until then among its news. Null: nothing is known of it. `unanswered`: its
+     *  machine gave no answer in time, so whether it stands at a limit isn't known either. */
+    async fresh(id: string): Promise<LabelledAgent | null | 'unanswered'> {
       if (cursor === null && asking) {
-        await asking
+        const isAnswered = await asking
         // It had its time, and hasn't answered.
+        if (!isAnswered) return 'unanswered'
         if (cursor === null) return null
       }
-      const answer = await accountsAnswer(daemon, { agents: [id] })
-      const its = answer?.agents.get(id)
+      const asked = await accountsAsked(daemon, { agents: [id] }, FRESH_ANSWER_MS)
+      if (asked === 'unanswered') { standing.delete(id); return asked }
+      const answer = asked, its = answer?.agents.get(id)
       if (its) standing.set(id, its)
       else standing.delete(id)
       if (answer && answer.cursor !== cursor) {
-        const since = cursor, all = await accountsAnswer(daemon, { agents: named(), after: ALL })
+        const since = cursor, all = await accountsAnswer(daemon, { agents: named(), after: ALL }, FRESH_ANSWER_MS)
         // It tells the events alone: a stop that is being worked as it answers isn't in it.
         if (all) take(all, [], since)
       }
@@ -146,7 +157,7 @@ export function accountsFollowed(now: () => number, heard: () => void) {
       for (const { its } of lines.values()) its.look()
     },
     now: ({ daemon, frame }: Followed): LabelledAgent | null => lines.get(daemon)?.its.now(frame.id) ?? null,
-    fresh: async ({ daemon, frame }: Followed): Promise<LabelledAgent | null> => await lines.get(daemon)?.its.fresh(frame.id) ?? null,
+    fresh: async ({ daemon, frame }: Followed): Promise<LabelledAgent | null | 'unanswered'> => await lines.get(daemon)?.its.fresh(frame.id) ?? null,
     news: ({ daemon, frame }: Followed): Happened[] => lines.get(daemon)?.its.news(frame.id) ?? [],
     stoppedAt: ({ daemon, frame }: Followed): number | null => lines.get(daemon)?.its.stoppedAt(frame.id) ?? null,
     close(): void { for (const { its } of lines.values()) its.close() },
@@ -222,14 +233,17 @@ export interface LimitEnd { said: string; next: NextStep[] }
 
 const hasReset = ({ resetsAt }: LabelledLimit, now: number): boolean => resetsAt !== null && resetsAt <= now
 
-/** [found]: where a switch of it would go as its machine finds it now, asked only where the last readings had none. [go]: the
- *  step that has its work go on there. */
+/** [found]: where a switch of it would go as its machine finds it now, asked only where the last readings had none; null where
+ *  its machine didn't say. [go]: the step that has its work go on there. [askNext]: the command that asks its machine again. */
 export function limitEnd({ account, limit }: Required<Pick<LabelledAgent, 'limit'>> & LabelledAgent, engine: string, now: number,
-  found: Awaited<ReturnType<typeof nextAccountOf>>, go: (label: string) => NextStep): LimitEnd {
+  found: Awaited<ReturnType<typeof nextAccountOf>>, go: (label: string) => NextStep, askNext: string): LimitEnd {
   const isOver = hasReset(limit, now), to = [limit.next, found?.to].find(isKnown), first = found?.firstReset ?? null
   return {
     said: `${isOver ? '' : 'at '}its ${limitSaid(limit, now, placeOf(account, limit.next))}`,
-    next: to ? [go(to)] : [{ tell: `tell the person: ${
+    next: to ? [go(to)]
+      // A machine that took too long, or answered with nothing, said nothing of its other accounts: on a busy one they have room (#5964).
+      : !isOver && limit.window !== 'other' && found === null ? [{ tell: `its machine did not say which account is next; read it: ${askNext}` }]
+      : [{ tell: `tell the person: ${
       isOver ? 'a message has it go on'
       : limit.window === 'other' ? 'no switch helps with this limit'
       // As --next says it: not every account is at its limit.
@@ -309,7 +323,8 @@ export function watchedAccount(accounts: Accounts, harness: Followed, say: (even
     /** What [event], which a look found and which is news, is said as. Null: not now, as it is on its way to another account, or
      *  looked at as if it stood at a limit that it has left. `said`: it was. */
     async saidAs(event: WatchEvent | 'limit'): Promise<WatchEvent | 'said' | null> {
-      const its = await accounts.fresh(harness)
+      // A watch says what it saw as it was, with no answer as with nothing known: its next look asks again.
+      const fresh = await accounts.fresh(harness), its = fresh === 'unanswered' ? null : fresh
       tell()
       const isThere = STANDS.has(event), restedMs = isHeldBack(its, event, 0) ? rest.for(its) : 0
       if (its?.limit && !said && (isThere || its.switching)) {
