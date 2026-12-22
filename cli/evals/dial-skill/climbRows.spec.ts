@@ -142,18 +142,37 @@ describe('a climb flow\'s rows', () => {
     expect(pendingOf([], errors, ['a.claude'], 1)).toEqual([{ id: 'a.claude', reps: [0] }])
   })
 
-  // lib/codexExec.ts writes other_codex when another Codex ran beside the run or held its start; the runner marks an error
-  // row unstarted when turn 1 never had its exec line. Neither is the case failing, so neither spends its retries.
-  it('keeps running a case-rep another Codex cut, or that never started', () => {
+  // lib/codexExec.ts writes other_codex when another Codex ran beside the run or held its start, and offline when the
+  // network was away; the runner marks an error row unstarted when turn 1 never had its exec line. None is the case
+  // failing, so none spends its retries.
+  it('keeps running a case-rep another Codex cut, an outage ended, or that never started', () => {
     const errors = [
       ...Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'other_codex')),
       ...Array.from({ length: 3 }, () => ({ ...errorRow('b.codex.crowd', 0, 'timeout'), unstarted: true })),
+      ...Array.from({ length: 3 }, () => errorRow('c.codex.crowd', 0, 'offline')),
     ]
 
-    expect(pendingOf([], errors, ['a.codex', 'b.codex'], 1)).toEqual([
+    expect(pendingOf([], errors, ['a.codex', 'b.codex', 'c.codex'], 1)).toEqual([
       { id: 'a.codex', reps: [0] },
       { id: 'b.codex', reps: [0] },
+      { id: 'c.codex', reps: [0] },
     ])
+  })
+
+  // run-eval.mjs runs a case whose login was rejected once more, and pauses its pass after a second: the login's, as an
+  // account limit is, not the case failing.
+  it('keeps running a case-rep whose login was rejected', () => {
+    const errors = Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'login_rejected'))
+
+    expect(pendingOf([], errors, ['a.codex'], 1)).toEqual([{ id: 'a.codex', reps: [0] }])
+  })
+
+  // lib/codexExec.ts writes auth_temp at a new .auth-* beside the shared login, likely the Codex app's refresh in flight,
+  // and the pass pauses: the login's, as an account limit is, not the case failing.
+  it('keeps running a case-rep whose run met a new .auth-* beside the login', () => {
+    const errors = Array.from({ length: 3 }, () => errorRow('a.codex.crowd', 0, 'auth_temp'))
+
+    expect(pendingOf([], errors, ['a.codex'], 1)).toEqual([{ id: 'a.codex', reps: [0] }])
   })
 
   it('drops a case-rep after three models the service swapped in, so a swapped service stops spending', () => {

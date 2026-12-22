@@ -16,7 +16,7 @@ import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
+import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
@@ -43,7 +43,11 @@ vi.mock('../agentClient/daemon.js', async (original) => ({
 // The computer's own processes say nothing of made-up agents.
 vi.mock('../accounts/holders.js', () => ({ isHeldElsewhere: () => real.elsewhere() }))
 // The automatic setting's own read is accounts/setting.spec.ts: here no daemon of anybody's is asked, only which port would be.
-vi.mock('../accounts/setting.js', () => ({ readSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
+vi.mock('../accounts/setting.js', () => ({ writeSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
+  real.settingPorts.push(port)
+  expect(headers()).toEqual(expect.any(Object))
+  return 'not here'
+}, readSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
   real.settingPorts.push(port)
   expect(headers()).toEqual(expect.any(Object))
   return false
@@ -65,6 +69,8 @@ let root = '', home = '', now = NOW
 let switchOn = false
 /** How many times the service asked for the automatic setting: each ask is a look at the account, through the gateway. */
 let settingAsks = 0
+/** What `harness settings switch-accounts` had the service write to the account, and why the next one is not written. */
+let settingWrites: boolean[] = [], writeRefusal: string | null = null
 /** A case's own: whether it has ended, how often its service reached past that, by a part, a call back or a line, and how
  *  often such a part threw [CaseOver] (#5855). */
 interface Case { over: boolean; late: number; thrown: number }
@@ -91,7 +97,7 @@ beforeEach(() => {
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
   own = { over: false, late: 0, thrown: 0 }
   turns = NONE_FOLLOWED
-  now = NOW; switchOn = false; settingAsks = 0; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
+  now = NOW; switchOn = false; settingAsks = 0; settingWrites = []; writeRefusal = null; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
   for (const level of LEVELS) vi.spyOn(console, level).mockImplementation((...line) => { if (!isLate()) logged.push(line.map(String).join(' ')) })
 })
@@ -240,6 +246,12 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       // No background commands, unless a test runs some: no process is read here.
       background: async () => ({ count: 0, lines: [], left: async () => [] }),
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => { settingAsks++; return switchOn },
+      writeSwitchAccounts: async (on) => {
+        if (writeRefusal) return writeRefusal
+        settingWrites.push(on)
+        switchOn = on
+        return null
+      },
       identities: { read: async (account, fresh = false) => {
         asked.push([nameOf(account), fresh])
         return people[nameOf(account)] ?? { state: 'out' }
@@ -291,8 +303,8 @@ describe('the list', () => {
     expect(answer).toEqual({ engines: [{
       engine: 'claude',
       accounts: [
-        { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)] },
-        { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
+        { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)], agents: [] },
+        { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)], agents: [] },
       ],
       newAgents: idOf('claude default'), left: 0, notHere: [],
     }, {
@@ -513,6 +525,23 @@ describe('where new agents start', () => {
       return service
     }
 
+    it('is written for harness settings switch-accounts: to the account, and an agent\'s yes is logged, not its name (#5953)', async () => {
+      const service = await two(false)
+      expect(await service.ask('accounts_update', { action: 'automatic', enabled: true, byAgent: 'SECRET-NAME-MARKER' })).toEqual({ automatic: true })
+      expect(await service.ask('accounts_update', { action: 'automatic', enabled: false })).toEqual({ automatic: false })
+      expect(settingWrites).toEqual([true, false])
+      expect(logged.filter((line) => line.includes('automatic switch'))).toEqual(['[accounts] automatic switch on by an agent, which says the person said yes'])
+      expect(logged.join('\n')).not.toContain('SECRET-NAME-MARKER')
+    })
+
+    it('says why the setting was not written, and refuses what is no on or off', async () => {
+      const service = await two(false)
+      writeRefusal = 'Sign in to Harness to change this.'
+      expect(await service.ask('accounts_update', { action: 'automatic', enabled: true })).toEqual({ error: 'NOT_WRITTEN', message: 'Sign in to Harness to change this.' })
+      expect(await service.ask('accounts_update', { action: 'automatic', enabled: 'yes' })).toEqual({ error: 'INVALID_REQUEST' })
+      expect(settingWrites).toEqual([])
+    })
+
     // Each ask is a look at the account, which wakes the gateway: a computer that never meets a limit never pays for it.
     it('is not asked as the service starts, nor as accounts are read and agents start with no limit anywhere; a limit asks it', async () => {
       const service = await two(true)
@@ -540,6 +569,17 @@ describe('where new agents start', () => {
       await service.ask('accounts_sync', { at: now, cooldowns: [limit(X)] }, AWAY)
       expect(claude(await start(service))).toMatchObject({ newAgents: idOf('work') })
       expect((await list(service)).newAgents).toBe(idOf('work'))
+    })
+
+    it('on: new agents start on the next unpaused account when the one in use is at its limit (#5904)', async () => {
+      link('work'); link('spare'); link('third')
+      people = { work: signedIn(X), spare: signedIn(Y), third: signedIn(W) }
+      switchOn = true
+      const service = started()
+      await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+      await service.ask('accounts_update', { engine: 'claude', action: 'pause', id: idOf('spare'), paused: true })
+      await service.ask('accounts_sync', { at: now, cooldowns: [limit(X)] }, AWAY)
+      expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('third'), newAgentsHome: join(places(), 'third') })
     })
 
     it('on, with every account at its limit: the account in use', async () => {
@@ -686,6 +726,13 @@ describe('what the other computers hold', () => {
     }
   })
 
+  it('one the person paused says paused: true, and the field is left out otherwise (#5904)', async () => {
+    other.answer = holds([there(X), there(Y)], record(X, 'Work', { paused: { value: true, at: 200 } }), record(Y, null))
+    expect((await list(started())).notHere).toEqual([
+      { key: X, number: 1, name: 'Work', paused: true, computers: ['studio'] }, { key: Y, number: 2, name: null, computers: ['studio'] },
+    ])
+  })
+
   it('one that was never added anywhere has no name to ask for, so no row', async () => {
     other.answer = holds([there(W)])
     expect((await list(started())).notHere).toEqual([])
@@ -784,6 +831,15 @@ describe('its own parts', () => {
     expect(real.asked).toContain('studio accounts_sync')
   })
 
+  it("write the automatic setting through this computer's daemon, and say why it was not", async () => {
+    real.settingPorts = []
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+      home, now: () => now, identities: { read: async () => ({ state: 'out' }) },
+    })
+    expect(await requests.accounts_update!({ action: 'automatic', enabled: true }, HERE)).toEqual({ error: 'NOT_WRITTEN', message: 'not here' })
+    expect(real.settingPorts).toEqual([expect.any(Number)])
+  })
+
   it("ask this computer's daemon for the automatic setting at a limit, and not before", async () => {
     real.settingPorts = []
     const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
@@ -843,11 +899,66 @@ describe('a change', () => {
     expect([answer.newAgents, ...rows(answer, 'inUse')]).toEqual([idOf('a'), [false], [true]])
   })
 
+  describe('a Pause', () => {
+    const sent = () => other.sent.flatMap((each) => each.shared ?? [])
+
+    it('the list says paused: true, and after Resume the field is left out; each goes to the others', async () => {
+      link('a'); link('b')
+      people = { a: signedIn(X), b: signedIn(Y) }
+      other.answer = holds([])
+      const service = started()
+      await list(service)
+      await vi.waitFor(() => expect(sent().map((each) => each.key)).toEqual([X, Y]))
+      other.sent = []
+      const paused = claude(await update(service, { action: 'pause', id: idOf('a'), paused: true }))
+      expect(rows(paused, 'id', 'paused')).toEqual([[idOf('claude default'), undefined], [idOf('a'), true], [idOf('b'), undefined]])
+      expect(rows(await list(service), 'id', 'paused')).toEqual(rows(paused, 'id', 'paused'))
+      await vi.waitFor(() => expect(sent()).toContainEqual(expect.objectContaining({ key: X, paused: { value: true, at: NOW } })))
+      now += MINUTE
+      const resumed = claude(await update(service, { action: 'pause', id: idOf('a'), paused: false }))
+      expect(resumed.accounts.map((row: Json) => 'paused' in row)).toEqual([false, false, false])
+      await vi.waitFor(() => expect(sent()).toContainEqual(expect.objectContaining({ key: X, paused: { value: false, at: NOW + MINUTE } })))
+    })
+
+    it('of an account signed out is of the account its row still shows', async () => {
+      link('a')
+      people = { a: signedIn(X) }
+      const service = started()
+      await list(service)
+      people = { a: { state: 'out' } }
+      await list(service)
+      expect(rows(claude(await update(service, { action: 'pause', id: idOf('a'), paused: true })), 'key', 'state', 'paused')).toEqual([
+        [null, 'out', undefined], [X, 'out', true],
+      ])
+    })
+
+    it('of System default signed in, with no record, makes its record', async () => {
+      people = { 'claude default': signedIn(W) }
+      other.answer = holds([])
+      const service = started()
+      await list(service)
+      const answer = claude(await update(service, { action: 'pause', id: idOf('claude default'), paused: true }))
+      expect(rows(answer, 'id', 'key', 'number', 'paused')).toEqual([[idOf('claude default'), W, null, true]])
+      await vi.waitFor(() => expect(sent()).toContainEqual({
+        engine: 'claude', key: W, place: { value: expect.any(Number), at: 0 }, number: { value: 1, at: NOW }, paused: { value: true, at: NOW },
+      }))
+    })
+
+    it('of a folder nobody signed in to is no request', async () => {
+      link('a')
+      const service = started()
+      await list(service)
+      expect(await update(service, { action: 'pause', id: idOf('a'), paused: true })).toEqual({ error: 'INVALID_REQUEST' })
+    })
+  })
+
   it.each([
     [{ engine: 'gemini', action: 'dismiss' }, 'INVALID_REQUEST'], [{ action: 'paint' }, 'INVALID_REQUEST'], [{ action: 'order' }, 'INVALID_REQUEST'],
     [{ action: 'order', ids: [1] }, 'INVALID_REQUEST'], [{ action: 'order', ids: ['x', 'x'] }, 'INVALID_REQUEST'], [{ action: 'order', ids: ['x'] }, 'NOT_FOUND'],
     [{ action: 'rename', name: 'Work' }, 'INVALID_REQUEST'], [{ action: 'rename', id: 'x' }, 'INVALID_REQUEST'], [{ action: 'rename', id: 'x', name: 'n'.repeat(400) }, 'INVALID_REQUEST'],
     [{ action: 'rename', id: 'x', name: null }, 'NOT_FOUND'], [{ action: 'use' }, 'INVALID_REQUEST'], [{ action: 'use', id: 'x' }, 'NOT_FOUND'],
+    [{ action: 'pause', paused: true }, 'INVALID_REQUEST'], [{ action: 'pause', id: 'x' }, 'INVALID_REQUEST'],
+    [{ action: 'pause', id: 'x', paused: 'yes' }, 'INVALID_REQUEST'], [{ action: 'pause', id: 'x', paused: true }, 'NOT_FOUND'],
   ])('%j is %s', async (payload, error) => {
     expect(await update(started(), payload)).toEqual({ error })
   })
@@ -961,6 +1072,46 @@ describe('an account', () => {
     ['accounts_add', { engine: 'claude', creationId: '' }], ['accounts_remove', {}],
   ])('%s of %j is no request', async (type, payload) => {
     expect(await started().ask(type, payload)).toEqual({ error: 'INVALID_REQUEST' })
+  })
+
+  describe('add and remove counts (#5944)', () => {
+    const changes = () => counted.filter((metric) => /^account_(add|remove)_/.test(metric))
+
+    it('an add and a remove are counted under their names, and nothing else (#5944)', async () => {
+      const service = started()
+      const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
+      expect(await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })).toEqual({ account })
+      rmSync(account.home, { recursive: true })
+      expect(await service.ask('accounts_remove', { id: account.id })).toEqual({ ok: true })
+      expect(counted).toEqual(['account_add_claude_ok', 'account_remove_claude_ok'])
+      for (const metric of counted) expect(PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS).toContain(metric)
+    })
+
+    it("a refused add, a remove of none, and one not the owner's count nothing", async () => {
+      link('work')
+      const service = started(), guest: Asker = { local: false, owner: false, guest: 'kim@example.invalid' }
+      expect(await service.ask('accounts_add', { engine: 'claude', path: ofHome('mine') })).toEqual({ error: 'FOLDER_REFUSED' })
+      for (const payload of [{ engine: 'claude' }, { engine: 'gemini', creationId: 'c' }, { engine: 'claude', creationId: '' }]) {
+        expect(await service.ask('accounts_add', payload)).toEqual({ error: 'INVALID_REQUEST' })
+      }
+      expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'NOT_FOUND' })
+      expect(await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' }, guest)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect(await service.ask('accounts_remove', { id: idOf('work') }, guest)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect(changes()).toEqual([])
+    })
+
+    it('a remove whose agents could not be listed: failed, and answered as before', async () => {
+      link('work')
+      let fails = false
+      const service = started({ rows: async () => { if (fails) throw new Error('no list'); return [] } })
+      await list(service)
+      fails = true
+      expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'INTERNAL' })
+      expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'INTERNAL' })
+      // System default is no account to remove: answered NOT_FOUND once its agents are listed, and counted as none.
+      expect(await service.ask('accounts_remove', { id: idOf('claude default') })).toEqual({ error: 'INTERNAL' })
+      expect(changes()).toEqual(['account_remove_claude_failed'])
+    })
   })
 })
 
@@ -1506,11 +1657,11 @@ describe('an agent that stops at its limit', () => {
 
     const says = (...accounts: Heard['accounts']) => async () => ({ at: Date.now(), cooldowns: [], shared: [], accounts })
     it.each<[string, () => void, string]>([
-      ['the first has room', () => {}, 'claude default'],
-      ['the first is spent', () => { other.answer = says(there(W, room(100))) }, 'spare'],
-      ['the first is signed out', () => { people['claude default'] = { state: 'out' } }, 'spare'],
-      ['the first has not been read, and the next one has room', () => { other.answer = says(there(Y, room(20))) }, 'spare'],
-      ['none has been read', () => { other.answer = null }, 'claude default'],
+      ['the one after its own has room', () => {}, 'spare'],
+      ['the one after its own is spent', () => { other.answer = says(there(W, room(50)), there(Y, room(100))) }, 'claude default'],
+      ['the one after its own is signed out', () => { people.spare = { state: 'out' } }, 'claude default'],
+      ['the one after its own has not been read, and the next one has room', () => { other.answer = says(there(W, room(20))) }, 'spare'],
+      ['none has been read', () => { other.answer = null }, 'spare'],
     ])('and the next account by label is the one it goes to: %s', async (_, change, to) => {
       folder('.claude')
       people['claude default'] = signedIn(W)
@@ -1564,6 +1715,16 @@ describe('an agent that stops at its limit', () => {
         restart: async (ask) => { restarts.push(ask); moves(ask.home); return { ran: 'new', sessionId: ask.sessionId } },
         usage: async (_engine, id) => usage[Object.keys(usage).find((name) => idOf(name) === id) ?? ''] ?? null,
       }) })
+
+      it('the offered one was paused before the tap: its line offers the next one, and a tap on the old is STALE_OFFER (#5904)', async () => {
+        const id = await offeredOne(reads())
+        expect(last()).toEqual(offered())
+        await service.ask('accounts_update', { engine: 'claude', action: 'pause', id: idOf('spare'), paused: true })
+        expect(await tap(id)).toEqual({ error: 'STALE_OFFER' })
+        await settled()
+        stays()
+        expect(last()).toEqual(THIRD())
+      })
 
       it.each([['here', HERE], ['another computer of the person\'s', AWAY]])('the order was changed before the tap, from %s: its line offers the new one, which a tap takes', async (_, asker) => {
         const id = await offeredOne(reads())
@@ -2132,6 +2293,7 @@ describe('an agent that stops at its limit', () => {
       await tap(id)
       await soon(() => expect(restarts).toHaveLength(1))
       expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ error: 'IN_USE', agents: ['one'] })
+      expect(counted).toContain('account_remove_claude_in_use')
       go()
       await isMoved()
     })
@@ -2496,6 +2658,21 @@ describe('an agent that stops at its limit', () => {
         expect([last(), restarts.length, said]).toEqual([undefined, 1, told])
       })
 
+      it('one whose turn ends on its limit after the person paused the one it asked for: refused, and its row offers the next (#5904)', async () => {
+        link('third')
+        people.third = signedIn(W); usage.third = { key: W, windows: [room(10)] }
+        doing = WORKING
+        await named()
+        expect(await ask()).toEqual({ state: 'waiting', ...both })
+        await soon(() => expect(last()?.show).toBe('waiting'))
+        await service.ask('accounts_update', { engine: 'claude', action: 'pause', id: idOf('spare'), paused: true })
+        appendFileSync(path, refused(Date.now()))
+        doing = IDLE
+        turns.end('one')
+        await soon(() => expect(last()).toMatchObject({ show: 'choice', from: idOf('work'), to: idOf('third') }))
+        expect(restarts).toEqual([])
+      })
+
       it('one that asks for itself waits, and is told to go on once it moved', async () => {
         doing = WORKING
         await named()
@@ -2832,6 +3009,9 @@ describe('an agent that stops at its limit', () => {
             } }),
             door: door({
               look: async ({ agentId }) => looks[agentId] ?? IDLE, settled: async ({ agentId }) => looks[agentId] ?? IDLE,
+              // Esc ends a working one's turn.
+              interrupt: async ({ agentId }) => { delete looks[agentId]; return 'taken' },
+              rested: async ({ agentId }, signal) => looks[agentId] ? CORE.rested({ agentId } as AgentView, signal) : IDLE,
               say: async (_id, text) => { said.push(text); return 'taken' },
               restart: async (ask) => {
                 restarts.push(ask)
@@ -2948,6 +3128,145 @@ describe('an agent that stops at its limit', () => {
           await soon(() => expect(logged).toContain('[accounts] turns not followed · DAEMON_GONE'))
           expect([restarts, await left()]).toEqual([[], 2])
           expect(logged.join('\n')).not.toContain('ada')
+        })
+
+        // Use an account for the running agents too (#5820): the person's Move all, whatever the automatic setting says.
+        describe('Move all', () => {
+          beforeEach(() => { switchOn = false })
+          const use = (over: Json = {}): Promise<Json> =>
+            service.ask('accounts_update', { engine: 'claude', action: 'move', id: idOf('spare'), moveId: 'move-1', ...over })
+          const moving = async (): Promise<Json> => (await list(service)).moving
+
+          it('each account row names the person\'s agents here that could move from it, by id alone', async () => {
+            await crew()
+            expect(rows(await list(service), 'id', 'agents')).toEqual(expect.arrayContaining([[idOf('work'), ['member-1', 'member-2']], [idOf('spare'), []]]))
+          })
+
+          it('moves the agents on other accounts to that one, one after another, as a tap each; new agents start where they did', async () => {
+            await crew()
+            const answer = await use()
+            expect(claude(answer).moving).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 2, moved: [], stayed: [] })
+            expect(rows(claude(answer), 'id', 'inUse')).toEqual(expect.arrayContaining([[idOf('spare'), false]]))
+            await moved(1, 2)
+            expect(restarts.map(({ row: { agentId }, home: to }) => [agentId, to]))
+              .toEqual([['member-1', join(places(), 'spare')], ['member-2', join(places(), 'spare')]])
+            await soon(async () => expect(await moving()).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1', 'member-2'], stayed: [] }))
+            // The count alone carries it too, for the windows that follow it as agents move: no engine is asked.
+            expect(await service.ask('accounts_list', { left: true })).toEqual({ engines: [
+              { engine: 'claude', left: 0, moving: { moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1', 'member-2'], stayed: [] } },
+              { engine: 'codex', left: 0 },
+            ] })
+            expect(said).toEqual([])
+            expect(logged).toContain('[accounts] move all · claude · ended · 2 moved · 0 stayed')
+          })
+
+          it('one its disk won\'t keep still goes, and the log says so', async () => {
+            await crew()
+            const state = join(root, 'data', 'accounts-state.json')
+            rmSync(state, { force: true })
+            mkdirSync(join(state, 'in-the-way'), { recursive: true })
+            expect(claude(await use()).moving).toMatchObject({ moveId: 'move-1', left: 2 })
+            await soon(() => expect(logged.filter((line) => line.startsWith('[accounts] move all not kept · '))).not.toEqual([]))
+          })
+
+          it('asked twice, each moves once; Use moves none', async () => {
+            await crew()
+            await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('spare') })
+            await settled()
+            expect([restarts, await moving()]).toEqual([[], undefined])
+            await Promise.all([use(), use()])
+            await moved(1, 2)
+            expect(restarts).toHaveLength(2)
+          })
+
+          it('one that stays says why, and Stop leaves what has not begun', async () => {
+            let go!: () => void
+            hold = new Promise((resolve) => { go = resolve })
+            team = [member(1), member(2), member(3)]
+            looks = { 'member-2': { ...IDLE, state: 'draft' } }
+            await crew()
+            await use()
+            await soon(() => expect(restarts).toHaveLength(1))
+            // It answers the list, as every change does: what the windows show then.
+            expect((await service.ask('accounts_update', { engine: 'claude', action: 'stop' })).engines).toHaveLength(2)
+            go()
+            await moved(1)
+            await settled()
+            expect(await moving()).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1'], stayed: [] })
+            await use({ moveId: 'move-2' })
+            await soon(async () => expect((await moving()).left).toBe(0))
+            expect(await moving()).toMatchObject({ moveId: 'move-2', stayed: [{ agentId: 'member-2', why: 'draft' }] })
+          })
+
+          it('Now: a working one\'s turn is stopped, and it moves without waiting for that turn to end', async () => {
+            looks = { 'member-1': { ...IDLE, state: 'working' } }
+            await crew()
+            await use({ now: true })
+            // Its row says it moved till its next turn ends, as after any Now (#5869).
+            await soon(() => expect(restarts.map(({ row: { agentId } }) => agentId)).toEqual(['member-1', 'member-2']))
+            await soon(async () => expect(await moving()).toMatchObject({ left: 0, moved: ['member-1', 'member-2'] }))
+          })
+
+          it('a daemon that restarts midway goes on with what was not asked for', async () => {
+            let go!: () => void
+            hold = new Promise((resolve) => { go = resolve })
+            await crew()
+            await use()
+            await soon(() => expect(restarts).toHaveLength(1))
+            const kept = JSON.parse(readFileSync(join(root, 'data', 'accounts-state.json'), 'utf8')).moves
+            expect(kept).toEqual([expect.objectContaining({ engine: 'claude', moveId: 'move-1', waiting: ['member-2'], asked: 'member-1' })])
+            hold = null
+            go()
+            restarts = []
+            await crew()
+            await moved(2)
+            expect(restarts.map(({ row: { agentId } }) => agentId)).toContain('member-2')
+          })
+
+          it('after a restart, one whose engine the core sees again a moment later waits for it, and one it no longer has is let go', async () => {
+            const state = join(root, 'data', 'accounts-state.json')
+            mkdirSync(join(root, 'data'), { recursive: true })
+            writeFileSync(state, JSON.stringify({ moves: [{ engine: 'claude', moveId: 'move-1', to: idOf('spare'), at: Date.now(), now: false, waiting: ['member-1', 'member-9'], asked: null, moved: [], stayed: [] }] }), { mode: 0o600 })
+            team = [{ ...member(1), active: false }]
+            await crew()
+            await soon(async () => expect(await moving()).toMatchObject({ left: 1, moved: [], stayed: [] }))
+            expect(restarts).toEqual([])
+          })
+
+          it('its account removed meanwhile, those still in line stay where they are', async () => {
+            looks = { 'member-1': { ...IDLE, state: 'working' }, 'member-2': { ...IDLE, state: 'working' } }
+            await crew()
+            await use()
+            await settled()
+            // Its sign-out is folders.spec's: here its folder is gone, which wants none.
+            rmSync(join(places(), 'spare'), { recursive: true })
+            expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ ok: true })
+            expect(await moving()).toMatchObject({ left: 0, moved: [], stayed: [] })
+            looks = {}
+            for (const { tell, agentIds } of lines) for (const agentId of agentIds) tell(agentId, 'turn_ended')
+            await settled()
+            expect(restarts).toEqual([])
+            expect(logged).toContain('[accounts] move all · claude · stopped · 2')
+          })
+
+          it('one kept for an account that is no longer there goes no further', async () => {
+            const state = join(root, 'data', 'accounts-state.json')
+            mkdirSync(join(root, 'data'), { recursive: true })
+            writeFileSync(state, JSON.stringify({ moves: [{ engine: 'claude', moveId: 'move-1', to: 'gone', at: Date.now(), now: false, waiting: ['member-1'], asked: null, moved: [], stayed: [] }] }), { mode: 0o600 })
+            await crew()
+            await settled()
+            expect([restarts, await moving()]).toEqual([[], undefined])
+          })
+
+          it('an engine, an account or a request not known is refused', async () => {
+            await crew()
+            expect(await use({ id: 'nobody' })).toEqual({ error: 'NOT_FOUND' })
+            for (const over of [{ moveId: 7 }, { moveId: 'm'.repeat(65) }, { now: 'yes' }, { id: 7 }]) {
+              expect(await use(over)).toEqual({ error: 'INVALID_REQUEST' })
+            }
+            expect(restarts).toEqual([])
+            expect(await service.ask('accounts_update', { engine: 'grok', action: 'stop' })).toEqual({ error: 'INVALID_REQUEST' })
+          })
         })
       })
     })
@@ -3101,8 +3420,8 @@ describe('the list by label, for the tools of the person\'s agents', () => {
   it('the next one right after the start is picked by the readings of them all, not by whether they were taken', async () => {
     link('work')
     people = { 'claude default': signedIn(W), work: signedIn(X) }
-    // What is known of System default is hours old, so nobody knows whether it has room.
-    usage = { 'claude default': { key: W, windows: [read(10, NOW - 2 * HOUR)] }, work: { key: X, windows: [read(40)] } }
+    // System default is spent by its reading, which is the one thing that says so.
+    usage = { 'claude default': { key: W, windows: [read(100)] }, work: { key: X, windows: [read(40)] } }
     expect(await started().ask('accounts_list', { labels: true, next: 'claude' })).toMatchObject({ next: { label: 'Account 1', fiveHour: { usedPercent: 40 } } })
   })
 
@@ -3194,7 +3513,8 @@ describe('the list by label, for the tools of the person\'s agents', () => {
       await service.ask('accounts_list', { labels: true, next: 'claude', agentId: 'planted' }),
     ]
     expect(claude(answers[0]).accounts).toHaveLength(33)
-    expect(answers[1]).toMatchObject({ labels: true, next: { label: 'Account 1' } })
+    // The one after its own, planted-13's: Account 5, by its number, as its name was an email.
+    expect(answers[1]).toMatchObject({ labels: true, next: { label: 'Account 5' } })
     const text = JSON.stringify(answers) + logged.join('\n')
     expect(text).not.toMatch(/planted|@|example|accounts-service-/i)
     for (const { id, key } of accounts) for (const secret of [id, key]) if (secret) expect(text).not.toContain(secret)

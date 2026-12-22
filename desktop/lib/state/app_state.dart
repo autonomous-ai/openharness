@@ -300,6 +300,7 @@ class AgentProfile {
     this.path,
     this.usedPercent,
     this.why,
+    this.paused = false,
   });
 
   /// The account's Swarm profile id ([swarmProfileId]): what `usage_read` and the current-account check use.
@@ -315,6 +316,9 @@ class AgentProfile {
 
   /// Why nobody can pick it there ([unusableLine]): its row is greyed with it. Null: it can be.
   final String? why;
+
+  /// The person paused it (#5904): its row says so, and is picked as any other.
+  final bool paused;
 }
 
 /// Null and `'default'` both mean the machine's default account.
@@ -12345,6 +12349,8 @@ class AppNotifier extends ChangeNotifier {
             .where((agent) => agent.id == agentId)
             .firstOrNull
             ?.displayName,
+    agentWorking: (machineId, agentId) =>
+        stateOf(machineId)?.processingAgentIds.contains(agentId) ?? false,
   );
 
   List<AccountsComputer> get _accountsComputers {
@@ -15422,14 +15428,14 @@ class AppNotifier extends ChangeNotifier {
     final profiles = [
       for (final p in listed)
         if (p.isDefault)
-          (p, label: kSystemDefault, why: null)
+          (p, label: kSystemDefault, why: null, paused: false)
         else if (named[p.id] case final account?)
-          (p, label: account.label, why: account.why),
+          (p, label: account.label, why: account.why, paused: account.paused),
     ];
     // One account has no choice to show, so its usage is not worth a vendor call.
     var budget = usage && profiles.length > 1 ? _usageReadsPerEngine : 0;
     return Future.wait([
-      for (final (p, :label, :why) in profiles)
+      for (final (p, :label, :why, :paused) in profiles)
         () async {
           final key = (machineId, engine, p.id);
           var cached = _usageCache[key];
@@ -15470,6 +15476,7 @@ class AppNotifier extends ChangeNotifier {
             path: p.path,
             usedPercent: cached?.used,
             why: why,
+            paused: paused,
           );
         }(),
     ]);

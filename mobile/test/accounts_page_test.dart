@@ -1,6 +1,7 @@
 /// Settings ▸ Accounts as a person uses it (#5661): whose computers it has, what each account says, and what a tap does.
 library;
 
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -52,7 +53,10 @@ void main() {
         ),
         accountJson('third', number: 3, state: 'out'),
       ],
-      'codex': [accountJson('codex-system', state: 'apiKey')],
+      // An API key is nobody's account.
+      'codex': [
+        {...accountJson('codex-system', state: 'apiKey'), 'key': null},
+      ],
     },
     newAgents: {'claude': 'work', 'codex': 'codex-system'},
   );
@@ -145,7 +149,8 @@ void main() {
 
   /// Whatever a request set off has come, its answer among them.
   Future<void> tapAndWait(WidgetTester tester, Finder finder) async {
-    // The automatic switch and each engine's Add account make the page taller than the screen.
+    // As a person scrolls to a row below the screen's edge: the automatic switch and each engine's Add account make
+    // the page taller than the screen.
     await tester.ensureVisible(finder);
     await tester.tap(finder);
     await frames(tester);
@@ -342,6 +347,8 @@ void main() {
           'Use on Mac Studio',
           'Use on Laptop',
           'Rename',
+          'Pause',
+          'Resume',
           'Sign in again',
           'Move up',
           'Move down',
@@ -356,10 +363,14 @@ void main() {
       return labels;
     }
 
-    expect(await offered('m', 'System default · Own'), ['Use on Mac Studio']);
+    expect(await offered('m', 'System default · Own'), [
+      'Use on Mac Studio',
+      'Pause',
+    ]);
     // The active one, and the first.
     expect(await offered('m', 'Work'), [
       'Rename',
+      'Pause',
       'Sign in again',
       'Move down',
       'Remove…',
@@ -367,16 +378,108 @@ void main() {
     // Signed out, and the last.
     expect(await offered('m', 'Account 3'), [
       'Rename',
+      'Pause',
       'Sign in again',
       'Move up',
       'Remove…',
     ]);
-    // Nothing can be done with it.
+    // Nothing can be done with it: it is nobody's account.
     expect(await offered('m', 'System default'), isEmpty);
     expect(find.byType(BottomSheet), findsNothing);
-    expect(await offered('n', 'System default'), isEmpty);
+    // Signed out, but whose it was is known.
+    expect(await offered('n', 'System default'), ['Pause']);
     // Its folder is gone: there is nowhere to sign in.
-    expect(await offered('n', 'Gone'), ['Rename', 'Move up', 'Remove…']);
+    expect(await offered('n', 'Gone'), [
+      'Rename',
+      'Pause',
+      'Move up',
+      'Remove…',
+    ]);
+    await close(tester, rig);
+  });
+
+  testWidgets('a paused account says Paused, and its sheet offers Resume; a '
+      'tap on Pause sends it', (tester) async {
+    final service = studio();
+    service.engines['claude']![2]['paused'] = true;
+    final rig = await phone(tester, first: service);
+    await openAccounts(tester, rig.app);
+    expect(rows(tester, 'm').sublist(1, 3), [
+      'Work | 61% used · resets in 3h 11m | Active',
+      'Side | Paused · Limited · resets in 3h 11m',
+    ]);
+
+    /// The labels of the open sheet, top to bottom.
+    List<String> sheet() {
+      final labels = [
+        for (final label in [
+          'Use on Mac Studio',
+          'Rename',
+          'Pause',
+          'Resume',
+          'Sign in again',
+          'Move up',
+          'Move down',
+          'Remove…',
+        ])
+          if (find.text(label).evaluate().isNotEmpty) label,
+      ];
+      return labels.sortedBy<num>(
+        (label) => tester.getTopLeft(find.text(label)).dy,
+      );
+    }
+
+    await tapAndWait(tester, row('m', 'Side'));
+    expect(sheet(), [
+      'Use on Mac Studio',
+      'Rename',
+      'Resume',
+      'Sign in again',
+      'Move up',
+      'Move down',
+      'Remove…',
+    ]);
+    await tapAndWait(tester, find.text('Resume'));
+    expect(rig.conn('m').payloadsOf('accounts_update').single, {
+      'engine': 'claude',
+      'action': 'pause',
+      'id': 'side',
+      'paused': false,
+    });
+    expect(rows(tester, 'm')[2], 'Side | Limited · resets in 3h 11m');
+
+    // One account on two computers: paused on both, asked of one.
+    await tapAndWait(tester, row('m', 'Work'));
+    expect(sheet(), [
+      'Rename',
+      'Pause',
+      'Sign in again',
+      'Move down',
+      'Remove…',
+    ]);
+    await tapAndWait(tester, find.text('Pause'));
+    expect(rig.conn('m').payloadsOf('accounts_update').last, {
+      'engine': 'claude',
+      'action': 'pause',
+      'id': 'work',
+      'paused': true,
+    });
+    expect(
+      rows(tester, 'm')[1],
+      'Work | Paused · 61% used · resets in 3h 11m | Active',
+    );
+    expect(rows(tester, 'n')[1], 'Work | Paused · 61% used · resets in 3h 11m');
+    expect(rig.conn('n').payloadsOf('accounts_update'), isEmpty);
+
+    // System default's, signed in, too.
+    await tapAndWait(tester, row('m', 'System default · Own'));
+    expect(sheet(), ['Use on Mac Studio', 'Pause']);
+    await tapAndWait(tester, find.text('Pause'));
+    expect(
+      rig.conn('m').payloadsOf('accounts_update').last,
+      containsPair('id', 'system'),
+    );
+    expect(rows(tester, 'm').first, 'System default · Own | Paused');
     await close(tester, rig);
   });
 
@@ -462,6 +565,24 @@ void main() {
     await tapAndWait(tester, find.text('Use on Mac Studio'));
     expect(find.text(line), findsNothing);
     expect(rows(tester, 'm')[2], endsWith('| Active'));
+    await close(tester, rig);
+  });
+
+  // An older Harness takes no `pause` action: a try again would be refused again, as the Desktop says (#5904).
+  testWidgets('a Pause on a computer that knows none says to update it', (
+    tester,
+  ) async {
+    final service = studio()..onUpdate = refusal('INVALID_REQUEST');
+    final rig = await phone(tester, first: service);
+    await openAccounts(tester, rig.app);
+    await tapAndWait(tester, row('m', 'Work'));
+    await tapAndWait(tester, find.text('Pause'));
+    expect(on('m', find.text('Update Harness on Mac Studio.')), findsOneWidget);
+    expect(
+      find.text("Couldn't change it on Mac Studio. Try again."),
+      findsNothing,
+    );
+    expect(rows(tester, 'm')[1], isNot(contains('Paused')));
     await close(tester, rig);
   });
 

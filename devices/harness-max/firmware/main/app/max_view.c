@@ -27,8 +27,6 @@
 #define NEEDS_FILL 0x1D1D05
 #define SEPARATOR 0x1D1E25
 #define VOICE 0x00FF2F
-#define TALK_BOX_FILL 0x061A0B
-#define TALK_BOX_BORDER 0x0E4A1C
 #define CARD 0x1C1E26
 #define RIM 0x3D3F47
 #define REPLY_FILL 0x0B2410
@@ -79,8 +77,8 @@
 #define CHIP_FRAME 104     // 2 + 24 + 14 + 12 before the text, 24 + 2 after
 
 // An agent's page (#5920, the redesign's screens 2 and 5): the pet's strip at the left, whose tap is Back; the app's
-// 44 px logo and the name on the header's row; the words from x 280 to x 1880. No Back chevron, no next column, no
-// state rail and no "Tap to talk" (#5455).
+// 44 px logo and the name on the header's row; the words from x 280 to x 1880. The card's < marks the strip's top
+// (#5956); no next column, no state rail and no "Tap to talk" (#5455).
 #define STRIP_W 240        // x 0..240: its tap opens the Overview, the one way back (swipes page)
 #define PAGE_X STRIP_W     // the page's hit, x 240 to the glass's edge: a tap anywhere there starts Talk
 #define PAGE_W (HT_WIDTH - PAGE_X)
@@ -100,10 +98,15 @@
 #define NAME_FACE mx_sb_44
 #define CORNER_GAP 40      // between the name and what ends its row: the age, or the Working page's right column
 #define LINE_TOP 104       // settled: the question or the recap
-#define TEXT_FACE mx_rg_32
+#define TEXT_FACE mx_rg_32 // the question, the Failed and Resting recap, and Working's latest sentence
 #define TEXT_STEP 44
 #define TEXT_ROWS 6        // the sixth ends by y 368, above the hint row
-#define HINT_Y 404         // the notice or the reason: under the sixth row
+// The Done recap, larger to read (#5975, Diego's pick A of the mockup's section 14): Regular 38 in 54 px rows, the
+// fifth ending by y 374. The other pages keep Regular 32 in 44 px rows, so the recap has its own face, pitch and rows.
+#define RECAP_FACE mx_rg_38
+#define RECAP_STEP 54
+#define RECAP_ROWS 5
+#define HINT_Y 404         // the notice or the reason: under the text
 // Working, the stage (working.html A): the pet large on a lavender light at the left; at the right, big enough to read
 // across a desk, the spinner word, the turn's clock with the steps so far, the live step and the latest sentence; a
 // light sweeping along the foot. The strip's tap is still Back.
@@ -150,38 +153,37 @@
 #define TILE_INK 0xE9DDFF
 #define SWEEP_TRACK 0x15121D
 
-// Talk (spec section 5; #5921, Diego's Listening): the pet in the 240 px strip, the agent's app and name in the header,
-// and the panel, with Cancel after "Tap to send".
-#define TALK_PET_X 120     // the strip's centre
-#define TALK_FEET 316
-#define BOX_X 280
-#define BOX_Y 104
-#define BOX_W 1600
-#define BOX_H 352
-#define BOX_R 28
-#define TALK_DOT_X 320
-#define TALK_DOT_Y 154
-#define TALK_DOT 20
-#define TALK_WORD_X 356
-#define TALK_WORD_Y 142
-#define TALK_CLOCK_X 320
-#define TALK_CLOCK_Y 218
-#define WAVE_X 620
-#define WAVE_PITCH2 35     // twice the bars' 17.5 px pitch
-#define BAR_W 12
-#define BAR_MIN 16
-#define BAR_MAX 200        // the top level's: today's tallest bar, the wave's box unchanged (#5448)
-#define BAR_R 3
-#define WAVE_MID 280       // the panel's middle
-#define SEND_X 1372
-#define SEND_Y 257
-#define CANCEL_X 1640      // Cancel, drawn in Clarify's style; its touch box round it, inside the send's
-#define CANCEL_Y 238
-#define CANCEL_W 200
-#define CANCEL_HIT_X 1616
-#define CANCEL_HIT_Y 214
-#define CANCEL_HIT_W 264
-#define CANCEL_HIT_H 132
+// Talk (#5956, Diego's Variant B of the mockup's section 13): Working's stage, its light warm, the pet in Working's
+// place listening or sending; the header as Working's; the right column centred on its middle: the word in warm ivory,
+// the clock, the wave under it in mint (#5975) and "Tap to send"; the ✕ at the top right. No rail, no panel and no
+// green: the word and the wave say voice, quietly.
+#define IVORY 0xE9DCC9     // the word
+#define MINT 0x8AD6C4      // the wave's bars and the glint: the one mint thing on the glass (#5975)
+#define WARM 0xECD6BA      // the light's tint, (236, 214, 186)
+#define DOTS 0x3A3D44      // Sending's settled wave
+// The pet in Working's square, on its floor, its body half as wide again as the Working chef's (151 px; Diego, #5975):
+// each scene's art has its own scale, so at Working's 1.75x the post box's body is 152 px but the listening one's 224.
+// Listening draws at Working's 14 eighths (224 px; 13 would be 208, and 13.5 is no step), sending at 21 (228 px).
+#define TALK_LISTEN_ZOOM8 14
+#define TALK_SEND_ZOOM8 21
+#define TALK_MID (RIGHT_X + RIGHT_W / 2)   // x 1420
+#define WAVE_PITCH 10
+#define BAR_W 4            // round ends: radius 2
+#define BAR_MIN 4          // level 0
+#define BAR_MAX 64         // level 15
+#define WAVE_X (TALK_MID - ((MAX_TALK_WAVE - 1) * WAVE_PITCH + BAR_W) / 2)   // centred on x 1420: x 1023..1817
+#define WAVE_MID 300       // under the clock's digits (y 109..218): the wave never meets the clock, however wide
+#define WAVE_FADE 24       // the oldest bars fade in, from 25 % to full: 30 % of the wave
+#define WAVE_FADE_FROM 25
+#define TAP_TO_SEND_Y 386
+#define GLINT_MS 2400      // Sending: a glint walks the dots once a pass, the head crossing in 1.44 s, then a rest
+#define GLINT_STEP (1440 / MAX_TALK_WAVE)
+#define GLINT_UP 170       // a dot rises to mint, then falls back
+#define GLINT_DOWN 220
+#define CLOSE_X 1830       // the ✕'s 44 px disc on the word's row, its middle (1852, 60)
+#define CLOSE_Y 38
+#define CLOSE_D 44
+#define CLOSE_HIT 136      // its touch box, the glass's corner: x 1784..1920, y 0..136
 #define MIC_W 30           // M2's mic glyph, 30 x 36, and the gap before the words after it
 #define MIC_H 36
 #define MIC_GAP 14
@@ -324,10 +326,13 @@
 _Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 336 && HT_NEEDS_WINDOW_LINE == 288,
                "the Max's letter geometry");
 // max_feed_recap_drag scrolls the recap's box by the rows this view draws.
-_Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
+_Static_assert(RECAP_STEP == MAX_RECAP_PITCH && RECAP_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
+// Talk's wave lies in the right column, and the glint ends its pass before the next one starts.
+_Static_assert(WAVE_X >= RIGHT_X && (MAX_TALK_WAVE - 1) * GLINT_STEP + GLINT_UP + GLINT_DOWN < GLINT_MS, "Talk's wave");
 // The page's hits and its swipe band meet at the strip's edge; the text ends above the hint row.
 _Static_assert(PAGE_X == MAX_BAND_PAGE_X0 && MAX_BAND_PAGE_X1 == HT_WIDTH, "the agent page's band");
-_Static_assert(LINE_TOP + TEXT_ROWS * TEXT_STEP <= HINT_Y, "the hint row");
+_Static_assert(LINE_TOP + TEXT_ROWS * TEXT_STEP <= HINT_Y && LINE_TOP + RECAP_ROWS * RECAP_STEP <= HINT_Y,
+               "the hint row");
 // The light's box reaches past the glass's foot (the image is cut there), and the floor lies inside it.
 _Static_assert(STAGE_Y + STAGE_BOX_H >= HT_HEIGHT && FLOOR_X >= STAGE_X && FLOOR_X + FLOOR_W <= STAGE_X + STAGE_W &&
                FLOOR_Y + FLOOR_H <= HT_HEIGHT, "the stage");
@@ -338,7 +343,7 @@ _Static_assert(BELL_HIT_X + BELL_HIT <= COLUMN_LINE_X, "the bell's hit");
 static const char NOT_CONNECTED[] = "Not connected", NO_AGENTS[] = "No agents yet",
                   LISTENING[] = "Listening", SENDING[] = "Sending", TAP_TO_SEND[] = "Tap to send", REPLY[] = "Reply",
                   AGAIN[] = "Again", CLARIFY[] = "Clarify", TAP_TO_OPEN[] = "Tap to open", APPS_TITLE[] = "Apps",
-                  SHOWN[] = "Shown", SEND[] = "Send", CANCEL[] = "Cancel", DISMISS[] = "Dismiss",
+                  SHOWN[] = "Shown", SEND[] = "Send", DISMISS[] = "Dismiss",
                   TABS_TITLE[] = "Tabs";
 
 // By max_state_t: the rail, dot and chip colour, and the chip's word.
@@ -371,9 +376,9 @@ static void centred(ht_scene_t *s, int left, int width, int y, const ht_pro_font
 // The canvas has no lines, and pod_tri_inner refuses coordinates past 1023 px (pod_draw.c:647), which the Pro's 720 px
 // glass never reaches and the Max's right half does. So a stroke is an alpha image, baked on its first frame: each
 // pixel's coverage is its distance to the nearest segment across a one-pixel ramp centred on the edge (as pod_arc's),
-// which makes the ends and the joins round. The images are static (the Apps page's Back chevron, the card's < and
-// the bell), drawn by the render task alone and never changed once baked, so an image run's pixels hold still for the
-// damage pass. Segments and widths are in sixteenths of a px: the bell's curves fall between pixels.
+// which makes the ends and the joins round. The images are static (the Apps page's Back chevron, the card's <, Talk's
+// ✕ and the bell), drawn by the render task alone and never changed once baked, so an image run's pixels hold still
+// for the damage pass. Segments and widths are in sixteenths of a px: the bell's curves fall between pixels.
 #define P(v) ((v) * 16)
 typedef struct {
     const int16_t (*seg)[4];  // x0 y0 x1 y1 of each segment, on the glass
@@ -394,7 +399,8 @@ static const int16_t back_seg[][4] = {{P(102), P(188), P(72), P(220)}, {P(72), P
 static stroke_t back_chevron = {back_seg, 2, P(7), INK,
                                 68, 184, BACK_CHEVRON_W, BACK_CHEVRON_H, back_px, back_alpha, false};
 // The card's < (#5921), half the Apps page's chevron: 3.5 px strokes in the header's dim through (88, 38), (72, 54),
-// (88, 70), on the name row's line.
+// (88, 70), on the name row's line. Every agent page marks its Back strip with it too (#5956), so both show the way
+// back alike.
 #define CARD_BACK_X 69
 #define CARD_BACK_Y 35
 #define CARD_BACK_W 22
@@ -404,6 +410,18 @@ static uint8_t card_back_alpha[CARD_BACK_W * CARD_BACK_H];
 static const int16_t card_back_seg[][4] = {{P(88), P(38), P(72), P(54)}, {P(72), P(54), P(88), P(70)}};
 static stroke_t card_back = {card_back_seg, 2, P(7) / 2, DIM,
                              CARD_BACK_X, CARD_BACK_Y, CARD_BACK_W, CARD_BACK_H, card_back_px, card_back_alpha, false};
+// Talk's ✕ (#5956): 3 px dim strokes 14 px across through its disc's middle.
+#define CLOSE_CX (CLOSE_X + CLOSE_D / 2)
+#define CLOSE_CY (CLOSE_Y + CLOSE_D / 2)
+#define CLOSE_ARM 7
+#define CLOSE_BOX (2 * CLOSE_ARM + 4)   // the arms grown by half the width and the ramp
+static uint16_t close_px[CLOSE_BOX * CLOSE_BOX];
+static uint8_t close_alpha[CLOSE_BOX * CLOSE_BOX];
+static const int16_t close_seg[][4] = {
+    {P(CLOSE_CX - CLOSE_ARM), P(CLOSE_CY - CLOSE_ARM), P(CLOSE_CX + CLOSE_ARM), P(CLOSE_CY + CLOSE_ARM)},
+    {P(CLOSE_CX + CLOSE_ARM), P(CLOSE_CY - CLOSE_ARM), P(CLOSE_CX - CLOSE_ARM), P(CLOSE_CY + CLOSE_ARM)}};
+static stroke_t close_mark = {close_seg, 2, P(3), DIM, CLOSE_CX - CLOSE_BOX / 2, CLOSE_CY - CLOSE_BOX / 2, CLOSE_BOX,
+                              CLOSE_BOX, close_px, close_alpha, false};
 // The bell: v5's outline, its 3.5-unit ink scaled with its viewBox to 3.25 px, its curves BELL_STEPS chords each
 // (bell_path), in a box from (58, 388), 6 and 4 px into the bell's square: the outline spans (60.3, 390.5)..(91.7,
 // 426.5), grown by half the width and the ramp. Tied to BELL_X and BELL_Y, so a moved disc moves the box with it.
@@ -870,11 +888,29 @@ static float ellipse_out(float x, float y, float cx, float cy, float rx, float r
     return q >= 4 ? 2 : (float)ht_pro_isqrt((unsigned)(q * 1048576)) / 1024;
 }
 
-// The stage's light and its floor glow over the black ground, as the mockup's two radial gradients: the light lavender
-// at 30 % in its middle, 8 % at 60 % of the way out and none at its edge; the floor 35 % in its middle, none at its edge.
-// An opaque image in PSRAM (590 KB), baked once by max_view_bake, then copied where the glass is redrawn.
-static EXT_RAM_BSS_ATTR uint16_t stage_px[STAGE_W * STAGE_H];
+// The stage's light and its floor glow over the black ground, as the mockup's two radial gradients: the light in its
+// colour at `mid` in its middle, `at60` at 60 % of the way out and none at its edge; the floor `floor` in its middle,
+// none at its edge. Working's is lavender at 30, 8 and 35 %; Talk's a warm white at 9, 2.5 and 10 % (#5956), so faint
+// that its outer ramp lies under one RGB565 step: only the bake's dither draws it, so each is its own opaque image in
+// PSRAM (590 KB each), baked once by max_view_bake in one pass over the shared shapes, then copied where the glass is
+// redrawn. A tint applied per frame would lose that dither and cost the render path a multiply a pixel.
+typedef struct { unsigned colour; float mid, at60, floor; uint16_t *px; } light_t;
+static EXT_RAM_BSS_ATTR uint16_t stage_px[STAGE_W * STAGE_H], talk_px[STAGE_W * STAGE_H];
+static const light_t WORK_LIGHT = {LAVENDER, 0.30f, 0.08f, 0.35f, stage_px},
+                     TALK_LIGHT = {WARM, 0.09f, 0.025f, 0.10f, talk_px};
 static uint16_t beam[SWEEP_W];   // the sweep's beam: one row, lavender in its middle fading to the track at its ends
+
+// Pixel (x, y) of light l, d and fd out from the light's and the floor's middles (ellipse_out).
+static void light_at(const light_t *l, int x, int y, float d, float fd)
+{
+    const float light = d < 0.6f ? l->mid - (l->mid - l->at60) * d / 0.6f
+                        : d < 1     ? l->at60 * (1 - (d - 0.6f) / 0.4f)
+                                    : 0;
+    const float floor = fd < 1 ? l->floor * (1 - fd) : 0, a = light + floor - light * floor;   // the floor over it
+    const unsigned r = (unsigned)(a * ((l->colour >> 16) & 0xff) * 16);
+    const unsigned g = (unsigned)(a * ((l->colour >> 8) & 0xff) * 16), b = (unsigned)(a * (l->colour & 0xff) * 16);
+    l->px[y * STAGE_W + x] = (uint16_t)(dither(r, 5, x, y) << 11 | dither(g, 6, x, y) << 5 | dither(b, 5, x, y));
+}
 
 void max_view_bake(void)
 {
@@ -885,20 +921,16 @@ void max_view_bake(void)
                                         STAGE_BOX_H / 2.0f);
             const float fd = ellipse_out(px, py, FLOOR_X + FLOOR_W / 2.0f, FLOOR_Y + FLOOR_H / 2.0f, FLOOR_W / 2.0f,
                                          FLOOR_H / 2.0f);
-            const float light = d < 0.6f ? 0.30f - 0.22f * d / 0.6f : d < 1 ? 0.08f * (1 - (d - 0.6f) / 0.4f) : 0;
-            const float floor = fd < 1 ? 0.35f * (1 - fd) : 0, a = light + floor - light * floor;   // the floor over it
-            const unsigned r = (unsigned)(a * ((LAVENDER >> 16) & 0xff) * 16);
-            const unsigned g = (unsigned)(a * ((LAVENDER >> 8) & 0xff) * 16), b = (unsigned)(a * (LAVENDER & 0xff) * 16);
-            stage_px[y * STAGE_W + x] = (uint16_t)(dither(r, 5, x, y) << 11 | dither(g, 6, x, y) << 5 |
-                                                   dither(b, 5, x, y));
+            light_at(&WORK_LIGHT, x, y, d, fd);
+            light_at(&TALK_LIGHT, x, y, d, fd);
         }
     for (int i = 0; i < SWEEP_W; i++)
         beam[i] = ht_rgb(mix(LAVENDER, SWEEP_TRACK, (unsigned)(100 - abs(2 * i + 1 - SWEEP_W) * 100 / SWEEP_W)));
 }
 
-static void stage_light(ht_scene_t *s)
+static void stage_light(ht_scene_t *s, const light_t *l)
 {
-    const ht_pro_bitmap_t img = {stage_px, NULL, STAGE_W, STAGE_H, 0, NULL};
+    const ht_pro_bitmap_t img = {l->px, NULL, STAGE_W, STAGE_H, 0, NULL};
     ht_pro_image(s, STAGE_X, STAGE_Y, &img);
 }
 
@@ -970,7 +1002,7 @@ static uint32_t live_step(ht_scene_t *s, const char *step, uint32_t now_ms)
 // them next changes.
 static uint32_t page_working(ht_scene_t *s, const max_screen_t *screen, const pod_agent_t *a, uint32_t now_ms)
 {
-    stage_light(s);
+    stage_light(s, &WORK_LIGHT);
     uint32_t next = pet_at(s, a->engine, scene_of(a, MAX_STATE_WORKING), STAGE_PET_X, STAGE_FEET, STAGE_PET_SIDE,
                            STAGE_PET_ROOM, STAGE_PET_ZOOM8, now_ms);
     header(s, screen->app_id, a->name, RIGHT_X);
@@ -994,34 +1026,35 @@ static uint32_t page_working(ht_scene_t *s, const max_screen_t *screen, const po
     return min_u32(next, pod_agent_timer_ms(a, now_ms));
 }
 
-// The paragraph's rows, walked a row at a time: rows first..first + TEXT_ROWS - 1 are kept in `kept`. Returns the rows.
-static int recap_rows(const char *text, int first, char kept[TEXT_ROWS][POD_ROW_MAX])
+// The paragraph's rows, walked a row at a time: rows first..first + RECAP_ROWS - 1 are kept in `kept`. Returns the
+// rows.
+static int recap_rows(const char *text, int first, char kept[RECAP_ROWS][POD_ROW_MAX])
 {
     char row[2][POD_ROW_MAX];
     int r = 0;
-    for (const char *p = text; next_row(&p, &TEXT_FACE, WIDE_W, row); r++)
-        if (r >= first && r < first + TEXT_ROWS) memcpy(kept[r - first], row[0], POD_ROW_MAX);
+    for (const char *p = text; next_row(&p, &RECAP_FACE, WIDE_W, row); r++)
+        if (r >= first && r < first + RECAP_ROWS) memcpy(kept[r - first], row[0], POD_ROW_MAX);
     return r;
 }
 
-// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, TEXT_ROWS (six)
+// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, RECAP_ROWS (five)
 // rows from the scroll, held so the box never runs past the last row; that row ends with dots when the model cut the
 // recap, and a row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and
-// kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last six. Returns
+// kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last five. Returns
 // the rows.
 static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
 {
     // A 2 KB recap's paragraph is too big for the render task's stack; only the render task draws, so one buffer.
     static char text[POD_RECAP_BYTES];
     pod_model_recap_joined(a, text, sizeof text);
-    char kept[TEXT_ROWS][POD_ROW_MAX];
+    char kept[RECAP_ROWS][POD_ROW_MAX];
     int first = scroll < 0 ? 0 : scroll;
-    const int total = recap_rows(text, first, kept), end = total > TEXT_ROWS ? total - TEXT_ROWS : 0;
+    const int total = recap_rows(text, first, kept), end = total > RECAP_ROWS ? total - RECAP_ROWS : 0;
     if (first > end) recap_rows(text, first = end, kept);
-    const int n = total - first < TEXT_ROWS ? total - first : TEXT_ROWS;
+    const int n = total - first < RECAP_ROWS ? total - first : RECAP_ROWS;
     if (n && first + n == total && a->recap_cut) ellipsis(kept[n - 1]);
     for (int r = 0; r < n; r++)
-        ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &TEXT_FACE, ht_rgb(WORDS), kept[r]);
+        ht_pro_text(s, TEXT_X, LINE_TOP + r * RECAP_STEP, WIDE_W, &RECAP_FACE, ht_rgb(WORDS), kept[r]);
     return total;
 }
 
@@ -1090,6 +1123,7 @@ static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t n
         next = min_u32(next, age_next_ms(a, st, now_ms));
     }
     next = min_u32(next, hint_row(s, screen, now_ms));
+    stroke(s, &card_back);   // the card's <, over the pet: it marks the strip as the way back; the whole strip takes it
     add_hit(hits, MAX_HIT_BACK, 0, 0, STRIP_W, HT_HEIGHT, a->id);
     add_hit(hits, MAX_HIT_PAGE, PAGE_X, 0, PAGE_W, HT_HEIGHT, a->id);
     hits->band_x0 = MAX_BAND_PAGE_X0;
@@ -1130,41 +1164,74 @@ static void button_at(ht_scene_t *s, int x, int y, int w, const button_t *b, con
 
 // ---- Talk ---------------------------------------------------------------------------------------------------------
 
+// Listening's wave: MAX_TALK_WAVE bars, the newest on the right, each the 1-2-1 mean of its level and its neighbours'
+// (an end bar counts itself for the one it lacks), so the fine bars read as a voice's contour rather than a comb; the
+// oldest WAVE_FADE fade in from WAVE_FADE_FROM % over the ground.
+static void wave(ht_scene_t *s, const max_talk_t *t)
+{
+    unsigned level[MAX_TALK_WAVE];
+    for (int k = 0; k < MAX_TALK_WAVE; k++) level[k] = max_talk_bar(t, MAX_TALK_WAVE - 1 - k);
+    for (int k = 0; k < MAX_TALK_WAVE; k++) {
+        const unsigned sum = level[k ? k - 1 : k] + 2 * level[k] + level[k < MAX_TALK_WAVE - 1 ? k + 1 : k];
+        const int h = BAR_MIN + (int)sum * (BAR_MAX - BAR_MIN) / (4 * (MAX_TALK_LEVELS - 1));
+        const unsigned pct = k < WAVE_FADE ? WAVE_FADE_FROM + (100 - WAVE_FADE_FROM) * (unsigned)k / WAVE_FADE : 100;
+        ht_pro_rect_aa(s, WAVE_X + k * WAVE_PITCH, WAVE_MID - h / 2, BAR_W, h, BAR_W / 2,
+                       ht_rgb(mix(MINT, GROUND, pct)));
+    }
+}
+
+// Sending's wave, settled: a BAR_W dot in each bar's place, and a glint walking along them: each dot rises to mint
+// over GLINT_UP ms and falls back over GLINT_DOWN, GLINT_STEP after the one before, a pass every GLINT_MS. Returns the
+// ms until a dot next changes: the beat while the glint crosses, as Working's sweep moves, else the next pass.
+static uint32_t glint(ht_scene_t *s, uint32_t now_ms)
+{
+    const uint32_t pass = now_ms % GLINT_MS;
+    for (int k = 0; k < MAX_TALK_WAVE; k++) {
+        const uint32_t p = (pass + GLINT_MS - (uint32_t)(k * GLINT_STEP)) % GLINT_MS;
+        const uint32_t pct = p < GLINT_UP                ? p * 100 / GLINT_UP
+                             : p < GLINT_UP + GLINT_DOWN ? (GLINT_UP + GLINT_DOWN - p) * 100 / GLINT_DOWN
+                                                         : 0;
+        ht_pro_rect_aa(s, WAVE_X + k * WAVE_PITCH, WAVE_MID - BAR_W / 2, BAR_W, BAR_W, BAR_W / 2,
+                       ht_rgb(mix(MINT, DOTS, pct)));
+    }
+    return pass < (MAX_TALK_WAVE - 1) * GLINT_STEP + GLINT_UP + GLINT_DOWN ? POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS
+                                                                          : GLINT_MS - pass;
+}
+
 // Talk, from the copy max_talk made at the start: it still draws after its agent leaves the list. STARTING draws as
-// LISTENING (max_talk reads its clock 0:00 and its wave flat). The header is the agent's app and name alone, as the
-// Pro's voice screen, and Cancel sits in the panel (#5921). Returns the ms until it next changes.
+// LISTENING (max_talk reads its clock 0:00 and its wave flat). On Working's stage (#5956): the warm light, the pet
+// listening or sending, the header (the agent's app and name alone, as the Pro's voice screen, cut where Working's is),
+// and centred in the right column the word, the clock (the clip's length, dim, once sent), and the wave with "Tap to
+// send" under it, or the dots and their glint; the ✕ at the top right. Returns the ms until it next changes.
 static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hits_t *hits)
 {
     const bool sending = t->phase == MAX_TALK_SENDING;
-    ht_pro_rect(s, 0, 0, HT_WIDTH, RAIL_H, 0, ht_rgb(VOICE));
-    uint32_t next = pet_at(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, TALK_PET_X, TALK_FEET,
-                           PAGE_PET_SIDE, PAGE_PET_ROOM, PET_ZOOM8, now_ms);
-    header(s, t->host, t->name, TEXT_RIGHT);
-
-    // The Pro's one-pixel stroke run cannot draw v5's 2 px border, so it is two rects, as the chip's.
-    ht_pro_rect_aa(s, BOX_X, BOX_Y, BOX_W, BOX_H, BOX_R, ht_rgb(TALK_BOX_BORDER));
-    ht_pro_rect_aa(s, BOX_X + 2, BOX_Y + 2, BOX_W - 4, BOX_H - 4, BOX_R - 2, ht_rgb(TALK_BOX_FILL));
-    ht_pro_rect_aa(s, TALK_DOT_X, TALK_DOT_Y, TALK_DOT, TALK_DOT, TALK_DOT / 2, ht_rgb(VOICE));
-    const char *word = sending ? SENDING : LISTENING;
-    ht_pro_text(s, TALK_WORD_X, TALK_WORD_Y, ht_pro_width(&mx_sb_36, word), &mx_sb_36, ht_rgb(VOICE), word);
+    stage_light(s, &TALK_LIGHT);
+    uint32_t next = pet_at(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, STAGE_PET_X, STAGE_FEET,
+                           STAGE_PET_SIDE, STAGE_PET_ROOM, sending ? TALK_SEND_ZOOM8 : TALK_LISTEN_ZOOM8, now_ms);
+    header(s, t->host, t->name, RIGHT_X);
+    centred(s, RIGHT_X, RIGHT_W, VERB_TOP, &mx_sb_30, IVORY, sending ? SENDING : LISTENING);
     char clock[16];
     pod_fmt_elapsed(clock, sizeof clock, max_talk_clock_s(t, now_ms));
-    tabular_draw(s, TALK_CLOCK_X, TALK_CLOCK_Y, &mx_sb_80, INK, clock);
-    // The newest sample on the right: bar k holds the (39 - k)th newest.
-    for (int k = 0; k < MAX_TALK_WAVE; k++) {
-        const int h = BAR_MIN + (int)max_talk_bar(t, MAX_TALK_WAVE - 1 - k) * (BAR_MAX - BAR_MIN) / (MAX_TALK_LEVELS - 1);
-        ht_pro_rect_aa(s, WAVE_X + k * WAVE_PITCH2 / 2, WAVE_MID - h / 2, BAR_W, h, BAR_R, ht_rgb(VOICE));
+    tabular_draw(s, TALK_MID - tabular_width(&CLOCK_FACE, clock) / 2, CLOCK_TOP, &CLOCK_FACE, sending ? DIM : INK,
+                 clock);
+    if (sending) {
+        next = min_u32(next, glint(s, now_ms));
+    } else {
+        wave(s, t);
+        centred(s, RIGHT_X, RIGHT_W, TAP_TO_SEND_Y, &mx_rg_30, DIM, TAP_TO_SEND);
     }
-    if (!sending)
-        ht_pro_text(s, SEND_X, SEND_Y, ht_pro_width(&mx_sb_34, TAP_TO_SEND), &mx_sb_34, ht_rgb(VOICE), TAP_TO_SEND);
+    // The Pro's one-pixel stroke run cannot draw a 2 px rim, so the disc is two rects, as the chip's.
+    ht_pro_rect_aa(s, CLOSE_X, CLOSE_Y, CLOSE_D, CLOSE_D, CLOSE_D / 2, ht_rgb(RIM));
+    ht_pro_rect_aa(s, CLOSE_X + 2, CLOSE_Y + 2, CLOSE_D - 4, CLOSE_D - 4, CLOSE_D / 2 - 2, ht_rgb(CARD));
+    stroke(s, &close_mark);
 
-    // Cancel stays while sending. Its hit first: it lies inside the send's zone.
-    button_at(s, CANCEL_X, CANCEL_Y, CANCEL_W, &CLARIFY_BUTTON, CANCEL, false, true);
-    add_hit(hits, MAX_HIT_CLOSE, CANCEL_HIT_X, CANCEL_HIT_Y, CANCEL_HIT_W, CANCEL_HIT_H, t->agent);
-    add_hit(hits, MAX_HIT_SEND, 0, 0, HT_WIDTH, HT_HEIGHT, t->agent);
+    // The ✕'s box first: it lies inside the send's. Once sent, a tap elsewhere has nothing to send.
+    add_hit(hits, MAX_HIT_CLOSE, HT_WIDTH - CLOSE_HIT, 0, CLOSE_HIT, CLOSE_HIT, t->agent);
+    if (!sending) add_hit(hits, MAX_HIT_SEND, 0, 0, HT_WIDTH, HT_HEIGHT, t->agent);
     // While the mic is open the wave takes a sample a render step, 100 ms after the last: the redraw is due then, so an
     // early wake (a pet's beat, a feed notice) does not push the sample out. Before the mic opens, a step every 100 ms;
-    // while sending only the pet moves.
+    // while sending the pet and the glint move.
     if (t->phase == MAX_TALK_LISTENING)
         next = min_u32(next, MAX_TALK_WAVE_MS - min_u32(now_ms - t->wave_ms, MAX_TALK_WAVE_MS - 1));
     else if (!sending)
@@ -1506,15 +1573,17 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
     pod_model_need_who(m, row, &who, &engine);
     next = min_u32(next, pet_at(s, engine, POD_SCENE_ASK, CARD_PET_X, CARD_FEET, PET_SIDE, CARD_PET_ROOM, PET_ZOOM8,
                                 now_ms));
-    // k/N at the name row's end, over the rows held, which are all a swipe reaches (#5826); the name runs up to it.
-    int corner_x = COLUMN_X;
-    if (n->count >= 2) {
-        char kn[24];
-        snprintf(kn, sizeof kn, "%d/%d", n->index + 1, n->count);
-        const int w = ht_pro_width(&mx_sb_30, kn);
-        corner_x = CARD_ROW_RIGHT - w;
-        ht_pro_text(s, corner_x, KN_Y, w, &mx_sb_30, ht_rgb(DIM), kn);
-    }
+    // At the name row's end: how long ago its agent asked, in the Pro's words (#5973, ph_need.c's pod_fmt_age), then k/N
+    // over the rows held, which are all a swipe reaches (#5826). The name runs up to them; the card wakes when the age's
+    // words next change.
+    const uint64_t age_ms = ht_need_age_ms(row, now_ms);
+    char corner[32];
+    pod_fmt_age(corner, sizeof corner, (uint32_t)(age_ms / 1000));
+    const size_t used = strlen(corner);
+    if (n->count >= 2) snprintf(corner + used, sizeof corner - used, " " MID " %d/%d", n->index + 1, n->count);
+    const int corner_w = ht_pro_width(&mx_sb_30, corner), corner_x = CARD_ROW_RIGHT - corner_w;
+    ht_pro_text(s, corner_x, KN_Y, corner_w, &mx_sb_30, ht_rgb(DIM), corner);
+    next = min_u32(next, pod_age_next_ms(age_ms));
     // The held agent's host gives the logo; a row whose agent is not listed has none.
     const pod_agent_t *a = pod_model_find(m, row->agent);
     header(s, a ? a->host : NULL, who, corner_x);
@@ -1607,8 +1676,9 @@ uint32_t max_view(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, ma
         hits->band_x0 = MAX_BAND_CELLS_X0;
         hits->band_x1 = MAX_BAND_CELLS_X1;
     }
-    // The toast lies over the screen, so its hit comes first; over Talk it has none: a tap there sends. The update
-    // screen owns the glass: no toast and no notice over it.
+    // The toast lies over the screen, so its hit comes first; over Talk it has none: a tap there is Talk's, which
+    // sends while listening and does nothing once sent. The update screen owns the glass: no toast and no notice over
+    // it.
     const bool linked_screen = screen->kind != MAX_SCREEN_UNLINKED && screen->kind != MAX_SCREEN_UPDATE;
     const bool toasting = screen->toast && linked_screen && screen->kind != MAX_SCREEN_CARD;
     if (toasting && screen->kind != MAX_SCREEN_TALK)
@@ -1673,8 +1743,8 @@ max_touch_t max_view_touch(const max_hits_t *hits, int x, int y)
     t.band_x1 = hits->band_x1;
     t.drag_ok = hits->kind == MAX_SCREEN_CARD && t.hit && t.hit->kind == MAX_HIT_NEED_OPEN;
     // A Done recap longer than its box scrolls by a drag on the box.
-    if (hits->kind == MAX_SCREEN_AGENT && hits->recap_rows > TEXT_ROWS && x >= TEXT_X && x < TEXT_X + WIDE_W &&
-        y >= LINE_TOP && y < LINE_TOP + TEXT_ROWS * TEXT_STEP)
+    if (hits->kind == MAX_SCREEN_AGENT && hits->recap_rows > RECAP_ROWS && x >= TEXT_X && x < TEXT_X + WIDE_W &&
+        y >= LINE_TOP && y < LINE_TOP + RECAP_ROWS * RECAP_STEP)
         t.drag_ok = true;
     return t;
 }

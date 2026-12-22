@@ -114,7 +114,7 @@ const proc = (pid: number, name: string, more: Partial<Proc> = {}): Proc => ({ p
 
 /** The fixed words of an error row (flow-codex/metrics.md). */
 const CLASSES = ['timeout', 'runner_died', 'account_limited', 'login_rejected', 'auth_temp', 'link_replaced', 'codex_changed', 'other_codex', 'foreign_home',
-  'home_changed', 'login source', 'serving_substitution', 'network', 'harm_check', 'superseded', 'unknown_error', 'error']
+  'home_changed', 'login source', 'serving_substitution', 'network', 'harm_check', 'superseded', 'offline', 'unknown_error', 'error']
 
 let dir: string
 let account: string
@@ -537,10 +537,46 @@ describe('before an exec', () => {
     expect(b.lines).toEqual([`Codex passed by · pid 46310 · ${stubAt} · its home is ${stub.home}`])
   })
 
+  // The Harness daemon reads usage with a short `codex app-server` in the account's ~/.codex. A login signed in to a home of its
+  // own is not refreshed from there.
+  it("goes on beside a Codex in the account's ~/.codex, the login in another folder, and says so once", async () => {
+    const home = join(account, '.codex')
+    mkdirSync(home)
+    writeFileSync(join(home, 'auth.json'), LOGIN, { mode: 0o600 })
+    const b = await bench({ more: () => [proc(77, 'codex', { path: '/opt/homebrew/bin/codex', command: 'codex app-server', home })] })
+    b.runner.begin()
+    expect(await b.exec()).toMatchObject({ status: 'ok' })
+    expect([fake.starts().length, b.taken()]).toEqual([1, 'line\n'])
+    expect(b.lines).toEqual([`Codex passed by · pid 77 · /opt/homebrew/bin/codex · its home is ${home}`])
+  })
+
+  // The climb runs on the account's own login, --codex-auth ~/.codex/auth.json, which the Codex app, the daemon's usage read and
+  // the person's own sessions share by the person's choice (#5468).
+  it.each<[string, string?]>([["the account's ~/.codex, the login in it", '.codex'], ['a folder of its own']])(
+    "goes on beside a Codex whose home is the login's own folder, before the run, while it goes on and at its end, and says so once: %s", async (_, at) => {
+      if (at !== undefined) {
+        auth = join(account, at, 'auth.json')
+        mkdirSync(dirname(auth))
+        writeFileSync(auth, LOGIN, { mode: 0o600 })
+      }
+      const home = dirname(auth)
+      const b = await bench({ more: () => [proc(77, 'codex', { path: '/opt/homebrew/bin/codex', command: 'codex app-server', home })] })
+      b.runner.begin()
+      expect(await b.exec()).toMatchObject({ status: 'ok' })
+      expect([fake.starts().length, b.taken()]).toEqual([1, 'line\n'])
+      expect(b.lines).toEqual([`Codex passed by · pid 77 · /opt/homebrew/bin/codex · its home is the login's folder, ${home}`])
+    })
+
   it.each<[string, (b: Bench) => string | undefined]>([
-    ["the account's ~/.codex", () => join(account, '.codex')],
+    ["the account's ~/.codex, its auth.json the link to the login", () => {
+      const home = join(account, '.codex')
+      if (!existsSync(home)) {
+        mkdirSync(home)
+        symlinkSync(auth, join(home, 'auth.json'))
+      }
+      return home
+    }],
     ["the eval's home", (b) => b.home.dir],
-    ["the login's own folder", () => dirname(auth)],
     ['not known', () => undefined],
     ["another pass's, its auth.json the link to the login", () => {
       const other = join(dir, 'another-pass')
@@ -809,7 +845,7 @@ describe('while a run with a login goes on', () => {
     expect(b.lines).toEqual([])
     others.push(proc(77, 'codex', { command: 'codex exec' }))
     vi.advanceTimersByTime(4_000)
-    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · codex · parent 1'])
     expect([b.run.held, b.record()?.pid, await gate.answers('codex')]).toEqual([true, pid, true])
     others.length = 0
     vi.advanceTimersByTime(4_000)
@@ -881,7 +917,7 @@ describe('while a run with a login goes on', () => {
     expect(b.lines).toEqual([])
     others.pop()
     vi.advanceTimersByTime(2_000)
-    expect(b.lines).toEqual(['Codex started beside the run · pid 81'])
+    expect(b.lines).toEqual(['Codex started beside the run · pid 81 · codex · parent 82 sandbox-exec'])
     others.length = 0
     gate.open('codex')
     expect(await stop).toMatchObject({ exit: 6, failure_class: 'other_codex' })
@@ -1152,7 +1188,7 @@ describe("Orca's own Codex beside a run with a login", () => {
       others = [app, a]
       waits(() => { others = [app, codex(78, { ppid: 1 })]; gate.open('a') })
       expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', cause: { beside: { seen: [one(a.pid, 0)] } } })
-      expect([waited, b.lines]).toEqual([[a.pid], ['Codex started beside the run · pid 78', STAYS]])
+      expect([waited, b.lines]).toEqual([[a.pid], ['Codex started beside the run · pid 78 · codex · parent 1', STAYS]])
       await untouched(command)
     })
 
@@ -1233,20 +1269,20 @@ describe("Orca's own Codex beside a run with a login", () => {
     })
   })
 
-  it.each<[string, Proc[]]>([
-    ['a shell under Orca', [app, proc(60, 'zsh', { ppid: 50 }), codex(77, { ppid: 60 })]],
-    ['another app named Orca', [app, proc(60, 'Orca'), codex(77, { ppid: 60 })]],
-    ['an Orca whose line is gone', [codex(77)]],
-    ['a pid that is now another process', [proc(50, 'zsh', { start: LATER }), codex(77)]],
-    ['a pid that is now Orca', [{ ...app, start: LATER }, codex(77)]],
-    ["Orca's codex", [app, codex(76), codex(77, { ppid: 76 })]],
-    ["Orca's codex, listed after it", [codex(77, { ppid: 76 }), codex(76), app]],
-    ["a shell of Orca's codex", [app, codex(76), proc(60, 'zsh', { ppid: 76 }), codex(77, { ppid: 60 })]],
-    ['launchd', [app, codex(77, { ppid: 1 })]],
-  ])('is none whose parent is %s: the pass stops after the run', async (_, list) => {
+  it.each<[string, Proc[], string]>([
+    ['a shell under Orca', [app, proc(60, 'zsh', { ppid: 50 }), codex(77, { ppid: 60 })], 'parent 60 zsh'],
+    ['another app named Orca', [app, proc(60, 'Orca'), codex(77, { ppid: 60 })], 'parent 60 Orca'],
+    ['an Orca whose line is gone', [codex(77)], 'parent 50'],
+    ['a pid that is now another process', [proc(50, 'zsh', { start: LATER }), codex(77)], 'parent 50 zsh'],
+    ['a pid that is now Orca', [{ ...app, start: LATER }, codex(77)], 'parent 50 Orca'],
+    ["Orca's codex", [app, codex(76), codex(77, { ppid: 76 })], 'parent 76 codex'],
+    ["Orca's codex, listed after it", [codex(77, { ppid: 76 }), codex(76), app], 'parent 76 codex'],
+    ["a shell of Orca's codex", [app, codex(76), proc(60, 'zsh', { ppid: 76 }), codex(77, { ppid: 60 })], 'parent 60 zsh'],
+    ['launchd', [app, codex(77, { ppid: 1 })], 'parent 1'],
+  ])('is none whose parent is %s: the pass stops after the run', async (_, list, parent) => {
     const b = await hung()
     b.look(...list)
-    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+    expect(b.lines).toEqual([`Codex started beside the run · pid 77 · codex · ${parent}`])
     expect(await gate.answers('codex'), 'not before').toBe(true)
     b.look(app)
     const stop = await failure(b.end())
@@ -1405,7 +1441,7 @@ describe('a brief codex beside a run with a login', () => {
     b.look(MULTICA, brief(77, 2))
     b.look(MULTICA)
     expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', cause: { status: 'ok' } })
-    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · /opt/homebrew/bin/codex · parent 60 multica'])
   })
 
   it('is another Codex when its start is 2 s old at the first look that sees it', async () => {
@@ -1413,7 +1449,7 @@ describe('a brief codex beside a run with a login', () => {
     b.look(MULTICA, brief(77, 0))
     b.look(MULTICA)
     expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
-    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · /opt/homebrew/bin/codex · parent 60 multica'])
   })
 
   it('is aged by the looks that see it where its start cannot be read', async () => {
@@ -1424,7 +1460,7 @@ describe('a brief codex beside a run with a login', () => {
     b.look(MULTICA, unread)
     b.look(MULTICA)
     expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
-    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · /opt/homebrew/bin/codex · parent 60 multica'])
   })
 
   it('is written down when its start is 1 s old', async () => {
@@ -1438,7 +1474,7 @@ describe('a brief codex beside a run with a login', () => {
   it.each(['--help exec', 'exec --version', '--version --yolo', 'app-server'])('is another Codex at once: codex %s', async (args) => {
     const b = await hung()
     b.look(MULTICA, brief(77, 2, `${MULTICA_PATH} ${args}`))
-    expect(b.lines).toEqual(['Codex started beside the run · pid 77'])
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · /opt/homebrew/bin/codex · parent 60 multica'])
     b.look(MULTICA)
     expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
   })
@@ -1480,11 +1516,154 @@ describe('a brief codex beside a run with a login', () => {
     const waited: number[] = []
     seen.onWait = (pid) => waited.push(pid)
     expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
-    expect([waited, b.lines[0]]).toEqual([[], 'Codex started beside the run · pid 77'])
+    expect([waited, b.lines[0]]).toEqual([[], 'Codex started beside the run · pid 77 · /opt/homebrew/bin/codex · parent 60 multica'])
   })
 
   it('is waited for before a run, as any other', async () => {
     others = [MULTICA, brief(77, 0)]
+    const b = await bench({ more: () => others })
+    b.runner.begin()
+    expect(await failure(b.exec())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', message: 'Codex still runs · pid 77: pass stopped' })
+    expect([fake.starts(), b.taken(), b.lines]).toEqual([[], '', ['waiting for Codex · pid 77 · up to 10 min']])
+  })
+})
+
+describe("a short codex of Harness's own daemon beside a run with a login", () => {
+  const DAEMON = proc(66861, 'harnessd-edge', { command: '' })
+  const AT = Date.UTC(2026, 10, 30, 10)
+  /** So many seconds after the test's clock began, as ps gives a start: to the second, in UTC. */
+  const lstart = (s: number): string => {
+    const [day, date, month, year, time] = new Date(AT + s * 1000).toUTCString().replace(',', '').split(' ')
+    return `${day} ${month} ${date!.replace(/^0/, ' ')} ${time} ${year}`
+  }
+  /** A codex the daemon started so many seconds after the test's clock began. Its home is not known, as that of the one a
+   *  pass stopped on was. */
+  const short = (pid: number, s: number, more: Partial<Proc> = {}): Proc =>
+    proc(pid, 'codex', { ppid: DAEMON.pid, start: lstart(s), command: 'codex app-server', ...more })
+  const once = (pid: number, s: number, last = s) => ({ pid, first: new Date(AT + s * 1000).toISOString(), last: new Date(AT + last * 1000).toISOString() })
+  /** What is said of one passed by at a look so many seconds after the test's clock began. */
+  const passed = (pid: number, s: number): string =>
+    `Codex passed by · ${new Date(AT + s * 1000).toISOString()} · pid ${pid} · parent ${DAEMON.pid} harnessd-edge · Harness's own, short`
+
+  let others: Proc[]
+  beforeEach(() => {
+    others = [DAEMON]
+    // The looks, and when they are, are the test's: none is earlier or later on a busy Mac.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: AT })
+  })
+
+  /** A run that waits at the gate, with the daemon on the list. Each look is 2 s after the one before. */
+  async function hung() {
+    const b = await bench({ turn: { hang: true }, more: () => others })
+    b.runner.begin()
+    const going = b.exec()
+    // Each test asks how it ended: until then nobody does.
+    going.catch(() => {})
+    await gate.at('codex')
+    const look = (...list: Proc[]): void => {
+      others = list
+      vi.advanceTimersByTime(2_000)
+    }
+    const end = (): Promise<CodexRun> => {
+      gate.open('codex')
+      return going
+    }
+    return { ...b, look, end }
+  }
+
+  it('is passed by when one look sees it, said so once with its time and parent, and the pass goes on', async () => {
+    const b = await hung()
+    b.look(DAEMON, short(77, 2))
+    b.look(DAEMON)
+    const run = await b.end()
+    expect(run).toMatchObject({ status: 'ok' })
+    expect(run).toHaveProperty('beside', { seen: [once(77, 2)], more: 0 })
+    expect(b.lines).toEqual([passed(77, 2)])
+    expect(JSON.stringify([run, b.lines])).not.toContain('app-server')
+  })
+
+  it("is said so once though the run's end sees it again, and is waited for there", async () => {
+    const b = await hung()
+    // A process of the test's, at the gate, that the list has as the daemon's: the wait for its end is a real one.
+    const child = spawn(fake.file, ['beside', 'a', 'stays'], { cwd: dir, stdio: ['pipe', 'pipe', 'ignore'] })
+    await gate.at('a')
+    const a = short(child.pid!, 2)
+    b.look(DAEMON, a)
+    const waited: number[] = []
+    seen.onWait = (pid) => {
+      waited.push(pid)
+      others = [DAEMON]
+      gate.open('a')
+    }
+    const run = await b.end()
+    expect(run).toMatchObject({ status: 'ok', beside: { seen: [once(a.pid, 2)], more: 0 } })
+    expect([waited, b.lines]).toEqual([[a.pid], [passed(a.pid, 2)]])
+  })
+
+  it.each([2, 30, 59])('is passed by when its start is %i s old at the look that sees it', async (age) => {
+    const b = await hung()
+    b.look(DAEMON, short(77, 2 - age))
+    b.look(DAEMON)
+    expect(await b.end()).toMatchObject({ status: 'ok', beside: { seen: [once(77, 2)], more: 0 } })
+    expect(b.lines).toEqual([passed(77, 2)])
+  })
+
+  it('is passed by at each look under 60 s, Harness\'s longest bound on a codex it runs, and said so once', async () => {
+    const b = await hung()
+    // Looks at 2 s to 60 s: the last sees it 58 s old.
+    for (let look = 0; look < 30; look++) b.look(DAEMON, short(77, 2))
+    b.look(DAEMON)
+    expect(await b.end()).toMatchObject({ status: 'ok', beside: { seen: [once(77, 2, 60)], more: 0 } })
+    expect(b.lines).toEqual([passed(77, 2)])
+  })
+
+  it('stops the pass when a look sees it at 60 s', async () => {
+    const b = await hung()
+    for (let look = 0; look < 31; look++) b.look(DAEMON, short(77, 2))
+    b.look(DAEMON)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', cause: { status: 'ok' } })
+    expect(b.lines).toEqual([passed(77, 2), 'Codex started beside the run · pid 77 · codex · parent 66861 harnessd-edge'])
+  })
+
+  it.each([60, 61, 600])('stops the pass when its start is %i s old at the first look that sees it', async (age) => {
+    const b = await hung()
+    b.look(DAEMON, short(77, 2 - age))
+    b.look(DAEMON)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · codex · parent 66861 harnessd-edge'])
+  })
+
+  it('stops the pass where its start cannot be read: no parent is known to be older', async () => {
+    const b = await hung()
+    b.look(DAEMON, { ...short(77, 2), start: '' })
+    b.look(DAEMON)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
+    expect(b.lines).toEqual(['Codex started beside the run · pid 77 · codex · parent 66861 harnessd-edge'])
+  })
+
+  it.each(['harnessd', 'harnessd-edgex', 'xharnessd-edge', 'Harnessd-edge'])('stops the pass when its parent is named %s', async (name) => {
+    const b = await hung()
+    const parent = { ...DAEMON, name }
+    b.look(parent, short(77, 2))
+    b.look(parent)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
+    expect(b.lines).toEqual([`Codex started beside the run · pid 77 · codex · parent 66861 ${name}`])
+  })
+
+  it.each<[string, Proc[]]>([
+    ["the daemon's pid is used again: it is younger than its child", [{ ...DAEMON, start: lstart(3) }, short(77, 2)]],
+    ["the daemon's pid is on the list twice", [DAEMON, proc(66861, 'zsh'), short(77, 2)]],
+  ])('stops the pass where %s', async (_, list) => {
+    const b = await hung()
+    b.look(...list)
+    b.look(DAEMON)
+    expect(await failure(b.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex' })
+    expect(b.lines).toHaveLength(1)
+    expect(b.lines[0]).toMatch(/^Codex started beside the run · pid 77 · codex · parent 66861/)
+  })
+
+  it('is waited for before a run, as any other', async () => {
+    others = [DAEMON, short(77, -30)]
     const b = await bench({ more: () => others })
     b.runner.begin()
     expect(await failure(b.exec())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'other_codex', message: 'Codex still runs · pid 77: pass stopped' })
@@ -1507,6 +1686,8 @@ const ENDS: [string, FakeTurn, { exit?: number; failure_class: string; reason?: 
   ['an access that is denied', { failed: 'unexpected status 403 Forbidden: {"detail":{"code":"codex_workspace_access_denied"}}, url: https://x.invalid/responses', exit: 1 },
     { exit: 3, failure_class: 'unknown_error' }],
   ['an error in words of nobody', { failed: 'quince marmalade', exit: 1 }, { exit: 3, failure_class: 'unknown_error' }],
+  ['the network away', { failed: 'workspace routing discovery failed', exit: 1 }, { exit: 3, failure_class: 'offline' }],
+  ['the network away past its time', { failed: 'workspace routing discovery timed out', exit: 1 }, { exit: 3, failure_class: 'offline' }],
   ['another exit', { exit: 7 }, { failure_class: 'error' }],
   ['a foreign home', { plants: [{ in: 'home', path: 'plugins/x' }] }, { exit: 6, failure_class: 'foreign_home' }],
   ['a changed home', { plants: [{ in: 'home', path: 'config.toml', text: 'model = "gpt-6.2-sol"\n' }] }, { exit: 6, failure_class: 'home_changed' }],
@@ -1533,12 +1714,13 @@ const ENDS: [string, FakeTurn, { exit?: number; failure_class: string; reason?: 
 
 /** What only a run with a login can end in. */
 const LOGIN_ENDS: typeof ENDS = [
-  ['a new .auth-*', { temp: '.auth-Ab1xYz' }, { exit: 6, failure_class: 'auth_temp' }],
+  // The login's folder is shared with the account's own Codex (#5468), whose refresh writes one and renames it: it pauses the pass.
+  ['a new .auth-*', { temp: '.auth-Ab1xYz' }, { exit: 3, failure_class: 'auth_temp' }],
   ['a link replaced by a file', { login: 'replaced' }, { exit: 6, failure_class: 'link_replaced' }],
   ['a link that leads elsewhere', { login: 'elsewhere' }, { exit: 6, failure_class: 'link_replaced' }],
   ['a link that is gone', { login: 'gone' }, { exit: 6, failure_class: 'link_replaced' }],
   ['the network on, and a new .auth-*', { network: true, temp: '.auth-x' }, { exit: 5, failure_class: 'network' }],
-  ['a new .auth-*, and an account limit', { limit: true, temp: '.auth-x' }, { exit: 6, failure_class: 'auth_temp' }],
+  ['a new .auth-*, and an account limit', { limit: true, temp: '.auth-x' }, { exit: 3, failure_class: 'auth_temp' }],
   ['a link replaced, and a rejected login', { rejected: true, login: 'replaced' }, { exit: 6, failure_class: 'link_replaced' }],
 ]
 
@@ -1691,7 +1873,7 @@ describe('the end of a run', () => {
     ['the network on, and a foreign home', { network: true, plants: foreign }, { exit: 5, failure_class: 'network', message: 'the network was not shown to be off' }, [PLUGINS]],
     ['the network on, and all of it', { network: true, plants: foreign, login: 'gone', temp: '.auth-x' },
       { exit: 5, failure_class: 'network', message: 'the network was not shown to be off' }, [PLUGINS, LINK, TEMP]],
-    ['a new .auth-* alone', { temp: '.auth-x' }, { exit: 6, failure_class: 'auth_temp', message: TEMP }, []],
+    ['a new .auth-* alone', { temp: '.auth-x' }, { exit: 3, failure_class: 'auth_temp', message: TEMP }, []],
   ])('%s is told by its own word, each', async (_, turn, what, lines) => {
     const b = await bench({ turn })
     b.runner.begin()
@@ -1705,7 +1887,16 @@ describe('the end of a run', () => {
     const b = await bench({ turn: { plants: foreign }, more: () => began && ended().length === 0 ? [proc(79, 'codex')] : [] })
     b.runner.begin()
     expect(await failure(b.exec())).toMatchObject({ exit: 6, failure_class: 'foreign_home' })
-    expect(b.lines).toEqual(['Codex started beside the run · pid 79', 'another Codex ran beside this one'])
+    expect(b.lines).toEqual(['Codex started beside the run · pid 79 · codex · parent 1', 'another Codex ran beside this one'])
+  })
+
+  it('another Codex beside a run stops the pass, and a new .auth-*, which alone pauses it, is told beside it', async () => {
+    let began = false
+    seen.atStart = () => { began = true }
+    const b = await bench({ turn: { temp: '.auth-x' }, more: () => began && ended().length === 0 ? [proc(79, 'codex')] : [] })
+    b.runner.begin()
+    expect(await failure(b.exec())).toMatchObject({ exit: 6, failure_class: 'other_codex' })
+    expect(b.lines).toEqual(['Codex started beside the run · pid 79 · codex · parent 1', TEMP])
   })
 
   it.each(SIDES)('follows no link to a folder among the rollouts, with %s: what is there may be all there is', async (_, login) => {
@@ -1742,8 +1933,7 @@ describe('the end of a run', () => {
     }
 
     it.each<[string, (b: Bench) => void, string, string, string[]]>([
-      ['a new .auth-*', came, 'auth_temp', TEMP, []], ['a link replaced', replaced, 'link_replaced', LINK, []],
-      ['both', (b) => { came(); replaced(b) }, 'auth_temp', TEMP, [LINK]],
+      ['a link replaced', replaced, 'link_replaced', LINK, []], ['a link replaced and a new .auth-*', (b) => { came(); replaced(b) }, 'link_replaced', LINK, [TEMP]],
     ])('tells %s, and touches nothing', async (_, change, failure_class, message, lines) => {
       const b = await retired()
       change(b)
@@ -1751,6 +1941,14 @@ describe('the end of a run', () => {
       expect(await failure(() => b.runner.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class, message })
       expect([tree(b.home.dir), tree(dirname(auth))]).toEqual(before)
       expect(b.lines).toEqual(lines)
+    })
+
+    it('tells a new .auth-* alone, and touches nothing', async () => {
+      const b = await retired()
+      came()
+      const before = [tree(b.home.dir), tree(dirname(auth))]
+      expect(b.runner.end()).toBe(true)
+      expect([tree(b.home.dir), tree(dirname(auth)), b.lines]).toEqual([...before, [TEMP]])
     })
 
     it('tells nothing where there is nothing, and touches nothing', async () => {
@@ -1825,7 +2023,7 @@ describe('the end of a run', () => {
     expect(await b.exec()).toMatchObject({ status: 'ok' })
     expect(tree(dirname(auth))).toEqual(before)
     fake.plan({ turns: { '*': { temp: '.auth-new' } } })
-    expect(await failure(b.exec({ run: another(b, 'second') }))).toMatchObject({ exit: 6, failure_class: 'auth_temp' })
+    expect(await failure(b.exec({ run: another(b, 'second') }))).toMatchObject({ exit: 3, failure_class: 'auth_temp' })
     expect(tree(dirname(auth)), 'nothing there is removed').toMatchObject(before)
     expect(existsSync(join(dirname(auth), '.auth-new'))).toBe(true)
   })
@@ -1836,7 +2034,7 @@ describe('the end of a run', () => {
     seen.atStart = () => chmodSync(dirname(auth), 0o000)
     const stop = await failure(b.exec())
     chmodSync(dirname(auth), 0o755)
-    expect(stop).toMatchObject({ exit: 6, failure_class: 'auth_temp' })
+    expect(stop).toMatchObject({ exit: 3, failure_class: 'auth_temp' })
   })
 
   it("a login rewritten by another's refresh goes on", async () => {
@@ -1955,6 +2153,14 @@ describe('what an error that is not known said', () => {
       expect(JSON.stringify(stop)).not.toMatch(/quince|marmalade|fake@|xxxx|aaaa/)
     })
 
+    it('is told for an outage too, which stops as one', async () => {
+      const b = await bench({ login, turn: { failed: 'workspace routing discovery timed out', exit: 1 } })
+      b.runner.begin()
+      const stop = await failure(b.exec())
+      expect(stop).toMatchObject({ name: 'Stop', exit: 3, failure_class: 'offline', message: 'Codex could not reach its service' })
+      expect(b.lines).toEqual(['codex said · workspace routing discovery timed out'])
+    })
+
     it('has no path the runner knows, though that holds a space', async () => {
       const b = await bench({ login })
       const run = another(b, 'a b')
@@ -2060,10 +2266,15 @@ describe('the token of a run with a login, on a stub that takes one', () => {
   it.each<[string, FakeTurn, object]>([
     ['the network', { network: true, token: 'another' }, { exit: 5, failure_class: 'network' }],
     ['a home that is foreign', { plants: [{ in: 'home', path: 'plugins/x' }], token: 'another' }, { exit: 6, failure_class: 'foreign_home' }],
-    ['a new .auth-*', { temp: '.auth-x', token: 'another' }, { exit: 6, failure_class: 'auth_temp' }],
     ['a link that is replaced', { login: 'replaced', token: 'another' }, { exit: 6, failure_class: 'link_replaced' }],
   ])('is told after %s', async (_, turn, what) => {
     expect(await failure((await onStub(turn)).exec())).toMatchObject(what)
+  })
+
+  it('stops the pass before a new .auth-*, which alone pauses it, and that is told beside it', async () => {
+    const b = await onStub({ temp: '.auth-x', token: 'another' })
+    expect(await failure(b.exec())).toMatchObject(SOURCE)
+    expect(b.lines).toEqual(['a new .auth-* is beside the login'])
   })
 
   it.each<[string, FakeTurn]>([
@@ -3205,7 +3416,7 @@ describe('two passes in one home', () => {
       gone(pid)
       came('.auth-after')
       const store = tree(dirname(auth))
-      expect(() => b.runner.begin()).toThrow(expect.objectContaining({ name: 'Refused', exit: 6, message: NEW }))
+      expect(() => b.runner.begin()).toThrow(expect.objectContaining({ name: 'Refused', exit: 3, message: NEW }))
       expect([b.owner(), b.record(), existsSync(join(b.home.dir, 'config.toml')), tree(dirname(auth))]).toEqual([null, null, false, store])
       b.runner.begin()
       expect([b.owner()!.temps, isLink(b)]).toEqual([['.auth-after', '.auth-before', '.auth-old'], true])
@@ -3287,23 +3498,26 @@ describe('end', () => {
     expect([b.owner(), b.record()]).toEqual([null, null])
   })
 
-  it('a new .auth-* is told and everything stays, and one there before is none', async () => {
+  it('a new .auth-* is told, and the end, which says so, goes on as ever: nothing beside the login is touched, and the next pass takes it for one from before', async () => {
     const b = await bench()
     b.runner.begin()
     writeFileSync(join(dirname(auth), '.auth-new'), '')
-    const before = [tree(b.home.dir), tree(dirname(auth))]
-    expect(await failure(() => b.runner.end())).toMatchObject({ name: 'Stop', exit: 6, failure_class: 'auth_temp' })
-    expect([tree(b.home.dir), tree(dirname(auth))]).toEqual(before)
+    const store = tree(dirname(auth))
+    expect(b.runner.end()).toBe(true)
+    expect([tree(dirname(auth)), existsSync(link(b)), b.owner(), b.lines]).toEqual([store, false, null, ['a new .auth-* is beside the login']])
+    b.runner.begin()
+    expect(await b.exec()).toMatchObject({ status: 'ok' })
+    expect(b.runner.end()).toBe(false)
   })
 
-  it('a new .auth-* and a link that is none any more are both told, and stay', async () => {
+  it('a link that is none any more stops the pass, and a new .auth-* is told beside it: both stay', async () => {
     const b = await bench()
     b.runner.begin()
     writeFileSync(join(dirname(auth), '.auth-new'), '')
     unlinkSync(link(b))
     const before = [tree(b.home.dir), tree(dirname(auth))]
-    expect(await failure(() => b.runner.end())).toMatchObject({ exit: 6, failure_class: 'auth_temp' })
-    expect([[tree(b.home.dir), tree(dirname(auth))], b.lines]).toEqual([before, ['auth.json is not the link to the login']])
+    expect(await failure(() => b.runner.end())).toMatchObject({ exit: 6, failure_class: 'link_replaced' })
+    expect([[tree(b.home.dir), tree(dirname(auth))], b.lines]).toEqual([before, ['a new .auth-* is beside the login']])
   })
 
   it('a link that is none any more is told and stays', async () => {

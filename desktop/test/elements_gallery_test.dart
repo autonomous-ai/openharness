@@ -27,6 +27,11 @@ import 'package:harness/core/models.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/experimental_features.dart';
+import 'package:harness/accounts/accounts_models.dart' show MoveAll, SwitchWhy;
+import 'package:harness/settings/sections/accounts/account_menu.dart'
+    show MoveAllPrompt, MoveWay;
+import 'package:harness/settings/sections/accounts/account_row.dart'
+    show MoveProgress;
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
 import 'package:harness/settings/sections/connectors_section.dart';
@@ -530,7 +535,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 17700);
+  tester.view.physicalSize = const Size(760, 18500);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1578,7 +1583,7 @@ class _Gallery extends StatelessWidget {
             'accounts',
             'Accounts: Switch accounts automatically, on, with agents left to '
                 'move; System default in use, one with its usage, one signed '
-                'out, one read with nothing said, one at its limit, one that is System default\'s too, and '
+                'out, one read with nothing said and paused, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
                 'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
@@ -1623,7 +1628,7 @@ class _Gallery extends StatelessWidget {
           section(
             'models-accounts',
             'Models\' accounts: from a pane\'s chip, and alone, for new agents; '
-                'New Harness\'s Codex Account list, one account signed out',
+                'New Harness\'s Codex Account list, one account signed out and one paused',
             [
               for (final pane in const [
                 (machineId: 'm', agentId: 'builder'),
@@ -1656,7 +1661,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'account-note',
-            'An agent\'s account under its pane\'s header: every state; then '
+            'An agent\'s account under its pane\'s header: every state, also with only paused accounts left; then '
                 '300 wide, and there at twice the text size',
             [
               for (final agent in _accountStates.keys)
@@ -1678,9 +1683,9 @@ class _Gallery extends StatelessWidget {
 }
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
-/// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit; a switch that waits,
-/// with commands its Now stops or can't count, goes on, may not have gone on (one that went through says nothing, #5852), or
-/// was made by a Now, also with a command that outlived it; and each reason for none.
+/// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit, or the others
+/// paused; a switch that waits, with commands its Now stops or can't count, goes on, may not have gone on (one that went
+/// through says nothing, #5852), or was made by a Now, also with a command that outlived it; and each reason for none.
 const _atMenu = 'at-menu';
 final _accountStates = () {
   // Within a day, and the same words whenever it runs.
@@ -1713,6 +1718,7 @@ final _accountStates = () {
     'alone': state('choice', to: null),
     _atMenu: state('choice', to: null),
     'none': state('none', to: 'full'),
+    'none-paused': {...state('none', to: null), 'paused': true},
     'waiting': state('waiting', stop: null),
     'waiting-commands': state('waiting', stop: null, commands: 2),
     'waiting-uncounted': {...state('waiting', stop: null), 'uncounted': true},
@@ -1736,6 +1742,7 @@ final _accountStates = () {
       'unsure',
       'history_apart',
       'not_ready',
+      'paused',
     ])
       why: state('refused', why: why),
     'refused-commands': state('refused', why: 'commands', commands: 1),
@@ -1850,7 +1857,58 @@ class _AccountsElements extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SizedBox(width: 720, height: 1100, child: AccountsScreen(notifier: app)),
+      SizedBox(width: 720, height: 1200, child: AccountsScreen(notifier: app)),
+      // Use's question, Move all's with agents working and with none, and what a Move all came to (#5820).
+      ExcludeFocus(
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (title, lines, line, choices) in [
+              (
+                'Use Work on Mac Studio',
+                ['61% used · resets in 3h 11m'],
+                "11 agents are running on other accounts. Moving them keeps their conversations, but uses some of Work's quota.",
+                [('New only', MoveWay.newOnly), ('Move all', MoveWay.whenIdle)],
+              ),
+              (
+                'Move 6 agents to Work?',
+                ['Mac Studio'],
+                '2 are working. Background commands stop; each agent is told to start them again.',
+                [('When idle', MoveWay.whenIdle), ('Now', MoveWay.now)],
+              ),
+            ])
+              SizedBox(
+                width: 420,
+                height: 270,
+                child: MoveAllPrompt(
+                  title: title,
+                  lines: lines,
+                  line: line,
+                  choices: choices,
+                ),
+              ),
+            for (final moving in const [
+              MoveAll(moveId: 'g', to: 'work', left: 7),
+              MoveAll(
+                moveId: 'g',
+                to: 'work',
+                moved: ['b1', 'b2'],
+                stayed: [(agentId: 'b3', why: SwitchWhy.draft)],
+              ),
+            ])
+              SizedBox(
+                width: 300,
+                child: MoveProgress(
+                  moving: moving,
+                  to: 'Work',
+                  nameOf: (_) => 'Builder03',
+                  onStop: () {},
+                ),
+              ),
+          ],
+        ),
+      ),
       // Nothing here takes the focus: the page has one, and the Close warning's Cancel is drawn with it.
       ExcludeFocus(
         child: Wrap(
@@ -2126,6 +2184,14 @@ class _AccountsDaemon extends WsConn {
           'newAgents': _ownAccount,
           'sameAsDefault': 'same',
           'left': 2,
+          // Move all to Work, under way (#5820).
+          'moving': {
+            'moveId': 'g',
+            'to': 'work',
+            'left': 2,
+            'moved': ['b3'],
+            'stayed': <Object?>[],
+          },
           'accounts': [
             _account(_ownAccount, name: 'Personal', email: 'ada', used: 4),
             _account('work', number: 1, name: 'Work', email: 'grace', used: 61),
@@ -2136,6 +2202,7 @@ class _AccountsDaemon extends WsConn {
               name: 'Spare',
               email: 'grace',
               unavailable: true,
+              paused: true,
             ),
             _account(
               'full',
@@ -2182,6 +2249,7 @@ class _AccountsDaemon extends WsConn {
     String? sameAs,
     Duration read = Duration.zero,
     bool unavailable = false,
+    bool paused = false,
   }) {
     final now = DateTime.now();
     // Not a whole minute ahead, nor [read] a whole hour ago, so that a slow run reads the same.
@@ -2201,6 +2269,7 @@ class _AccountsDaemon extends WsConn {
       'limitedUntil': limited ? resets : null,
       'sameAs': sameAs,
       if (unavailable) 'usageUnavailable': true,
+      if (paused) 'paused': true,
       'usage': [
         if (used != null)
           {
@@ -2245,7 +2314,7 @@ class _CodexAccountsDaemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async => switch (type) {
-    // Lab is signed out: there, greyed, with why.
+    // Lab is signed out: there, greyed, with why. Personal is paused: picked as any other, and says so.
     'accounts_list' => {
       'engines': [
         {
@@ -2257,6 +2326,7 @@ class _CodexAccountsDaemon extends WsConn {
                 'id': row['id'],
                 'name': row['label'],
                 'state': row['id'] == 'lab' ? 'out' : 'in',
+                if (row['id'] == 'personal') 'paused': true,
               },
           ],
           'newAgents': 'codex-default',

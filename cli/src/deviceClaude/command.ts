@@ -38,6 +38,7 @@ import { mkdirSync, realpathSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
+import { helpAsked } from '../lib/helpAsked.js'
 import { claudeDisable, claudeEnable, claudeHomeDisable, claudeHomeEnable, claudeStatus, type ClaudeFailure, type ClaudePluginFiles, type ClaudeRun } from '../devices/claudePlugin.js'
 import { codexMarketplace, codexPluginState, codexRemove, codexSetUp, type CodexFailure } from '../devices/codexPlugin.js'
 import { claudePluginState, claudePluginTurnedOff, ownDirectory, removeSkill, skillsFolderOf, writeSkill } from '../devices/dialSkill.js'
@@ -130,6 +131,11 @@ export interface DeviceDeps {
 export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promise<number> {
   // Before the words that start with `-` are dropped: they are part of the agent's line.
   if (argv[0] === 'notify') return runNotice(argv.slice(1), deps)
+  // At any position: `claude disable --help` dropped the flag and disabled the plugin (#5974).
+  if (helpAsked(argv)) {
+    deps.out(DEVICE_USAGE)
+    return 0
+  }
   const words = argv.filter((arg) => !arg.startsWith('-'))
   const json = argv.includes('--json')
   // The bundle's entry starts the same words without this module (inboxCommand.ts); a missing id is answered off, as the

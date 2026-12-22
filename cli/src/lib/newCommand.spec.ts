@@ -1496,10 +1496,11 @@ describe('harness new --account <label> (#5661)', () => {
   }
 
   it('starts on that account and on no other, an agent\'s too, with a model beside it', async () => {
-    for (const over of [{}, { origin: async () => agentStarting().origin }]) {
+    // An agent's is asked as the agent's, the person's as the person's (#5904).
+    for (const [over, by] of [[{}, 'tap'], [{ origin: async () => agentStarting().origin }, 'agent']] as const) {
       const socket = machine(WORK)
       expect(await run(['claude', 'kid', '--account', 'Work', '--model', 'haiku', '--', 'go'], socket, over)).toMatchObject({ code: 0, types: ['machine_select', 'accounts_list', 'agent_create'] })
-      expect(socket.sent[1]!.payload).toEqual({ labels: true, engine: 'claude', start: 'Work', requestId: expect.any(String) })
+      expect(socket.sent[1]!.payload).toEqual({ labels: true, engine: 'claude', start: 'Work', by, requestId: expect.any(String) })
       expect(created(socket)).toMatchObject({ claudeHome: PLANTED, model: 'haiku' })
     }
     const store = machine({ labels: true, account: 'Work', codexHome: PLANTED })
@@ -1532,6 +1533,7 @@ describe('harness new --account <label> (#5661)', () => {
     ['two with that label', { error: 'SAME_LABEL' }, 'Two Claude Code accounts have that name on Mac Studio. Ask the person to rename one: Settings ▸ Agents ▸ Accounts.', 5],
     ['signed out, gone, leaving, or on a key', { error: 'SIGNED_OUT', account: 'Work', detail: PLANTED }, 'Work is not signed in with a subscription on Mac Studio. Ask the person: Settings ▸ Agents ▸ Accounts.', 5],
     ['at its limit', { error: 'NO_ROOM', account: 'Work', resetsAt: RESET }, 'Work is at its limit until 3:45 pm.', 5],
+    ['paused by the person', { error: 'PAUSED', account: 'Work' }, 'Work is paused. Choose another account: harness accounts', 5],
     ['a guest', { error: 'GUEST_NOT_ALLOWED', message: EMAIL }, OWNER, 5, 'NOT_YOURS'],
     ['another account on a verified machine share', { error: 'OWNER_REQUIRED' }, OWNER, 5, 'NOT_YOURS'],
     ['an account that can\'t be read', { error: 'BUSY', account: 'Work' }, UNREAD, 1],

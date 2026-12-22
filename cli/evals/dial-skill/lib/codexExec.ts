@@ -1,12 +1,15 @@
 /**
  * One guarded `codex exec`, and what is made of its end. A signal in the middle of a token's refresh can end a login, and so
- * can two Codex that refresh it at once: a run that holds one is started alone, in a home that is as it was staged, and is
- * never signalled. Past its time it is left as it is and the pass ends. A run on a stub is cut as Claude's are.
+ * can two Codex that refresh it at once: a run that holds one starts with no other Codex in the eval's home or in a home that
+ * links the login (lib/codexOthers.ts `blocking`), in a home that is as it was staged, and is never signalled. One in the
+ * login's own folder is passed by, as the account's own Codex shares that login (#5468), and so is a short one of Harness's own
+ * daemon (codexOthers.ts `ofHarness`). Past its time a run is left as it is and the pass ends. A run on a stub is cut as
+ * Claude's are.
  */
 import { execFile, execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { hostname, userInfo } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { killWorkingIn, type Exit } from './agents.js'
 import { checkPin, CodexChanged, execArgs, Refused, runCut, startHeld, type Held, type Place, type Stub } from './codex.js'
 import { foreignFault, isChanged, rolloutOf } from './codexForeign.js'
@@ -14,14 +17,16 @@ import {
   beside, clear, foreignIn, isRetired, leaveHome, link, linked, loginsFault, newTemps, notLinked, ownerOf, passFault, retire, running, setRunning, startFault,
   takeHome, unlinkAuth, type EvalHome, type Owner, type Running,
 } from './codexHome.js'
-import { blocking, commandPids, isBrief, ofOrca, readTable, startedAt, startOf, waitForOthers, type Ignored, type Login, type Proc } from './codexOthers.js'
+import {
+  blocking, commandPids, HARNESS, isBrief, ofHarness, ofOrca, readTable, startedAt, startOf, tell, waitForOthers, type Ignored, type Login, type Proc,
+} from './codexOthers.js'
 import { codexRun, readExec, type CodexRun, type ExecRead, type Expected } from './codexRollout.js'
 import { seam } from './codexSeam.js'
 import { accessSha, carried, LOGIN_SOURCE, sinceNow, tokensOf, type Since } from './codexStub.js'
 import { rowFault } from './flow-rows.js'
 
-/** The codex* of Orca's app, and the brief ones, that were seen beside a run, the first of them, and how many more. It goes in a
- *  row: no path and no command line. */
+/** The codex* of the terminal app, and the brief ones, Harness's daemon's too, that were seen beside a run, the first of
+ *  them, and how many more. It goes in a row: no path and no command line. */
 export interface Beside { seen: { pid: number; first: string; last: string }[]; more: number }
 
 /** A Codex with a login that still runs, and the commands a person may end to stop it. */
@@ -46,7 +51,7 @@ export interface Exec { run: Run; prompt: string; turn: 1 | 2; thread: string | 
 
 /** A run with a login that goes on. `own` is it on the process list; `other`: another Codex was seen beside it. `orcas` are
  *  Orca's and the brief ones, each by its pid and start, and `past` those of the last look that are only counted, in `more`.
- *  `brief`: when a look first saw each brief one of the last look. */
+ *  `brief`: when a look first saw each brief one of the last look, and each of Harness's daemon's, and how long it may live. */
 interface Live {
   pid: number
   startedAt: number
@@ -56,7 +61,7 @@ interface Live {
   orcas: Map<string, Beside['seen'][number]>
   past: Set<string>
   more: number
-  brief: Map<string, number>
+  brief: Map<string, { first: number; ms: number }>
 }
 
 /** How a run ended. `home`: the door found the home not as it was. `faults`: what else the pass stops for. `brought`: whether its
@@ -84,12 +89,20 @@ export const BESIDE_MAX = 20
 /** A brief codex* prints and ends in about a second: one on the list this long is another Codex. ps gives a start to the
  *  second, so one that ran a second or less is always younger. */
 const BRIEF_MS = 2_000
+/** Harness's daemon bounds each codex it runs, its longest bound being a plugin's copy: COPY_MS in
+ *  src/devices/codexPlugin.ts, kept here as a number as that module's imports take the CLI's config, which a test of this kit
+ *  refuses. One of its own past that is another Codex (#5468). */
+const HARNESS_MS = 60_000
 const SAID_MAX = 500
 
 const HOST = 'codex-code-mode-host'
 const NO_MARK = 'the mark in the home cannot be written'
 const UNSWEPT = 'what a run started may still run'
 const NEW_TEMP = 'a new .auth-* is beside the login'
+/** A new .auth-* beside the login pauses the pass (exit 3), where it stopped it before: the login's folder is shared with the
+ *  account's own Codex (#5468), whose refresh writes one there and renames it. Nothing there is opened, moved or removed, and the
+ *  next pass takes it for one from before it began. */
+const AUTH_TEMP = 'auth_temp'
 
 export class CodexRunner {
   readonly holdsLogin: boolean
@@ -112,9 +125,13 @@ export class CodexRunner {
     this.#stub = this.holdsLogin ? seam.stub : o.stub
     this.#ignored = o.ignored
     this.#out = (line) => o.out(line)
-    // A Codex can refresh the login only from the eval's home, the account's own, the folder the login is in, or a home that
-    // links it, as another pass's does.
-    const homes = [o.home.dir, join(userInfo().homedir, '.codex'), ...o.home.auth === null ? [] : [dirname(o.home.auth)]]
+    // `homes` is the eval's home alone, and on a stub the account's ~/.codex too, as a stub has no login to tell a Codex by. A
+    // Codex there, or in any home whose auth.json links the login, as another pass's does, can refresh it and blocks a run
+    // (codexOthers.ts `blocking`). One in the folder the login is in can too, and is passed by: the person chose to run the
+    // climb on the account's own login, shared with its Codex app, the daemon's usage read (a short codex app-server in
+    // ~/.codex) and their own sessions (#5468). One of those may refresh it while a run holds it, and the run is then
+    // rejected: run-eval.mjs runs its case or probe once more.
+    const homes = [o.home.dir, ...o.home.auth === null ? [join(userInfo().homedir, '.codex')] : []]
     this.#login = { homes, auth: o.home.auth, out: this.#out, told: new Set() }
   }
 
@@ -168,26 +185,24 @@ export class CodexRunner {
 
   /** Looks at the home, has it cleared where it is to be, takes the link to the login, and gives the home back: after that it may
    *  be another's. Nothing while a Codex lives. In a home that is retired it only tells what is wrong with the login: nothing there
-   *  is touched. */
-  end(clears = false): void {
-    if (!this.#begun || this.#live || this.#left) return
+   *  is touched. Whether it told a new .auth-* beside the login, which pauses the pass and is no cause to leave the home as it is. */
+  end(clears = false): boolean {
+    if (!this.#begun || this.#live || this.#left) return false
     const retired = this.#isRetired()
     // Looked for whatever else is wrong: the next pass, which does not know what was staged here, would clear it.
     const foreign = retired ? null : foreignIn(this.#home)
-    const [first, ...rest] = [
-      ...foreign === null ? [] : [this.#foreign(foreign)], ...[...this.#tempFaults(), ...this.#linkFaults()].map((fault) => new Stop(6, ...fault)),
-    ]
-    if (first) {
-      for (const { message } of rest) this.#out(message)
-      throw first
-    }
-    if (retired) return
+    const temps = this.#tempFaults()
+    const [first, ...rest] = [...foreign === null ? [] : [this.#foreign(foreign)], ...this.#linkFaults().map((fault) => new Stop(6, ...fault))]
+    for (const message of [...rest.map(({ message }) => message), ...temps.map(([message]) => message)]) this.#out(message)
+    if (first) throw first
+    if (retired) return temps.length > 0
     // The runner's exit has cut it (killAgents), and nobody came back to say so.
     if (!this.holdsLogin) this.#mark(null)
     if (clears) clear(this.#home)
     if (unlinkAuth(this.#home) === 'replaced') throw new Stop(6, notLinked(this.#home), 'link_replaced')
     leaveHome(this.#home)
     this.#begun = false
+    return temps.length > 0
   }
 
   /** Clears what the Codex of an earlier pass left, which has ended. What that one was staged with, nobody knows any more, and
@@ -204,7 +219,7 @@ export class CodexRunner {
       for (const fault of [temp, loginsFault(this.#home)]) if (fault !== null && fault !== (error as Error).message) this.#out(fault)
       throw error
     }
-    if (temp !== null) throw new Refused(6, temp)
+    if (temp !== null) throw new Refused(3, temp)
   }
 
   /** Gives back the home of a pass that did not begin. */
@@ -324,9 +339,10 @@ export class CodexRunner {
     this.#live = null
     run.held = false
     const told = toldOf(end.no)
-    const faults = [...this.#unmarked(told.home), ...this.#linkFaults(), ...this.#tempFaults()]
+    const faults = [...this.#unmarked(told.home), ...this.#linkFaults()]
     if (live.other) faults.push(['another Codex ran beside this one', 'other_codex'])
-    faults.push(...told.faults)
+    // Last: it pauses the pass, and each of the others stops it.
+    faults.push(...told.faults, ...this.#tempFaults())
     return { ...end, home: told.home, out: textOf(files.out), err: textOf(files.err), faults, timedOut: false, unswept, ...besideOf(live) }
   }
 
@@ -436,11 +452,12 @@ export class CodexRunner {
     }
     if (foreign) throw foreign
     const [first] = ended.faults
-    if (first) throw stop(6, ...first)
+    if (first && first[1] !== AUTH_TEMP) throw stop(6, ...first)
     // No request of the model's is no word against a run that ended before one. A whole one was answered by somebody.
     if (ended.brought === false || (ended.brought === null && read.completed)) {
       throw stop(6, `its requests were not shown to ${this.holdsLogin ? 'have the token of the login' : 'bring no token'}`, LOGIN_SOURCE)
     }
+    if (first) throw stop(3, ...first)
     if (read.limited) throw stop(3, 'the Codex account limit is reached', 'account_limited')
     if (read.rejected) throw stop(6, 'the login was rejected', 'login_rejected')
     if (run.served !== null || run.fault?.what === 'model') {
@@ -452,7 +469,9 @@ export class CodexRunner {
     // It may be the account's or the login's, so no other case starts: an error that is not known, or an end with no word of why,
     // whoever made it. A run that was cut has no end of its own.
     if (!read.completed && !ended.timedOut && !unlisted) {
-      tell(read.unknown ? read.error!.replace(/\s+/g, ' ') : ended.err)
+      tell(read.unknown || read.offline ? read.error!.replace(/\s+/g, ' ') : ended.err)
+      // A network that was away comes back in minutes, so the climb waits those and runs the case again.
+      if (read.offline) throw stop(3, 'Codex could not reach its service', 'offline')
       throw stop(3, 'Codex ended in an error that is not known', 'unknown_error')
     }
     if (ended.unswept && !unlisted) throw failed(UNSWEPT, 'error', run, 'unswept')
@@ -461,7 +480,9 @@ export class CodexRunner {
   }
 
   /** The process list, or null when it cannot be read. Another Codex that is on it may refresh the login as the run does:
-   *  Orca's own, and a brief one while it is younger than BRIEF_MS, are written down, any other stops the pass. */
+   *  the terminal app's own codex, a brief one while it is younger than BRIEF_MS, and one of Harness's daemon while it is
+   *  younger than HARNESS_MS, are written down, and any other that `blocking` counts stops the pass. Those it passes by, as
+   *  one in the login's own folder or of Harness's daemon, are told once and go on beside the run. */
   #look(live: Live): Proc[] | null {
     let table: Proc[]
     try {
@@ -475,12 +496,23 @@ export class CodexRunner {
     const runs = table.some(({ pid, start }) => pid === live.own?.pid && start === live.own.start)
     const others = blocking(table, this.#ignored, live.own, this.#login)
     const now = Date.now()
-    live.brief = new Map(others.filter(isBrief).map((p) => [keyOf(p), live.brief.get(keyOf(p)) ?? now]))
+    const harness = (p: Proc): boolean => ofHarness(table, p, this.#ignored)
+    // Harness's daemon reads the account's usage through a codex* of its own, in the login it shares by the person's choice
+    // (#5468): one is passed by as a brief one is, within the daemon's own bound on it, and one that lives on is another Codex.
+    live.brief = new Map(others.filter((p) => isBrief(p) || harness(p))
+      .map((p) => [keyOf(p), { first: live.brief.get(keyOf(p))?.first ?? now, ms: harness(p) ? HARNESS_MS : BRIEF_MS }]))
     const orcas = others.filter((p) => ofOrca(table, p, this.#ignored) || young(live, p, now))
     note(live, orcas)
+    for (const p of orcas.filter(harness)) {
+      tell(this.#login, p, `Codex passed by · ${new Date(now).toISOString()} · pid ${p.pid} · parent ${p.ppid} ${HARNESS} · Harness's own, short`)
+    }
     // Its own host has another parent once it has ended.
     const other = others.find((p) => !orcas.includes(p) && (runs || p.name !== HOST))
-    if (other && !live.other) this.#out(`Codex started beside the run · pid ${other.pid}`)
+    if (other && !live.other) {
+      // Where it came from, while the list still has it: by a person's look it may be gone. Names alone, no command line.
+      const parent = table.find(({ pid }) => pid === other.ppid)
+      this.#out(`Codex started beside the run · pid ${other.pid} · ${other.path ?? other.name} · parent ${other.ppid}${parent ? ` ${parent.name}` : ''}`)
+    }
     live.other ||= other !== undefined
     return table
   }
@@ -502,7 +534,7 @@ export class CodexRunner {
       // What cannot be read is not known to be none.
       none = false
     }
-    return none ? [] : [[NEW_TEMP, 'auth_temp']]
+    return none ? [] : [[NEW_TEMP, AUTH_TEMP]]
   }
 
   /** The stop a refusal of the door is, or the error as it is. */
@@ -561,11 +593,11 @@ function besideNow(h: EvalHome): string[] {
   }
 }
 
-/** Whether `p` is a brief one of the last look that is younger than BRIEF_MS at `now`: by its start, or by the look that first
- *  saw it, as a start that cannot be read says nothing. */
+/** Whether `p` is a brief one of the last look, or one of Harness's daemon, that is younger than its bound at `now`: by its
+ *  start, or by the look that first saw it, as a start that cannot be read says nothing. */
 function young(live: Live, p: Proc, now: number): boolean {
-  const [first, start] = [live.brief.get(keyOf(p)), startOf(p)]
-  return first !== undefined && now - (Number.isNaN(start) ? first : Math.min(start, first)) < BRIEF_MS
+  const [seen, start] = [live.brief.get(keyOf(p)), startOf(p)]
+  return seen !== undefined && now - (Number.isNaN(start) ? seen.first : Math.min(start, seen.first)) < seen.ms
 }
 
 /** A pid alone may be another's by now. */

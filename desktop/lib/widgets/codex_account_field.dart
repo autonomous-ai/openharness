@@ -207,7 +207,7 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
                 SelectOption(
                   value: account.path,
                   label: account.label,
-                  note: account.why,
+                  note: account.note,
                   enabled: account.why == null,
                 ),
             ],

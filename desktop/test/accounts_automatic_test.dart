@@ -22,7 +22,7 @@ typedef _Json = Map<String, dynamic>;
 
 const _title = 'Switch accounts automatically';
 const _line =
-    'At a usage limit, agents move to the next account in this order and carry on.';
+    'At a usage limit, agents move to the account whose limit resets soonest, and carry on.';
 
 /// What a switch does to an agent's background commands (#5926).
 const _restarts =

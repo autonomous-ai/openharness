@@ -42,6 +42,7 @@ import { childrenAnswerOf, childrenLine, CHILDREN_WAIT_MS, countingLine, hasChil
 import { PERSON_AGENT_ID, REPLY_BY_CODE, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
 import { TELL_BY_CODE, TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
+import { helpAsked } from '../lib/helpAsked.js'
 import { PROGRAM_TOKEN_FLAG, ProgramRecords, programMay, readProgramToken, sameHash, type ProgramHarness, type ProgramInput } from './program.js'
 import { asSaid, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, type Row, type State } from './model.js'
 
@@ -157,7 +158,7 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
  *  `harness switch`'s. */
 export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TAB_SHARED', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
   'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY', 'CHILDREN_LIVE', 'CHILDREN_UNCHECKED',
-  'SAME_LABEL', 'SIGNED_OUT', 'NO_ROOM', 'DRAFT', 'COMMANDS', 'TOO_SOON',
+  'SAME_LABEL', 'SIGNED_OUT', 'NO_ROOM', 'PAUSED', 'DRAFT', 'COMMANDS', 'TOO_SOON',
   'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS', 'CODEX_STAYS'])
 
 /** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */
@@ -796,9 +797,10 @@ export const atMachineRefusal = (word: string): string =>
 export function words(argv: readonly string[], known: Record<string, 'flag' | 'value'>): { names: string[]; flags: Map<string, string | true>; machine: string | null } {
   const names: string[] = [], flags = new Map<string, string | true>()
   let machine: string | null = null
+  // Before the loop, which would take `--account --help`'s help for the label and go on (#5974).
+  if (helpAsked(argv)) throw new UsageError('')
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i]
-    if (word === '--help' || word === '-h') throw new UsageError('')
     if (word.startsWith('--')) {
       // At the first one alone: a label or a name may have another.
       const at = word.indexOf('='), key = at < 0 ? word : word.slice(0, at), inline = at < 0 ? undefined : word.slice(at + 1)
@@ -1729,6 +1731,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       const settled = new Map<Target, Settled>()
       /** Those that ended at their account's limit. */
       const atLimit = new Map<Target, LimitEnd>()
+      /** Those that ended while their machine gave no answer for their account, with what it was told of that last: whether it is at
+       *  a limit isn't known (#5964). */
+      const unanswered = new Map<Target, ReturnType<Accounts['now']>>()
       /** Looked at last as working by the daemon's word: its next change, whatever it is, is pushed. */
       const pushedNext = new Set<Target>()
       const sawWorking = new Set<Target>()
@@ -1811,9 +1816,13 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       /** What [looked] ends the wait with, by where its account stands then. Null: it goes on. */
       const ends = async (t: Target, looked: Settled | 'limit'): Promise<Settled | null> => {
-        const its = await accounts.fresh(t), rest = rests.get(t) ?? restOf(s.now)
+        // No answer is not "no limit": it ends on what was told last, and says that its machine didn't answer.
+        const known = accounts.now(t), fresh = await accounts.fresh(t), rest = rests.get(t) ?? restOf(s.now)
+        const its = fresh === 'unanswered' ? known : fresh
         rests.set(t, rest)
         const end = waitEnds(looked, its, rest.for(its))
+        // Only where it ends, and where a limit would have changed its end: a stopped or failed one ends so whatever its account.
+        if (fresh === 'unanswered' && end && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) unanswered.set(t, its)
         if (end !== 'limit') {
           // On its way to another account, it is looked at as if for the first time once it is there.
           if (!end) { pushedNext.delete(t); idle.delete(t) }
@@ -1821,7 +1830,8 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         }
         const engine = t.frame.engine ?? '', { limit } = its!
         const next = asksForNext(limit!, s.now()) ? await nextAccountOf(t.daemon, engine, t.frame.id) : null
-        atLimit.set(t, limitEnd({ ...its!, limit: limit! }, engineName(engine), s.now(), next, (label) => goOnStep(s.env, t, label, away)))
+        const askNext = optioned(s.env, 'accounts', '', [{ flag: `--next ${engine}`, arg: `next: "${engine}"` }, ...thereOf(t, away)])
+        atLimit.set(t, limitEnd({ ...its!, limit: limit! }, engineName(engine), s.now(), next, (label) => goOnStep(s.env, t, label, away), askNext))
         return 'needs-input'
       }
       for (;;) {
@@ -1866,7 +1876,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       /** What each was told of its account, as lines under its own. */
       const told = new Map<string, string[]>()
-      const results: Array<{ name: string; id: string; state: Settled | 'installing' | 'starting'; detail?: string; cloud?: CloudMeta; backgroundCommands?: number; namedState?: string; failure?: Failure }
+      const results: Array<{ name: string; id: string; state: Settled | 'installing' | 'starting'; detail?: string; cloud?: CloudMeta; backgroundCommands?: number; namedState?: string; failure?: Failure; accountUnknown?: true }
         & Partial<AgentAccount> & ReturnType<typeof waitedSaid>['fields']> = [
         ...targets.filter((t) => settled.has(t)).map((t) => {
           const cloud = cloudMeta(t.frame)
@@ -1875,10 +1885,12 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           const named = namedStateOf(t.frame)?.sentence
           // Its launch failed on its machine: why, and exit 1. A cloud harness's failure is its maker's.
           const failure = settled.get(t) === 'failed' && t.frame.location !== 'cloud' ? failureOf(t.frame) : undefined
-          const its = accounts.now(t), waited = waitedSaid(its, accounts.news(t), engineName(t.frame.engine ?? ''))
+          // One its machine didn't answer for is said as it ended: on what it was told last.
+          const its = unanswered.has(t) ? unanswered.get(t) ?? null : accounts.now(t), waited = waitedSaid(its, accounts.news(t), engineName(t.frame.engine ?? ''))
           told.set(t.frame.id, waited.lines)
           return { name: t.frame.name ?? t.frame.id.slice(0, 8), id: t.frame.id, state: settled.get(t)!, ...(cloud ? { cloud } : {}), ...(running ? { backgroundCommands: running } : {}),
-            ...(named ? { namedState: named } : {}), ...(failure ? { failure } : {}), ...shownOf(its), ...waited.fields }
+            ...(named ? { namedState: named } : {}), ...(failure ? { failure } : {}), ...unanswered.has(t) ? { accountUnknown: true as const } : {},
+            ...shownOf(its), ...waited.fields }
         }),
         // Not started yet when the wait ended: said as what it waits for, which is what the agent waits on.
         ...following.filter((a) => gave.has(a)).map((a) => {
@@ -1922,10 +1934,17 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         // Gone says nothing of why: whether it was closed is in the list of the stopped ones.
         if (r.state === 'gone' || limit) s.out(formatNext(nextOf(r))!)
       }
+      // Said apart from its answer, with --json too: the caller may take its end for a finished turn otherwise.
+      for (const r of results) {
+        if (!r.accountUnknown) continue
+        const read = step(s.env, 'show', onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away))
+        s.err(`${r.name}: its machine did not say whether it is at a usage limit; read it: ${read}`)
+      }
       const states = results.map((r) => r.state)
-      // A harness its machine refused and a failed cloud harness keep 4, which clients already read.
+      // A harness its machine refused and a failed cloud harness keep 4, which clients already read. One whose account its machine
+      // didn't answer for is 1: it may have stopped at a limit rather than finished.
       return states.some((x) => x === 'timeout' || x === 'installing' || x === 'starting') ? EXIT.timeout : states.includes('needs-input') || states.includes('held') ? EXIT.needsInput
-        : results.some((r) => r.failure) ? EXIT.failed
+        : results.some((r) => r.failure || r.accountUnknown) ? EXIT.failed
         : states.some((x) => x === 'stopped' || x === 'gone' || x === 'failed') ? EXIT.stopped : EXIT.ok
     } finally {
       accounts.close()

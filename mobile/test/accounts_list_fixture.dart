@@ -20,7 +20,7 @@ Json windowJson(
   'at': at.millisecondsSinceEpoch,
 };
 
-/// One account, as a computer lists it. [key]: whose it is, the same on every computer.
+/// One account, as a computer lists it. [key]: whose it is, the same on every computer. [paused]: left out when not.
 Json accountJson(
   String id, {
   String? key,
@@ -30,6 +30,7 @@ Json accountJson(
   DateTime? limitedUntil,
   List<Json> usage = const [],
   bool usageUnavailable = false,
+  bool paused = false,
 }) => {
   'id': id,
   'key': key ?? 'key-$id',
@@ -42,6 +43,7 @@ Json accountJson(
   'limitedUntil': ?limitedUntil?.millisecondsSinceEpoch,
   'usage': usage,
   if (usageUnavailable) 'usageUnavailable': true,
+  if (paused) 'paused': true,
 };
 
 /// A computer's accounts service: it keeps the changes it is asked for, and lists them.
@@ -56,6 +58,9 @@ class FakeAccounts {
 
   /// Each engine's agents still to move to another account, as `left` says it; any value, as a computer may send.
   Map<String, Object?> left = const {};
+
+  /// Each engine's Move all, as `moving` says it (#5820).
+  Map<String, Json> moving = {};
 
   /// Each `accounts_list {left: true}` waits for it while set: a count still on its way.
   Completer<void>? leftGate;
@@ -89,6 +94,7 @@ class FakeAccounts {
           'newAgents': newAgents[engine] ?? accounts.firstOrNull?['id'],
           'notHere': notHere[engine] ?? const <Json>[],
           if (left.containsKey(engine)) 'left': left[engine],
+          'moving': ?moving[engine],
         },
     ],
   };
@@ -97,7 +103,11 @@ class FakeAccounts {
   Json get counts => {
     'engines': [
       for (final engine in engines.keys)
-        {'engine': engine, if (left.containsKey(engine)) 'left': left[engine]},
+        {
+          'engine': engine,
+          if (left.containsKey(engine)) 'left': left[engine],
+          'moving': ?moving[engine],
+        },
     ],
   };
 
@@ -117,6 +127,37 @@ class FakeAccounts {
       case 'rename':
         accounts.firstWhere((each) => each['id'] == payload['id'])['name'] =
             payload['name'];
+      case 'move':
+        final count = [
+          for (final each in accounts)
+            if (each['id'] != payload['id']) ...?(each['agents'] as List?),
+        ].length;
+        moving = {
+          ...moving,
+          engine: {
+            'moveId': payload['moveId'],
+            'to': payload['id'],
+            'left': count,
+            'moved': <String>[],
+            'stayed': <Object?>[],
+          },
+        };
+      case 'stop':
+        if (moving[engine] case final batch?) {
+          moving = {
+            ...moving,
+            engine: {...batch, 'left': 0},
+          };
+        }
+      case 'pause':
+        final account = accounts.firstWhere(
+          (each) => each['id'] == payload['id'],
+        );
+        if (payload['paused'] == true) {
+          account['paused'] = true;
+        } else {
+          account.remove('paused');
+        }
       case 'order':
         final ids = payload['ids'] as List;
         engines[engine] = [

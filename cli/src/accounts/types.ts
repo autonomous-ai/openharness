@@ -73,6 +73,8 @@ export interface SharedAccount {
   place: { value: number; at: number }
   /** The first it was given, and when. */
   number: { value: number; at: number }
+  /** True: the person keeps it out of every "next" (#5904). Left out: never paused. */
+  paused?: { value: boolean; at: number }
 }
 
 /** What a linked computer last said of the accounts signed in there. `windows`: its last reading of each. */
@@ -84,7 +86,7 @@ export interface Heard {
 
 /** Why an agent was not switched, or what to know about its switch. */
 export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'signed_out' | 'busy' | 'waited' | 'disk' | 'went_back'
-  | 'lab_refused' | 'unsure' | 'stopped' | 'no_room' | 'history_apart' | 'not_ready'
+  | 'lab_refused' | 'unsure' | 'stopped' | 'no_room' | 'history_apart' | 'not_ready' | 'paused'
 
 /** Who asked, the first in this order going first: the person, an agent, the automatic setting. */
 export type SwitchBy = 'tap' | 'agent' | 'auto'
@@ -95,7 +97,9 @@ export type SwitchWaits = 'turn' | 'queue'
 /** What an agent's row says of its account. A guest or a shared tab may see it, so it holds ids and codes only. `moved`
  *  has `stop` after a limit alone. `commands`: of `waiting`, the background commands that run now, which a Now stops; of
  *  `moved`, those it stopped. `uncounted`: of `waiting`, its background commands can't be counted here (Windows), and a Now
- *  stops any it runs. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after. */
+ *  stops any it runs. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after.
+ *  `paused`: of `none`, only a Pause kept an account from being offered, so not every account is at its limit (#5904); its
+ *  `resetsAt` is then the agent's own, and it has no `to`. */
 export interface AccountState {
   show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
   stop?: string
@@ -107,6 +111,7 @@ export interface AccountState {
   uncounted?: true
   stoppedTurn?: true
   survivors?: number
+  paused?: true
 }
 
 /** A switch under way, saved before each step. */
@@ -138,3 +143,11 @@ export interface SwitchRecord {
 }
 
 export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'no_account'
+
+/** A Move all as it is kept, so that a daemon that restarts goes on with it (store.ts, automatic.ts). [to]: the account's id.
+ *  [waiting]: those not asked for yet, in order. [asked]: the one whose switch is under way. */
+export interface Batch {
+  /** [now]: the person said Now, and a working agent's turn is stopped rather than waited for. */
+  engine: AccountEngine; moveId: string; to: string; at: number; now: boolean
+  waiting: string[]; asked: string | null; moved: string[]; stayed: { agentId: string; why: SwitchWhy }[]
+}

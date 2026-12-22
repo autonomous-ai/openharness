@@ -18,7 +18,8 @@ import { VERSION } from '../version.js'
 import { AGENT_SESSION_ENV, clip } from './model.js'
 import { EXIT, VIA_MCP_ENV } from './commands.js'
 import { ENGINES, TERMINAL_ENGINE } from '../engines/types.js'
-import { AGENT_SETTING_NAMES, PERSON_SAID_YES } from '../lib/agentSettings.js'
+import { PERSON_SAID_YES } from '../lib/agentSettings.js'
+import { SETTING_NAMES } from './settings.js'
 
 /** Newest first: the client's own when it is one of these, else the newest. */
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const
@@ -136,7 +137,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_accounts',
-    description: 'The person\'s Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each. Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account to go to now, for the harness in for, else for you, or for a new one; with none that has room, the first reset.',
+    description: 'The person\'s Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each. Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account to go to now, for the harness in for, else for you, or for a new one, never one the person paused; with none that has room, the first reset.',
     inputSchema: schema({
       next: { type: 'string', enum: ['claude', 'codex'], description: 'Only the account to go to next, of this engine.' },
       for: { type: 'string', description: 'With next: the harness it is for. Left out: you.' },
@@ -223,7 +224,7 @@ export const TOOLS: Tool[] = [
   },
   {
     name: 'harness_switch',
-    description: 'Move a Claude Code agent to another of the person\'s accounts on its machine, in the same pane and conversation; Codex agents can\'t be switched yet. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. With now, another agent\'s turn and background commands are stopped to switch it at once, and it waits for a message. Never switch back and forth. A refusal is final.',
+    description: 'Move a Claude Code agent to another of the person\'s accounts on its machine, in the same pane and conversation; Codex agents can\'t be switched yet. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts, never a paused one, which is refused. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. With now, another agent\'s turn and background commands are stopped to switch it at once, and it waits for a message. Never switch back and forth. A refusal is final.',
     inputSchema: schema({
       account: { type: 'string', description: 'The account\'s label from harness_accounts, never an email.' },
       name: { type: 'string', description: 'The harness to move. Left out: you.' },
@@ -244,7 +245,7 @@ export const TOOLS: Tool[] = [
     name: 'harness_settings',
     description: 'What agents may do here, the person\'s settings: with no name, each one and whether it is on. With a name, turn it on or off. Turning one on is the person\'s yes to give: ask them first, with your tool for asking them or in your reply, and set person_said_yes only after they said yes. Turning one off needs no one\'s yes.',
     inputSchema: schema({
-      name: { type: 'string', enum: Object.keys(AGENT_SETTING_NAMES), description: 'The setting, as a refusal names it.' },
+      name: { type: 'string', enum: [...SETTING_NAMES], description: 'The setting, as a refusal names it.' },
       on: { type: 'boolean', description: 'true to turn it on, false to turn it off.' },
       person_said_yes: { type: 'boolean', description: 'The person said yes to turning it on, just now, when you asked them.' },
     }),

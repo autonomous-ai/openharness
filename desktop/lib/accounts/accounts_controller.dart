@@ -52,6 +52,7 @@ class AccountsController extends ChangeNotifier {
     this._foreground,
     this._inSight,
     this._agentName,
+    this._agentWorking,
   }) : _request = ask {
     _foreground?.addListener(_foregroundChanged);
     _inSight?.addListener(_inSightChanged);
@@ -66,6 +67,7 @@ class AccountsController extends ChangeNotifier {
 
   /// What the window calls an agent, or null for one it doesn't list.
   final String? Function(String machineId, String agentId)? _agentName;
+  final bool Function(String machineId, String agentId)? _agentWorking;
 
   /// Before each further try of a request whose service did not answer: a list, an add, or where a new agent starts. It
   /// may have connected a moment after this app, or be copying a large setup for an add, for longer than the daemon waits
@@ -343,6 +345,16 @@ class AccountsController extends ChangeNotifier {
     'name': name,
   }, (asked) => _Rename(machineId, account, name, asked));
 
+  /// [paused]: keeps [account] out of every "next account" on all the person's computers, or lets it back in.
+  Future<String?> pause(String machineId, EngineAccount account, bool paused) =>
+      _update(
+        machineId,
+        account.engine,
+        {'action': 'pause', 'id': account.id, 'paused': paused},
+        (asked) => _Pause(machineId, account, paused, asked),
+        pauseError,
+      );
+
   /// [ids]: the added accounts in their new order, without System default.
   Future<String?> order(
     String machineId,
@@ -360,6 +372,32 @@ class AccountsController extends ChangeNotifier {
     {'action': 'use', 'id': account.id},
     (asked) => _Use(machineId, account, asked),
   );
+
+  /// The agents running on [machineId] on other accounts move to [account], one after another (#5820): each once its
+  /// turn ended, or with [now] at once, its turn stopped. The move's id makes one that is sent twice one move.
+  Future<String?> move(
+    String machineId,
+    EngineAccount account, {
+    bool now = false,
+  }) => _update(machineId, account.engine, {
+    'action': 'move',
+    'id': account.id,
+    'moveId': _newId(),
+    if (now) 'now': true,
+  });
+
+  /// What [machineId] calls its agent [agentId], or null when it has none of that id.
+  String? agentNameOf(String machineId, String agentId) =>
+      _agentName?.call(machineId, agentId);
+
+  /// How many of [agentIds] work on [machineId] now, as its windows are told.
+  int workingOf(String machineId, List<String> agentIds) => agentIds
+      .where((id) => _agentWorking?.call(machineId, id) ?? false)
+      .length;
+
+  /// Move all on [machineId] stops: the agents not asked for yet stay where they are.
+  Future<String?> stopMoving(String machineId, AccountEngine engine) =>
+      _update(machineId, engine, {'action': 'stop'});
 
   /// The person has read that an added account is System default's too.
   Future<String?> dismiss(String machineId, AccountEngine engine) =>
@@ -546,7 +584,7 @@ class AccountsController extends ChangeNotifier {
 
   static List<EngineAccounts> _withLeft(
     List<EngineAccounts> engines,
-    Map<AccountEngine, int> left,
+    Map<AccountEngine, EngineLeft> left,
   ) => [
     for (final each in engines)
       switch (left[each.engine]) {
@@ -1057,6 +1095,8 @@ class AccountsController extends ChangeNotifier {
     AccountEngine engine,
     Map<String, dynamic> payload, [
     _Change Function(int asked)? shown,
+    String Function(Map<String, dynamic> answer, String computer) error =
+        updateError,
   ]) async {
     if (!_canAsk(machineId)) {
       return updateError(_unreachable, _nameOf(machineId));
@@ -1082,7 +1122,7 @@ class AccountsController extends ChangeNotifier {
       _changed();
       if (answer['error'] == 'NOT_FOUND') unawaited(_readAfresh(machineId));
       _readIfUnsure(machineId, answer);
-      return updateError(gone ? _unreachable : answer, _nameOf(machineId));
+      return error(gone ? _unreachable : answer, _nameOf(machineId));
     }
     change?.done = true;
     _take(machineId, machine, asked, answer);
@@ -1200,7 +1240,7 @@ class _Machine {
   bool leftReading = false, leftOwed = false;
 
   /// The last count read alone, by engine, and when it was asked for.
-  Map<AccountEngine, int> left = const {};
+  Map<AccountEngine, EngineLeft> left = const {};
   int leftAsked = 0;
 
   /// What it has read of an account, by whose it is, outside its lists.
@@ -1248,7 +1288,8 @@ class _Connect {
   }
 }
 
-/// A rename, a drag or a pick, shown on every computer that has the account until that computer has said it itself.
+/// A rename, a Pause, a drag or a pick, shown on every computer that has the account until that computer has said it
+/// itself.
 sealed class _Change {
   _Change(this.machineId, this.engine, this.asked);
 
@@ -1280,8 +1321,8 @@ sealed class _Change {
       listEquals(_said(engine), _said(shownIn(engine, machineId)));
 
   static List<Object?> _said(EngineAccounts engine) => [
-    for (final each in engine.accounts) (each.id, each.name),
-    for (final each in engine.notHere) each.name,
+    for (final each in engine.accounts) (each.id, each.name, each.paused),
+    for (final each in engine.notHere) (each.name, each.paused),
   ];
 }
 
@@ -1311,6 +1352,34 @@ class _Rename extends _Change {
       ],
     );
   }
+}
+
+class _Pause extends _Change {
+  _Pause(String machineId, this.account, this.paused, int asked)
+    : super(machineId, account.engine, asked);
+
+  final EngineAccount account;
+  final bool paused;
+
+  /// Pause is offered only for an account with a key: one nobody has signed in to is no account yet.
+  @override
+  Object get target => (engine, 'pause', account.key);
+
+  @override
+  EngineAccounts shownIn(EngineAccounts engine, String machineId) =>
+      engine.copyWith(
+        accounts: [
+          for (final each in engine.accounts)
+            each.key != null && each.key == account.key ||
+                    machineId == this.machineId && each.id == account.id
+                ? each.pausedAs(paused)
+                : each,
+        ],
+        notHere: [
+          for (final each in engine.notHere)
+            each.key == account.key ? each.pausedAs(paused) : each,
+        ],
+      );
 }
 
 class _Use extends _Change {

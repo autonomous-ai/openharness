@@ -82,7 +82,7 @@ export const neverEmail = (env: NodeJS.ProcessEnv): string => `Use the account's
 
 /** The refusals of a label, which a new agent has too (accountInUse.ts), and their lines. Null: without what its line needs it is
  *  none of the service's. */
-export const LABEL_REFUSALS: Record<'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'SIGNED_OUT' | 'NO_ROOM' | 'NO_ACCOUNTS' | 'UNSUPPORTED', (facts: LabelFacts) => string | null> = {
+export const LABEL_REFUSALS: Record<'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'SIGNED_OUT' | 'NO_ROOM' | 'PAUSED' | 'NO_ACCOUNTS' | 'UNSUPPORTED', (facts: LabelFacts) => string | null> = {
   UNKNOWN_ACCOUNT: ({ engine, machine, env }) => `No ${engine} account has that name on ${machine}. Run: ${step(env, 'accounts')}`,
   SAME_LABEL: ({ engine, machine }) => `Two ${engine} accounts have that name on ${machine}. Ask the person to rename one: ${people}.`,
   SIGNED_OUT: ({ to, machine }) => to && `${to} is not signed in with a subscription on ${machine}. Ask the person: ${people}.`,
@@ -90,6 +90,8 @@ export const LABEL_REFUSALS: Record<'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'SIGNED_O
     const at = positive(resetsAt)
     return to && `${to} is at its limit${at === null ? '' : ` until ${until(at, now)}`}.`
   },
+  // Only an agent's ask is refused it: the person keeps that account for other work (#5904).
+  PAUSED: ({ to, env }) => to && `${to} is paused. Choose another account: ${step(env, 'accounts')}`,
   NO_ACCOUNTS: ({ name }) => CANT_MOVE.NO_ACCOUNTS(name),
   UNSUPPORTED: ({ machine }) => `Update Harness on ${machine} to switch accounts.`,
 }

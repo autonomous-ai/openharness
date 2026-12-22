@@ -39,6 +39,9 @@ const CANDIDATES = 4
  *  add a probe to each call, about an hour a round. */
 const INTERLEAVE_CASES = 4
 
+/** A pass Codex stopped because the network was away (lib/codexExec.ts): it comes back in minutes, not a limit's hours. */
+const OFFLINE_PAUSE_MIN = 15
+
 /** The probe failures a skill's text decides (lib/probe.ts's probeFailure): how its listing came out. Any other, a
  *  timeout, an error, a hook's start line or a Codex home's layer, would fail every candidate and the best alike. */
 const LISTING_FAULT = /^(?:dial \S+, expected \S+|\d+ crowd skills? cut|listing over [\d,]+ characters)$/
@@ -250,7 +253,7 @@ async function proposeRound(ctx: Ctx, best: string, round: Round): Promise<Outco
     if (usage) settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
     setRound(ctx, { proposal: billed(round.proposal, model ?? '', usage) })
     if (failure_class !== 'account_limited') throw error
-    await pause(ctx)
+    await pause(ctx, 'The proposer reached the account limit')
     return null
   }
   settle(deps.ledgerFile, { id, claude: 1, codex: 0 })
@@ -488,7 +491,11 @@ async function passes(ctx: Ctx, variant: string, { split, ids, reps }: Call): Pr
     scrub(ctx)
     const action = exitAction(code)
     if (action === 'pause') {
-      await pause(ctx)
+      // An account limit, a login rejected twice, a new .auth-* beside the login or an error of nobody's: the runner said which.
+      // A network that was away is the last error the pass wrote, and pauses it briefly.
+      await (errors.at(-1)?.failure_class === 'offline'
+        ? pause(ctx, 'The network was away', OFFLINE_PAUSE_MIN / 60)
+        : pause(ctx, 'The runner paused the pass (exit 3)'))
       continue
     }
     // A candidate's train or gate call that its probe refused, or that went unlisted twice, finds the text at fault, not
@@ -603,10 +610,10 @@ function stop(ctx: Ctx, why: string): Outcome {
   return { at, why, waiting: false }
 }
 
-async function pause(ctx: Ctx): Promise<void> {
-  const until = resumeAfterLimit(ctx.deps.clock.now(), climbSettings(climbOf(ctx)).resumeHours)
+async function pause(ctx: Ctx, why: string, hours = climbSettings(climbOf(ctx)).resumeHours): Promise<void> {
+  const until = resumeAfterLimit(ctx.deps.clock.now(), hours)
   update(ctx, (c) => ({ ...c, paused_until: until.toISOString() }))
-  ctx.deps.log(`The account limit is reached: paused until ${until.toISOString()}.`)
+  ctx.deps.log(`${why}: paused until ${until.toISOString()}.`)
   await waitOut(ctx, until)
 }
 

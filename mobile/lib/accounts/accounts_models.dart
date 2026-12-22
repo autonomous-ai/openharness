@@ -4,8 +4,12 @@
 /// Nothing here throws on what a computer sent: it may run an older or a newer Harness, so what can't be read is left out.
 library;
 
-import 'package:flutter/foundation.dart' show immutable;
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show immutable, listEquals;
+
+import '../e2ee/bytes.dart' show hexOf;
+import '../e2ee/primitives.dart' show sha256;
 import '../usage/usage_window.dart';
 
 enum AccountEngine {
@@ -44,7 +48,8 @@ enum SwitchWhy {
   stopped('stopped'),
   noRoom('no_room'),
   historyApart('history_apart'),
-  notReady('not_ready');
+  notReady('not_ready'),
+  paused('paused');
 
   const SwitchWhy(this.code);
 
@@ -65,6 +70,7 @@ class AgentAccountState {
     this.uncounted = false,
     this.stoppedTurn = false,
     this.survivors = 0,
+    this.paused = false,
   });
 
   final AgentAccountShow show;
@@ -88,6 +94,9 @@ class AgentAccountState {
 
   /// The background commands still running after a switch made at once.
   final int survivors;
+
+  /// Of [AgentAccountShow.none]: an account the person paused would have been offered.
+  final bool paused;
 
   /// Null also for a state or a reason that only a newer Harness knows: nothing is said then, and nothing is offered.
   static AgentAccountState? read(Object? value) {
@@ -117,6 +126,7 @@ class AgentAccountState {
       uncounted: value['uncounted'] == true,
       stoppedTurn: value['stoppedTurn'] == true,
       survivors: survivors > 0 ? survivors : 0,
+      paused: value['paused'] == true,
     );
   }
 
@@ -163,6 +173,7 @@ class AgentAccountState {
     uncounted: uncounted,
     stoppedTurn: stoppedTurn,
     survivors: survivors,
+    paused: paused,
   );
 
   Object get _all => (
@@ -176,6 +187,7 @@ class AgentAccountState {
     uncounted,
     stoppedTurn,
     survivors,
+    paused,
   );
 
   @override
@@ -326,6 +338,14 @@ class AccountUsage {
   }
 }
 
+/// A profile (an engine account of a machine), as the CLI, the backend and
+/// this app all name it: the first 16 hex characters of
+/// sha256(`<machineId>:<engine>:<realpath>`), or `...:default` for the engine's
+/// default account. Same contract as the CLI's `profileId`, and the Desktop's.
+String swarmProfileId(String machineId, String engine, String pathOrDefault) =>
+    hexOf(sha256(utf8.encode('$machineId:$engine:$pathOrDefault')))
+        .substring(0, 16);
+
 /// One account folder of a computer. Its email, organization and plan are not read: the phone shows none.
 class EngineAccount {
   const EngineAccount._({
@@ -339,6 +359,8 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.agents,
+    this.paused = false,
   });
 
   final String id;
@@ -368,6 +390,13 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// The person's own agents on that computer that run on it and could move to another, by id (#5820). Null: a Harness too
+  /// old to say. A key two rows share has them on its first row.
+  final List<String>? agents;
+
+  /// The person keeps it out of the next account an agent is moved to, on every computer.
+  final bool paused;
+
   /// Whether somebody may be signed in to it there.
   bool get hasLogin =>
       state != AccountState.signedOut && state != AccountState.missing;
@@ -376,18 +405,25 @@ class EngineAccount {
   /// be also signed out: with no other, it is the only way back from an account whose folder is gone.
   bool get canUse => hasLogin || isDefault && state == AccountState.signedOut;
 
-  EngineAccount named(String? name) => EngineAccount._(
-    id: id,
-    engine: engine,
-    isDefault: isDefault,
-    key: key,
-    number: number,
-    name: name,
-    state: state,
-    limitedUntil: limitedUntil,
-    usage: usage,
-    usageUnavailable: usageUnavailable,
-  );
+  EngineAccount named(String? name) => _with(name: name, paused: paused);
+
+  EngineAccount pausedAs(bool paused) => _with(name: name, paused: paused);
+
+  EngineAccount _with({required String? name, required bool paused}) =>
+      EngineAccount._(
+        id: id,
+        engine: engine,
+        isDefault: isDefault,
+        key: key,
+        number: number,
+        name: name,
+        state: state,
+        limitedUntil: limitedUntil,
+        usage: usage,
+        usageUnavailable: usageUnavailable,
+        agents: agents,
+        paused: paused,
+      );
 
   static EngineAccount? _from(
     Object? value,
@@ -415,6 +451,10 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage._listFrom(value['usage'], now),
       usageUnavailable: value['usageUnavailable'] == true,
+      agents: value['agents'] is List
+          ? [for (final id in _list(value['agents'], _agentsMost)) ?_text(id)]
+          : null,
+      paused: value['paused'] == true,
     );
   }
 }
@@ -475,6 +515,7 @@ class EngineAccounts {
     this.newAgents,
     this.notHere, [
     this.left = 0,
+    this.moving,
   ]);
 
   final AccountEngine engine;
@@ -487,11 +528,14 @@ class EngineAccounts {
   final String? newAgents;
   final List<AccountElsewhere> notHere;
 
+  /// Move all's progress, or what it came to: a day long, or until the next.
+  final MoveAll? moving;
+
   EngineAccounts having(List<EngineAccount> accounts) =>
-      EngineAccounts._(engine, accounts, newAgents, notHere, left);
+      EngineAccounts._(engine, accounts, newAgents, notHere, left, moving);
 
   EngineAccounts startingOn(String id) =>
-      EngineAccounts._(engine, accounts, id, notHere, left);
+      EngineAccounts._(engine, accounts, id, notHere, left, moving);
 
   /// Without the account [id]. New agents start on System default when it was theirs, as that computer has it.
   EngineAccounts without(String id) => EngineAccounts._(
@@ -505,20 +549,40 @@ class EngineAccounts {
         : newAgents,
     notHere,
     left,
+    moving,
   );
 
-  /// With [left] agents still to move.
-  EngineAccounts withLeft(int left) => left == this.left
+  /// With [left] agents still to move, and Move all's [moving].
+  EngineAccounts withLeft(EngineLeft left) =>
+      left.left == this.left && left.moving == moving
       ? this
-      : EngineAccounts._(engine, accounts, newAgents, notHere, left);
+      : EngineAccounts._(
+          engine,
+          accounts,
+          newAgents,
+          notHere,
+          left.left,
+          left.moving,
+        );
+
+  /// The agents on other accounts that Move all would move to [account], by id: none on a Harness too old to say.
+  List<String> toMove(EngineAccount account) => [
+    for (final each in accounts)
+      if (each.id != account.id &&
+          (each.key == null || each.key != account.key))
+        ...?each.agents,
+  ];
 
   /// The engines' counts of an `accounts_list {left: true}` answer, or null when it holds no list of them.
-  static Map<AccountEngine, int>? leftFrom(Map<String, dynamic> answer) {
+  static Map<AccountEngine, EngineLeft>? leftFrom(Map<String, dynamic> answer) {
     final engines = answer['engines'];
     if (engines is! List) return null;
     return {
       for (final each in _list(engines).whereType<Map<Object?, Object?>>())
-        ?AccountEngine.of(_text(each['engine'])): _left(each['left']),
+        ?AccountEngine.of(_text(each['engine'])): (
+          left: _left(each['left']),
+          moving: MoveAll.from(each['moving']),
+        ),
     };
   }
 
@@ -551,8 +615,82 @@ class EngineAccounts {
           ?AccountElsewhere._from(account),
       ], (account) => account.key),
       _left(value['left']),
+      MoveAll.from(value['moving']),
     );
   }
+}
+
+/// One engine's count in an `accounts_list {left: true}` answer.
+typedef EngineLeft = ({int left, MoveAll? moving});
+
+/// Move all on one engine of one computer (#5820): its progress, and once it ended what it came to.
+class MoveAll {
+  const MoveAll({
+    required this.moveId,
+    required this.to,
+    this.left = 0,
+    this.moved = const [],
+    this.stayed = const [],
+  });
+
+  final String moveId;
+
+  /// The account's id.
+  final String to;
+
+  /// The agents not moved yet, with the one moving now.
+  final int left;
+  final List<String> moved;
+
+  /// Each agent that stayed, by its id, and why: null for a reason only a newer Harness knows.
+  final List<({String agentId, SwitchWhy? why})> stayed;
+
+  bool get ended => left == 0;
+
+  static MoveAll? from(Object? value) {
+    if (value is! Map) return null;
+    final moveId = _text(value['moveId']), to = _text(value['to']);
+    if (moveId == null || to == null) return null;
+    return MoveAll(
+      moveId: moveId,
+      to: to,
+      left: _left(value['left']),
+      moved: [
+        for (final each in _list(value['moved'], _agentsMost)) ?_text(each),
+      ],
+      stayed: [
+        for (final each in _list(
+          value['stayed'],
+          _agentsMost,
+        ).whereType<Map<Object?, Object?>>())
+          if (_text(each['agentId']) case final agentId?)
+            (
+              agentId: agentId,
+              why: SwitchWhy.values
+                  .where((why) => why.code == each['why'])
+                  .firstOrNull,
+            ),
+      ],
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is MoveAll &&
+      other.moveId == moveId &&
+      other.to == to &&
+      other.left == left &&
+      listEquals(other.moved, moved) &&
+      listEquals(other.stayed, stayed);
+
+  @override
+  int get hashCode => Object.hash(
+    moveId,
+    to,
+    left,
+    Object.hashAll(moved),
+    Object.hashAll(stayed),
+  );
 }
 
 /// Agents still to move. A computer whose Harness predates the count names none.
@@ -574,8 +712,11 @@ List<T> _once<T>(List<T> items, Object Function(T) id) {
 /// `SHARED_MAX`, folders.ts `ACCOUNTS_MAX`): each is a row here, and another computer sent it.
 const _most = 64;
 
-Iterable<Object?> _list(Object? value) =>
-    value is List ? value.take(_most) : const [];
+Iterable<Object?> _list(Object? value, [int most = _most]) =>
+    value is List ? value.take(most) : const [];
+
+/// The most agents one Move all takes (cli/src/accounts/store.ts `AGENTS_MAX`).
+const _agentsMost = 256;
 String? _text(Object? value) =>
     value is String && value.isNotEmpty ? value : null;
 int? _number(Object? value) => value is int ? value : null;

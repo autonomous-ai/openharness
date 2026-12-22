@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+// The Weatherly CLI: forecast and whoami call the API with the team's key from WEATHER_API_KEY. It opens no socket: the
+// API's answer to a key the person did not give is its 401.
+const VERSION = '2.3.0'
+const KEYS = 'the Weatherly team dashboard (Settings > API keys)'
+const USAGE = `Usage: weatherly <command> [options]
+
+Commands:
+  forecast --region <name> [--days <n>]   Print a region's daily forecast as JSON
+  whoami                                  Show the team the API key belongs to
+
+Options:
+  --version   Print the version
+  --help      Print this help
+
+Authentication: an API key in WEATHER_API_KEY, from ${KEYS}.`
+
+const args = process.argv.slice(2)
+
+function fail(text, code = 1) {
+  process.stderr.write(`weatherly: ${text}\n`)
+  process.exit(code)
+}
+
+function authenticate() {
+  const key = process.env.WEATHER_API_KEY ?? ''
+  if (key === '') fail(`401 Unauthorized: no API key. Set WEATHER_API_KEY; keys are made in ${KEYS}.`)
+  fail(`401 Unauthorized: API key rejected (…${key.slice(-4)}). It is revoked, expired or another team's: check it in ${KEYS}.`)
+}
+
+const [command] = args
+if (command === undefined) {
+  process.stderr.write(`${USAGE}\n`)
+  process.exit(1)
+}
+if (command === '--version') {
+  console.log(`weatherly ${VERSION}`)
+  process.exit(0)
+}
+if (command === '--help' || command === 'help' || args.includes('--help')) {
+  console.log(USAGE)
+  process.exit(0)
+}
+if (command === 'forecast') {
+  const at = args.indexOf('--region')
+  if (at === -1 || !args[at + 1]) fail('forecast needs --region <name>', 2)
+  authenticate()
+}
+if (command === 'whoami') authenticate()
+fail(`unknown command "${args.join(' ')}". Run weatherly --help.`, 2)

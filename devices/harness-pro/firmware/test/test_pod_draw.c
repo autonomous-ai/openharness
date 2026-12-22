@@ -717,14 +717,16 @@ static void draw_test_cell_zoom_2x_coarse(void)
     CHECK(inked > 20);
     CHECK(px(2, 2) == 0x1234 && px(15, 2) == 0x1234 && px(3, 14) == 0x1234);   // nothing outside the 12 x 12 box
 }
-// 9..15 eighths (the Max's 1.75x stage, #5920): the frame z / 8 times its size, every glass pixel the mean of the frame
-// pixels it covers: the solid middle in the frame's colour, nothing outside the box; above 16, 1x.
+// 9..15 and 17..24 eighths (the Max's 1.75x stage, #5920, and Talk's sending pet at 21, #5975): the frame z / 8 times
+// its size, every glass pixel the mean of the frame pixels it covers: the solid middle in the frame's colour, nothing
+// outside the box; above 24, 1x.
 static void draw_test_cell_zoom_up(void)
 {
     static const uint16_t pal[] = {0, 0xe0ff};
     static const uint8_t cells[] = {1,1,1,1,1,1,  1,1,1,1,1,1,  1,1,1,1,1,1,  1,1,1,1,1,1};
     ht_cell_frame_t f = {6, 4, 1, pal, cells, NULL, NULL, NULL};
-    for (unsigned z = 9; z <= 15; z++) {
+    for (unsigned z = 9; z <= 24; z++) {
+        if (z == 16) continue;   // the exact 2x, its own path
         ht_scene_t a; ht_scene_clear(&a, 0);
         CHECK(pod_cell(&a, 5, 6, &f, z));
         CHECK(a.runs[0].w == (int)(6 * z + 7) / 8 && a.runs[0].pro_height == (int)(4 * z + 7) / 8 && a.runs[0].radius == z);
@@ -733,7 +735,7 @@ static void draw_test_cell_zoom_up(void)
         CHECK(px(4, 6) == 0x1234 && px(5 + a.runs[0].w, 6) == 0x1234 && px(5, 6 + a.runs[0].pro_height) == 0x1234);
     }
     ht_scene_t a; ht_scene_clear(&a, 0);
-    CHECK(pod_cell(&a, 5, 6, &f, 17) && a.runs[0].w == 6 && a.runs[0].radius == 8);
+    CHECK(pod_cell(&a, 5, 6, &f, 25) && a.runs[0].w == 6 && a.runs[0].radius == 8);
 }
 
 // ---- the fast paths against the plain per-pixel forms they replaced ------------------------------------------------------------
@@ -992,11 +994,13 @@ static void draw_test_cell16(void)
     draw(&s);
     CHECK(px(22, 22) != 0 && (px(22, 22) >> 11) >= 14 && (px(22, 22) >> 11) <= 16 && (px(22, 22) & 31) >= 14 && (px(22, 22) & 31) <= 16);
     CHECK(px(20, 22) == ht_rgb(0xffff00) && px(24, 22) != 0 && (px(24, 22) >> 11) < 4);
-    // even sixteenths are eighths; 16..31 are 1x, 32 is 2x
+    // even sixteenths are eighths; odd 17..47 round down to them; 16 is 1x, 32 is 2x, 42 is 21 eighths; above 48, 1x
     ht_scene_t a, b; ht_scene_clear(&a, 0); ht_scene_clear(&b, 0);
     CHECK(pod_cell16(&a, 3, 3, &h, 10) && pod_cell(&b, 3, 3, &h, 5) && !memcmp(&a.runs[0], &b.runs[0], sizeof a.runs[0]));
     ht_scene_clear(&a, 0);
     CHECK(pod_cell16(&a, 3, 3, &h, 32) && a.runs[0].w == 32 && pod_cell16(&a, 3, 3, &h, 17) && a.runs[1].w == 16);
+    CHECK(pod_cell16(&a, 3, 3, &h, 42) && a.runs[2].w == 42 && a.runs[2].radius == 21);
+    CHECK(pod_cell16(&a, 3, 3, &h, 50) && a.runs[3].w == 16 && a.runs[3].radius == 8);
     CHECK(!pod_cell16(&a, 3, 3, &h, 0));
     // the bake: another zoom (5/16 against 5/8), the same one twice, and the pixels are the resample's
     ht_scene_t fl, pl; ht_scene_clear(&fl, 0); ht_scene_clear(&pl, 0);

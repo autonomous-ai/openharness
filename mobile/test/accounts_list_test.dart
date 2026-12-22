@@ -274,6 +274,51 @@ void main() {
       expect(f.reads('m'), 1);
     });
 
+    test('is read for Find no more than once a minute (#5901)', () async {
+      final f = _Fixture();
+      final find = Object();
+      f.controller.openForNames(find, 'm');
+      await f.answer('m', _list());
+      f.controller.closeFor(find);
+      // Opened again within the minute: the names it read are shown as they are.
+      f.now = _now.add(const Duration(seconds: 59));
+      f.controller.openForNames(find, 'm');
+      expect(f.reads('m'), 1);
+      expect(f.titles('m'), _titles);
+      f.controller.closeFor(find);
+      f.now = _now.add(const Duration(minutes: 1));
+      f.controller.openForNames(find, 'm');
+      expect(f.reads('m'), 2);
+      // A reconnect while it is open reads, as for every screen.
+      await f.answer('m', _list());
+      f.controller.machineConnected('m');
+      expect(f.reads('m'), 3);
+    });
+
+    test(
+      'is read for Find again once a later read got no list (#5901)',
+      () async {
+        for (final reply in const [
+          {'error': 'INTERNAL'},
+          {'error': 'UNSUPPORTED'},
+        ]) {
+          final f = _Fixture();
+          final find = Object();
+          f.controller.openForNames(find, 'm');
+          await f.answer('m', _list());
+          f.controller.closeFor(find);
+          // Settings read it again a moment later, and no list came.
+          f.now = _now.add(const Duration(seconds: 10));
+          unawaited(f.controller.openFor(find, 'm'));
+          await f.answer('m', reply);
+          f.controller.closeFor(find);
+          f.now = _now.add(const Duration(seconds: 20));
+          f.controller.openForNames(find, 'm');
+          expect(f.reads('m'), 3, reason: '$reply');
+        }
+      },
+    );
+
     test('that could not be read says so, over the last one', () async {
       for (final reply in const [
         {'error': 'UNREACHABLE'},
@@ -440,9 +485,18 @@ void main() {
         expect(changed.left, 2);
         expect(changed.notHere.single.key, 'team');
       }
-      final moved = claude.withLeft(3);
-      expect(moved.left, 3);
+      const batch = MoveAll(moveId: 'm', to: 'a', left: 3);
+      final moved = claude.withLeft((left: 3, moving: batch));
+      expect([moved.left, moved.moving], [3, batch]);
       expect(moved.notHere.single.key, 'team');
+      // Move all's progress stays with each change too.
+      for (final changed in [
+        moved.having(const []),
+        moved.startingOn('a'),
+        moved.without('a'),
+      ]) {
+        expect(changed.moving, batch);
+      }
     });
 
     test('without an account, and System default for new agents where it was '

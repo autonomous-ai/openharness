@@ -47,6 +47,7 @@ class AccountsController extends ChangeNotifier {
     required this._computers,
     this._now = DateTime.now,
     this._agentName,
+    this._agentWorking,
   });
 
   final AccountsAsk _ask;
@@ -61,6 +62,9 @@ class AccountsController extends ChangeNotifier {
 
   /// What the phone calls an agent, or null for one it doesn't list.
   final String? Function(String machineId, String agentId)? _agentName;
+
+  /// Whether an agent works now, as its frames say.
+  final bool Function(String machineId, String agentId)? _agentWorking;
 
   /// Before each further try of a request whose service did not answer: it may have started a moment after the daemon, or,
   /// for an add, be copying a large setup for longer than the daemon waits for it. The same add again answers that same
@@ -96,7 +100,7 @@ class AccountsController extends ChangeNotifier {
   /// What each computer said of its accounts.
   final _lists = <String, _Computer>{};
 
-  /// Renames, moves and picks, until every computer has said them itself.
+  /// Renames, Pauses, moves and picks, until every computer has said them itself.
   final _changes = <_Change>[];
 
   /// Counts the questions about a list, so that of two answers the one asked for later is shown.
@@ -105,7 +109,8 @@ class AccountsController extends ChangeNotifier {
   /// The accounts' page is open, with the app in front.
   bool _isOpen = false;
 
-  /// The open forms for a new agent and agents' menus, each with the computer whose accounts it shows.
+  /// The open forms for a new agent, agents' menus, Find and All harnesses, each with the computer whose accounts it
+  /// shows.
   final _forms = <Object, String>{};
 
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
@@ -122,7 +127,12 @@ class AccountsController extends ChangeNotifier {
 
   /// Whether the last change on [machineId] was not kept.
   bool changeFailed(String machineId) =>
-      _lists[machineId]?.changeFailed ?? false;
+      _lists[machineId]?.changeRefused != null;
+
+  /// Whether that change was a Pause or a Resume that [machineId]'s older Harness knows none of, as it refuses one it
+  /// never heard of: a try again would be refused again.
+  bool changeNeedsUpdate(String machineId) =>
+      _lists[machineId]?.changeRefused == _unknownAction;
 
   /// [machineId]'s engines with their accounts; empty until it has answered.
   List<EngineAccounts> of(String machineId) => [
@@ -147,7 +157,7 @@ class AccountsController extends ChangeNotifier {
   void open() {
     _isOpen = true;
     for (final computer in _lists.values) {
-      computer.changeFailed = false;
+      computer.changeRefused = null;
     }
     for (final id in _computers()) {
       unawaited(_readList(id));
@@ -162,6 +172,19 @@ class AccountsController extends ChangeNotifier {
   Future<void> openFor(Object form, String machineId) {
     _forms[form] = machineId;
     return _readList(machineId);
+  }
+
+  /// How old a list may be for Find and All harnesses: they open often, and a computer reads its sign-ins and usage for
+  /// each list.
+  static const _namesKept = Duration(minutes: 1);
+
+  /// [form] is Find or All harnesses, which name the accounts of [machineId]'s agents: a list read within [_namesKept]
+  /// names them as it is. A reconnect while it is open reads, as for every form.
+  void openForNames(Object form, String machineId) {
+    _forms[form] = machineId;
+    final readAt = _lists[machineId]?.readAt;
+    if (readAt != null && _now().difference(readAt) < _namesKept) return;
+    unawaited(_readList(machineId));
   }
 
   void closeFor(Object form) => _forms.remove(form);
@@ -213,11 +236,55 @@ class AccountsController extends ChangeNotifier {
     (engine, _) => engine.startingOn(account.id),
   );
 
+  /// The agents running on [machineId] on other accounts move to [account], one after another (#5820): each once its
+  /// turn ended, or with [now] at once, its turn stopped. The move's id makes one that is sent twice one move.
+  Future<void> moveAllHere(
+    String machineId,
+    EngineAccount account, {
+    bool now = false,
+  }) => _change(
+    machineId,
+    account.engine,
+    {
+      'action': 'move',
+      'id': account.id,
+      'moveId': _newMoveId(),
+      if (now) 'now': true,
+    },
+    target: (machineId, account.engine, 'move all'),
+    isItsAlone: true,
+    (engine, _) => engine,
+  );
+
+  /// Move all on [machineId] stops: the agents not asked for yet stay where they are.
+  Future<void> stopMoving(String machineId, AccountEngine engine) => _change(
+    machineId,
+    engine,
+    {'action': 'stop'},
+    target: (machineId, engine, 'move all'),
+    isItsAlone: true,
+    (engine, _) => engine,
+  );
+
+  /// What [machineId] calls its agent [agentId], or null when it has none of that id.
+  String? agentNameOf(String machineId, String agentId) =>
+      _agentName?.call(machineId, agentId);
+
+  /// How many of [agentIds] work on [machineId] now.
+  int workingOf(String machineId, List<String> agentIds) => agentIds
+      .where((id) => _agentWorking?.call(machineId, id) ?? false)
+      .length;
+
+  static String _newMoveId() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
+
   /// [name] null takes the person's name off.
   Future<void> rename(String machineId, EngineAccount account, String? name) {
-    bool isIt(EngineAccount each, String machine) =>
-        each.key != null && each.key == account.key ||
-        machine == machineId && each.id == account.id;
     return _change(
       machineId,
       account.engine,
@@ -225,10 +292,36 @@ class AccountsController extends ChangeNotifier {
       target: account.key ?? (machineId, account.id),
       (engine, machine) => engine.having([
         for (final each in engine.accounts)
-          isIt(each, machine) ? each.named(name) : each,
+          _isSame(each, machine, account, machineId) ? each.named(name) : each,
       ]),
     );
   }
+
+  /// [paused]: [account] is kept out of the next account agents are moved to, on every computer.
+  Future<void> pause(String machineId, EngineAccount account, bool paused) {
+    return _change(
+      machineId,
+      account.engine,
+      {'action': 'pause', 'id': account.id, 'paused': paused},
+      target: ('pause', account.key ?? (machineId, account.id)),
+      (engine, machine) => engine.having([
+        for (final each in engine.accounts)
+          _isSame(each, machine, account, machineId)
+              ? each.pausedAs(paused)
+              : each,
+      ]),
+    );
+  }
+
+  /// Whether [each], as [machine] lists it, is [account] of [machineId]: by whose it is, or the row itself.
+  static bool _isSame(
+    EngineAccount each,
+    String machine,
+    EngineAccount account,
+    String machineId,
+  ) =>
+      each.key != null && each.key == account.key ||
+      machine == machineId && each.id == account.id;
 
   /// Moves [account] [by] places among the added ones of its engine, as they are shown now.
   Future<void> move(String machineId, EngineAccount account, int by) async {
@@ -406,7 +499,7 @@ class AccountsController extends ChangeNotifier {
     );
     final asked = change.asked;
     _changes.add(change);
-    computer.changeFailed = false;
+    computer.changeRefused = null;
     notifyListeners();
     final answer = _canAsk(machineId)
         ? await _ask(machineId, 'accounts_update', {
@@ -421,7 +514,10 @@ class AccountsController extends ChangeNotifier {
     }
     if (EngineAccounts.listFrom(answer, _now()) == null) {
       _changes.remove(change);
-      computer.changeFailed = true;
+      computer.changeRefused =
+          payload['action'] == 'pause' && answer['error'] == _unknownAction
+          ? _unknownAction
+          : '';
       notifyListeners();
       // It may have been made all the same.
       return _readAfresh(machineId);
@@ -508,12 +604,15 @@ class AccountsController extends ChangeNotifier {
     Map<String, dynamic> answer,
   ) {
     final engines = EngineAccounts.listFrom(answer, _now());
+    // Only a list counts for the minute: once a read got none, Find reads again.
+    if (engines == null) computer.readAt = null;
     if (engines != null) {
+      final now = _now();
       computer
         ..status = AccountsStatus.read
         ..engines = engines
-        ..asked = asked;
-      final now = _now();
+        ..asked = asked
+        ..readAt = now;
       for (final change in _changes) {
         // A computer answers for its own change at once, and for another's only once it has heard of it.
         if (asked > change.asked &&
@@ -600,7 +699,7 @@ class AccountsController extends ChangeNotifier {
     final engines = [
       for (final each in computer.engines)
         switch (left[each.engine]) {
-          final count? => each.withLeft(count),
+          final left? => each.withLeft(left),
           null => each,
         },
     ];
@@ -1006,19 +1105,26 @@ class _Computer {
   List<EngineAccounts> engines = const [];
   AccountsStatus status = AccountsStatus.reading;
 
-  /// When the list that is shown was asked for.
+  /// When the list that is shown was asked for, and when it came.
   int asked = 0;
+  DateTime? readAt;
 
   /// The reading on its way, and how many there were.
   Future<void>? reading;
   int turn = 0;
-  bool changeFailed = false;
+
+  /// Why the last change was not kept: [_unknownAction], else `''`. Null: it was, or none was made since the page came
+  /// in front.
+  String? changeRefused;
 
   /// The count of agents left to move on its way, and whether a change came meanwhile.
   bool leftReading = false, leftOwed = false;
 }
 
-/// A rename, a move or a pick, shown on every computer that has the account until that computer has said it itself.
+/// What a computer answers an action it doesn't know.
+const _unknownAction = 'INVALID_REQUEST';
+
+/// A rename, a Pause, a move or a pick, shown on every computer that has the account until that computer has said it itself.
 class _Change {
   _Change({
     required this.machineId,
@@ -1053,7 +1159,7 @@ class _Change {
       listEquals(_said(engine), _said(on(engine, machineId)));
 
   static List<Object?> _said(EngineAccounts engine) => [
-    for (final each in engine.accounts) (each.id, each.name),
+    for (final each in engine.accounts) (each.id, each.name, each.paused),
   ];
 }
 

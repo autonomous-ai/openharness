@@ -1,9 +1,9 @@
 /**
  * What the accounts service keeps, in two files of this computer, and the one writer of both:
  * - `accounts.json`: the account folders, whose each was when last read, the one in use, the removed; by key, the names,
- *   places and numbers (shared.ts), also of accounts only other computers have; the limits set aside here, and when one
- *   was last picked; and what each linked computer last said. An account is its key there: no email, organization, plan
- *   or login.
+ *   places, numbers and Pauses (shared.ts), also of accounts only other computers have; the limits set aside here, and
+ *   when one was last picked; and what each linked computer last said. An account is its key there: no email,
+ *   organization, plan or login.
  * - `accounts-state.json`: the cooldowns, of each agent the stops that were answered, its switch under way and when the
  *   person picked an account for it, and the last of what happened to the agents (events.ts).
  *
@@ -32,7 +32,7 @@ import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
 } from './shared.js'
 import type {
-  Account, AccountEngine, Cooldown, Heard, LimitWindow, SharedAccount, Stop, SwitchBy, SwitchRecord, SwitchWhy, UsageWindow,
+  Account, AccountEngine, Batch, Cooldown, Heard, LimitWindow, SharedAccount, Stop, SwitchBy, SwitchRecord, SwitchWhy, UsageWindow,
 } from './types.js'
 
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
@@ -104,6 +104,12 @@ export interface AccountStore {
   order(engine: AccountEngine, ids: readonly string[]): Promise<SharedAccount[] | null>
   /** Null also for a name no computer would keep. */
   rename(id: string, name: string | null): Promise<SharedAccount[] | null>
+  /** Pauses or resumes the account [key], by key: the Pause is the account's, not its folder's. Answers the record it
+   *  changed, for the other computers. One with no record yet, as System default's may have, is given one as an added
+   *  account is, last with the next number, so that the other computers know it by name (#5904). */
+  pause(engine: AccountEngine, key: string, paused: boolean): Promise<SharedAccount[]>
+  /** The keys of [engine]'s accounts that are paused. */
+  paused(engine: AccountEngine): ReadonlySet<string>
   shared(): SharedAccount[]
   /** What an account shows, also one that is on no folder here. Null: it was never added on any computer. */
   known(engine: AccountEngine, key: string): { name: string | null; number: number } | null
@@ -145,6 +151,10 @@ export interface AccountStore {
   events(now: number): KeptEvent[]
   /** The number of the last one that was kept, also once it has gone. */
   seq(): number
+  /** Each engine's Move all, for a day at most (#5820). */
+  moves(now: number): Batch[]
+  /** In place of that engine's. Null: it has none. */
+  keepMove(engine: AccountEngine, batch: Batch | null): Promise<void>
   /** [agentIds]: those that are there. What is kept of any other goes. */
   onlyAgents(agentIds: readonly string[]): Promise<void>
   /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay
@@ -191,7 +201,7 @@ interface Accounts {
 interface PickedFor { agentId: string; at: number }
 /** An answered stop, until it would count no more. */
 interface Handled { id: string; agentId: string; until: number }
-interface State { cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[]; events: KeptEvent[]; seq: number }
+interface State { cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[]; moves: Batch[]; events: KeptEvent[]; seq: number }
 
 export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore {
   const accounts = stateFile<Accounts>(join(dataDir, ACCOUNTS_FILE), (value) => accountsFrom(value, deps))
@@ -326,6 +336,23 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       // Also when it reads the same: another computer may have given another since, and this is the later word.
       return put(draft, [{ ...row, name: { value: typed, at: changeAt(deps.now(), row.name?.at) } }])
     }),
+    pause: (engine, key, paused) => change(accounts, (draft) => {
+      const now = deps.now()
+      const known = draft.accounts.find((each) => each.engine === engine && each.key === key)
+      if (known) {
+        // Also when it reads the same: another computer may have said otherwise since, and this is the later word.
+        return put(draft, [{ ...known, paused: { value: paused, at: changeAt(now, known.paused?.at) } }])
+      }
+      const made: SharedAccount = {
+        engine, key, place: lastPlace(draft, engine, now), number: nextNumber(draft, engine, now),
+        paused: { value: paused, at: now },
+      }
+      draft.accounts.push(made)
+      forgetOldest(draft)
+      return [made]
+    }),
+    paused: (engine) => new Set(accounts.kept().accounts
+      .filter((each) => each.engine === engine && each.paused?.value).map((each) => each.key)),
     shared: () => accounts.kept().accounts,
     known: (engine, key) => {
       const from = accounts.kept()
@@ -414,6 +441,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       draft.handled = [...draft.handled.filter((each) => each.id !== id && each.until > now), { id, agentId, until: untilOf(stop) }].slice(-AGENTS_MAX)
     }),
     switches: (now) => state.kept().switches.filter((each) => now - each.at < SWITCH_MS),
+    moves: (now) => state.kept().moves.filter((each) => now - each.at < SWITCH_MS),
+    keepMove: (engine, batch) => change(state, (draft) => {
+      draft.moves = [...draft.moves.filter((each) => each.engine !== engine), ...batch ? [batch] : []]
+    }),
     saveSwitch: (record) => change(state, (draft) => {
       const at = draft.switches.findIndex((each) => each.agentId === record.agentId)
       draft.switches = newestAgents(at < 0 ? [...draft.switches, record] : draft.switches.with(at, record))
@@ -595,14 +626,14 @@ function becomes(folder: Folder, key: string | null, now: number): void {
 /** Gives [folder] a row when it has none: last in the order, with the next number. */
 function stand(draft: Accounts, folder: Folder, now: number): void {
   if (rowOf(draft, folder)) return
-  const places = records(draft, folder.engine).map((each) => each.place.value)
   delete folder.account
-  folder.own = {
-    // Added in the same moment, or after one whose computer's clock is ahead, it is last all the same.
-    place: { value: Math.max(now, ...places.map((place) => place + 1)), at: 0 },
-    number: nextNumber(draft, folder.engine, now),
-  }
+  folder.own = { place: lastPlace(draft, folder.engine, now), number: nextNumber(draft, folder.engine, now) }
 }
+
+/** Last in the order, and nobody dragged it. Added in the same moment, or after one whose computer's clock is ahead, it
+ *  is last all the same. */
+const lastPlace = (draft: Accounts, engine: AccountEngine, now: number): SharedAccount['place'] =>
+  ({ value: Math.max(now, ...records(draft, engine).map((each) => each.place.value + 1)), at: 0 })
 
 const nextNumber = (draft: Accounts, engine: AccountEngine, now: number): SharedAccount['number'] =>
   ({ value: Math.max(0, ...numbersOf(records(draft, engine)).values()) + 1, at: now })
@@ -641,7 +672,8 @@ const idOf = ({ engine, key }: SharedAccount): string => `${engine} ${key}`
 /** Past SHARED_MAX of an engine, those on no folder here go, the longest unchanged first. */
 function forgetOldest(draft: Accounts): void {
   const here = new Set(draft.folders.filter((folder) => !folder.removed).flatMap(({ key, account }) => [key, account]))
-  const changedAt = ({ name, place, number }: SharedAccount) => Math.max(name?.at ?? 0, place.at, number.at)
+  const changedAt = ({ name, place, number, paused }: SharedAccount) =>
+    Math.max(name?.at ?? 0, place.at, number.at, paused?.at ?? 0)
   for (const engine of ENGINES) {
     const all = draft.accounts.filter((each) => each.engine === engine)
     const oldest = all.filter((each) => !here.has(each.key)).sort((a, b) => changedAt(a) - changedAt(b))
@@ -724,7 +756,23 @@ const stateFrom = (value: Record<string, unknown>, now: number): State => ({
     return isId(id) && isId(agentId) && isTime(until, ANY_TIME) ? [{ id, agentId, until }] : []
   }),
   switches: items(value.switches).flatMap((entry) => switchFrom(entry) ?? []),
+  moves: ENGINES.flatMap((engine) => items(value.moves).flatMap((entry) => moveFrom(entry) ?? []).filter((each) => each.engine === engine).slice(0, 1)),
 })
+
+/** A Move all, each of its lists to the queue's bound. A reason is a word: a later version may know another. */
+function moveFrom(entry: unknown): Batch | null {
+  const { engine, moveId, to, at, now, waiting, asked, moved, stayed } = fields(entry)
+  if (!isEngine(engine) || !isId(moveId) || !isId(to) || !isTime(at, ANY_TIME) || asked !== null && !isId(asked)) return null
+  if (typeof now !== 'boolean') return null
+  const ids = (value: unknown): string[] => items(value).filter(isId).slice(0, AGENTS_MAX)
+  return {
+    engine, moveId, to, at, now, waiting: ids(waiting), asked, moved: ids(moved),
+    stayed: items(stayed).flatMap((each) => {
+      const { agentId, why } = fields(each)
+      return isId(agentId) && typeof why === 'string' && /^[a-z_]{1,32}$/.test(why) ? [{ agentId, why: why as SwitchWhy }] : []
+    }).slice(0, AGENTS_MAX),
+  }
+}
 
 function switchFrom(entry: unknown): SwitchRecord | null {
   const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at, now, interrupted } = fields(entry)

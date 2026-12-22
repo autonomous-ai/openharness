@@ -12,7 +12,7 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { LOOK_MS } from './answered.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
 import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore, type NewEvent } from './store.js'
-import type { AccountEngine, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
+import type { AccountEngine, Batch, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
 
 /** A folder on a volume that does not answer: a look at it ends when [answer] is called. */
 const silent = vi.hoisted(() => ({ folder: '', looks: 0, answer: () => {} }))
@@ -716,6 +716,86 @@ describe('what another computer tells of an account', () => {
   })
 })
 
+describe('a Pause', () => {
+  const pausedKeys = (store: AccountStore, engine: AccountEngine = 'claude') => [...store.paused(engine)]
+
+  it('pause sets it, paused lists it, and Resume takes it off, also after the store is opened again from its file', async () => {
+    const store = await started('a', 'b')
+    await store.setKey(id(store, 'a'), W)
+    await store.setKey(id(store, 'b'), X)
+    const was = store.shared().find((each) => each.key === W)
+    const [paused] = await store.pause('claude', W, true)
+    expect(paused).toEqual({ ...was, paused: { value: true, at: now } })
+    expect(store.shared()).toContainEqual(paused)
+    expect([pausedKeys(store), pausedKeys(store, 'codex'), pausedKeys(opened())]).toEqual([[W], [], [W]])
+    now += HOUR
+    const [resumed] = await store.pause('claude', W, false)
+    expect(resumed.paused).toEqual({ value: false, at: now })
+    expect([pausedKeys(store), pausedKeys(opened())]).toEqual([[], []])
+    // Nothing else of the account changed: its row is as it was.
+    expect(rows(store)).toEqual([['default', null, null], ['a', null, 1], ['b', null, 2]])
+  })
+
+  it('pausing System default with no record makes one: the next number, last place, a place time of 0', async () => {
+    const store = await started('a')
+    await store.setKey(id(store, 'a'), W)
+    await store.setKey(defaultId(), X)
+    expect(store.known('claude', X)).toBeNull()
+    const made = await store.pause('claude', X, true)
+    expect(made).toEqual([{
+      engine: 'claude', key: X, place: { value: NOW + 1, at: 0 }, number: { value: 2, at: NOW }, paused: { value: true, at: NOW },
+    }])
+    expect(store.shared()).toContainEqual(made[0])
+    expect(store.known('claude', X)).toEqual({ name: null, number: 2 })
+    expect(rows(store)).toEqual([['default', null, null], ['a', null, 1]])
+    link('claude', folder('b'))
+    await store.add('claude', join(home, 'b'))
+    expect(rows(store).at(-1)).toEqual(['b', null, 3])
+  })
+
+  it('pausing an account that reads the same is written again, at a later time', async () => {
+    const store = await started('a')
+    await store.setKey(id(store, 'a'), W)
+    await store.pause('claude', W, true)
+    // Resumed on a computer whose clock is an hour ahead, then paused here again: this is the later word.
+    await store.hear([{ ...store.shared()[0], paused: { value: false, at: now + HOUR } }], now)
+    now += 10
+    expect((await store.pause('claude', W, true))[0].paused).toEqual({ value: true, at: NOW + HOUR + 1 })
+    await store.hear([{ ...store.shared()[0], paused: { value: false, at: NOW + HOUR } }], now)
+    expect(pausedKeys(store)).toEqual([W])
+    now += 10
+    const before = store.shared()[0].paused!.at
+    expect((await store.pause('claude', W, true))[0].paused).toEqual({ value: true, at: before + 1 })
+  })
+
+  it('a record heard without paused keeps it, and hear answers no change for it', async () => {
+    const store = await started('a')
+    await store.setKey(id(store, 'a'), W)
+    const [paused] = await store.pause('claude', W, true)
+    // As an older computer, which knows no Pause, sends the record it holds.
+    const { paused: _paused, ...older } = paused
+    const before = written()
+    expect(await store.hear([older], now)).toEqual([])
+    expect(written()).toBe(before)
+    const renamed = { ...older, name: { value: 'Work', at: now + 1 } }
+    expect(await store.hear([renamed], now)).toEqual([{ ...renamed, paused: paused.paused }])
+    expect(pausedKeys(store)).toEqual([W])
+  })
+
+  it('a Pause counts as a change for forgetOldest: past 64, a record paused last is kept before an older one', async () => {
+    const store = await started()
+    const many = Array.from({ length: SHARED_MAX }, (_, i) => record(keyOf(i), { number: { value: i + 1, at: NOW + 10 + i } }))
+    await store.hear(many, now)
+    now = NOW + 900
+    await store.pause('claude', keyOf(0), true)
+    await store.hear([record(keyOf(SHARED_MAX), { number: { value: SHARED_MAX + 1, at: NOW + 500 } })], now)
+    const kept = store.shared().map((each) => each.key)
+    expect(kept).toHaveLength(SHARED_MAX)
+    expect(kept).toContain(keyOf(0))
+    expect(kept).not.toContain(keyOf(1))
+  })
+})
+
 describe('cooldowns', () => {
   it('for one limit the later end wins, whichever comes first', async () => {
     const early = cooldown(W), late = cooldown(W, { until: NOW + 2 * HOUR })
@@ -917,7 +997,7 @@ describe('what happened to the agents', () => {
     expect([store.events(now), store.seq(), store.limits(now), store.pickedAt('agent-1')]).toEqual([[], 0, [cooldown(W)], NOW])
     await store.happened([happened()])
     // An older version finds all it had as it was, and leaves out what it doesn't know with its next change.
-    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, events: [{ seq: 1, ...happened() }], seq: 1 })
+    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, moves: [], events: [{ seq: 1, ...happened() }], seq: 1 })
     write(before)
     expect([opened().events(now), opened().seq()]).toEqual([[], 0])
   })
@@ -1002,6 +1082,46 @@ describe('what the switch keeps', () => {
     }
     await store.endSwitch('agent-1')
     expect(opened().switches(now).map((one) => one.agentId)).toEqual(['agent-2'])
+  })
+
+  // Move all (#5820): the batch each engine has under way, so that a daemon that restarts goes on with it.
+  const batch = (over: Partial<Batch> = {}): Batch => ({
+    engine: 'claude', moveId: 'move-1', to: 'acc-l', at: NOW, now: false, waiting: ['agent-2', 'agent-3'], asked: 'agent-1', moved: [], stayed: [], ...over,
+  })
+
+  it('one Move all for each engine, over a restart too; one of more than a day ago is none, and an ended one is dropped', async () => {
+    const store = await started()
+    await store.keepMove('claude', batch())
+    await store.keepMove('claude', batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }))
+    await store.keepMove('codex', batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed: [{ agentId: 'agent-9', why: 'draft' }] }))
+    for (const each of [store, opened()]) {
+      expect(each.moves(now)).toEqual([
+        batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }),
+        batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed: [{ agentId: 'agent-9', why: 'draft' }] }),
+      ])
+      expect(each.moves(NOW + 24.5 * HOUR).map((one) => one.engine)).toEqual(['codex'])
+    }
+    await store.keepMove('claude', null)
+    expect(opened().moves(now).map((one) => one.engine)).toEqual(['codex'])
+  })
+
+  it('reads a kept Move all within its bounds: a record out of them is dropped, and so is an agent past 256', async () => {
+    const store = await started()
+    await store.keepMove('claude', batch())
+    const many = Array.from({ length: 300 }, (_, i) => `agent-${i}`)
+    const state = kept()
+    state.moves = [
+      { ...batch(), waiting: many, moved: many, stayed: [...many.map((agentId) => ({ agentId, why: 'busy' })), { agentId: 'x', why: 'Not A Word' }] },
+      { ...batch({ engine: 'codex' }), moveId: '' },
+      { ...batch({ engine: 'codex' }), to: 7 },
+      { ...batch({ engine: 'codex' }), asked: 3 },
+      { ...batch({ engine: 'codex' }), now: 'yes' },
+      'nonsense',
+    ]
+    writeFileSync(file('accounts-state.json'), JSON.stringify(state), { mode: 0o600 })
+    const [read, ...rest] = opened().moves(now)
+    expect(rest).toEqual([])
+    expect([read.waiting.length, read.moved.length, read.stayed.length, read.stayed.at(-1)]).toEqual([256, 256, 256, { agentId: 'agent-255', why: 'busy' }])
   })
 
   it('a switch the person said Now to, and its Esc, over a restart too', async () => {

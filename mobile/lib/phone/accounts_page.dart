@@ -363,7 +363,12 @@ class _ComputerAccounts extends StatelessWidget {
           Semantics(
             container: true,
             liveRegion: true,
-            child: _Line(changeError(_name), isError: true),
+            child: _Line(
+              accounts.changeNeedsUpdate(_id)
+                  ? updateLine(_name)
+                  : changeError(_name),
+              isError: true,
+            ),
           ),
         if (isAway)
           const _Line('Offline')
@@ -390,8 +395,20 @@ class _ComputerAccounts extends StatelessWidget {
                   const SizedBox(height: 8),
                   SettingsGroup(
                     children: [
-                      for (final account in engine.accounts)
+                      for (final account in engine.accounts) ...[
                         _row(context, engine, account),
+                        if (engine.moving case final moving?
+                            when moving.to == account.id)
+                          _MoveLine(
+                            moving: moving,
+                            to: accountName(account),
+                            nameOf: (agentId) =>
+                                accounts.agentNameOf(_id, agentId),
+                            onStop: () => unawaited(
+                              accounts.stopMoving(_id, engine.engine),
+                            ),
+                          ),
+                      ],
                       for (final account in engine.notHere)
                         MergeSemantics(child: _elsewhere(engine, account)),
                     ],
@@ -463,13 +480,17 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final actions = _actions(context, engine, account);
+    final detail = [
+      if (account.paused) kPaused,
+      ?usageLine(account, accounts.usageOf(account), DateTime.now()),
+    ].join(' · ');
     final idle = adding == null;
     // The computer signs in to an added account alone.
     final signsIn =
         !account.isDefault && account.state == AccountState.signedOut;
     final row = SettingsRow(
       title: accountTitle(account),
-      detail: usageLine(account, accounts.usageOf(account), DateTime.now()),
+      detail: detail.isEmpty ? null : detail,
       value: account.id == engine.newAgents ? kActive : null,
       // Under the words, as an account on another computer has it: at the row's right it cuts the name on a small
       // phone at a large text size.
@@ -546,6 +567,80 @@ class _ComputerAccounts extends StatelessWidget {
     );
   }
 
+  /// Use, asking first whether the agents running on other accounts go too (#5820). With none, or a Harness too old to
+  /// name them, it asks nothing.
+  Future<void> _use(
+    BuildContext context,
+    EngineAccounts engine,
+    EngineAccount account,
+  ) async {
+    final count = engine.toMove(account).length;
+    final move = count == 0
+        ? false
+        : await _ask(
+            context,
+            title: useOnTitle(account, _name),
+            line: runningElsewhereLine(count, account),
+            choices: const [(kNewOnly, false), (kMoveAll, true)],
+          );
+    if (move == null) return;
+    await accounts.use(_id, account);
+    if (move) await accounts.moveAllHere(_id, account);
+  }
+
+  Future<void> _moveAll(
+    BuildContext context,
+    EngineAccounts engine,
+    EngineAccount account,
+  ) async {
+    final ids = engine.toMove(account);
+    final working = accounts.workingOf(_id, ids);
+    final now = await _ask(
+      context,
+      title: moveAllTitle(ids.length, account),
+      line: workingLine(working),
+      choices: working == 0
+          ? const [(kMove, false)]
+          : const [(kWhenIdle, false), (kNow, true)],
+    );
+    if (now == null) return;
+    await accounts.moveAllHere(_id, account, now: now);
+  }
+
+  /// Null: Cancel.
+  Future<bool?> _ask(
+    BuildContext context, {
+    required String title,
+    required String line,
+    required List<(String, bool)> choices,
+  }) async {
+    // Its computer may have left the account under the sheet.
+    if (!context.mounted) return null;
+    return showAppDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(line),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text(kCancel),
+          ),
+          for (final (i, (label, value)) in choices.indexed)
+            i == choices.length - 1
+                ? FilledButton(
+                    onPressed: () => Navigator.of(context).pop(value),
+                    child: Text(label),
+                  )
+                : TextButton(
+                    onPressed: () => Navigator.of(context).pop(value),
+                    child: Text(label),
+                  ),
+        ],
+      ),
+    );
+  }
+
   /// What can be done with [account] from here.
   List<PhoneSheetAction> _actions(
     BuildContext context,
@@ -553,14 +648,24 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final place = engine.accounts.indexOf(account);
+    final limit = limitLine(account, DateTime.now());
     return [
       if (account.canUse && account.id != engine.newAgents)
         PhoneSheetAction(
           icon: LucideIcons.check300,
           label: useOnLabel(_name),
-          onTap: () => unawaited(accounts.use(_id, account)),
+          onTap: () => unawaited(_use(context, engine, account)),
         ),
-      if (!account.isDefault) ...[
+      if (account.canUse && engine.toMove(account).isNotEmpty)
+        PhoneSheetAction(
+          icon: LucideIcons.arrowRightLeft300,
+          label: kMoveAllHere,
+          // At its limit it is dimmed, with its reset.
+          enabled: limit == null,
+          value: limit,
+          onTap: () => unawaited(_moveAll(context, engine, account)),
+        ),
+      if (!account.isDefault)
         PhoneSheetAction(
           icon: LucideIcons.pencil300,
           label: kRename,
@@ -579,6 +684,14 @@ class _ComputerAccounts extends StatelessWidget {
             );
           },
         ),
+      // Whose it is: System default's too. One with none is nobody's account to keep out.
+      if (account.key != null)
+        PhoneSheetAction(
+          icon: account.paused ? LucideIcons.play300 : LucideIcons.pause300,
+          label: account.paused ? kResume : kPause,
+          onTap: () => unawaited(accounts.pause(_id, account, !account.paused)),
+        ),
+      if (!account.isDefault) ...[
         // One whose folder is gone has nowhere to sign in.
         if (account.state != AccountState.missing)
           PhoneSheetAction(
@@ -601,6 +714,57 @@ class _ComputerAccounts extends StatelessWidget {
           ),
       ],
     ];
+  }
+}
+
+/// Move all's progress to one account, under its row, with Stop; once it ended, what it came to, with each agent that
+/// stayed and why (#5820).
+class _MoveLine extends StatelessWidget {
+  const _MoveLine({
+    required this.moving,
+    required this.to,
+    required this.nameOf,
+    required this.onStop,
+  });
+
+  final MoveAll moving;
+  final String to;
+  final String? Function(String agentId) nameOf;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    final style = TextStyle(color: AppPalette.textSecondary, fontSize: 13);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+      child: moving.ended
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  movedLine(moving.moved.length, moving.stayed.length),
+                  style: style,
+                ),
+                for (final (:agentId, :why) in moving.stayed)
+                  Text(
+                    '${nameOf(agentId) ?? kAnAgent}: ${stayedWhy(why, to)}',
+                    style: style,
+                  ),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(movingLeft(moving.left), style: style),
+                  ),
+                ),
+                TextButton(onPressed: onStop, child: const Text(kStop)),
+              ],
+            ),
+    );
   }
 }
 

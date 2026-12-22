@@ -7,7 +7,7 @@
 //     migrate-db's and docs-pass's pages; page-working-start: auth-refactor's before its first step (no live step, no
 //     count);
 //     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with eleven more lines after a 2-row drag;
-//     talk-listening, talk-sending: Talk from auth-refactor's page, 7 s in, before and after the send tap;
+//     talk-listening, talk-sending: Talk from auth-refactor's page, 8 s in, before and after the send tap;
 //     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
 //     overview-ghostty: page 1 under Ghostty;
 //     overview-99: the Overview of 7 agents under Harness, its count drawn as 99 (the roster holds 32; the column's
@@ -35,6 +35,7 @@
 
 // A fixed clock, so the working clock and the ages read the same on every run.
 #define NOW 1000000u
+#define TALK_MS (MAX_TALK_WAVE * MAX_TALK_WAVE_MS)   // Talk's fixtures: one sample a bar, the wave full
 
 static pod_model_t m;
 static max_feed_t f;
@@ -138,8 +139,12 @@ static const char *needs(const char *name)
                          "of logins last week. · Suggest: keep it");
     ht_need_t rate = need("n2", "rate-limiter", "codex", HT_NEED_CARD, HT_NEED_VOICE, "",
                           "Limit by user or by IP? By user is fairer to teams behind one office IP.");
-    const ht_need_t perm = need("n3", "auth-refactor", "claude", HT_NEED_WAIT, 0, "Orca",
-                                "Claude needs your permission to use Bash: npm publish --tag next");
+    ht_need_t perm = need("n3", "auth-refactor", "claude", HT_NEED_WAIT, 0, "Orca",
+                          "Claude needs your permission to use Bash: npm publish --tag next");
+    // How long ago each was asked, as the daemon's ageSeconds (#5973): the card's corner reads 4m, 2m and 1h.
+    fix.age_s = 240;
+    rate.age_s = 120;
+    perm.age_s = 3600;
     max_feed_needs_on(&f, true, true, false);
     if (!strcmp(name, "bell-2")) {   // two rows that wait in Notices: neither takes the glass
         fix.take = rate.take = false;
@@ -186,6 +191,7 @@ static const char *needs(const char *name)
     // Claude Code's usage-limit menu (#5326) on a pane row, as the daemon words it (cli limitMenu.ts).
     ht_need_t menu = need("u1", "firmware-pro", "claude", HT_NEED_PANE, HT_NEED_PICK, "",
                           "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    menu.age_s = 1800;
     static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
     for (int i = 0; i < 3; i++) {
         menu.opt[i].key = (uint8_t)i;
@@ -224,11 +230,11 @@ static const char *needs(const char *name)
         if (max_feed_talk_tap(&f, false, false, T_PRESS + 3000) != MAX_TALK_DO_SEND) return "the tap did not send";
         max_feed_voice_result(&f, true, false, "Didn't catch that", T_PRESS + 4000);
     }
-    if (!strcmp(name, "card-reply-talk")) {   // as talk(): 7 s in, at the same spread of levels
-        if (!reply(NOW - 7000)) return "the Reply is not listening";
-        for (unsigned k = 1; k <= 70; k++)
+    if (!strcmp(name, "card-reply-talk")) {   // as talk(): a whole wave in, at the same spread of levels
+        if (!reply(NOW - TALK_MS)) return "the Reply is not listening";
+        for (unsigned k = 1; k <= MAX_TALK_WAVE; k++)
             max_feed_talk_tick(&f, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)},
-                               NOW - 7000 + k * 100);
+                               NOW - TALK_MS + k * MAX_TALK_WAVE_MS);
     }
     max_feed_card_tick(&f, NOW);
     max_feed_screen(&f, &screen);
@@ -336,16 +342,18 @@ static const char *tabs_page(const char *name)
                : "the tab picker is not on the glass";
 }
 
-// Talk from the open page: the mic opens 7 s before now, then a render step every 100 ms hears the speech trace, so
-// the wave and the clock read the same on every run. False when Talk is not listening.
+// Talk from the open page: the mic opens a whole wave before now (8 s), then a render step every 100 ms hears the
+// speech trace, so every bar holds a level and the wave and the clock read the same on every run. False when Talk is
+// not listening.
 static bool talk(void)
 {
-    if (max_talk_start(&f.talk, pod_model_find(&m, f.page_agent), false, NOW - 7000) != MAX_TALK_DO_BEGIN)
+    if (max_talk_start(&f.talk, pod_model_find(&m, f.page_agent), false, NOW - TALK_MS) != MAX_TALK_DO_BEGIN)
         return false;
-    max_talk_begun(&f.talk, true, NOW - 7000);
-    max_talk_tick(&f.talk, &(max_voice_t){.open = true}, NOW - 7000);
-    for (unsigned k = 1; k <= 70; k++)
-        max_talk_tick(&f.talk, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)}, NOW - 7000 + k * 100);
+    max_talk_begun(&f.talk, true, NOW - TALK_MS);
+    max_talk_tick(&f.talk, &(max_voice_t){.open = true}, NOW - TALK_MS);
+    for (unsigned k = 1; k <= MAX_TALK_WAVE; k++)
+        max_talk_tick(&f.talk, &(max_voice_t){.open = true, .heard = true, .envelope = speech(k)},
+                      NOW - TALK_MS + k * MAX_TALK_WAVE_MS);
     return f.talk.phase == MAX_TALK_LISTENING;
 }
 
@@ -436,7 +444,7 @@ int main(int argc, char **argv)
     if (!strcmp(name, "recap-scrolled")) {   // a 2-row drag on the box, clamped by the rows of the frame drawn first
         max_feed_screen(&f, &screen);
         max_view(&s, &screen, NOW, &hits);
-        if (!max_feed_recap_drag(&f, "flaky-e2e", true, 96, hits.recap_rows)) {
+        if (!max_feed_recap_drag(&f, "flaky-e2e", true, 2 * MAX_RECAP_PITCH, hits.recap_rows)) {
             fprintf(stderr, "max_render: the recap did not scroll (%d rows)\n", hits.recap_rows);
             return 1;
         }
