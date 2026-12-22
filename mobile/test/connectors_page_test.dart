@@ -634,6 +634,29 @@ void main() {
       await finish(tester, app);
     });
 
+    testWidgets('a port taken on this phone says so, and opens no page', (
+      tester,
+    ) async {
+      final port = (await tester.runAsync(_freePort))!;
+      final taken = (await tester.runAsync(
+        () => ServerSocket.bind(_v4, port),
+      ))!;
+      addTearDown(() => tester.runAsync(taken.close));
+      final app = await connect(tester, port, state: 'st4te');
+      final busy =
+          'Port $port is busy on this phone. Close other apps and try again.';
+      await until(
+        tester,
+        'the page opened, or a line',
+        () => calls('launch') > 0 || find.text(busy).evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text(busy), findsOneWidget);
+      expect(calls('launch'), 0);
+      expect(app.actions, isNot(contains('flow')));
+    });
+
     testWidgets(
       "a page that names no state is not listened for, and says it can't finish here",
       (tester) async {
