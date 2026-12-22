@@ -387,11 +387,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     limitsHeard()
   }
 
-  /** What they hold may change a choice, whenever it comes. */
+  /** What they hold may change a choice, whenever it comes: then, and only then, it is made again (#5999). */
   const askOthers = async (olderThanMs?: number): Promise<void> => {
-    await exchange.ask(olderThanMs)
-    choices.again()
-    limitsHeard()
+    if (await exchange.ask(olderThanMs)) {
+      choices.again()
+      limitsHeard()
+    }
     toldDials()
   }
 
@@ -957,8 +958,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),
     ...own('accounts_sync', async (payload) => {
-      const answer = await exchange.take(payload)
-      if (payload.cooldowns !== undefined) {
+      // A limit told again that is here already changes no choice (#5999).
+      const { answer, changed } = await exchange.take(payload)
+      if (changed) {
         choices.again()
         limitsHeard()
       }

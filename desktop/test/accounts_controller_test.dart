@@ -901,7 +901,7 @@ void main() {
       });
     });
 
-    test('and whose line dropped before its list came is read at once', () {
+    test('and whose line dropped before its list came is read a minute after it was asked for', () {
       fakeAsync((async) {
         final f = _Fixture();
         f.controller.addListener(() {});
@@ -910,13 +910,17 @@ void main() {
         f.controller.machineGone('studio');
         f.asked.single.answer.complete(const {'error': 'UNREACHABLE'});
         f.controller.machineConnected('studio');
+        expect(f.lists, hasLength(1));
+        at(async, connectEvery - const Duration(seconds: 3));
         expect(f.lists, hasLength(2));
-        // Its window here only reconnected, with no word that it went.
+        // Its window here only reconnected, with no word that it went: the list on its way is waited for.
+        at(async, connectEvery);
+        f.controller.machineConnected('studio');
+        expect(f.lists, hasLength(2));
         f.asked.last.answer.complete(const {'error': 'UNREACHABLE'});
         async.flushMicrotasks();
-        f.controller.machineConnected('studio');
         expect(f.lists, hasLength(3));
-        // Answered, the minute counts.
+        // Answered, the minute counts all the same.
         f.asked.last.answer.complete(_list([_default]));
         async.flushMicrotasks();
         f.controller.machineGone('studio');
