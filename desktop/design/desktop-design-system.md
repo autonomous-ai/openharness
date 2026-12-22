@@ -648,6 +648,18 @@ and Codex agents, on a computer with two or more accounts of that engine. It
 is asked once as the menu opens (`accounts_list {agentId}`), never on a timer;
 with no answer, or one that names no account, there is no row.
 
+**Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
+`mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
+automatically`, first on Settings ▸ Accounts, in its own group: a `SettingsRow` with
+the same line, the amber `Beta` tag and the platform's own switch at the right, and
+the warning under it in warning ink after a 14-point triangle mark. The same
+`switch_accounts` experiment, read straight from the backend as the page comes in
+front, on a pull, and at `desk_changed` while the page is open. A tap shows the new
+state at once; a refused write turns it back, with the Desktop's words in error ink
+and `Refresh`. Until it is read, and from a backend without it, nothing is drawn.
+Each engine's line over its accounts says `Moving 3 agents` at the right while its
+agents move on that computer, in secondary tabular figures, asked as on the Desktop.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
@@ -1277,7 +1289,8 @@ refused write turns it back, with the reason in error ink and `Refresh`. Until t
 account's experiments are read, and from a backend without it, nothing is drawn.
 While agents move, an engine's heading says how many are left, `Moving 3 agents`, in
 secondary tabular figures; with none, nothing. While the page is open, each change of
-an agent's account on a computer asks that computer for the count alone.
+an agent's account on a computer asks that computer for the count alone. The phone's
+Accounts page has both, as under Phone.
 
 Under `This machine`, each engine has its heading with `Add account` at the right,
 which starts a sign-in at once (an account comes by a sign-in alone, never from a
