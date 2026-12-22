@@ -638,7 +638,8 @@ class _ConfirmDialogState extends State<_ConfirmDialog> {
         label: title,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
-          child: Padding(
+          // Scrolls: a long name at the largest text overflowed every question on a small phone.
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
