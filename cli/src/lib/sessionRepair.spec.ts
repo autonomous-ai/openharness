@@ -1041,7 +1041,7 @@ describe('Claude Code\'s Linux process record (procStart in clock ticks)', () =>
   const TICKS = 29_114_338
   const identity = (startTicks?: number) => ({ pid: 77, executable: 'claude', startMarker: new Date(STARTED_AT).toUTCString(),
     ...(startTicks === undefined ? {} : { startTicks }) })
-  async function find(fields: Record<string, unknown>, startTicks: number | undefined = TICKS) {
+  async function find(fields: Record<string, unknown>, startTicks: number | null = TICKS) {
     const home = tempRoot(); const root = join(home, 'projects')
     // A busy project: a scan by folder alone names neither, so only the record can.
     writeTranscript(root, 'project', id, CWD, STARTED_AT)
@@ -1051,7 +1051,7 @@ describe('Claude Code\'s Linux process record (procStart in clock ticks)', () =>
     writeFileSync(join(home, 'sessions', '77.json'), JSON.stringify({ pid: 77, sessionId: id, cwd: CWD, startedAt: STARTED_AT + 900,
       procStart: String(TICKS), version: '2.1.354', kind: 'interactive', status: 'idle', ...fields }))
     const { findLiveSession, processSessionEvidence } = await load(root)
-    return { found: findLiveSession('claude', CWD, STARTED_AT, { pid: 77, bornOnly: true, expectedProcess: identity(startTicks) }), processSessionEvidence }
+    return { found: findLiveSession('claude', CWD, STARTED_AT, { pid: 77, bornOnly: true, expectedProcess: identity(startTicks ?? undefined) }), processSessionEvidence }
   }
 
   it('finds the session a record in ticks names for this process, by its own ticks', async () => {
@@ -1068,7 +1068,7 @@ describe('Claude Code\'s Linux process record (procStart in clock ticks)', () =>
     await expect((await find({ pid: 78 })).found).resolves.toBeNull()
   })
 
-  it.each([['no ticks to compare', undefined, {}], ['ticks past a safe integer', TICKS, { procStart: '9'.repeat(16) }]] as const)(
+  it.each([['no ticks to compare', null, {}], ['ticks past a safe integer', TICKS, { procStart: '9'.repeat(16) }]] as const)(
     'holds the identity with %s, as before', async (_, ticks, fields) => {
       await expect((await find(fields, ticks)).found).rejects.toThrow('Conversation identity is held')
     })
