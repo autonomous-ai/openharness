@@ -658,6 +658,14 @@ test('a roster not in its one form lists no one: a duplicate or escaped name cou
       assert.match(r.stderr, /the roster is not in its one form/);
     } finally { saveRoster(good); }
   }
+  // A sound key whose last byte has its top bit set (x's sign) is a key: the weak-key check clears that bit only to compare.
+  let high;
+  do high = generateKeyPairSync('ed25519'); while (!(Buffer.from(high.publicKey.export({ format: 'jwk' }).x, 'base64url')[31] & 0x80));
+  saveRoster(rosterText({ ...roster, 'leader:ff': 'pmk1-' + high.publicKey.export({ format: 'jwk' }).x }));
+  try {
+    publishRaw(topic, signed(high.privateKey, { from: 'leader:ff', to: 'b10', text: 'high', ts: Date.now() }));
+    assert.match((await run(me, 'read', '--as', 'b10', '--since', '1m')).stdout, /^\[leader:ff → b10\] high$/m);
+  } finally { saveRoster(good); }
   // Line ends a Windows checkout may give it, or no last newline, change no name or key: it still reads.
   for (const same of [good.replaceAll('\n', '\r\n'), good.trimEnd()]) {
     saveRoster(same);
