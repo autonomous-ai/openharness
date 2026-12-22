@@ -1065,9 +1065,10 @@ class _NewAgentPageState extends State<NewAgentPage> {
       // Omitted for an engine with no modes, rather than sent as the default: the CLI refuses a
       // mode an engine lacks, and "the default" is the machine's to decide there.
       permissionMode: _permissionModes.isEmpty ? null : _permissionMode,
-      // Only for Codex, and only when chosen: omitted, it starts on the account
-      // in use there.
+      // Only for Codex: the picked account's folder, none for System default. With no pick it starts on the account
+      // new agents start on there.
       codexHome: _showsAccount ? _codexAccount?.path : null,
+      accountPicked: _showsAccount && _codexAccountPicked,
       model: _model,
       deskTabId: widget.deskTabId,
       newDeskTab: widget.newDeskTab,

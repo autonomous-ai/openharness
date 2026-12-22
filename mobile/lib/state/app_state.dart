@@ -7397,7 +7397,8 @@ class AppNotifier extends ChangeNotifier {
   /// picked — cannot be forgotten.
   ///
   /// A Claude Code or Codex agent with no [codexHome] and no [model] starts on the account in use on its computer, and not
-  /// at all where that can't be told ([AccountsController.startOfNewAgent]).
+  /// at all where that can't be told ([AccountsController.startOfNewAgent]). [accountPicked]: its account was picked for
+  /// it, also System default, which has no folder: it starts on that one.
   ///
   /// [deskTabId] is the desk tab the agent joins once started — Find's chip, or on All the tab of
   /// the harness on screen — else it joins the pick. [newDeskTab] opens a desk tab of its own for
@@ -7413,6 +7414,7 @@ class AppNotifier extends ChangeNotifier {
     ProjectFolderRequest? projectFolder,
     String? permissionMode,
     String? codexHome,
+    bool accountPicked = false,
     GridModel? model,
     String? swarmId,
     String? deskTabId,
@@ -7457,6 +7459,7 @@ class AppNotifier extends ChangeNotifier {
       newDeskTab: newDeskTab,
       attempt: creation,
       onAccountInUse:
+          !accountPicked &&
           codexHome == null &&
           model == null &&
           AccountEngine.of(engine) != null &&
