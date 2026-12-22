@@ -250,6 +250,7 @@ const isPath = (value: unknown): value is string => typeof value === 'string' &&
  * The conversation has to be there already, but for one never written, which goes where it would be. Only a record on
  * `home` now moves: by its own home, or, where it names none, by where its conversation is. One that runs, or is being
  * resumed, is refused. Asked again, it is done once: a record there already is answered done, and nothing is written.
+ * Its refusals are codes the usage contract names already (lib/productUsageContract.ts `LAUNCH_ERROR_CODES`).
  */
 export function createSavedHomeRequest({ live, stopped, standard }: {
   live: (agentId: string) => RegisteredSession | undefined
@@ -261,29 +262,30 @@ export function createSavedHomeRequest({ live, stopped, standard }: {
   return async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
     const { agentId, home } = payload
     if (typeof agentId !== 'string' || !isPath(home) || 'transcriptPath' in payload) return { error: 'INVALID_REQUEST' }
-    if (runs(agentId)) return { error: 'RUNNING' }
+    if (runs(agentId)) return { error: 'AGENT_BUSY' }
     try {
       const saved = stopped.get(agentId)
-      if (saved?.engine !== 'claude' && saved?.engine !== 'codex') return { error: 'NOT_FOUND' }
+      if (saved?.engine !== 'claude' && saved?.engine !== 'codex') return { error: 'AGENT_NOT_FOUND' }
       const { engine } = saved, field = engine === 'codex' ? 'codexHome' : 'claudeHome', own = saved[field] ?? null
       const path = saved.transcriptPath ?? null, to = await standard(engine)
       if (to === null) return notOnDefault(engine, 'no home')
       if (own === null && (path === null || within(to, path))) return { ok: true }
-      if (own !== home && !(own === null && path !== null && within(home, path))) return { error: 'NOT_ON_HOME' }
+      if (own !== home && !(own === null && path !== null && within(home, path))) return { error: 'INVALID_HOME' }
       const place = path === null ? null : await placeOnDefault(engine, path, home, to)
       if (place === undefined) return notOnDefault(engine, 'no conversation')
       // It may have been resumed meanwhile.
-      if (runs(agentId)) return { error: 'RUNNING' }
+      if (runs(agentId)) return { error: 'AGENT_BUSY' }
       stopped.patch(agentId, { [field]: null, transcriptPath: place })
       console.log(`[agents] stopped ${engine} · to System default`)
       return { ok: true }
-    } catch { return { error: 'NOT_SAVED' } }
+    // The store could not be read or written now: another ask may be.
+    } catch { return { error: 'UNAVAILABLE' } }
   }
 }
 
 function notOnDefault(engine: SessionStoreEngine, why: string): Record<string, unknown> {
   console.log(`[agents] stopped ${engine} · not to System default · ${why}`)
-  return { error: 'NOT_ON_DEFAULT' }
+  return { error: 'CONVERSATION_NOT_COPIED' }
 }
 
 /** [path], a conversation of the home [from], at its place under System default's home [to]; undefined where it has none, or

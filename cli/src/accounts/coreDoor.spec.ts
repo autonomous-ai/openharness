@@ -163,14 +163,14 @@ describe("a stopped agent's record, onto System default", () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
-  it.each([['RUNNING', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['NOT_FOUND', 'gone'], ['NOT_ON_HOME', 'elsewhere']])(
+  it.each([['AGENT_BUSY', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['AGENT_NOT_FOUND', 'gone'], ['INVALID_HOME', 'elsewhere']])(
     'says %s as %s', async (error, said) => {
       expect(await door({ error }).core.toDefault('a1', '/fixture/work')).toBe(said)
     })
 
   it.each<[string, Record<string, unknown> | Error, string]>([
-    ['refused for any other reason', { error: 'NOT_SAVED' }, 'NOT_SAVED'],
-    ['refused as its conversation is not on System default', { error: 'NOT_ON_DEFAULT' }, 'NOT_ON_DEFAULT'],
+    ['refused for any other reason', { error: 'UNAVAILABLE' }, 'UNAVAILABLE'],
+    ['refused as its conversation is not on System default', { error: 'CONVERSATION_NOT_COPIED' }, 'CONVERSATION_NOT_COPIED'],
     ['not answered in time', new AgentClientError('TIMEOUT', 'late'), 'TIMEOUT'],
   ])('rejects when %s, and leaves no line open', async (_, reply, code) => {
     const { core, close } = door(reply)

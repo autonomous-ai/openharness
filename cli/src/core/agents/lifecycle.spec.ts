@@ -447,13 +447,13 @@ describe('agent_saved_home', () => {
     const codex = saved({ engine: 'codex', claudeHome: undefined, codexHome: CODEX, transcriptPath: join(CODEX, rollout) })
     // Not copied there.
     const notCopied = setup(codex)
-    expect(await notCopied.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ error: 'NOT_ON_DEFAULT' })
+    expect(await notCopied.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ error: 'CONVERSATION_NOT_COPIED' })
     expect(notCopied.patched).toEqual([])
     // Not under its home's sessions: no place there.
     const outside = setup({ ...codex, transcriptPath: join(CODEX, 'elsewhere.jsonl') })
-    expect(await outside.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ error: 'NOT_ON_DEFAULT' })
+    expect(await outside.request({ agentId: 'a1', home: CODEX })).toStrictEqual({ error: 'CONVERSATION_NOT_COPIED' })
     // System default's home can't be read.
-    expect(await setup(saved(), { standard: false }).request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'NOT_ON_DEFAULT' })
+    expect(await setup(saved(), { standard: false }).request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'CONVERSATION_NOT_COPIED' })
     expect(logged).toContain('[agents] stopped codex · not to System default · no conversation')
     rmSync(join(CODEX, rollout))
     const never = setup(codex)
@@ -473,12 +473,12 @@ describe('agent_saved_home', () => {
 
   it('refuses a record that runs, or is being resumed, one on another home, one that is none, and a request that is none', async () => {
     const ask = { agentId: 'a1', home: WORK }
-    expect(await setup(saved(), { running: true }).request(ask)).toStrictEqual({ error: 'RUNNING' })
-    expect(await setup(saved(), { resuming: true }).request(ask)).toStrictEqual({ error: 'RUNNING' })
-    expect(await setup(saved({ claudeHome: '/elsewhere' })).request(ask)).toStrictEqual({ error: 'NOT_ON_HOME' })
-    expect(await setup(saved({ claudeHome: null, transcriptPath: '/elsewhere/projects/p/s1.jsonl' })).request(ask)).toStrictEqual({ error: 'NOT_ON_HOME' })
-    expect(await setup(saved({ engine: 'gemini' } as never)).request(ask)).toStrictEqual({ error: 'NOT_FOUND' })
-    expect(await setup(null).request(ask)).toStrictEqual({ error: 'NOT_FOUND' })
+    expect(await setup(saved(), { running: true }).request(ask)).toStrictEqual({ error: 'AGENT_BUSY' })
+    expect(await setup(saved(), { resuming: true }).request(ask)).toStrictEqual({ error: 'AGENT_BUSY' })
+    expect(await setup(saved({ claudeHome: '/elsewhere' })).request(ask)).toStrictEqual({ error: 'INVALID_HOME' })
+    expect(await setup(saved({ claudeHome: null, transcriptPath: '/elsewhere/projects/p/s1.jsonl' })).request(ask)).toStrictEqual({ error: 'INVALID_HOME' })
+    expect(await setup(saved({ engine: 'gemini' } as never)).request(ask)).toStrictEqual({ error: 'AGENT_NOT_FOUND' })
+    expect(await setup(null).request(ask)).toStrictEqual({ error: 'AGENT_NOT_FOUND' })
     for (const bad of [{ ...ask, agentId: 1 }, { ...ask, home: 'relative' }, { ...ask, home: `/${'x'.repeat(4096)}` }]) {
       expect(await setup(saved()).request(bad)).toStrictEqual({ error: 'INVALID_REQUEST' })
     }
@@ -495,7 +495,7 @@ describe('agent_saved_home', () => {
       stopped: { get: () => { throw new Error('unreadable') }, patch: () => true, resumeReservedAt: () => null },
       standard: async () => STD,
     })
-    expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'NOT_SAVED' })
+    expect(await request({ agentId: 'a1', home: WORK })).toStrictEqual({ error: 'UNAVAILABLE' })
   })
 })
 

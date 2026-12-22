@@ -1486,7 +1486,7 @@ describe("an account's stopped agents, to System default", () => {
     rmSync(row.transcriptPath!)
     rows = [row, { ...row, agentId: 'refused' }, { ...row, agentId: 'agent-3' }]
     const answers: Record<string, () => Promise<'done' | 'elsewhere'>> = {
-      'agent-1': async () => 'elsewhere', refused: async () => { throw new Error('NOT_SAVED') },
+      'agent-1': async () => 'elsewhere', refused: async () => { throw new Error('UNAVAILABLE') },
     }
     const moving = await moveStoppedToDefault({ carry: switcher.carry, now: () => now, log: (line) => logged.push(line),
       toDefault: (agentId, ...rest) => answers[agentId]?.() ?? toDefault(agentId, ...rest) }, account('b', 'codex') as Account & { home: string }, rows)

@@ -65,7 +65,7 @@ export interface CoreDoor {
   /** Puts the stopped agent [agentId]'s record on System default, off the account folder [home], in its conversation there,
    *  which has to be in System default's folder already: the core says where (core/agents/lifecycle.ts). `running`: it runs, or
    *  is coming back, now. `gone`: there is no such record. `elsewhere`: it isn't on [home]. Rejects when the daemon can't be
-   *  asked, or refused for another reason, as `NOT_ON_DEFAULT` where its conversation is not there. */
+   *  asked, or refused for another reason, as `CONVERSATION_NOT_COPIED` where its conversation is not there. */
   toDefault(agentId: string, home: string): Promise<'done' | 'running' | 'gone' | 'elsewhere'>
 }
 
@@ -107,7 +107,7 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeou
 const STANDS: ReadonlySet<SignInStands> = new Set(['none', 'running', 'done', 'ended', 'left'])
 /** What the core answers of a record it didn't move (core/agents/lifecycle.ts `createSavedHomeRequest`). */
 const NOT_MOVED = new Map<unknown, 'running' | 'gone' | 'elsewhere'>([
-  ['RUNNING', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['NOT_FOUND', 'gone'], ['NOT_ON_HOME', 'elsewhere'],
+  ['AGENT_BUSY', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['AGENT_NOT_FOUND', 'gone'], ['INVALID_HOME', 'elsewhere'],
 ])
 const refusal = (error: unknown, message: string) => new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', message)
 
