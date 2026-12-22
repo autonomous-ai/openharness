@@ -236,6 +236,24 @@ describe('removeFolder', () => {
     expect(gone(home)).toBe(true)
   })
 
+  // Windows keeps a file another process has open until it closes it, though it is deleted: its folder is not empty for
+  // that moment. Elsewhere a folder that is not empty is no wait.
+  it.each<[NodeJS.Platform, number]>([['win32', 3], ['darwin', 1]])('%s: a folder not empty as it goes is tried %i times', async (platform, tries) => {
+    put(join(home, 'sub', 'a.json'), '{}\n')
+    let asked = 0
+    const pending: RemovalIo = {
+      ...io, platform,
+      rmdir: async (path) => {
+        if (++asked < 3) throw Object.assign(new Error('ENOTEMPTY'), { code: 'ENOTEMPTY' })
+        return rmdir(path)
+      },
+    }
+    const walked = removeFolder('claude', home, sd, pending)
+    if (platform === 'win32') expect(await walked).toEqual({ unlinked: 0, kept: 0 })
+    else await expect(walked).rejects.toMatchObject({ code: 'ENOTEMPTY' })
+    expect(asked).toBe(tries)
+  })
+
   it('a takeAway cut short is still one being added', async () => {
     put(join(home, '.harness-adding'), '')
     for (const name of ['a.json', 'b.json', 'c.json']) put(join(home, name), '{}\n')
