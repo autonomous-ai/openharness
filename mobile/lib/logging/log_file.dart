@@ -85,14 +85,22 @@ class DailyLogFile {
   File _fileFor(DateTime day) =>
       File('${directory.path}/${dailyLogName(base, day)}');
 
-  /// Append [block], masked, followed by a newline to today's file. Creates the directory
-  /// on demand and prunes stale days on the first write after midnight; any
-  /// failure is swallowed. With [batch] set the line waits for the next [flush].
+  /// Append [block], masked, followed by a newline to today's file. Creates
+  /// the directory on demand and prunes stale days on the first write after
+  /// midnight; any failure is swallowed. With [batch] set the line waits for
+  /// the next [flush].
   void append(String block) {
     // Every line the app log keeps comes through here, so here is where a
     // sign-in's code or a token is masked (#5910): before it waits in a batch,
-    // whichever caller formatted it.
-    final masked = maskLogText(block);
+    // whichever caller formatted it. A line the mask fails on is dropped, never
+    // written as it came, and its failure stays out of the caller's flow.
+    final String masked;
+    try {
+      masked = maskLogText(block);
+    } catch (e) {
+      _debugLog('DailyLogFile.append could not mask a line: ${e.runtimeType}');
+      return;
+    }
     final now = _clock();
     final wait = batch;
     if (wait == null) {

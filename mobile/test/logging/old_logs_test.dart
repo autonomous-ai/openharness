@@ -1,6 +1,5 @@
 // The phone's log files written before the mask can hold a sign-in's code
 // (#5910): once, the next start passes them through the same mask, in place.
-// The Desktop's test/old_logs_test.dart, with the phone's one day log.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

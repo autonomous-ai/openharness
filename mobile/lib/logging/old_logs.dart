@@ -18,7 +18,8 @@ import 'redact.dart';
 /// file is removed rather than left unmasked, as one that cannot be rewritten
 /// is. [marker] is written when nothing unmasked is left, and the pass never
 /// runs again; a failure leaves it unwritten, for the next start to try again.
-/// Never throws. The Desktop's `lib/logging/old_logs.dart` is the same pass.
+/// Never throws. The phone's alone: the Desktop never wrote a sign-in's frames
+/// to its log.
 Future<void> maskOldLogs({
   required Directory logs,
   required List<String> bases,
