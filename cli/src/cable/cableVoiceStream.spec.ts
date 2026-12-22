@@ -1,6 +1,6 @@
-// A Pro's or a Max's voice streamed to the backend as it is spoken, through the session (#5666, #5916, design §5.1,
-// §5.6): which turns stream (Talk's, and a card's Reply, #5804), what the device is sent (its final text alone, #5804),
-// and what reaches the agent. The stream itself is voiceStream.spec.ts's.
+// A dial's voice streamed to the backend as it is spoken, through the session (#5666, #5916, design §5.1, §5.6): which
+// turns stream (Talk's, and a card's Reply, #5804), what the dial is sent (its final text alone, #5804), and what
+// reaches the agent. The stream itself is voiceStream.spec.ts's.
 import { mkdtempSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -139,10 +139,11 @@ async function talk(over: Partial<CableHost> = {}, refused?: number) {
     unplug: () => closed('unplugged') }
 }
 
-// Design §5.1, #5916: the board decides, and no hello flag does. A Pro's and a Max's Talk turn streams; the round dial,
-// which names no board, keeps today's flow byte for byte.
+// Design §5.1, #5916: every cable dial's Talk turn streams, with no board or hello condition: the Pro, the Max and the
+// round dial alike. Only a host with no stream to offer keeps today's flow, byte for byte.
 describe('which recordings stream', () => {
   it.each([
+    ['a round dial', ROUND_HELLO],
     ['a Pro', PRO_HELLO],
     ['a Max', MAX_HELLO],
     ['a Pro on firmware that still says voiceStream v1', { ...PRO_HELLO, voiceStream: 'v1' }],
@@ -156,12 +157,16 @@ describe('which recordings stream', () => {
     expect(transcribe).not.toHaveBeenCalled()
   })
 
-  it('a round dial: its Talk turn goes in segments, as today', async () => {
-    const { port, lines, voiceStreamDial, transcribe, greet, begin, speak, end, answered, host } = await talk()
-    await greet(ROUND_HELLO)
+  it.each([
+    ['a round dial', ROUND_HELLO],
+    ['a Pro', PRO_HELLO],
+    ['a Max', MAX_HELLO],
+  ])('a host with no stream to offer (signed out, or the devices\' tests): %s\'s Talk turn goes in segments, as today', async (_, hello) => {
+    const { port, lines, backend, transcribe, greet, begin, speak, end, answered, host } = await talk({ voiceStreamDial: () => undefined })
+    await greet(hello)
     begin({ agentId: 'a1' }); speak(); end()
     await answered()
-    expect(voiceStreamDial).not.toHaveBeenCalled()
+    expect(backend.upgrades).toEqual([])
     expect(transcribe).toHaveBeenCalledTimes(1)
     expect(transcribe.mock.calls[0]![0]).toEqual(Buffer.concat(heardClip()))
     // Today's lines, as they were: no stream line.
@@ -187,7 +192,7 @@ const softly = (): Buffer[] => {
   return Array.from({ length: 8 }, (_, at) => pcm.subarray(at * 8_000, (at + 1) * 8_000))
 }
 
-describe('a Pro or a Max', () => {
+describe('every dial', () => {
   it('a hello that says voiceStream v1, as older Pro firmware does: the greeting line does not name it', async () => {
     const { lines, greet } = await talk()
     await greet({ ...PRO_HELLO, voiceStream: 'v1' })
@@ -195,6 +200,8 @@ describe('a Pro or a Max', () => {
   })
 
   it.each([
+    ['a round dial', 'to the agent it names', { agentId: 'a2' }, 'a2', ROUND_HELLO],
+    ['a round dial', 'routed, with no agent named', {}, 'a1', ROUND_HELLO],
     ['a Pro', 'to the agent on its screen', { agentId: 'a2' }, 'a2', PRO_HELLO],
     ['a Pro', 'routed, with no agent named', {}, 'a1', PRO_HELLO],
     ['a Max', 'to the agent on its screen', { agentId: 'a2' }, 'a2', MAX_HELLO],
@@ -227,6 +234,7 @@ describe('a Pro or a Max', () => {
   })
 
   it.each([
+    ['a round dial', ROUND_HELLO],
     ['a Pro', PRO_HELLO],
     ['a Max', MAX_HELLO],
   ])('%s: every purpose but Talk and a card\'s Reply keeps the segments, and a Reply that says another purpose too records nothing', async (_, hello) => {
@@ -253,14 +261,6 @@ describe('a Pro or a Max', () => {
     await vi.waitFor(() => expect(voiceStreamDial).toHaveBeenCalled())
     expect(voiceStreamDial).toHaveBeenCalledTimes(1)
     expect(replyPin).not.toHaveBeenCalled()
-  })
-
-  it('a host with no stream to offer (signed out, or the devices\' tests): the segments', async () => {
-    const { greet, begin, speak, end, answered, transcribe } = await talk({ voiceStreamDial: () => undefined })
-    await greet(PRO_HELLO)
-    begin({ agentId: 'a1' }); speak(); end()
-    await answered()
-    expect(transcribe).toHaveBeenCalledTimes(1)
   })
 
   it('the stream fails mid-turn: the Pro is sent no words, and the agent gets confirmed words then the batch path\'s once', async () => {
@@ -569,6 +569,8 @@ describe('a Reply on a Needs you card', () => {
   })
 
   it.each([
+    ['a round dial', 'words', 'yes, once the tests pass', ROUND_HELLO],
+    ['a round dial', 'a choice of the card', 'staging', ROUND_HELLO],
     ['a Pro', 'words', 'yes, once the tests pass', PRO_HELLO],
     ['a Pro', 'a choice of the card', 'staging', PRO_HELLO],
     ['a Max', 'words', 'yes, once the tests pass', MAX_HELLO],
@@ -674,7 +676,7 @@ describe('a Reply on a Needs you card', () => {
   })
 })
 
-// #5804, #5916: every Pro and Max streams its Talk turn through the real host's dial, with no file, switch or hello
+// #5804, #5916: every dial streams its Talk turn through the real host's dial, with no file, switch, board or hello
 // flag; with no sign-in the host gives no dial, and the turn goes in segments. The tests above hand the session a dial
 // of their own.
 describe('the real host\'s dial', () => {
@@ -691,6 +693,7 @@ describe('the real host\'s dial', () => {
   }
 
   it.each([
+    ['a round dial', ROUND_HELLO],
     ['a Pro', PRO_HELLO],
     ['a Max', MAX_HELLO],
   ])('signed in: %s streams its Talk turn, sent no words as they come, and the agent gets the socket\'s final once', async (_, hello) => {
