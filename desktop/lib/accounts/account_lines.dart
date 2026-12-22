@@ -1,6 +1,7 @@
 /// Every word the app says about an account (docs/plans/2026-12-18-account-switch-plan.md, "Copy, exact").
 library;
 
+import '../usage/usage_account_key.dart';
 import '../usage/usage_window.dart';
 import 'accounts_models.dart';
 
@@ -44,6 +45,21 @@ String elsewhereTitle(AccountElsewhere account) =>
 /// An account as another line names it: never by an email.
 String accountName(EngineAccount account) =>
     account.isDefault ? _systemDefault : _name(account.name, account.number);
+
+/// The account an agent of [engine] on [machineId] runs on, by its folder [home], as a row about the agent names it. Null
+/// where [accounts], that computer's of [engine], are fewer than two: nobody needs one named then. No folder, or one that
+/// is no listed account's (it was removed), is System default's: where such an agent goes back to (#5895).
+String? agentAccountLabel(
+  List<EngineAccount> accounts,
+  String machineId,
+  AccountEngine engine,
+  String? home,
+) {
+  if (accounts.length < 2) return null;
+  final id = home == null ? null : swarmProfileId(machineId, engine.name, home);
+  final account = accounts.where((each) => each.id == id).firstOrNull;
+  return account == null ? _systemDefault : accountName(account);
+}
 
 String _title(String? name, int? number) {
   final said = _name(name, number);

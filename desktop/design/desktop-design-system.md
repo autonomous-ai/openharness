@@ -1033,10 +1033,14 @@ The scope label is “This window”: these are the window's visited and closed
 tabs and panes. Search receives initial focus. Tab reaches Close, and Enter on
 Close dismisses the dialog without accepting a result. Results scroll and
 reveal the active row without moving the search field. History keeps its
-existing controller and does not add a preview.
+existing controller and does not add a preview. A Claude Code or Codex
+harness row ends with its account's name, as the accounts list names it,
+where its computer has two accounts or more of that engine: `System default`
+once its own account is gone; never an email.
 
 **Cmd-P** — a prominent search field, separate compact scope pills, recognizable
-agent marks and clean results. Harnesses is the default scope. Preserve typed
+agent marks and clean results. Harnesses is the default scope; a harness row
+names its account as History does. Preserve typed
 words when changing scope. Keep result selection stable through live updates.
 Details remain in the existing optional preview; its folder line is followed by
 `Workspace · <path>` for an engine whose tools work elsewhere (OpenClaw). No second search index or
