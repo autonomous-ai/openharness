@@ -573,21 +573,22 @@ describe('a folder made whose login is another added account\'s, taken away', ()
     return account
   }
 
-  // Its sign-in goes from this computer alone where that can be done: a lab's logout revokes its login at the lab, and two
-  // sign-ins of one login may be one there. Claude Code on a Mac keeps it in the keychain, which only its own logout clears.
-  it.each<[AccountEngine, NodeJS.Platform, string[] | null, string | undefined]>([
-    ['codex', 'darwin', LOGOUT.codex, 'http://127.0.0.1:1/oauth/revoke'],
-    ['codex', 'linux', LOGOUT.codex, 'http://127.0.0.1:1/oauth/revoke'],
-    ['claude', 'darwin', LOGOUT.claude, undefined],
-    ['claude', 'linux', null, undefined],
-    ['claude', 'win32', null, undefined],
-  ])('%s on %s: its sign-in goes from here, its folder, setup and record go, and the account it is the same as stays', async (engine, platform, logout, revoke) => {
+  // Codex's own logout revokes that sign-in alone: a twin of one login stays in and works (Codex 0.175, 2026-12-22). Claude
+  // Code's sign-in goes from this computer alone where that can be done: a file in its folder. On a Mac it is in the
+  // keychain, which only its own logout clears.
+  it.each<[AccountEngine, NodeJS.Platform, string[] | null]>([
+    ['codex', 'darwin', LOGOUT.codex],
+    ['codex', 'linux', LOGOUT.codex],
+    ['claude', 'darwin', LOGOUT.claude],
+    ['claude', 'linux', null],
+    ['claude', 'win32', null],
+  ])('%s on %s: its sign-in goes, its folder, setup and record go, and the account it is the same as stays', async (engine, platform, logout) => {
     hasSetup()
     const other = await kept(engine), account = await adding(engine)
     signIn(account.home)
     expect(await folders({ platform }).takeTwin(account.id)).toBe(true)
     expect(started.map(({ args }) => args)).toEqual(logout ? [logout] : [])
-    if (logout) expect([started[0]!.env?.[VARIABLE[engine]], started[0]!.env?.CODEX_REVOKE_TOKEN_URL_OVERRIDE]).toEqual([account.home, revoke])
+    if (logout) expect([started[0]!.env?.[VARIABLE[engine]], started[0]!.env?.CODEX_REVOKE_TOKEN_URL_OVERRIDE]).toEqual([account.home, undefined])
     expect([existsSync(account.home), existsSync(setupRecord(account)), signedIn(other.home)]).toEqual([false, false, true])
     await store.look()
     expect(added(engine).map(({ id }) => id)).toEqual([other.id])

@@ -85,9 +85,6 @@ const OUTPUT_MAX = 64 * 1024
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
 const VARIABLE = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' } as const
 const LOGOUT = { claude: ['auth', 'logout'], codex: ['logout'] }
-/** Where Codex's logout revokes its login, for a twin's: a port nothing listens on, so the revoke fails here and Codex still
- *  clears the sign-in it keeps (login/src/auth/revoke.rs). Two sign-ins of one login may be one at the lab. */
-const NO_REVOKE = { CODEX_REVOKE_TOKEN_URL_OVERRIDE: 'http://127.0.0.1:1/oauth/revoke' }
 
 type Added = Account & { home: string }
 type Made = Awaited<ReturnType<Folders['make']>>
@@ -183,9 +180,9 @@ export function createFolders({
   }
 
   /** Signs [id] out under its folder. True: nobody is signed in there, and no sign-in runs that could change it. A [twin]'s
-   *  sign-in, a login another added account has, goes from this computer alone where that can be done (#5899): a lab's
-   *  logout revokes the login at the lab. Claude Code's in a Mac's keychain is cleared by its own logout alone; elsewhere
-   *  its sign-in is a file in the folder, which goes with it. */
+   *  sign-in, a login another added account has (#5899): Codex's own logout revokes that sign-in alone, and its twin stays
+   *  in (Codex 0.175, 2026-12-22). Claude Code's, not yet seen so, goes from this computer alone where it can: a file in
+   *  the folder, which goes with it. In a Mac's keychain only its own logout clears it. */
   async function signOut(id: string, engine: AccountEngine, twin: boolean): Promise<boolean> {
     try {
       // One that waits at its page goes on for 15 minutes, and its browser would sign the folder in again.
@@ -202,8 +199,7 @@ export function createFolders({
         await door.endSignIn(id)
         return true
       }
-      const its = { ...under(account, launch), ...twin && engine === 'codex' ? NO_REVOKE : {} }
-      const run = engineRunner({ engine, bin: engineBin(engine), env: its, cwd: home, maxBytes: OUTPUT_MAX, dataDir, log }, { start })
+      const run = engineRunner({ engine, bin: engineBin(engine), env: under(account, launch), cwd: home, maxBytes: OUTPUT_MAX, dataDir, log }, { start })
       const answer = await run(LOGOUT[engine], logoutMs)
       // What the logout says is not taken. But with a key set, in the shell or in the folder's settings, an engine is never
       // said to be signed out: then it is the logout's own end.
