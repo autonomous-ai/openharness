@@ -250,7 +250,7 @@ max: backlight <level>
 ## Log lines
 
 ```
-max: alive up=<s> frames=<n> raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n> link_dropped_logs=<n> [die=<°C>]
+max: alive up=<s> frames=<n> screen=<name>[,<name>…] raster_max_us=<us> frame_max_us=<us> heap=<KB> heap_min=<KB> psram=<KB> psram_min=<KB> touch=<0x5D|0x14|none> session=<0|1> seq_gaps=<n> corrupt=<n> discarded=<n> isr_rx=<n> ring_drop=<n> talk=<n> sent=<n> cancel=<n> silent=<n> vfail=<n> ppa=<0|1> ppa_cpu=<n> link_dropped_logs=<n> [die=<°C>]
 max: sends touch_send_max_us=<us> render_send_max_us=<us> voice_send_max_us=<us> tx_send_max_us=<us>
 max: reads touch_reads=<n> touch_read_timeouts=<n> touch_read_max_ms=<ms>
 touch: i2c stuck, <error>, 8 failed reads
@@ -290,6 +290,11 @@ fw: no first frame: rolling back
 - `alive` comes every 10 s. `session` is 1 while a daemon is connected; `seq_gaps`, `corrupt`, `discarded`, `isr_rx`
   and `ring_drop` are the cable's counts, `link_dropped_logs` the log lines a busy port dropped, from boot. The frame
   maxima restart with each line.
+- `screen` names the screens on the glass in the line's window (#5906): first the one on when it began, then each other
+  one painted, in the order first painted, each once. A Needs you card or a Done recap shows here even if it was up for
+  less than 10 s. The names are fixed words: `unlinked` (Not connected), `empty` (No agents yet), `home` (the
+  Overview), `agent`, `recap` (a done agent's page, its Done recap), `talk`, `need` (a Needs you card), `update` and
+  `apps`; `none` before the first frame.
 - `sends` follows each `alive`, on its own line so neither passes the cable's 511-byte cut of a log line.
   `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
   own sender (`tx`, one frame's write). Touch and render only queue, so theirs stay near 0; up to 200 ms is a full
