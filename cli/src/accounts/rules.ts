@@ -80,8 +80,8 @@ export type Candidate = { account: Account; identity: Identity; windows: readonl
  *  (Ken, 22 Dec, #5904). Of those whose weeks reset within the hour after the soonest, and after them of those with no reset
  *  of the week ahead known, the first after [from]'s own, going round the person's order. A candidate is its signed-in key,
  *  else whose the folder was; of two folders with one key the first is [from]'s place. None: `firstReset` is the first of
- *  those signed in and not paused to come back from its limit, [from]'s own among them, paused or not; `paused` that a paused
- *  one at no limit was left out. `key` null: no account is left out, and the walk starts at the top. */
+ *  those signed in and not paused to come back from its limit, or to have more than 1% back, [from]'s own among them, paused
+ *  or not; `paused` that a paused one at no limit was left out. `key` null: no account is left out, and the walk starts at the top. */
 export function nextAccount(
   from: { key: string | null; model: string | null }, candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number,
   paused: ReadonlySet<string>,
@@ -97,9 +97,13 @@ export function nextAccount(
     const limit = blocked(identity.key, from.model, [...cooldowns, ...cool], now)
     const isFrom = identity.key === from.key
     if (paused.has(identity.key) && !isFrom) noted ||= !limit
-    else if (!limit) {
-      if (!isFrom && hasLeft(read, from.model, now)) left.push({ account, week: weekEnds(read, now) })
-    } else if (!firstReset || limit.until < firstReset.until) firstReset = { account, until: limit.until }
+    else if (limit) firstReset = sooner(firstReset, account, limit.until)
+    else if (!isFrom) {
+      const back = backAt(read, from.model, now)
+      if (back === null) left.push({ account, week: weekEnds(read, now) })
+      // Down to its last 1%, it is back once that resets: the row looks again then, not only at a limit's reset (#5904).
+      else firstReset = sooner(firstReset, account, back)
+    }
   }
   // With no week's reset known, the soonest is Infinity, and each is as soon.
   const soonest = Math.min(...left.map(({ week }) => week))
@@ -107,10 +111,15 @@ export function nextAccount(
   return to ? { to: to.account } : { to: null, firstReset, ...(noted ? { paused: true as const } : {}) }
 }
 
-/** Whether more than 1% is left of each window of [windows] that concerns an agent on [model]. One whose reset has passed is
- *  full again. */
-const hasLeft = (windows: readonly UsageWindow[], model: string | null, now: number): boolean =>
-  windows.every((read) => !concerns(read, model) || read.usedPercent < ALMOST_SPENT || untilOf(read) <= now)
+const sooner = (first: { account: Account; until: number } | null, account: Account, until: number): { account: Account; until: number } =>
+  first && first.until <= until ? first : { account, until }
+
+/** When more than 1% is left again of each window of [windows] that concerns an agent on [model]: the last reset of those
+ *  down to their last 1%. Null: there is now. One whose reset has passed is full again. */
+function backAt(windows: readonly UsageWindow[], model: string | null, now: number): number | null {
+  const ends = windows.filter((read) => concerns(read, model) && !(read.usedPercent < ALMOST_SPENT)).map(untilOf).filter((until) => until > now)
+  return ends.length ? Math.max(...ends) : null
+}
 
 /** When the week of a reading resets. Infinity: no reset ahead is known. */
 function weekEnds(windows: readonly UsageWindow[], now: number): number {
