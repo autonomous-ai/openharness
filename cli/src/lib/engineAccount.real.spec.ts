@@ -1,8 +1,8 @@
 /**
  * The sign-in status read on real processes: nothing of Harness's ends one, but Codex's still running a minute after its
- * answer (#5995), and one goes on whatever becomes of the process that asked. The real engines are never run: a fake is a Node script in a throwaway folder, that folder the whole search
- * path, and it ends by itself. engineAccount.spec.ts has the rest, on both ends of a fake's output. The clock of these cases
- * is faked: 5 s and a minute are moved past.
+ * answer (#5995), and one goes on whatever becomes of the process that asked. The real engines are never run: a fake is a
+ * Node script in a throwaway folder, that folder the whole search path, and it ends by itself. engineAccount.spec.ts has the
+ * rest, on both ends of a fake's output. The clock of these cases is faked: 5 s and a minute are moved past.
  */
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -203,7 +203,7 @@ describe.skipIf(process.platform === 'win32')('the status command on real proces
     expect(alive(pid)).toBe(true)
     expect(log).toEqual([])
     await advance(5_000)
-    await soon(() => expect(log).toEqual([`[account] codex status ended by harness · pid ${pid}`]))
+    await soon(() => expect(log).toEqual([`[account] codex status ended by Harness · pid ${pid}`]))
     expect(alive(pid)).toBe(false)
     // Killed, it noted no end: its pid may be another process's by the cleanup.
     rmSync(at('pid'))

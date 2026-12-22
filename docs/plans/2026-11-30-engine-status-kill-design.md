@@ -61,7 +61,7 @@ So a Codex status run still running 60 s after its answer is ended: `SIGTERM` to
 it in a session of its own), then `SIGKILL` 5 s later. On Windows the runner is ended, and its job ends codex with it. Each
 signal is sent only while its end is not yet seen, so a reused pid is never signalled. Its group holds only that run and what
 it started: a sign-in (`codex login`) is started apart (`lib/engineSignIn.ts`) and is never reached. Its end is logged once,
-`[account] codex status ended by harness · pid N`, and frees its place. The cap of 4 stays. If it cannot be signalled, it is
+`[account] codex status ended by Harness · pid N`, and frees its place. The cap of 4 stays. If it cannot be signalled, it is
 left and logged as before. Claude Code's run is still never signalled.
 
 ## Constraints

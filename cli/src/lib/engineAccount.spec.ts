@@ -540,7 +540,7 @@ describe('the status command', () => {
     expect(kills.mock.calls).toEqual([[group(4242), 'SIGTERM'], [group(4242), 'SIGKILL']])
     expect(log).toEqual([])
     await codex.end(null)
-    const lines = ['[account] codex status ended by harness · pid 4242']
+    const lines = ['[account] codex status ended by Harness · pid 4242']
     expect(log).toEqual(lines)
     await advance(60 * 60_000)
     expect(kills).toHaveBeenCalledTimes(2)
@@ -556,7 +556,7 @@ describe('the status command', () => {
     await codex.end(null)
     await advance(60 * 60_000)
     expect(kills).toHaveBeenCalledTimes(1)
-    expect(log).toEqual(['[account] codex status ended by harness · pid 4242'])
+    expect(log).toEqual(['[account] codex status ended by Harness · pid 4242'])
   })
 
   it('Codex\'s that ends before then is never signalled', async () => {
@@ -576,7 +576,7 @@ describe('the status command', () => {
     await advance(70_000)
     expect(kills).toHaveBeenCalledTimes(2)
     await codex.end(null)
-    expect(log).toEqual(['[account] codex status ended by harness · pid 4242'])
+    expect(log).toEqual(['[account] codex status ended by Harness · pid 4242'])
   })
 
   it('one Harness may not signal is left, and said as Claude\'s is', async () => {
@@ -649,7 +649,7 @@ describe('the status command', () => {
     await advance(5_000)
     expect(kills.mock.calls.slice(4)).toEqual(pids.map(pid => [group(pid), 'SIGKILL']))
     for (const codex of four) await codex.end(null)
-    expect(log).toEqual(pids.map(pid => `[account] codex status ended by harness · pid ${pid}`))
+    expect(log).toEqual(pids.map(pid => `[account] codex status ended by Harness · pid ${pid}`))
     const asked = await ask('codex', fifth)
     expect(fifth.starts).toHaveLength(1)
     await fifth.end(0)

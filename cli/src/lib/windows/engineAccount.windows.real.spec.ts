@@ -1,10 +1,9 @@
 /**
  * The sign-in status read on real Windows (../engineAccount.ts): through the runner, its program found where the environment
  * spells the search path `Path`, and nothing of Harness's ends it, but Codex's still running a minute after its answer
- * (#5995). engineAccount.spec.ts has the rest, and
- * engineAccount.real.spec.ts the same on macOS and Linux. The real engines are never run: a fake is a Node script behind
- * npm's own shim in a throwaway folder, and it ends by itself. The clock of these cases is faked: 5 s and a minute are moved
- * past. Windows only; it runs on Windows CI.
+ * (#5995). engineAccount.spec.ts has the rest, and engineAccount.real.spec.ts the same on macOS and Linux. The real engines
+ * are never run: a fake is a Node script behind npm's own shim in a throwaway folder, and it ends by itself. The clock of
+ * these cases is faked: 5 s and a minute are moved past. Windows only; it runs on Windows CI.
  *   cd cli && npx vitest run src/lib/windows/engineAccount.windows.real.spec.ts
  */
 import { spawn } from 'node:child_process'
@@ -250,7 +249,7 @@ describe.runIf(process.platform === 'win32')('the sign-in status read on real Wi
     await advance(1)
     // The runner's job ends the fake with it.
     await gone()
-    await soon(() => expect(log).toEqual([`[account] codex status ended by harness · pid ${both[0]}`]))
+    await soon(() => expect(log).toEqual([`[account] codex status ended by Harness · pid ${both[0]}`]))
   })
 
   it('goes on when the process that asked is ended', async () => {
