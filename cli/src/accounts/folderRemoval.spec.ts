@@ -1,0 +1,203 @@
+import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { lstat, readdir, rename, rmdir, symlink, unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { ownFolder, REMOVAL_LIMITS, removeFolder, type RemovalIo } from './folderRemoval.js'
+
+const windows = process.platform === 'win32'
+const ENTRIES = REMOVAL_LIMITS.entries
+const io: RemovalIo = { lstat, readdir, unlink, rmdir }
+/** All in the test's own temp folder: `person/.claude` stands for System default, `claude-profiles/1` for the account. */
+let root = '', sd = '', profiles = '', home = ''
+
+beforeEach(() => {
+  // Its real path, as ownFolder answers it: macOS's temp folder is under a link (/var).
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'folder-removal-')))
+  sd = join(root, 'person', '.claude')
+  profiles = join(root, 'claude-profiles')
+  home = join(profiles, '1')
+  for (const folder of [sd, home]) mkdirSync(folder, { recursive: true })
+})
+afterEach(() => {
+  REMOVAL_LIMITS.entries = ENTRIES
+  // Takes the links in it away, never what they lead to.
+  if (root) rmSync(root, { recursive: true, force: true })
+})
+
+const put = (path: string, text: string): void => {
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, text)
+}
+const linkFolder = (target: string, path: string): void => symlinkSync(target, path, windows ? 'junction' : 'dir')
+const gone = (path: string): boolean => {
+  try {
+    lstatSync(path)
+    return false
+  } catch { return true }
+}
+/** Every file and link under [folder] by its path: a file's text, a link's own text. Read here, following no link. */
+function tree(folder: string, under = ''): Record<string, string> {
+  const found: Record<string, string> = {}
+  for (const entry of readdirSync(join(folder, under), { withFileTypes: true })) {
+    const path = under ? `${under}/${entry.name}` : entry.name, at = join(folder, path)
+    if (entry.isSymbolicLink()) found[path] = `-> ${readlinkSync(at)}`
+    else if (entry.isDirectory()) Object.assign(found, tree(folder, path))
+    else found[path] = readFileSync(at, 'utf8')
+  }
+  return found
+}
+/** System default's history and setup: 3 conversations in 2 projects, a settings file and the prompts typed. */
+function systemDefault(): Record<string, string> {
+  put(join(sd, 'projects', '-work-app', 'a.jsonl'), '{"a":1}\n')
+  put(join(sd, 'projects', '-work-app', 'b.jsonl'), '{"b":1}\n')
+  put(join(sd, 'projects', '-work-site', 'c.jsonl'), '{"c":1}\n')
+  put(join(sd, 'todos', 'todo.json'), '[]\n')
+  put(join(sd, 'settings.json'), '{"theme":"dark"}\n')
+  put(join(sd, 'history.jsonl'), '{"display":"hi"}\n')
+  const files = tree(sd)
+  expect(Object.keys(files)).toHaveLength(6)
+  return files
+}
+
+describe('removeFolder', () => {
+  it('never follows a link: the folder goes, and every file behind each link is still there', async () => {
+    const before = systemDefault()
+    linkFolder(join(sd, 'projects'), join(home, 'projects'))
+    symlinkSync(join(sd, 'settings.json'), join(home, 'settings.json'), 'file')
+    linkSync(join(sd, 'history.jsonl'), join(home, 'history.jsonl'))
+    put(join(home, '.claude.json'), '{"oauthAccount":{}}\n')
+    put(join(home, 'plugins', 'cache', 'plugin.json'), '{}\n')
+    // Claude Code's `sessions` is its live processes, not history: it goes.
+    put(join(home, 'sessions', '123.json'), '{}\n')
+    put(join(home, '.harness-adding'), '')
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 2, kept: 0 })
+    expect(gone(home)).toBe(true)
+    expect(tree(sd)).toEqual(before)
+  })
+
+  it('a history kept apart stays, counted', async () => {
+    const before = systemDefault()
+    put(join(home, 'projects', '-work-app', 'own.jsonl'), '{"own":1}\n')
+    put(join(home, 'projects', '-work-site', 'own.jsonl'), '{"own":2}\n')
+    put(join(home, 'projects.harness-merge', '-work-app', 'a.jsonl'), '{"clash":1}\n')
+    put(join(home, 'history.jsonl.harness-replaced'), '{"display":"old"}\n')
+    linkFolder(join(sd, 'todos'), join(home, 'todos'))
+    put(join(home, '.claude.json'), '{}\n')
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 1, kept: 3 })
+    expect(tree(home)).toEqual({
+      'projects/-work-app/own.jsonl': '{"own":1}\n',
+      'projects/-work-site/own.jsonl': '{"own":2}\n',
+      'projects.harness-merge/-work-app/a.jsonl': '{"clash":1}\n',
+      'history.jsonl.harness-replaced': '{"display":"old"}\n',
+    })
+    expect(tree(sd)).toEqual(before)
+  })
+
+  it("a history.jsonl that is the account's own stays", async () => {
+    systemDefault()
+    put(join(home, 'history.jsonl'), '{"display":"own"}\n')
+    put(join(home, '.claude.json'), '{}\n')
+    // A hard link to System default's prompts once, whose file was put in another's place since: what it holds is its own.
+    const other = join(profiles, '2')
+    mkdirSync(other)
+    linkSync(join(sd, 'history.jsonl'), join(other, 'history.jsonl'))
+    put(join(other, 'history.jsonl.harness-link'), '1:2\n')
+    put(join(sd, 'history.jsonl.new'), '{"display":"new"}\n')
+    renameSync(join(sd, 'history.jsonl.new'), join(sd, 'history.jsonl'))
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect(await removeFolder('claude', other, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect(tree(home)).toEqual({ 'history.jsonl': '{"display":"own"}\n' })
+    expect(tree(other)).toEqual({ 'history.jsonl': '{"display":"hi"}\n' })
+    expect(readFileSync(join(sd, 'history.jsonl'), 'utf8')).toBe('{"display":"new"}\n')
+  })
+
+  it('Codex keeps sessions and archived_sessions', async () => {
+    const codex = join(root, 'codex-profiles', '1')
+    put(join(codex, 'sessions', '2026', '12', '22', 'rollout-a.jsonl'), '{"a":1}\n')
+    put(join(codex, 'archived_sessions', 'rollout-b.jsonl'), '{"b":1}\n')
+    put(join(codex, 'auth.json'), '{}\n')
+    put(join(codex, 'config.toml'), 'model = "gpt"\n')
+    expect(await removeFolder('codex', codex, null)).toEqual({ unlinked: 0, kept: 2 })
+    expect(tree(codex)).toEqual({
+      'sessions/2026/12/22/rollout-a.jsonl': '{"a":1}\n',
+      'archived_sessions/rollout-b.jsonl': '{"b":1}\n',
+    })
+  })
+
+  it('a folder swapped for a link during the walk stops with MOVED', async () => {
+    const before = systemDefault()
+    // The same names as System default's: followed, the walk would delete its files.
+    const sub = join(home, 'sub')
+    put(join(sub, 'settings.json'), '{"own":1}\n')
+    put(join(sub, 'projects', '-work-app', 'a.jsonl'), '{"own":1}\n')
+    const swapping: RemovalIo = {
+      ...io,
+      readdir: async (path) => {
+        const names = await readdir(path)
+        if (path === sub) {
+          await rename(sub, join(root, 'aside'))
+          await symlink(sd, sub, windows ? 'junction' : 'dir')
+        }
+        return names
+      },
+    }
+    await expect(removeFolder('claude', home, sd, swapping)).rejects.toMatchObject({ code: 'MOVED' })
+    expect(tree(sd)).toEqual(before)
+  })
+
+  it('the entry bound stops the walk, and a second walk goes on', async () => {
+    // 4 in each folder: only a bound on the whole walk is reached.
+    for (const folder of ['a', 'b']) for (let n = 0; n < 4; n++) put(join(home, folder, `${n}.json`), '{}\n')
+    REMOVAL_LIMITS.entries = 5
+    await expect(removeFolder('claude', home, sd)).rejects.toMatchObject({ code: 'TOO_MANY_ENTRIES' })
+    REMOVAL_LIMITS.entries = ENTRIES
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 0 })
+    expect(gone(home)).toBe(true)
+  })
+
+  it('a takeAway cut short is still one being added', async () => {
+    put(join(home, '.harness-adding'), '')
+    for (const name of ['a.json', 'b.json', 'c.json']) put(join(home, name), '{}\n')
+    let unlinks = 0
+    const failing: RemovalIo = {
+      ...io,
+      // The mark first, as a walk in name order would meet it.
+      readdir: async (path) => (await readdir(path)).sort(),
+      unlink: async (path) => {
+        if (++unlinks === 2) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+        return unlink(path)
+      },
+    }
+    await expect(removeFolder('claude', home, sd, failing)).rejects.toMatchObject({ code: 'EIO' })
+    expect(gone(join(home, '.harness-adding'))).toBe(false)
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 0 })
+    expect(gone(home)).toBe(true)
+  })
+})
+
+describe('ownFolder', () => {
+  it("refuses what Harness didn't make, and touches nothing", async () => {
+    const places = { profiles, systemDefault: sd }
+    put(join(home, '.claude.json'), '{}\n')
+    const elsewhere = join(root, 'elsewhere')
+    put(join(elsewhere, 'notes.md'), 'mine\n')
+    // A link put in its place, to a folder elsewhere or to the one beside it.
+    const linked = join(profiles, '2'), beside = join(profiles, '4')
+    linkFolder(elsewhere, linked)
+    linkFolder(home, beside)
+    const deeper = join(home, 'nested')
+    put(join(deeper, 'x.json'), '{}\n')
+    // System default's own folder, placed under claude-profiles.
+    const standard = join(profiles, '3')
+    put(join(standard, '.claude.json'), '{}\n')
+    const before = tree(root)
+    expect(await ownFolder({ engine: 'claude', home, made: false }, places)).toBeNull()
+    expect(await ownFolder({ engine: 'claude', home: linked, made: true }, places)).toBeNull()
+    expect(await ownFolder({ engine: 'claude', home: beside, made: true }, places)).toBeNull()
+    expect(await ownFolder({ engine: 'claude', home: deeper, made: true }, places)).toBeNull()
+    expect(await ownFolder({ engine: 'claude', home: standard, made: true }, { profiles, systemDefault: standard })).toBeNull()
+    expect(tree(root)).toEqual(before)
+    expect(await ownFolder({ engine: 'claude', home, made: true }, places)).toBe(home)
+  })
+})
