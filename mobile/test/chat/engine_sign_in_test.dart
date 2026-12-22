@@ -1,11 +1,11 @@
 // Chat UI's Sign in while an agent's engine is signed out on its computer (Pixel, 2026-11-26): System default signed in
 // on the checked sheet every account's sign-in uses (#5897), and the harness started again once it is. Fakes only: the
 // computer, the in-app browser and the clipboard are the test's own.
-import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/accounts/sign_in_sheet.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/engine_sign_in.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
@@ -108,11 +108,13 @@ class _Rig {
 
   /// From Sign in to the sheet's code field, with the code pasted and sent.
   Future<void> sendCode(WidgetTester tester) async {
-    computer = (_) => _page;
     await _tap(tester, find.text('Sign in'));
     expect(find.text(_title), findsOneWidget);
     await tester.enterText(
-      find.bySemanticsLabel('Paste the code from the page'),
+      find.descendant(
+        of: find.byType(SignInSheet),
+        matching: find.byType(TextField),
+      ),
       'made-up-code',
     );
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -148,7 +150,7 @@ void main() {
       return call.method == 'launch' ? true : null;
     });
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method.startsWith('Clipboard.')) clipboard.add(call);
+      if (call.method == 'Clipboard.setData') clipboard.add(call);
       return null;
     });
   });

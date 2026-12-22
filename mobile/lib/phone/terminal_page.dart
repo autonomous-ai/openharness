@@ -1018,26 +1018,8 @@ class _TerminalPageState extends State<TerminalPage>
     }
   }
 
-  /// Chat UI's Sign in while this agent's engine is signed out on its machine ([AppNotifier.engineSignedOut]): one a
-  /// page, for the engine it was made for.
-  EngineSignIn? _engineSignIn;
-
-  EngineSignIn _signInFor(Agent agent) {
-    final held = _engineSignIn;
-    if (held != null && held.engine == agent.engine) return held;
-    held?.dispose();
-    return _engineSignIn = EngineSignIn.of(
-      widget.notifier,
-      machineId: widget.machineId,
-      agentId: widget.agentId,
-      engine: agent.engine ?? 'claude',
-      folder: agent.project?.cwd,
-    );
-  }
-
   @override
   void dispose() {
-    _engineSignIn?.dispose();
     chatViewStore.removeListener(_onChatView);
     _endCardTimer?.cancel();
     // A take started here must not come back to a page that is gone.
@@ -3189,11 +3171,7 @@ class _TerminalPageState extends State<TerminalPage>
     bool waitsOnFirstRun() =>
         firstRunSession != null &&
         claudeFirstRunOnScreen(firstRunSession.terminal);
-    EngineSignIn? signInNow() =>
-        agent != null && (signedOutNow() || waitsOnFirstRun())
-        ? _signInFor(agent)
-        : null;
-    final signIn = signInNow();
+    bool signInNow() => agent != null && (signedOutNow() || waitsOnFirstRun());
     // Its engines read again as the page came, not answered yet: a report from before the engine was installed (the New
     // dialog's, on a new computer) says neither signed in nor out, and Continue showed for ten seconds before Sign in
     // (Pixel, 2026-11-26). Neither is offered until the machine answers.
@@ -3207,10 +3185,6 @@ class _TerminalPageState extends State<TerminalPage>
             ?.engines[agent?.engine ?? '']
             ?.signedIn ==
         true;
-    // What the panel and the composer listen to while a sign-in is shown: the sign-in tells them once it is done, after
-    // the engines were read again.
-    Listenable withSignIn(Listenable listenable) =>
-        signIn == null ? listenable : Listenable.merge([listenable, signIn]);
     // The chip's sheet opens on a list already here: asked once per agent, as its chat first shows. A guest has no
     // chip.
     if (chat != null && !shared) {
@@ -3561,16 +3535,14 @@ class _TerminalPageState extends State<TerminalPage>
                                       (!session.hasScreen || sharedCovers))
                                     Positioned.fill(child: placeholder),
                                   if (chat != null &&
-                                      (signIn != null ||
-                                          firstRunSession != null))
+                                      (signedOut || firstRunSession != null))
                                     Positioned.fill(
                                       child: ListenableBuilder(
-                                        listenable: withSignIn(
-                                          firstRunSession?.outputTicks ?? chat,
-                                        ),
+                                        listenable:
+                                            firstRunSession?.outputTicks ??
+                                            chat,
                                         builder: (context, _) {
-                                          final now = signInNow();
-                                          if (now == null) {
+                                          if (!signInNow()) {
                                             return ChatTranscriptView(
                                               conversation: chat,
                                               topInset: 72,
@@ -3585,7 +3557,11 @@ class _TerminalPageState extends State<TerminalPage>
                                             );
                                           }
                                           return EngineSignInPanel(
-                                            signIn: now,
+                                            notifier: widget.notifier,
+                                            machineId: widget.machineId,
+                                            agentId: widget.agentId,
+                                            engine: agent?.engine ?? 'claude',
+                                            folder: agent?.project?.cwd,
                                             setup: signedInNow(),
                                             checking: checkingNow(),
                                             engineName: agent?.engine == 'codex'
@@ -3720,20 +3696,19 @@ class _TerminalPageState extends State<TerminalPage>
                               // The terminal's redraws too only while the chip reads OpenCode's footer: a rebuild of
                               // the composer per chunk drawn is a cost no other agent pays.
                               // And while a new Claude harness may be on its first-run screens.
-                              listenable: withSignIn(
-                                session != null &&
-                                        (agent?.engine == 'opencode' ||
-                                            firstRunSession != null)
-                                    ? Listenable.merge([
-                                        chat,
-                                        session.outputTicks,
-                                      ])
-                                    : chat,
-                              ),
+                              listenable:
+                                  session != null &&
+                                      (agent?.engine == 'opencode' ||
+                                          firstRunSession != null)
+                                  ? Listenable.merge([
+                                      chat,
+                                      session.outputTicks,
+                                    ])
+                                  : chat,
                               builder: (context, _) {
                                 // Off while the engine is signed out or its first-run screens are up: words
                                 // would go into them.
-                                final blocked = signInNow() != null;
+                                final blocked = signInNow();
                                 final composer = ChatComposer(
                                   working: chat.working,
                                   enabled: !blocked,

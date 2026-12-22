@@ -50,14 +50,9 @@ class BrowserHandoff {
   /// How long a sign-in may take before the phone stops listening for its redirect.
   static const listenFor = Duration(minutes: 10);
 
-  /// Opens [url] here and catches its redirect to this phone's own localhost. The redirect goes to the program that opened
-  /// the page (`browser_callback`), or, given [deliver], there: an engine's sign-in from Chat UI (`chat/engine_sign_in.dart`),
-  /// which says itself how it went.
-  Future<void> open(
-    String machineId,
-    String url, {
-    Future<void> Function(String caught)? deliver,
-  }) async {
+  /// Opens [url] here and catches its redirect to this phone's own localhost, for the program that opened the page
+  /// (`browser_callback`).
+  Future<void> open(String machineId, String url) async {
     final page = Uri.tryParse(url);
     if (page == null || !(page.scheme == 'https' || page.scheme == 'http')) {
       return;
@@ -67,9 +62,7 @@ class BrowserHandoff {
     final catcher = await _listen(page);
     if (catcher != null) {
       unawaited(
-        catcher.caught.then(
-          (caught) => _caught(catcher, machineId, caught, deliver),
-        ),
+        catcher.caught.then((caught) => _caught(catcher, machineId, caught)),
       );
     }
     if (!await _open(page)) {
@@ -102,16 +95,11 @@ class BrowserHandoff {
     RedirectCatcher catcher,
     String machineId,
     String caught,
-    Future<void> Function(String caught)? deliver,
   ) async {
     // Another page took its place in the browser meanwhile, or the phone stopped waiting for it.
     if (catcher != _catcher) return;
     await _stop(catcher);
     unawaited(_closeBrowser());
-    if (deliver != null) {
-      await deliver(caught);
-      return;
-    }
     // The line to the computer is often down while the browser covered the app: try until it is back.
     final deadline = DateTime.now().add(const Duration(minutes: 2));
     while (DateTime.now().isBefore(deadline)) {
