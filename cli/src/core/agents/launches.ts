@@ -111,6 +111,7 @@ const WORKSPACES_HOLD = { service: 'workspaces', detail: 'Waiting for Harness\'s
  *  build from before that never says it makes folders) must not keep a create to start hours later, when nobody waits. */
 export const WORKSPACES_WAIT_MS = 10 * 60_000
 const CODEX_HOME_REFUSED = { error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }
+const CLAUDE_HOME_REFUSED = { error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' }
 const WORKSPACES_GONE = { state: 'failed' as const, error: 'SERVICE_UNAVAILABLE',
   detail: 'Could not make the project folder: Harness\'s workspaces service was not available for 10 minutes. Try again, or restart Harness.' }
 
@@ -243,14 +244,24 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     console.log('[launch] codex home not there · System default')
     return null
   }
-  /** A held create's homes, asked again as it launches: Remove may have taken one off its list, and deleted it, while the
-   *  create waited (#5896). Claude Code's no longer listed starts on System default, as a removed account's agent does;
-   *  Codex's by the create's own rule for its asker. The refusal a create gets for a Codex home on a drive that does not
-   *  answer, else null. */
+  /** The Claude Code home a create launches in, whoever asked: one this machine lists, else System default (null), said in a
+   *  line that names no folder. `refused` for one under Harness's own `claude-profiles`, there or not: an old Desktop's "Add
+   *  Claude account" names one and creates an agent in it to `/login`, which on System default would replace System
+   *  default's sign-in (#5896). */
+  const claudeHomeFor = (claudeHome: string): string | null | 'refused' => {
+    if (!claudeHomeListed || claudeHomeListed(claudeHome)) return claudeHome
+    if (underHarnessProfiles?.(claudeHome)) return 'refused'
+    console.log('[launch] claude home not listed · System default')
+    return null
+  }
+  /** A held create's homes, asked again as it launches, by the create's own rules: Remove may have taken one off its list,
+   *  and deleted it, while the create waited (#5896), and a core from before saved one that today's refuses. The refusal a
+   *  create gets, else null. */
   const homesAgain = async (input: CreateInput, ownerApp: boolean): Promise<{ error: string; detail: string } | null> => {
-    if (input.claudeHome && claudeHomeListed && !claudeHomeListed(input.claudeHome)) {
-      console.log('[launch] claude home not listed · System default')
-      delete input.claudeHome
+    if (input.claudeHome) {
+      const found = claudeHomeFor(input.claudeHome)
+      if (found === 'refused') return CLAUDE_HOME_REFUSED
+      if (found === null) delete input.claudeHome
     }
     if (!input.codexHome) return null
     const found = await codexHomeFor(input.codexHome, ownerApp)
@@ -500,13 +511,12 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       reply({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is only valid for claude, without a grid' })
       return
     }
-    // One this machine does not list starts on System default, whoever asks, as Codex's does. But for one under Harness's own
-    // `claude-profiles`, there or not: an old Desktop's "Add Claude account" names one and creates an agent in it to `/login`,
-    // which on System default would replace System default's sign-in.
-    if (claudeHome && claudeHomeListed && !claudeHomeListed(claudeHome)) {
-      if (underHarnessProfiles?.(claudeHome)) { reply({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' }); return }
-      console.log('[launch] claude home not listed · System default')
-      claudeHome = null
+    // One this machine does not list starts on System default, whoever asks, as Codex's does, but for one under Harness's own
+    // `claude-profiles` (claudeHomeFor).
+    if (claudeHome) {
+      const found = claudeHomeFor(claudeHome)
+      if (found === 'refused') { reply(CLAUDE_HOME_REFUSED); return }
+      claudeHome = found
     }
     // OpenClaw's own state folder for this run (`harness new --local`). Refused, never dropped as a bad codexHome is: a run
     // dropped onto the shared state folder would look like it worked.
