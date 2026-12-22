@@ -227,12 +227,13 @@ String? currentBundlePath({
   if (isLinux ?? RuntimePlatform.isLinux) {
     return appImagePath ?? RuntimePlatform.environment['APPIMAGE'];
   }
-  final resolved = executablePath ?? RuntimePlatform.resolvedExecutable;
-  var dir = File(resolved).parent;
+  // Path arithmetic only: a File or Directory per step would be one more
+  // object the test home guard sees, up to the folder that holds the SDK.
+  var dir = p.dirname(executablePath ?? RuntimePlatform.resolvedExecutable);
   for (var i = 0; i < 6; i++) {
-    if (dir.path.endsWith('.app')) return dir.path;
-    final parent = dir.parent;
-    if (parent.path == dir.path) return null; // reached filesystem root
+    if (dir.endsWith('.app')) return dir;
+    final parent = p.dirname(dir);
+    if (parent == dir) return null; // reached filesystem root
     dir = parent;
   }
   return null;
