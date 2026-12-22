@@ -361,6 +361,8 @@ class AccountsController extends ChangeNotifier {
     Map<String, dynamic> answer,
   ) {
     final engines = EngineAccounts.listFrom(answer, _now());
+    // Only a list counts for Find's minute: once a read got none, Find reads again.
+    if (engines == null) computer.readAt = null;
     if (engines != null) {
       final now = _now();
       computer
