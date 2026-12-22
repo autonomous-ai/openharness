@@ -174,7 +174,12 @@ class _ComputerAccounts extends StatelessWidget {
           Semantics(
             container: true,
             liveRegion: true,
-            child: _Line(changeError(_name), isError: true),
+            child: _Line(
+              accounts.changeNeedsUpdate(_id)
+                  ? updateLine(_name)
+                  : changeError(_name),
+              isError: true,
+            ),
           ),
         if (isAway)
           const _Line('Offline')

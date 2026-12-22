@@ -88,7 +88,12 @@ class AccountsController extends ChangeNotifier {
 
   /// Whether the last change on [machineId] was not kept.
   bool changeFailed(String machineId) =>
-      _lists[machineId]?.changeFailed ?? false;
+      _lists[machineId]?.changeRefused != null;
+
+  /// Whether that change was a Pause or a Resume that [machineId]'s older Harness knows none of, as it refuses one it
+  /// never heard of: a try again would be refused again.
+  bool changeNeedsUpdate(String machineId) =>
+      _lists[machineId]?.changeRefused == _unknownAction;
 
   /// [machineId]'s engines with their accounts; empty until it has answered.
   List<EngineAccounts> of(String machineId) => [
@@ -113,7 +118,7 @@ class AccountsController extends ChangeNotifier {
   void open() {
     _isOpen = true;
     for (final computer in _lists.values) {
-      computer.changeFailed = false;
+      computer.changeRefused = null;
     }
     for (final id in _computers()) {
       unawaited(_readList(id));
@@ -284,7 +289,7 @@ class AccountsController extends ChangeNotifier {
     );
     final asked = change.asked;
     _changes.add(change);
-    computer.changeFailed = false;
+    computer.changeRefused = null;
     notifyListeners();
     final answer = _canAsk(machineId)
         ? await _ask(machineId, 'accounts_update', {
@@ -299,7 +304,10 @@ class AccountsController extends ChangeNotifier {
     }
     if (EngineAccounts.listFrom(answer, _now()) == null) {
       _changes.remove(change);
-      computer.changeFailed = true;
+      computer.changeRefused =
+          payload['action'] == 'pause' && answer['error'] == _unknownAction
+          ? _unknownAction
+          : '';
       notifyListeners();
       // It may have been made all the same.
       return _readAfresh(machineId, computer);
@@ -714,8 +722,14 @@ class _Computer {
   /// The reading on its way, and how many there were.
   Future<void>? reading;
   int turn = 0;
-  bool changeFailed = false;
+
+  /// Why the last change was not kept: [_unknownAction], else `''`. Null: it was, or none was made since the page came
+  /// in front.
+  String? changeRefused;
 }
+
+/// What a computer answers an action it doesn't know.
+const _unknownAction = 'INVALID_REQUEST';
 
 /// A rename, a Pause, a move or a pick, shown on every computer that has the account until that computer has said it itself.
 class _Change {
