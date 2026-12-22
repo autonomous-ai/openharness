@@ -1112,12 +1112,24 @@ In a full tab the footer says `This tab is full. Open a new tab to add more.`
 once, and the empty list says nothing.
 
 **Cmd-N / New Tab** — one shared form and controller. Agent and project above
-the “Harness anything” prompt; model, approvals and profile below; Worktree and
+the “Harness anything” prompt; model, approvals and account below; Worktree and
 branch together.
 The dialog is frameless over its veil. New Tab uses the same width on the page.
 Agent and project capsules use an opaque neutral surface beneath their state
 tints, so workspace text never shows through them. Machine stays inside the
 repo search row.
+
+**Codex Account** (New Harness's `Account`, New agent's `Account:` field; gallery `models-accounts`) — one
+picker: the computer's Codex accounts by name, as Settings ▸ Accounts names them, `System default` first.
+No folder anywhere, not even as a row's detail, and no way to link or refresh one: accounts come by sign-in
+alone. An added account whose folder the computer doesn't list is not offered. With none picked, the row
+names the account new agents start on there. An account no agent can start on stays in the list, its icon
+and name muted and not pickable, with why after its name in the Models menu's words: `Not signed in`, or
+`Folder not found`. A pick that stops being usable before Create or Start blocks it and says why: `Not
+signed in. Choose an account.` Accounts that did not load offer `Try again`: New Harness's list ends with it,
+New agent's field has it under `Could not load accounts.` A computer whose Harness CLI predates picking
+offers `System default` alone and says `Update Harness CLI on <computer> to choose an account.`, in New
+Harness's list and in place of New agent's field.
 
 **Welcome and New Tab hierarchy** — creation is primary. Show at most six rows
 under “Recent harnesses”, separated from creation controls by 56 points. Use

@@ -31,7 +31,7 @@ Desktop 1.2.27 and must not be merged without the user's approval.
   agent's existing brand mark, opaque neutral fills, and Close at the right. The always-visible message
   editor says “Harness anything”; New Harness sits inside its lower-right corner,
   works without a message, and has no visible Return symbol.
-  Model, Approvals, and Codex Profile sit below the composer on the left;
+  Model, Approvals, and Account sit below the composer on the left;
   a checked Worktree control and a branch icon/name sit on the right. Git
   controls stay together, moving below the other settings in narrow windows
   or at larger text sizes. Long branch names truncate at the beginning, keeping
