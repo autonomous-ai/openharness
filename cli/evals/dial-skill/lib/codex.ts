@@ -44,7 +44,7 @@ export interface Stub { base: string; oauth: boolean }
 export class Refused extends Error {
   override name = 'Refused'
   /** A refusal after a run has what the run did as its cause. */
-  constructor(readonly exit: 2 | 6, message: string, options?: ErrorOptions) {
+  constructor(readonly exit: 2 | 3 | 6, message: string, options?: ErrorOptions) {
     super(message, options)
   }
 }

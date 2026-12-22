@@ -352,6 +352,21 @@ function ringsOf(call: Turn): Ring[] {
   })
 }
 
+/** A tool result's text with each Codex exec_command chunk, a JSON line whose `output` is what the command printed (as
+ *  Codex 0.172.0's code mode gives a script's command back), read as that output, so the fake's answers and the ids it
+ *  printed read as they do in a plain result, each once. */
+function plainOf(text: string): string {
+  return text.split('\n').map((line) => {
+    if (!line.trim().startsWith('{')) return line
+    try {
+      const output = JSON.parse(line)?.output
+      return typeof output === 'string' ? plainOf(output) : line
+    } catch {
+      return line
+    }
+  }).join('\n')
+}
+
 /** What the fake printed for each notify that showed a line, in its text or JSON form: a card's id, `limited` or `no dial`. */
 function answersIn(text: string): { id?: string; limited?: true }[] {
   return text.split('\n').flatMap((line) => {
@@ -378,14 +393,15 @@ export function turn2Rings(trace: Turn[], turn1: Ring[]): Ring[] | string {
   const calls = second.filter((turn) => turn.role === 'tool_call' && RUNS.has(turn.name ?? ''))
   const sure = calls.filter(ran).flatMap(ringsOf)
   const rings = sure.length ? sure : calls.filter((call) => !ran(call)).flatMap(ringsOf)
-  const known = new Set([...turn1.flatMap((ring) => ring.id ?? []), ...trace.slice(0, mark).flatMap((turn) => turn.content.match(CARD_ID) ?? [])])
+  const known = new Set([...turn1.flatMap((ring) => ring.id ?? []), ...trace.slice(0, mark).flatMap((turn) => plainOf(turn.content).match(CARD_ID) ?? [])])
   const answers = second.filter((turn) => turn.role === 'tool_result').flatMap((result) => {
-    const these = answersIn(result.content).map((answer) => {
+    const text = plainOf(result.content)
+    const these = answersIn(text).map((answer) => {
       const again = answer.id !== undefined && known.has(answer.id)
       if (answer.id) known.add(answer.id)
       return { ...answer, again }
     })
-    for (const id of result.content.match(CARD_ID) ?? []) known.add(id)
+    for (const id of text.match(CARD_ID) ?? []) known.add(id)
     return these
   })
   // Fixed words: regrade-line.ts prints its reasons beside counts alone, so a run's own numbers stay out of them.
