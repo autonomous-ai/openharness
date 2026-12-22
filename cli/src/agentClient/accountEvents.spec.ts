@@ -890,8 +890,9 @@ describe('followAccounts', () => {
     const service = new Service()
     service.instead = () => new Promise(() => {})
     const { its } = on(service), from = Date.now(), asked = its.fresh('bob').then((value) => [value, Date.now() - from])
-    await vi.advanceTimersByTimeAsync(10 * SECOND)
-    expect(await asked).toEqual([null, 2_000])
+    await vi.advanceTimersByTimeAsync(20 * SECOND)
+    // As long as its own asks: the first one is what it has of the machine until then (#5964).
+    expect(await asked).toEqual([null, 10_000])
     expect(service.asks).toHaveLength(1)
     // It is back before anything else was asked.
     service.instead = null
