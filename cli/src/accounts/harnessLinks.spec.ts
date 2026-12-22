@@ -159,12 +159,12 @@ it.each<[string, () => string]>([
   const aside = join(root, 'mine-aside')
   const swapping = {
     lstat, readlink, realpath, unlink, rmdir,
-    readdir: async (path: string): Promise<string[]> => {
+    opendir: async (path: string) => {
       const names = await readdir(path)
       // After it is read, the folder is put aside and a link to the other takes its place.
       renameSync(mine, aside)
       linkFolder(to, mine)
-      return names
+      return { read: async () => names.length ? { name: names.shift()! } : null, close: async () => {} }
     },
   }
 

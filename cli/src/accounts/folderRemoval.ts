@@ -13,33 +13,40 @@
  * stops with `MOVED` when it is no longer the one that was read.
  */
 import type { BigIntStats } from 'node:fs'
-import { lstat, readdir, realpath, rmdir, unlink } from 'node:fs/promises'
+import { lstat, opendir, realpath, rmdir, unlink } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { launch } from '../engines/codex/launch.js'
 import { sessionStore } from '../engines/codex/sessionStore.js'
 import { ADDING } from '../lib/addingAccount.js'
-import { answered, answeredAt } from './answered.js'
+import { answered, answeredAt, close } from './answered.js'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { onceFree } from './files.js'
 import { isOne, see } from './store.js'
 import type { AccountEngine } from './types.js'
 
-/** Entries read in one walk, its folders together: past it the walk stops, and the next goes on from what is left. */
+/** Entries read in one walk, its folders together, each counted as it is read: past it the walk stops, having removed what
+ *  came before, and the next goes on from what is left. */
 export const REMOVAL_LIMITS = { entries: 100_000 }
 
 /** `unlinked`: the links taken out. `kept`: the entries at the folder's top that stay. */
 export interface Removal { unlinked: number; kept: number }
 
+/** A folder's entries, read a few at a time, as node:fs/promises' `Dir` gives them. */
+export interface Entries {
+  read(): Promise<{ name: string } | null>
+  close(): Promise<void>
+}
+
 /** What the walk asks of the system, for a test to stand in. */
 export interface RemovalIo {
   lstat(path: string, options: { bigint: true }): Promise<BigIntStats>
-  readdir(path: string): Promise<string[]>
+  opendir(path: string): Promise<Entries>
   realpath(path: string): Promise<string>
   unlink(path: string): Promise<void>
   rmdir(path: string): Promise<void>
 }
 
-const FILES: RemovalIo = { lstat, readdir, realpath, unlink, rmdir }
+const FILES: RemovalIo = { lstat, opendir, realpath, unlink, rmdir }
 const BIG = { bigint: true } as const
 const PROMPTS = 'history.jsonl'
 /** A clash, or entries still to move, beside a history link: `<name>.harness-merge[-N][.offset]` and
@@ -52,9 +59,9 @@ const HISTORY: Record<AccountEngine, readonly string[]> = {
   codex: [launch.resumeRepair!.sessions.folder, sessionStore.sessions.archived!],
 }
 
-/** A folder being walked: [id] is what it was when it was found, [names] its entries once read. [holds]: something in it
- *  stays, so it does too. */
-interface Folder { path: string; id: string; names: string[] | null; next: number; holds: boolean }
+/** A folder being walked: [id] is what it was when it was found, [entries] its entries while they are read. [holds]:
+ *  something in it stays, so it does too. */
+interface Folder { path: string; id: string; entries: Entries | null; holds: boolean }
 
 /** The real path of [account]'s folder when it is one Harness made to delete, else null. Touches nothing. Made by Harness,
  *  right under [places]'s `profiles`, not System default's and no link: a link put in its place, even to a folder beside
@@ -83,7 +90,7 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
   const removal: Removal = { unlinked: 0, kept: 0 }
   const left = await realPaths(files, io)
   const found = await folderAt(folder, io)
-  const top: Folder = { path: folder, id: idOf(found), names: null, next: 0, holds: false }
+  const top: Folder = { path: folder, id: idOf(found), entries: null, holds: false }
   const stack = [top]
   let read = 0, adding = false
   const unchanged = async (at: Folder): Promise<void> => {
@@ -103,47 +110,62 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
     if (process.platform !== 'win32' || codeOf(error) !== 'EPERM') throw error
     await io.rmdir(at)
   }))
-  while (stack.length) {
-    const at = stack[stack.length - 1]
-    if (!at.names) {
-      await unchanged(at)
-      at.names = await answeredAt(at.path, () => io.readdir(at.path))
-      if ((read += at.names.length) > REMOVAL_LIMITS.entries) throw failure('TOO_MANY_ENTRIES')
-    }
-    if (at.next === at.names.length) {
-      stack.pop()
-      if (at === top) break
-      if (at.holds) keep(stack[stack.length - 1])
-      else {
+  /** [at]'s entries closed as it leaves the walk: Windows deletes no folder that is open. */
+  const shut = async (at: Folder): Promise<void> => {
+    const { entries } = at
+    at.entries = null
+    if (entries) await close(at.path, entries)
+  }
+  try {
+    while (stack.length) {
+      const at = stack[stack.length - 1]
+      if (!at.entries) {
         await unchanged(at)
-        await remove(at.path, (path) => io.rmdir(path))
+        at.entries = await answeredAt(at.path, () => io.opendir(at.path), (late) => { void close(at.path, late) })
       }
-      continue
+      const entries = at.entries
+      const entry = await answeredAt(at.path, () => entries.read())
+      if (!entry) {
+        stack.pop()
+        await shut(at)
+        if (at === top) break
+        if (at.holds) keep(stack[stack.length - 1])
+        else {
+          await unchanged(at)
+          await remove(at.path, (path) => io.rmdir(path))
+        }
+        continue
+      }
+      // Counted as each is read, not once a folder is read whole: a walk stopped by the bound has removed what came before.
+      if (++read > REMOVAL_LIMITS.entries) throw failure('TOO_MANY_ENTRIES')
+      const { name } = entry, path = join(at.path, name)
+      if (WAITING.test(name) || left.has(path)) {
+        keep(at)
+        continue
+      }
+      // Last, so that a walk cut short leaves an account that is still being added (folders.ts, takeUnused).
+      if (at === top && name === ADDING) {
+        adding = true
+        continue
+      }
+      let item: BigIntStats, staying: boolean
+      // What was found counts only while [at] is still the folder that was read, looked at again right before anything in it
+      // goes: through a link put in its place, it is System default's.
+      try {
+        item = await answeredAt(path, () => io.lstat(path, BIG))
+        staying = at === top && !item.isSymbolicLink() && await stays(name, item)
+      } finally { await unchanged(at) }
+      // Another disk mounted in it, by the person or the system, is none of the account's: it is neither walked nor deleted.
+      if (staying || item.dev !== found.dev) keep(at)
+      else if (item.isSymbolicLink()) {
+        await removeLink(path)
+        removal.unlinked++
+      } else if (item.isDirectory()) stack.push({ path, id: idOf(item), entries: null, holds: false })
+      else await remove(path, (each) => io.unlink(each))
     }
-    const name = at.names[at.next++], path = join(at.path, name)
-    if (WAITING.test(name) || left.has(path)) {
-      keep(at)
-      continue
-    }
-    // Last, so that a walk cut short leaves an account that is still being added (folders.ts, takeUnused).
-    if (at === top && name === ADDING) {
-      adding = true
-      continue
-    }
-    let item: BigIntStats, staying: boolean
-    // What was found counts only while [at] is still the folder that was read, looked at again right before anything in it
-    // goes: through a link put in its place, it is System default's.
-    try {
-      item = await answeredAt(path, () => io.lstat(path, BIG))
-      staying = at === top && !item.isSymbolicLink() && await stays(name, item)
-    } finally { await unchanged(at) }
-    // Another disk mounted in it, by the person or the system, is none of the account's: it is neither walked nor deleted.
-    if (staying || item.dev !== found.dev) keep(at)
-    else if (item.isSymbolicLink()) {
-      await removeLink(path)
-      removal.unlinked++
-    } else if (item.isDirectory()) stack.push({ path, id: idOf(item), names: null, next: 0, holds: false })
-    else await remove(path, (each) => io.unlink(each))
+  } finally {
+    // A walk that stopped closes what it was reading.
+    await Promise.all(stack.map(shut))
   }
   if (adding) {
     await unchanged(top)

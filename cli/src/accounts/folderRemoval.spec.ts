@@ -1,13 +1,15 @@
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { lstat, readdir, realpath, rename, rmdir, symlink, unlink } from 'node:fs/promises'
+import { lstat, opendir, readdir, realpath, rename, rmdir, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { ownFolder, REMOVAL_LIMITS, removeFolder, type RemovalIo } from './folderRemoval.js'
+import { ownFolder, REMOVAL_LIMITS, removeFolder, type Entries, type RemovalIo } from './folderRemoval.js'
 
 const windows = process.platform === 'win32'
 const ENTRIES = REMOVAL_LIMITS.entries
-const io: RemovalIo = { lstat, readdir, realpath, unlink, rmdir }
+const io: RemovalIo = { lstat, opendir, realpath, unlink, rmdir }
+/** [names] as a folder's entries, read one at a time. */
+const entriesOf = (names: string[]): Entries => ({ read: async () => names.length ? { name: names.shift()! } : null, close: async () => {} })
 /** All in the test's own temp folder: `person/.claude` stands for System default, `claude-profiles/1` for the account. */
 let root = '', sd = '', profiles = '', home = ''
 
@@ -201,13 +203,13 @@ describe('removeFolder', () => {
     put(join(sub, 'projects', '-work-app', 'a.jsonl'), '{"own":1}\n')
     const swapping: RemovalIo = {
       ...io,
-      readdir: async (path) => {
+      opendir: async (path) => {
         const names = await readdir(path)
         if (path === sub) {
           await rename(sub, join(root, 'aside'))
           await symlink(sd, sub, windows ? 'junction' : 'dir')
         }
-        return names
+        return entriesOf(names)
       },
     }
     await expect(removeFolder('claude', home, sd, swapping)).rejects.toMatchObject({ code: 'MOVED' })
@@ -241,7 +243,7 @@ describe('removeFolder', () => {
     const failing: RemovalIo = {
       ...io,
       // The mark first, as a walk in name order would meet it.
-      readdir: async (path) => (await readdir(path)).sort(),
+      opendir: async (path) => entriesOf((await readdir(path)).sort()),
       unlink: async (path) => {
         if (++unlinks === 2) throw Object.assign(new Error('EIO'), { code: 'EIO' })
         return unlink(path)
