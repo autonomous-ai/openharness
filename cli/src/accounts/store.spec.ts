@@ -22,9 +22,15 @@ const silent = vi.hoisted(() => ({ folder: '', looks: 0, answer: () => {} }))
 const unflushed = vi.hoisted(() => ({ folder: '' }))
 /** How often the second file was written. */
 const writes = vi.hoisted(() => ({ ofState: 0 }))
+/** A file that can't be removed, as one Windows holds past every try. */
+const held = vi.hoisted(() => ({ file: '' }))
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual,
+    unlink: (async (path: string) => {
+      if (path === held.file) throw Object.assign(new Error('EPERM: fixture'), { code: 'EPERM' })
+      return actual.unlink(path)
+    }) as typeof actual.unlink,
     stat: (async (path: string, ...how: []) => {
       if (path === silent.folder) {
         silent.looks++
@@ -60,7 +66,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
-  silent.folder = ''; silent.looks = 0; unflushed.folder = ''
+  silent.folder = ''; silent.looks = 0; unflushed.folder = ''; held.file = ''
   rmSync(root, { recursive: true, force: true })
   for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { recursive: true, force: true })
 })
@@ -1504,6 +1510,50 @@ describe('ids stored with a machine id', () => {
     expect((await store.add('claude', join(home, 'a'))).id).toBe(a)
     expect(records()).toEqual({ [`${a}.json`]: RECORD })
     expect(store.switches(now)).toEqual([switching])
+  })
+
+  // A step that fails is left as it is, and the ids move all the same: a look that failed would fail at every look after,
+  // and the accounts would have no list. A setup record left behind only makes that account's files read as its own.
+  describe('a step that fails', () => {
+    const newIds = () => [profileId('claude', 'default'), a, b]
+    const noId = () => { for (const [line] of logged.mock.calls) expect(line).not.toMatch(/[0-9a-f]{16}/) }
+
+    it('a record that is not one is left where it is, and the next look finds nothing to do', async () => {
+      const bytes = Buffer.from([0xff, 0xfe, 0xfd])
+      writeFileSync(recordOf(old(a)), bytes)
+      const store = opened()
+      await store.look()
+      expect(store.list('claude').map((each) => each.id)).toEqual(newIds())
+      expect(readdirSync(setups())).toEqual([`${old(a)}.json`])
+      expect(readFileSync(recordOf(old(a)))).toEqual(bytes)
+      expect(store.switches(now)).toEqual([switching])
+      expect(logged.mock.calls).toEqual([[expect.stringMatching(/^\[accounts\] setup record not moved · \S/)], [LINE]])
+      noId()
+      await opened().look()
+      expect(logged.mock.calls).toHaveLength(2)
+    })
+
+    it('a record that cannot be dropped is left, once it is copied', async () => {
+      held.file = recordOf(old(a))
+      const store = opened()
+      await store.look()
+      expect(store.list('claude').map((each) => each.id)).toEqual(newIds())
+      expect(records()).toEqual({ [`${a}.json`]: RECORD, [`${old(a)}.json`]: RECORD })
+      expect(store.switches(now)).toEqual([switching])
+      expect(logged.mock.calls).toEqual([['[accounts] setup record not dropped · EPERM'], [LINE]])
+    })
+
+    it('a state that cannot be read is left, and the record moves', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      unreadable(file(STATE))
+      const store = opened()
+      await store.look()
+      expect(store.list('claude').map((each) => each.id)).toEqual(newIds())
+      expect(records()).toEqual({ [`${a}.json`]: RECORD })
+      expect(logged.mock.calls).toEqual([[expect.stringMatching(/^\[accounts\] switches and events not moved · \S/)], [LINE]])
+      noId()
+      warn.mockRestore()
+    })
   })
 })
 
