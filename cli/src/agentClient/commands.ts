@@ -42,6 +42,7 @@ import { childrenAnswerOf, childrenLine, CHILDREN_WAIT_MS, countingLine, hasChil
 import { PERSON_AGENT_ID, REPLY_BY_CODE, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
 import { TELL_BY_CODE, TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
+import { helpAsked } from '../lib/helpAsked.js'
 import { PROGRAM_TOKEN_FLAG, ProgramRecords, programMay, readProgramToken, sameHash, type ProgramHarness, type ProgramInput } from './program.js'
 import { asSaid, callerOf, clip, cloudMeta, cloudTurn, failureOf, forAgent, isAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Caller, type CloudMeta, type Failure, type Frame, type HistoryEvent, type Row, type State } from './model.js'
 
@@ -796,9 +797,10 @@ export const atMachineRefusal = (word: string): string =>
 export function words(argv: readonly string[], known: Record<string, 'flag' | 'value'>): { names: string[]; flags: Map<string, string | true>; machine: string | null } {
   const names: string[] = [], flags = new Map<string, string | true>()
   let machine: string | null = null
+  // Before the loop, which would take `--account --help`'s help for the label and go on (#5974).
+  if (helpAsked(argv)) throw new UsageError('')
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i]
-    if (word === '--help' || word === '-h') throw new UsageError('')
     if (word.startsWith('--')) {
       // At the first one alone: a label or a name may have another.
       const at = word.indexOf('='), key = at < 0 ? word : word.slice(0, at), inline = at < 0 ? undefined : word.slice(at + 1)

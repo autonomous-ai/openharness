@@ -123,6 +123,11 @@ beforeEach(() => {
   vi.spyOn(console, 'log').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  // kill(pid, 0), which checkPidRuntime asks before the table: a process the fixture computer runs exists, even while
+  // its table cannot be read; any other pid is this machine's.
+  const kill = process.kill.bind(process)
+  vi.spyOn(process, 'kill').mockImplementation((pid, signal) =>
+    signal === 0 && computer.processes.some((process) => process.pid === pid) || kill(pid, signal))
 })
 afterEach(() => {
   vi.useRealTimers(); vi.restoreAllMocks(); vi.mocked(checkFolderAgain).mockReset()
