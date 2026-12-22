@@ -62,6 +62,10 @@ class _Daemon extends WsConn {
   /// A Harness CLI from before the accounts list.
   bool accountsUnsupported = false;
 
+  /// The account Settings ▸ Accounts starts new agents on, and where each one's folder is.
+  String newAgents = 'codex-default';
+  static const _homes = {'codex-work': _work, 'codex-spare': '/made/up/spare'};
+
   @override
   bool get isReady => true;
 
@@ -80,12 +84,16 @@ class _Daemon extends WsConn {
       case 'accounts_list' when payload['newAgents'] == true:
         return {
           'engines': [
-            for (final engine in ['codex', 'claude'])
-              {
-                'engine': engine,
-                'newAgents': '$engine-default',
-                'newAgentsHome': null,
-              },
+            {
+              'engine': 'codex',
+              'newAgents': newAgents,
+              'newAgentsHome': _homes[newAgents],
+            },
+            {
+              'engine': 'claude',
+              'newAgents': 'claude-default',
+              'newAgentsHome': null,
+            },
           ],
         };
       case 'accounts_list':
@@ -123,7 +131,7 @@ class _Daemon extends WsConn {
                     'state': 'in',
                   },
               ],
-              'newAgents': 'codex-default',
+              'newAgents': newAgents,
             },
           ],
         };
@@ -749,5 +757,54 @@ void main() {
     await tester.tap(_create);
     await tester.pumpAndSettle();
     expect(daemon.created.single.keys, isNot(contains('codexHome')));
+  });
+
+  // Unpicked, the field names the account Create starts on, Settings ▸ Accounts' for new agents, by the computer's
+  // accounts alone: also when the folders did not load, or that account has none listed.
+  testWidgets('New agent names the account it starts on when folders fail', (
+    tester,
+  ) async {
+    daemon
+      ..newAgents = 'codex-work'
+      ..foldersFail = true;
+    await _openNewAgent(tester, app);
+    expect(find.text('Could not load accounts.'), findsOneWidget);
+    expect(find.text('Account: Work'), findsOneWidget);
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['codexHome'], _work);
+  });
+
+  testWidgets('New agent tries the accounts again and picks one', (
+    tester,
+  ) async {
+    daemon.foldersFail = true;
+    await _openNewAgent(tester, app);
+    daemon.foldersFail = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    await _pick(tester, 'Work');
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['codexHome'], _work);
+  });
+
+  testWidgets('New agent names an account in use that has no folder listed', (
+    tester,
+  ) async {
+    daemon
+      ..spare = true
+      ..newAgents = 'codex-spare';
+    await _openNewAgent(tester, app);
+    expect(find.text('Account: Spare'), findsOneWidget);
+    await tester.ensureVisible(_accountField);
+    await tester.tap(_accountField);
+    await tester.pumpAndSettle();
+    expect(find.text('Spare'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await tester.tap(_create);
+    await tester.pumpAndSettle();
+    expect(daemon.created.single['codexHome'], '/made/up/spare');
   });
 }
