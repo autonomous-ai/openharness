@@ -56,7 +56,13 @@ enabled only while a chime plays.
 
 M3 leaves out choices (tap to answer), the `Needs you · N` band, Allow and Deny on the bar, the card's edge light, the
 speaker beyond the chime, OTA and the factory image (M5), the automatic microphone, held questions, screen sleep,
-following the computer's focus, Wi-Fi and Ethernet.
+Wi-Fi and Ethernet.
+
+The Max follows the computer's focus (#5959), as the Pro does: a pane focused in Tim opens its agent's page, from the
+Overview or another page, and sends nothing back. It waits for the person: with a finger on the glass, or within 4 s of
+a touch, the focus is dropped, and a card, Talk or the update keeps the glass. An agent outside a tab picked on the Max
+drops the pick, so the computer's focus wins. A focus on an agent the Max does not hold yet opens its page when the
+list brings it, within 5 s.
 
 M4 adds Apps and the Done page's own frame. A tap on the app column, on the Overview or on No agents yet, opens
 Apps: the card of Tim (the Desktop app) first, then the other apps in the daemon's order, an app with no agents left out, six

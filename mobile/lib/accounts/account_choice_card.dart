@@ -7,6 +7,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../phone/accounts_page.dart';
+import '../phone/phone_navigation.dart';
 import '../phone/tty.dart';
 import '../phone/tty_controls.dart';
 import '../state/app_state.dart';
@@ -136,6 +138,24 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
     );
   }
 
+  /// Its computer's accounts, where the person signs in. The sign-in begins there only for an account that has no folder on
+  /// that computer: one that has is that page's to sign in to.
+  void _openAccounts(AccountChoice choice) {
+    // Asked once: it reads that computer's list again where it doesn't have the account yet.
+    final signInTo = notifier.accounts.signInOffered(choice);
+    unawaited(
+      Navigator.of(context).push(
+        phoneRoute(
+          (_) => AccountsPage(
+            notifier: notifier,
+            opensOn: widget.machineId,
+            signInTo: signInTo,
+          ),
+        ),
+      ),
+    );
+  }
+
   List<_Action> _actions(
     AccountChoice choice,
     Agent agent,
@@ -169,8 +189,13 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
               );
             },
           );
-    // None without where to, before it can say where to, or where somebody has to sign in at the computer first.
-    final go = state.to == null || choice.signsIn || choice.isNaming
+    // None without where to, which a sign-in on another computer says by its name alone.
+    final go = state.to == null && !choice.signsIn
+        ? null
+        : choice.signsIn
+        ? (label: kSignIn, isMain: true, act: () => _openAccounts(choice))
+        // Not before it can say where to.
+        : choice.isNaming
         ? null
         : tap(switchToLabel(choice.to), SwitchTap.go, isMain: true);
     return switch (state.show) {

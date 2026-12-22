@@ -134,7 +134,7 @@ describe('codex: the writer lock of its conversation (#5900)', () => {
 
   it('on Linux, by /proc/locks: by the file each lock is on, and who holds it', async () => {
     codex(10, a)
-    const { ino } = statSync(lockIn(a))
+    const { ino } = statSync(lockIn(a), { bigint: true })
     const locks = (pid: number) => `1: FLOCK  ADVISORY  WRITE ${pid} 08:01:${ino} 0 EOF\n2: POSIX  ADVISORY  READ 77 fd:00:12 0 EOF\n`
     const asked = (pid: number) => isHeldElsewhere({ engine: 'codex', sessionId: ID, processIdentity: { pid: 10 } as AgentView['processIdentity'] }, [a, b],
       view(), { platform: 'linux', procLocks: async () => locks(pid) })

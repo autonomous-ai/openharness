@@ -31,17 +31,17 @@ import { createZstdDecompress } from 'node:zlib'
 import { launch } from '../engines/codex/launch.js'
 import { sessionStore } from '../engines/codex/sessionStore.js'
 import { refusedPath } from '../config/localPath.js'
+import { CODEX_HISTORY_FOLDERS } from '../engines/kit/claudeHistoryLink.js'
 import { errorKind } from '../lib/log.js'
 import { answered } from './answered.js'
 import { asideOf, drop, makeLink, onceFree, removePart } from './files.js'
 import { anotherName, overlapping } from './samePlace.js'
 import { COORDINATION, holdWriterLocks, type LockDeps, type WriterLocks } from './writerLocks.js'
 
-const SESSIONS = launch.resumeRepair!.sessions.folder
-const ARCHIVED = sessionStore.sessions.archived!
-const LOCKS = 'thread-writer-locks'
-/** Codex's conversations and their writer locks, at the top of its folder: the locks last, once the rest is moved. */
-export const CODEX_HISTORY_FOLDERS = [SESSIONS, ARCHIVED, LOCKS] as const
+/** Codex's conversations and their writer locks, at the top of its folder: the locks last, once the rest is moved. The
+ *  core's own list, as it reads an agent's conversation through these links on Windows (engines/kit/claudeHistoryLink.ts). */
+export { CODEX_HISTORY_FOLDERS }
+const [SESSIONS, ARCHIVED, LOCKS] = CODEX_HISTORY_FOLDERS
 /** Where a conversation of the account's that differs from System default's of the same name is kept. */
 export const KEPT = 'harness-kept'
 const PLAIN = launch.resumeRepair!.sessions.suffix

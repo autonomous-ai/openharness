@@ -338,10 +338,24 @@ it('builds a lock\'s path only from a thread id in the shape Codex gives one', a
   expect(held).toBeNull()
 })
 
-it('reads /proc/locks by the file each lock is on, and who holds it', () => {
-  expect(lockedFiles('1: FLOCK  ADVISORY  WRITE 4242 08:01:131074 0 EOF\n2: POSIX  ADVISORY  READ 77 fd:00:12 0 EOF\n3: -> FLOCK ADVISORY WRITE 4243 08:01:131075 0 EOF\n'
-    + '4: OFDLCK ADVISORY WRITE -1 08:01:131074 0 EOF\n'))
-    .toEqual(new Map([[131074, [4242, -1]], [12, [77]], [131075, [4243]]]))
+// A file's number is read whole: past 2^53 a Number would take it for its neighbour's (#5007). The device is left aside: on
+// btrfs a subvolume's files show another device to a stat than /proc/locks says, and a lock held there must not be missed.
+// An open file description's lock names no process (`-1`).
+it('reads /proc/locks by the number of the file each lock is on, whole, and who holds it', () => {
+  expect(lockedFiles('1: FLOCK  ADVISORY  WRITE 4242 08:01:131074 0 EOF\n2: POSIX  ADVISORY  READ 77 fd:00:12 0 EOF\n'
+    + '3: -> FLOCK ADVISORY WRITE 4243 103:1a2:9007199254740993 0 EOF\n4: OFDLCK ADVISORY WRITE -1 08:01:131074 0 EOF\n'))
+    .toEqual(new Map([[131074n, [4242, -1]], [12n, [77]], [9007199254740993n, [4243]]]))
+})
+
+it('on Linux, a lock is held when /proc/locks names its file\'s number, whatever device the line says', async () => {
+  const lock = join(home, 'thread-writer-locks', `${THREAD}.lock`)
+  mkdirSync(dirname(lock), { recursive: true })
+  writeFileSync(lock, '')
+  const { ino } = statSync(lock, { bigint: true })
+  const hold = (text: string) => holdWriterLocks(home, undefined, { platform: 'linux', procLocks: async () => text })
+  // Taken for held wrongly, a move only waits; a holder missed could lose a conversation's writes.
+  expect(await hold(`1: FLOCK  ADVISORY  WRITE 4242 00:2f:${ino} 0 EOF\n`)).toBeNull()
+  expect(await hold(`1: FLOCK  ADVISORY  WRITE 4242 00:2f:${ino + 1n} 0 EOF\n`)).not.toBeNull()
 })
 
 /** [path] held as Codex holds a writer lock, from another open of it. */

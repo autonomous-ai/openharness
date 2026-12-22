@@ -9,7 +9,7 @@
  * is a file no other process may open, so a Codex that is in it keeps it, and one that is not can't come in. Linux has no
  * such open: there a lock is looked up in `/proc/locks`, which sees one held now and holds none itself.
  */
-import type { Stats } from 'node:fs'
+import type { BigIntStats } from 'node:fs'
 import { constants } from 'node:fs'
 import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -116,25 +116,30 @@ async function lockedOpen(path: string, flag: number): Promise<FileHandle | null
   }
 }
 
-/** Whether a process holds a lock on one of [paths] now, by the file each is: `/proc/locks` names it by its device and number. */
+/** Whether a process holds a lock on one of [paths] now, by the number of the file each is, as `/proc/locks` names it. */
 async function isAnyHeld(paths: readonly string[], procLocks: () => Promise<string>): Promise<boolean> {
-  const files = (await Promise.all(paths.map((path) => stat(path).catch((error: NodeJS.ErrnoException): Stats | null => {
+  const files = (await Promise.all(paths.map((path) => stat(path, { bigint: true }).catch((error: NodeJS.ErrnoException): BigIntStats | null => {
     if (error.code === 'ENOENT') return null
     throw error
-  })))).filter((file): file is Stats => file !== null)
+  })))).filter((file): file is BigIntStats => file !== null)
   if (!files.length) return false
   const locked = lockedFiles(await procLocks())
   return files.some(({ ino }) => locked.has(ino))
 }
 
 /** The files `/proc/locks` lists as locked, by any process and of any kind, by their numbers, and who holds each: `1: FLOCK
- *  ADVISORY WRITE 4242 08:01:131074 0 EOF`. The device is left aside: one more file taken for locked only waits for the next
- *  call. An open file description's lock names no process (`-1`). */
-export function lockedFiles(text: string): Map<number, number[]> {
-  const files = new Map<number, number[]>()
+ *  ADVISORY WRITE 4242 08:01:131074 0 EOF` is the file 131074, held by 4242. An open file description's lock names no
+ *  process (`-1`). Numbers read whole, as bigints: a Number past 2^53 is its neighbour's too (#5007). The device is left
+ *  aside, so this is no `nativeFileKey`: on btrfs the line names a subvolume's file by the file system's device, and a
+ *  stat by the subvolume's, so the two never meet. A file of another device taken for locked only waits for the next call;
+ *  a lock missed could let a move take a rollout from under its writer. */
+export function lockedFiles(text: string): Map<bigint, number[]> {
+  const files = new Map<bigint, number[]>()
   for (const line of text.split('\n')) {
     const [, pid, file] = /^\d+:\s+(?:->\s+)?\S+\s+\S+\s+\S+\s+(-?\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/.exec(line) ?? []
-    if (file) files.set(Number(file), [...files.get(Number(file)) ?? [], Number(pid)])
+    if (!file) continue
+    const ino = BigInt(file)
+    files.set(ino, [...files.get(ino) ?? [], Number(pid)])
   }
   return files
 }
@@ -147,12 +152,12 @@ export async function lockHolders(homes: readonly string[], thread: string,
   if (!THREAD_ID.test(thread) || platform === 'win32') return null
   const files = (await Promise.all(homes.map(async (home) => {
     const path = join(home, FOLDER, `${thread}.lock`)
-    const file = await stat(path).catch((error: NodeJS.ErrnoException): Stats | null => {
+    const file = await stat(path, { bigint: true }).catch((error: NodeJS.ErrnoException): BigIntStats | null => {
       if (error.code === 'ENOENT') return null
       throw error
     })
     return file && { path, file }
-  }))).filter((each): each is { path: string; file: Stats } => each !== null)
+  }))).filter((each): each is { path: string; file: BigIntStats } => each !== null)
   if (!files.length) return []
   if (platform === 'linux') {
     const locked = lockedFiles(await procLocks())
@@ -167,7 +172,6 @@ async function readLsof(paths: readonly string[]): Promise<number[] | null> {
   return out === null ? null : [...new Set(out.split('\n').map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 0))]
 }
 
-/** A file of the system's, which says it has no size: read in pieces to its end. */
 async function readProcLocks(): Promise<string> {
   const handle = await open('/proc/locks', 'r')
   try {

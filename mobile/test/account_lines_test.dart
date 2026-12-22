@@ -276,6 +276,127 @@ void main() {
     );
   });
 
+  test("an add's and a removal's refusals, in the Desktop's words", () {
+    const claude = AccountEngine.claude, computer = 'Mac Studio';
+    expect(
+      addError('TOO_MANY', claude, computer),
+      'Claude Code has 32 accounts already.',
+    );
+    expect(
+      addError('TOO_MANY', AccountEngine.codex, computer),
+      'Codex has 32 accounts already.',
+    );
+    expect(
+      addError('UNREACHABLE', claude, computer),
+      "Mac Studio isn't reachable.",
+    );
+    expect(
+      addError('UNSUPPORTED', claude, computer),
+      'Update Harness on Mac Studio.',
+    );
+    expect(
+      addError('INTERNAL', claude, computer),
+      "Couldn't add the account. Try again.",
+    );
+    expect(
+      addError(null, claude, computer),
+      "Couldn't add the account. Try again.",
+    );
+
+    final work = EngineAccounts.listFrom({
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': [
+            {'id': 'system'},
+            {'id': 'work', 'number': 1, 'name': 'Work'},
+          ],
+        },
+      ],
+    }, now)!.single.accounts.last;
+    String remove(
+      Map<String, dynamic> answer, [
+      Map<String, String> names = const {},
+    ]) => removeError(answer, work, computer, (id) => names[id]);
+    expect(
+      remove(
+        {
+          'error': 'IN_USE',
+          'agents': ['a1', 'a2'],
+        },
+        {'a1': 'Fix login'},
+      ),
+      'Work is in use by Fix login and 1 more.',
+    );
+    expect(
+      remove(
+        {
+          'error': 'IN_USE',
+          'agents': ['a1'],
+        },
+        {'a1': 'Fix login'},
+      ),
+      'Work is in use by Fix login.',
+    );
+    expect(
+      remove({
+        'error': 'IN_USE',
+        'agents': ['a1', 'a2'],
+      }),
+      'Work is in use by 2 agents.',
+    );
+    expect(
+      remove({
+        'error': 'IN_USE',
+        'agents': ['a1'],
+      }),
+      'Work is in use by 1 agent.',
+    );
+    expect(remove({'error': 'IN_USE'}), 'Work is in use.');
+    expect(
+      remove({'error': 'SIGN_OUT_FAILED'}),
+      'Work is still signed in, so it stays. Try again.',
+    );
+    expect(remove({'error': 'INTERNAL'}), "Couldn't remove Work. Try again.");
+    expect(remove({'error': 'UNREACHABLE'}), "Mac Studio isn't reachable.");
+    expect(remove({'error': 'UNSUPPORTED'}), 'Update Harness on Mac Studio.');
+
+    expect(updateError('NOT_FOUND', computer), kAccountRemoved);
+    expect(removeTitle(work), 'Remove Work?');
+  });
+
+  test('signing in to an account, and one signed in elsewhere only', () {
+    const team = AccountElsewhere(key: 'team', name: 'Team', computers: ['n']);
+    expect(elsewhereName(team), 'Team');
+    expect(
+      elsewhereName(const AccountElsewhere(key: 'k', number: 3)),
+      'Account 3',
+    );
+    expect(
+      elsewhereName(
+        const AccountElsewhere(
+          key: 'k',
+          number: 3,
+          name: 'ada@example.invalid',
+        ),
+      ),
+      'Account 3',
+    );
+    expect(signInOnLine(team, 'Laptop'), 'Sign in to Team on Laptop');
+    expect(useAccountLine('Work'), 'Use Work.');
+    expect(signsOutLine('Work'), 'This signs Work out until you finish.');
+    expect(
+      notAnsweringLine('Work'),
+      "Couldn't reach Work's folder. Try again.",
+    );
+    expect(kNotAnswering, "Couldn't reach that folder. Try again.");
+    expect(
+      shellUnreadLine('Laptop'),
+      "Couldn't read your shell's setup on Laptop. Try again.",
+    );
+    expect(kSystemDefault, 'System default');
+  });
+
   test('a notice says the engine and the reset, and no account', () {
     String notice(AccountEngine engine, {DateTime? at, bool h24 = false}) =>
         limitNoticeLine(engine, at, now, h24: h24);
@@ -288,5 +409,40 @@ void main() {
       'Codex hit its limit (resets 15:45)',
     );
     expect(notice(AccountEngine.claude), 'Claude Code hit its limit');
+  });
+  // A new agent's Account picker (#5952): the Desktop's words for an account nobody can pick, a pick gone bad, and a CLI
+  // that can't offer one.
+  test('a new agent\'s account: why it can\'t be picked, and what to do', () {
+    EngineAccount account(String state, {bool isDefault = false}) =>
+        EngineAccounts.listFrom({
+          'engines': [
+            {
+              'engine': 'codex',
+              'accounts': [
+                {'id': 'system', 'state': isDefault ? state : 'in'},
+                {'id': 'work', 'name': 'Work', 'state': state},
+              ],
+            },
+          ],
+        }, now)!.single.accounts[isDefault ? 0 : 1];
+    expect(unusableLine(account('in')), isNull);
+    expect(unusableLine(account('out')), kNotSignedIn);
+    expect(unusableLine(account('missing')), kFolderNotFound);
+    expect(unusableLine(account('out', isDefault: true)), isNull);
+    expect(kNotSignedIn, 'Not signed in');
+    expect(kFolderNotFound, 'Folder not found');
+    expect(kSystemDefault, 'System default');
+    expect(
+      pickedAccountLine(kNotSignedIn),
+      'Not signed in. Choose an account.',
+    );
+    expect(
+      pickedAccountLine(null),
+      'This account is unavailable. Choose an account.',
+    );
+    expect(
+      pickUpdateLine('Mac Studio'),
+      'Update Harness CLI on Mac Studio to choose an account.',
+    );
   });
 }

@@ -1,14 +1,15 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:harness_mobile/accounts/redirect_catcher.dart';
 import 'package:harness_mobile/core/models.dart' show Agent, ConnectionStatus;
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/state/app_state.dart';
 
+import 'browser_handoff.dart' show closeInAppPage;
 import 'connector_icons.dart';
 import 'phone_navigation.dart' show openAgent;
 import 'phone_search_catalog.dart' show phoneAgentId;
@@ -26,9 +27,10 @@ import 'tty_controls.dart';
 /// - `app` services finish through the Autonomous gateway, which the computer asks on its own.
 /// - Every other service redirects the browser to the computer's `http://127.0.0.1:PORT/callback`.
 ///   For the length of the sign-in this phone listens on that same loopback port, catches the
-///   redirect, and sends it to the computer (`connectors` `callback`, over the end-to-end
-///   encrypted relay). The code is useless without the PKCE verifier, which never leaves the
-///   computer; the computer checks the address and state before exchanging it.
+///   redirect that carries the page's own `state`, and sends it to the computer (`connectors`
+///   `callback`, over the end-to-end encrypted relay). The code is useless without the PKCE
+///   verifier, which never leaves the computer; the computer checks the address and state before
+///   exchanging it.
 class ConnectorsPage extends StatefulWidget {
   const ConnectorsPage({super.key, required this.notifier});
 
@@ -875,7 +877,7 @@ class _ConnectorsPageState extends State<ConnectorsPage>
       _busy.add(card.code);
       _say('');
     });
-    HttpServer? loopback;
+    RedirectCatcher? catcher;
     try {
       final started = await _app.connectors(machineId, {
         'action': 'connect',
@@ -886,12 +888,7 @@ class _ConnectorsPageState extends State<ConnectorsPage>
       final address = started['authorize_url'] as String?;
       if (address != null) {
         final authorize = Uri.parse(address);
-        final redirect = Uri.tryParse(
-          authorize.queryParameters['redirect_uri'] ?? '',
-        );
-        if (card.auth != 'app' && redirect != null && _loopback(redirect)) {
-          loopback = await _catchRedirect(machineId, flow, redirect);
-        }
+        catcher = await _catchRedirect(card, machineId, flow, authorize);
         final opened = await launchUrl(
           authorize,
           mode: LaunchMode.inAppBrowserView,
@@ -904,65 +901,51 @@ class _ConnectorsPageState extends State<ConnectorsPage>
     } on _Notice catch (notice) {
       if (mounted) setState(() => _say(notice.text, fades: true));
     } finally {
-      await loopback?.close(force: true);
+      await catcher?.close();
       if (mounted) setState(() => _busy.remove(card.code));
     }
     await _refresh();
   }
 
+  /// [uri] returns to the computer's own loopback, which on this phone is the phone's.
   static bool _loopback(Uri uri) =>
       uri.scheme == 'http' &&
       (uri.host == '127.0.0.1' || uri.host == 'localhost') &&
       uri.hasPort &&
       uri.path == '/callback';
 
-  /// Listens on the computer's redirect port here, on this phone, while the browser signs in.
-  Future<HttpServer> _catchRedirect(
+  /// Waits on this phone where [page] returns on the computer, while the browser signs in. Any app or page on this
+  /// phone can call that port meanwhile, so only the redirect with the page's own `state` is taken (#5897). Null when
+  /// the page returns elsewhere.
+  Future<RedirectCatcher?> _catchRedirect(
+    _Card card,
     String machineId,
     String flow,
-    Uri redirect,
+    Uri page,
   ) async {
-    final HttpServer server;
-    try {
-      server = await HttpServer.bind(
-        InternetAddress.loopbackIPv4,
-        redirect.port,
-      );
-    } on SocketException {
-      throw _Notice(
-        'Port ${redirect.port} is busy on this phone. Close other apps and try again.',
-      );
+    final redirect = Uri.tryParse(page.queryParameters['redirect_uri'] ?? '');
+    if (card.auth == 'app' || redirect == null || !_loopback(redirect)) {
+      return null;
     }
-    server.listen((request) async {
-      if (request.uri.path != '/callback') {
-        request.response.statusCode = HttpStatus.notFound;
-        await request.response.close();
-        return;
-      }
-      // The browser is answered at once and closed: while it covers the app the phone's line to the
-      // computer is often down, so the code goes over once the app is back in front.
-      request.response
-        ..statusCode = HttpStatus.ok
-        ..headers.contentType = ContentType.html
-        ..headers.set('Cache-Control', 'no-store')
-        ..write(
-          '<!doctype html><meta charset=utf-8>'
-          '<meta name=viewport content="width=device-width,initial-scale=1">'
-          '<title>Tim</title>'
-          "<body style='font:16px ui-monospace,monospace;background:#11140f;color:#e7e8de;padding:32px'>"
-          '<h1>Signed in.</h1><p>Return to Tim to finish.</p>',
-        );
-      await request.response.close();
-      unawaited(closeInAppWebView().catchError((_) {}));
-      unawaited(
-        _deliver(
-          machineId,
-          flow,
-          redirect.replace(query: request.uri.query).toString(),
-        ),
-      );
-    });
-    return server;
+    final catcher = await RedirectCatcher.listen(page);
+    if (catcher == null) {
+      // With no `state`, nothing tells the page's redirect from any other caller's.
+      throw _Notice(switch (page.queryParametersAll['state']) {
+        [final state] when state.isNotEmpty =>
+          'Port ${redirect.port} is busy on this phone. Close other apps and try again.',
+        _ =>
+          "${card.name} can't be connected from this phone. Connect it on ${_machineName(machineId)}.",
+      });
+    }
+    // The browser is answered at once and closed: while it covers the app the phone's line to the computer is often
+    // down, so the code goes over once the app is back in front.
+    unawaited(
+      catcher.caught.then((caught) {
+        unawaited(closeInAppPage());
+        return _deliver(machineId, flow, caught);
+      }),
+    );
+    return catcher;
   }
 
   /// Hands the caught redirect to the computer, again and again while the phone cannot reach it.
