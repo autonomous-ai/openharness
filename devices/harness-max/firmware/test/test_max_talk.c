@@ -198,7 +198,7 @@ static void test_silence_envelope(void)
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
 
     // A knock is one 10 ms read: the meter holds its peak and fades it 31/32 a read, over the band for 3 samples
-    // (12,000) or 7 (46,000), but never a sound held across a sample. Three knocks, or a pop and two, are not speech.
+    // (12,000) or 7 (46,000), but never a sound held across a sample. Three knocks seconds apart are not speech.
     const talk_run_t knocks[] = {{800, 500},   {12000, 10}, {800, 2490}, {46000, 10},
                                  {800, 2490},  {30000, 10}, {800, 4490}};
     CHECK(listen_through(&t, RUNS(knocks)) == MAX_TALK_DO_CANCEL);
@@ -207,6 +207,10 @@ static void test_silence_envelope(void)
     // The band's edge: 4,095 held all along never counts; 4,096 counts each sample it is held across, 3 in total.
     const talk_run_t under[] = {{4095, 10000}};
     CHECK(listen_through(&t, RUNS(under)) == MAX_TALK_DO_CANCEL && t.silent == 1);
+    // A sample under the band ends a hold, though the next is over it again.
+    talk_run_t sway[100];
+    for (unsigned k = 0; k < 100; k++) sway[k] = (talk_run_t){k % 2 ? 4095 : 4096, 100};
+    CHECK(listen_through(&t, RUNS(sway)) == MAX_TALK_DO_CANCEL && t.silent == 1);
     const talk_run_t two[] = {{4096, 300}, {800, 9700}};
     CHECK(listen_through(&t, RUNS(two)) == MAX_TALK_DO_CANCEL && t.silent == 1);
     const talk_run_t three[] = {{4096, 300}, {800, 1000}, {4096, 200}, {800, 8500}};

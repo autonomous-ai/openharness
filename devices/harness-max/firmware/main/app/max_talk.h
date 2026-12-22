@@ -19,7 +19,7 @@
 #define MAX_TALK_SILENCE_MS 10000u    // nothing heard this long after the mic opened: cancelled, nothing sent
 // Heard: the recorder's gate (pro_rec_heard), or this many wave samples of a sound held at or over the speech envelope
 // across a whole sample (over it at the last sample too, and not only fading since), in total: about 300 ms of it at
-// one sample per MAX_TALK_WAVE_MS. A knock or a pop is one read, so it never counts. The Max's mic is quieter than
+// one sample per MAX_TALK_WAVE_MS. A lone knock or pop never counts. The Max's mic is quieter than
 // the Pro's, so speech dips under the gate's bar between words and it can miss a whole talk (#5912). The band is
 // 12 dB over the loudest room-floor median seen (1,024; minima 724-979), the start of level 12; speech peaked at
 // 7.8k-47k (Max USB log 2026-12-22, fw 0.0.7).
