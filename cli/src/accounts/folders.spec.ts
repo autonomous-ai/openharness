@@ -1769,4 +1769,39 @@ describe('is counted as it ends (#5944)', () => {
     await expect(counting().remove(id, async () => { throw broken }, STAYS)).rejects.toBe(broken)
     expect(counts).toEqual(['claude failed'])
   })
+
+  it('a refusal of the agents on it, as one that runs could not move: in_use', async () => {
+    const account = await made()
+    const on = async () => [row({ claudeHome: account.home, active: true })]
+    expect(await counting().remove(account.id, on, async () => ({ error: 'AGENT_STAYS' }))).toEqual({ error: 'AGENT_STAYS' })
+    expect(counts).toEqual(['claude in_use'])
+  })
+
+  it('a removal that stopped part way, FOLDER_NOT_REMOVED: failed', async () => {
+    const account = await made()
+    const busy = async (): Promise<never> => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }) }
+    expect(await counting({ removeFolder: busy }).remove(account.id, NONE, STAYS)).toEqual({ error: 'FOLDER_NOT_REMOVED' })
+    expect(counts).toEqual(['claude failed'])
+  }, SLOW)
+
+  it("a start's own removals count nothing: nobody asked for them", async () => {
+    const account = await mine()
+    await counting().finishRemovals(NONE, STAYS)
+    expect(listed('claude', account.home)).toBe(false)
+    expect(counts).toEqual([])
+  })
+
+  it("a person's Remove that waits for the start's run on its folder counts once, its own", async () => {
+    const account = await mine()
+    const rows = async () => [row({ agentId: 'stays', claudeHome: account.home, active: false })]
+    const stays: Stays[] = [{ agentId: 'stays', why: 'history_apart', files: [] }]
+    const leaving = held(), service = counting()
+    const start = service.finishRemovals(rows, async () => { await leaving.promise; return { stays } })
+    await vi.waitFor(() => { expect(service.isLeaving(account.id)).toBe(true) }, WAIT)
+    const asked = service.remove(account.id, rows, async () => ({ stays }))
+    leaving.settle()
+    expect(await asked).toEqual({ ok: true, stays })
+    await start
+    expect(counts).toEqual(['claude ok'])
+  })
 })
