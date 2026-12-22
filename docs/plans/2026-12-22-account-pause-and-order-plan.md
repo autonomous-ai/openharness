@@ -22,8 +22,8 @@ before your task; this plan only adds what the code made concrete.
 
 - Root `AGENTS.md`, `cli/AGENTS.md`, `desktop/AGENTS.md` (+ `desktop/CLAUDE.md`), the [design doc](../../desktop/design/desktop-design-system.md).
 - Copy, exact: menu and sheet **`Pause`** / **`Resume`**; row **`Paused`**; a stopped agent with only paused accounts
-  left: **`Others are paused`**; the toggle: **`At a usage limit, agents move to the next account in this order and
-  carry on. Paused ones are skipped.`**
+  left: **`Others are paused`**; the toggle: **`At a usage limit, agents move to the account whose limit resets
+  soonest, and carry on.`**
 - Wire: `accounts_update {engine, action: 'pause', id, paused: boolean}`; each `accounts_list` account row gets
   `paused: true` when paused, the field left out otherwise, as each `notHere` entry does; `AccountState` of
   `show: 'none'` gets `paused: true` when only a Pause kept an account from being offered (then with the agent's own
@@ -503,7 +503,7 @@ Settings line is another task.
     whose reset has passed is full again; weeks within the hour after the soonest go by order (59 minutes is a tie, 60
     is not); a tie goes round from after the agent's own; one with no weekly reset ahead known (no reading, no week, a
     week with no reset, a week already reset) comes last; never the agent's own; with only ones at 1% left, none, and
-    `firstReset` is of those at a limit.
+    `firstReset` is the first of those at a limit to reset, or of those at 1% to have more than 1% back.
   - `switcher.spec.ts`: an automatic move, and a tap on it, go to the one later in order whose week resets soonest;
     `choose` reads the soonest again and, spent or down to 1%, goes on to the one whose week resets next.
   - `choices.spec.ts`: the row offers the one later in order whose week resets soonest; the row skips one with 1% left.
@@ -515,7 +515,8 @@ Settings line is another task.
     puts one ahead.
 - [x] **Step 2: The code.** `nextAccount` keeps its walk, gathers those left (not `from`, more than 1% left of each window
   that concerns the agent, `untilOf` for a window's reset) with their week's reset (Infinity: none ahead known), and
-  takes the first whose week resets less than an hour after the soonest. The `none` answer is unchanged.
+  takes the first whose week resets less than an hour after the soonest. With none, `firstReset` also counts one down to
+  its last 1% at the last reset of its windows at 99% or more, so the row looks again when it is back.
 - [x] **Step 3: The words.** The guide's and the skill's "An agent at a limit" line says that with Switch accounts
   automatically on, an agent moves to the account whose limit resets soonest and carries on, and that `--next` names
   that account; "Several agents" keeps its advice. `docs/cli.md`: `--next` is picked as at a usage limit, and "At a

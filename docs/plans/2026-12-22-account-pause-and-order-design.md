@@ -110,8 +110,10 @@ The builder's calls on that rule:
 - The agent's own account is never picked, whatever its reset.
 - `choose()` still reads a picked account again before it is taken, and goes on to the following one in this ranking if
   it turns out spent or down to its last 1%.
-- The `none` result is unchanged: `firstReset` comes from the accounts at a limit only (an account down to its last 1%
-  is no limit, so its reset is not named), and `paused` is set when a paused account at no limit was left out.
+- The `none` line is unchanged, and `paused` is set when a paused account at no limit was left out. `firstReset`, which
+  is when the stopped agent's row looks again, is the first of the accounts at a limit to reset, or of those down to
+  their last 1% to have more than 1% back (the last reset of its windows at 99% or more), so an agent is not kept waiting
+  on its own week while another account comes back within the hour.
 - A window down to its last 1% that names no reset counts as reset 5 hours after its reading, as a limit that names
   none does (`untilOf`).
 - No option or setting: the 1% and the hour are constants in `rules.ts`.
@@ -157,8 +159,8 @@ How the code walks it:
   - Copy for the row: "Paused".
 - **Menu:** `AccountMenu` (`account_menu.dart:21`) gets Pause or Resume for an account with a key, System default's
   too. It goes after Rename. The controller sends `accounts_update` `pause`.
-- **The automatic toggle's** description says that paused accounts are skipped. The wording follows the design doc,
-  for example "Moves agents at a limit to the next account in your list. Paused ones are skipped."
+- **The automatic toggle's** description says the rule, in the design doc's words: "At a usage limit, agents move to the
+  account whose limit resets soonest, and carry on."
 - **Design doc and gallery:** the Account row entry (`desktop-design-system.md:1250`) and the order and menu paragraph
   (`:1282`) say what Pause does and how the row shows it. The gallery's `accounts` section
   (`elements_gallery_test.dart:1541`) adds a paused row, and its goldens are updated.
