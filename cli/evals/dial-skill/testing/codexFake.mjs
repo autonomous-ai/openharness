@@ -26,6 +26,11 @@ function starts() {
   return existsSync(log('starts')) ? readFileSync(log('starts'), 'utf8').trim().split('\n').length : 0
 }
 
+/** The runs that were given this prompt, this one too. */
+function runsOf(prompt) {
+  return readFileSync(log('starts'), 'utf8').trim().split('\n').filter((line) => JSON.parse(line).args.at(-1) === prompt).length
+}
+
 /** Is on the test's list under `name`, with its start, writes each signal it gets and ends by it, and says when it has ended by
  *  itself. */
 function known(name) {
@@ -74,7 +79,9 @@ async function exec() {
   known('codex')
   const resumed = args.includes('resume') ? args[args.indexOf('resume') + 1] : null
   const prompt = args.at(-1)
-  const t = plan.turns[prompt] ?? plan.turns['*'] ?? {}
+  const planned = plan.turns[prompt] ?? plan.turns['*'] ?? {}
+  // A later run reads the login again, which another Codex refreshed.
+  const t = planned.rejected === 'once' && runsOf(prompt) > 1 ? { ...planned, rejected: undefined } : planned
   if (t.dies !== undefined) return void process.stderr.write(t.dies, () => process.exit(1))
   const run = new Run(resumed, prompt, t)
   if (t.host) await start('codex-code-mode-host', t.host)

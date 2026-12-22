@@ -483,7 +483,7 @@ static void test_wave(void)
     CHECK(max_talk_bar(&t, 0) == 15 && max_talk_bar(&t, 1) == 9);
     CHECK(max_talk_bar(&t, MAX_TALK_WAVE) == 0);
 
-    // Forty samples later the oldest have left the ring.
+    // A ring of samples later the oldest have left it.
     for (unsigned k = 1; k <= MAX_TALK_WAVE; k++) {
         const max_voice_t v = {.open = true, .heard = true, .envelope = 64u << (k % 8)};
         CHECK(max_talk_tick(&t, &v, 1300 + 100 * k) == MAX_TALK_DO_NOTHING);

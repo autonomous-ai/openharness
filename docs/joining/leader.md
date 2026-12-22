@@ -193,10 +193,12 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
   file): ping it its item comment's link again, with a comment of the decisions so far and the branch to reuse.
 - **The account rule:** which of the user's accounts a Claude Code teammate works on, so that what an account has left
   is used before its reset loses it. `harness accounts` (`--machine <machine>` for one on another machine) lists the
-  accounts on the teammate's machine, how much of their 5-hour and weekly limits is used and when each resets. Of those
-  signed in and at no limit, the one whose week resets first; at the same reset, the one with more left; one with no
-  reading last. Two labels with the same readings are one sign-in (`System default` is often another label's): moving
-  between them gains nothing. Its own account picked: it stays. Else `harness switch <name> --account <label>`
+  accounts on the teammate's machine, how much of their 5-hour and weekly limits is used and when each resets.
+  `harness accounts --next claude --for <name>` (`--machine <machine>` too) names the one to go to, by the same rule the
+  automatic switch uses: of those not paused, at no limit and with more than 1% left in every window, the one whose week
+  resets first; the user's order breaks a tie within the hour. Two labels with the same readings are one sign-in
+  (`System default` is often another label's): moving between them gains nothing. Its own account named: it stays.
+  Else `harness switch <name> --account <label>`
   (`--machine <machine>` too; same pane, same conversation), first without `--now`. The leader moves a teammate only
   when it gives it an item and at a usage limit, and never back to an account it left before that one resets. Codex
   teammates cannot switch yet. The accounts themselves are the user's: the leader never signs one in or out, adds,
