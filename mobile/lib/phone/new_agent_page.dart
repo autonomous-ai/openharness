@@ -728,8 +728,10 @@ class _NewAgentPageState extends State<NewAgentPage> {
       ? codexPickProblem(widget.notifier.accounts, _machineId, _codexAccount)
       : null;
 
-  /// Codex starts on an account; nothing else here does, and one on a model of its own starts on none.
-  bool get _showsAccount => _engine == 'codex' && _model == null;
+  /// Codex starts on an account; nothing else here does, and one on a model of its own starts on none. Only on the
+  /// person's own computers: whose accounts those are is the owner's to know and pick (#5852).
+  bool get _showsAccount =>
+      _engine == 'codex' && _model == null && _machine?.machine.isOwn == true;
 
   /// The computer's CLI lists its Codex accounts and starts one in an account's folder: an account can be picked there.
   bool get _canPickAccount =>
