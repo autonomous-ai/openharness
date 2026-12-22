@@ -1333,9 +1333,9 @@ class _Pause extends _Change {
   final EngineAccount account;
   final bool paused;
 
+  /// Pause is offered only for an account with a key: one nobody has signed in to is no account yet.
   @override
-  Object get target =>
-      (engine, 'pause', account.key ?? (machineId, account.id));
+  Object get target => (engine, 'pause', account.key);
 
   @override
   EngineAccounts shownIn(EngineAccounts engine, String machineId) =>
