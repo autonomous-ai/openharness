@@ -1051,11 +1051,12 @@ describe('Claude Code\'s Linux process record (procStart in clock ticks)', () =>
     writeFileSync(join(home, 'sessions', '77.json'), JSON.stringify({ pid: 77, sessionId: id, cwd: CWD, startedAt: STARTED_AT + 900,
       procStart: String(TICKS), version: '2.1.354', kind: 'interactive', status: 'idle', ...fields }))
     const { findLiveSession, processSessionEvidence } = await load(root)
-    return { found: findLiveSession('claude', CWD, STARTED_AT, { pid: 77, bornOnly: true, expectedProcess: identity(startTicks ?? undefined) }), processSessionEvidence }
+    // Each lookup starts only when a case asks for it: one left running rejects in the next case's homes.
+    return { found: () => findLiveSession('claude', CWD, STARTED_AT, { pid: 77, bornOnly: true, expectedProcess: identity(startTicks ?? undefined) }), processSessionEvidence }
   }
 
   it('finds the session a record in ticks names for this process, by its own ticks', async () => {
-    await expect((await find({})).found).resolves.toMatchObject({ sessionId: id })
+    await expect((await find({})).found()).resolves.toMatchObject({ sessionId: id })
   })
 
   it('Stop\'s own read takes the same ticks', async () => {
@@ -1064,13 +1065,13 @@ describe('Claude Code\'s Linux process record (procStart in clock ticks)', () =>
   })
 
   it('never binds a record of other ticks or another pid', async () => {
-    await expect((await find({}, TICKS + 1)).found).resolves.toBeNull()
-    await expect((await find({ pid: 78 })).found).resolves.toBeNull()
+    await expect((await find({}, TICKS + 1)).found()).resolves.toBeNull()
+    await expect((await find({ pid: 78 })).found()).resolves.toBeNull()
   })
 
   it.each([['no ticks to compare', null, {}], ['ticks past a safe integer', TICKS, { procStart: '9'.repeat(16) }]] as const)(
     'holds the identity with %s, as before', async (_, ticks, fields) => {
-      await expect((await find(fields, ticks)).found).rejects.toThrow('Conversation identity is held')
+      await expect((await find(fields, ticks)).found()).rejects.toThrow('Conversation identity is held')
     })
 })
 
