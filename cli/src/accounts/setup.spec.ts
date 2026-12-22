@@ -913,6 +913,20 @@ describe('whose folder it is', () => {
     expect(await prepare({ leaving: (id) => id === account().id })).toEqual({ changed: 0, left: 0 })
     expect([readdirSync(home), readdirSync(dataDir), seen.opened]).toEqual([[], [], []])
   })
+
+  // A Remove that comes while a setup is under way moves the folder to a private name to walk it (folderRemoval.ts). The
+  // setup writes on by the folder's path: made again there, it would be the folder of no account.
+  it('one taken away while its setup is under way is not made again', async () => {
+    // More than are copied at once: the rest begin once it is gone, each in a folder of its own.
+    for (const name of [...'abcdefgh']) put(`skills/${name}/SKILL.md`, name)
+    let gone = false
+    seen.meanwhile = () => {
+      if (!gone) renameSync(home, `${home}-walked`)
+      gone = true
+    }
+    await prepare()
+    expect(existsSync(home)).toBe(false)
+  })
 })
 
 describe('calls at once', () => {
