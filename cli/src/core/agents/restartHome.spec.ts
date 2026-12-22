@@ -682,11 +682,14 @@ describe('listedHomeOr', () => {
     expect([listedHomeOr('claude', null), listedHomeOr('codex', null)]).toEqual([null, null])
   })
 
-  // Remove keeps the folder: one is gone once it is taken away (#5896), or by hand.
-  it("is null for a folder of Harness's own that is gone", () => {
+  // A folder of Harness's own is a home by the list alone (#5896): Remove deletes one and takes it off, and one an old
+  // Desktop made and never linked is there but not listed. Neither is a home until it is linked.
+  it("is null for a folder of Harness's own that is gone, or there and not listed", async () => {
     const made = join(harnessPath('claude-profiles', join(root, 'home')), 'gone')
     expect(listedHomeOr('claude', made, { home: join(root, 'home') })).toBeNull()
     mkdirSync(made, { recursive: true })
+    expect(listedHomeOr('claude', made, { home: join(root, 'home') })).toBeNull()
+    await listed(made)
     expect(listedHomeOr('claude', made, { home: join(root, 'home') })).toBe(made)
   })
 })
