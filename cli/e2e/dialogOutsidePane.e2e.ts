@@ -149,8 +149,11 @@ describe('a startup dialog outside a pane', () => {
     if (engine === 'claude') await d.tmux.run('send-keys', '-t', pane, 'Down')
     await d.tmux.run('send-keys', '-t', pane, 'Enter')
     await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((each) => each.id === row.id), CLEARED_MS, 'the row gone', since)
-    expect(d.hookLog()).toMatch(new RegExp(`${engine} pid=\\d+ SessionStart\\(startup\\)`))
-    expect(d.log()).toContain('[dialogs] closed · listed')
+    // Both lines can land just after the frame: the fake engine notes a hook once its process ends, after the hook has
+    // cleared the row, and the look clears the row before it logs.
+    const startup = new RegExp(`${engine} pid=\\d+ SessionStart\\(startup\\)`)
+    await until('its SessionStart in the hook log', () => startup.test(d.hookLog()) || null, CLEARED_MS, 100)
+    await until('the row closed as listed', () => d.log().includes('[dialogs] closed · listed') || null, CLEARED_MS, 100)
     expect(rings(dial, row.id)).toBe(1)
     expect(counted(d, 'dial_needs_dialog_trust')).toBe(1)
     keptInside(d, dial, MARKER[engine])

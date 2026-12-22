@@ -1144,3 +1144,18 @@ void max_feed_library(max_feed_t *f, const pro_library_row_t *rows, int count, i
     f->sweep.last_next = f->sweep.offset = next;
     f->sweep.ask = true;
 }
+
+const char *max_screen_name(const max_screen_t *s)
+{
+    switch (s->kind) {
+    case MAX_SCREEN_UNLINKED: return "unlinked";
+    case MAX_SCREEN_EMPTY: return "empty";
+    case MAX_SCREEN_OVERVIEW: return "home";
+    case MAX_SCREEN_AGENT: return s->cell_state[0] == MAX_STATE_DONE ? "recap" : "agent";
+    case MAX_SCREEN_TALK: return "talk";
+    case MAX_SCREEN_CARD: return "need";
+    case MAX_SCREEN_UPDATE: return "update";
+    case MAX_SCREEN_APPS: return "apps";
+    }
+    return "other";
+}
