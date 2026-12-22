@@ -5,7 +5,7 @@ import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'v
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { startHookServer, type HookServerHandlers, chooseHookAgent, clientEnvPane, HOOK_QUESTION_BOUNDS, hookFacts, hookFiredAt, knownTranscriptFor } from './hookServer.js'
+import { startHookServer, type HookServerHandlers, type HookServerOptions, chooseHookAgent, clientEnvPane, HOOK_QUESTION_BOUNDS, hookFacts, hookFiredAt, knownTranscriptFor } from './hookServer.js'
 import { registry, type RegisteredSession } from './lib/registry.js'
 import { env } from './config/env.js'
 import { readHookCredential } from './lib/hookAuth.js'
@@ -40,13 +40,13 @@ afterEach(async () => {
   server = null
 })
 
-async function start(overrides: Partial<HookServerHandlers> = {}) {
+async function start(overrides: Partial<HookServerHandlers> = {}, options: HookServerOptions = {}) {
   const handlers: HookServerHandlers = {
     onRegistered: vi.fn(),
     onSessionEnd: vi.fn(),
     ...overrides,
   }
-  const started = await startHookServer(0, handlers)
+  const started = await startHookServer(0, handlers, options)
   server = started.server
   const credential = readHookCredential(env.ADAPTER_DATA_DIR)
   if (!credential) throw new Error('hook credential was not created')
@@ -56,6 +56,14 @@ async function start(overrides: Partial<HookServerHandlers> = {}) {
     base: `http://127.0.0.1:${started.port}`,
     headers: { 'content-type': 'application/json', 'x-harness-hook-token': credential },
   }
+}
+
+/** Who is calling, answered only once the test lets it go: on a busy Mac the real lookup (lsof, lib/peerAccount.ts)
+ *  takes a second or more, longer than any fixed budget a test could wait for its handler (#5971). */
+function slowPeer() {
+  let release!: () => void
+  const answered = new Promise<boolean>((resolve) => { release = () => resolve(true) })
+  return { peerAccount: () => answered, release }
 }
 
 /** The session bound to the pane its hook ran in: the process the hook resolves to is its agent's. */
@@ -924,11 +932,13 @@ describe('process-owned hook server', () => {
         if (!asking.mock.calls.length) { asking(); await slow }
         return agent()
       })
-      const { base, headers } = await start({ onHookQuestion, resolveHookAgent })
+      const peer = slowPeer()
+      const { base, headers } = await start({ onHookQuestion, resolveHookAgent }, { peerAccount: peer.peerAccount })
       const call = { ...headers, 'x-harness-hook-delivery-id': '1a8d4f62-7c3e-4b9a-9d21-5e6f7a8b9c0d' }
       const wait = fetch(`${base}/api/hook/wait`, { method: 'POST', headers: call,
         body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123, hookEvent: 'PreToolUse', toolName: 'AskUserQuestion' }) })
-      await vi.waitFor(() => expect(asking).toHaveBeenCalled())
+      let polls = 0
+      await vi.waitFor(() => { if (++polls > 20) peer.release(); expect(asking).toHaveBeenCalled() })
       // The question's body read whole by the route, and a turn of the loop for all it does next, before the wait goes on.
       const read = new Promise<void>((resolve) => server!.once('request', (req: import('http').IncomingMessage) => req.once('end', resolve)))
       const question = ask(base, call, asked)
@@ -1034,11 +1044,13 @@ describe('process-owned hook server', () => {
         await admitting
         return null
       })
-      const { base, headers } = await start({ onQueuedQuestion, onTurnStop, resolveHookAgent })
+      const peer = slowPeer()
+      const { base, headers } = await start({ onQueuedQuestion, onTurnStop, resolveHookAgent }, { peerAccount: peer.peerAccount })
       const hook = { engine: 'codex', sessionId: 'codex-session', tmuxPane: '%1', callerPid: 123 }
       const prompt = fetch(`${base}/api/hook/session-start`, { method: 'POST', headers, body: JSON.stringify({ ...hook, hookEvent: 'UserPromptSubmit' }) })
       try {
-        await vi.waitFor(() => expect(resolveHookAgent).toHaveBeenCalledOnce())
+        let polls = 0
+        await vi.waitFor(() => { if (++polls > 20) peer.release(); expect(resolveHookAgent).toHaveBeenCalledOnce() })
         // A Stop of the session waits behind that admission, and the question behind the Stop.
         const stop = await fetch(`${base}/api/hook/turn-stop`, { method: 'POST', headers, body: JSON.stringify(hook) })
         expect(await stop.json()).toEqual({ pending: true })
@@ -1049,6 +1061,7 @@ describe('process-owned hook server', () => {
         boundNow = codex
       } finally {
         // Let go on a failed step too: the server closes only once the prompt is answered.
+        peer.release()
         admit()
         await prompt
       }
