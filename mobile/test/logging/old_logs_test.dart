@@ -66,7 +66,10 @@ void main() {
       app.readAsStringSync(),
       '[10:00:00] INFO  sign-in claude · pasted code=<redacted>\nnext line\n',
     );
-    expect(older.readAsStringSync(), 'ws ← x {"url": "<redacted>"}\n');
+    expect(
+      older.readAsStringSync(),
+      'ws ← x {"url": "https://sign-in.example/a?state=<redacted>"}\n',
+    );
     expect(
       errors.readAsStringSync(),
       'Bad state: no answer at /cb?code=<redacted>\n',
@@ -125,14 +128,14 @@ void main() {
     final long = 'y' * (1 << 20);
     final app = log(
       'app-20261222.log',
-      '$head${'z' * 60} code=$_code\n$long state=$_state\nend\n',
+      '$head${'z' * 60} code=$_code\n$long user_code=$_state\nend\n',
     );
 
     await pass();
 
     expect(
       app.readAsStringSync(),
-      '$head${'z' * 60} code=<redacted>\n$long state=<redacted>\nend\n',
+      '$head${'z' * 60} code=<redacted>\n$long user_code=<redacted>\nend\n',
     );
   });
 

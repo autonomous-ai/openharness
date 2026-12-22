@@ -149,24 +149,27 @@ void main() {
     );
   });
 
-  // A sign-in's code, its redirect, its page and that page's state, and the
-  // account it signs in (#5910): none is shown, whatever its type.
+  // A sign-in's codes and its redirect (#5910): none is shown, whatever its
+  // type. A state, an address and an account are shown as any field is.
   test('a sign-in\'s values are redacted at any depth', () {
     expect(
       redactValue({
         'code': 'K7QX9M2P',
         'reply': {
           'callback': 'http://localhost:54545/callback',
-          'url': 'https://sign-in.example/authorize',
-          'state': 'page',
-          'account': {'engine': 'claude', 'id': 'acct-7f3k9q'},
           'userCode': 'WXYZ-K7QP',
           'codeUrl': 'https://sign-in.example/code',
+          'user_code': 'WXYZ-K7QP',
+          'device_code': 'K7QX9M2P',
+          'state': 'page',
+          'url': 'https://sign-in.example/authorize',
+          'account': {'engine': 'claude', 'id': 'acct-7f3k9q'},
         },
       }),
-      '{code: <redacted>, reply: {callback: <redacted>, url: <redacted>, '
-      'state: <redacted>, account: <redacted>, userCode: <redacted>, '
-      'codeUrl: <redacted>}}',
+      '{code: <redacted>, reply: {callback: <redacted>, userCode: <redacted>, '
+      'codeUrl: <redacted>, user_code: <redacted>, device_code: <redacted>, '
+      'state: <4 chars>, url: <33 chars>, '
+      'account: {engine: claude, id: acct-7f3k9q}}}',
     );
   });
 
@@ -176,10 +179,10 @@ void main() {
         'code': 'NOT_FOUND',
         'failure': {'code': 'TERMINAL_OPEN_FAILED', 'detail': 'no pane'},
         'userCode': 'NOT_FOUND',
-        'state': 'TERMINAL_OPEN_FAILED',
+        'user_code': 'TERMINAL_OPEN_FAILED',
       }),
       '{code: NOT_FOUND, failure: {code: TERMINAL_OPEN_FAILED, '
-      'detail: <7 chars>}, userCode: <redacted>, state: <redacted>}',
+      'detail: <7 chars>}, userCode: <redacted>, user_code: <redacted>}',
     );
     expect(redactValue({'code': 'K7QX9M2P'}), '{code: <redacted>}');
     expect(redactValue({'code': 'not_found'}), '{code: <redacted>}');

@@ -1,5 +1,5 @@
-// A sign-in's code, its page and redirect, and the account it signs in reach no log file (#5910),
-// whichever way a line carries them: a frame, a line a caller formats, the shape of a token.
+// A sign-in's code and redirect reach no log file (#5910), whichever way a line carries them: a
+// frame, a line a caller formats, a URL's query or fragment.
 import 'dart:async';
 import 'dart:io';
 
@@ -10,7 +10,7 @@ import 'package:harness/logging/app_log.dart';
 import 'package:harness/logging/cli_log.dart';
 import 'package:harness/logging/cli_transcript.dart';
 import 'package:harness/logging/log_file.dart';
-import 'package:harness/logging/redact.dart' show summariseForLog;
+import 'package:harness/logging/redact.dart' show maskLogText, summariseForLog;
 import 'package:harness/ws/ws_conn.dart';
 
 import 'ws_conn_test.dart' show FakeHub;
@@ -55,9 +55,6 @@ void main() {
         'codeUrl': '$_page?code=true&state=$_state',
         'userCode': _userCode,
       };
-      hub.replies['accounts_add'] = {
-        'account': {'engine': 'claude', 'id': _accountId},
-      };
       final ready = Completer<void>();
       final conn = WsConn(
         wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
@@ -88,10 +85,6 @@ void main() {
               'http://localhost:54545/callback?code=$_code&state=$_state',
         },
       );
-      await conn.request(
-        'accounts_add',
-        payload: {'engine': 'claude', 'creationId': 'c-1'},
-      );
       // A caller that formats what it holds into its own line.
       appLog.info('sign-in', 'claude · pasted code=$_code#$_state');
       appLog.debug(
@@ -106,63 +99,80 @@ void main() {
         expect(text, isNot(contains(secret)), reason: secret);
       }
       // What happened is still there.
-      expect(text, contains('← accounts_add {account: <redacted>'));
       expect(text, contains('pasted code=<redacted>'));
       expect(text, contains('callback?code=<redacted>&state=<redacted>'));
     },
   );
 
-  test('a listed key\'s value is masked in each form a line holds it', () {
-    file.append(
-      '↓ accounts {account: {engine: claude, id: $_accountId}, '
-      'state: page, kind: added}',
-    );
-    file.append(
-      'GET http://localhost:54545/callback?code=$_code&state=$_state → 200',
-    );
-    file.append(
-      '{"userCode":"$_userCode", "codeUrl": "$_page", "url":null, '
-      '"Callback" : {"to": "x"}}',
-    );
-    file.append("callback = '$_page'");
+  test('a sign-in key\'s value is masked in each form a line holds it', () {
+    const keys = [
+      'code',
+      'userCode',
+      'user_code',
+      'device_code',
+      'codeUrl',
+      'callback',
+    ];
+    for (final key in keys) {
+      final upper = key.toUpperCase();
+      final forms = {
+        '$key=$_userCode&next=1': '$key=<redacted>&next=1',
+        '$key: $_userCode, next: 1': '$key: <redacted>, next: 1',
+        '{"$key": "$_userCode", "next": 1}':
+            '{"$key": "<redacted>", "next": 1}',
+        '{\\"$key\\":\\"$_userCode\\"}': '{\\"$key\\":\\"<redacted>\\"}',
+        '{reply: {$key: {to: $_userCode}}, next: 1}':
+            '{reply: {$key: <redacted>}, next: 1}',
+        '$key => $_userCode, $key->$_userCode':
+            '$key => <redacted>, $key-><redacted>',
+        '$upper=$_userCode': '$upper=<redacted>',
+      };
+      for (final MapEntry(key: line, value: masked) in forms.entries) {
+        expect(maskLogText(line), masked, reason: line);
+      }
+    }
+  });
 
+  // Only a sign-in's own values: a state and an account are what a log is
+  // read for, and so is where an address goes.
+  test('a state, an account and a URL\'s host and path are kept', () {
+    const line =
+        'state: working, state=idle, {"state":"page"}, '
+        'account: {engine: claude, id: a1}, url: https://h.example/p';
+    file.append(line);
+    expect(file.currentFile.readAsStringSync(), '$line\n');
+  });
+
+  // A sign-in's page and redirect carry its code and state in the query, and a
+  // link its key in the fragment (`/signin#k=`).
+  test('a URL under url loses its query values and fragment', () {
+    file.append('url: https://h.example/p?code=$_code&state=$_state#$_state');
+    file.append('{"url":"https://h.example/p?a=1&b=","to":"x"}');
     expect(
       file.currentFile.readAsStringSync(),
-      '↓ accounts {account: <redacted>, state: <redacted>, kind: added}\n'
-      'GET http://localhost:54545/callback?code=<redacted>&state=<redacted> '
-      '→ 200\n'
-      '{"userCode":"<redacted>", "codeUrl": "<redacted>", "url":<redacted>, '
-      '"Callback" : <redacted>}\n'
-      "callback = '<redacted>'\n",
+      'url: https://h.example/p?code=<redacted>&state=<redacted>#<redacted>\n'
+      '{"url":"https://h.example/p?a=<redacted>&b=","to":"x"}\n',
     );
   });
 
-  // An OAuth device sign-in names its code in snake case, and its page
-  // (`verification_uri_complete`) carries it in the query, in a line with no
-  // listed key before the address.
-  test('an OAuth device code is masked in snake case', () {
+  test('a URL in a line with no key loses its query values and fragment', () {
     for (final line in [
-      'Could not launch https://auth.example/device?user_code=$_userCode',
-      'user_code=$_userCode',
-      '{"user_code": "$_userCode", "device_code": "$_code"}',
+      'Could not launch https://auth.example/device?user_code=ABCD-12345',
+      'Could not launch https://auth.example/device?client_id=app&lang=en',
+      'opened https://h.example/signin#k=$_code',
+      'GET http://localhost:54545/callback?$_code → 200',
+      r'{\"to\":\"https://h.example/p?a=1\"}',
     ]) {
       file.append(line);
     }
     expect(
       file.currentFile.readAsStringSync(),
       'Could not launch https://auth.example/device?user_code=<redacted>\n'
-      'user_code=<redacted>\n'
-      '{"user_code": "<redacted>", "device_code": "<redacted>"}\n',
-    );
-  });
-
-  test('a listed key\'s value after an arrow is masked', () {
-    file.append('code => $_userCode, state -> $_accountId');
-    file.append('code=>$_userCode');
-    expect(
-      file.currentFile.readAsStringSync(),
-      'code => <redacted>, state -> <redacted>\n'
-      'code=><redacted>\n',
+      'Could not launch https://auth.example/device'
+      '?client_id=<redacted>&lang=<redacted>\n'
+      'opened https://h.example/signin#<redacted>\n'
+      'GET http://localhost:54545/callback?<redacted> → 200\n'
+      '{\\"to\\":\\"https://h.example/p?a=<redacted>\\"}\n',
     );
   });
 
@@ -183,15 +193,14 @@ void main() {
       'userCode: K7QX9M2P',
       'code=NOT_FOUND_X',
       'code=not_found',
-      'state=TERMINAL_STREAM_NOT_FOUND',
+      'device_code=TERMINAL_STREAM_NOT_FOUND',
       'userCode: NOT_FOUND',
       'code=$_code',
       'code=NOT_FOUND#$_state',
       'code=NOT_FOUND%20x',
       'code=NOT_FOUND.',
-      // A word, not a secret: a redirect's real code is random, and its state
-      // is masked beside it.
-      'GET /callback?code=NOT_FOUND&state=$_state',
+      // In a URL every query value is masked, a word too.
+      'GET http://localhost:54545/callback?code=NOT_FOUND&state=$_state',
     ]) {
       file.append(line);
     }
@@ -203,13 +212,13 @@ void main() {
       'userCode: <redacted>\n'
       'code=<redacted>\n'
       'code=<redacted>\n'
-      'state=<redacted>\n'
+      'device_code=<redacted>\n'
       'userCode: <redacted>\n'
       'code=<redacted>\n'
       'code=<redacted>\n'
       'code=<redacted>\n'
       'code=<redacted>\n'
-      'GET /callback?code=NOT_FOUND&state=<redacted>\n',
+      'GET http://localhost:54545/callback?code=<redacted>&state=<redacted>\n',
     );
   });
 
@@ -225,11 +234,11 @@ void main() {
   // other `bad ` is one.
   test('a listed key after "bad" is still one', () {
     file.append('sign-in · bad code: $_userCode');
-    file.append('Bad account=$_accountId');
+    file.append('Bad callback=$_accountId');
     expect(
       file.currentFile.readAsStringSync(),
       'sign-in · bad code: <redacted>\n'
-      'Bad account=<redacted>\n',
+      'Bad callback=<redacted>\n',
     );
   });
 
@@ -237,8 +246,8 @@ void main() {
   // whole reply on one line: its cost is the line's length, not that length
   // for each key in it (a 400 KB line took 5 s, 2026-12-22).
   test('a long line of many keys is masked in one pass', () {
-    final plain = List.filled(16000, '{"state":"ok","url":"u"}').join(',');
-    final escaped = List.filled(16000, r'{\"state\":\"ok\"}').join(',');
+    final plain = List.filled(16000, '{"code":"ok","userCode":"u"}').join(',');
+    final escaped = List.filled(16000, r'{\"code\":\"ok\"}').join(',');
     final watch = Stopwatch()..start();
     file.append('err=[$plain]');
     file.append('err="[$escaped]"');
@@ -309,7 +318,9 @@ void main() {
     addTearDown(() => CrashLog.testFile = null);
 
     CrashLog.record(
-      StateError('no answer at /callback?code=$_code&state=$_state'),
+      StateError(
+        'no answer at http://localhost:54545/callback?code=$_code&state=$_state',
+      ),
       StackTrace.empty,
     );
 
