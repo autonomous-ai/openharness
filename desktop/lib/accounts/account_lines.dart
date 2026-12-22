@@ -56,9 +56,21 @@ String? agentAccountLabel(
   String? home,
 ) {
   if (accounts.length < 2) return null;
-  final id = home == null ? null : swarmProfileId(machineId, engine.name, home);
+  final id = home == null ? null : _folderId(machineId, engine, home);
   final account = accounts.where((each) => each.id == id).firstOrNull;
   return account == null ? _systemDefault : accountName(account);
+}
+
+/// Each folder's account id, hashed once: a catalog of thousands of agents has a few folders among them, and a hash for
+/// each row tripled its rebuild. At most [_folderIdsKept].
+final _folderIds = <(String, AccountEngine, String), String>{};
+const _folderIdsKept = 256;
+
+String _folderId(String machineId, AccountEngine engine, String home) {
+  final key = (machineId, engine, home);
+  if (_folderIds[key] case final id?) return id;
+  if (_folderIds.length >= _folderIdsKept) _folderIds.clear();
+  return _folderIds[key] = swarmProfileId(machineId, engine.name, home);
 }
 
 String _title(String? name, int? number) {
