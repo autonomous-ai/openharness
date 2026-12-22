@@ -8,15 +8,16 @@ page. With no session it shows Not connected; with a session and no agents, No a
 in reset.
 
 M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page (#5442,
-#5455): the app's icon and name centred in the left column, the pet with the state word under it (the spinner word
-while working; none when done, where the age and the recap say it), the name with the turn's clock (working) or its
-age (done, failed) at the end of its row, and the activity and the last three steps (working) or the recap or the
-question (settled, five rows) under it. A tap anywhere on the page starts Talk; no label says so. When the agent cannot
-talk, the page says why beside the pet, and a tap does nothing. A
-sideways swipe anywhere right of the app column moves to the next agent (finger left) or the previous one (finger
-right), in the Overview's order frozen when the page opened, wrapping. It opens that agent as a swipe, so its app is not
-brought forward. A tap on the app column returns to the Overview, on the page holding that agent; the page also returns
-by itself when its agent leaves.
+#5455, redesigned in #5920): a 240 px strip at the left with the pet and its state word under it (none when done, where
+the age and the recap say it), the app's 44 px logo and the name at the top from x 280, its age at the end of the row
+(done, failed), and the recap or the question in six rows of Regular 32 under it (x 280 to 1880). Working is the stage:
+the pet at 1.75x on a lavender light at the left, and at the right the spinner word, the turn's clock (Regular 150) with
+the steps so far, the live step (its tool and target) with a spinner, and the latest sentence; a light sweeps along the
+foot. A tap anywhere on the page starts Talk; no label says so. When the agent cannot talk, the page says why under the
+text, and a tap does nothing. A sideways swipe anywhere right of the strip moves to the next agent (finger left) or the
+previous one (finger right), in the Overview's order frozen when the page opened, wrapping. It opens that agent as a
+swipe, so its app is not brought forward. A tap on the strip returns to the Overview, on the page holding that agent;
+the page also returns by itself when its agent leaves.
 
 A tap on the page opens Talk: `Listening`, the clock, the level wave, `Tap to send` and ✕. A tap anywhere but ✕ sends;
 ✕ cancels. After a send it says `Sending` until the daemon replies: reached, the page; refused, the page with the
@@ -60,9 +61,9 @@ Apps: the card of Tim (the Desktop app) first, then the other apps in the daemon
 cards to a page, and a sideways swipe turns the page. Each card shows the app's 104 px icon (Terminal, the daemon's
 `terminal`, a drawn `>_` tile), its name, its agent count and dots, and `Shown` on the app the Overview shows. A tap on a card brings that app forward on the computer and shows
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
-agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the app's 72 px icon and
-name. A done agent's page reads `now` at the end of the name's row for the first minute and then `<age> ago`, and its recap
-in a box of five rows; a longer recap scrolls a row at a time with a vertical drag on the box, and a tap still opens
+agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the pet's strip. A done
+agent's page reads `now` at the end of the name's row for the first minute and then `<age> ago`, and its recap
+in a box of six rows; a longer recap scrolls a row at a time with a vertical drag on the box, and a tap still opens
 Talk. A turn that asked to be told files a bell entry: it counts on the bell, with no toast and no chime, and is read
 at once when its page is on the glass. With no question waiting, a tap on the bell opens the newest such entry's page,
 its recap, and the count drops.
@@ -99,9 +100,9 @@ pill stops at the glass's right edge: a longer line (a name the font cannot draw
   box), Apps, Talk, the card, the toast and the bell, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
-- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px, 72 px and 44 px app icons (committed), the Desktop app's (Tim's)
-  among them at every size (#5353, #5407), with v5's `>_` tile
-  for the daemon's `terminal` at all three sizes, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
+- `main/app/max_app_icons.c`, `max_fonts.h`: the 104 px and 44 px app icons (committed), the Desktop app's (Tim's)
+  among them at both sizes (#5353, #5407), with v5's `>_` tile
+  for the daemon's `terminal` at both sizes, drawn by the Pro's `scripts/gen_app_icons.py --max` in Inter Bold, and
   the Max's faces (baked at build).
 - `main/audio/max_audio.c`: the ES8311's ADC and DAC behind the Pro's `audio_capture.h`, the chip lock and the
   amplifier; `max_beep.c`: the chime's pure PCM loop over the Pro's `beep_tone.c`.
@@ -136,8 +137,8 @@ the toast, the bell and its done entries, the chime's coalescing, Reply and Clar
 notices, the daemon's toasts, Apps and the recap's scroll, as `max_app.c` drives them. `test_max_view` also measures
 every line the daemon toasts (the Pro's `test/toast_lines.txt`, which the CLI's test writes) in the notice's pill. `test_fw_update` is the Pro's update test built with
 the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
-`golden: 45 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working, page-done,
-page-needs, page-failed and page-resting (the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
+`golden: 46 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working,
+page-working-start, page-done, page-needs, page-failed and page-resting (the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
 card-answer-in, card-kn, card-sending, card-again, card-not-sent, card-reply-talk and card-viet (the card),
 card-menu, card-menu-picked, card-menu-sending, card-menu-upgrade and card-menu-closed (Claude Code's usage-limit
 menu, #5326), toast, bell-2 and bell-12, overview-1, overview-3, overview-7, overview-ghostty, overview-99 and
@@ -407,8 +408,8 @@ cancelled or closed by silence.
   glass shows its page with the clock ticking. A done agent shows its recap; the asking agent shows its question and
   `Answer its question first.`, and a tap there does nothing.
 - Next agent: a left swipe shows the next agent and logs `max: swipe sent`, a right swipe the previous one, from anywhere
-  right of the app column, the right edge too; the order wraps.
-- Back: a tap on the app's icon or name, or anywhere in its column, shows the Overview on the page holding that agent;
+  right of the pet's strip, the right edge too; the order wraps.
+- Back: a tap anywhere on the pet's strip (x 0..240) shows the Overview on the page holding that agent;
   an agent closed on the computer takes its page back by itself.
 - Talk: `Listening`, the clock and the wave moving with the voice; ✕ cancels and nothing reaches the agent. Each
   session whose mic was open 100 ms or more then logs one `max: talk levels n=<samples> min=<e> med=<e> max=<e>`, the mic's envelope
@@ -437,7 +438,7 @@ daemon and test agents, never Diego's daily daemon.
 - Apps: a tap on the app column opens Apps with Tim's card first; a pick logs `max: app pick sent`, the app comes
   forward on the Mac, and the Overview shows its agents; with more than 6 apps, a swipe turns the page and logs
   `max: apps page 2/<n>`; Back returns to the Overview.
-- Recap: a done agent's page shows `Done · now`, then `Done · 1m ago`; Back is the 72 px icon; a long recap scrolls
+- Recap: a done agent's page shows `Done · now`, then `Done · 1m ago`; Back is the pet's strip; a long recap scrolls
   with a vertical drag; a tap on the page still opens Talk.
 - Tier: a turn that asked to be told adds 1 to the bell, with no toast and no chime; a bell tap opens its page, and the
   count drops.

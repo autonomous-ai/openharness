@@ -2,10 +2,12 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "max_app_icons.h"
 #include "max_fonts.h"
+#include "pod_mem.h"   // EXT_RAM_BSS_ATTR: the stage's light lives in PSRAM
 #include "pod_pet.h"
 #include "pod_view_shared.h"   // pod_wrap; through pod_view.h, pod_agent_secs, pod_agent_timer_ms and pod_fmt_age
 #include "pro_canvas.h"
@@ -73,35 +75,83 @@
 #define CHIP_TEXT_DX 52    // the disc and the 12 px gap after it
 #define CHIP_FRAME 104     // 2 + 24 + 14 + 12 before the text, 24 + 2 after
 
-// An agent's page (spec section 4, as round 3's alt, #5442, trimmed in #5455): no Back chevron, no next column, no
-// state rail and no "Tap to talk".
-#define BACK_W 160         // the app column, x 0..160: its tap opens the Overview, the one way back (swipes page)
-#define PAGE_ICON 72       // the app's 72 px icon with its name under it, centred as one block in the column
-#define PAGE_ICON_GAP 14
-#define PAGE_NAME_INSET 8
-#define PAGE_X 160         // the page's hit, x 160 to the glass's edge: a tap anywhere there starts Talk
+// An agent's page (#5920, the redesign's screens 2 and 5): the pet's strip at the left, whose tap is Back; the app's
+// 44 px logo and the name on the header's row; the words from x 280 to x 1880. No Back chevron, no next column, no
+// state rail and no "Tap to talk" (#5455).
+#define STRIP_W 240        // x 0..240: its tap opens the Overview, the one way back (swipes page)
+#define PAGE_X STRIP_W     // the page's hit, x 240 to the glass's edge: a tap anywhere there starts Talk
 #define PAGE_W (HT_WIDTH - PAGE_X)
-#define PAGE_PET_X 340
+#define PAGE_PET_X (STRIP_W / 2)
 #define PAGE_FEET 316
-#define PAGE_PET_SIDE 150
+#define PAGE_PET_SIDE (STRIP_W / 2)   // at zoom8 16 the pet's square is the strip: a scene too wide for it steps down
 #define PAGE_PET_ROOM 300
-#define STATE_TOP (PAGE_FEET + 22)   // the state word, under the pet
-#define STATE_W 360        // x 160..520: the state word's room, centred on the pet, 40 px short of the text
-#define TEXT_X 560
-#define TEXT_RIGHT 1880    // the words, and the clock or age on the name's row, end here
+#define STATE_TOP (PAGE_FEET + 22)    // the state word, under the pet
+#define STATE_FACE mx_sb_36           // "Needs you", the widest, fits the strip
+#define TEXT_X 280
+#define TEXT_RIGHT 1880    // the words, and the age on the name's row, end here
 #define WIDE_W (TEXT_RIGHT - TEXT_X)
+#define LOGO 44            // the app's logo before the name, on the name's row
+#define LOGO_Y 32
+#define NAME_X (TEXT_X + LOGO + 12)
 #define NAME_TOP 24
-#define CORNER_GAP 40      // between the name and the clock or age at the end of its row
-#define LINE_TOP 112       // working: the latest line; settled: the question or the recap
-#define STEPS_TOP 176
-#define STEP_GAP 36
-#define STEPS_SHOWN 3
-#define TEXT_STEP 48
-#define TEXT_ROWS 5         // the fifth ends by y 354, above the hint row's notice or reason at y 360
+#define NAME_FACE mx_sb_44
+#define CORNER_GAP 40      // between the name and what ends its row: the age, or the Working page's right column
+#define LINE_TOP 104       // settled: the question or the recap
+#define TEXT_FACE mx_rg_32
+#define TEXT_STEP 44
+#define TEXT_ROWS 6        // the sixth ends by y 368, above the hint row
+#define HINT_Y 404         // the notice or the reason: under the sixth row
+// Working, the stage (working.html A): the pet large on a lavender light at the left; at the right, big enough to read
+// across a desk, the spinner word, the turn's clock with the steps so far, the live step and the latest sentence; a
+// light sweeping along the foot. The strip's tap is still Back.
+#define STAGE_X 60         // the light's box (closest-side ellipse, so its radii are half the box's), cut at the foot
+#define STAGE_Y 120
+#define STAGE_W 820
+#define STAGE_BOX_H 380
+#define STAGE_H (HT_HEIGHT - STAGE_Y)
+#define FLOOR_X 150        // the floor's glow: an ellipse inside the light's box
+#define FLOOR_Y 400
+#define FLOOR_W 640
+#define FLOOR_H 34
+#define STAGE_PET_X 448    // the square's middle and the loop's feet: Claude's builder lands on the mockup's 244..684,
+#define STAGE_FEET 430     // y 180..427
+#define STAGE_PET_ZOOM8 14 // 1.75x: Claude's builder 440 x 247, 30 % under the 2x Diego found too big
+#define STAGE_PET_SIDE 280 // at 1.75x a 490 px square: what the builder's loop reaches (its props too) fits at 1.75x
+#define STAGE_PET_ROOM 300 // the pet rises no higher than y 127, under the header
+#define RIGHT_X 960        // the right column, to x 1880
+#define RIGHT_W (TEXT_RIGHT - RIGHT_X)
+#define VERB_TOP 41
+#define CLOCK_FACE mx_rg_150
+#define CLOCK_TOP 68
+#define COUNT_GAP 32       // "N steps" after the clock
+#define COUNT_TOP 151
+#define PILL_Y 270         // the live step: its spinner, its tool's tile, the tool and its target
+#define PILL_H 64
+#define PILL_PAD 24
+#define PILL_GAP 14
+#define SPINNER 26
+#define SPINNER_R 11       // the ring's middle radius and band, in the 26 px
+#define SPINNER_BAND 4
+#define SPINNER_TURN 24    // degrees a beat (POD_PH_ANIM_MS): a turn in 15 beats, about a second
+#define TILE 40
+#define TILE_R 10
+#define SAYS_TOP 362       // the latest sentence
+#define WORK_HINT_Y 416    // the hint row, under the sentence
+#define SWEEP_Y 474        // the light's 6 px track along the foot, and its beam
+#define SWEEP_H 6
+#define SWEEP_W 672        // 35 % of the glass
+#define SWEEP_MS 2400      // from 40 % of its width left of the glass to 260 % of it in from the left
+#define LIVE_FILL 0x2A2140
+#define SPINNER_TRACK 0x3A3150
+#define TILE_FILL 0x3B2F57
+#define TILE_INK 0xE9DDFF
+#define SWEEP_TRACK 0x15121D
 
 // Talk (spec section 5).
 #define TALK_PET_X 196
 #define TALK_FEET 400
+#define TALK_PET_SIDE 150
+#define TALK_PET_ROOM 300
 #define TALK_NAME_X 420
 #define TALK_NAME_Y 36
 #define TALK_NAME_W 900
@@ -290,6 +340,12 @@ _Static_assert(HT_NEEDS_PITCH == 48 && HT_NEEDS_WINDOW == 336 && HT_NEEDS_WINDOW
                "the Max's letter geometry");
 // max_feed_recap_drag scrolls the recap's box by the rows this view draws.
 _Static_assert(TEXT_STEP == MAX_RECAP_PITCH && TEXT_ROWS == MAX_RECAP_ROWS, "the Max's recap geometry");
+// The page's hits and its swipe band meet at the strip's edge; the text ends above the hint row.
+_Static_assert(PAGE_X == MAX_BAND_PAGE_X0 && MAX_BAND_PAGE_X1 == HT_WIDTH, "the agent page's band");
+_Static_assert(LINE_TOP + TEXT_ROWS * TEXT_STEP <= HINT_Y, "the hint row");
+// The light's box reaches past the glass's foot (the image is cut there), and the floor lies inside it.
+_Static_assert(STAGE_Y + STAGE_BOX_H >= HT_HEIGHT && FLOOR_X >= STAGE_X && FLOOR_X + FLOOR_W <= STAGE_X + STAGE_W &&
+               FLOOR_Y + FLOOR_H <= HT_HEIGHT, "the stage");
 // The three cells fit the glass, and the bell's touch box stays in the app column: it never takes a cell's touch.
 _Static_assert(CELL_X0 + (MAX_PER_PAGE - 1) * CELL_STEP + CELL <= HT_WIDTH, "the Overview's cells");
 _Static_assert(BELL_HIT_X + BELL_HIT <= COLUMN_LINE_X, "the bell's hit");
@@ -308,6 +364,14 @@ static const char *const STATE_WORD[] = {[MAX_STATE_NEEDS] = "Needs you", [MAX_S
                                          [MAX_STATE_RESTING] = "Resting", [MAX_STATE_OFFLINE] = "Offline"};
 
 static uint32_t min_u32(uint32_t a, uint32_t b) { return a < b ? a : b; }
+
+// a's channels pct % of the way from b to a (ph_ink.c's ph_mix).
+static unsigned mix(unsigned a, unsigned b, unsigned pct)
+{
+    unsigned r = 0;
+    for (int sh = 0; sh <= 16; sh += 8) r |= ((((a >> sh) & 0xff) * pct + ((b >> sh) & 0xff) * (100 - pct)) / 100) << sh;
+    return r;
+}
 
 // The text drawn `width` wide (ht_pro_text adds the ellipsis), centred in left..left + width by the smaller of its own
 // width and that.
@@ -782,41 +846,168 @@ static uint32_t draw_cell(ht_scene_t *s, const max_screen_t *screen, int i, uint
 
 // ---- the agent page -----------------------------------------------------------------------------------------------
 
-// Up to the three newest steps, oldest first, STEP_GAP apart from x 560; the oldest dropped while the row passes
-// x 1880, and one alone cut to it.
-static void steps(ht_scene_t *s, const pod_agent_t *a)
+// The header's left: the app's logo, then the name, stopping CORNER_GAP short of what ends the row at `corner_x` (the
+// age, the Working page's right column, or nothing). No app name: the logo says it (#5920). An app with no baked
+// logo leaves no gap: the name starts where the logo would.
+static void page_header(ht_scene_t *s, const max_screen_t *screen, const pod_agent_t *a, int corner_x)
 {
-    char text[STEPS_SHOWN][POD_STEP_BYTES + 4];
-    int w[STEPS_SHOWN], total = 0;
-    const int n = a->step_count < STEPS_SHOWN ? a->step_count : STEPS_SHOWN;
-    for (int i = 0; i < n; i++) {
-        snprintf(text[i], sizeof text[i], "\xe2\x9c\x93 %s", a->steps[n - 1 - i]);   // steps[0] is the newest
-        w[i] = ht_pro_width(&mx_rg_30, text[i]);
-        total += w[i] + (i ? STEP_GAP : 0);
+    const max_app_icon_t *logo = max_app_icon_44(screen->app_id);
+    app_icon(s, TEXT_X, LOGO_Y, logo);
+    const int x = logo ? NAME_X : TEXT_X, end = corner_x < TEXT_RIGHT ? corner_x - CORNER_GAP : TEXT_RIGHT;
+    ht_pro_text(s, x, NAME_TOP, end - x, &NAME_FACE, ht_rgb(INK), a->name);
+}
+
+// The live step's spinner on (cx, cy): its ring, and a quarter of it in lavender turning clockwise SPINNER_TURN
+// degrees a beat. Returns the ms until it next turns.
+static uint32_t spinner(ht_scene_t *s, int cx, int cy, uint32_t now_ms)
+{
+    const int turn = (int)(now_ms / POD_PH_ANIM_MS % (360 / SPINNER_TURN)) * SPINNER_TURN;
+    pod_arc(s, cx * 16, cy * 16, SPINNER_R * 16, SPINNER_BAND * 16, 0, 180, ht_rgb(SPINNER_TRACK));
+    pod_arc(s, cx * 16, cy * 16, SPINNER_R * 16, SPINNER_BAND * 16, 90 - turn, 45, ht_rgb(LAVENDER));
+    return POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;
+}
+
+// 4 x 4 Bayer thresholds, sixteenths: a slow ramp alternates its two nearest RGB565 levels instead of banding.
+static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+
+// One channel, 0..255 in sixteenths of a level, down to `bits` with the dither's threshold at (x, y).
+static unsigned dither(unsigned v16, int bits, int x, int y)
+{
+    const unsigned step = 256u >> bits, level = v16 / (16 * step), frac = v16 % (16 * step) * 16 / (16 * step);
+    const unsigned max = (1u << bits) - 1;
+    return level + (frac > BAYER[y & 3][x & 3] && level < max);
+}
+
+// How far (x, y) lies out from the middle (cx, cy) of an ellipse of radii rx, ry: 0 in its middle, 1 on its edge.
+// ht_pro_isqrt of the square in 1/1024ths: no libm, which the host builds do not link.
+static float ellipse_out(float x, float y, float cx, float cy, float rx, float ry)
+{
+    const float u = (x - cx) / rx, v = (y - cy) / ry, q = u * u + v * v;
+    return q >= 4 ? 2 : (float)ht_pro_isqrt((unsigned)(q * 1048576)) / 1024;
+}
+
+// The stage's light and its floor glow over the black ground, as the mockup's two radial gradients: the light lavender
+// at 30 % in its middle, 8 % at 60 % of the way out and none at its edge; the floor 35 % in its middle, none at its edge.
+// An opaque image in PSRAM (590 KB), baked once by max_view_bake, then copied where the glass is redrawn.
+static EXT_RAM_BSS_ATTR uint16_t stage_px[STAGE_W * STAGE_H];
+static uint16_t beam[SWEEP_W];   // the sweep's beam: one row, lavender in its middle fading to the track at its ends
+
+void max_view_bake(void)
+{
+    for (int y = 0; y < STAGE_H; y++)
+        for (int x = 0; x < STAGE_W; x++) {
+            const float px = STAGE_X + x + 0.5f, py = STAGE_Y + y + 0.5f;
+            const float d = ellipse_out(px, py, STAGE_X + STAGE_W / 2.0f, STAGE_Y + STAGE_BOX_H / 2.0f, STAGE_W / 2.0f,
+                                        STAGE_BOX_H / 2.0f);
+            const float fd = ellipse_out(px, py, FLOOR_X + FLOOR_W / 2.0f, FLOOR_Y + FLOOR_H / 2.0f, FLOOR_W / 2.0f,
+                                         FLOOR_H / 2.0f);
+            const float light = d < 0.6f ? 0.30f - 0.22f * d / 0.6f : d < 1 ? 0.08f * (1 - (d - 0.6f) / 0.4f) : 0;
+            const float floor = fd < 1 ? 0.35f * (1 - fd) : 0, a = light + floor - light * floor;   // the floor over it
+            const unsigned r = (unsigned)(a * ((LAVENDER >> 16) & 0xff) * 16);
+            const unsigned g = (unsigned)(a * ((LAVENDER >> 8) & 0xff) * 16), b = (unsigned)(a * (LAVENDER & 0xff) * 16);
+            stage_px[y * STAGE_W + x] = (uint16_t)(dither(r, 5, x, y) << 11 | dither(g, 6, x, y) << 5 |
+                                                   dither(b, 5, x, y));
+        }
+    for (int i = 0; i < SWEEP_W; i++)
+        beam[i] = ht_rgb(mix(LAVENDER, SWEEP_TRACK, (unsigned)(100 - abs(2 * i + 1 - SWEEP_W) * 100 / SWEEP_W)));
+}
+
+static void stage_light(ht_scene_t *s)
+{
+    const ht_pro_bitmap_t img = {stage_px, NULL, STAGE_W, STAGE_H, 0, NULL};
+    ht_pro_image(s, STAGE_X, STAGE_Y, &img);
+}
+
+// The light along the foot: its track across the glass, and the beam crossing it every SWEEP_MS, drawn on each of the
+// track's rows, cut to the glass. Returns the ms until it next moves (it moves on the beat).
+static uint32_t sweep(ht_scene_t *s, uint32_t now_ms)
+{
+    ht_pro_rect(s, 0, SWEEP_Y, HT_WIDTH, SWEEP_H, 0, ht_rgb(SWEEP_TRACK));
+    const int x = -2 * SWEEP_W / 5 + (int)(now_ms % SWEEP_MS * 3 * SWEEP_W / SWEEP_MS);   // 3 widths a pass
+    const int x0 = x < 0 ? 0 : x, x1 = x + SWEEP_W > HT_WIDTH ? HT_WIDTH : x + SWEEP_W;
+    if (x1 > x0) {
+        const ht_pro_bitmap_t row = {beam + (x0 - x), NULL, (uint16_t)(x1 - x0), 1, 0, NULL};
+        for (int y = SWEEP_Y; y < SWEEP_Y + SWEEP_H; y++) ht_pro_image(s, x0, y, &row);
     }
-    int first = 0;
-    while (n - first > 1 && total > WIDE_W) total -= w[first++] + STEP_GAP;
-    for (int i = first, x = TEXT_X; i < n; x += w[i++] + STEP_GAP)
-        ht_pro_text(s, x, STEPS_TOP, TEXT_X + WIDE_W - x, &mx_rg_30, ht_rgb(REST), text[i]);
+    return POD_PH_ANIM_MS - now_ms % POD_PH_ANIM_MS;
 }
 
-// The name on its row, stopping CORNER_GAP short of what ends the row at `corner_x` (the clock, the age, or nothing).
-static void page_name(ht_scene_t *s, const pod_agent_t *a, int corner_x)
+static const char TOOL_DOT[] = " " MID " ";   // the daemon's step: "Tool · target" (cableSession.ts)
+
+// The newest step that is a tool: a tool's name before the dot. The model also files the sentence the agent moved on
+// from as a step (pod_model.c, turn.activity), which is no tool. NULL when the steps hold none.
+static const char *live_tool(const pod_agent_t *a)
 {
-    const int room = corner_x < TEXT_RIGHT ? corner_x - CORNER_GAP - TEXT_X : WIDE_W;
-    ht_pro_text(s, TEXT_X, NAME_TOP, room, &mx_sb_52, ht_rgb(INK), a->name);
+    for (int i = 0; i < a->step_count; i++) {
+        const char *dot = strstr(a->steps[i], TOOL_DOT);
+        if (dot && dot > a->steps[i]) return a->steps[i];
+    }
+    return NULL;
 }
 
-// The name with the clock at the end of its row, then the latest line and the steps.
-static void page_working(ht_scene_t *s, const pod_agent_t *a, uint32_t now_ms)
+// The live step's pill: a lavender rim round its deep fill, the spinner, the tool's tile (">_" for Bash, else the
+// tool's first letter), the tool in ink and its target dim, cut to the column. Returns the ms until the spinner next
+// turns.
+static uint32_t live_step(ht_scene_t *s, const char *step, uint32_t now_ms)
 {
+    char tool[POD_STEP_BYTES] = "";
+    const char *dot = strstr(step, TOOL_DOT), *target = dot + strlen(TOOL_DOT);   // live_tool's: a tool before its dot
+    memcpy(tool, step, (size_t)(dot - step));
+    char glyph[8] = ">_";
+    if (strcmp(tool, "Bash")) {   // the first letter, whole: a UTF-8 sequence is one letter
+        size_t n = 1;
+        while (tool[n] && ((unsigned char)tool[n] & 0xc0) == 0x80 && n < sizeof glyph - 1) n++;
+        memcpy(glyph, tool, n);
+        glyph[n] = 0;
+    }
+    const int tool_x = RIGHT_X + PILL_PAD + SPINNER + PILL_GAP + TILE + PILL_GAP, max_w = RIGHT_W;
+    const int tool_w = ht_pro_width(&mx_sb_30, tool), room = max_w - PILL_PAD - (tool_x - RIGHT_X);
+    const int shown_tool = tool_w < room ? tool_w : room;
+    const int target_x = tool_x + shown_tool + PILL_GAP, target_room = RIGHT_X + max_w - PILL_PAD - target_x;
+    const int target_w = *target && target_room > 0 ? (ht_pro_width(&mx_rg_30, target) < target_room
+                                                           ? ht_pro_width(&mx_rg_30, target) : target_room) : 0;
+    const int w = (target_w ? target_x + target_w : tool_x + shown_tool) + PILL_PAD - RIGHT_X;
+    const int mid = PILL_Y + PILL_H / 2;
+    // The Pro's one-pixel stroke run cannot draw a 2 px rim, so it is two rects, as the chip's.
+    ht_pro_rect_aa(s, RIGHT_X, PILL_Y, w, PILL_H, PILL_H / 2, ht_rgb(LAVENDER));
+    ht_pro_rect_aa(s, RIGHT_X + 2, PILL_Y + 2, w - 4, PILL_H - 4, PILL_H / 2 - 2, ht_rgb(LIVE_FILL));
+    const uint32_t next = spinner(s, RIGHT_X + PILL_PAD + SPINNER / 2, mid, now_ms);
+    const int tile_x = RIGHT_X + PILL_PAD + SPINNER + PILL_GAP;
+    ht_pro_rect_aa(s, tile_x, mid - TILE / 2, TILE, TILE, TILE_R, ht_rgb(TILE_FILL));
+    centred(s, tile_x, TILE, mid - mx_sb_28.height / 2, &mx_sb_28, TILE_INK, glyph);
+    ht_pro_text(s, tool_x, mid - mx_sb_30.height / 2, shown_tool, &mx_sb_30, ht_rgb(INK), tool);
+    if (target_w) ht_pro_text(s, target_x, mid - mx_rg_30.height / 2, target_w, &mx_rg_30, ht_rgb(DIM), target);
+    return next;
+}
+
+// Working, the stage: the light, the pet on it, the header (the name stops short of the right column), and the right
+// column: the spinner word, the clock and the steps so far, the live step (the newest tool the Max holds: a step has no
+// end of its own, so the newest is the one under way) and the latest sentence; then the sweep. Returns the ms until one of
+// them next changes.
+static uint32_t page_working(ht_scene_t *s, const max_screen_t *screen, const pod_agent_t *a, uint32_t now_ms)
+{
+    stage_light(s);
+    uint32_t next = pet_at(s, a->engine, scene_of(a, MAX_STATE_WORKING), STAGE_PET_X, STAGE_FEET, STAGE_PET_SIDE,
+                           STAGE_PET_ROOM, STAGE_PET_ZOOM8, now_ms);
+    page_header(s, screen, a, RIGHT_X);
+    char word[sizeof a->verb + 4];
+    spinner_word(a, word, sizeof a->verb);
+    strcat(word, "\xe2\x80\xa6");   // "…", as the Pro's status line ends it
+    ht_pro_text(s, RIGHT_X, VERB_TOP, RIGHT_W, &mx_sb_30, ht_rgb(LAVENDER), word);
     char clock[16];
     pod_fmt_elapsed(clock, sizeof clock, pod_agent_secs(a, now_ms));
-    const int clock_x = TEXT_RIGHT - tabular_width(&mx_sb_52, clock);
-    page_name(s, a, clock_x);
-    tabular_draw(s, clock_x, NAME_TOP, &mx_sb_52, INK, clock);
-    ht_pro_text(s, TEXT_X, LINE_TOP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), a->activity);
-    steps(s, a);
+    tabular_draw(s, RIGHT_X, CLOCK_TOP, &CLOCK_FACE, INK, clock);
+    if (a->step_total > 0) {   // none before the first step, and none unknown
+        char count[24];
+        snprintf(count, sizeof count, a->step_total == 1 ? "%d step" : "%d steps", a->step_total);
+        const int x = RIGHT_X + tabular_width(&CLOCK_FACE, clock) + COUNT_GAP;
+        ht_pro_text(s, x, COUNT_TOP, TEXT_RIGHT - x, &mx_rg_30, ht_rgb(REST), count);
+    }
+    const char *tool = live_tool(a);
+    if (tool) next = min_u32(next, live_step(s, tool, now_ms));
+    ht_pro_text(s, RIGHT_X, SAYS_TOP, RIGHT_W, &TEXT_FACE, ht_rgb(DIM), a->activity);
+    next = min_u32(next, sweep(s, now_ms));
+    return min_u32(next, pod_agent_timer_ms(a, now_ms));
 }
 
 // The paragraph's rows, walked a row at a time: rows first..first + TEXT_ROWS - 1 are kept in `kept`. Returns the rows.
@@ -824,15 +1015,15 @@ static int recap_rows(const char *text, int first, char kept[TEXT_ROWS][POD_ROW_
 {
     char row[2][POD_ROW_MAX];
     int r = 0;
-    for (const char *p = text; next_row(&p, &mx_rg_36, WIDE_W, row); r++)
+    for (const char *p = text; next_row(&p, &TEXT_FACE, WIDE_W, row); r++)
         if (r >= first && r < first + TEXT_ROWS) memcpy(kept[r - first], row[0], POD_ROW_MAX);
     return r;
 }
 
-// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, TEXT_ROWS (five)
+// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, TEXT_ROWS (six)
 // rows from the scroll, held so the box never runs past the last row; that row ends with dots when the model cut the
 // recap, and a row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and
-// kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last five. Returns
+// kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last six. Returns
 // the rows.
 static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
 {
@@ -846,11 +1037,11 @@ static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
     const int n = total - first < TEXT_ROWS ? total - first : TEXT_ROWS;
     if (n && first + n == total && a->recap_cut) ellipsis(kept[n - 1]);
     for (int r = 0; r < n; r++)
-        ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), kept[r]);
+        ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &TEXT_FACE, ht_rgb(WORDS), kept[r]);
     return total;
 }
 
-// The name with the turn's age at the end of its row (Done, Failed), and the text: the question; on Done the recap's
+// The header with the turn's age at the end of its row (Done, Failed), and the text: the question; on Done the recap's
 // box; else (Failed, Resting) the recap's lines, each starting a row, the last row taking the rest of its line and
 // ending with dots when lines follow it or the recap was cut. Returns the Done recap's rows, else 0.
 static int page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
@@ -859,74 +1050,63 @@ static int page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_
     const max_state_t st = screen->cell_state[0];
     char age[24];
     max_view_page_age(screen, now_ms, age, sizeof age);
-    const int age_x = age[0] ? TEXT_RIGHT - ht_pro_width(&mx_sb_52, age) : TEXT_RIGHT;
-    page_name(s, a, age_x);
-    if (age[0]) ht_pro_text(s, age_x, NAME_TOP, TEXT_RIGHT - age_x, &mx_sb_52, ht_rgb(DIM), age);
+    const int age_x = age[0] ? TEXT_RIGHT - ht_pro_width(&NAME_FACE, age) : TEXT_RIGHT;
+    page_header(s, screen, a, age_x);
+    if (age[0]) ht_pro_text(s, age_x, NAME_TOP, TEXT_RIGHT - age_x, &NAME_FACE, ht_rgb(DIM), age);
     if (st == MAX_STATE_DONE) return recap_box(s, a, screen->recap_scroll);
 
     char rows[TEXT_ROWS][POD_ROW_MAX];
     int n = 0;
     if (st == MAX_STATE_NEEDS) {
         const char *q = pod_model_asks(screen->model, a);
-        n = wrap(q ? q : "", &mx_rg_36, WIDE_W, TEXT_ROWS, rows);
+        n = wrap(q ? q : "", &TEXT_FACE, WIDE_W, TEXT_ROWS, rows);
     } else {
         int i = 0;
         for (; i < a->recap_lines && n < TEXT_ROWS; i++)
-            n += wrap(a->recap + a->line_at[i], &mx_rg_36, WIDE_W, TEXT_ROWS - n, rows + n);
-        // Lines the five rows leave out (then n is TEXT_ROWS), or a recap the model cut (pod_agent_t.recap_cut).
+            n += wrap(a->recap + a->line_at[i], &TEXT_FACE, WIDE_W, TEXT_ROWS - n, rows + n);
+        // Lines the six rows leave out (then n is TEXT_ROWS), or a recap the model cut (pod_agent_t.recap_cut).
         if (n && (i < a->recap_lines || a->recap_cut)) ellipsis(rows[n - 1]);
     }
-    for (int r = 0; r < n; r++) ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &mx_rg_36, ht_rgb(WORDS), rows[r]);
+    for (int r = 0; r < n; r++)
+        ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &TEXT_FACE, ht_rgb(WORDS), rows[r]);
     return 0;
 }
 
-// On the state word's row, beside the pet: the notice for its 3 s (ink), else why the agent cannot talk (dim), else
-// nothing: a tap anywhere on the page starts Talk, and says so no more (#5455). Returns the ms until the notice ends.
+// The hint row, under the text (Working: under the right column's sentence): the notice for its 3 s (ink), else why the
+// agent cannot talk (dim), else nothing: a tap anywhere on the page starts Talk, and says so no more (#5455). Returns
+// the ms until the notice ends.
 static uint32_t hint_row(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
 {
-    const int y = STATE_TOP + (mx_sb_64.height - mx_sb_32.height) / 2;
+    const bool working = screen->cell_state[0] == MAX_STATE_WORKING;
+    const int x = working ? RIGHT_X : TEXT_X, y = working ? WORK_HINT_Y : HINT_Y, w = TEXT_RIGHT - x;
     const char *notice = screen->talk ? max_talk_notice_now(screen->talk, now_ms) : NULL;
     if (notice) {
-        ht_pro_text(s, TEXT_X, y, WIDE_W, &mx_sb_32, ht_rgb(INK), notice);
+        ht_pro_text(s, x, y, w, &mx_sb_32, ht_rgb(INK), notice);
         return screen->talk->notice_until - now_ms;
     }
-    if (screen->why) ht_pro_text(s, TEXT_X, y, WIDE_W, &mx_sb_32, ht_rgb(DIM), screen->why);
+    if (screen->why) ht_pro_text(s, x, y, w, &mx_sb_32, ht_rgb(DIM), screen->why);
     return UINT32_MAX;
 }
 
-// The app column, the pet with its state word under it (none on Done: its age and recap say it, #5455), the working or
-// settled words and the hint row. The column's tap is Back (the Overview); right of it a tap starts Talk and a swipe
-// pages. Returns the ms until one of them next changes.
+// Working, the stage; settled, the pet in the strip with its state word under it (none on Done: its age and recap say
+// it, #5455) and the text; then the hint row. The strip's tap is Back (the Overview); right of it a tap starts Talk and
+// a swipe pages. Returns the ms until one of them next changes.
 static uint32_t agent_page(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
     const pod_agent_t *a = screen->cell[0];
     const max_state_t st = screen->cell_state[0];
-    // The app's icon and name, centred as one block in the column.
-    const int app_top = (HT_HEIGHT - (PAGE_ICON + PAGE_ICON_GAP + mx_sb_28.height)) / 2;
-    app_icon(s, (BACK_W - PAGE_ICON) / 2, app_top, max_app_icon_72(screen->app_id));
-    centred(s, PAGE_NAME_INSET, BACK_W - 2 * PAGE_NAME_INSET, app_top + PAGE_ICON + PAGE_ICON_GAP, &mx_sb_28, DIM,
-            screen->app_name);
-    uint32_t next = pet_at(s, a->engine, scene_of(a, st), PAGE_PET_X, PAGE_FEET, PAGE_PET_SIDE, PAGE_PET_ROOM,
-                           PET_ZOOM8, now_ms);
-    if (st != MAX_STATE_DONE) {
-        char word[sizeof a->verb];
-        if (st == MAX_STATE_WORKING) spinner_word(a, word, sizeof word);
-        else pod_copy_str(word, sizeof word, STATE_WORD[st]);
-        // A spinner word too wide for the 64 px face under the pet ("Reticulating") steps down to the 52 px one,
-        // centred on the same row, and is cut only past that.
-        const ht_pro_font_t *wf = ht_pro_width(&mx_sb_64, word) <= STATE_W ? &mx_sb_64 : &mx_sb_52;
-        centred(s, PAGE_PET_X - STATE_W / 2, STATE_W, STATE_TOP + (mx_sb_64.height - wf->height) / 2, wf,
-                STATE_COLOUR[st], word);
-    }
+    uint32_t next;
     if (st == MAX_STATE_WORKING) {
-        page_working(s, a, now_ms);
-        next = min_u32(next, pod_agent_timer_ms(a, now_ms));
+        next = page_working(s, screen, a, now_ms);
     } else {
+        next = pet_at(s, a->engine, scene_of(a, st), PAGE_PET_X, PAGE_FEET, PAGE_PET_SIDE, PAGE_PET_ROOM, PET_ZOOM8,
+                      now_ms);
+        if (st != MAX_STATE_DONE) centred(s, 0, STRIP_W, STATE_TOP, &STATE_FACE, STATE_COLOUR[st], STATE_WORD[st]);
         hits->recap_rows = (int16_t)page_settled(s, screen, now_ms);
         next = min_u32(next, age_next_ms(a, st, now_ms));
     }
     next = min_u32(next, hint_row(s, screen, now_ms));
-    add_hit(hits, MAX_HIT_BACK, 0, 0, BACK_W, HT_HEIGHT, a->id);
+    add_hit(hits, MAX_HIT_BACK, 0, 0, STRIP_W, HT_HEIGHT, a->id);
     add_hit(hits, MAX_HIT_PAGE, PAGE_X, 0, PAGE_W, HT_HEIGHT, a->id);
     hits->band_x0 = MAX_BAND_PAGE_X0;
     hits->band_x1 = MAX_BAND_PAGE_X1;
@@ -950,7 +1130,7 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
     const bool sending = t->phase == MAX_TALK_SENDING;
     ht_pro_rect(s, 0, 0, HT_WIDTH, RAIL_H, 0, ht_rgb(VOICE));
     uint32_t next = pet_at(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, TALK_PET_X, TALK_FEET,
-                           PAGE_PET_SIDE, PAGE_PET_ROOM, PET_ZOOM8, now_ms);
+                           TALK_PET_SIDE, TALK_PET_ROOM, PET_ZOOM8, now_ms);
     ht_pro_text(s, TALK_NAME_X, TALK_NAME_Y, TALK_NAME_W, &mx_sb_44, ht_rgb(INK), t->name);
     if (t->reply[0]) {
         // A card's Reply: its question quoted on one line, ht_pro_text cutting it with an ellipsis.
@@ -1139,14 +1319,6 @@ static uint32_t toast(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms
 }
 
 // ---- the Needs you card -------------------------------------------------------------------------------------------
-
-// a's channels pct % of the way from b to a (ph_ink.c's ph_mix).
-static unsigned mix(unsigned a, unsigned b, unsigned pct)
-{
-    unsigned r = 0;
-    for (int sh = 0; sh <= 16; sh += 8) r |= ((((a >> sh) & 0xff) * pct + ((b >> sh) & 0xff) * (100 - pct)) / 100) << sh;
-    return r;
-}
 
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY_BUTTON = {VOICE, REPLY_FILL, VOICE, 3}, CLARIFY_BUTTON = {RIM, CARD, INK, 2};

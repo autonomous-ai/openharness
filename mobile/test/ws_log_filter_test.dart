@@ -1,5 +1,11 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
+
+import 'ws/memory_web_socket.dart';
 
 /// What the socket writes to the app's log file — every line a synchronous,
 /// flushed write on the UI thread.
@@ -28,6 +34,76 @@ void main() {
     for (final type in const ['node_status', 'agent_created', 'turn_ended']) {
       expect(WsConn.worthLogging(type), isTrue, reason: type);
     }
+  });
+
+  // A sign-in's frames carry its page, its redirect and its code (#5910), as
+  // the Desktop's do (#5722): no request, answer, refusal or late answer of
+  // one is written.
+  test("a sign-in's frames never reach the log", () async {
+    const code = 'K7QX9M2P';
+    final lines = <String>[];
+    final before = appLog;
+    appLog = _Log(lines);
+    addTearDown(() => appLog = before);
+    final heard = StreamController<Map<String, dynamic>>();
+    addTearDown(heard.close);
+    final conn = WsConn(
+      wsBaseUrl: 'ws://fixture.invalid',
+      connectChannel: (_, {protocols}) {
+        final (client, server) = MemoryWebSocket.pair();
+        void send(String type, Map<String, dynamic> payload) =>
+            server.sink.add(jsonEncode({'type': type, 'payload': payload}));
+        server.stream.listen((raw) {
+          final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+          final type = frame['type'] as String;
+          final payload = frame['payload'] as Map<String, dynamic>;
+          if (type == 'machine_select') {
+            send('connected', {'machineId': 'm'});
+            return;
+          }
+          final requestId = payload['requestId'];
+          send(
+            '${type}_result',
+            payload['callback'] == null
+                ? {'requestId': requestId, 'userCode': code}
+                : {'requestId': requestId, 'error': 'REFUSED', 'detail': code},
+          );
+          if (type == 'engine_sign_in') {
+            send('engine_sign_in_result', {'requestId': 'gone', 'code': code});
+          }
+        });
+        client.accept();
+        return client;
+      },
+      autonomousEnv: 'test',
+      machineId: 'm',
+      accessTokenProvider: (_, _) async => 'token',
+      onAuthFailure: (_) {},
+      onEvent: heard.add,
+      onStatus: (_) {},
+    );
+    addTearDown(conn.close);
+    unawaited(conn.connect());
+    await conn.waitUntilReady(timeout: const Duration(seconds: 5));
+    final late = StreamIterator(heard.stream);
+    addTearDown(late.cancel);
+
+    await conn.request('engine_sign_in', payload: {'code': code});
+    await expectLater(
+      conn.request(
+        'engine_sign_in',
+        payload: {'callback': 'http://localhost:54545/callback?code=$code'},
+      ),
+      throwsA(isA<WsRequestFailure>()),
+    );
+    await conn.request('agents_list');
+    for (var i = 0; i < 2; i++) {
+      expect(await late.moveNext().timeout(const Duration(seconds: 5)), isTrue);
+    }
+
+    expect(lines.where((line) => line.contains('agents_list')), isNotEmpty);
+    expect(lines.where((line) => line.contains('engine_sign_in')), isEmpty);
+    expect(lines.where((line) => line.contains(code)), isEmpty);
   });
 
   test("an account's id is in no line (#5661)", () {
@@ -74,4 +150,18 @@ void main() {
       expect(line, isNot(contains('id-')), reason: type);
     }
   });
+}
+
+class _Log implements AppLog {
+  _Log(this.lines);
+  final List<String> lines;
+
+  @override
+  void record(
+    AppLogLevel level,
+    String category,
+    String message, {
+    Object? error,
+    StackTrace? stackTrace,
+  }) => lines.add('$category $message ${error ?? ''}');
 }
