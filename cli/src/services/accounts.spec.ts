@@ -1320,6 +1320,18 @@ describe('the lists of the folders linked by hand (#5896)', () => {
     expect(await service.ask('codex_profiles_list', {}, { local: false, owner: false })).toEqual({ error: 'OWNER_REQUIRED' })
     expect(await service.ask('codex_profiles_list', {}, { local: false, owner: true })).toHaveProperty('profiles')
   })
+
+  it("an unlink is this computer's person's alone, as accounts_remove is, and never takes an account's path", async () => {
+    await link('work')
+    const service = started({ connected: new Promise(() => {}) }), work = join(places(), 'work'), hand = ofHome('hand')
+    await isUp(service)
+    await linkClaudeProfile(hand, '')
+    expect(await service.ask('claude_profile_unlink', { path: work })).toEqual({ error: 'ACCOUNT_FOLDER' })
+    expect(await service.ask('claude_profile_unlink', { path: hand }, { local: false, owner: true })).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(JSON.parse(readFileSync(LINKED_FILE, 'utf8'))).toEqual([work, hand])
+    expect(await service.ask('claude_profile_unlink', { path: hand }, AWAY)).toEqual({ ok: true })
+    expect(JSON.parse(readFileSync(LINKED_FILE, 'utf8'))).toEqual([work])
+  })
 })
 
 describe('at its start, what an earlier release left (#5896)', () => {

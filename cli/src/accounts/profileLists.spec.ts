@@ -10,6 +10,7 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
 import { createProfileLists, type ProfileListFunctions, type ProfileLists } from './profileLists.js'
 import { linkedFolders } from './store.js'
+import type { AccountEngine } from './types.js'
 
 // Read through the alias, the package's proxy runs once rather than at every read (architecture.failureLogs.spec.ts).
 import ts = typescript
@@ -17,6 +18,10 @@ import ts = typescript
 const MACHINE = 'machine-1'
 const OWNER: Asker = { local: true, owner: true }
 const GUEST: Asker = { local: false, owner: false, guest: 'kim@example.invalid' }
+/** Another account this computer is shared with: an owner here, but not this computer's person. */
+const SHARE: Asker = { local: false, owner: true }
+/** The accounts service's gate for what changes the person's accounts (services/accounts.ts `ownAccount`). */
+const OWN = (asker: Asker): boolean => asker.owner && (asker.local || asker.accountOwner === true)
 const ENGINES = ['claude', 'codex'] as const
 
 let root = ''
@@ -28,7 +33,9 @@ afterEach(() => {
 })
 
 const folder = (name: string): string => { const path = join(root, name); mkdirSync(path, { recursive: true }); return path }
-const lists = (lib: Partial<ProfileListFunctions> = {}): ProfileLists => createProfileLists({ machineId: () => MACHINE, lib })
+/** [homes]: the paths the account records hold, by engine. */
+const lists = (lib: Partial<ProfileListFunctions> = {}, homes: Partial<Record<AccountEngine, string[]>> = {}): ProfileLists =>
+  createProfileLists({ machineId: () => MACHINE, lib, mayUnlink: OWN, accountHomes: (engine) => new Set(homes[engine] ?? []) })
 const ask = async (on: ProfileLists, type: string, payload: Record<string, unknown> = {}, asker = OWNER) =>
   await on.requests[type]!(payload, asker)
 
@@ -86,6 +93,29 @@ describe('the requests the models service answered, here (#5896)', () => {
     expect(linkedFolders(engine).has(work)).toBe(false)
     expect(await ask(service, type, { path: work })).toEqual({ ok: true })
     expect(await ask(service, type, { path: 42 })).toEqual({ error: 'INVALID_PATH' })
+  })
+
+  // An unlink changes the person's accounts, as a Remove does: it is gated as accounts_remove is.
+  it.each(ENGINES)('%s_profile_unlink is refused to another account this computer is shared with, and the path stays', async (engine) => {
+    const work = folder('work'), type = `${engine}_profile_unlink`
+    const service = lists()
+    await service.link(engine, work)
+    expect(await ask(service, type, { path: work }, SHARE)).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(linkedFolders(engine).has(work)).toBe(true)
+    expect(await ask(service, type, { path: work }, { ...SHARE, accountOwner: true })).toEqual({ ok: true })
+    expect(linkedFolders(engine).has(work)).toBe(false)
+  })
+
+  // An account's folder leaves its list only by Remove or the start's walk, which sign it out or take Harness's links out
+  // first: an unlink is for a folder linked by hand that is no account.
+  it.each(ENGINES)("%s_profile_unlink refuses a path an account's record holds, ACCOUNT_FOLDER, and Remove's own unlink takes it", async (engine) => {
+    const work = folder('work'), type = `${engine}_profile_unlink`
+    const service = lists({}, { [engine]: [work] })
+    await service.link(engine, work)
+    expect(await ask(service, type, { path: work })).toEqual({ error: 'ACCOUNT_FOLDER' })
+    expect(linkedFolders(engine).has(work)).toBe(true)
+    await service.unlink(engine, work)
+    expect(linkedFolders(engine).has(work)).toBe(false)
   })
 
   it('claude_profile_link and claude_profiles_list answer as the models service did', async () => {
