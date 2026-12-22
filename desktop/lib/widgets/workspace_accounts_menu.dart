@@ -6,6 +6,8 @@ import '../accounts/account_lines.dart';
 import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
 import '../shared/theme/app_theme.dart' as grid;
+import '../settings/sections/accounts/account_menu.dart' show MoveWay, askUse;
+import '../settings/sections/accounts/account_row.dart' show MoveProgress;
 import '../shared/widgets/app_menu.dart';
 import '../usage/models_menu_controller.dart';
 import 'pane_list.dart';
@@ -50,9 +52,23 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
 
   bool _asks(String engine) => widget.engine == null || widget.engine == engine;
 
-  Future<void> _use(AccountsComputer computer, EngineAccount account) async {
+  /// Use, asking first whether the agents running on other accounts go too (#5820). The menu may close meanwhile.
+  Future<void> _use(
+    AccountsComputer computer,
+    EngineAccounts engine,
+    EngineAccount account,
+  ) async {
     setState(() => _refused = null);
-    final error = await widget.accounts.use(computer.id, account);
+    final accounts = widget.accounts, count = engine.toMove(account).length;
+    final way = count == 0
+        ? MoveWay.newOnly
+        : await askUse(context, accounts, computer.name, account, count);
+    if (way == null) return;
+    final error =
+        await accounts.use(computer.id, account) ??
+        (way == MoveWay.newOnly
+            ? null
+            : await accounts.move(computer.id, account));
     if (error == null) return;
     if (!mounted) return widget.onRefused(error);
     setState(() => _refused = (account.engine, error));
@@ -100,15 +116,32 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
     DateTime now,
   ) => [
     paneMenuHeader(engine.engine.label),
-    for (final account in engine.accounts)
+    for (final account in engine.accounts) ...[
       KeyedSubtree(
         key: ValueKey('accounts-menu:${account.id}'),
         child: _account(
           computer,
+          engine,
           account,
           usageLine(account, widget.accounts.usageOf(account), now),
         ),
       ),
+      if (engine.moving case final moving? when moving.to == account.id)
+        Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: kPaneMenuInset + kPaneMenuRowPadding,
+          ),
+          child: MoveProgress(
+            moving: moving,
+            to: accountName(account),
+            nameOf: (agentId) =>
+                widget.accounts.agentNameOf(computer.id, agentId),
+            onStop: () => unawaited(
+              widget.accounts.stopMoving(computer.id, engine.engine),
+            ),
+          ),
+        ),
+    ],
     for (final account in engine.notHere)
       paneMenuItem(
         onTap: () => widget.onSignIn((
@@ -141,12 +174,13 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
 
   Widget _account(
     AccountsComputer computer,
+    EngineAccounts engine,
     EngineAccount account,
     String? usage,
   ) {
     if (!account.inUse && account.canUse) {
       return paneMenuItem(
-        onTap: () => unawaited(_use(computer, account)),
+        onTap: () => unawaited(_use(computer, engine, account)),
         child: PaneMenuRow(
           selected: false,
           title: useHereLine(account),

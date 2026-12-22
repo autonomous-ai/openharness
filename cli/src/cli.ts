@@ -2893,6 +2893,7 @@ import { mcpServersCommand } from './agentClient/mcpServers.js'
 import { computerUseCommand } from './agentClient/computerUse.js'
 import { browserCommand } from './agentClient/browser.js'
 import { accountHome } from './lib/accountHome.js'
+import { generalHelpAsked } from './lib/helpAsked.js'
 
 // ── arg parse ──────────────────────────────────────────────────────────────────────────────────
 // `hn` is the terminal client's short name (like tmux, fzf): the same CLI, entered at `tui`. A call
@@ -2925,6 +2926,8 @@ if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
   console.log(flags.includes('--json') ? JSON.stringify({ version: VERSION, ptyProtocol: PTY_PROTOCOL }) : VERSION)
   endHere(0)
 }
+// Before anything a command does: help at any position runs nothing (lib/helpAsked.ts, #5974).
+if (generalHelpAsked(cmd, rest)) usage()
 // On Windows a command reads the process table through the terminal host this account installed, never one its
 // environment names; harnessd's own processes read their host's (lib/windows/commandProcessTable.ts).
 commandProcessTable(cmd)
