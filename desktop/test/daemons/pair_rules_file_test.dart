@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/daemons/pair_rules_file.dart';
 
+import '../support/test_home.dart';
+
 /// JSON with `//` comments and trailing commas, read the way rules.ts does.
 Object? _jsonc(String text) {
   final lines = [
@@ -17,6 +19,14 @@ Object? _jsonc(String text) {
 }
 
 void main() {
+  test(
+    'with no environment handed in, the path is in the test home (#5923)',
+    () {
+      useEnvironment({'HOME': '/h', 'USERPROFILE': '/h'});
+      expect(pairRulesPath(), '/h/.config/harness/pair.jsonc');
+    },
+  );
+
   test('the path follows XDG_CONFIG_HOME when it is absolute', () {
     expect(
       pairRulesPath(environment: {'HOME': '/Users/pat'}),

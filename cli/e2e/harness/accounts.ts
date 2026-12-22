@@ -158,6 +158,13 @@ export class AccountsDaemon {
     }
   }
 
+  /** Remove as the person asks it: the account's answer, and it is no longer this test's to clear once it went. */
+  async remove(account: TestAccount): Promise<Json> {
+    const { requestId: _, ...answer } = await this.client.request('accounts_remove', { id: account.id }, 90_000)
+    if (answer.ok) this.accounts.splice(this.accounts.indexOf(account), 1)
+    return answer
+  }
+
   async agents(): Promise<Json[]> {
     return (await this.client.request('agents_list', { includeStopped: true })).agents
   }

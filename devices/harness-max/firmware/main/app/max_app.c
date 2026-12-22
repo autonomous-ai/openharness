@@ -248,13 +248,18 @@ void pro_app_set_brightness(uint8_t level)
     ESP_LOGI(TAG, "backlight %u", (unsigned)level);
 }
 
-// What the Max does not draw in M1 (spec section 4): M2-M4 take theirs. A focus frame follows a tap's own agent.open
-// and changes nothing on the Overview.
+// Tim's tabs, kept for the tab picker (#5922). A frame that changes who is in a tab moves the model's revision, which
+// wakes the render task to ask the library for them.
 void pro_app_swarms(const cable_swarm_t *items, int n, const cable_swarm_members_t *members, const char *selected,
                     const cable_tile_t *tiles, int tile_n)
 {
-    (void)items; (void)n; (void)members; (void)selected; (void)tiles; (void)tile_n;
+    const uint32_t revision = lock_feed();
+    max_feed_swarms(&s_feed, items, n, members, selected, tiles, tile_n);
+    unlock_redraw(revision);
 }
+
+// What the Max does not draw in M1 (spec section 4): M2-M4 take theirs. A focus frame follows a tap's own agent.open
+// and changes nothing on the Overview.
 void pro_app_context(const char *id, const char *machine, const char *project, const char *branch, const char *engine)
 {
     (void)id; (void)machine; (void)project; (void)branch; (void)engine;
@@ -808,12 +813,12 @@ static void apps_open(void)
     if (opened) xTaskNotifyGive(s_render);
 }
 
-// An Apps card's tap: the Overview's first page, and the app drawn under the finger picked on the computer, whose ring
-// then replaces the list. No id goes in the log.
+// An Apps card's tap: the Overview's first page, or Tim's tab picker, and the app drawn under the finger picked on the
+// computer, whose ring then replaces the list. No id goes in the log.
 static void app_pick(const char *id)
 {
     lock();
-    const bool picked = max_feed_apps_pick(&s_feed);
+    const bool picked = max_feed_apps_pick(&s_feed, id);
     unlock();
     if (!picked) return;
     xTaskNotifyGive(s_render);
@@ -837,6 +842,36 @@ static void apps_turn(int dir)
     ESP_LOGI(TAG, "apps page %d/%d", page, pages);
 }
 
+// The column of a picked tab: the tab picker (#5922).
+static void tabs_open(void)
+{
+    lock();
+    const bool opened = max_feed_tabs_open(&s_feed);
+    unlock();
+    if (opened) xTaskNotifyGive(s_render);
+}
+
+// A tab's card: the Overview of its agents, on the Max alone; nothing goes to the computer, and no id to the log.
+static void tab_pick(const char *id)
+{
+    lock();
+    const bool picked = max_feed_tabs_pick(&s_feed, id);
+    unlock();
+    if (picked) xTaskNotifyGive(s_render);
+}
+
+// A swipe on the tab picker: its next page of cards (+1, finger left) or the previous one.
+static void tabs_turn(int dir)
+{
+    lock();
+    const bool moved = max_feed_tabs_turn(&s_feed, dir);
+    const int page = s_feed.tabs_page + 1, pages = max_feed_tabs_pages(&s_feed);
+    unlock();
+    if (!moved) return;
+    xTaskNotifyGive(s_render);
+    ESP_LOGI(TAG, "tabs page %d/%d", page, pages);
+}
+
 // A tap acts on what was drawn under its touch-down. A card's hit carries its row's id, an Apps card's its app's.
 static void tap(const max_hit_t *hit)
 {
@@ -858,6 +893,8 @@ static void tap(const max_hit_t *hit)
     case MAX_HIT_NEED_CELL: open_card(hit->kind, hit->agent); break;
     case MAX_HIT_APPS: apps_open(); break;
     case MAX_HIT_APP: app_pick(hit->agent); break;
+    case MAX_HIT_TABS: tabs_open(); break;
+    case MAX_HIT_TAB: tab_pick(hit->agent); break;
     }
 }
 
@@ -892,7 +929,7 @@ static void card_turn(int delta)
 
 // A swipe, by the frame drawn at its touch-down: on an agent's page, the next agent (+1, finger left) or the previous
 // one, opened as a swipe; on the Overview, M1's page of cells. Talk's frame has no swipe band, so no swipe reaches here
-// while it is up, the card's goes to card_turn and Apps' to apps_turn.
+// while it is up, the card's goes to card_turn, Apps' to apps_turn and the tab picker's to tabs_turn.
 static void swipe(bool page_drawn, int dir)
 {
     char id[ID_MAX] = "";
@@ -933,6 +970,7 @@ static void touch_task(void *arg)
             if (touch_dropped()) break;
             if (touch.kind == MAX_SCREEN_CARD) card_turn(dir);
             else if (touch.kind == MAX_SCREEN_APPS) apps_turn(dir);
+            else if (touch.kind == MAX_SCREEN_TABS) tabs_turn(dir);
             else swipe(touch.kind == MAX_SCREEN_AGENT, dir);
             break;
         }
