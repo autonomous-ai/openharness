@@ -11,7 +11,6 @@
  *   never two of them asked for at once, so a tap waits behind one at most. An idle one goes when its turn comes; a busy one
  *   waits outside the line until its turn ends, which the daemon tells (turns.ts). Not a guest's, nor one on an API key or on a
  *   local, shared or API model, nor one the person picked an account for since the limit.
- * - **Codex agents** stay, at their own stop too: none switches yet (shared.ts `switchesAgents`). New ones start on the next account.
  * - **Turned off**, what was not asked for yet stays, and so does what was asked for and has not reached the restart: only the one
  *   that restarts its agent goes on to its end.
  *
@@ -22,7 +21,6 @@ import { TOOL_WATCH_MAX_AGENTS } from '../core/toolWatches.js'
 import { errorKind } from '../lib/log.js'
 import type { Look } from './coreDoor.js'
 import { isOnOne } from './labels.js'
-import { switchesAgents } from './shared.js'
 import { blocked } from './rules.js'
 import type { createSwitcher } from './switcher.js'
 import type { AccountEngine, Cooldown, Stop } from './types.js'
@@ -189,8 +187,6 @@ export function createAutomatic(deps: AutomaticDeps): {
 
   /** Puts in line the agents on the account of [limit]. */
   async function gather(limit: Cooldown): Promise<void> {
-    // An engine whose agents can't switch moves none: its new agents start on the next account (services/accounts.ts).
-    if (!switchesAgents(limit.engine)) return
     let agents
     try { agents = await deps.agents(limit.engine) } catch (error) {
       log(`[accounts] automatic · agents not read · ${errorKind(error)}`)
@@ -230,7 +226,7 @@ export function createAutomatic(deps: AutomaticDeps): {
     },
     stop(row, stop) {
       const { agentId } = row
-      if (!isOn || !switchesAgents(row.engine) || stops.has(stop.id) || !isOnOne(row) || deps.pickedAt(agentId) >= stop.at) return
+      if (!isOn || stops.has(stop.id) || !isOnOne(row) || deps.pickedAt(agentId) >= stop.at) return
       remember(stops, stop.id, stop.at, STOPS_MAX)
       remember(stoppedAt, agentId, stop.at, STOPS_MAX)
       leave(agentId)

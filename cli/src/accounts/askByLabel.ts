@@ -17,7 +17,7 @@ import type { AgentView } from '../core/api.js'
 import { accountOf } from './choices.js'
 import type { CoreDoor } from './coreDoor.js'
 import { byLabel, labelOf } from './labels.js'
-import { isName, switchesAgents } from './shared.js'
+import { isName } from './shared.js'
 import type { AccountStore, DefaultsDeps } from './store.js'
 import { HOLD_MS, inTime, type createSwitcher } from './switcher.js'
 import type { Account, AccountEngine, Identity, SwitchWhy } from './types.js'
@@ -93,7 +93,6 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     if (engine !== 'claude' && engine !== 'codex' || row.grid || row.gateway) return { error: 'NO_ACCOUNTS' }
     const to = await meant(engine, label)
     if ('error' in to) return to
-    if (!switchesAgents(engine)) return { error: 'CODEX_STAYS', account: labelOf(to) }
     const accounts = store.list(engine)
     // `--now` is the consent to stop the commands that run as it is asked: one that starts later stops nothing.
     const mayEnd = hurried ? await commands(row) : 0

@@ -7,7 +7,7 @@
  * and one that names an account by what can't be its label is no answer. So nothing else of an account is ever printed.
  */
 import { AGENTS_MAX, type LabelledAccount, type LabelledWindow } from '../accounts/labels.js'
-import { fields, switchesAgents } from '../accounts/shared.js'
+import { fields } from '../accounts/shared.js'
 import type { AccountEngine } from '../accounts/types.js'
 import { replyAge } from '../cable/noticeReply.js'
 import { QUOTA_LIMIT } from '../cable/quotaStop.js'
@@ -18,7 +18,7 @@ import { addressOf, EXIT, list, machineOf, named, opened, PS_MACHINES_MAX, run, 
 import { AgentClientError, type Daemon } from './daemon.js'
 import { clip, matching, type Frame } from './model.js'
 import { formatNext, type NextStep } from './next.js'
-import { accountOption, ANSWER_MS, CANT_MOVE, CODEX_STAYS, labelIn, onMachine, optioned, people, positive, SAID_AS, startOn, until } from './switch.js'
+import { accountOption, ANSWER_MS, CANT_MOVE, labelIn, onMachine, optioned, people, positive, SAID_AS, until } from './switch.js'
 
 /** What to do about a quota, and when. An agent reads it here once it needs it, so no prompt grows; the skill has the same
  *  words (plugins/harness/skills/harness/SKILL.md). */
@@ -252,7 +252,6 @@ function nextStep(s: Setup, o: Opened, asked: readonly Asked[]): NextStep[] {
   if (!first) return []
   const { its, accounts, machine, current, word, to } = first, there = word === null ? [] : [onMachine(word)]
   const limit = `stands at its ${its.window === '5h' ? '5-hour' : its.window === 'week' ? 'weekly' : its.model ?? 'model'} limit`, when = `it ${limit}`
-  if (to && !switchesAgents(its.engine)) return [{ run: startOn(s.env, its.engine, to, there), when: `${its.address} ${limit}, and ${CODEX_STAYS}` }]
   if (to) return [{ run: optioned(s.env, 'switch', its.address, [accountOption(to), ...there]), when }]
   const reset = firstReset(accounts, its.model)
   if (reset !== null) return [{ tell: `tell the person: every ${engineName(its.engine)} account${current ? '' : ` on ${machine}`} is at its limit, first reset ${until(reset, s.now())}` }]

@@ -310,7 +310,7 @@ describe('harness mcp', () => {
     expect(move.annotations).toEqual({ destructiveHint: false, idempotentHint: true, openWorldHint: false })
     expect(move.inputSchema.required).toEqual(['account'])
     expect(Object.keys(move.inputSchema.properties)).toEqual(['account', 'name', 'machine', 'now'])
-    expect(move.description).toBe('Move a Claude Code agent to another of the person\'s accounts on its machine, in the same pane and conversation; Codex agents can\'t be switched yet. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; '
+    expect(move.description).toBe('Move a Claude Code or Codex agent to another of the person\'s accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; '
       + 'pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. '
       + 'With now, another agent\'s turn and background commands are stopped to switch it at once, and it waits for a message. Never switch back and forth. A refusal is final.')
     expect(of('harness_list').description).toContain('its account')

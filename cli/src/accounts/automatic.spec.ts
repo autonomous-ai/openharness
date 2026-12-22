@@ -309,14 +309,17 @@ describe('the automatic setting', () => {
       expect([ids(), automatic.left('claude'), followed]).toEqual([['a'], 0, []])
     })
 
-    // Nobody has seen a Codex go on with a conversation from another account's folder (accounts/shared.ts `switchesAgents`):
-    // new Codex agents start on the next account, and the running ones stay.
-    it('moves no Codex agent: neither at its own stop nor for its account\'s limit', async () => {
+    // A Codex agent switches as a Claude Code one does (#5900): at its own stop, and for its account's limit.
+    it('moves a Codex agent at its own stop, and the others on its account for its limit', async () => {
       agents = [on('x', K, { engine: 'codex' }), on('y', K, { engine: 'codex' })]
-      automatic.stop(row('x', { engine: 'codex' }), stopOf('x', { engine: 'codex' }))
+      const stop = stopOf('x', { engine: 'codex' })
+      automatic.stop(row('x', { engine: 'codex' }), stop)
+      expect(asked.map(({ want }) => want)).toEqual([{ row: row('x', { engine: 'codex' }), stop, to: null, by: 'auto', mayEnd: 0 }])
+      await done()
       cools(limit({ engine: 'codex' }))
       await settle()
-      expect([asked, automatic.left('codex'), followed]).toEqual([[], 0, []])
+      expect(ids()).toEqual(['x', 'y'])
+      expect(open().map(({ want }) => [want.row.engine, want.by, want.stop])).toEqual([['codex', 'auto', null]])
     })
 
     it('turned off on another computer: the account is asked before each move, and the rest stay', async () => {

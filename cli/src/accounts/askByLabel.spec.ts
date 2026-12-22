@@ -74,14 +74,14 @@ describe('an ask by a label', () => {
     expect(wanted).toEqual([{ agentId: 'one', to: 'b', stop: null, by: 'agent', named: true, mayEnd: 0, self: false }])
   })
 
-  it('of a Codex agent is refused by anybody, once its label is one account\'s: nothing is checked or queued', async () => {
-    accounts = [folder('x', 'Personal', { engine: 'codex' }), folder('y', 'Work', { engine: 'codex' }), folder('z', 'Twin', { engine: 'codex' }), folder('w', 'twin', { engine: 'codex' })]
+  it('of a Codex agent is asked for as a Claude Code one\'s is (#5900)', async () => {
+    accounts = [folder('x', 'Personal', { engine: 'codex' }), folder('y', 'Work', { engine: 'codex' })]
     row = { ...row, engine: 'codex', claudeHome: null, codexHome: '/made-up/x' }
-    check = async () => { throw new Error('not checked') }
-    for (const by of [{}, { self: true }, { by: 'tap' }]) expect(await ask(by)).toEqual({ error: 'CODEX_STAYS', account: 'Work' })
-    expect(await ask({ label: 'Nope' })).toEqual({ error: 'UNKNOWN_ACCOUNT' })
-    expect(await ask({ label: 'Twin' })).toEqual({ error: 'SAME_LABEL' })
-    expect(wanted).toEqual([])
+    const answer = ask()
+    await turns()
+    says({ show: 'moved', from: 'x', to: 'y' })
+    expect(await answer).toEqual({ state: 'done', account: 'Work', from: 'Personal' })
+    expect(wanted).toEqual([{ agentId: 'one', to: 'y', stop: null, by: 'agent', named: true, mayEnd: 0, self: false }])
   })
 
   it.each<[string, AccountState | null, object]>([
