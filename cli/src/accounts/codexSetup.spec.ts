@@ -316,12 +316,12 @@ describe('MCP servers', () => {
     '[mcp_servers.web]', 'url = "https://mcp.invalid/mcp?key=made-up-value-3"', 'bearer_token_env_var = "NOTES_TOKEN"', '', '[mcp_servers.web.http_headers]', 'Authorization = "Bearer made-up-value-4"', '',
   ].join('\n')
 
-  it('arrive whole, also one that holds a key, and none of it is in the log, the answer or the record', async () => {
-    theirs(LOCKED)
+  it('arrive, but one that holds a key stays apart, counted, and none of it is in the log, the answer or the record', async () => {
+    theirs(`${LOCKED}[mcp_servers.plain]\ncommand = "notes"\n`)
     const answer = await prepare()
-    expect(answer).toEqual({ changed: 2, left: 0 })
-    expect(here()).toBe(LOCKED)
-    expect(logged.join('\n')).toMatch(/codex setup · changed 2 /)
+    expect(answer).toEqual({ changed: 1, left: 2 })
+    expect(settings()).toEqual({ mcp_servers: { plain: { command: 'notes' } } })
+    expect(logged.join('\n')).toMatch(/codex setup · changed 1 /)
     for (const word of ['made-up-value', 'NOTES_', 'Authorization', 'mcp.invalid']) expect(record() + logged.join('\n') + JSON.stringify(answer)).not.toContain(word)
   })
 

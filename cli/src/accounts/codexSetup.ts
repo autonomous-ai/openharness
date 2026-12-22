@@ -61,18 +61,13 @@ const config: MergedFile = {
     let withKey = 0
     for (const [path, value] of values(root)) {
       const [outer] = path
-      let kept = value
-      if (outer === 'mcp_servers') {
-        // Whole, also with a key in it: without its servers an agent loses its tools.
-        if (isConnection(value)) continue
-      } else {
-        if (staysBehind(path, value) || otherProvider && OF_ITS_PROVIDER.test(outer)) continue
-        const { some, left } = withoutKeys(path, value)
-        withKey += left
-        if (some === undefined) continue
-        kept = moved(some, path.at(-1)!, folders)
-      }
-      keys.set(JSON.stringify(path), written(path, kept))
+      // Harness's connections are written by each restart. A server that holds a key stays apart, as everything else that does:
+      // a key is the person's to give an account.
+      if (outer === 'mcp_servers' ? isConnection(value) : staysBehind(path, value) || otherProvider && OF_ITS_PROVIDER.test(outer)) continue
+      const { some, left } = withoutKeys(path, value)
+      withKey += left
+      if (some === undefined) continue
+      keys.set(JSON.stringify(path), written(path, moved(some, path.at(-1)!, folders)))
     }
     return { keys, withKey }
   },
