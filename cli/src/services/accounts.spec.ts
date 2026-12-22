@@ -23,7 +23,7 @@ import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.
 import { limitsHandler, openDevicesListener } from './devicesListener.js'
 
 /** What the service starts with when it is given no parts: no engine is run here, no shell, and no daemon is asked. */
-const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0, elsewhere: async (): Promise<boolean | null> => false }))
+const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0, elsewhere: async (): Promise<boolean | null> => false, settingPorts: [] as number[] }))
 vi.mock('node:fs/promises', async (original) => (await import('../testing/silentDisk.js')).withSilentDisk(await original()))
 vi.mock('../lib/engineAccount.js', async (original) => ({
   ...await original<typeof import('../lib/engineAccount.js')>(),
@@ -42,6 +42,12 @@ vi.mock('../agentClient/daemon.js', async (original) => ({
 
 // The computer's own processes say nothing of made-up agents.
 vi.mock('../accounts/holders.js', () => ({ isHeldElsewhere: () => real.elsewhere() }))
+// The automatic setting's own read is accounts/setting.spec.ts: here no daemon of anybody's is asked, only which port would be.
+vi.mock('../accounts/setting.js', () => ({ readSwitchAccounts: ({ port, headers }: { port: number; headers(): Record<string, string> }) => async () => {
+  real.settingPorts.push(port)
+  expect(headers()).toEqual(expect.any(Object))
+  return false
+} }))
 vi.mock('../accounts/computers.js', () => ({
   accountMachines: async () => [{ machineId: 'studio', name: 'Studio', state: 'ready', authMode: 'self', local: false }], isLinked: () => true,
 }))
@@ -774,6 +780,19 @@ describe('its own parts', () => {
     expect(answer.engines.map((engine: Json) => rows(engine, 'state').flat())).toEqual([['apiKey', 'apiKey', 'out'], ['apiKey']])
     expect(real.status).toBe(1)
     expect(real.asked).toContain('studio accounts_sync')
+  })
+
+  it("ask this computer's daemon for the automatic setting at a limit, and not before", async () => {
+    real.settingPorts = []
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+      home, now: () => now, identities: { read: async () => ({ state: 'out' }) },
+    })
+    await requests.accounts_list!({}, HERE)
+    expect(real.settingPorts).toEqual([])
+    const limit = { engine: 'claude', key: X, window: 'five_hour', until: now + HOUR, hitAt: now }
+    await requests.accounts_sync!({ at: now, cooldowns: [limit] }, AWAY)
+    await vi.waitFor(() => { expect(real.settingPorts).toHaveLength(1) })
+    expect(real.settingPorts[0]).toEqual(expect.any(Number))
   })
 
   it("take System default's folder from the shell's environment: one linked too is listed once", async () => {
