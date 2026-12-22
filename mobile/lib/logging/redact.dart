@@ -275,40 +275,49 @@ bool _isWordUnit(int unit) =>
 /// Where the value that starts at [from] is, as the span to mask: inside its
 /// quotes when quoted (a JSON line stays JSON), a bracketed one whole, else a
 /// run to its first separator. A query's value also ends at `&`, the next pair.
+/// Each scan stops at its line's end itself: looking for that end first cost
+/// each key the rest of its line, and a line of many keys their product.
 (int, int) _valueAt(String text, int from, {required bool query}) {
-  var lineEnd = text.indexOf('\n', from);
-  if (lineEnd < 0) lineEnd = text.length;
-  if (from >= lineEnd) return (from, from);
+  if (_atLineEnd(text, from)) return (from, from);
   final first = text[from];
   if (first == '\\' &&
-      from + 1 < lineEnd &&
+      from + 1 < text.length &&
       (text[from + 1] == '"' || text[from + 1] == "'")) {
-    final close = text.indexOf(text.substring(from, from + 2), from + 2);
-    return (from + 2, close < 0 || close > lineEnd ? lineEnd : close);
+    final quote = text[from + 1];
+    var i = from + 2;
+    while (!_atLineEnd(text, i) &&
+        !(text[i] == '\\' && i + 1 < text.length && text[i + 1] == quote)) {
+      i++;
+    }
+    return (from + 2, i);
   }
   if (first == '"' || first == "'") {
     var i = from + 1;
-    while (i < lineEnd && text[i] != first) {
-      i += text[i] == '\\' ? 2 : 1;
+    while (!_atLineEnd(text, i) && text[i] != first) {
+      i += text[i] == '\\' && !_atLineEnd(text, i + 1) ? 2 : 1;
     }
-    return (from + 1, min(i, lineEnd));
+    return (from + 1, i);
   }
   if (_closers[first] case final closer?) {
     var depth = 0;
-    for (var i = from; i < lineEnd; i++) {
+    var i = from;
+    for (; !_atLineEnd(text, i); i++) {
       if (text[i] == first) depth++;
       if (text[i] == closer && --depth == 0) return (from, i + 1);
     }
-    return (from, lineEnd);
+    return (from, i);
   }
   var i = from;
-  while (i < lineEnd &&
+  while (!_atLineEnd(text, i) &&
       !_valueEnds.contains(text[i]) &&
       !(query && text[i] == '&')) {
     i++;
   }
   return (from, i);
 }
+
+bool _atLineEnd(String text, int at) =>
+    at >= text.length || text.codeUnitAt(at) == 0x0a;
 
 const Map<String, String> _closers = {'{': '}', '[': ']', '(': ')', '<': '>'};
 
