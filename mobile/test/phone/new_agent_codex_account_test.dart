@@ -29,8 +29,10 @@ class _Computer {
   /// Personal was added, with its folder.
   bool personal = false;
 
-  /// The folder list can't be read.
+  /// The folder list can't be read: at most [_failsMax] times, so a page that would ask forever ends.
   bool foldersFail = false;
+  int _fails = 0;
+  static const _failsMax = 20;
 
   /// The account Settings ▸ Accounts starts new agents on.
   String newAgents = 'system';
@@ -69,7 +71,9 @@ class _Computer {
     'accounts_list' => accounts,
     // Folder labels unlike the accounts' names: what the rows say comes from the accounts. The last is a folder linked
     // by hand, which is no account.
-    'codex_profiles_list' when foldersFail => {'error': 'UNREACHABLE'},
+    'codex_profiles_list' when foldersFail && _fails++ < _failsMax => {
+      'error': 'UNREACHABLE',
+    },
     'codex_profiles_list' => {
       'profiles': [
         {
@@ -449,6 +453,35 @@ void main() {
     await frames(tester);
     expect(accountRow(tester).value, 'Personal');
     expect((await start(tester, conn))!['codexHome'], '/made/up/personal');
+    await close(tester, app);
+  });
+
+  testWidgets('folders that did not load for an account added while the page '
+      'is open are read again by Try again, never by themselves', (
+    tester,
+  ) async {
+    final (:app, :conn) = await openNew(tester);
+    final reads = folderReads(conn);
+    computer
+      ..personal = true
+      ..foldersFail = true;
+    await readAgain(tester, app);
+    expect(folderReads(conn), reads + 1);
+    expect(find.text('Could not load accounts.'), findsOneWidget);
+    await readAgain(tester, app);
+    expect(folderReads(conn), reads + 1);
+    computer.foldersFail = false;
+    await tapInView(tester, find.text('Try again'));
+    await frames(tester);
+    expect(folderReads(conn), reads + 2);
+    await openAccounts(tester);
+    expect(
+      [
+        for (final row in tester.widgetList<FindRow>(find.byType(FindRow)))
+          row.title,
+      ],
+      ['System default', 'Work', 'Personal'],
+    );
     await close(tester, app);
   });
 }
