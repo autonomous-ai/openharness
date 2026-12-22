@@ -134,9 +134,10 @@ void main() {
     );
   });
 
-  test('a name holding a listed key is not one', () {
+  test('a name holding a listed key is not one, nor a StateError', () {
     const line =
-        'errorCode: E1, accountId=a1, baseUrl: <27 chars>, accounts: [2 items]';
+        'errorCode: E1, accountId=a1, baseUrl: <27 chars>, accounts: [2 items] '
+        'err=Bad state: no element';
     file.append(line);
     expect(file.currentFile.readAsStringSync(), '$line\n');
   });
