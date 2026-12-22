@@ -1595,7 +1595,8 @@ class _Gallery extends StatelessWidget {
             'Accounts: Switch accounts automatically, on, with agents left to '
                 'move; System default in use, one with its usage, one signed '
                 'out, one read with nothing said and paused, one at its limit, one that is System default\'s too, and '
-                'one signed in on another computer only; an old figure; the sign-in panel\'s '
+                'one signed in on another computer only; an old figure; a Codex one its Mac '
+                'couldn\'t check, in its Mac\'s words; the sign-in panel\'s '
                 'steps; Remove held by an agent that can\'t go to System default now, '
                 'and what a removal left in its folder; '
                 'the status bar\'s subscriptions, each account\'s percent, and the menu a click '
@@ -1870,7 +1871,7 @@ class _AccountsElements extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SizedBox(width: 720, height: 1200, child: AccountsScreen(notifier: app)),
+      SizedBox(width: 720, height: 1300, child: AccountsScreen(notifier: app)),
       // Use's question, Move all's with agents working and with none, and what a Move all came to (#5820).
       ExcludeFocus(
         child: Wrap(
@@ -2332,6 +2333,15 @@ class _AccountsDaemon extends WsConn {
               used: 84,
               read: const Duration(hours: 2, minutes: 10),
             ),
+            // A status run its Mac ended (#6006).
+            _account(
+              'stuck',
+              number: 1,
+              state: 'unknown',
+              unknownLine:
+                  "Codex didn't answer. It may be waiting for keychain access: "
+                  'allow it, then refresh.',
+            ),
           ],
         },
       ],
@@ -2350,6 +2360,7 @@ class _AccountsDaemon extends WsConn {
     Duration read = Duration.zero,
     bool unavailable = false,
     bool paused = false,
+    String? unknownLine,
   }) {
     final now = DateTime.now();
     // Not a whole minute ahead, nor [read] a whole hour ago, so that a slow run reads the same.
@@ -2370,6 +2381,7 @@ class _AccountsDaemon extends WsConn {
       'sameAs': sameAs,
       if (unavailable) 'usageUnavailable': true,
       if (paused) 'paused': true,
+      'unknownLine': ?unknownLine,
       'usage': [
         if (used != null)
           {

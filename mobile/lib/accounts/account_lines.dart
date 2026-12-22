@@ -153,7 +153,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     case AccountState.missing:
       return kFolderNotFound;
     case AccountState.unknown:
-      return "Couldn't check the sign-in";
+      return account.unknownLine ?? "Couldn't check the sign-in";
     case AccountState.signedIn:
   }
   if (limitLine(account, now) case final limit?) return limit;
