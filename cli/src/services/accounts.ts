@@ -617,12 +617,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           ...(running ? { agents: key !== null && first === i ? running.get(key) ?? 0 : 0 } : {}),
         }
       }),
-      newAgents, left: automatic.left(engine),
-      // Move all's progress, and once it ended what it came to: the windows name each agent that stayed (#5820).
-      ...(automatic.batch(engine) ? { moving: automatic.batch(engine) } : {}),
+      newAgents, left: automatic.left(engine), ...movingOf(engine),
       ...(same && !store.isDismissed(engine) ? { sameAsDefault: same.id } : {}),
       notHere: notHere(engine, heard, new Set(accounts.flatMap((account) => [account.key, whose(account)]))),
     }
+  }
+
+  /** Move all's progress, and once it ended what it came to: the windows name each agent that stayed (#5820). */
+  function movingOf(engine: AccountEngine): { moving?: ReturnType<typeof automatic.batch> } {
+    const moving = automatic.batch(engine)
+    return moving ? { moving } : {}
   }
 
   /** The accounts signed in on another computer and on no folder here. One that was never added on any has no name and no
@@ -820,7 +824,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
         : payload.agents === undefined ? labels.answer(payload) : events.answer(payload, closed)
       : payload.agentId !== undefined ? accountOn(payload.agentId) : payload.newAgents === true ? newAgents()
         // How many the automatic setting still moves, for a window that shows it as they go: from memory, no engine asked.
-        : payload.left === true ? { engines: ENGINES.map((engine) => ({ engine, left: automatic.left(engine) })) } : list(payload.refresh)),
+        : payload.left === true ? { engines: ENGINES.map((engine) => ({ engine, left: automatic.left(engine), ...movingOf(engine) })) }
+          : list(payload.refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),

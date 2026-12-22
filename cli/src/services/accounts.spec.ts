@@ -2924,6 +2924,11 @@ describe('an agent that stops at its limit', () => {
             expect(restarts.map(({ row: { agentId }, home: to }) => [agentId, to]))
               .toEqual([['member-1', join(places(), 'spare')], ['member-2', join(places(), 'spare')]])
             await soon(async () => expect(await moving()).toEqual({ moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1', 'member-2'], stayed: [] }))
+            // The count alone carries it too, for the windows that follow it as agents move: no engine is asked.
+            expect(await service.ask('accounts_list', { left: true })).toEqual({ engines: [
+              { engine: 'claude', left: 0, moving: { moveId: 'move-1', to: idOf('spare'), left: 0, moved: ['member-1', 'member-2'], stayed: [] } },
+              { engine: 'codex', left: 0 },
+            ] })
             expect(said).toEqual([])
             expect(logged).toContain('[accounts] move all · claude · ended · 2 moved · 0 stayed')
           })
