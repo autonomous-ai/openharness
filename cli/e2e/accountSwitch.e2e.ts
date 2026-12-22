@@ -453,6 +453,23 @@ describe('claude: a home that is no longer listed (#5895)', () => {
   })
 })
 
+// Background commands never hold Remove: the switch ends them, as Move all's does (#5820).
+describe('claude: an account removed, with an agent whose background command runs (#5895)', () => {
+  it('running and idle: it goes to System default, the command ends, and the account goes', async () => {
+    const standard = await on!.systemDefault('claude'), a = await on!.account('claude'), agent = await AccountAgent.begin(on!, a)
+    const before = await agent.row(), release = join(on!.d.root, `${agent.id}.release`)
+    try {
+      await agent.turn(`!background echo $$ > "${release}.pid"; while [ ! -e "${release}" ]; do sleep 0.2; done`)
+      const pid = await until('the command', () => existsSync(`${release}.pid`) && Number(readFileSync(`${release}.pid`, 'utf8')))
+      expect(await on!.remove(a)).toEqual({ ok: true })
+      await runsOn(agent, standard, before)
+      expect(IsolatedDaemon.alive(pid)).toBe(false)
+      await agent.turn('after it')
+      expect(agent.said(standard, 'after it')).toBe(1)
+    } finally { writeFileSync(release, '') }
+  })
+})
+
 describe.each<HomeEngine>(['claude', 'codex'])('%s: a folder that Harness made', (engine) => {
   it('has the person\'s own setup by the time an agent goes on there: a skill, an agent and an MCP server', async () => {
     const a = await on!.systemDefault(engine), b = await on!.account(engine)
