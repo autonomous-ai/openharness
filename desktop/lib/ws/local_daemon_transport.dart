@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 import '../core/harness_home.dart';
+import '../core/runtime_platform.dart';
 import '../core/test_run.dart';
 import 'daemon_pipe_record.dart';
 import 'trusted_pipe.dart';
@@ -82,7 +83,7 @@ String? defaultSocketPath(
   // XDG_RUNTIME_DIR while that is the account's own, else in the state root.
   // No HOME: the empty path has no socket, so this reads as the daemon being
   // down, never as a place with no socket at all, which would allow the port.
-  final home = (environment ?? Platform.environment)['HOME'] ?? '';
+  final home = (environment ?? RuntimePlatform.environment)['HOME'] ?? '';
   final hash = const DartSha256().hashSync(utf8.encode(dataDir)).bytes;
   final hex = hash
       .take(8)

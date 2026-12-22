@@ -1022,7 +1022,8 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!to || deps.leaving(id)) return { no: { why: 'signed_out' }, spent: [] }
     const it = await afresh(to), { identity } = it, spent = limitsOf(it)
     if (identity.state !== 'in') return { no: { why: identity.state === 'out' || identity.state === 'missing' ? 'signed_out' : 'busy' }, spent }
-    if (identity.key === from.key) return { no: { why: 'busy' }, spent }
+    // The same sign-in in another folder is another account: the agent moves there, as from an account that is removed
+    // (#5893). Its limit is the login's, so one at its limit is refused below.
     const limit = back ? null : blocked(identity.key, from.model, [...store.cooldowns(now()), ...spent], now())
     return { no: limit && { why: 'no_room', until: limit.until }, spent }
   }

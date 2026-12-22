@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/agent_messages/update_harness.dart';
 
+import 'support/test_home.dart';
+
 /// Runs before every test file under `test/`.
 ///
 /// A `testWidgets` that never finishes waits the binding's own default — ten minutes — and ignores
@@ -16,6 +18,9 @@ import 'package:harness/agent_messages/update_harness.dart';
 /// widget tests never used to get it, and theirs talk to real loopback servers (the daemon's status,
 /// the updater's manifest, the API client): over a hundred of them failed. [_LoopbackOnly] replaces
 /// the mock with what it was for: no request leaves the machine, and loopback works as it did.
+///
+/// Never the person's home either (#5923): [useTestHome] gives each test file a home of its own and
+/// fails a test that reaches the real one.
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   if (binding is AutomatedTestWidgetsFlutterBinding) {
@@ -25,6 +30,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // Never the developer's daemon (18473) or the real `harness update`.
   daemonVersionReader = (_, _) async => null;
   harnessUpdateRunner = (_) async => false;
+  useTestHome();
   await testMain();
 }
 

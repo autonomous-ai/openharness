@@ -545,6 +545,22 @@ describe('claude: one conversation under every account (#5844)', () => {
 })
 
 describe('claude: an agent goes on under another account', () => {
+  // An added account with System default's sign-in: its agent leaves it, and it can be removed (#5893). Codex's agents
+  // switch by a tap on a limit alone (CODEX_STAYS).
+  it("to System default from an added account of the same sign-in, as harness switch asks: it moves, and the account it left is removed", async () => {
+    const engine = 'claude', sd = await on!.systemDefault(engine), a = await on!.account(engine, { as: sd }), agent = await AccountAgent.begin(on!, a)
+    const before = await agent.row()
+    expect(await on!.remove(a)).toEqual({ error: 'IN_USE', agents: [agent.id] })
+    const { answer } = await agent.tap({ label: 'System default', by: 'tap' })
+    expect(answer).toMatchObject({ state: expect.stringMatching(/^(moving|done)$/), account: 'System default' })
+    await until('it on System default', async () => (await agent.row()).claudeHome === null, 60_000, 100)
+    await runsOn(agent, sd, before)
+    await agent.turn('after it')
+    expect(agent.said(sd, 'after it')).toBe(1)
+    expect(await on!.remove(a)).toEqual({ ok: true })
+    expect((await on!.list()).find((each: Json) => each.engine === engine)!.accounts.map(({ id }: Json) => id)).not.toContain(a.id)
+  })
+
   it('started by hand in a terminal, on an account the person added: one tap, and the same conversation on the other', async () => {
     // One of Harness's own ran on that account before: its hooks are in the folder, and the daemon knows it.
     const { a, b } = await pair('claude')

@@ -15363,7 +15363,7 @@ class AppNotifier extends ChangeNotifier {
 
   /// Where Codex keeps the default account, which the picker names `'default'`.
   static String _codexDefaultHome() =>
-      Platform.environment['CODEX_HOME'] ?? '${homeDir()}/.codex';
+      RuntimePlatform.environment['CODEX_HOME'] ?? '${homeDir()}/.codex';
 
   /// The accounts [engine] runs under on [machineId], each with what is used of its limit when [usage] is asked for and
   /// the machine can read it. Empty for any other engine or when the machine does not answer.
