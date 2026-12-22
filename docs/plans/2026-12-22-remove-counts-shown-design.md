@@ -56,6 +56,7 @@ The product owner's rule (2026-12-22): an agent whose account is gone goes back 
 
 - **Removed:** `{ ok: true, stays?: [{ agentId, why }] }`. No file paths go to the window.
 - **Refused:** `{ error: 'AGENT_STAYS', agents: [{ agentId, why, resetsAt?, commands? }] }`, at most 16 agents.
+- **Counted** with #5944's fixed names: a Remove refused as `AGENT_STAYS` is `account_remove_<engine>_in_use`, like `IN_USE`; one done with conversations that stay is `ok`. No new name.
 - `IN_USE` stays for an agent resumed on the account while Remove runs, and for an older Desktop's line.
 
 ## Design (docs/feature-design-rules.md)

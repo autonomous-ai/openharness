@@ -1820,11 +1820,13 @@ describe('is counted as it ends (#5944)', () => {
     expect(counts).toEqual(['claude failed'])
   })
 
-  it('a refusal of the agents on it, as one that runs could not move: in_use', async () => {
-    const account = await made()
+  // #5895's refusals: one that runs could not move (AGENT_STAYS), or a core that moves none (UNSUPPORTED).
+  it('a refusal of the agents on it, as one that runs could not move or a core that moves none: in_use', async () => {
+    const account = await made(), old = await made('claude', 'old')
     const on = async () => [row({ claudeHome: account.home, active: true })]
     expect(await counting().remove(account.id, on, async () => ({ error: 'AGENT_STAYS' }))).toEqual({ error: 'AGENT_STAYS' })
-    expect(counts).toEqual(['claude in_use'])
+    expect(await counting().remove(old.id, NONE, async () => ({ error: 'UNSUPPORTED' }))).toEqual({ error: 'UNSUPPORTED' })
+    expect(counts).toEqual(['claude in_use', 'claude in_use'])
   })
 
   it('a removal that stopped part way, FOLDER_NOT_REMOVED: failed', async () => {

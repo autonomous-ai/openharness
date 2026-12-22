@@ -17,8 +17,16 @@ import { copyNow, holdPaste, holdStart, refuseResumes, releaseTurn, type HomeEng
 const ACCOUNT_SCREEN = 'This session belongs to another account'
 let on: AccountsDaemon | undefined
 
-/** One daemon for all, and a new one after a test that failed: what it left is nobody else's. */
+/** The most folders one test makes of an engine. */
+const HOMES_PER_TEST = 4
+
+/** One daemon for all, and a new one after a test that failed: what it left is nobody else's. A new one too before a test
+ *  could make more folders than its core can know (harness/accounts.ts `hasRoomFor`). */
 beforeEach(async () => {
+  if (on && !on.hasRoomFor(HOMES_PER_TEST)) {
+    await on.close()
+    on = undefined
+  }
   on ??= await AccountsDaemon.start()
   const from = on.d.log().length, { d } = on
   onTestFailed(() => {
