@@ -143,11 +143,30 @@ void main() {
       redactValue({
         'error': 'could not read zebra-orchard',
         'status': 'waiting on zebra-orchard',
-        'code': 'NOT_FOUND',
         'type': 'agent_create_result',
       }),
-      '{error: <28 chars>, status: <24 chars>, code: NOT_FOUND, '
-      'type: agent_create_result}',
+      '{error: <28 chars>, status: <24 chars>, type: agent_create_result}',
+    );
+  });
+
+  // A sign-in's code, its redirect, its page and that page's state, and the
+  // account it signs in (#5910): none is shown, whatever its type.
+  test('a sign-in\'s values are redacted at any depth', () {
+    expect(
+      redactValue({
+        'code': 'NOT_FOUND',
+        'reply': {
+          'callback': 'http://localhost:54545/callback',
+          'url': 'https://sign-in.example/authorize',
+          'state': 'page',
+          'account': {'engine': 'claude', 'id': 'acct-7f3k9q'},
+          'userCode': 'WXYZ-K7QP',
+          'codeUrl': 'https://sign-in.example/code',
+        },
+      }),
+      '{code: <redacted>, reply: {callback: <redacted>, url: <redacted>, '
+      'state: <redacted>, account: <redacted>, userCode: <redacted>, '
+      'codeUrl: <redacted>}}',
     );
   });
 
