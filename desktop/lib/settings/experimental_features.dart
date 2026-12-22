@@ -64,7 +64,7 @@ enum ExperimentalFeature {
   switchAccounts(
     'switch_accounts',
     'Switch accounts automatically',
-    'At a usage limit, agents move to the next account in this order and carry on.',
+    'At a usage limit, agents move to the next account in this order and carry on. Paused ones are skipped.',
   );
 
   const ExperimentalFeature(this.id, this.label, this.description);

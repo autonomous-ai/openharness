@@ -18,6 +18,12 @@ const kSwitchPane = 'Switch this pane';
 const kSwitchAnyway = 'Switch anyway';
 const kOwnAccount = 'Its own account';
 const kRename = 'Rename';
+const kPause = 'Pause';
+const kResume = 'Resume';
+const kPaused = 'Paused';
+
+/// Why a stopped agent's row offers no account: the others are paused, not at their limit.
+const kOthersPaused = 'Others are paused';
 const kMoveUp = 'Move up';
 const kMoveDown = 'Move down';
 const kSignInAgain = 'Sign in again';
@@ -296,6 +302,10 @@ String? agentAccountLine(
       limit,
       if (state.commands > 0) _commandsLine(state.commands),
     ].join(' · '),
+    AgentAccountShow.none when state.paused => [
+      limit,
+      kOthersPaused,
+    ].join(' · '),
     AgentAccountShow.none => [
       _everyLimited(engine),
       if (reset != null)
@@ -360,7 +370,9 @@ String? switchWhyLine(
 
 /// What Needs you says of an agent at a limit that has no answer yet: the same through a switch that was not made.
 String limitNeed(AccountChoice? choice) =>
-    choice != null && choice.state.show == AgentAccountShow.none
+    choice != null &&
+        choice.state.show == AgentAccountShow.none &&
+        !choice.state.paused
     ? _everyLimited(choice.engine)
     : _hitLimit(
         choice != null && choice.state.isAlone

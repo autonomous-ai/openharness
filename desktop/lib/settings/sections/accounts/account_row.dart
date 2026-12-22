@@ -71,7 +71,10 @@ class _AccountRowState extends State<AccountRow> {
       handle: widget.handle,
       title: accountTitle(account),
       active: account.inUse,
-      detail: identityLine(account),
+      detail: switch ([if (account.paused) kPaused, ?identityLine(account)]) {
+        final said when said.isEmpty => null,
+        final said => said.join(' · '),
+      },
       line: usageLine(account, widget.usage, widget.now),
       limited:
           account.state == AccountState.signedIn &&

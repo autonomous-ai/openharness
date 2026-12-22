@@ -1202,7 +1202,9 @@ it, and no more after the person did something else there) and `Not now`; where 
 other account, `Claude Code hit its limit (resets 3:45 pm)` with `Not now` alone, the
 engine's name, as nobody with one account knows that one's; or `Every Claude
 account hit its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
-where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
+where Codex has room, `Use Codex` first, and `Not now`; where only paused accounts are left,
+`Personal hit its limit (resets 3:45 pm) · Others are paused`, and Needs you says
+`Personal hit its limit`. `Not now` takes the line away and does nothing more. While Claude Code's own
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
 menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` with `Now`
@@ -1249,8 +1251,8 @@ action stays whole.
 
 **Account row** (Settings ▸ Accounts, `AccountRow`; gallery `accounts`) — a raised
 `SettingRow` for each Claude Code and Codex account of a computer. Left: its name,
-a green `Active` badge on the one new agents start on, and under it its email,
-organization and plan. Right, in a 300-point column: `61% used · resets in 3h 11m`
+a green `Active` badge on the one new agents start on, and under it `Paused` first on
+one the person paused, then its email, organization and plan. Right, in a 300-point column: `61% used · resets in 3h 11m`
 over its Usage bar, then refresh and ⋯. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
@@ -1268,7 +1270,7 @@ sign-in begun; one that could not begin says why beside `Add account`.
 
 **Switch accounts automatically** (`SwitchAccountsToggle`; gallery `accounts`) — the
 first thing on Settings ▸ Accounts: a raised `SettingRow` with an amber `Beta` tag,
-`At a usage limit, agents move to the next account in this order and carry on.`,
+`At a usage limit, agents move to the next account in this order and carry on. Paused ones are skipped.`,
 its switch, and under them the warning `The labs may treat this as avoiding their
 limits and lock the account.` in warning ink after a 14-point triangle mark. It is
 the account's `switch_accounts` experiment, one choice for all its computers, and is
@@ -1284,11 +1286,14 @@ which starts a sign-in at once (an account comes by a sign-in alone, never from 
 folder), then System default, the count and Search, and the added accounts, which a grip on
 the left drags into order. One alone has no grip, nor do rows a search found. ⋯ is
 `Use`, for new agents on that computer, where the account isn't in use and could
-be, `Rename`, `Sign in again`, `Move up` and `Move down`, which order as the drag
+be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. System default's is `Use` alone, there also while
-it is signed out, and goes with it; it has no `Sign in`. After `Use` the row is `Active` at once, and goes back if
-it is refused, with why under the engine's rows. The other computers are folded
+red, `Remove…`, which asks first. `Pause` keeps the account out of every next account an
+agent moves to, on all the person's computers, and leaves where it stands; once paused it
+is `Resume`. It is there for any account somebody has signed in to. System default's is
+`Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
+`Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
+back if it is refused, with why under the engine's rows. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.
