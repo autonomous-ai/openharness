@@ -72,6 +72,8 @@ interface Standing {
   resetsAt: number | null
   /** The account a switch would take. Null: none, or none that can be one. */
   next: string | null
+  /** The account it stands on, by label. Null: not known. */
+  account: string | null
 }
 
 type State = 'ok' | 'unreachable' | 'unsupported' | 'refused' | 'failed' | 'not_asked'
@@ -227,12 +229,12 @@ async function standingOn(daemon: Daemon, frames: Frame[] | null, now: number): 
     const stands = answer.labels !== true ? [] : arrayIn(answer.agents).map(fields).filter(({ limit, switching }) => limit && !switching)
     if (!stands.length) return []
     const there = named(frames ?? await list(daemon, false))
-    return stands.flatMap(({ id, limit }): Standing[] => {
+    return stands.flatMap(({ id, limit, account }): Standing[] => {
       const { window, resetsAt, model, next } = fields(limit), frame = there.find((each) => each.id === id), ends = time(resetsAt)
       // One that has reset needs no other account, and no account helps with the rest (`other`).
       if (!frame || !isEngine(frame.engine) || (window !== '5h' && window !== 'week' && window !== 'model') || ends !== null && ends <= now) return []
       const isOne = matching(frame.name, there).length === 1
-      return [{ id: frame.id, engine: frame.engine, window, model: modelIn(model), resetsAt: ends, next: labelIn(next),
+      return [{ id: frame.id, engine: frame.engine, window, model: modelIn(model), resetsAt: ends, next: labelIn(next), account: labelIn(account),
         address: addressOf({ machineId: '', agentId: frame.id, name: isOne ? frame.name : '', engine: '' }) }]
     })
   } catch { return [] }
@@ -256,7 +258,7 @@ function nextStep(s: Setup, o: Opened, asked: readonly Asked[]): NextStep[] {
   const limit = `stands at its ${its.window === '5h' ? '5-hour' : its.window === 'week' ? 'weekly' : its.model ?? 'model'} limit`, when = `it ${limit}`
   if (to && !switchesAgents(its.engine)) return [{ run: startOn(s.env, its.engine, to, there), when: `${its.address} ${limit}, and ${CODEX_STAYS}` }]
   if (to) return [{ run: optioned(s.env, 'switch', its.address, [accountOption(to), ...there]), when }]
-  const reset = firstReset(accounts, its.model), but = accounts.some((each) => each.paused && isSignedIn(each)) ? " that isn't paused" : ''
+  const reset = firstReset(accounts, its), but = accounts.some((each) => each.paused && isSignedIn(each)) ? " that isn't paused" : ''
   if (reset !== null) return [{ tell: `tell the person: every ${engineName(its.engine)} account${current ? '' : ` on ${machine}`}${but} is at its limit, first reset ${until(reset, s.now())}` }]
   return [{ run: optioned(s.env, 'accounts', '', [
     { flag: `--next ${its.engine}`, arg: `next: "${its.engine}"` }, { flag: `--for ${its.address}`, arg: `for: "${its.address.replace(/^"(.*)"$/, '$1')}"` }, ...there,
@@ -266,9 +268,10 @@ function nextStep(s: Setup, o: Opened, asked: readonly Asked[]): NextStep[] {
 const isSignedIn = ({ state }: LabelledAccount): boolean => state === 'ready' || state === 'limited'
 
 /** When the first of [accounts] has room again for a harness on [model]. Null: not all of those signed in and not paused are at
- *  a limit, or there are none: a paused one is never gone to, so its reset is nobody's. */
-function firstReset(accounts: readonly LabelledAccount[], model: string | null): number | null {
-  const ends = accounts.filter((each) => isSignedIn(each) && !each.paused).map(({ limited, limitedModels }) =>
+ *  a limit, or there are none: a paused one is never gone to, so its reset is nobody's, but for the harness's own [account],
+ *  which goes on there once it resets. */
+function firstReset(accounts: readonly LabelledAccount[], { model, account }: Pick<Standing, 'model' | 'account'>): number | null {
+  const ends = accounts.filter((each) => isSignedIn(each) && (!each.paused || each.label === account)).map(({ limited, limitedModels }) =>
     Math.max(limited?.until ?? 0, ...limitedModels.filter((each) => each.model === model).map((each) => each.until)))
   return ends.length && ends.every(Boolean) ? Math.min(...ends) : null
 }

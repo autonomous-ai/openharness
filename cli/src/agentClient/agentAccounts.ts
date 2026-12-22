@@ -51,12 +51,13 @@ export async function accountsAnswer(daemon: Pick<Daemon, 'request'>, ask: { age
 }
 
 /** Where the next switch of that agent would go, as its machine finds it now, and with no account to go to when the first of them
- *  resets. Null: not known. */
-export async function nextAccountOf(daemon: Pick<Daemon, 'request'>, engine: string, agentId: string): Promise<{ to: string | null; firstReset: number | null } | null> {
-  const { labels, next, firstReset } = await daemon.request('accounts_list', { labels: true, next: engine, agentId }, ANSWER_MS).catch(() => ({}) as Record<string, unknown>)
+ *  resets, and whether the others are paused. Null: not known. */
+export async function nextAccountOf(daemon: Pick<Daemon, 'request'>, engine: string, agentId: string):
+  Promise<{ to: string | null; firstReset: number | null; paused?: true } | null> {
+  const { labels, next, firstReset, paused } = await daemon.request('accounts_list', { labels: true, next: engine, agentId }, ANSWER_MS).catch(() => ({}) as Record<string, unknown>)
   if (labels !== true) return null
   const { until } = fields(firstReset)
-  return { to: labelIn(fields(next).label), firstReset: isTime(until) ? until : null }
+  return { to: labelIn(fields(next).label), firstReset: isTime(until) ? until : null, ...(paused === true ? { paused } : {}) }
 }
 
 /** Null for one with anything in it that can't be so. */

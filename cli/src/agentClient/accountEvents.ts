@@ -232,7 +232,8 @@ export function limitEnd({ account, limit }: Required<Pick<LabelledAgent, 'limit
     next: to ? [go(to)] : [{ tell: `tell the person: ${
       isOver ? 'a message has it go on'
       : limit.window === 'other' ? 'no switch helps with this limit'
-      : `every ${engine} account is at its limit${first === null ? '' : `, first reset ${until(first, now)}`}`}` }],
+      // As --next says it: not every account is at its limit.
+      : `${found?.paused ? `the other ${engine} accounts are paused` : `every ${engine} account is at its limit`}${first === null ? '' : `, first reset ${until(first, now)}`}`}` }],
   }
 }
 
