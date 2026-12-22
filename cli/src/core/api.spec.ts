@@ -16,6 +16,10 @@ describe('the core API services stand on', () => {
   it('allows a bounded batch of GitHub reads to finish outside the core', () => {
     expect(LONG_ANSWERS.projects).toEqual({ git_pull_requests_status: 120_000 })
   })
+  // Its agents' switches to System default, 2 minutes at most, its stopped ones' 2 more, and its sign-out's 25 s (#5895).
+  it('waits for an account removal as long as it takes its agents off it', () => {
+    expect(LONG_ANSWERS.accounts).toEqual({ accounts_remove: 5 * 60_000 })
+  })
   it('sends each of the Wi-Fi device\'s routes to the service that answers it, as a request that service declares', () => {
     const route = (path: string) => SERVICE_HTTP_ROUTES.find((each) => each.path.test(path))
     for (const path of ['hello', 'publish', 'decision', 'proposals']) expect(route(`/api/autonomous-device/machine-addon/${path}`)?.type).toBe('machine_addons_http')
