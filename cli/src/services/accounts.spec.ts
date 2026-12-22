@@ -293,13 +293,13 @@ describe('the list', () => {
     expect(answer).toEqual({ engines: [{
       engine: 'claude',
       accounts: [
-        { id: idOf('claude default'), key: W, number: null, name: null, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)] },
-        { id: idOf('work'), key: X, number: 1, name: null, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
+        { id: idOf('claude default'), key: W, number: null, name: null, made: false, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)] },
+        { id: idOf('work'), key: X, number: 1, name: null, made: false, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)] },
       ],
       newAgents: idOf('claude default'), left: 0, notHere: [],
     }, {
       engine: 'codex',
-      accounts: [{ id: idOf('codex default'), key: null, number: null, name: null, email: null, organization: null, plan: null, state: 'out', inUse: true, limitedUntil: null, usage: [] }],
+      accounts: [{ id: idOf('codex default'), key: null, number: null, name: null, made: false, email: null, organization: null, plan: null, state: 'out', inUse: true, limitedUntil: null, usage: [] }],
       newAgents: idOf('codex default'), left: 0, notHere: [],
     }] })
   })
@@ -864,7 +864,8 @@ describe('an account', () => {
     expect(account).toMatchObject({ home: join(places(), '1'), made: true })
     people['1'] = signedIn(W)
     await service.ask('accounts_list', { refresh: account.id }, asker)
-    expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id')).toHaveLength(2)
+    // `made`: the Desktop's Remove says its folder is deleted, where a person's own stays.
+    expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id', 'made')).toEqual([[idOf('claude default'), false], [account.id, true]])
     // Its sign-out is folders.spec's: here its folder is gone, which wants none.
     rmSync(account.home, { recursive: true })
     expect(await service.ask('accounts_remove', { id: account.id }, asker)).toEqual({ ok: true })
