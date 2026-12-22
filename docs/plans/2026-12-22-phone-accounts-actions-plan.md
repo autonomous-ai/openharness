@@ -743,6 +743,22 @@ delivery keep their behaviour; a busy port keeps its line.
 - [ ] **Green:** `_catchRedirect` built on `RedirectCatcher`; `_loopback` gone if the catcher's own check replaces it.
 - [ ] `flutter test --no-pub -j 4 test/connectors_page_test.dart test/redirect_catcher_test.dart`, format, analyze.
 
+## Task 14: A sign-in says done before it says it is over
+
+Found by Task 11. Effort: medium. Depends on: Tasks 4 and 11. No shared file with Tasks 9 and 10.
+
+**Files:** Modify `mobile/lib/accounts/account_sign_in.dart` (the `'done'` answer) and `mobile/lib/chat/engine_sign_in.dart`
+(the one-microtask wait that works around it). Test: `mobile/test/account_sign_in_test.dart`,
+`mobile/test/chat/engine_sign_in_test.dart`.
+
+In the `'done'` case `_stop()` runs before `_go(SignInStep.done)`, so `onOver` of a sign-in left finishing runs while
+its step still reads `finishing`, and done and failed look alike there. The chat checks the step a microtask later.
+
+- [ ] **Red** (alone): `onOver of a sign-in left finishing sees its step done` in `account_sign_in_test.dart`.
+- [ ] **Green:** the step is `done` before `onOver` runs (the Desktop's order is checked and kept if it differs only
+  because the Desktop has no such reader; say so in a comment). The chat's microtask wait and its comment go; its tests
+  stay green.
+
 ## Verification
 
 **PR CI** runs `mobile-checks` (every phone test, and formatting), `process-checks` (the planner's tests, for
