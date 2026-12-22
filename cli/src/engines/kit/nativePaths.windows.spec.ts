@@ -10,7 +10,7 @@ import { harnessPath } from '../../config/harnessHome.js'
 import { accountHome } from '../../lib/accountHome.js'
 import { join } from 'node:path'
 
-vi.mock('node:fs', async (original) => ({ ...await original<typeof fs>(), lstatSync: vi.fn(), readlinkSync: vi.fn() }))
+vi.mock('node:fs', async (original) => ({ ...await original<typeof fs>(), lstatSync: vi.fn(), readlinkSync: vi.fn(), realpathSync: Object.assign(vi.fn(), { native: vi.fn() }) }))
 
 type Kind = 'dir' | 'file' | 'link'
 const tree = new Map<string, { kind: Kind; ino: number; target?: string }>([
@@ -55,7 +55,28 @@ const tree = new Map<string, { kind: Kind; ino: number; target?: string }>([
   ['C:\\Users\\u\\.harness\\codex-profiles\\1\\projects', { kind: 'link', ino: 40, target: 'C:\\Users\\u\\.claude\\projects' }],
   ['C:\\Users\\u\\.harness\\codex-profiles\\1\\memories', { kind: 'link', ino: 41, target: 'C:\\Users\\u\\.codex\\memories' }],
   ['C:\\Users\\u\\.harness\\claude-profiles\\1\\sessions', { kind: 'link', ino: 42, target: 'C:\\Users\\u\\.codex\\sessions' }],
+  // Repointed to another computer, or to a device: never asked of Windows, which would hold the core until it gives up.
+  ['C:\\Users\\u\\.harness\\codex-profiles\\2', { kind: 'dir', ino: 43 }],
+  ['C:\\Users\\u\\.harness\\codex-profiles\\2\\sessions', { kind: 'link', ino: 44, target: '\\\\server\\share\\sessions' }],
+  ['C:\\Users\\u\\.harness\\codex-profiles\\2\\archived_sessions', { kind: 'link', ino: 45, target: '\\\\?\\UNC\\server\\share\\archived_sessions' }],
+  ['C:\\Users\\u\\.harness\\codex-profiles\\2\\thread-writer-locks', { kind: 'link', ino: 46, target: '\\\\.\\C:\\Users\\u\\.codex\\thread-writer-locks' }],
+  // A home with a short (8.3) name too, as a GitHub runner's: C:\Users\RUNNER~1 is C:\Users\runneradmin.
+  ...['runneradmin', 'RUNNER~1'].flatMap((home): [string, { kind: Kind; ino: number; target?: string }][] => [
+    [`C:\\Users\\${home}`, { kind: 'dir', ino: 50 }],
+    [`C:\\Users\\${home}\\.codex`, { kind: 'dir', ino: 51 }],
+    [`C:\\Users\\${home}\\.codex\\sessions`, { kind: 'dir', ino: 52 }],
+    [`C:\\Users\\${home}\\.codex\\sessions\\r.jsonl`, { kind: 'file', ino: 53 }],
+    [`C:\\Users\\${home}\\.harness`, { kind: 'dir', ino: 54 }],
+    [`C:\\Users\\${home}\\.harness\\codex-profiles`, { kind: 'dir', ino: 55 }],
+    [`C:\\Users\\${home}\\.harness\\codex-profiles\\1`, { kind: 'dir', ino: 56 }],
+    [`C:\\Users\\${home}\\.harness\\codex-profiles\\1\\sessions`, { kind: 'link', ino: 57, target: 'C:\\Users\\RUNNER~1\\.codex\\sessions' }],
+  ]),
 ])
+/** Windows' own name of a path: the long one of each short (8.3) name in it. */
+const longName = (path: string): string => {
+  if (!tree.has(String(path))) throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })
+  return String(path).replace(/^C:\\Users\\RUNNER~1(?=\\|$)/, 'C:\\Users\\runneradmin')
+}
 const stat = (kind: Kind, ino: number) => ({
   dev: 7n, ino: BigInt(ino), mode: kind === 'dir' ? 0o40666n : 0o100666n, uid: 0n, size: 0n, mtimeNs: 1n, ctimeNs: 1n,
   isDirectory: () => kind === 'dir', isFile: () => kind === 'file', isSymbolicLink: () => kind === 'link',
@@ -67,8 +88,9 @@ beforeEach(() => {
     return stat(node.kind, node.ino)
   }) as never)
   vi.mocked(fs.readlinkSync).mockImplementation(((path: string) => tree.get(String(path))!.target!) as never)
+  vi.mocked(fs.realpathSync.native).mockImplementation(longName as never)
 })
-afterEach(() => { vi.mocked(fs.lstatSync).mockReset(); vi.mocked(fs.readlinkSync).mockReset() })
+afterEach(() => { vi.mocked(fs.lstatSync).mockReset(); vi.mocked(fs.readlinkSync).mockReset(); vi.mocked(fs.realpathSync.native).mockReset() })
 const HISTORY = [
   { profiles: 'C:\\Users\\u\\.harness\\claude-profiles', systemDefault: 'C:\\Users\\u\\.claude', folders: CLAUDE_HISTORY_FOLDERS },
   { profiles: 'C:\\Users\\u\\.harness\\codex-profiles', systemDefault: 'C:\\Users\\u\\.codex', folders: CODEX_HISTORY_FOLDERS },
@@ -146,6 +168,32 @@ describe('NativePaths on Windows', () => {
     "follows an added Codex account's %s, linked, to System default's same folder", (rest, there) => {
       expect(paths().resolveSync(`C:\\Users\\u\\.harness\\codex-profiles\\1\\${rest}`)?.path).toBe(`C:\\Users\\u\\.codex\\${there}`)
     })
+
+  // A GitHub runner's home is C:\Users\RUNNER~1 to the daemon, and an agent's row or a junction may say the long name.
+  it.each([
+    ['the account by its long name, the roots by the short one', 'runneradmin', 'RUNNER~1'],
+    ['the account by its short name, the roots by the long one', 'RUNNER~1', 'runneradmin'],
+  ])("follows a history link where %s, as one folder", (_, account, roots) => {
+    const walker = new NativePaths(new NativeEvidenceBudget(), 'win32', [
+      { profiles: `C:\\Users\\${roots}\\.harness\\codex-profiles`, systemDefault: `C:\\Users\\${roots}\\.codex`, folders: CODEX_HISTORY_FOLDERS },
+    ])
+    expect(walker.resolveSync(`C:\\Users\\${account}\\.harness\\codex-profiles\\1\\sessions\\r.jsonl`)?.path)
+      .toBe(`C:\\Users\\${roots}\\.codex\\sessions\\r.jsonl`)
+  })
+
+  it.each(['sessions', 'archived_sessions', 'thread-writer-locks'])(
+    "refuses a Codex account's %s linked to another computer or a device, and never asks Windows its name", (name) => {
+      expect(() => paths().resolveSync(`C:\\Users\\u\\.harness\\codex-profiles\\2\\${name}`, true)).toThrow(/reparse point/)
+      const target = tree.get(`C:\\Users\\u\\.harness\\codex-profiles\\2\\${name}`)!.target!
+      expect(vi.mocked(fs.realpathSync.native).mock.calls.map(([path]) => String(path))).not.toContain(target)
+    })
+
+  it("does not take another folder for System default's by its long name", () => {
+    const walker = new NativePaths(new NativeEvidenceBudget(), 'win32', [
+      { profiles: 'C:\\Users\\RUNNER~1\\.harness\\codex-profiles', systemDefault: 'C:\\Users\\u\\.codex', folders: CODEX_HISTORY_FOLDERS },
+    ])
+    expect(() => walker.resolveSync('C:\\Users\\runneradmin\\.harness\\codex-profiles\\1\\sessions\\r.jsonl')).toThrow(/reparse point/)
+  })
 
   it("takes the accounts Harness made and System default's folder as the daemon has them, each engine's", () => {
     vi.stubEnv('CLAUDE_CONFIG_DIR', '')

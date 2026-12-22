@@ -292,6 +292,22 @@ export const PRODUCT_USAGE_ACCOUNT_METRICS = [
   'account_switch_codex_auto_server_refused', 'account_switch_codex_auto_no_account',
   'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex',
   'account_codex_went_back_active_writer', 'account_codex_went_back_account_check', 'account_codex_went_back_launch'] as const
+/** Account adds, sign-ins and removals (#5944), counted by the daemon once per attempt as it ends, by engine and by how
+ * it ended. Add: `ok` when a new account folder was made, `too_many` at the account limit, `failed` otherwise. Sign-in
+ * (an account's or System default's alike): `done` on exit 0, `failed` on a non-zero exit or a redirect not handed
+ * back, `refused` when the page was not the engine's own or none came, `expired` at 15 minutes, `cancelled` on a cancel
+ * or Try again, `not_started` when the engine could not start. Remove: `ok` when the account is gone, `in_use` when an
+ * agent uses it or is switching to it, `failed` when its sign-out failed or on a throw. Never an id, a name, an email
+ * or a path. */
+export const PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS = [
+  'account_add_claude_ok', 'account_add_claude_too_many', 'account_add_claude_failed',
+  'account_add_codex_ok', 'account_add_codex_too_many', 'account_add_codex_failed',
+  'account_sign_in_claude_done', 'account_sign_in_claude_failed', 'account_sign_in_claude_refused',
+  'account_sign_in_claude_expired', 'account_sign_in_claude_cancelled', 'account_sign_in_claude_not_started',
+  'account_sign_in_codex_done', 'account_sign_in_codex_failed', 'account_sign_in_codex_refused',
+  'account_sign_in_codex_expired', 'account_sign_in_codex_cancelled', 'account_sign_in_codex_not_started',
+  'account_remove_claude_ok', 'account_remove_claude_in_use', 'account_remove_claude_failed',
+  'account_remove_codex_ok', 'account_remove_codex_in_use', 'account_remove_codex_failed'] as const
 /** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
  * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
 export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const
@@ -339,6 +355,7 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_LAYOUT_METRICS,
   ...PRODUCT_USAGE_CLONE_METRICS,
   ...PRODUCT_USAGE_ACCOUNT_METRICS,
+  ...PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS,
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',

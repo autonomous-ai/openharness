@@ -190,6 +190,7 @@ class ProfileConnection extends SwitchConnection {
               ),
           'name': row['name'] ?? row['label'],
           'state': row['state'] ?? 'in',
+          if (row['paused'] == true) 'paused': true,
         },
   ];
 
@@ -1762,6 +1763,32 @@ void main() {
         );
       },
     );
+
+    // A paused account is kept off every next account, never off the person's own pick (#5904): its row can be
+    // chosen, and says Paused, as its row in Settings ▸ Accounts does. Another engine's: an agent's own are its chip's (#5900).
+    test('a paused account\'s row says Paused, and can be chosen', () async {
+      final connection = ProfileConnection()
+        ..codexRows = [
+          {'path': '${homeDir()}/.codex', 'label': '.codex'},
+          {
+            'path': '/home/me/.codex-b',
+            'label': '.codex-b',
+            'name': 'Work',
+            'paused': true,
+          },
+        ];
+      final app = fixture(connection, sourceEngine: 'claude');
+      app.stateOf('m')!.localOnly = true;
+      addTearDown(app.dispose);
+      final search = SwarmSearchController(app, []);
+      addTearDown(search.dispose);
+      search.setQuery('&');
+      search.setAgentSelection('m', 'a0');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final work = search.rows.firstWhere((r) => r.title == 'Codex · Work');
+      expect(work.detail, 'Paused');
+      expect(search.canSubmit(work), isTrue);
+    });
 
     test('a row says what its account has used', () async {
       final connection = ProfileConnection();

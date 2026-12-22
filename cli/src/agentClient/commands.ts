@@ -156,7 +156,7 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
  *  `harness switch`'s. */
 export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TAB_SHARED', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
   'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY', 'CHILDREN_LIVE', 'CHILDREN_UNCHECKED',
-  'SAME_LABEL', 'SIGNED_OUT', 'NO_ROOM', 'DRAFT', 'COMMANDS', 'TOO_SOON',
+  'SAME_LABEL', 'SIGNED_OUT', 'NO_ROOM', 'PAUSED', 'DRAFT', 'COMMANDS', 'TOO_SOON',
   'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS'])
 
 /** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */

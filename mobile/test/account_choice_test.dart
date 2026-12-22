@@ -434,6 +434,16 @@ void main() {
     }
   });
 
+  // A paused account would only be refused again: no Switch to it (#5904).
+  testWidgets('a switch to a paused account says so, and offers no switch', (
+    tester,
+  ) async {
+    final page = _Page(tester);
+    await page.open({...choiceState, 'show': 'refused', 'why': 'paused'});
+    expect(page.shown, 'Work is paused | Not now');
+    await page.close();
+  });
+
   testWidgets('a Codex agent at its limit switches as a Claude Code one does', (
     tester,
   ) async {

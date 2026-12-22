@@ -803,6 +803,7 @@ void main() {
         'Work hit its limit · Still on System default',
         ['Not now'],
       ),
+      (_refused('paused', stop: 'stop-1'), 'Work is paused', ['Not now']),
       (
         _refused('lab_refused', stop: 'stop-1'),
         "Claude Code can't continue this conversation on Work",

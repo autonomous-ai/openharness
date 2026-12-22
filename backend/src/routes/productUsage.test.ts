@@ -60,6 +60,14 @@ it('takes the account switch\'s counters, and drops an end it does not know', as
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
     { ...good, context, counters: { ...counters, health_cli_report_unknown_metric: 1 } })
 })
+it('takes account add, sign-in and remove counters, and drops an end it does not know', async () => {
+  // #5944: a CLI sends these only after the backend that names them is out.
+  const context = { surface: 'cli', release: '0.7.80', platform: 'macos', channel: 'production' }
+  const counters = { account_add_claude_ok: 1, account_sign_in_codex_expired: 2, account_remove_claude_in_use: 1 }
+  expect((await submit({ ...good, context, counters: { ...counters, account_add_claude_other: 1 } })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
+    { ...good, context, counters: { ...counters, health_cli_report_unknown_metric: 1 } })
+})
 it('keeps an older client\'s report minus its Hachi counters, and refuses one made of them alone', async () => {
   // Gone with Hachi (#5466): a Desktop or CLI from before still counts them, and its report is not refused for it.
   const desktop = { surface: 'desktop', release: '0.7.40', platform: 'macos', channel: 'production' }

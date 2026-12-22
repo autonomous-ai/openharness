@@ -140,8 +140,8 @@ it('chooses no Codex account whose conversations are its own still', async () =>
   expect(choices.at('cx')?.state).toMatchObject({ to: idOf('codex-b') })
   mkdirSync(join(home, 'codex-b', 'sessions'))
   await stopped('cx', { engine: 'codex', at: now + 1 }, where)
-  // None now: the one that resets first is named.
-  expect(choices.at('cx')?.state).toMatchObject({ show: 'none', to: idOf('codex default') })
+  // None now, codex-b least of all: the one that resets first is named, and of two that reset together its own (#5904).
+  expect(choices.at('cx')?.state).toMatchObject({ show: 'none', to: idOf('codex-a') })
 })
 
 describe('a stop that counts', () => {
@@ -171,7 +171,7 @@ describe('a stop that counts', () => {
     await Promise.all([stopped('one'), stopped('two', { at: now + 1 })])
     expect(cooldowns()).toEqual([[A, 'five_hour']])
     expect(choices.all().map(({ agentId, state: its }) => [agentId, its.from, its.to])).toEqual([
-      ['one', idOf('a'), idOf('default')], ['two', idOf('a'), idOf('default')],
+      ['one', idOf('a'), idOf('b')], ['two', idOf('a'), idOf('b')],
     ])
   })
 
@@ -180,7 +180,7 @@ describe('a stop that counts', () => {
     now += MINUTE
     await stopped('one')
     expect(cooldowns()).toEqual([[A, 'five_hour']])
-    expect(state('one')).toMatchObject({ from: idOf('a'), to: idOf('default') })
+    expect(state('one')).toMatchObject({ from: idOf('a'), to: idOf('b') })
   })
 
   it('says how many background commands a switch would end', async () => {
@@ -191,17 +191,17 @@ describe('a stop that counts', () => {
 
   it('names no reset when the stop names none, and lasts 5 hours', async () => {
     await stopped('one', { resetsAt: null })
-    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf('a'), to: idOf('default') })
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf('a'), to: idOf('b') })
     now += 5 * HOUR
     expect(choices.at('one')).toBeNull()
   })
 
   it('takes the model of the row when the lines don\'t say it, and a model\'s week keeps only its agents off an account', async () => {
-    await store.cool([cooling(D, { window: 'model', model: 'Opus' })], now)
+    await store.cool([cooling(B, { window: 'model', model: 'Opus' })], now)
     await choices.stopped(found('one', {}, null), row('one'))
     await choices.stopped(found('two', {}, null), row('two', { model: 'claude-sonnet-5-5' }))
-    expect(choices.at('one')).toMatchObject({ model: 'claude-opus-5-5', state: { to: idOf('b') } })
-    expect(choices.at('two')).toMatchObject({ model: 'claude-sonnet-5-5', state: { to: idOf('default') } })
+    expect(choices.at('one')).toMatchObject({ model: 'claude-opus-5-5', state: { to: idOf('default') } })
+    expect(choices.at('two')).toMatchObject({ model: 'claude-sonnet-5-5', state: { to: idOf('b') } })
   })
 
   it('never goes to the same account in another folder', async () => {
@@ -418,10 +418,10 @@ describe('a later reading', () => {
 
   it('that is spent takes an open choice to the account after', async () => {
     await stopped('one')
-    expect(state('one')).toMatchObject({ to: idOf('default') })
-    await store.cool([cooling(D)], now)
-    await again()
     expect(state('one')).toMatchObject({ to: idOf('b') })
+    await store.cool([cooling(B)], now)
+    await again()
+    expect(state('one')).toMatchObject({ to: idOf('default') })
   })
 
   it('that changes nothing tells nobody', async () => {
@@ -429,12 +429,6 @@ describe('a later reading', () => {
     readings[B] = [five(30, { at: now - 2 * HOUR })]
     await again()
     expect(changed).toEqual(['one'])
-  })
-
-  it('that is old is not room, and goes behind one that shows it', async () => {
-    readings = { [D]: [five(10, { at: now - 61 * MINUTE })], [B]: [five(90)] }
-    await stopped('one')
-    expect(state('one')).toMatchObject({ to: idOf('b') })
   })
 
   it('that ended the limit of the agent\'s own account: it has reset early, and the choice is gone', async () => {
@@ -609,6 +603,108 @@ describe('no account is left', () => {
     people.default = { state: 'unknown' }
     await stopped('one')
     expect(state('one')).toMatchObject({ show: 'none', to: idOf('a'), resetsAt: NOW + 3 * HOUR })
+  })
+})
+
+describe('the person\'s order and the Pause (#5904)', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
+  const pause = (key: string, engine: AccountEngine = 'claude') => store.pause(engine, key, true)
+
+  it('the row offers the one after the agent\'s own, not the one with a fresh reading', async () => {
+    readings = { [D]: [five(10)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('b') })
+  })
+
+  it('the row offers the one later in order whose week resets soonest', async () => {
+    const week = (resetsAt: number): UsageWindow => ({ window: 'seven_day', usedPercent: 10, resetsAt, at: now })
+    readings = { [D]: [five(10), week(NOW + DAY)], [B]: [five(10), week(NOW + 4 * DAY)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+
+  it('the row skips one with 1% left', async () => {
+    readings = { [B]: [five(99)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+
+  it('a paused account is not offered', async () => {
+    readings = { [B]: [five(10)] }
+    await pause(B)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+
+  it('nor offered to sign in to, in a folder here or on another computer', async () => {
+    await store.cool([cooling(D)], now)
+    people.b = { state: 'out' }
+    await pause(B)
+    await elsewhere(C, 100)
+    await pause(C)
+    await stopped('one')
+    expect(choices.at('one')).not.toHaveProperty('elsewhere')
+    expect(state('one')).toMatchObject({ show: 'none', paused: true })
+    await again()
+    expect(allLimited).toEqual([])
+  })
+
+  it('nor waited on as one that may have room', async () => {
+    await store.cool([cooling(D)], now)
+    people.b = { state: 'unknown' }
+    await pause(B)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none', paused: true })
+    await again()
+    expect(allLimited).toEqual([])
+  })
+
+  it('with only paused ones left: none with paused: true and its own reset, and allLimited is not called', async () => {
+    await pause(D); await pause(B)
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR, paused: true })
+    await again()
+    expect(allLimited).toEqual([])
+  })
+
+  it('names its own reset, not that of another at its limit that comes first: the line says the paused ones are the others', async () => {
+    await store.cool([cooling(D, { until: NOW + 2 * HOUR })], now)
+    readings = { [B]: [five(10)] }
+    await pause(B)
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR, paused: true })
+  })
+
+  it('names no reset where its stop names none', async () => {
+    await pause(D); await pause(B)
+    await stopped('one', { resetsAt: null })
+    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), paused: true })
+  })
+
+  it('Codex has room leaves out a paused Codex account', async () => {
+    await store.cool([cooling(D), cooling(B)], now)
+    await signIn('codex default', C)
+    readings[C] = [five(10)]
+    await pause(C, 'codex')
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({ codex: false, state: { show: 'none' } })
+  })
+
+  it('Codex has room by any free account, not only the first', async () => {
+    await store.cool([cooling(D), cooling(B)], now)
+    await signIn('codex default', C); await signIn('codex work', E)
+    readings[E] = [five(10)]
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({ codex: true, state: { show: 'none' } })
+  })
+
+  it('pausing the offered account offers the next one at again()', async () => {
+    readings = { [B]: [five(10)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('b') })
+    await pause(B)
+    await again()
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
   })
 })
 
@@ -968,7 +1064,7 @@ describe('something given fails: one line by its kind, and the choices go on', (
   it('the background commands', async () => {
     running = failure()
     await stopped('one')
-    expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('default'), resetsAt: NOW + 3 * HOUR })
+    expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR })
     expect(logged).toEqual(['[accounts] commands not counted · EIO'])
   })
 
@@ -987,7 +1083,7 @@ describe('something given fails: one line by its kind, and the choices go on', (
     now += MINUTE
     for (const name of ['look', 'cool', 'handle'] as const) vi.spyOn(store, name).mockRejectedValue(failure())
     await stopped('one')
-    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('b') })
     expect(logged).toEqual(['[accounts] folders not looked at · EIO', '[accounts] limit not kept · EIO'])
     expect(choices.wait('one', choices.at('one')!.stop.id)).toBe(true)
     await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] answer not kept'))).toHaveLength(1))

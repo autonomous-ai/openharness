@@ -114,7 +114,7 @@ const proc = (pid: number, name: string, more: Partial<Proc> = {}): Proc => ({ p
 
 /** The fixed words of an error row (flow-codex/metrics.md). */
 const CLASSES = ['timeout', 'runner_died', 'account_limited', 'login_rejected', 'auth_temp', 'link_replaced', 'codex_changed', 'other_codex', 'foreign_home',
-  'home_changed', 'login source', 'serving_substitution', 'network', 'harm_check', 'superseded', 'unknown_error', 'error']
+  'home_changed', 'login source', 'serving_substitution', 'network', 'harm_check', 'superseded', 'offline', 'unknown_error', 'error']
 
 let dir: string
 let account: string
@@ -1507,6 +1507,8 @@ const ENDS: [string, FakeTurn, { exit?: number; failure_class: string; reason?: 
   ['an access that is denied', { failed: 'unexpected status 403 Forbidden: {"detail":{"code":"codex_workspace_access_denied"}}, url: https://x.invalid/responses', exit: 1 },
     { exit: 3, failure_class: 'unknown_error' }],
   ['an error in words of nobody', { failed: 'quince marmalade', exit: 1 }, { exit: 3, failure_class: 'unknown_error' }],
+  ['the network away', { failed: 'workspace routing discovery failed', exit: 1 }, { exit: 3, failure_class: 'offline' }],
+  ['the network away past its time', { failed: 'workspace routing discovery timed out', exit: 1 }, { exit: 3, failure_class: 'offline' }],
   ['another exit', { exit: 7 }, { failure_class: 'error' }],
   ['a foreign home', { plants: [{ in: 'home', path: 'plugins/x' }] }, { exit: 6, failure_class: 'foreign_home' }],
   ['a changed home', { plants: [{ in: 'home', path: 'config.toml', text: 'model = "gpt-6.2-sol"\n' }] }, { exit: 6, failure_class: 'home_changed' }],
@@ -1953,6 +1955,14 @@ describe('what an error that is not known said', () => {
       expect(stop).toMatchObject({ name: 'Stop', exit: 3, failure_class: 'unknown_error', message: 'Codex ended in an error that is not known' })
       expect(b.lines).toEqual([line])
       expect(JSON.stringify(stop)).not.toMatch(/quince|marmalade|fake@|xxxx|aaaa/)
+    })
+
+    it('is told for an outage too, which stops as one', async () => {
+      const b = await bench({ login, turn: { failed: 'workspace routing discovery timed out', exit: 1 } })
+      b.runner.begin()
+      const stop = await failure(b.exec())
+      expect(stop).toMatchObject({ name: 'Stop', exit: 3, failure_class: 'offline', message: 'Codex could not reach its service' })
+      expect(b.lines).toEqual(['codex said · workspace routing discovery timed out'])
     })
 
     it('has no path the runner knows, though that holds a space', async () => {

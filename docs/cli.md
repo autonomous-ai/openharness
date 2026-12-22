@@ -304,6 +304,7 @@ refused, nothing is started, and `--json` has the `code`.
 | `SAME_LABEL` | Two accounts have it | 5 |
 | `SIGNED_OUT` | Signed out, on an API key, its folder is gone, or it is being removed | 5 |
 | `NO_ROOM` | At its limit | 5 |
+| `PAUSED` | An agent asked for an account the person paused | 5 |
 | `NO_ACCOUNTS` | The agent is not Claude Code or Codex | 5 |
 | `NOT_YOURS` | The machine is another account's, shared with you | 5 |
 | `UNSUPPORTED` | The machine's Harness is too old | 1 |
@@ -316,16 +317,18 @@ harness on another of your machines: `harness new claude --machine office --name
 `harness accounts` (`harness_accounts`) says the Claude Code and Codex [accounts](#accounts) on each of the person's
 machines, by their labels alone, never an email: how much of the 5-hour and the weekly limit is used, when each resets,
 and which harnesses run on each. Each machine has 10 s, and 32 others are asked at most. To an agent it ends with the step
-for a harness that stands at a limit. `--next <claude|codex>` gives the one account to go to now, for you, for the harness
-`--for` names, or for a new one. It moves nothing and keeps no place; with none that has room it says the first reset and
-exits 1. `harness accounts --help` ends with the guide for agents: heavy work, a limit, several agents, every account
-spent. The skill has the same.
+for a harness that stands at a limit. `--next <claude|codex>` gives the one account to go to now, picked as at a usage
+limit (below), for you, for the harness `--for` names, or for a new one. It moves nothing and keeps no place; with none
+that has room it says the first reset and exits 1. An account the person paused says `paused` first on its line, and
+`--next` never gives one: where only paused ones are left, it says so, with the first reset if there is one, and exits 1.
+`harness accounts --help` ends with the guide for agents: heavy work, a limit, every account spent, a paused account,
+several agents. The skill has the same.
 
 ```
 {"you", "machines": [{"machine", "current", "state": "ok" | "unreachable" | "unsupported" | "refused" | "failed" | "not_asked",
   "detail"?, "engines"?: [{"engine", "accounts": [{"label", "state", "fiveHour", "week", "readAt", "limited", "limitedModels",
-  "agents", "moreAgents", "newAgents", "yours"}]}]}], "otherMachines"?, "next"}
-{"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM"}                      with --next
+  "agents", "moreAgents", "newAgents", "yours", "paused"?: true}]}]}], "otherMachines"?, "next"}
+{"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM", "paused"?: true}     with --next
 ```
 
 `harness switch [<name>] --account <label> [--now]` (`harness_switch`) moves a Claude Code or Codex agent to another account on its machine,
@@ -353,7 +356,7 @@ the middle three after `--now` stopped a turn, with `result` one of `switched`,
 | `code` | When | Exit |
 |---|---|---|
 | `UNKNOWN_ACCOUNT` | No account has that label, or it has an `@` | 1 |
-| `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM` | As for `harness new --account` | 5 |
+| `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM`, `PAUSED` | As for `harness new --account` | 5 |
 | `NO_ACCOUNTS` | Another engine, an API key, a local or API model | 5 |
 | `DRAFT`, `COMMANDS` | It has unsent text, or background commands that would stop | 5 |
 | `TOO_SOON` | An agent moved it less than 10 minutes ago | 5 |
@@ -587,7 +590,7 @@ same holds for all of an engine's added accounts while its list of linked folder
 | In Harness's data folder | What it holds |
 |---|---|
 | `claude-profiles/<n>`, `codex-profiles/<n>` | The folders Harness made. The engine keeps the account's settings and conversations there |
-| `cli/data/accounts.json` | The folders, the one picked, each account's name, number and place, and what linked computers last said. An account is a hashed key: no email, organization or login |
+| `cli/data/accounts.json` | The folders, the one picked, each account's name, number, place and whether it is paused, and what linked computers last said. An account is a hashed key: no email, organization or login |
 | `cli/data/accounts-state.json` | Which accounts are at a limit, and until when |
 | `cli/data/accounts-setup/<id>.json` | Hashes of what Harness wrote in a folder it made, never the content |
 
@@ -610,12 +613,17 @@ it; on Windows a link to a file needs a right, and is left out without it.
 - Codex's trusted folders and hook reviews, and what Harness writes in each folder itself: its hooks, its rules, its
   connected services.
 
-**Linked computers.** The same on each: an account's name, number and place, the limits it is at, where it is signed in,
-and the newest usage reading. They tell each other directly, sealed end to end, by the account's key. Each computer's
-own: the folders, the logins, the setup, the one picked, and the email, which the engine there is asked for.
+**Linked computers.** The same on each: an account's name, number and place, whether it is paused, the limits it is at,
+where it is signed in, and the newest usage reading. They tell each other directly, sealed end to end, by the account's
+key. Each computer's own: the folders, the logins, the setup, the one picked, and the email, which the engine there is
+asked for.
 
-**At a usage limit.** An agent that stops at its account's 5-hour or weekly limit is offered the next account that is
-signed in and has room, on its own row: `accountState` in its frame, of ids and codes only, as a guest may see that row.
+**At a usage limit.** An agent that stops at its account's 5-hour or weekly limit is offered the next account on its own
+row: `accountState` in its frame, of ids and codes only, as a guest may see that row. The next account is, of those signed
+in, not paused, at no limit and with more than 1% left of each window, the one whose weekly limit resets soonest, as what is
+left of a week is lost at its reset. Between weeks that reset within the same hour, and after them accounts whose weekly
+reset is not known, the person's order decides: the first after the agent's own, going round. With Switch accounts
+automatically on, the agent moves there and carries on, and new agents start there while the account in use is at its limit.
 `accounts_choices` gives the owner the same with the accounts' names. Where no other account exists, that row says the limit
 alone, with nothing to go to. Nothing is said of an agent on an API key, a provider, or a local or shared model. An account whose reading is older than its limit
 is read again first: an old figure is never taken for room.

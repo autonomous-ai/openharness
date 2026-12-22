@@ -221,7 +221,7 @@ interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: Swit
 
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
-  check(row: AgentView, to: Account, mayEnd: number): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
+  check(row: AgentView, to: Account, mayEnd: number, by: SwitchBy): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
    *  automatic one; so does a tap that names another account, of an earlier tap. [to]: for a tap, the account its button named,
    *  which it goes to or nowhere; null for an automatic one, which takes the next. `named`: [to] or nothing, with the reason, and
@@ -235,7 +235,7 @@ export function createSwitcher(deps: SwitchDeps): {
    *  wait for it. Pressed twice, from two computers, or by a tap and an agent, it is one. `NOT_FOUND`: no switch is under way. */
   hurry(agentId: string, mayEnd: number): Promise<'ok' | 'NOT_FOUND'>
   /** Whether [to] can take a new agent: as [check] has it, but for an agent that is to leave another account. Changes nothing. */
-  takesNew(to: Account): Promise<{ why: SwitchWhy; until?: number } | null>
+  takesNew(to: Account, by: SwitchBy): Promise<{ why: SwitchWhy; until?: number } | null>
   /** Until when no agent may move that one, as an agent's ask had it restarted. Null: one may, as it does when its account is at
    *  its limit. A person always may. */
   heldUntil(row: AgentView): Promise<number | null>
@@ -992,7 +992,7 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     const whose = { key, model: modelOf(job.row, last) }
     if (job.record.named) {
-      const { no, spent } = await fits(job.record.to, whose, engine, job.back)
+      const { no, spent } = await fits(job.record.to, whose, engine, job.back, job.record.by)
       await cool(spent)
       if (no) throw refused(job, no.why, no.until === undefined ? {} : { resetsAt: no.until })
       return store.list(engine).find(({ id }) => id === job.record.to)!
@@ -1006,7 +1006,11 @@ export function createSwitcher(deps: SwitchDeps): {
       throw await deps.offers(job.row, to) ? refused(job, 'busy') : new Over(next.to ? 'refused' : 'no_account', null)
     }
     if (next.to) return next.to
-    throw new Over('no_account', { ...shown(job, 'none'), ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) })
+    const its = job.stop?.resetsAt ?? null
+    throw new Over('no_account', next.paused
+      // Its row names its own limit, so the reset is its own: one of another account would be said as its.
+      ? { ...shown(job, 'none'), ...(its === null ? {} : { resetsAt: its }), paused: true }
+      : { ...shown(job, 'none'), ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) })
   }
 
   async function cool(spent: readonly Cooldown[]): Promise<void> {
@@ -1015,8 +1019,8 @@ export function createSwitcher(deps: SwitchDeps): {
     if (entries.length) deps.cooled(entries)
   }
 
-  /** The next account, asked afresh before it is taken, and the one after it when that shows it spent or signed out. `spent`:
-   *  the limits those readings show. None that is being added: its folder may still be taken away. */
+  /** The next account, asked afresh before it is taken, and the next of the others when that shows it spent, down to its last
+   *  1%, or signed out. `spent`: the limits those readings show. None that is being added: its folder may still be taken away. */
   async function choose(engine: AccountEngine, from: Whose): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
     // A Codex account whose conversations are not System default's yet would not have the agent's (#5900).
     const ready = await switchable(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id)).map((account) => ({ account })))
@@ -1026,7 +1030,8 @@ export function createSwitcher(deps: SwitchDeps): {
     }))
     const asked = new Set<Account>(), spent: Cooldown[] = []
     for (;;) {
-      const next = nextAccount(from, candidates, store.cooldowns(now()), now()), { to } = next
+      // Read each time round: the person may pause one while another is read.
+      const next = nextAccount(from, candidates, store.cooldowns(now()), now(), store.paused(engine)), { to } = next
       if (!to || asked.has(to)) return { next, spent }
       asked.add(to)
       const it = await afresh(to)
@@ -1035,8 +1040,8 @@ export function createSwitcher(deps: SwitchDeps): {
     }
   }
 
-  /** Whether the account [id] can take an agent [from] another. [back]: whatever its limit. */
-  async function fits(id: string, from: Whose, engine: AccountEngine, back: boolean):
+  /** Whether the account [id] can take an agent [from] another, asked [by] someone. [back]: whatever its limit. */
+  async function fits(id: string, from: Whose, engine: AccountEngine, back: boolean, by: SwitchBy):
     Promise<{ no: { why: SwitchWhy; until?: number } | null; spent: Cooldown[] }> {
     const to = store.list(engine).find((account) => account.id === id)
     if (!to || deps.leaving(id)) return { no: { why: 'signed_out' }, spent: [] }
@@ -1044,6 +1049,8 @@ export function createSwitcher(deps: SwitchDeps): {
     if (identity.state !== 'in') return { no: { why: identity.state === 'out' || identity.state === 'missing' ? 'signed_out' : 'busy' }, spent }
     // The same sign-in in another folder is another account: the agent moves there, as from an account that is removed
     // (#5893). Its limit is the login's, so one at its limit is refused below.
+    // The person keeps a paused account for other work, so no agent picks it; the person still may (#5904).
+    if (by === 'agent' && store.paused(engine).has(identity.key)) return { no: { why: 'paused' }, spent }
     const limit = back ? null : blocked(identity.key, from.model, [...store.cooldowns(now()), ...spent], now())
     return { no: limit && { why: 'no_room', until: limit.until }, spent }
   }
@@ -1070,7 +1077,7 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   return {
-    async check(row, to, mayEnd) {
+    async check(row, to, mayEnd, by) {
       try {
         const { state, commands } = await door.look(row)
         if (state === 'draft') return { why: 'draft' }
@@ -1081,13 +1088,13 @@ export function createSwitcher(deps: SwitchDeps): {
         const launch = await deps.env(), from = await whichOf(store.list(to.engine), row, launch), key = from && await keyOf(from)
         if (!key) return { why: 'busy' }
         if (await isOpenElsewhere(row, { from, to, launch })) return { why: 'two_panes' }
-        return (await fits(to.id, { key, model: modelOf(row, await lastTurn(row)) }, to.engine, isBack(row.agentId, to.id))).no
+        return (await fits(to.id, { key, model: modelOf(row, await lastTurn(row)) }, to.engine, isBack(row.agentId, to.id), by)).no
       } catch (error) {
         log(`[accounts] ${to.engine} switch not checked · ${errorKind(error)}`)
         return { why: 'busy' }
       }
     },
-    takesNew: async (to) => (await fits(to.id, { key: null, model: null }, to.engine, false)).no,
+    takesNew: async (to, by) => (await fits(to.id, { key: null, model: null }, to.engine, false, by)).no,
     async next(engine, from) {
       await store.look()
       return (await choose(engine, from)).next

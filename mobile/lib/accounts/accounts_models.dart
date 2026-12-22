@@ -4,8 +4,12 @@
 /// Nothing here throws on what a computer sent: it may run an older or a newer Harness, so what can't be read is left out.
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show immutable;
 
+import '../e2ee/bytes.dart' show hexOf;
+import '../e2ee/primitives.dart' show sha256;
 import '../usage/usage_window.dart';
 
 enum AccountEngine {
@@ -40,7 +44,8 @@ enum SwitchWhy {
   stopped('stopped'),
   noRoom('no_room'),
   historyApart('history_apart'),
-  notReady('not_ready');
+  notReady('not_ready'),
+  paused('paused');
 
   const SwitchWhy(this.code);
 
@@ -61,6 +66,7 @@ class AgentAccountState {
     this.uncounted = false,
     this.stoppedTurn = false,
     this.survivors = 0,
+    this.paused = false,
   });
 
   final AgentAccountShow show;
@@ -84,6 +90,9 @@ class AgentAccountState {
 
   /// The background commands still running after a switch made at once.
   final int survivors;
+
+  /// Of [AgentAccountShow.none]: an account the person paused would have been offered.
+  final bool paused;
 
   /// Null also for a state or a reason that only a newer Harness knows: nothing is said then, and nothing is offered.
   static AgentAccountState? read(Object? value) {
@@ -113,6 +122,7 @@ class AgentAccountState {
       uncounted: value['uncounted'] == true,
       stoppedTurn: value['stoppedTurn'] == true,
       survivors: survivors > 0 ? survivors : 0,
+      paused: value['paused'] == true,
     );
   }
 
@@ -159,6 +169,7 @@ class AgentAccountState {
     uncounted: uncounted,
     stoppedTurn: stoppedTurn,
     survivors: survivors,
+    paused: paused,
   );
 
   Object get _all => (
@@ -172,6 +183,7 @@ class AgentAccountState {
     uncounted,
     stoppedTurn,
     survivors,
+    paused,
   );
 
   @override
@@ -322,6 +334,14 @@ class AccountUsage {
   }
 }
 
+/// A profile (an engine account of a machine), as the CLI, the backend and
+/// this app all name it: the first 16 hex characters of
+/// sha256(`<machineId>:<engine>:<realpath>`), or `...:default` for the engine's
+/// default account. Same contract as the CLI's `profileId`, and the Desktop's.
+String swarmProfileId(String machineId, String engine, String pathOrDefault) =>
+    hexOf(sha256(utf8.encode('$machineId:$engine:$pathOrDefault')))
+        .substring(0, 16);
+
 /// One account folder of a computer. Its email, organization and plan are not read: the phone shows none.
 class EngineAccount {
   const EngineAccount._({
@@ -335,6 +355,7 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.paused = false,
   });
 
   final String id;
@@ -364,6 +385,9 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// The person keeps it out of the next account an agent is moved to, on every computer.
+  final bool paused;
+
   /// Whether somebody may be signed in to it there.
   bool get hasLogin =>
       state != AccountState.signedOut && state != AccountState.missing;
@@ -372,18 +396,24 @@ class EngineAccount {
   /// be also signed out: with no other, it is the only way back from an account whose folder is gone.
   bool get canUse => hasLogin || isDefault && state == AccountState.signedOut;
 
-  EngineAccount named(String? name) => EngineAccount._(
-    id: id,
-    engine: engine,
-    isDefault: isDefault,
-    key: key,
-    number: number,
-    name: name,
-    state: state,
-    limitedUntil: limitedUntil,
-    usage: usage,
-    usageUnavailable: usageUnavailable,
-  );
+  EngineAccount named(String? name) => _with(name: name, paused: paused);
+
+  EngineAccount pausedAs(bool paused) => _with(name: name, paused: paused);
+
+  EngineAccount _with({required String? name, required bool paused}) =>
+      EngineAccount._(
+        id: id,
+        engine: engine,
+        isDefault: isDefault,
+        key: key,
+        number: number,
+        name: name,
+        state: state,
+        limitedUntil: limitedUntil,
+        usage: usage,
+        usageUnavailable: usageUnavailable,
+        paused: paused,
+      );
 
   static EngineAccount? _from(
     Object? value,
@@ -411,6 +441,7 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage._listFrom(value['usage'], now),
       usageUnavailable: value['usageUnavailable'] == true,
+      paused: value['paused'] == true,
     );
   }
 }

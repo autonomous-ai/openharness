@@ -116,6 +116,8 @@ class SwarmSearchController extends ChangeNotifier {
     _toldOwn = _ownAccount?.id;
     _refresh();
     app.addListener(_refresh);
+    // A harness row names its agent's account.
+    app.accounts.addListener(_refresh);
     app.addListener(_readPaneAccount);
     app.paneAccounts.addListener(_paneAccountAgain);
     app.experimentalFeatures.addListener(_refresh);
@@ -2162,8 +2164,13 @@ class SwarmSearchController extends ChangeNotifier {
               ? 'Not supported by this harness'
               : profile?.why != null
               ? profile!.why!
-              : profile?.usedPercent != null
-              ? '${percentUsed(profile!.usedPercent!)} used'
+              : profile != null &&
+                    (profile.paused || profile.usedPercent != null)
+              ? [
+                  if (profile.paused) kPaused,
+                  if (profile.usedPercent case final used?)
+                    '${percentUsed(used)} used',
+                ].join(' · ')
               : isCurrent
               ? 'Current agent'
               : engine.id == 'opencode'
@@ -2946,6 +2953,7 @@ class SwarmSearchController extends ChangeNotifier {
     _modelUseTimer?.cancel();
     if (_modelUseWait?.isCompleted == false) _modelUseWait!.complete();
     app.removeListener(_refresh);
+    app.accounts.removeListener(_refresh);
     app.removeListener(_readPaneAccount);
     app.paneAccounts.removeListener(_paneAccountAgain);
     app.experimentalFeatures.removeListener(_refresh);

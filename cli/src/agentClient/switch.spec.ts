@@ -104,6 +104,7 @@ describe('what a switch comes to', () => {
     ['at its limit', stays('NO_ROOM', { resetsAt: RESET }), 'Work is at its limit until 3:45 pm.', 5],
     ['at its limit for days', stays('NO_ROOM', { resetsAt: RESET + 2 * 86_400_000 }), 'Work is at its limit until Mon 3:45 pm.', 5],
     ['at its limit, for nobody knows how long', stays('NO_ROOM'), 'Work is at its limit.', 5],
+    ['paused by the person', stays('PAUSED'), 'Work is paused. Choose another account: harness accounts', 5],
     ['unsent text', stays('DRAFT'), 'reviewer has unsent text. Ask the person to send or clear it.', 5],
     ['background commands', stays('COMMANDS', { commands: 2 }), '2 background commands would stop. End them first.', 5],
     ['one background command', stays('COMMANDS', { commands: 1 }), '1 background command would stop. End it first.', 5],

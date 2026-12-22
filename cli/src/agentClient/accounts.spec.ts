@@ -170,7 +170,16 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
     ['at a limit another machine told of', bare('Work', 'limited', { limited: { by: 'week', until: at('21T09:00') } }), 'usage unknown · Limited until Mon 9:00 am'],
     ['at a limit nobody knows the end of', account('Work', { state: 'limited', week: null }), '5h 7% used, resets 5:10 pm · Limited'],
     ["a model's week", account('Work', { fiveHour: null, limitedModels: [{ model: 'Opus', until: at('24T08:00') }] }), 'week 12% used, resets Thu 8:00 am · Opus limited until Thu 8:00 am'],
+    ['paused: that first', account('Work', { paused: true, fiveHour: used(35, at('19T15:45')) }), 'paused · 5h 35% used, resets 3:45 pm · week 12% used, resets Thu 8:00 am'],
+    ['paused and signed out', bare('Work', 'signed_out', { paused: true }), 'paused · signed out'],
+    ['paused by what is not true', account('Work', { paused: 'yes' }), '5h 7% used, resets 5:10 pm · week 12% used, resets Thu 8:00 am'],
   ])('an account %s', async (_, its, line) => { expect(await lineOf(its)).toBe(line) })
+
+  it('a paused account has paused: true in --json, and the field is left out otherwise (#5904)', async () => {
+    const here = new Machine('m', TEAM(), { list: listed([account('Work', { paused: true }), account('Spare', { paused: 'yes' })]) })
+    const [work, spare] = (await run(['--json'], here, PERSON)).json().machines[0].engines[0].accounts
+    expect([work.paused, 'paused' in spare]).toEqual([true, false])
+  })
 
   it('says a time by a 24-hour clock where the computer has one', async () => {
     clock.h24 = true
@@ -415,6 +424,21 @@ describe('the next step, for an agent', () => {
     expect(await nextOf(new Machine('m', team()), { others: { mini } })).toEqual([{ tell: 'tell the person: every Codex account on Mac mini is at its limit, first reset 3:45 pm' }])
   })
 
+  it('paused accounts are left out of "every account is at its limit" (#5904)', async () => {
+    const tell = async (accounts: Json[]) => nextOf(new Machine('m', team('a'), { list: listed(accounts), agents: [standing('a', { next: null })] }))
+    expect(await tell([spent('System default', at('19T17:00')), spent('Work'), account('Spare', { paused: true }), spent('Old', at('19T14:00'), { paused: true })]))
+      .toEqual([{ tell: "tell the person: every Claude Code account that isn't paused is at its limit, first reset 3:45 pm" }])
+    // A paused one that is signed out is none of them anyway.
+    expect(await tell([spent('System default'), bare('Old', 'signed_out', { paused: true })]))
+      .toEqual([{ tell: 'tell the person: every Claude Code account is at its limit, first reset 3:45 pm' }])
+    expect(await tell([account('Spare', { paused: true })])).toEqual([{ run: 'harness accounts --next claude --for a', when: WHEN }])
+    // Its own account comes back first, though the person paused it: it goes on there then.
+    const own = new Machine('m', team('a'), {
+      list: listed([spent('System default', at('19T14:00'), { paused: true }), spent('Work')]), agents: [standing('a', { next: null, resetsAt: at('19T14:00') })],
+    })
+    expect(await nextOf(own)).toEqual([{ tell: "tell the person: every Claude Code account that isn't paused is at its limit, first reset 2:00 pm" }])
+  })
+
   it('where the list does not bear it out, it is asked for; what is no account of the list is never offered', async () => {
     const ask = [{ run: 'harness accounts --next claude --for a', when: WHEN }]
     const here = (next: unknown, accounts = both) => new Machine('m', team('a'), { list: listed(accounts), agents: [standing('a', { next })] })
@@ -526,6 +550,17 @@ describe('--next', () => {
     expect([await saidIn(30_000), await saidIn(20 * MIN), await saidIn(2 * HOUR), await saidIn(51 * HOUR + 4 * MIN), await saidIn(-5_000)]).toEqual(['1 min.', '20 min.', '2 h.', '2 d 3 h.', '1 min.'])
   })
 
+  it('only paused ones left: says so, then the first reset if there is one, exit 1 (#5904)', async () => {
+    const none = { labels: true, after: 'System default', next: null, firstReset: null, paused: true }
+    const text = await run(['--next', 'claude'], studio(none)), json = await run(['--next', 'claude', '--json'], studio(none))
+    expect([text.code, text.out, text.err]).toEqual([EXIT.failed, '', 'No Claude Code account to go to on Mac Studio: the others are paused.'])
+    expect([json.code, json.json()]).toEqual([EXIT.failed, { machine: 'Mac Studio', engine: 'claude', after: 'System default', next: null, firstReset: null, code: 'NONE_HAS_ROOM', paused: true }])
+    const reset = await run(['--next', 'claude'], studio({ ...none, firstReset: { label: 'Work', until: at('19T15:45') } }))
+    expect(reset.err).toBe('No Claude Code account to go to on Mac Studio: the others are paused. First reset: Work, 3:45 pm, in 2 h 5 min.')
+    // Not true is not said.
+    expect((await run(['--next', 'claude', '--json'], studio({ ...none, paused: 'yes' }))).json()).not.toHaveProperty('paused')
+  })
+
   it('nobody else is signed in, or nobody at all: the person is to do it', async () => {
     const none = (after: string | null) => run(['--next', 'claude'], studio({ labels: true, after, next: null, firstReset: null }), after ? {} : PERSON)
     expect([(await none('System default')).code, (await none('System default')).err]).toEqual([EXIT.failed, 'No other Claude Code account is signed in on Mac Studio. Ask the person to add one or sign in: Settings ▸ Agents ▸ Accounts.'])
@@ -573,7 +608,7 @@ describe('the guide', () => {
   const commands = [...ACCOUNTS_GUIDE.matchAll(/harness ([a-z]+)((?:(?!harness [a-z]).)*)/g)].map(([said, verb, rest]) => ({ said, verb, options: rest.split(' -- ')[0].match(/--[a-z-]+/g) ?? [] }))
 
   it('names each case, and every command in it is one its verb takes', () => {
-    for (const said of ['Before heavy work:', 'An agent at a limit:', 'Every account spent:', 'Codex:', 'Several agents:']) expect(ACCOUNTS_GUIDE).toContain(`${said} `)
+    for (const said of ['Before heavy work:', 'An agent at a limit:', 'Every account spent:', 'Paused:', 'Codex:', 'Several agents:']) expect(ACCOUNTS_GUIDE).toContain(`${said} `)
     expect(new Set(commands.map(({ verb }) => verb))).toEqual(new Set(Object.keys(USAGES)))
     for (const { said, verb, options } of commands) for (const option of options) expect(USAGES[verb], said).toMatch(new RegExp(`${option}(?![a-z-])`))
     expect(ACCOUNTS_GUIDE).not.toMatch(/e-?mail|harness switch[^.]*codex/i)

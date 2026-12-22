@@ -211,11 +211,11 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
       && (!stand.on.id || on === undefined || stand.on.id === on) && (!stand.sessionId || !sessionId || stand.sessionId === sessionId)
     const last = events.findLast((each) => each.agentId === id && each.kind !== 'limit')
     const next = ({ window }: LabelledLimit): string | null => {
-      if (window === 'other' || !on) return null
+      if (window === 'other' || !on || !isEngine(engine)) return null
       const there = offered.get(engine)!, who = there.find(({ account }) => account.id === on)?.identity, key = who?.state === 'in' ? who.key : null
       // A Codex account that is none to go to is none to leave either: its conversations are its own still (#5900).
       if (engine === 'codex' && !who) return null
-      const { to } = nextAccount({ key, model: stand!.found.model ?? model }, there, store.cooldowns(now()), now())
+      const { to } = nextAccount({ key, model: stand!.found.model ?? model }, there, store.cooldowns(now()), now(), store.paused(engine))
       return to && labelOf(to)
     }
     const limit = stands && limitOf(stand.found, on)

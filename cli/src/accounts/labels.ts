@@ -46,10 +46,12 @@ export interface LabelledAccount {
   newAgents: boolean
   /** The agent that asks runs on it. */
   yours: boolean
+  /** The person keeps it for other work: no "next" takes it. Left out when it isn't. */
+  paused?: true
 }
 
 export interface LabelDeps extends DefaultsDeps {
-  store: Pick<AccountStore, 'look' | 'list' | 'picked' | 'cooldowns'>
+  store: Pick<AccountStore, 'look' | 'list' | 'picked' | 'cooldowns' | 'paused'>
   /** Every agent of this computer, each once, as the core says now. */
   rows(): Promise<readonly AgentView[]>
   nameOf(row: AgentView): string
@@ -139,6 +141,8 @@ export function createLabels(deps: LabelDeps): {
     const its = (name: UsageWindow['window']) => windows.find((each) => each.window === name && untilOf(each) > at)
     const five = its('five_hour'), week = its('seven_day')
     const agents = folders.flatMap(({ id }) => deps.identity(id).state === 'apiKey' ? [] : on.get(id) ?? [])
+    // By whose it was too, as the app's list: one signed out stays paused.
+    const listed = key ?? account.key
     return {
       label: labelOf(account), state: limit ? 'limited' : STATES[state],
       fiveHour: shown(five), week: shown(week),
@@ -149,6 +153,7 @@ export function createLabels(deps: LabelDeps): {
       moreAgents: Math.max(0, agents.length - AGENTS_MAX),
       newAgents: folders.some(({ id }) => id === store.picked(engine).account.id),
       yours: agents.some((row) => row.agentId === agentId),
+      ...(listed !== null && store.paused(engine).has(listed) ? { paused: true as const } : {}),
     }
   }
 
@@ -201,7 +206,7 @@ export function createLabels(deps: LabelDeps): {
     }
     const known = async () => {
       const left = whose(leaves && deps.identity(leaves.account.id))
-      return 'error' in left ? left : nextAccount(left, await candidates(engine), store.cooldowns(now()), now())
+      return 'error' in left ? left : nextAccount(left, await candidates(engine), store.cooldowns(now()), now(), store.paused(engine))
     }
     return await Promise.race([afresh(), late]) ?? known()
   }
@@ -228,6 +233,7 @@ export function createLabels(deps: LabelDeps): {
         labels: true, after: leaves && labelOf(leaves.account),
         next: to && await labelled([to, ...store.list(engine).filter((each) => each.id !== to.id && isSame(each, to))], on),
         firstReset: found.to || !found.firstReset ? null : { label: labelOf(found.firstReset.account), until: found.firstReset.until },
+        ...(found.to === null && found.paused ? { paused: true } : {}),
       }
     } finally { clearTimeout(timer) }
   }

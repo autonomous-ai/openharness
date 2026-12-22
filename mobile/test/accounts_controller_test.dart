@@ -241,6 +241,160 @@ void main() {
     expect(f.changes, changes);
   });
 
+  test('a Pause is one request, and shows on every computer that has the '
+      'account until each says it', () async {
+    final (:controller, :lists, :updates, :paused) = _twoComputers();
+    controller.open();
+    await pumpEventQueue();
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, false],
+        [false, false],
+      ],
+    );
+    final work = controller.of('m').single.accounts[1];
+    unawaited(controller.pause('m', work, true));
+    expect(updates.single.machine, 'm');
+    expect(updates.single.payload, {
+      'engine': 'claude',
+      'action': 'pause',
+      'id': 'm-work',
+      'paused': true,
+    });
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, true],
+        [false, true],
+      ],
+    );
+
+    lists['m'] = _listOf([
+      _account('m-system', 'own'),
+      _account('m-work', 'work', paused: true),
+    ]);
+    updates.single.answer.complete(lists['m']!);
+    await pumpEventQueue();
+    // `n` has not heard it yet.
+    await controller.refresh();
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, true],
+        [false, true],
+      ],
+    );
+    // Once it says it, what it says later is the word.
+    lists['n'] = _listOf([
+      _account('n-system', 'other'),
+      _account('n-work', 'work', paused: true),
+    ]);
+    await controller.refresh();
+    lists['n'] = _listOf([
+      _account('n-system', 'other'),
+      _account('n-work', 'work'),
+    ]);
+    await controller.refresh();
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, true],
+        [false, false],
+      ],
+    );
+    expect(updates, hasLength(1));
+  });
+
+  // A computer that refused it has nothing paused: the other one, which listed the account, shows it as it was.
+  test('a refused Pause rolls back on the other computer too', () async {
+    final (:controller, :lists, :updates, :paused) = _twoComputers();
+    controller.open();
+    await pumpEventQueue();
+    unawaited(
+      controller.pause('m', controller.of('m').single.accounts[1], true),
+    );
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, true],
+        [false, true],
+      ],
+    );
+
+    updates.single.answer.complete(const {'error': 'INTERNAL'});
+    await pumpEventQueue();
+    expect(
+      [paused('m'), paused('n')],
+      [
+        [false, false],
+        [false, false],
+      ],
+    );
+  });
+
+  // Each changes another thing of the account: neither takes the other's place.
+  test('a Pause and a Rename of one account at once both land', () async {
+    final (:controller, :lists, :updates, :paused) = _twoComputers();
+    List<String?> names(String machine) => [
+      for (final each in controller.of(machine).single.accounts) each.name,
+    ];
+    controller.open();
+    await pumpEventQueue();
+    final work = controller.of('m').single.accounts[1];
+    unawaited(controller.pause('m', work, true));
+    unawaited(controller.rename('m', work, 'Lab'));
+    expect(updates, hasLength(2));
+    expect(
+      [paused('m'), paused('n'), names('m'), names('n')],
+      [
+        [false, true],
+        [false, true],
+        [null, 'Lab'],
+        [null, 'Lab'],
+      ],
+    );
+
+    // Answered out of order, each with the list as it was then.
+    lists['m'] = _listOf([
+      _account('m-system', 'own'),
+      _account('m-work', 'work', name: 'Lab'),
+    ]);
+    updates[1].answer.complete(lists['m']!);
+    await pumpEventQueue();
+    lists['m'] = _listOf([
+      _account('m-system', 'own'),
+      _account('m-work', 'work', name: 'Lab', paused: true),
+    ]);
+    updates[0].answer.complete(lists['m']!);
+    await pumpEventQueue();
+    // `n` has heard neither yet: both still show there.
+    await controller.refresh();
+    expect(
+      [paused('m'), paused('n'), names('m'), names('n')],
+      [
+        [false, true],
+        [false, true],
+        [null, 'Lab'],
+        [null, 'Lab'],
+      ],
+    );
+    lists['n'] = _listOf([
+      _account('n-system', 'other'),
+      _account('n-work', 'work', name: 'Lab', paused: true),
+    ]);
+    await controller.refresh();
+    expect(
+      [paused('m'), paused('n'), names('m'), names('n')],
+      [
+        [false, true],
+        [false, true],
+        [null, 'Lab'],
+        [null, 'Lab'],
+      ],
+    );
+  });
+
   test("an account only another computer has is found for the limit's Sign in once a list has it", () async {
     final f = _Fixture();
     f.controller.open();
@@ -481,4 +635,54 @@ void main() {
       expect((f.choice(), f.changes), (null, changes));
     });
   });
+}
+
+Json _account(String id, String key, {String? name, bool paused = false}) => {
+  'id': id,
+  'key': key,
+  'state': 'in',
+  'name': ?name,
+  if (paused) 'paused': true,
+};
+
+Json _listOf(List<Json> accounts) => {
+  'engines': [
+    {'engine': 'claude', 'accounts': accounts, 'newAgents': accounts[0]['id']},
+  ],
+};
+
+/// Two computers `m` and `n` that both have the account `work`. What each lists, and each change asked of them, answered
+/// when the test says so.
+({
+  AccountsController controller,
+  Map<String, Json> lists,
+  List<({String machine, Json payload, Completer<Json> answer})> updates,
+  List<bool> Function(String machine) paused,
+})
+_twoComputers() {
+  final lists = {
+    'm': _listOf([_account('m-system', 'own'), _account('m-work', 'work')]),
+    'n': _listOf([_account('n-system', 'other'), _account('n-work', 'work')]),
+  };
+  final updates = <({String machine, Json payload, Completer<Json> answer})>[];
+  final controller = AccountsController(
+    ask: (machine, type, payload) async {
+      if (type == 'accounts_list') return lists[machine]!;
+      final answer = Completer<Json>();
+      updates.add((machine: machine, payload: payload, answer: answer));
+      return answer.future;
+    },
+    canAsk: (_) => true,
+    nameOf: (_) => 'Mac Studio',
+    computers: () => const ['m', 'n'],
+  );
+  addTearDown(controller.dispose);
+  return (
+    controller: controller,
+    lists: lists,
+    updates: updates,
+    paused: (machine) => [
+      for (final each in controller.of(machine).single.accounts) each.paused,
+    ],
+  );
 }

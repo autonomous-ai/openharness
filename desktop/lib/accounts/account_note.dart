@@ -183,6 +183,7 @@ class _AccountNoteState extends State<AccountNote> {
         SwitchWhy.noRoom ||
         SwitchWhy.otherCopy ||
         SwitchWhy.historyApart ||
+        SwitchWhy.paused ||
         SwitchWhy.unsure => [leave],
         _ => [?go, leave],
       },
