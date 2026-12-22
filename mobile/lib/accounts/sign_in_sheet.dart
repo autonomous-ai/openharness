@@ -201,7 +201,7 @@ class _SignInSheetState extends State<SignInSheet> {
                         _signIn.failure != _removed)
                       FilledButton(
                         onPressed: () => unawaited(_signIn.start()),
-                        child: const Text('Try again'),
+                        child: const Text(kTryAgain),
                       ),
                   ]),
                 ],
