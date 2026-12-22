@@ -41,7 +41,6 @@ vi.mock('node:fs/promises', async (original) => {
 const HOUR = 60 * 60_000
 const DAY = 24 * HOUR
 const NOW = 1_790_000_000_000
-const MACHINE = 'machine-1'
 // Keys whose own order is not the order the accounts are added in, so a tie settled by the key is seen.
 const W = 'd'.repeat(16), X = 'b'.repeat(16), Y = 'a'.repeat(16), Z = 'c'.repeat(16)
 const keyOf = (i: number) => i.toString(16).padStart(16, '0')
@@ -72,9 +71,9 @@ const unreadable = (path: string): (() => void) => {
 }
 /** A folder there is. */
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
-const link = (engine: AccountEngine, path: string) => engine === 'claude' ? linkClaudeProfile(path, MACHINE) : linkCodexProfile(path)
+const link = (engine: AccountEngine, path: string) => engine === 'claude' ? linkClaudeProfile(path) : linkCodexProfile(path)
 
-const opened = (machineId = MACHINE): AccountStore => createAccountStore(data, { machineId, now: () => now, home, env })
+const opened = (): AccountStore => createAccountStore(data, { now: () => now, home, env })
 /** The store as it starts, with [names] linked before: their folders, by name. */
 async function started(...names: string[]): Promise<AccountStore> {
   for (const name of names) link('claude', folder(name))
@@ -84,7 +83,7 @@ async function started(...names: string[]): Promise<AccountStore> {
 }
 const id = (store: AccountStore, name: string, engine: AccountEngine = 'claude'): string =>
   store.list(engine).find((account) => account.home !== null && basename(account.home) === name)!.id
-const defaultId = (engine: AccountEngine = 'claude') => profileId(MACHINE, engine, 'default')
+const defaultId = (engine: AccountEngine = 'claude') => profileId(engine, 'default')
 
 const names = (store: AccountStore, engine: AccountEngine = 'claude') =>
   store.list(engine).map((account) => account.home === null ? 'default' : basename(account.home))
@@ -129,10 +128,10 @@ describe('the folders', () => {
     expect(rows(store)).toEqual([['default', null, null], ['b', null, 1], ['a', null, 2]])
     expect(rows(store, 'codex')).toEqual([['default', null, null], ['x', null, 1]])
     expect(store.list('claude')[1]).toEqual({
-      id: profileId(MACHINE, 'claude', join(home, 'b')), engine: 'claude', home: join(home, 'b'),
+      id: profileId('claude', join(home, 'b')), engine: 'claude', home: join(home, 'b'),
       name: null, made: false, key: null, number: 1,
     })
-    expect(id(store, 'x', 'codex')).toBe(profileId(MACHINE, 'codex', join(home, 'x')))
+    expect(id(store, 'x', 'codex')).toBe(profileId('codex', join(home, 'x')))
   })
 
   it('says which ones Harness made: those under its own folder for the engine', async () => {
@@ -208,7 +207,7 @@ describe('the folders', () => {
     symlinkSync(folder('elsewhere'), join(home, 'b'), 'junction')
     await store.look()
     expect(rows(store)).toEqual([['default', null, null], ['a', 'Work', 1], ['b', 'Home', 2]])
-    expect(store.list('claude')[2]).toMatchObject({ home: join(home, 'b'), id: profileId(MACHINE, 'claude', join(home, 'elsewhere')) })
+    expect(store.list('claude')[2]).toMatchObject({ home: join(home, 'b'), id: profileId('claude', join(home, 'elsewhere')) })
   })
 
   it("an account whose folder becomes System default's own is System default, and itself again after", async () => {
@@ -319,26 +318,12 @@ describe('the folders', () => {
     expect(await store.use('claude', id(store, 'a'))).toBe(false)
   })
 
-  it('keeps all of it when this computer gets another machine id, under its new ids', async () => {
-    const store = await started('a', 'b', 'c')
-    await store.rename(id(store, 'a'), 'Work')
-    await store.use('claude', id(store, 'b'))
-    await store.remove(id(store, 'c'))
-    await store.setKey(defaultId(), X)
-    const other = opened('machine-2')
-    await other.look()
-    expect(rows(other)).toEqual([['default', null, null], ['a', 'Work', 1], ['b', null, 2]])
-    expect(basename(other.picked('claude').account.home!)).toBe('b')
-    expect(other.list('claude')[1].id).toBe(profileId('machine-2', 'claude', join(home, 'a')))
-    expect(readAccountKeys(data)).toEqual({ [profileId('machine-2', 'claude', 'default')]: { key: X } })
-  })
-
-  it("gives System default its new id too when it is all there is", async () => {
-    await (await started()).setKey(defaultId(), X)
-    const other = opened('machine-2')
-    await other.look()
-    expect(other.list('claude')[0].id).toBe(profileId('machine-2', 'claude', 'default'))
-    expect(readAccountKeys(data)).toEqual({ [profileId('machine-2', 'claude', 'default')]: { key: X } })
+  // The ids the apps compute from a folder, with no machine id (#5962).
+  it('a store names System default 94f419e212902b56 and a folder profileId(\'claude\', path)', async () => {
+    const store = await started('a')
+    await store.setKey(store.list('claude')[0].id, X)
+    expect(store.list('claude').map((account) => account.id)).toEqual(['94f419e212902b56', profileId('claude', join(home, 'a'))])
+    expect(readAccountKeys(data)).toEqual({ '94f419e212902b56': { key: X } })
   })
 })
 
@@ -1395,7 +1380,7 @@ describe("an account's folder, read from the files for its sign-in", () => {
   })
 
   it("is none for System default, an id nobody has, and one read before any account is kept", async () => {
-    expect(await read(profileId(MACHINE, 'claude', folder('a')))).toBeNull()
+    expect(await read(profileId('claude', folder('a')))).toBeNull()
     const store = await started('a')
     await store.setKey(defaultId(), X)
     for (const account of [defaultId(), defaultId('codex'), 'default', keyOf(1), '']) expect(await read(account)).toBeNull()
