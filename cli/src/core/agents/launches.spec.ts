@@ -369,6 +369,33 @@ describe('agent_create, refused before any pane exists', () => {
     expect(existsSync(named)).toBe(false)
   })
 
+  // The list's look is synchronous, and a held create asks it at every retry: a Claude home is never looked at on a drive
+  // that does not answer (43 s on Windows, past the master's heartbeat), at its create or as it launches after a hold, as
+  // Codex's is not. Refused, as Codex's is.
+  it('a Claude home on a drive that does not answer is refused at its create and as a held create launches, never looked at', async () => {
+    const claudeHomeListed = vi.fn((home: string) => home === '/far/claude')
+    const dispatch = vi.fn(async () => ({ ok: true as const, session: session('new-agent') }))
+    let holding = true
+    const prepareCreate = vi.fn<NonNullable<LaunchRequestDeps['prepareCreate']>>(async () => holding
+      ? { ok: false, error: 'NATIVE_LAUNCH_HELD', unavailable: 'native' } : { ok: true, dispatch })
+    const first = setup({ prepareCreate, claudeHomeListed })
+    await first.ask({ creationId: CREATION, engine: 'claude', cwd: '/w', claudeHome: '/far/claude' })
+    await vi.waitFor(() => expect(first.replies[0]).toMatchObject({ state: 'pending', held: { service: 'native' } }))
+    first.requests.stop()
+    holding = false
+    claudeHomeListed.mockClear()
+    vi.mocked(folderNotAnswering).mockImplementation(async (path) => path === '/far/claude' ? { ok: false, error: 'CWD_NOT_FOUND', detail: 'not answering' } : null)
+    const second = setup({ prepareCreate, claudeHomeListed, receipts: first.deps.receipts })
+    second.requests.open()
+    await vi.waitFor(() => expect(second.deps.receipts.status(CREATION))
+      .toMatchObject({ state: 'failed', error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' }))
+    expect(await second.ask({ engine: 'claude', cwd: '/w', claudeHome: '/far/claude' }))
+      .toStrictEqual({ error: 'INVALID_CLAUDE_HOME', detail: 'claudeHome is not a Claude profile of this machine' })
+    expect(claudeHomeListed).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(second.create).not.toHaveBeenCalled()
+  })
+
   it('an engine it does not know, a folder it cannot read, or a cwd that is not an absolute path', async () => {
     const { ask, create } = setup()
     expect(await ask({ cwd: '/w' })).toStrictEqual({ error: 'INVALID_ENGINE' })
