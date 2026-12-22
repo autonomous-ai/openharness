@@ -74,9 +74,9 @@ coherent).
   5. drop the record once the folder is gone, or keep it `removed` while something stays (see The record).
 
   A failure stops there. The account stays listed, the log says why with no path, and Remove may be asked again.
-- **A create into an unlisted Claude home** starts on System default and is not refused, but for an unlisted folder
+- **A create into an unlisted Claude home** starts on System default and is not refused, but for an unlisted path
   under Harness's `claude-profiles`, there or not: that is refused as today (`INVALID_CLAUDE_HOME`), as only an old
-  Desktop's "Add Claude account" names one, before Claude makes the folder at `/login`.
+  Desktop's "Add Claude account" names one, before Claude Code makes the folder at its `/login`.
 - **R7 is in this item:** the confirm's words, the design doc, the gallery and a click-through test.
 - **Only this computer's folder goes.**
 
@@ -198,13 +198,14 @@ agent uses is left for the next start.
 - **Create** (`launches.ts`, the `claudeHome` check): an unlisted `claudeHome` no longer replies `INVALID_CLAUDE_HOME`.
   The create goes on with no `claudeHome` (System default), through `listedHomeOr`; the create logs
   `[launch] claude home not listed · System default`.
-  - **An old Desktop's "Add Claude account"** (before #5722) creates an agent at `claude-profiles/<n>` before the folder
-    exists (Claude makes it at `/login`) and asks for `/login`; on System default that `/login` would replace System
-    default's sign-in. So an unlisted `claudeHome` under Harness's `claude-profiles` is refused as today
-    (`INVALID_CLAUDE_HOME`), there or not. `unlistedHarnessFolder` in `lib/claudeHomes.ts` says which: the prefix
-    rule's text test (on Windows after `resolve`, without case), asked only once the list said no.
-  - **A create held** (native, workspaces) asks the list again where it launches, with the same fallback: a Remove may
-    have taken the home meanwhile.
+  - **An old Desktop's "Add Claude account"** (before #5722) names `claude-profiles/<n>`, creates an agent there and
+    tells the person to run `/login`, and Claude Code makes the folder at that `/login`; on System default it would
+    replace System default's sign-in. So an unlisted `claudeHome` under Harness's `claude-profiles` is refused as today
+    (`INVALID_CLAUDE_HOME`), there or not. `underHarnessProfiles` in `lib/claudeHomes.ts` says which, by the path's text
+    alone, resolved, and on Windows without case: a Desktop there names `C:\Users\u/.harness/claude-profiles/1`.
+  - **A held create** (waiting for a model, an install or its project folder) asks for its homes again as it launches,
+    by these same rules: Remove may have taken one off its list meanwhile, and a core from before saved creates the
+    prefix rule took. A saved create carries `ownerApp` for Codex's rule; one saved without it is anyone's.
   - A malformed `claudeHome` is dropped to System default, as today. One for another engine or with a grid is still
     refused.
   - Codex keeps today's rules but for the fallback. For an asker whose home must be listed (anyone but the owner's
@@ -216,10 +217,10 @@ agent uses is left for the next start.
 - **A restart that asks for a home** (`agent_restart`'s `home`, a switch) still refuses an unlisted one. A switch names
   its target, and landing elsewhere would be a wrong switch. Resume and restore of a record's own home are #5895's.
 
-Core files touched: `lib/claudeHomes.ts` (with `listedHomeOr` and `unlistedHarnessFolder`; `listClaudeProfiles`
+Core files touched: `lib/claudeHomes.ts` (with `listedHomeOr` and `underHarnessProfiles`; `listClaudeProfiles`
 leaves it), `core/agents/launches.ts`, `core/main.ts` (wiring), `core/api.ts` (the request lists). Core review by
-Builder12. The core gains no record. The prefix rule no longer lists a folder: it only refuses a create into one of
-Harness's own folders that is unlisted.
+Builder12. The core gains no record; a saved create gains its asker's `ownerApp`. The prefix rule no longer lists a
+folder: it only refuses a create into one of Harness's own folders that is unlisted.
 
 ### Remove's confirm (Desktop, R7)
 
@@ -273,9 +274,10 @@ nothing new. Remove for another computer, from this Desktop, runs on that comput
    unlinked without following, deleted, and off the list. A removed person's folder still listed has its Harness links
    unlinked and leaves the list, the rest untouched. A folder an agent uses is left. A second start does nothing.
 10. **Create into an unlisted home**, three cases for Claude:
-    - an unlisted folder under Harness's `claude-profiles`, there or not, is refused `INVALID_CLAUDE_HOME`;
+    - an unlisted folder under Harness's `claude-profiles` is refused `INVALID_CLAUDE_HOME`, there or not, in any
+      letters and with either separator on Windows;
     - any other unlisted home starts on System default with the log line;
-    - a held create whose home left the list meanwhile launches on System default.
+    - a held create whose home left the list meanwhile launches by the same two rules.
 
     For Codex (non-owner), an unlisted home starts on System default; for the owner's app, a folder that isn't there
     does.
