@@ -1,7 +1,8 @@
 // gpt-4o-transcribe through OpenRouter: the voice route's fallback when Deepgram answers a heard dial clip with no words
 // (#5574). Paid on JEV_OPENROUTER_API_KEY. It never logs (the route writes the fallback line), never throws, and its
 // result never carries the key or a provider's words: only the HTTP status, or a fixed one for a clip whose length
-// cannot be read (AUDIO), an answer it cannot read (RESPONSE) or a call that got no answer (NETWORK).
+// cannot be read (AUDIO), an answer it cannot read (RESPONSE) or a call that got no answer (NETWORK). The language is
+// only a hint to the model (a vi clip came back in Thai, #5955): an answer with a letter outside its scripts is none.
 //
 // The clip goes up exactly as it was uploaded, every byte, as one call. Nothing is cut (#5574, Diego, 7803520073): in
 // real calls on 12-17 every way of cutting, pauses or only the silent edges, lost words, while gpt-4o-transcribe on
@@ -36,7 +37,17 @@ function openRouterKey(): string | undefined {
   return env.JEV_OPENROUTER_API_KEY?.trim() || undefined
 }
 
-export type FallbackOutcome = 'text' | 'empty' | 'timeout' | 'failed'
+const LATIN = /[^\P{L}\p{scx=Latin}]/u
+/**
+ * A letter outside each voice language's scripts (#5955): gpt-4o-transcribe takes `language` as a hint, and answered a
+ * vi clip in Thai. Script_Extensions lets ー and 々 pass for ja; marks, digits and punctuation are not letters.
+ */
+export const FOREIGN_LETTER = new Map<string, RegExp>([
+  ['en', LATIN], ['vi', LATIN], ['es', LATIN], ['fr', LATIN], ['it', LATIN], ['de', LATIN],
+  ['ja', /[^\P{L}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Han}\p{scx=Latin}]/u],
+])
+
+export type FallbackOutcome = 'text' | 'empty' | 'script' | 'timeout' | 'failed'
 export interface FallbackResult { transcript: string; outcome: FallbackOutcome; ms: number; status?: string }
 export type FallbackTranscriber = (audio: Buffer, lang: string) => Promise<FallbackResult>
 
@@ -95,7 +106,9 @@ export function createFallbackStt(target: FallbackTarget): FallbackTranscriber {
       const text = (body as { text?: unknown } | null)?.text
       if (typeof text !== 'string') return failed('RESPONSE')
       const transcript = text.trim()
-      return transcript ? { transcript, outcome: 'text', ms: ms() } : { transcript: '', outcome: 'empty', ms: ms() }
+      if (!transcript) return { transcript: '', outcome: 'empty', ms: ms() }
+      if ((FOREIGN_LETTER.get(lang) ?? LATIN).test(transcript)) return { transcript: '', outcome: 'script', ms: ms() }
+      return { transcript, outcome: 'text', ms: ms() }
     } finally {
       clearTimeout(timer)
       // The body of an answer not read, a non-200's, is let go.
