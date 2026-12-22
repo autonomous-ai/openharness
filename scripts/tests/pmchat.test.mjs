@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createCipheriv, createDecipheriv, generateKeyPairSync, hkdfSync, randomBytes, sign } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +35,7 @@ function waitFor(cond, what, ms = 5000) {
     waiters.add(check);
   });
 }
-function publishRaw(topic, body, time = Math.floor(Date.now() / 1000)) {
+function publishRaw(topic, body, time = Math.floor(Date.now() / 1000)) { // time null: an event that names none
   const ev = {
     id: randomBytes(9).toString('base64url').replace(/[-_]/g, 'x').slice(0, 12),
     time, event: 'message', topic, message: body,
@@ -99,16 +99,21 @@ after(() => { for (const st of topics.values()) for (const r of st.subs) r.destr
 const bin = join(tmp, 'bin');
 mkdirSync(bin);
 writeFileSync(join(bin, 'harness'), `#!${process.execPath}
-const name = process.env.FAKE_HARNESS_CALLER;
-const caller = name ? { kind: 'agent', agent: 'Claude Code', name, id: 'id-' + name } : { kind: 'person' };
+const [name, id] = (process.env.FAKE_HARNESS_CALLER ?? '').split('#');
+const caller = name ? { kind: 'agent', agent: 'Claude Code', name, id: id || 'id-' + name } : { kind: 'person' };
 process.stdout.write(JSON.stringify({ context: { caller } }) + '\\n');
 `, { mode: 0o755 });
-// The team's roster: each name a test sends as gets its own key, made by its home's harness and listed here.
+// The team's roster: each name a test sends as gets its own key, made by its home's harness and listed here, in the
+// roster's one form (sorted, two-space indent). Written beside it and renamed: a listener reads it at each message.
 const rosterFile = join(tmp, 'roster.json');
 const roster = {};
-const saveRoster = () => writeFileSync(rosterFile, JSON.stringify(roster));
+const rosterText = (r) => JSON.stringify(Object.fromEntries(Object.entries(r).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2) + '\n';
+function saveRoster(text = rosterText(roster)) {
+  writeFileSync(`${rosterFile}.tmp`, text);
+  renameSync(`${rosterFile}.tmp`, rosterFile);
+}
 saveRoster();
-// Each member's home has its own harness; a home made with newHome() alone is the person's.
+// Each member's home has its own harness (`name` or `name#id`); a home made with newHome() alone is the person's.
 const callers = new Map();
 
 let homes = 0;
@@ -493,9 +498,10 @@ test('a corrupt code file is refused with exit 3', async () => {
 
 // ---- signed senders (#5931)
 
-/** A v2 payload as a sender's key signs it: over the version, the topic and the message, sealed with [k]. */
+/** A v2 payload as a sender's key signs it: over the version, the topic and the message (or [msg] itself, a string),
+ *  sealed with [k]. */
 function signed(privateKey, msg, t = topic, k = key) {
-  const m = JSON.stringify(msg);
+  const m = typeof msg === 'string' ? msg : JSON.stringify(msg);
   const sig = sign(null, Buffer.from(`pmchat v2\n${t}\n${m}`), privateKey).toString('base64url');
   return seal(k, { v: 2, m, sig });
 }
@@ -509,9 +515,9 @@ test('key makes a 0600 key owned by the calling harness and prints only its publ
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /^pmk1-[A-Za-z0-9_-]{43}\n$/);
   assert.equal(r.stderr, '');
-  assert.equal(statSync(keyFile(home, 'pm')).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal(statSync(keyFile(home, 'pm')).mode & 0o777, 0o600);
   const id = JSON.parse(readFileSync(keyFile(home, 'pm'), 'utf8'));
-  assert.equal(id.owner, callers.get(home));
+  assert.deepEqual(id.owner, { id: `id-${callers.get(home)}`, name: callers.get(home) });
   secrets.push(id.key);
   assert.equal((await run(home, 'key', '--as', 'pm')).stdout, r.stdout);
   const again = await run(home, 'key', '--as', 'pm', '--new');
@@ -534,7 +540,7 @@ test('send with no key of its own exits 3 and publishes nothing', async () => {
   const before = count(topic);
   const r = await spawnRun(base, home, 'send', '--as', 'pm', '--to', 'all', 'hi');
   assert.equal(r.code, 3);
-  assert.match(r.stderr, /no key for pm; run: pmchat key --as pm/);
+  assert.match(r.stderr, /no key for pm here; if you are pm, run: pmchat key --as pm/);
   assert.equal(count(topic), before);
 });
 
@@ -547,10 +553,25 @@ test('send by another harness than the key\'s owner exits 5 and publishes nothin
   const before = count(topic);
   const r = await spawnRun(base, home, 'send', '--as', 'leader:7e91', '--to', 'all', 'hi');
   assert.equal(r.code, 5);
-  assert.match(r.stderr, /belongs to another harness \(Diego-lead\), not PM/);
+  assert.match(r.stderr, /belongs to another harness \(Diego-lead, id-Diego-lead\), not this one \(PM, id-PM\)/);
   assert.equal(count(topic), before);
   // Nor may it make that name's key anew.
   assert.equal((await run(home, 'key', '--as', 'leader:7e91', '--new')).code, 5);
+  // Nor may another harness of the same name: names repeat across tabs, a harness's id does not.
+  callers.set(home, 'Diego-lead#another-tab');
+  assert.equal((await spawnRun(base, home, 'send', '--as', 'leader:7e91', '--to', 'all', 'hi')).code, 5);
+  assert.equal(count(topic), before);
+});
+
+test('key --new replaces a key file that cannot be read', async () => {
+  const home = await member();
+  mkdirSync(home, { recursive: true });
+  writeFileSync(keyFile(home, 'pm'), 'not json\n');
+  assert.equal((await run(home, 'key', '--as', 'pm')).code, 3);
+  const r = await run(home, 'key', '--as', 'pm', '--new');
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(r.stdout, /^pmk1-/);
+  secrets.push(JSON.parse(readFileSync(keyFile(home, 'pm'), 'utf8')).key);
 });
 
 test('a message signed by its sender\'s roster key reads as it is; any other reads UNVERIFIED, with why, and still rings', async () => {
@@ -576,8 +597,17 @@ test('a message signed by its sender\'s roster key reads as it is; any other rea
     publishRaw(topic, signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'replayed', ts: now }, second.topic));
     // The PM's real signature, from 11 minutes ago.
     publishRaw(topic, signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'stale', ts: now - 11 * 60_000 }));
-    publishRaw(topic, signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'fresh', ts: now }));
-    await l.waitLine('fresh');
+    // An event that names no time of its own cannot be placed in the window.
+    publishRaw(topic, signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'timeless', ts: now }), null);
+    // A message with a lone surrogate in it, not escaped: what its signature covers (UTF-8 makes it U+FFFD) and what is
+    // shown would differ.
+    publishRaw(topic, signed(keyOf(pm, 'pm'), `{"from":"pm","to":"b7","text":"lone \ud800","ts":${now}}`));
+    const fresh = signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'fresh', ts: now });
+    publishRaw(topic, fresh);
+    // The same signed ring again, as anyone who sees the topic can post it: it rings once.
+    publishRaw(topic, fresh);
+    publishRaw(topic, signed(keyOf(pm, 'pm'), { from: 'pm', to: 'b7', text: 'last', ts: now }));
+    await l.waitLine('last');
     assert.deepEqual(l.lines, [
       '[pm → b7] signed',
       '[UNVERIFIED pm → b7] forged (bad signature)',
@@ -585,9 +615,29 @@ test('a message signed by its sender\'s roster key reads as it is; any other rea
       '[UNVERIFIED pm → b7] moved (bad signature)',
       '[UNVERIFIED pm → b7] replayed (bad signature)',
       '[UNVERIFIED pm → b7] stale (old)',
+      '[UNVERIFIED pm → b7] timeless (old)',
       '[pm → b7] fresh',
+      '[pm → b7] last',
     ]);
   } finally { await l.stop(); }
+});
+
+test('a roster not in its one form lists no one: a duplicate or escaped name could hide which key it changes', async () => {
+  const pm = await member();
+  const me = await member();
+  assert.equal((await run(pm, 'send', '--as', 'pm', '--to', 'b10', 'keyed')).code, 0);
+  const good = rosterText(roster);
+  for (const bad of [JSON.stringify(roster), good.replace('"pm"', '"p\\u006d"'), good.replace('{\n', `{\n  "pm": "${roster.pm}",\n`)]) {
+    saveRoster(bad);
+    try {
+      const r = await run(me, 'read', '--as', 'b10', '--since', '1m');
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /\[UNVERIFIED pm → b10\] keyed \(pm has no key in the roster\)/);
+      assert.match(r.stderr, /the roster is not in its one form/);
+    } finally { saveRoster(good); }
+  }
+  const r = await run(me, 'read', '--as', 'b10', '--since', '1m');
+  assert.match(r.stdout, /^\[pm → b10\] keyed$/m);
 });
 
 test('listen --once wakes on an unverified ring too: a ring is never lost', async () => {

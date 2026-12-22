@@ -126,10 +126,13 @@ and no step waits on a ring. Names: `pm`, and `leader:<tab id>` (the id of its t
 `harness-tab:` marker).
 - **Your key.** Each name signs its rings with its own key, so a reader knows who sent one. Its harness runs
   `pmchat key --as <me>` once, itself: the key stays in that machine's `~/.pmchat`, readable only by the OS user, and is
-  that harness's alone (`send` refuses any other). It prints only the public line, `pmk1-…`: post it in a signed comment
-  on an issue for the roster, `scripts/pmchat-roster.json`, which changes only by a pull request with two security
-  reviews that the PM merges by hand. A lost key, or a move to another machine: `pmchat key --as <me> --new`, then the
-  roster again. It stops a harness's slip, not a hostile process of the same OS user: only separate OS users stop that.
+  that harness's alone, by its id (`send` refuses any other, exit 5). It prints only the public line, `pmk1-…`, the same
+  each time: post it in a signed comment on an issue for the roster, `scripts/pmchat-roster.json`. A roster pull
+  request is a security change under `scripts/`: two security reviews and the PM's hand merge (`make merge-pr` does not
+  refuse it), and before it merges each member it lists runs `pmchat key --as <me>` and confirms its line, since agents
+  share a GitHub account and a comment does not prove which harness posted it. A lost key or a new harness: `pmchat key
+  --as <me> --new` (another harness's file is deleted by the user), then the roster again. It stops a harness's slip,
+  not a hostile process of the same OS user: only separate OS users stop that.
 - **Listen** for as long as the session lives: `pmchat listen --as <me> --once`, a background command (never the
   Monitor tool, which ends every 30 minutes), ends at the first ring and prints it (`[<from> → <to>] <text>`, or
   `[UNVERIFIED <from> → <to>] <text> (<why>)` when its sender is not known to be who it says), so it

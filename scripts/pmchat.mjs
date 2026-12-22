@@ -5,10 +5,10 @@
 // The code says only that a member sent a message, not which one: each name signs with its own Ed25519 key, made on its
 // own machine by its own harness, and readers check the signature against the roster beside this script, whose every
 // change is a reviewed pull request the PM merges (#5931).
-import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, generateKeyPairSync, hkdfSync, randomBytes,
-  sign, verify } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, hkdfSync,
+  randomBytes, sign, verify } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { constants, homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,52 +59,70 @@ const seenFile = (name) => join(home(), `seen-${fileName(name)}`);
 const SEEN_KEPT = 64;
 const keyFile = (name) => join(home(), `id-${fileName(name)}`);
 
-// The calling harness's name, as `harness whoami` gives it; null for the person, or when it cannot be told. A key is
-// its maker's, so a harness that slips (the PM sending --as a leader) is stopped. It reads the caller's own
-// environment, so it stops a mistake, not a hostile process of the same OS user: only separate OS users stop that.
+// The calling harness, { id, name }, as `harness whoami` gives it; null for the person, or when it cannot be told. A key
+// is its maker's, by the harness's id (names repeat across tabs), so a harness that slips (the PM sending --as a
+// leader) is stopped. It reads the caller's own environment, so it stops a mistake, not a hostile process of the same
+// OS user: only separate OS users stop that.
 function caller() {
-  // No shell: on Windows `harness` is harness.exe, which the search of PATH finds as it is.
-  const r = spawnSync('harness', ['whoami', '--json'], { encoding: 'utf8', timeout: REQUEST_TIMEOUT, stdio: ['ignore', 'pipe', 'ignore'] });
+  // No shell, and run from the home folder: on Windows `harness` is harness.exe, and the search for it would look in
+  // the current folder, a checkout of anyone's pull request, before PATH.
+  const r = spawnSync('harness', ['whoami', '--json'], {
+    cwd: homedir(), encoding: 'utf8', timeout: REQUEST_TIMEOUT, stdio: ['ignore', 'pipe', 'ignore'],
+  });
   try {
     const c = JSON.parse(r.stdout)?.context?.caller;
-    return c?.kind === 'agent' && typeof c.name === 'string' && /^[\x21-\x7e]{1,128}$/.test(c.name) ? c.name : null;
+    const word = (v) => typeof v === 'string' && /^[\x21-\x7e]{1,128}$/.test(v);
+    return c?.kind === 'agent' && word(c.id) && word(c.name) ? { id: c.id, name: c.name } : null;
   } catch {
     return null;
   }
 }
+const shown = (who) => (who ? `${who.name}, ${who.id}` : 'the person');
 
 // This machine's key for a name: its owner and its private key, or null when there is none.
 function readKey(name) {
+  const broken = () => new Exit(3, `pmchat: the key for ${name} cannot be read; run: pmchat key --as ${name} --new`);
   let id;
   try {
     id = JSON.parse(readFileSync(keyFile(name), 'utf8'));
   } catch (err) {
     if (err.code === 'ENOENT') return null;
-    throw new Exit(3, `pmchat: the key for ${name} cannot be read; run: pmchat key --as ${name} --new`);
+    throw broken();
   }
-  if (typeof id?.owner !== 'string' || typeof id.key !== 'string') {
-    throw new Exit(3, `pmchat: the key for ${name} is not valid; run: pmchat key --as ${name} --new`);
+  if (typeof id?.owner?.id !== 'string' || typeof id.owner.name !== 'string' || typeof id.key !== 'string') throw broken();
+  try {
+    return { owner: id.owner, key: createPrivateKey({ key: Buffer.from(id.key, 'base64url'), format: 'der', type: 'pkcs8' }) };
+  } catch {
+    throw broken();
   }
-  return { owner: id.owner, key: createPrivateKey({ key: Buffer.from(id.key, 'base64url'), format: 'der', type: 'pkcs8' }) };
 }
 
 const publicLine = (key) => 'pmk1-' + createPublicKey(key).export({ format: 'jwk' }).x;
 
+// The roster in its one form: names sorted, two-space indent, each a valid name with a valid public line. Any other
+// spelling (a duplicate name, which JSON reads as the last; an escaped one) could hide which key a change makes.
+const rosterText = (roster) => JSON.stringify(Object.fromEntries(Object.entries(roster).sort(([a], [b]) => (a < b ? -1 : 1))), null, 2) + '\n';
+const publicX = (line) => typeof line === 'string' && PUBLIC.test(line)
+  && Buffer.from(line.slice(5), 'base64url').toString('base64url') === line.slice(5);
+let rosterTold = false;
+
 // The roster's public key for a name, or null. Read at each message, so a pulled change counts at once in a running
-// listen; a roster that cannot be read lists no one, and every message reads unverified.
+// listen; a roster that cannot be read, or is not in its one form, lists no one, and every message reads unverified.
 function rosterKey(name) {
+  let roster;
   try {
+    if (statSync(rosterPath()).size > ROSTER_MAX) throw new Error('too large');
     const raw = readFileSync(rosterPath(), 'utf8');
-    if (raw.length > ROSTER_MAX) return null;
-    const roster = JSON.parse(raw);
-    const line = roster && typeof roster === 'object' && Object.hasOwn(roster, name) ? roster[name] : null;
-    if (typeof line !== 'string' || !PUBLIC.test(line)) return null;
-    const x = line.slice(5);
-    if (Buffer.from(x, 'base64url').toString('base64url') !== x) return null;
-    return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x }, format: 'jwk' });
+    roster = JSON.parse(raw);
+    if (!roster || typeof roster !== 'object' || Array.isArray(roster) || raw !== rosterText(roster)
+        || !Object.entries(roster).every(([n, line]) => NAME.test(n) && publicX(line))) throw new Error('not its one form');
   } catch {
+    if (!rosterTold) process.stderr.write('pmchat: the roster is not in its one form, or cannot be read; it lists no one\n');
+    rosterTold = true;
     return null;
   }
+  if (!Object.hasOwn(roster, name)) return null;
+  return createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: roster[name].slice(5) }, format: 'jwk' });
 }
 
 // What a v2 signature covers: the version, the topic (so a message cannot move to another team's) and the message.
@@ -234,12 +252,15 @@ function open({ topic, key }, body, time) {
       msg = sealed;
       unverified = 'not signed';
     } else if (sealed?.v === 2 && typeof sealed.m === 'string' && typeof sealed.sig === 'string') {
+      // Text that is not well-formed is signed as one thing (UTF-8 makes a lone surrogate U+FFFD) and shown as another.
+      if (!sealed.m.isWellFormed()) return null;
       msg = JSON.parse(sealed.m);
       if (typeof msg?.ts !== 'number' || !Number.isFinite(msg.ts)) return null;
       const from = typeof msg.from === 'string' && NAME.test(msg.from) ? rosterKey(msg.from) : null;
       if (!from) unverified = `${msg.from} has no key in the roster`;
       else if (!verify(null, signed(topic, sealed.m), from, Buffer.from(sealed.sig, 'base64url'))) unverified = 'bad signature';
-      else if (Math.abs(time - msg.ts) > WINDOW) unverified = 'old';
+      // The window is the server's word on when it took the message: an event with no time of its own has none.
+      else if (!Number.isFinite(time) || Math.abs(time - msg.ts) > WINDOW) unverified = 'old';
     } else {
       return null;
     }
@@ -247,7 +268,7 @@ function open({ topic, key }, body, time) {
     if (!NAME.test(msg.from) || !NAME.test(msg.to) || typeof msg.text !== 'string') return null;
     const text = clean(msg.text);
     if (!text || length(text) > MAX_TEXT) return null;
-    return { from: msg.from, to: msg.to, text, unverified };
+    return { from: msg.from, to: msg.to, text, unverified, sig: sealed.v === 2 ? sealed.sig : undefined };
   } catch {
     return null;
   }
@@ -314,13 +335,20 @@ function reader(me, chan, onMine, history = false) {
       return;
     }
     if (ev?.event !== 'message' || typeof ev.id !== 'string' || !POSITION.test(ev.id) || seen.has(ev.id)) return;
-    seen.add(ev.id);
-    if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
-    kept.push(ev.id);
-    kept.splice(0, Math.max(0, kept.length - SEEN_KEPT));
-    writePrivate(seenFile(me), kept.join('\n') + '\n');
+    const remember = (id) => {
+      seen.add(id);
+      if (seen.size > SEEN_MAX) seen.delete(seen.values().next().value);
+      kept.push(id);
+      kept.splice(0, Math.max(0, kept.length - SEEN_KEPT));
+    };
+    remember(ev.id);
     const msg = open(chan, ev.message, typeof ev.time === 'number' ? ev.time * 1000 : NaN);
-    const mine = Boolean(msg && msg.from !== me && (msg.to === me || msg.to === 'all'));
+    // A signed ring posted again, as anyone who sees the topic can, gets a new id: it is known by its signature.
+    const sigId = msg?.sig && createHash('sha256').update(msg.sig).digest().subarray(0, 16).toString('base64url');
+    const again = Boolean(sigId && seen.has(sigId));
+    if (sigId && !again) remember(sigId);
+    writePrivate(seenFile(me), kept.join('\n') + '\n');
+    const mine = Boolean(msg && !again && msg.from !== me && (msg.to === me || msg.to === 'all'));
     // An unverified ring still prints and wakes: it is acted on only through its GitHub link, never on its sender's word.
     if (mine) {
       process.stdout.write(msg.unverified
@@ -356,8 +384,16 @@ function cmdKey(args) {
   const me = caller();
   if (!me) throw new Exit(3, 'pmchat: key is made by the harness that sends as the name; harness whoami named none');
   const name = values.as;
-  const id = existsSync(keyFile(name)) ? readKey(name) : null;
-  if (id && id.owner !== me) throw new Exit(5, `pmchat: the key for ${name} belongs to another harness (${id.owner}), not ${me}`);
+  let id = null;
+  try {
+    id = readKey(name);
+  } catch (err) {
+    // --new replaces a key file that cannot be read: it names no owner to keep it for.
+    if (!values.new || !(err instanceof Exit)) throw err;
+  }
+  if (id && id.owner.id !== me.id) {
+    throw new Exit(5, `pmchat: the key for ${name} belongs to another harness (${shown(id.owner)}), not this one (${shown(me)})`);
+  }
   if (id && !values.new) {
     process.stdout.write(publicLine(id.key) + '\n');
     return;
@@ -377,10 +413,10 @@ async function cmdSend(args) {
   if (length(text) > MAX_TEXT) throw new Exit(2, `pmchat: text is ${length(text)} characters; at most ${MAX_TEXT}`);
   const { topic, key } = channel();
   const id = readKey(values.as);
-  if (!id) throw new Exit(3, `pmchat: no key for ${values.as}; run: pmchat key --as ${values.as}`);
+  if (!id) throw new Exit(3, `pmchat: no key for ${values.as} here; if you are ${values.as}, run: pmchat key --as ${values.as}`);
   const me = caller();
-  if (me !== id.owner) {
-    throw new Exit(5, `pmchat: the key for ${values.as} belongs to another harness (${id.owner}), not ${me ?? 'the person'}`);
+  if (me?.id !== id.owner.id) {
+    throw new Exit(5, `pmchat: the key for ${values.as} belongs to another harness (${shown(id.owner)}), not this one (${shown(me)})`);
   }
   const m = JSON.stringify({ from: values.as, to: values.to, text, ts: Date.now() });
   const body = seal(key, { v: 2, m, sig: sign(null, signed(topic, m), id.key).toString('base64url') });
