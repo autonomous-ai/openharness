@@ -2279,6 +2279,25 @@ describe('is counted once, as it ends (#5944)', () => {
     expect(ends).toEqual([])
   })
 
+  it('one cancelled, or replaced by Try again, before its account\'s removal keeps its count', async () => {
+    const account = { engine: 'claude', home: '/accounts/team' } as const
+    const logins: ReturnType<typeof fakeLogin>[] = []
+    const signIns = signInsOf(() => {
+      logins.push(fakeLogin())
+      Object.assign(logins.at(-1)!.child, { pid: 4_000 + logins.length })
+      return logins.at(-1)!.login
+    })
+    await signIns.read({ operationId: 'op1', account: 'a1', start: true }, account)
+    // Try again beside a young Claude Code, then a cancel in the new one's 60 s: both run on.
+    await signIns.read({ operationId: 'op2', account: 'a1', start: true }, account)
+    expect(await signIns.read({ operationId: 'op2', account: 'a1', cancel: true }, account)).toEqual({ ok: true, state: 'cancelled' })
+    const removed = signIns.read({ account: 'a1', cancel: true }, account)
+    for (const login of logins) expect(login.end).toHaveBeenCalledTimes(1)
+    for (const login of logins) killed(login)
+    expect(await removed).toEqual({ ok: true, state: 'cancelled' })
+    expect(ends).toEqual(['claude cancelled', 'claude cancelled'])
+  })
+
   it('refusals before a job, an {account} read and firstRun count nothing', async () => {
     const logins: ReturnType<typeof fakeLogin>[] = []
     const signIns = signInsOf(() => { logins.push(fakeLogin()); return logins.at(-1)!.login }, vi.fn())
