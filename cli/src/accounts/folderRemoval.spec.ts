@@ -1,7 +1,7 @@
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { lstat, readdir, realpath, rename, rmdir, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ownFolder, REMOVAL_LIMITS, removeFolder, type RemovalIo } from './folderRemoval.js'
 
@@ -263,6 +263,8 @@ describe('ownFolder', () => {
     expect(await ownFolder({ engine: 'claude', home, made: false }, places)).toBeNull()
     expect(await ownFolder({ engine: 'claude', home: linked, made: true }, places)).toBeNull()
     expect(await ownFolder({ engine: 'claude', home: beside, made: true }, places)).toBeNull()
+    // With a separator at its end, a look at the path follows its last name's link: the link is looked at itself.
+    expect(await ownFolder({ engine: 'claude', home: beside + sep, made: true }, places)).toBeNull()
     expect(await ownFolder({ engine: 'claude', home: deeper, made: true }, places)).toBeNull()
     expect(await ownFolder({ engine: 'claude', home: standard, made: true }, { profiles, systemDefault: standard })).toBeNull()
     expect(tree(root)).toEqual(before)

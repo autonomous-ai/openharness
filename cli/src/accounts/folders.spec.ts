@@ -1254,6 +1254,19 @@ describe('an account removed', () => {
       expect([started, signedIn(other)]).toEqual([[], true])
     })
 
+    // The store's look names a folder by its real path, so one that leads elsewhere is another account by then. Where that
+    // look kept what it knew (its disk answered too late), the sign-out still signs out only the folder that was looked at.
+    it('one beside it, which the folder leads to since it was looked at, while the store knows it as it was', async () => {
+      const account = await made(), other = join(places('claude'), 'moved')
+      mkdirSync(other); signIn(other)
+      const service = folders({ store: { ...store, look: async () => {} }, door: { signInStands, endSignIn: async () => {
+        renameSync(account.home, `${account.home}-was`)
+        symlinkSync(other, account.home, 'junction')
+      } } })
+      expect(await service.remove(account.id, NONE, STAYS)).toEqual({ error: 'SIGN_OUT_FAILED' })
+      expect([started, signedIn(other)]).toEqual([[], true])
+    }, SLOW)
+
     it('System default, when the shell names one Harness made: it leaves the list, and is neither signed out nor walked', async () => {
       const account = await made(), before = contents(account.home)
       launch.CLAUDE_CONFIG_DIR = account.home
