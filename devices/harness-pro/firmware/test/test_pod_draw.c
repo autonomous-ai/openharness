@@ -670,7 +670,7 @@ static void draw_test_extras_round_trip(void)
     }
 }
 
-// zoom 16 is an exact 2x nearest-neighbour scale of the zoom-8 picture; 9..15 clamp to 8.
+// zoom 16 is an exact 2x nearest-neighbour scale of the zoom-8 picture; 9..15 scale it up through the resampler.
 static void draw_test_cell_zoom_2x(void)
 {
     static const uint16_t pal[] = {0, 0xe0ff, 0x1f00};
@@ -717,18 +717,23 @@ static void draw_test_cell_zoom_2x_coarse(void)
     CHECK(inked > 20);
     CHECK(px(2, 2) == 0x1234 && px(15, 2) == 0x1234 && px(3, 14) == 0x1234);   // nothing outside the 12 x 12 box
 }
-static void draw_test_cell_zoom_clamp(void)
+// 9..15 eighths (the Max's 1.75x stage, #5920): the frame z / 8 times its size, every glass pixel the mean of the frame
+// pixels it covers: the solid middle in the frame's colour, nothing outside the box; above 16, 1x.
+static void draw_test_cell_zoom_up(void)
 {
     static const uint16_t pal[] = {0, 0xe0ff};
-    static const uint8_t cells[] = {1,1,1,  1,1,1};
-    ht_cell_frame_t f = {3, 2, 1, pal, cells, NULL, NULL, NULL};
+    static const uint8_t cells[] = {1,1,1,1,1,1,  1,1,1,1,1,1,  1,1,1,1,1,1,  1,1,1,1,1,1};
+    ht_cell_frame_t f = {6, 4, 1, pal, cells, NULL, NULL, NULL};
     for (unsigned z = 9; z <= 15; z++) {
-        ht_scene_t a, b; ht_scene_clear(&a, 0); ht_scene_clear(&b, 0);
-        CHECK(pod_cell(&a, 5, 6, &f, 8));
-        CHECK(pod_cell(&b, 5, 6, &f, z));
-        CHECK(a.runs[0].w == b.runs[0].w && a.runs[0].pro_height == b.runs[0].pro_height);
-        CHECK(a.runs[0].radius == b.runs[0].radius);
+        ht_scene_t a; ht_scene_clear(&a, 0);
+        CHECK(pod_cell(&a, 5, 6, &f, z));
+        CHECK(a.runs[0].w == (int)(6 * z + 7) / 8 && a.runs[0].pro_height == (int)(4 * z + 7) / 8 && a.runs[0].radius == z);
+        draw_over(&a, 0x1234);
+        CHECK(px(5 + a.runs[0].w / 2, 6 + a.runs[0].pro_height / 2) == pod_palette_rgb(0xe0ff));
+        CHECK(px(4, 6) == 0x1234 && px(5 + a.runs[0].w, 6) == 0x1234 && px(5, 6 + a.runs[0].pro_height) == 0x1234);
     }
+    ht_scene_t a; ht_scene_clear(&a, 0);
+    CHECK(pod_cell(&a, 5, 6, &f, 17) && a.runs[0].w == 6 && a.runs[0].radius == 8);
 }
 
 // ---- the fast paths against the plain per-pixel forms they replaced ------------------------------------------------------------
@@ -1135,7 +1140,7 @@ int main(void)
     draw_test_zoom();
     draw_test_cell_zoom_2x();
     draw_test_cell_zoom_2x_coarse();
-    draw_test_cell_zoom_clamp();
+    draw_test_cell_zoom_up();
     draw_test_arc();
     draw_test_arc_rows_equal_box();
     draw_test_cell_2x_matches_definition();

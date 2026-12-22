@@ -8,6 +8,7 @@ import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/home_dir.dart';
+import 'package:harness/core/runtime_platform.dart';
 import 'package:harness/e2ee/envelope.dart';
 import 'package:harness/core/first_task.dart';
 import 'package:harness/state/agent_handoff_file.dart';
@@ -27,6 +28,7 @@ import 'package:harness/usage/usage_account_key.dart';
 import 'package:harness/widgets/engine_identity.dart';
 
 import 'support/harness_monitor.dart';
+import 'support/test_home.dart';
 import 'experimental_features_test.dart' show AccountSettings;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
@@ -1896,6 +1898,23 @@ void main() {
       expect(rows.first.path, '/home/me');
       await app.changeAgent('m', 'a0', 'claude', profile: rows.first.key);
       expect(connection.creations.single, isNot(contains('claudeHome')));
+    });
+
+    test('an old Codex CLI: the row in the test\'s CODEX_HOME is the default (#5923)', () async {
+      useEnvironment({
+        ...RuntimePlatform.environment,
+        'CODEX_HOME': '/elsewhere/codex',
+      });
+      final connection = ProfileConnection();
+      final app = fixture(connection, sourceEngine: 'claude');
+      app.stateOf('m')!.localOnly = true;
+      addTearDown(app.dispose);
+      connection.codexRows = [
+        {'path': '/elsewhere/codex', 'label': 'Default'},
+        {'path': '/home/me/.codex-a', 'label': 'A'},
+      ];
+      final rows = await app.agentProfiles('m', 'codex');
+      expect(rows.first.key, 'default');
     });
 
     test('a Codex row marked default is keyed default', () async {

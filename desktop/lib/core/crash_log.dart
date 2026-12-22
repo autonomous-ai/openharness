@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../logging/app_log.dart';
 import '../logging/log_safe_error.dart';
+import '../logging/redact.dart';
 import 'harness_file_store.dart';
 import 'test_run.dart';
 
@@ -65,10 +66,13 @@ class CrashLog {
         file.writeAsStringSync('');
       }
       final where = context == null ? '' : ' [$context]';
-      // What the app log writes too: a refusal's detail can quote a prompt or a name.
+      // What the app log writes too: a refusal's detail can quote a prompt or a
+      // name, and an error's words a sign-in's code (#5910).
       file.writeAsStringSync(
-        '${DateTime.now().toIso8601String()}$where ${logErrorText(error)}\n'
-        '${stackTrace ?? StackTrace.current}\n\n',
+        maskLogText(
+          '${DateTime.now().toIso8601String()}$where ${logErrorText(error)}\n'
+          '${stackTrace ?? StackTrace.current}\n\n',
+        ),
         mode: FileMode.append,
       );
     } catch (_) {

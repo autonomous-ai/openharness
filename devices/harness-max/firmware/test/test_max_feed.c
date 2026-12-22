@@ -226,7 +226,7 @@ static void test_question(void)
 static void test_needs_row(void)
 {
     fresh();
-    max_feed_needs_on(&s_feed, true, false);
+    max_feed_needs_on(&s_feed, true, false, false);
     ht_need_t row = {.kind = HT_NEED_WAIT};
     strcpy(row.id, "n1");
     strcpy(row.agent, "b");
@@ -897,7 +897,7 @@ static void test_why_not_talk(void)
 
     // Needs on: who asks is the model's. A wait row asks; a question with no words, open but asking nothing, does not.
     max_feed_question(&s_feed, "blank", "r3", "");
-    max_feed_needs_on(&s_feed, true, false);
+    max_feed_needs_on(&s_feed, true, false, false);
     ht_need_t row = {.kind = HT_NEED_WAIT};
     strcpy(row.id, "n1");
     strcpy(row.agent, "plain");
@@ -935,31 +935,35 @@ static void recap_open(void)
     CHECK(screen().kind == MAX_SCREEN_AGENT && screen().recap_scroll == 0);
 }
 
-// The scroll moves in whole rows of 48 px from where the drag began, held to 0..rows - 5 (five in the box, #5455), on
+// The scroll moves in whole rows of 44 px from where the drag began, held to 0..rows - 6 (six in the box, #5920), on
 // the page's own agent.
 static void test_recap_drag(void)
 {
     recap_open();
-    CHECK(!max_feed_recap_drag(&s_feed, "b", true, 96, 10));
+    CHECK(!max_feed_recap_drag(&s_feed, "b", true, 88, 10));
     CHECK(screen().recap_scroll == 0);
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, 96, 10));
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 88, 10));
     CHECK(screen().recap_scroll == 2);
-    CHECK(!max_feed_recap_drag(&s_feed, "a", false, 100, 10));   // still two rows from the start
-    CHECK(max_feed_recap_drag(&s_feed, "a", false, 48 * 20, 10));
-    CHECK(screen().recap_scroll == 5);
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, -144, 10));   // a new drag starts from 5
-    CHECK(screen().recap_scroll == 2);
+    CHECK(!max_feed_recap_drag(&s_feed, "a", false, 131, 10));   // still two rows from the start
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 132, 10));
+    CHECK(screen().recap_scroll == 3);
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 44 * 20, 10));
+    CHECK(screen().recap_scroll == 4);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, -132, 10));   // a new drag starts from 4
+    CHECK(screen().recap_scroll == 1);
     CHECK(max_feed_recap_drag(&s_feed, "a", false, -999, 10));
     CHECK(screen().recap_scroll == 0);
-    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 96, 5));   // five rows fit: nothing to scroll
+    CHECK(!max_feed_recap_drag(&s_feed, "a", true, 88, 6));   // six rows fit: nothing to scroll
     CHECK(screen().recap_scroll == 0);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 88, 7));    // a seventh scrolls one
+    CHECK(screen().recap_scroll == 1);
 }
 
 // a's page scrolled two rows down.
 static void recap_scrolled(void)
 {
     recap_open();
-    CHECK(max_feed_recap_drag(&s_feed, "a", true, 96, 10));
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 88, 10));
     CHECK(screen().recap_scroll == 2);
 }
 
@@ -1011,7 +1015,7 @@ static void needs_fresh(void)
     max_feed_init(&s_feed, &s_model);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, 1000);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     C1 = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
     C2 = need_("c2", "a3", HT_NEED_CARD, HT_NEED_VOICE, false);
     C3 = need_("c3", "a4", HT_NEED_CARD, HT_NEED_VOICE, true);
@@ -1087,8 +1091,8 @@ static void test_card_take_and_guards(void)
         CHECK(tick(1000) && card_up());
         CHECK(max_feed_reply(&s_feed, "c3", false, 1700) == MAX_TALK_DO_BEGIN);
         if (g == 0) {
-            max_feed_needs_on(&s_feed, false, false);
-            max_feed_needs_on(&s_feed, true, true);
+            max_feed_needs_on(&s_feed, false, false, false);
+            max_feed_needs_on(&s_feed, true, true, false);
             CHECK(s_feed.talk.phase == MAX_TALK_IDLE && s_feed.talk.begin_pending && !s_feed.card.replying);
         } else {
             max_feed_talk_begun(&s_feed, true, 1710);
@@ -1166,7 +1170,7 @@ static void test_card_needs_off(void)
     max_feed_needs_text(&s_feed, "c1", "The whole text.");
     CHECK(held_text("c1"));
     const uint32_t rev = s_model.revision;
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 0 && s_model.needs.count == 0 && no_slots());
     CHECK(s_model.revision != rev && !s_feed.card.up);
@@ -1194,7 +1198,7 @@ static void test_card_link_down_forgets_rows(void)
     CHECK(s_feed.dropped && s_model.revision != rev);
     CHECK(asks(1900) == 0 && asks(5000) == 0);
     max_feed_touch(&s_feed, false, 1900);
-    max_feed_needs_on(&s_feed, true, true);   // the next welcome, before the link
+    max_feed_needs_on(&s_feed, true, true, false);   // the next welcome, before the link
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, 6000);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !tick(9000) && !card_up());
@@ -1209,7 +1213,7 @@ static void test_card_relink_rows_quiet(void)
     r.ring = true;
     CHECK(feed(1, &r, 1000) && tick(1000));
     max_feed_link(&s_feed, false);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, 2000);
     r.ring = r.take = false;
@@ -1384,7 +1388,7 @@ static void test_card_waiting_count(void)
     CHECK(sc.kind == MAX_SCREEN_AGENT && sc.waiting == 0);
     // Rows held while Not connected shows: no bell there.
     max_feed_init(&s_feed, &s_model);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){C1}, 1000);
     sc = screen();
     CHECK(sc.kind == MAX_SCREEN_UNLINKED && s_model.needs.count == 1 && sc.waiting == 0);
@@ -1579,12 +1583,12 @@ static void test_needs_off_no_toast_no_bell_no_chime(void)
     needs_fresh();
     max_feed_touch(&s_feed, true, 1000);
     CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     max_screen_t sc = screen();
     CHECK(!sc.toast && sc.waiting == 0);
     const bool rang = feed(1, (ht_need_t[]){rung(C1)}, 1200);
     CHECK(!rang && !max_feed_chime(&s_feed, rang, false, false, 1200));
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){C1}, 1300);   // the rows again, with no ring
     CHECK(!screen().toast);
     // The link drops under the toast; the resync's rows come back with none.
@@ -1592,7 +1596,7 @@ static void test_needs_off_no_toast_no_bell_no_chime(void)
     max_feed_touch(&s_feed, true, 1000);
     CHECK(feed(1, (ht_need_t[]){rung(C1)}, 1100) && !strcmp(toast_id(), "c1"));
     max_feed_link(&s_feed, false);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, 1200);
     feed(1, (ht_need_t[]){C1}, 1300);
@@ -1649,7 +1653,7 @@ static void test_cell_need_row(void)
     for (int k = 0; k < MAX_PER_PAGE; k++) CHECK(!sc.cell_need[k]);
     max_feed_back(&s_feed);
     // Needs off: every cell is M2's.
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.cell_state[0] == MAX_STATE_NEEDS);
     for (int k = 0; k < MAX_PER_PAGE; k++) CHECK(!sc.cell_need[k]);
@@ -1730,6 +1734,40 @@ static void test_card_x_aside(void)
     const uint32_t rev = s_model.revision;
     CHECK(act(POD_A_NEED_ASIDE, "c1", T_TAKE + 700) && s_out.fx == POD_FX_NONE && s_model.revision != rev);
     CHECK(agent_page("a3") && s_model.needs.row[0].state == HT_NEED_ASIDE);
+    max_feed_back(&s_feed);
+    const max_screen_t sc = screen();
+    CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 1);
+}
+
+// Dismiss (#5921) drops the question, as the Pro's ✕ (POD_A_NEED_IGNORE): the row leaves the list and needs.ignore goes
+// with its id. An older daemon, whose welcome does not name needsIgnore, keeps the row: the card only sets it aside.
+static void test_card_dismiss(void)
+{
+    needs_fresh();
+    max_feed_needs_on(&s_feed, true, true, true);   // the welcome names needsIgnore
+    feed(2, (ht_need_t[]){C1, C3}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up() && !strcmp(page_id(), "c1"));
+    CHECK(!act(POD_A_NEED_IGNORE, "c1", T_TAKE + 699) && card_up());   // the dead time
+    CHECK(act(POD_A_NEED_IGNORE, "c1", T_TAKE + 700) && out_is(POD_FX_NEEDS_IGNORE, "", "c1"));
+    CHECK(s_model.needs.count == 1 && !strcmp(s_model.needs.row[0].id, "c3"));
+
+    card_two();   // needs_fresh's welcome names no needsIgnore
+    CHECK(act(POD_A_NEED_IGNORE, "c1", T_TAKE + 700) && s_out.fx == POD_FX_NONE && !s_feed.card.up);
+    CHECK(s_model.needs.count == 2 && s_model.needs.row[0].state == HT_NEED_ASIDE);
+}
+
+// < (#5921) leaves the card for the Apps page: the question waits again, as ✕ left it, and Apps opens over what was
+// under the card, an agent's page too.
+static void test_card_back_to_apps(void)
+{
+    needs_fresh();
+    CHECK(max_feed_open(&s_feed, "a3"));
+    feed(1, (ht_need_t[]){C1}, T_TAKE);
+    CHECK(tick(T_TAKE) && card_up());
+    CHECK(!max_feed_card_back(&s_feed, "c1", T_TAKE + 699) && card_up());   // the dead time
+    CHECK(max_feed_card_back(&s_feed, "c1", T_TAKE + 700) && !s_feed.card.up);
+    CHECK(s_model.needs.row[0].state == HT_NEED_ASIDE && screen().kind == MAX_SCREEN_APPS);
+    CHECK(!max_feed_card_back(&s_feed, "c1", T_TAKE + 710));   // the frame drawn before: nothing more
     max_feed_back(&s_feed);
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_OVERVIEW && sc.waiting == 1);
@@ -2000,7 +2038,7 @@ static void test_link_down_ends_the_clarify(void)
     max_feed_link(&s_feed, false);
     CHECK(screen().kind == MAX_SCREEN_UNLINKED && !s_feed.card.up && !s_feed.card.clarify_request[0]);
     CHECK(!s_model.needs.sending[0]);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, T_TAKE + 1000);
     feed(1, (ht_need_t[]){C2}, T_TAKE + 1000);
@@ -2063,7 +2101,7 @@ static void late_result_moves_nothing(uint32_t t)
     CHECK(s_model.needs.index == index && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
 }
 
-// reply_tap: Reply opens Talk with the card quoted, for the agent the card names; the card stays up under it, replying.
+// reply_tap: Reply opens Talk for the agent the card names, with its app for the header (#5921); the card stays up under it, replying.
 // Not in the dead time of a card that came by itself, not for a row that is no longer the page, not from a closed card.
 static void test_reply_up(void)
 {
@@ -2073,7 +2111,7 @@ static void test_reply_up(void)
     CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
     const max_screen_t sc = screen();
     CHECK(sc.kind == MAX_SCREEN_TALK && sc.talk == &s_feed.talk);
-    CHECK(!strcmp(s_feed.talk.reply, "c1") && !strcmp(s_feed.talk.quote, "Ship it?"));
+    CHECK(!strcmp(s_feed.talk.reply, "c1") && !strcmp(s_feed.talk.host, agent("a2")->host));
     const max_talk_t *t = &s_feed.talk;
     CHECK(!strcmp(t->agent, "a2") && !strcmp(t->name, "Beta") && !strcmp(t->engine, "codex"));
     CHECK(s_feed.talk.phase == MAX_TALK_STARTING && s_feed.talk.begin_pending);
@@ -2292,7 +2330,7 @@ static void test_link_down_ends_the_reply(void)
     max_feed_link(&s_feed, false);
     CHECK(screen().kind == MAX_SCREEN_UNLINKED && !s_feed.card.up && !s_feed.card.replying);
     CHECK(!s_feed.card.reply_sending && s_feed.talk.phase == MAX_TALK_IDLE && !s_model.needs.sending[0]);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     max_feed_link(&s_feed, true);
     listed(s_a1_a4, 4, T_REPLY + 1500);
     feed(1, (ht_need_t[]){C2}, T_REPLY + 1500);
@@ -2307,7 +2345,7 @@ static void test_link_down_ends_the_reply(void)
 static void test_needs_off_ends_the_reply(void)
 {
     reply_listening();
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.card.up && !s_feed.card.replying);
     CHECK(s_feed.talk.phase == MAX_TALK_IDLE && !s_model.needs.sending[0]);
     CHECK(max_feed_talk_tap(&s_feed, false, false, T_REPLY + 600) == MAX_TALK_DO_NOTHING);
@@ -2318,7 +2356,7 @@ static void test_needs_off_ends_the_reply(void)
     // Its begin still on the way: the begin opens the voice, and the step after it ends it.
     card_short();
     CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     CHECK(screen().kind == MAX_SCREEN_OVERVIEW && !s_feed.card.replying && s_feed.talk.phase == MAX_TALK_IDLE);
     CHECK(max_feed_talk_tick(&s_feed, &V_OPEN, T_REPLY + 5) == MAX_TALK_DO_NOTHING);   // the begin owns it
     max_feed_talk_begun(&s_feed, true, T_REPLY + 10);
@@ -2328,7 +2366,7 @@ static void test_needs_off_ends_the_reply(void)
 
     // Sent: the words are on their way; the reached result shows the agent's page.
     reply_sent();
-    max_feed_needs_on(&s_feed, false, false);
+    max_feed_needs_on(&s_feed, false, false, false);
     CHECK(screen().kind == MAX_SCREEN_TALK && s_feed.talk.phase == MAX_TALK_SENDING && s_feed.card.replying);
     const max_voice_t sending = {.open = true, .waiting = true};
     CHECK(max_feed_talk_tick(&s_feed, &sending, T_REPLY + 1500) == MAX_TALK_DO_NOTHING);
@@ -2364,8 +2402,8 @@ static void test_openers_refuse_under_talk(void)
     // A Reply's begin still on its way after needs off took its Talk down: Talk is idle, the begin is not.
     card_short();
     CHECK(max_feed_reply(&s_feed, "c1", false, T_REPLY) == MAX_TALK_DO_BEGIN);
-    max_feed_needs_on(&s_feed, false, false);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, false, false, false);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){C2}, T_REPLY + 5);
     CHECK(s_feed.talk.phase == MAX_TALK_IDLE && s_feed.talk.begin_pending && screen().waiting == 1);
     CHECK(!max_feed_toast_open(&s_feed, "c2", T_REPLY + 6));
@@ -2783,11 +2821,11 @@ static void test_bell_counts_done_entries(void)
     CHECK(screen().waiting == 1);
     done_entry("zz", 2100);   // not listed
     CHECK(screen().waiting == 1);
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){need_("w1", "b", HT_NEED_CARD, HT_NEED_VOICE, false)}, 2200);
     done_entry("b", 2300);   // its row lists it
     CHECK(screen().waiting == 2);
-    max_feed_needs_on(&s_feed, false, false);   // the row went: b's entry counts
+    max_feed_needs_on(&s_feed, false, false, false);   // the row went: b's entry counts
     CHECK(screen().waiting == 2);
     max_feed_question(&s_feed, "c", "r1", "Which?");
     done_entry("c", 2400);   // c needs you: its cell opens what it asks
@@ -2859,7 +2897,7 @@ static void test_page_reads_its_entry(void)
     CHECK(s_model.revision != rev);   // the read's own (pod_model_unread_read drops the entry)
     const uint32_t read = s_model.revision;
     CHECK(agent_page("a") && s_model.revision == read);   // once: nothing is left to read
-    max_feed_needs_on(&s_feed, true, true);
+    max_feed_needs_on(&s_feed, true, true, false);
     feed(1, (ht_need_t[]){need_("c1", "b", HT_NEED_CARD, HT_NEED_VOICE, true)}, T_TAKE);
     CHECK(tick(T_TAKE) && card_up());
     done_entry("a", T_TAKE + 100);
@@ -3242,6 +3280,8 @@ int main(void)
     test_cell_open();
     test_cell_open_row_gone();
     test_card_x_aside();
+    test_card_dismiss();
+    test_card_back_to_apps();
     test_card_stale_tap_after_close();
     test_card_tap_letter_opens();
     test_card_tap_pane_row();
