@@ -15,7 +15,7 @@
  */
 import { createAdding } from '../accounts/adding.js'
 import { createAutomatic } from '../accounts/automatic.js'
-import { readSwitchAccounts } from '../accounts/setting.js'
+import { readSwitchAccounts, writeSwitchAccounts as writeSetting } from '../accounts/setting.js'
 import { env as config } from '../config/env.js'
 import { savedDaemonPort } from '../lib/daemonRecord.js'
 import { localCredentialHeaders } from '../lib/localCredential.js'
@@ -86,6 +86,8 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   now(): number
   /** Whether the automatic setting is on, as the account says now (accounts/setting.ts). Never rejects. */
   switchAccounts(): Promise<boolean>
+  /** Writes it to the account (accounts/setting.ts): null once written, else why not. */
+  writeSwitchAccounts(enabled: boolean): Promise<string | null>
 }
 
 /** What is known of one account since the service started: who is signed in, and the last reading taken here of it. */
@@ -108,6 +110,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     switchAccounts = () => {
       const port = savedDaemonPort(core.dataDir, config.PORT)
       return readSwitchAccounts({ fetch: daemonFetch(core.dataDir, port), port, headers: () => localCredentialHeaders(core.dataDir) })()
+    },
+    writeSwitchAccounts = (enabled: boolean) => {
+      const port = savedDaemonPort(core.dataDir, config.PORT)
+      return writeSetting({ fetch: daemonFetch(core.dataDir, port), port, headers: () => localCredentialHeaders(core.dataDir) })(enabled)
     },
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
@@ -655,7 +661,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     })
   }
 
-  async function update({ engine, action, id, ids, name, paused, moveId, now: hurried }: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async function update({ engine, action, id, ids, name, paused, moveId, now: hurried, enabled, byAgent }: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (action === 'automatic') return setAutomatic(enabled, byAgent)
     if (!isEngine(engine)) return INVALID
     // Move all (#5820): the agents running on the other accounts go to [id], as the person asked; [now] stops working ones' turns.
     if (action === 'move') {
@@ -701,6 +708,19 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const unread = all().filter((account) => !seen.has(account.id))
     if (unread.length) await readAll(unread, failures, () => undefined)
     return shown(failures)
+  }
+
+  /** `harness settings switch-accounts on|off` (agentClient/settings.ts): the automatic setting, written to the account as
+   *  Settings ▸ Accounts writes it, and known here at once. Turned on by an agent on the person's yes: Harness has only its
+   *  word for that yes, so the log says an agent did, and not its name, which is the person's words. */
+  async function setAutomatic(enabled: unknown, byAgent: unknown): Promise<Record<string, unknown>> {
+    if (typeof enabled !== 'boolean') return INVALID
+    const why = await writeSwitchAccounts(enabled)
+    if (why) return { error: 'NOT_WRITTEN', message: why }
+    switching = enabled
+    automatic.on(enabled)
+    if (enabled && typeof byAgent === 'string' && byAgent.trim()) log('automatic switch on by an agent, which says the person said yes')
+    return { automatic: enabled }
   }
 
   async function add({ engine, creationId, path }: Record<string, unknown>): Promise<Record<string, unknown>> {
