@@ -39,6 +39,9 @@ class AutomaticSwitch extends ChangeNotifier {
   Future<void>? _reading;
   bool _owed = false;
 
+  /// Counts the taps and sign-outs: an answer asked for before the last of them is older than what it left.
+  int _epoch = 0;
+
   bool _isOpen = false, _disposed = false;
 
   /// Drawn once it has been read: where the server offers it, or where it is on, so that it can be turned off.
@@ -75,20 +78,23 @@ class AutomaticSwitch extends ChangeNotifier {
   Future<void> _readAll() async {
     do {
       _owed = false;
+      final epoch = _epoch;
       Map<String, dynamic>? answer;
       try {
         answer = await _read();
       } catch (_) {}
       if (_disposed) return;
-      // A tap's answer is newer than a read that crossed it.
-      if (saving) continue;
+      // A tap's answer is newer than a read that crossed it, and a sign-out leaves nothing of the account before.
+      if (saving || epoch != _epoch) continue;
+      final shownBefore = (shown, on, error);
       if (answer != null && _take(answer)) {
         error = null;
       } else if (_loaded) {
         error = kSwitchUnread;
       }
-      notifyListeners();
-    } while (_owed && !_disposed);
+      // A read almost always finds nothing new, and the whole app listens: only one that changes what is shown redraws.
+      if ((shown, on, error) != shownBefore) notifyListeners();
+    } while (_owed && _isOpen);
   }
 
   /// Takes [answer], and says whether it could be read. An older revision than the one shown changes nothing.
@@ -124,6 +130,7 @@ class AutomaticSwitch extends ChangeNotifier {
   Future<void> set(bool value) async {
     final accountId = _accountId;
     if (_disposed || !_loaded || saving || accountId == null) return;
+    final epoch = ++_epoch;
     _asked = value;
     error = null;
     notifyListeners();
@@ -131,10 +138,19 @@ class AutomaticSwitch extends ChangeNotifier {
     try {
       answer = await _write(accountId, value);
     } catch (_) {}
-    if (_disposed) return;
+    if (_disposed || epoch != _epoch) return;
     _asked = null;
     if (answer == null || !_take(answer)) error = kSwitchUnsaved;
     notifyListeners();
+  }
+
+  /// The person signed out: nothing of their account stays, and what it still answers is not taken.
+  void reset() {
+    _epoch++;
+    _accountId = error = null;
+    _asked = null;
+    _on = _offered = _loaded = false;
+    _revision = -1;
   }
 
   @override

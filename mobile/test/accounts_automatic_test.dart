@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/accounts/automatic_setting.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/accounts_page.dart';
 import 'package:harness_mobile/phone/phone_header.dart';
@@ -204,6 +205,71 @@ void main() {
       },
     );
 
+    testWidgets(
+      'to a screen reader the row is one switch that turns once, and Refresh a button of its own',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final rig = await phone(
+          tester,
+          backend: (api) => api.experimentsWriteFailure = Exception('refused'),
+        );
+        await openAccounts(tester, rig.app);
+        await tester.tap(theSwitch());
+        await frames(tester);
+        expect(find.text(_unsaved), findsOneWidget);
+        int asks({required bool writes}) => rig.api.experimentAsks
+            .where((ask) => (ask != null) == writes)
+            .length;
+        final row = tester.getSemantics(theSwitch());
+        expect(row.label, contains(_warning));
+        final written = asks(writes: true);
+        tester.semantics.tap(
+          find.semantics.byPredicate((node) => node.id == row.id),
+        );
+        await frames(tester);
+        expect(asks(writes: true), written + 1);
+
+        final refresh = tester.getSemantics(find.text('Refresh'));
+        expect(refresh.id, isNot(row.id));
+        expect(
+          refresh,
+          isSemantics(label: 'Refresh', isButton: true, hasTapAction: true),
+        );
+        final read = asks(writes: false);
+        tester.semantics.tap(find.semantics.byLabel('Refresh'));
+        await frames(tester);
+        expect(asks(writes: false), read + 1);
+        expect(asks(writes: true), written + 1);
+        semantics.dispose();
+        await close(tester, rig);
+      },
+    );
+
+    test('a sign-out takes what was read of the account with it', () async {
+      for (final signOut in <Future<void> Function(AppNotifier)>[
+        (app) => app.logout(),
+        (app) async => app.authFailureForTest('Signed out.'),
+      ]) {
+        final rig = viewerApp();
+        rig.api
+          ..switchAccounts = true
+          ..onMachines = () async => [remoteMachine('m', name: 'Mac Studio')];
+        await rig.app.bootstrap();
+        await settle();
+        rig.app.automaticSwitch.open();
+        await settle();
+        expect(rig.app.automaticSwitch.shown, isTrue);
+        expect(rig.app.automaticSwitch.on, isTrue);
+        rig.app.automaticSwitch.close();
+
+        await signOut(rig.app);
+        await pumpEventQueue();
+        expect(rig.app.automaticSwitch.shown, isFalse);
+        expect(rig.app.automaticSwitch.on, isFalse);
+        rig.app.dispose();
+      }
+    });
+
     testWidgets('a backend without it shows no choice', (tester) async {
       final rig = await phone(
         tester,
@@ -384,4 +450,114 @@ void main() {
       });
     }
   });
+
+  group('its reads and writes', () {
+    Json said({bool on = false, int revision = 0, String account = 'u1'}) => {
+      'accountId': account,
+      'revision': revision,
+      'features': {'switch_accounts': on},
+      'available': {'switch_accounts': true},
+    };
+
+    /// A switch, open, whose reads and writes wait for the test to answer them; its first read answered with [first].
+    Future<_Held> held({Json? first}) async {
+      final held = _Held()..choice.open();
+      held.reads.single.complete(first ?? said());
+      await pumpEventQueue();
+      return held;
+    }
+
+    test(
+      'a read asked before a tap says nothing after the tap is answered',
+      () async {
+        final h = await held();
+        final crossing = h.choice.refresh();
+        unawaited(h.choice.set(true));
+        h.writes.single.answer.complete(said(on: true, revision: 1));
+        await pumpEventQueue();
+
+        h.reads.last.completeError(Exception('away'));
+        await crossing;
+        expect(h.choice.on, isTrue);
+        expect(h.choice.error, isNull);
+      },
+    );
+
+    test('nor does it take back the line of a tap that was refused', () async {
+      final h = await held();
+      final crossing = h.choice.refresh();
+      unawaited(h.choice.set(true));
+      h.writes.single.answer.completeError(Exception('refused'));
+      await pumpEventQueue();
+      expect(h.choice.error, _unsaved);
+
+      h.reads.last.complete(said());
+      await crossing;
+      expect(h.choice.error, _unsaved);
+    });
+
+    test('after a sign-out, the account before is not shown, nor what it still answers', () async {
+      final h = await held(first: said(on: true, revision: 3));
+      final crossing = h.choice.refresh();
+      unawaited(h.choice.set(false));
+
+      h.choice.reset();
+      expect(h.choice.shown, isFalse);
+      expect(h.choice.saving, isFalse);
+      h.writes.single.answer.complete(said(revision: 4));
+      await pumpEventQueue();
+      expect(h.choice.shown, isFalse);
+      h.reads[1].complete(said(on: true, revision: 4));
+      await crossing;
+      expect(h.choice.shown, isFalse);
+
+      unawaited(h.choice.refresh());
+      h.reads.last.complete(said(account: 'u2'));
+      await pumpEventQueue();
+      expect((h.choice.shown, h.choice.on), (true, false));
+      unawaited(h.choice.set(true));
+      expect(h.writes.last.accountId, 'u2');
+    });
+
+    test('closed, what was asked for meanwhile is not read', () async {
+      final h = await held();
+      unawaited(h.choice.refresh());
+      h.choice
+        ..changedElsewhere()
+        ..close();
+      h.reads.last.complete(said());
+      await pumpEventQueue();
+      expect(h.reads, hasLength(2));
+    });
+
+    test('a read that finds nothing new redraws nothing', () async {
+      final h = await held(first: said(on: true));
+      var redraws = 0;
+      h.choice.addListener(() => redraws++);
+      final reading = h.choice.refresh();
+      h.reads.last.complete(said(on: true, revision: 1));
+      await reading;
+      expect(redraws, 0);
+
+      final next = h.choice.refresh();
+      h.reads.last.complete(said(revision: 2));
+      await next;
+      expect((redraws, h.choice.on), (1, false));
+    });
+  });
+}
+
+/// An [AutomaticSwitch] whose reads and writes wait for the test to answer them.
+class _Held {
+  final reads = <Completer<Json>>[];
+  final writes = <({String accountId, Completer<Json> answer})>[];
+
+  late final choice = AutomaticSwitch(
+    read: () => (reads..add(Completer())).last.future,
+    write: (accountId, _) =>
+        (writes..add((accountId: accountId, answer: Completer())))
+            .last
+            .answer
+            .future,
+  );
 }

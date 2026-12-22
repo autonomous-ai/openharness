@@ -2381,6 +2381,7 @@ class AppNotifier extends ChangeNotifier {
     _commands.clear();
     agentNotices.reset();
     _accounts?.reset();
+    _automaticSwitch?.reset();
     // The Settings row's usage figure was this account's — see [lastUsageSummary].
     lastUsageSummary.value = null;
     expandedMachines.clear();
@@ -2722,6 +2723,7 @@ class AppNotifier extends ChangeNotifier {
     _commands.clear();
     agentNotices.reset();
     _accounts?.reset();
+    _automaticSwitch?.reset();
     // The account's device notices go with it: the next sign-in may be another account's, and what
     // is still pending comes back from its own log once it registers.
     _clearDeviceNotices();

@@ -1290,7 +1290,7 @@ account's experiments are read, and from a backend without it, nothing is drawn.
 While agents move, an engine's heading says how many are left, `Moving 3 agents`, in
 secondary tabular figures; with none, nothing. While the page is open, each change of
 an agent's account on a computer asks that computer for the count alone. The phone's
-Accounts page has both, as below.
+Accounts page has both, as under Phone.
 
 Under `This machine`, each engine has its heading with `Add account` at the right,
 which starts a sign-in at once (an account comes by a sign-in alone, never from a

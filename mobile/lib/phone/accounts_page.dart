@@ -403,34 +403,36 @@ class _AutomaticChoice extends StatelessWidget {
       padding: const EdgeInsets.only(top: 8),
       child: SettingsGroup(
         children: [
-          MergeSemantics(
-            child: SettingsRow(
-              title: kSwitchAccounts,
-              detail: kSwitchAccountsLine,
-              detailLines: null,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const _Beta(),
-                  const SizedBox(width: 8),
-                  Switch.adaptive(
-                    key: const ValueKey('switch-accounts'),
-                    // What was asked shows at once; a refused write turns it back.
-                    value: choice.on,
-                    activeTrackColor: Tty.of(context).green,
-                    onChanged: choice.saving
-                        ? null
-                        : (on) => unawaited(choice.set(on)),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Heard as one with its warning. The reason and Refresh stay apart, so that Refresh is a button a screen
+              // reader reaches.
+              MergeSemantics(
+                child: SettingsRow(
+                  title: kSwitchAccounts,
+                  detail: kSwitchAccountsLine,
+                  detailLines: null,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const _Beta(),
+                      const SizedBox(width: 8),
+                      Switch.adaptive(
+                        key: const ValueKey('switch-accounts'),
+                        // What was asked shows at once; a refused write turns it back.
+                        value: choice.on,
+                        activeTrackColor: Tty.of(context).green,
+                        onChanged: choice.saving
+                            ? null
+                            : (on) => unawaited(choice.set(on)),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              onTap: choice.saving
-                  ? null
-                  : () => unawaited(choice.set(!choice.on)),
-              below: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                  onTap: choice.saving
+                      ? null
+                      : () => unawaited(choice.set(!choice.on)),
+                  below: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Padding(
@@ -449,29 +451,33 @@ class _AutomaticChoice extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (error != null)
-                    Wrap(
-                      spacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Semantics(
-                          liveRegion: true,
-                          child: Text(
-                            error,
-                            style: small.copyWith(
-                              color: AppPalette.usageCritical,
-                            ),
+                ),
+              ),
+              if (error != null)
+                Padding(
+                  // Under the row's text, at its own 13-point inset (settings_row.dart).
+                  padding: const EdgeInsets.fromLTRB(13, 0, 13, 8),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          error,
+                          style: small.copyWith(
+                            color: AppPalette.usageCritical,
                           ),
                         ),
-                        TextButton(
-                          onPressed: () => unawaited(choice.refresh()),
-                          child: const Text(kRefresh),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
+                      ),
+                      TextButton(
+                        onPressed: () => unawaited(choice.refresh()),
+                        child: const Text(kRefresh),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ],
       ),
@@ -532,9 +538,7 @@ class _EngineLine extends StatelessWidget {
               liveRegion: true,
               child: Text(
                 movingAgents(engine.left),
-                style: style.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+                style: style.copyWith(fontFeatures: AppFont.tabularFigures),
               ),
             ),
         ],
