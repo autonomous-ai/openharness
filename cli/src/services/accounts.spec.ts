@@ -1346,9 +1346,10 @@ describe('the lists of the folders linked by hand (#5896)', () => {
     expect(await service.ask('codex_profile_link', { path: work })).toEqual({ profile: { path: work, label: 'work' } })
     expect((await service.ask('codex_profiles_list')).profiles).toContainEqual({ path: work, label: 'work', id: profileId('machine-1', 'codex', work) })
     expect(await service.ask('claude_profile_link', { path: join(root, 'gone') })).toEqual({ error: 'NOT_FOUND' })
-    // The models service's rule: this computer's owner, which another account on a verified machine share is too.
+    // The person's alone, as accounts_list is: not another account this computer is shared with, though it is an owner here.
     expect(await service.ask('codex_profiles_list', {}, { local: false, owner: false })).toEqual({ error: 'OWNER_REQUIRED' })
-    expect(await service.ask('codex_profiles_list', {}, { local: false, owner: true })).toHaveProperty('profiles')
+    expect(await service.ask('codex_profiles_list', {}, { local: false, owner: true })).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(await service.ask('codex_profiles_list', {}, AWAY)).toHaveProperty('profiles')
   })
 
   it("an unlink is this computer's person's alone, as accounts_remove is, and never takes an account's path", async () => {

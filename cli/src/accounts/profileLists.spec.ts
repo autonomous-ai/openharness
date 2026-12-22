@@ -177,6 +177,17 @@ describe('the requests the models service answered, here (#5896)', () => {
     log.mockRestore()
   })
 
+  // The lists name the person's folders, and a link adds one: theirs alone, as accounts_list is, at this computer or at
+  // another of theirs (their Desktop, their phone).
+  it.each(['claude_profiles_list', 'claude_profile_link', 'codex_profiles_list', 'codex_profile_link'])(
+    '%s is refused to another account this computer is shared with, and answered to the person anywhere', async (type) => {
+      const work = folder('work')
+      const service = lists({ listClaude: async () => [], listCodex: async () => ({ profiles: [], complete: true }) })
+      expect(await ask(service, type, { path: work }, SHARE)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect([linkedFolders('claude').size, linkedFolders('codex').size]).toEqual([0, 0])
+      for (const asker of [OWNER, { ...SHARE, accountOwner: true }]) expect(await ask(service, type, { path: work }, asker)).not.toHaveProperty('error')
+    })
+
   it('a guest gets none of them', async () => {
     const service = lists()
     expect(Object.keys(service.requests)).toEqual(['claude_profiles_list', 'claude_profile_link', 'claude_profile_unlink',
