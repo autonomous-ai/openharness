@@ -1,7 +1,7 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createResumeAgentService, type ResumeAgentServiceDeps } from './resumeAgentService.js'
 import { RESUME_READINESS_BUDGET_MS, resumeChanged, waitForResumedAgent } from './resumeStoppedAgent.js'
@@ -27,12 +27,17 @@ import { WindowsBatchLaunchRefused } from './windows/launch.js'
 import { NATIVE_LAUNCH_MARKER } from './nativePaneHold.js'
 import { AtomicWriteUnconfirmed } from './secureState.js'
 import { FOLDER_NOT_ANSWERING, folderNotAnswering } from './workspaceCheck.js'
+import { LINKED_FILE } from './claudeHomes.js'
+import { linkClaudeProfile } from './claudeProfiles.js'
 
 const publication = vi.hoisted(() => ({
   agent: '', wait: undefined as undefined | (() => Promise<void>), release: undefined as undefined | (() => void),
   temporary: '', published: false, failSync: 0, cleanupWait: undefined as undefined | (() => Promise<void>),
   retire: false,
 }))
+/** The login shell's environment, as a launch reads it. */
+const shell = vi.hoisted(() => ({ environment: {} as Record<string, string> }))
+vi.mock('../engines/kit/launchExecutable.js', async original => ({ ...await original<object>(), launchEnvironment: async () => ({ ...shell.environment }) }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual, renameSync: (...args: Parameters<typeof actual.renameSync>) => {
@@ -317,6 +322,8 @@ beforeEach(async () => {
   vi.clearAllMocks()
   for (const row of registry.list()) (await removeRegistryAgent(registry, row.agentId))
   dir = mkdtempSync(join(tmpdir(), 'resume-service-'))
+  // A launch keeps Claude Code's conversations where the saved one is.
+  shell.environment = { HOME: dir, CLAUDE_PROJECTS_DIR: dir }
   const original = (await registry.openPendingAgent({ engine: 'codex', runtimes: [{ backend: 'tmux', paneId: '%8' }], cwd: dir }))!
   saved = { ...original, sessionId: 'original-session', transcriptPath: join(dir, 'history.jsonl'), processIdentity: identity, launch: { state: 'ready' } }
   ;(await removeRegistryAgent(registry, original.agentId))
@@ -713,6 +720,36 @@ describe('production resume handler', () => {
     expect(await resume(saved.agentId, 'auto')).toMatchObject({ error: 'AGENT_BUSY' })
     stop.resolve(); expect(await first).toMatchObject({ ok: true })
     expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  describe('a Claude Code started by hand on an account of its own (#5751)', () => {
+    let homes: string
+    beforeEach(() => { homes = mkdtempSync(join(tmpdir(), 'resume-own-home-')) })
+    afterEach(() => { rmSync(homes, { recursive: true, force: true }); rmSync(LINKED_FILE, { force: true }) })
+    /** Its row names no home, and its conversation is in [home]. */
+    const byHand = (home: string): void => {
+      const transcriptPath = join(home, 'projects', '-work', `${saved.sessionId}.jsonl`)
+      mkdirSync(dirname(transcriptPath), { recursive: true })
+      writeFileSync(transcriptPath, '{}\n')
+      rewrite({ engine: 'claude', claudeHome: null, transcriptPath })
+    }
+
+    it('opens in the home the person added that holds its conversation, and its row says so', async () => {
+      const a = join(homes, 'a')
+      byHand(a)
+      linkClaudeProfile(a, 'machine-1')
+      expect(await start()).toMatchObject({ ok: true, session: { agentId: saved.agentId, claudeHome: a } })
+      expect(deps.relaunchOverrides).toHaveBeenCalledWith(expect.objectContaining({ claudeHome: a }), expect.objectContaining({ claudeHome: a }), expect.any(Function))
+      expect(registry.byAgent(saved.agentId)?.claudeHome).toBe(a)
+    })
+
+    it('in a home nobody added: refused in words, and nothing is started', async () => {
+      byHand(join(homes, 'stranger'))
+      expect(await start()).toEqual({ ok: false, error: 'HOME_UNSUPPORTED',
+        detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t resume it. Open it there by hand.' })
+      expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+      expect(create).not.toHaveBeenCalled()
+    })
   })
 
   it.each(['claude', 'codex'] as const)('resumes exact %s conversation on a new route and persists it', async engine => {

@@ -7,6 +7,7 @@ import { realpathSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { homeIsAbsolute } from '../../engines/kit/homeAdoption.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
+import { launchEnvironment } from '../../engines/kit/launchExecutable.js'
 import { nativeHookLocations } from '../../engines/kit/nativeLocations.js'
 import { folderTrust } from '../../engines/launchPrep.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
@@ -19,6 +20,7 @@ import { bounded } from '../../lib/hostMove/moveAgent.js'
 import type { LaunchOverrides, LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { within } from '../../lib/pathContainment.js'
 import { matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
 import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
 import { guardHold } from '../../lib/restoreAgents.js'
@@ -105,25 +107,82 @@ function homeIn(engine: SessionStoreEngine, environment: Readonly<Record<string,
   return engine === 'codex' ? homes.CODEX_HOME : dirname(homes.CLAUDE_PROJECTS_DIR)
 }
 
+/** The home [path] was written in: the folder above its session store's, as the path's text names it; null for none. */
+function typedHome(engine: SessionStoreEngine, path: string): string | null {
+  const { folder } = sessionStoreContracts[engine].sessions.moved
+  for (let at = dirname(path); dirname(at) !== at; at = dirname(at)) if (basename(at) === folder) return dirname(at)
+  return null
+}
+
 /** [path], which is in the home [from], at its place in [to]; null when it is not in [from]. An engine started by hand names
  *  its transcript by the home as it was typed: through a link, in other letters, or by a Windows short name. So that home is
  *  looked up where the text differs, and nothing below it, as its conversations may be kept elsewhere by a link. */
 function carried(engine: SessionStoreEngine, path: string, from: string, to: string): string | null {
   const place = transcriptIn(path, from, to)
   if (place !== null) return place
-  const { folder } = sessionStoreContracts[engine].sessions.moved
-  let at = dirname(path)
-  while (basename(at) !== folder && dirname(at) !== at) at = dirname(at)
-  const typed = dirname(at), home = real(typed)
+  const typed = typedHome(engine, path)
+  if (typed === null) return null
+  const home = real(typed)
   return home !== null && home === real(from) ? transcriptIn(path, typed, to) : null
 }
 
-/** The home of the Claude Code conversation at [path], of those the person added, as their list spells it; null for any other.
- *  A hook can name any path: it only picks from the list, and is no home to launch by itself. */
-async function addedHomeOf(path: string): Promise<string | null> {
-  const added = [...readLinkedPaths()], written = added.filter((home) => transcriptIn(path, home, home) !== null)
-  const homes = written.length ? written : added, there = await Promise.all(homes.map(answers))
-  return homes.find((home, i) => there[i] && carried('claude', path, home, home) !== null && claudeHomeListed(home)) ?? null
+/** [typed], whose real path is [at], as the person's list of added homes spells it; null for a folder not on it. A folder
+ *  the person made stays on that list when it leaves their accounts, and still resumes there. A hook can name any path:
+ *  it only picks from the list, and is no home to launch by itself. */
+async function listedAs(typed: string, at: string | null): Promise<string | null> {
+  if (claudeHomeListed(typed)) return typed
+  if (at === null) return null
+  const added = [...readLinkedPaths()], there = await Promise.all(added.map(answers))
+  return added.find((home, i) => there[i] && real(home) === at && claudeHomeListed(home)) ?? null
+}
+
+/**
+ * [session] in the home its conversation is in. The row of a Claude Code started by hand names no home, whichever it was
+ * given (`CLAUDE_CONFIG_DIR=<folder> claude`): relaunched as it was, it opened on System default, where its conversation
+ * is not, and a restart began a new one there (#5751). So its conversation's path says which, by its text: the folder it
+ * was started with is the one above `projects`. Never by the conversation's real path: an added account's `projects` is a
+ * link to System default's (#5844), so that path is under System default's whichever account wrote it. 'unknown': a
+ * folder that is neither System default nor on the person's list; 'not-answering': the computer one of them is on does not
+ * answer. [what] names the operation in the log, which says the home's kind alone, never its path.
+ */
+export async function inItsHome(session: RegisteredSession, what: 'restart' | 'resume' | 'restore'): Promise<RegisteredSession | 'unknown' | 'not-answering'> {
+  const { transcriptPath } = session
+  if (session.engine !== 'claude' || session.claudeHome || !transcriptPath) return session
+  // The environment the launch reads its homes from, as it reads it. Unread, the launch waits for it too.
+  const environment = await launchEnvironment()
+  if (!environment) return session
+  let projects: string
+  // One with no absolute HOME has no homes to read: the launch waits for one too, and says why (engines/nativeLaunch.ts).
+  try {
+    projects = nativeHookLocations(Object.fromEntries(Object.entries(environment).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined))).CLAUDE_PROJECTS_DIR
+  } catch { return session }
+  if (within(projects, transcriptPath)) return session
+  const typed = typedHome('claude', transcriptPath), standard = dirname(projects)
+  let at: string | null = null
+  if (typed !== null) {
+    if ((await Promise.all([standard, typed, dirname(transcriptPath)].map(answers))).includes(false)) return 'not-answering'
+    // System default's, named through a link, in other letters, or by a Windows short name: the home folders are compared,
+    // never their projects, which are one folder for an added account.
+    at = real(typed)
+    if (at !== null && at === real(standard)) return session
+  }
+  const home = typed === null ? null : await listedAs(typed, at)
+  console.log(`[${what}] ${sid(session.agentId)} · home · ${home === null ? 'unknown' : 'added'}`)
+  return home === null ? 'unknown' : rowWith(session, { home, transcriptPath })
+}
+
+/** Why a restore holds a harness whose home [inItsHome] found 'not-answering': its account folder is away, not the folder
+ *  it works in, which answered. */
+export const HOME_HELD = 'The computer this agent\'s account folder is on does not answer. It starts by itself once it does.'
+
+/** What the person is told of a conversation in no home [inItsHome] can tell, with the [verb] Harness can't do there. */
+export const unknownHome = (verb: 'restart' | 'resume'): string =>
+  `This conversation is in a Claude Code folder that isn't one of your accounts, so Harness can't ${verb} it. Open it there by hand.`
+
+/** Why a [verb] of a harness [inItsHome] could not place was refused. */
+export function homeRefusal(home: 'unknown' | 'not-answering', verb: 'restart' | 'resume'): Refusal {
+  return home === 'not-answering' ? notAnswering() : unsupported(unknownHome(verb))
 }
 
 /** [session] as [facts] make it. */
@@ -173,9 +232,12 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!current()) return changed()
   if (!newHomeAnswers) return notAnswering()
 
+  // The way back is to the home its conversation is in, which a Claude Code started by hand has no word of in its row.
+  const own = await inItsHome(session, 'restart')
+  if (!current()) return changed()
+  if (typeof own === 'string') return homeRefusal(own, 'restart')
   const authority = { id: session.agentId, current }
-  let own = session
-  let old = await deps.native(engine, own, authority)
+  const old = await deps.native(engine, own, authority)
   if (!current()) return changed()
   if (!old.ok) return refuse(old.error, old.detail)
   const next = await deps.native(engine, rowWith(session, { home: ask.home, transcriptPath }), authority)
@@ -183,22 +245,11 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!next.ok) return refuse(next.error, next.detail)
 
   // The homes the two launches really run in: a row and a request may each leave the default unnamed.
-  let from = homeIn(engine, old.launch.environment)
+  const from = homeIn(engine, old.launch.environment)
   const to = homeIn(engine, next.launch.environment)
   const allAnswer = await answers(from) && await answers(to) && await answers(dirname(transcriptPath))
   if (!current()) return changed()
   if (!allAnswer) return notAnswering()
-  // The row of a Claude Code started by hand names no home, whichever it was given: its conversation is in it.
-  if (engine === 'claude' && !session.claudeHome && carried(engine, transcriptPath, from, from) === null) {
-    const home = await addedHomeOf(transcriptPath)
-    if (!current()) return changed()
-    if (home === null) return notInItsHome()
-    own = rowWith(session, { home, transcriptPath })
-    old = await deps.native(engine, own, authority)
-    if (!current()) return changed()
-    if (!old.ok) return refuse(old.error, old.detail)
-    from = homeIn(engine, old.launch.environment)
-  }
   const oldLaunch = old.launch
   const realFrom = real(from), realTo = real(to)
   if (realFrom !== null && realFrom === realTo) return refuse('INVALID_HOME', 'This harness already runs in that home.')

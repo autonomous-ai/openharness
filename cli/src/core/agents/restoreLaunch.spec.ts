@@ -1,4 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LINKED_FILE } from '../../lib/claudeHomes.js'
+import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { LaunchOverridesResult } from '../../lib/launchOverrides.js'
 import { createRestoreLaunch } from './restoreLaunch.js'
@@ -9,7 +14,15 @@ import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { buildEngineCommandArgv } from '../../lib/engineLaunch.js'
 import { DID_NOT_START } from '../../lib/restoreAgents.js'
 import type { FolderAnswer } from '../../lib/folderCheck.js'
-import { FOLDER_HELD, WORKSPACE_GONE } from '../../lib/workspaceCheck.js'
+import { FOLDER_HELD, folderNotAnswering, FOLDER_NOT_ANSWERING, WORKSPACE_GONE } from '../../lib/workspaceCheck.js'
+
+/** The login shell's environment, as a launch reads it. */
+const shell = vi.hoisted(() => ({ environment: {} as Record<string, string> }))
+vi.mock('../../lib/workspaceCheck.js', async (real) => {
+  const actual = await real<typeof import('../../lib/workspaceCheck.js')>()
+  return { ...actual, folderNotAnswering: vi.fn(actual.folderNotAnswering) }
+})
+vi.mock('../../engines/kit/launchExecutable.js', async (real) => ({ ...await real<object>(), launchEnvironment: async () => ({ ...shell.environment }) }))
 
 const entry = { agentId: 'agent', sessionId: 'conversation', cwd: '/workspace' } as RegisteredSession
 const built: Extract<LaunchOverridesResult, { ok: true }> = { ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }
@@ -375,5 +388,50 @@ describe('a held first launch', () => {
     if (!('argv' in launched)) throw new Error('expected a launch')
     expect(launched.argv.filter(word => word.includes('rm -rf'))).toEqual([task])
     expect(launched.argv.at(-1)).toBe(task)
+  })
+})
+
+describe('a Claude Code started by hand on an account of its own, at boot (#5751)', () => {
+  let root: string
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'restore-own-home-'))
+    shell.environment = { HOME: join(root, 'home') }
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    vi.restoreAllMocks(); vi.mocked(folderNotAnswering).mockReset()
+    rmSync(root, { recursive: true, force: true })
+    rmSync(LINKED_FILE, { force: true })
+  })
+  /** Its row names no home, and its conversation is in [home]. */
+  const byHand = (home: string): RegisteredSession => {
+    const transcriptPath = join(home, 'projects', '-work', 'conversation.jsonl')
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, '{}\n')
+    return { ...entry, engine: 'claude', transcriptPath } as RegisteredSession
+  }
+
+  it('is launched in the home the person added that holds its conversation', async () => {
+    const { deps, build } = setup(), a = join(root, 'a'), row = byHand(a), current = () => true
+    linkClaudeProfile(a, 'machine-1')
+    expect(await build(row, { resumeSessionId: 'conversation', current })).toMatchObject({ argv: ['engine'] })
+    expect(deps.relaunchOverrides).toHaveBeenCalledWith(row, { ...row, claudeHome: a }, current)
+  })
+
+  it('in a home nobody added: fails in words, and nothing is launched', async () => {
+    const { deps, build } = setup()
+    expect(await build(byHand(join(root, 'stranger')), { resumeSessionId: 'conversation', current: () => true })).toEqual({ error: 'HOME_UNSUPPORTED',
+      detail: 'This conversation is in a Claude Code folder that isn\'t one of your accounts, so Harness can\'t resume it. Open it there by hand.' })
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
+    expect(deps.launch).not.toHaveBeenCalled()
+  })
+
+  it('whose conversation is on a computer that does not answer: held for its account folder, in words that name it, and nothing is launched', async () => {
+    const { deps, build } = setup(), row = byHand(join(root, 'a'))
+    vi.mocked(folderNotAnswering).mockImplementation(async (path) => path === dirname(row.transcriptPath!)
+      ? { ok: false, error: 'CWD_NOT_FOUND', detail: FOLDER_NOT_ANSWERING } : null)
+    expect(await build(row, { resumeSessionId: 'conversation', current: () => true })).toEqual({ held: 'folder', holdScope: 'workspace',
+      detail: 'The computer this agent\'s account folder is on does not answer. It starts by itself once it does.' })
+    expect(deps.relaunchOverrides).not.toHaveBeenCalled()
   })
 })

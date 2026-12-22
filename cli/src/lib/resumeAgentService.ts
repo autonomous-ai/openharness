@@ -1,4 +1,5 @@
 /** Exact-resume lifecycle shared by the daemon and its isolated acceptance tests. */
+import { homeRefusal, inItsHome } from '../core/agents/restartHome.js'
 import { transcriptSize, type RelaunchMarks } from '../core/transcripts/relaunch.js'
 import { isTerminalEngine } from '../engines/types.js'
 import { installedDsh } from '../dsh/installed.js'
@@ -291,11 +292,16 @@ export function createResumeAgentService(deps: ResumeAgentServiceDeps) {
       if (saved.dsh && !installedDsh(saved.dsh)) return { ok: false, error: 'INVALID_DSH', detail: 'Install this harness from the Harness Store before resuming it.' }
       if (!saved.cwd) return { ok: false, error: 'CWD_NOT_FOUND', detail: 'The saved project folder is no longer available.' }
       const cwd = saved.cwd
+      // Opened in the home its conversation is in, which a Claude Code started by hand has no word of in its row (#5751).
+      // Asked before the folder's own look: the one check after both says whether this resume is still current.
+      const own = await inItsHome(saved, 'resume')
       const refused = await folderNotAnswering(cwd)
       if (!current()) return resumeChanged
       if (refused) return refused
       const missing = workspaceMissing(cwd)
       if (missing) return missing
+      if (typeof own === 'string') return homeRefusal(own, 'resume')
+      saved = own
       // Only for an engine whose conversation IS a file. opencode, kilo, hermes and devin keep
       // theirs in a database, so they have no transcript to point at and demanding one here refused
       // a resume that works — after the harness had already been paused.
