@@ -1099,6 +1099,17 @@ describe('an account removed, with agents on it', () => {
     expect(logged).toContain('[accounts] claude switch · tap · done')
   })
 
+  // System default with the account's own sign-in is a place to go like any other (#5893): Remove moves its agent there too.
+  it('a running one, idle, where System default has the same sign-in: switched there, then the account goes', async () => {
+    people['claude default'] = people.work
+    const row = onWork('one', { active: true })
+    begin()
+    service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ ok: true })
+    expect(restarts).toEqual([['one', null]])
+    expect(await listed()).not.toContain(idOf('work'))
+  })
+
   it.each<[string, Look, Json]>([
     ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'working' }],
     ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'working' }],
@@ -2444,7 +2455,6 @@ describe('an agent that stops at its limit', () => {
       people = { 'claude default': signedIn(X), work: signedIn(X), spare: signedIn(Y) }
       usage = { 'claude default': { key: X, windows: [room(20)] }, work: { key: X, windows: [room(20)] }, spare: { key: Y, windows: [room(20)] } }
       begin().tell({ kind: 'running', session: agent })
-      expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['one'] })
       expect(await ask()).toMatchObject({ state: expect.stringMatching(/^(moving|done)$/) })
       await isMoved()
       expect(restarts.map(({ home: to, sessionId }) => [to, sessionId])).toEqual([[null, SESSION]])
