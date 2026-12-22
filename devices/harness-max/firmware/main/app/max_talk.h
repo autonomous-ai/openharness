@@ -17,6 +17,12 @@
 #define MAX_TALK_LEVEL_BINS 64        // quarter octaves of the envelope (1.5 dB), for a session's median
 #define MAX_TALK_WAVE_MS 100u         // at most one sample this often, while listening
 #define MAX_TALK_SILENCE_MS 10000u    // nothing heard this long after the mic opened: cancelled, nothing sent
+// Heard: the recorder's gate (pro_rec_heard), or this many wave samples at or over the speech envelope, in total. The
+// Max's mic is quieter than the Pro's, so speech dips under the gate's bar between words and it can miss a whole talk
+// (#5912). The band is 12 dB over the loudest room-floor median seen (1,024; minima 724-979), the start of level 12;
+// speech peaked at 7.8k-47k (Max USB log 2026-12-22, fw 0.0.7). 3 samples: 300 ms at one per MAX_TALK_WAVE_MS.
+#define MAX_TALK_SPEECH_ENVELOPE 4096u
+#define MAX_TALK_SPEECH_SAMPLES 3u
 #define MAX_TALK_CAP_S 600u           // the clock stops by 10:00 (usually 9:59: pro_voice.c's cap counts from the begin)
 #define MAX_TALK_NOTICE_MS 3000u
 #define MAX_TALK_NOTICE_BYTES 128     // cut on a codepoint; the view ends a longer one with an ellipsis
@@ -39,7 +45,8 @@ typedef struct { uint32_t n, min, median, max; } max_talk_levels_t;
 typedef struct {
     max_talk_phase_t phase;                        // Talk is on the glass while not IDLE
     bool begin_pending;                            // between max_talk_start's BEGIN and max_talk_begun
-    bool heard;                                    // speech seen while listening: the silence rule is off for this talk
+    bool heard;                                    // speech seen while listening (the gate or the speech samples): the
+                                                   // silence rule is off for this talk
     bool voice_gone;                               // a step took Talk down for its voice closed: a reply that read it
                                                    // open before pro_voice_tick closed it may still come, and shows
     bool result_arriving;                          // a reply is closing the voice: the step does nothing, leaving Talk
@@ -53,6 +60,7 @@ typedef struct {
     uint32_t clock_s;                              // the clock, frozen at the send
     uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;   // levels, 0..MAX_TALK_LEVELS - 1
     uint32_t level_n, level_min, level_max;        // this session's samples, kept after it ends for its log line
+    uint32_t speech_n;                             // its samples at or over MAX_TALK_SPEECH_ENVELOPE, until heard
     uint16_t level_bins[MAX_TALK_LEVEL_BINS];
     bool levels_taken;                             // its log line written (max_talk_levels_take)
     char notice[MAX_TALK_NOTICE_BYTES]; uint32_t notice_until; bool notice_on;
