@@ -45,7 +45,8 @@ export function readLinkedCodexHomes(): string[] {
   return read.state === 'ok' ? [...linkedIn(read.value)].filter(wellFormed) : []
 }
 
-/** Validate + resolve a folder path the same way for both linking and re-checking a saved one. */
+/** Validate + resolve a folder path the same way for both linking and re-checking a saved one: a Codex home's, and a Claude
+ *  home's as the core takes one (claudeHomes.ts claudeHomeListed). */
 export function resolveCodexHome(path: string): { path: string } | CodexHomeError {
   if (!wellFormed(path)) return { error: 'INVALID_PATH' }
   let st

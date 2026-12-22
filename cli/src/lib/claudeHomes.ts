@@ -13,13 +13,12 @@
  */
 
 import { createHash } from 'crypto'
-import { readdirSync, realpathSync, statSync } from 'fs'
+import { readdirSync, statSync } from 'fs'
 import { basename, join, posix, sep, win32 } from 'path'
 import { env } from '../config/env.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { accountHome } from './accountHome.js'
-import { listedCodexHome } from './codexHomes.js'
-import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
+import { listedCodexHome, resolveCodexHome } from './codexHomes.js'
 import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { hardenPrivateStateFileIfPresent, jsonArray, readState, requireState } from './secureState.js'
 
@@ -85,21 +84,10 @@ export function linkedPathsToChange(): Set<string> {
 
 const linkedIn = (list: unknown[]): Set<string> => new Set(list.filter((p): p is string => typeof p === 'string').slice(0, MAX_LINKED))
 
-/** Text no folder's path may be, as given or real: over 4096 characters, or with a control character. Asked here and by the
- *  links' looks (lib/claudeProfiles.ts, lib/codexProfiles.ts), which are async. */
+/** Text no folder's path may be, as given or real: over 4096 characters, or with a control character. Asked by the links'
+ *  looks (lib/claudeProfiles.ts, lib/codexProfiles.ts), which are async, as the core's in-line check asks it of both engines'
+ *  homes (codexHomes.ts resolveCodexHome). */
 export const pathRefused = (path: string): boolean => path.length > 4096 || CONTROL_CHARS_RE.test(path)
-
-/** A folder's real path, checked as the links and the list check one (lib/codexProfiles.ts realFolder), in line. */
-function resolveFolder(path: string): string | ClaudeProfileError {
-  if (!homeIsAbsolute(path) || pathRefused(path)) return { error: 'INVALID_PATH' }
-  try {
-    if (!statSync(path).isDirectory()) return { error: 'NOT_FOUND' }
-    const resolved = realpathSync(path)
-    return pathRefused(resolved) ? { error: 'INVALID_PATH' } : resolved
-  } catch {
-    return { error: 'NOT_FOUND' }
-  }
-}
 
 /** A folder found by its name is a profile once it holds one of these files. */
 export const PROFILE_FILES = ['.claude.json', 'settings.json']
@@ -157,8 +145,8 @@ export function claudeHomeListed(claudeHome: string, options: { home?: string; e
   const home = options.home ?? accountHome()
   if (!readLinkedPaths().has(claudeHome)
     && !(named(home, options.environment ?? process.env).includes(claudeHome) && holdsProfile(claudeHome))) return false
-  const real = resolveFolder(claudeHome)
-  return typeof real === 'string' && real !== resolveFolder(home)
+  const real = resolveCodexHome(claudeHome), own = resolveCodexHome(home)
+  return 'path' in real && real.path !== ('path' in own ? own.path : null)
 }
 
 /**
