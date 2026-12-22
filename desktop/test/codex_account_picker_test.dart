@@ -332,6 +332,42 @@ void main() {
     expect(daemon.created.single.keys, isNot(contains('codexHome')));
   });
 
+  // Nor one whose folder is gone: greyed as Settings and the Models menu grey an account nobody can use, with their why.
+  testWidgets('New Harness greys a Codex account whose folder is gone', (
+    tester,
+  ) async {
+    daemon.workState = 'missing';
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work',
+    )..useDesktopChoices(true);
+    addTearDown(box.dispose);
+    await _openNewHarness(tester, box);
+    expect(find.text('Folder not found'), findsOneWidget);
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(box.profileLabel, isNot('Work'));
+    expect(box.error, 'Folder not found');
+  });
+
+  testWidgets('New agent greys a Codex account whose folder is gone', (
+    tester,
+  ) async {
+    daemon.workState = 'missing';
+    await _openNewAgent(tester, app);
+    await tester.ensureVisible(_accountField);
+    await tester.tap(_accountField);
+    await tester.pumpAndSettle();
+    expect(find.text('Folder not found'), findsOneWidget);
+    await tester.tap(find.text('Work'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Account: System default'), findsOneWidget);
+  });
+
   testWidgets('New agent picks a Codex account by its name', (tester) async {
     await _openNewAgent(tester, app);
     expect(find.text('Account: System default'), findsOneWidget);
