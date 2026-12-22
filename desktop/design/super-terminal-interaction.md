@@ -355,9 +355,9 @@ Opening advanced options preserves the first task, permission mode, named new
 project, existing folder, or repository. A per-machine choice is retained when
 switching away and back. Successful creation consumes the saved first task.
 Escape/back from advanced options returns to the compact prompt with edits
-intact, including the chosen Codex profile. Default remains an explicit choice
-when selected. The profile is displayed beside the other creation defaults and
-is cleared when the target machine or agent changes.
+intact, including the chosen account. System default remains an explicit choice
+when picked. The account is shown by its name beside the other creation defaults
+and is cleared when the target machine or agent changes.
 Outside-click and keyboard dismissal share the compact prompt's pending-request
 guard, so a lost creation receipt cannot be silently discarded by a click.
 An unresolved advanced creation can return to the prompt with that receipt;
@@ -547,7 +547,7 @@ not across app restarts.
 context: another agent of the focused pane's kind with a fresh conversation.
 There is no prompt, as with ⇧⌘T — every answer is already on the agent's
 frame: its machine (its own or a relayed one), project folder, engine or
-harness, Codex profile, named agent, and permission mode. The clone is named
+harness, Codex account, named agent, and permission mode. The clone is named
 `<source> - clone`, opens as another tile in the current tab, and takes
 focus; the source is not touched, so a clone works while the source is busy
 or has no session yet, where a fork would wait or refuse. A terminal clones

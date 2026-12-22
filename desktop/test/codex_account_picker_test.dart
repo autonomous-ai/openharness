@@ -344,7 +344,8 @@ void main() {
       addTearDown(box.dispose);
       await _openNewHarness(tester, box);
       _expectNoFolders();
-      expect(find.text('System default'), findsOneWidget);
+      // Once in the list, once as the Account row's answer.
+      expect(find.text('System default'), findsNWidgets(2));
       expect(find.text('Work'), findsOneWidget);
       expect(box.agentSettingsFor('codex').map((row) => row.title), [
         'Permissions',

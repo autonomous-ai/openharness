@@ -1277,7 +1277,7 @@ class NewHarnessController extends ChangeNotifier {
         NewHarnessOption(
           id: defaultModelId,
           title: subscriptionLabel,
-          detail: '${_accountLabel ?? 'Default account'} on $machineLabel',
+          detail: '${_accountLabel ?? kSystemDefault} on $machineLabel',
           meta: switch (subscription?['status']) {
             final String status => status,
             _ => null,
@@ -1341,10 +1341,7 @@ class NewHarnessController extends ChangeNotifier {
   bool _profileChosen = false;
   String? get profileLabel => _base != 'codex'
       ? null
-      : _accountLabel ??
-            (_profileChosen
-                ? (_desktopChoices ? 'Default account' : 'Default')
-                : null);
+      : _accountLabel ?? (_profileChosen ? kSystemDefault : null);
 
   /// The account this harness starts on when nobody picks one, or null for the default one.
   EngineAccount? get _accountInUse {

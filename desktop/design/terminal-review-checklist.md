@@ -227,7 +227,7 @@ available by name in **Cmd-Shift-P** command search.
     the new agent should open at the original destination. The prompt explains
     conversation continuation versus a handoff when supported by the engine.
 25. **Clone Agent (⇧⌘N).** On an owned agent in Plan or Read-only mode, with a
-    Codex profile or a named agent if one is at hand. A new tile opens beside
+    Codex account or a named agent if one is at hand. A new tile opens beside
     it at once, named `<source> - clone`, in the same folder with the same mode
     (check the launch argv) and an empty conversation; the source is untouched
     and the tab count does not change. Works the same on a linked remote

@@ -221,11 +221,11 @@ void main() {
 
   for (final (dismiss, profile) in [
     ('escape', 'Work'),
-    ('outside', 'Default'),
+    ('outside', 'System default'),
     ('chooser', 'Work'),
   ]) {
     testWidgets(
-      'setup with $profile profile handles $dismiss without starting',
+      'setup with $profile account handles $dismiss without starting',
       (tester) async {
         newHarnessOpensInBox = true;
         addTearDown(() => newHarnessOpensInBox = false);
@@ -265,7 +265,7 @@ void main() {
         await tester.tap(
           find.byKey(
             ValueKey(
-              profile == 'Default'
+              profile == 'System default'
                   ? 'new-harness-option-${NewHarnessController.defaultProfileId}'
                   : 'new-harness-option-profile:/work/.codex-work',
             ),
@@ -360,7 +360,7 @@ void main() {
         );
         expect(
           request.payload['codexHome'],
-          profile == 'Default' ? null : '/work/.codex-work',
+          profile == 'System default' ? null : '/work/.codex-work',
         );
         connection.created();
         await tester.pumpAndSettle();

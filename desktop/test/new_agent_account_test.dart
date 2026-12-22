@@ -801,7 +801,7 @@ void main() {
           (each) => each.id == NewHarnessController.defaultProfileId,
         ),
       );
-      expect(box.profileLabel, 'Default account');
+      expect(box.profileLabel, 'System default');
       expect(
         (await box.create(), box.error),
         (NewHarnessOutcome.created, null),

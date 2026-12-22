@@ -491,7 +491,7 @@ void main() {
       for (final (name, message) in [
         ('model', 'Choose model: OpenAI'),
         ('approvals', 'Choose approval mode: Auto-approve'),
-        ('profile', 'Choose Codex account: Default account'),
+        ('profile', 'Choose Codex account: System default'),
       ]) {
         final tooltip = tester.widget<Tooltip>(
           find.descendant(of: _field(name), matching: find.byType(Tooltip)),
@@ -1312,7 +1312,7 @@ void main() {
       'Repo, office:/work/autonomous-harness',
       'Model, OpenAI',
       'Approvals, Auto-approve',
-      'Account, Default account',
+      'Account, System default',
     ]) {
       final node = tester.getSemantics(find.bySemanticsLabel(label));
       expect(node.getSemanticsData().hasAction(ui.SemanticsAction.tap), isTrue);

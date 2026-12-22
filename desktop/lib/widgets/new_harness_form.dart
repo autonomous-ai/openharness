@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:xterm/xterm.dart' show TerminalTheme;
 
+import '../accounts/account_lines.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import '../core/dsh_catalog.dart';
@@ -379,7 +380,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     _Row.branch => 'Branch',
     _Row.worktree => 'Worktree',
     _Row.approvals => 'Approvals',
-    _Row.profile => widget.desktop ? 'Account' : 'Profile',
+    _Row.profile => 'Account',
     _Row.start => box.actionLabel,
   };
 
@@ -395,8 +396,7 @@ class NewHarnessFormState extends State<NewHarnessForm> {
     _Row.branch => box.branchRowLabel,
     _Row.worktree => box.worktree ? '[x]' : '[ ]',
     _Row.approvals => box.modeLabel,
-    _Row.profile =>
-      box.profileLabel ?? (widget.desktop ? 'Default account' : 'Default'),
+    _Row.profile => box.profileLabel ?? kSystemDefault,
     _Row.start => box.checking ? box.pendingActionLabel : _label(row),
   };
 
