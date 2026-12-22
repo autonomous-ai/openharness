@@ -13,7 +13,7 @@ import { realpath, realpathSync } from 'fs'
 import { stat } from 'fs/promises'
 import { join, resolve, sep } from 'path'
 import { promisify } from 'util'
-import { answered } from '../accounts/answered.js'
+import { answered, isNoAnswer } from '../accounts/answered.js'
 import { env } from '../config/env.js'
 import { hostPlatform } from '../engines/kit/windowsFiles.js'
 import { pathRefused } from './claudeHomes.js'
@@ -27,7 +27,8 @@ export interface CodexProfile {
   label: string
 }
 
-/** The profiles a listing found; `complete` is false when discovery was cut off at its bound or failed. */
+/** The profiles a listing found; `complete` is false when discovery was cut off at its bound or failed, or a folder's look
+ *  didn't answer: one that may be there is missing from it. */
 export interface CodexProfileList {
   profiles: CodexProfile[]
   complete: boolean
@@ -134,33 +135,33 @@ const realpathLike = promisify(realpath)
 /**
  * A folder's real path, checked as the core checks one (claudeHomes.ts, resolveCodexHome), for either engine's link and list.
  * Each look goes through `answered`: a folder on a volume that doesn't answer would hold the accounts service as long as the
- * system waits, and is NOT_FOUND instead.
+ * system waits. It is `silent` instead: it may be there.
  */
-export async function realFolder(path: string): Promise<string | CodexHomeError> {
+async function lookAt(path: string): Promise<string | CodexHomeError | 'silent'> {
   if (!wellFormed(path)) return { error: 'INVALID_PATH' }
   try {
     if (!(await answered(path, () => stat(path))).isDirectory()) return { error: 'NOT_FOUND' }
     const real = await answered(path, () => realpathLike(path))
     return pathRefused(real) ? { error: 'INVALID_PATH' } : real
-  } catch {
-    return { error: 'NOT_FOUND' }
+  } catch (error) {
+    return isNoAnswer(error) ? 'silent' : { error: 'NOT_FOUND' }
   }
 }
 
-/** A folder to link, or a saved one checked again: its real path, with its name. */
-async function profileAt(path: string): Promise<CodexProfile | CodexHomeError> {
-  const real = await realFolder(path)
-  return typeof real === 'string' ? { path: real, label: profileLabel(real) } : real
+/** lookAt, for who asks only whether it is a folder now (a link, the Claude list): one that didn't answer is NOT_FOUND. */
+export async function realFolder(path: string): Promise<string | CodexHomeError> {
+  const real = await lookAt(path)
+  return real === 'silent' ? { error: 'NOT_FOUND' } : real
 }
 
 /** Link a folder as a Codex profile, persisted on this machine so it survives future requests. */
 export async function linkCodexProfile(path: string): Promise<CodexProfile | CodexHomeError> {
-  const profile = await profileAt(path)
-  if ('error' in profile) return profile
+  const real = await realFolder(path)
+  if (typeof real !== 'string') return real
   const linked = linkedPathsToChange()
-  linked.add(profile.path)
+  linked.add(real)
   writeLinkedPaths(linked)
-  return profile
+  return { path: real, label: profileLabel(real) }
 }
 
 /** Take a folder off the list, by the text it is listed as. With none, the list is not written. */
@@ -211,11 +212,13 @@ export async function listCodexProfiles(
     // A discovery failure must not hide linked/observed profiles that are still good.
   }
   const profiles = new Map<string, CodexProfile>()
-  // Each looked at without waiting on a disk that doesn't answer (realFolder): a folder there is left out of this list.
+  // Each looked at without waiting on a disk that doesn't answer (lookAt): a folder there is left out of this list, which is
+  // then not whole, as it may be there still.
   for (const path of candidates) {
-    const resolved = await profileAt(path)
+    const real = await lookAt(path)
+    if (real === 'silent') complete = false
     // A vanished folder or a malformed persisted entry must not be offered as a working profile.
-    if (!('error' in resolved)) profiles.set(resolved.path, resolved)
+    else if (typeof real === 'string') profiles.set(real, { path: real, label: profileLabel(real) })
   }
   return {
     profiles: [...profiles.values()].sort((a, b) => {
