@@ -418,29 +418,33 @@ class _ComputerAccounts extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _Line(engine.label, top: 0),
-            Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (accounts.left > 0)
-                  Semantics(
-                    container: true,
-                    liveRegion: true,
-                    child: Text(
-                      movingAgents(accounts.left),
-                      style: TextStyle(
-                        color: AppPalette.textSecondary,
-                        fontSize: 13,
-                        fontFeatures: AppFont.tabularFigures,
+            // Inset as the name is, so wrapped under it they start where it does.
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 4),
+              child: Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (accounts.left > 0)
+                    Semantics(
+                      container: true,
+                      liveRegion: true,
+                      child: Text(
+                        movingAgents(accounts.left),
+                        style: TextStyle(
+                          color: AppPalette.textSecondary,
+                          fontSize: 13,
+                          fontFeatures: AppFont.tabularFigures,
+                        ),
                       ),
                     ),
+                  OutlinedButton.icon(
+                    onPressed: adding == null ? () => add(engine) : null,
+                    icon: const Icon(LucideIcons.plus300, size: 20),
+                    label: Text(adding == place ? kAdding : kAddAccount),
                   ),
-                OutlinedButton.icon(
-                  onPressed: adding == null ? () => add(engine) : null,
-                  icon: const Icon(LucideIcons.plus300, size: 20),
-                  label: Text(adding == place ? kAdding : kAddAccount),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
