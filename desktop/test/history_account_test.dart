@@ -13,6 +13,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/swarm.dart';
 import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/usage/usage_account_key.dart';
@@ -233,6 +234,27 @@ class _Window {
         text.text.toPlainText(),
     ].join('\n');
   }
+
+  /// The words of the Recently closed row of the agent [id].
+  String closedRow(String id) {
+    final entry = app.closedHistory.whereType<ClosedAgent>().singleWhere(
+      (each) => each.agentId == id,
+    );
+    final line = find.byKey(ValueKey('swarm-search-line:${entry.historyId}'));
+    expect(line, findsOneWidget);
+    return [
+      for (final text in tester.widgetList<RichText>(
+        find.descendant(of: line, matching: find.byType(RichText)),
+      ))
+        text.text.toPlainText(),
+    ].join('\n');
+  }
+
+  /// Closes the pane of the agent [id], as its close button does.
+  Future<void> closeAgent(String id) async {
+    await app.closePane(app.panes.singleWhere((each) => each.agentId == id).id);
+    await settle();
+  }
 }
 
 void main() {
@@ -329,4 +351,42 @@ void main() {
     expect(window.row(studio, 'work'), endsWith('MacStudio · Client'));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'A Recently closed agent names its account while its computer knows it',
+    (tester) async {
+      final studio = _Computer('studio', [
+        _account('studio', 'default'),
+        _account('studio', 'work', number: 1, name: 'Work'),
+      ]);
+      final window = _Window(tester, [studio]);
+      await window.show();
+      await window.openAgent(studio, 'work', account: 'work');
+      await window.openAgent(studio, 'gone', account: 'work');
+      await window.openAgent(studio, 'stays');
+      await window.closeAgent('work');
+      await window.closeAgent('gone');
+      // Deleted on its computer: nothing tells its account any more.
+      studio.agents.remove('gone');
+      await window.app.handleEventForTest('studio', {
+        'type': 'agent_deleted',
+        'payload': {'agentId': 'gone'},
+      });
+      await window.settle();
+
+      await window.openHistory();
+      expect(
+        window.closedRow('work'),
+        endsWith('MacStudio · New Tab · Work · Recently closed'),
+      );
+      expect(window.closedRow('gone'), isNot(contains('Work')));
+      expect(window.closedRow('gone'), isNot(contains('System default')));
+
+      // Searching the account's name finds the row.
+      await tester.enterText(find.byType(TextField).last, 'Work');
+      await window.settle();
+      expect(window.closedRow('work'), contains('Work · Recently closed'));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
