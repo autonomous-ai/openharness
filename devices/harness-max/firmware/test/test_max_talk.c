@@ -240,23 +240,23 @@ static void test_silence_envelope(void)
     CHECK(listen_through(&t, RUNS(room)) == MAX_TALK_DO_CANCEL);
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
 
-    // A knock is one 10 ms read: the meter holds its peak and fades it 31/32 a read, over the band for 3 samples
-    // (12,000) or 7 (46,000), but never a sound held across a sample. Three knocks seconds apart are not speech.
+    // A knock is one 10 ms read: the meter holds its peak and fades it 31/32 a read, over the band for 5 samples
+    // (12,000) or 9 (46,000), but never a sound held across a sample. Three knocks seconds apart are not speech.
     const talk_run_t knocks[] = {{800, 500},   {12000, 10}, {800, 2490}, {46000, 10},
                                  {800, 2490},  {30000, 10}, {800, 4490}};
     CHECK(listen_through(&t, RUNS(knocks)) == MAX_TALK_DO_CANCEL);
     CHECK(t.phase == MAX_TALK_IDLE && !t.heard && t.silent == 1);
 
-    // The band's edge: 4,095 held all along never counts; 4,096 counts each sample it is held across, 3 in total.
-    const talk_run_t under[] = {{4095, 10000}};
+    // The band's edge: 2,047 held all along never counts; 2,048 counts each sample it is held across, 3 in total.
+    const talk_run_t under[] = {{2047, 10000}};
     CHECK(listen_through(&t, RUNS(under)) == MAX_TALK_DO_CANCEL && t.silent == 1);
     // A sample under the band ends a hold, though the next is over it again.
     talk_run_t sway[100];
-    for (unsigned k = 0; k < 100; k++) sway[k] = (talk_run_t){k % 2 ? 4095 : 4096, 100};
+    for (unsigned k = 0; k < 100; k++) sway[k] = (talk_run_t){k % 2 ? 2047 : 2048, 100};
     CHECK(listen_through(&t, RUNS(sway)) == MAX_TALK_DO_CANCEL && t.silent == 1);
-    const talk_run_t two[] = {{4096, 300}, {800, 9700}};
+    const talk_run_t two[] = {{2048, 300}, {800, 9700}};
     CHECK(listen_through(&t, RUNS(two)) == MAX_TALK_DO_CANCEL && t.silent == 1);
-    const talk_run_t three[] = {{4096, 300}, {800, 1000}, {4096, 200}, {800, 8500}};
+    const talk_run_t three[] = {{2048, 300}, {800, 1000}, {2048, 200}, {800, 8500}};
     CHECK(listen_through(&t, RUNS(three)) == MAX_TALK_DO_NOTHING && t.heard && t.silent == 0);
 
     // The count starts again with the next talk's mic: two held samples there and one here are not three.
@@ -517,9 +517,10 @@ static void test_traces(void)
     CHECK(hi == 15 && lo >= 12);   // loud: at the top
 }
 
-// A session's levels, for its one log line: the count, the least and greatest envelope, and the median to a quarter
-// octave (1.5 dB), the lower edge of its bin. Taken once, after the session has left listening; a session with no
-// sample has none; the next session starts them again when its mic opens.
+// A session's levels, for its two log lines: the count, the least and greatest envelope, the median to a quarter
+// octave (1.5 dB), the lower edge of its bin, and the series, its first 100 samples' levels in hex. Taken once, after
+// the session has left listening; a session with no sample has none; the next session starts them again when its mic
+// opens.
 static void test_levels_take(void)
 {
     max_talk_t t;
@@ -534,6 +535,7 @@ static void test_levels_take(void)
     CHECK(max_talk_tap(&t, false, false, 2000) == MAX_TALK_DO_SEND);
     // 400 is 2^8.64: its bin starts at 2^8.5, 362.
     CHECK(max_talk_levels_take(&t, &l) && l.n == 5 && l.min == 0 && l.max == 5000 && l.median == 362);
+    CHECK(strcmp(l.series, "15c05") == 0);   // 100 and 400 levels 1 and 5, 5,000 level 12
     CHECK(!max_talk_levels_take(&t, &l));   // once
 
     // The next session on the same Talk, its numbers its own: the mic's opening started them again.
@@ -546,7 +548,7 @@ static void test_levels_take(void)
         CHECK(max_talk_tick(&t, &v, 2600 + 100 * k) == MAX_TALK_DO_NOTHING);
     }
     CHECK(max_talk_tap(&t, true, false, 2900) == MAX_TALK_DO_CANCEL);
-    CHECK(max_talk_levels_take(&t, &l) && l.n == 2 && l.min == 2000 && l.max == 3000);
+    CHECK(max_talk_levels_take(&t, &l) && l.n == 2 && l.min == 2000 && l.max == 3000 && strcmp(l.series, "9b") == 0);
     // A Talk refused before its mic opens logs nothing again.
     CHECK(max_talk_start(&t, &A, false, 3500) == MAX_TALK_DO_BEGIN);
     max_talk_begun(&t, false, 3500);
@@ -559,12 +561,14 @@ static void test_levels_take(void)
     for (unsigned k = 0; k < 6000; k++) max_talk_tick(&t, &v, 10100 + 100 * k);
     max_talk_link_lost(&t);
     CHECK(max_talk_levels_take(&t, &l) && l.n == 6000 && l.min == 65535 && l.max == 65535 && l.median == 65535);
+    CHECK(strlen(l.series) == MAX_TALK_SERIES && strspn(l.series, "f") == MAX_TALK_SERIES);   // the first 100 only
 
     // A dead mic: all zeros, the median 0 too.
     listening(&t, 700000);
     for (unsigned k = 0; k < 20; k++) max_talk_tick(&t, &OPEN, 700100 + 100 * k);
     max_talk_drop(&t);
     CHECK(max_talk_levels_take(&t, &l) && l.n == 20 && l.min == 0 && l.median == 0 && l.max == 0);
+    CHECK(strcmp(l.series, "00000000000000000000") == 0);
 
     // A session sent before its first sample has none.
     listening(&t, 800000);

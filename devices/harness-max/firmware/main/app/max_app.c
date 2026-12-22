@@ -499,9 +499,12 @@ static void render_task(void *arg)
         const int text_n = max_feed_text_asks(&s_feed, now, texts);
         const uint32_t edge = max_feed_edge(&s_feed, now);   // the card's next take, dead time, retry or Clarify end
         unlock();
-        if (session_ended)
+        if (session_ended) {
             ESP_LOGI(TAG, "talk levels n=%" PRIu32 " min=%" PRIu32 " med=%" PRIu32 " max=%" PRIu32, levels.n, levels.min,
                      levels.median, levels.max);
+            // The silence rule's 10 s, a level a sample (#5912): at most 100 digits, well under the cable's line cut.
+            ESP_LOGI(TAG, "talk series %s", levels.series);
+        }
         if (todo == MAX_TALK_DO_CANCEL) pro_voice_end(false);   // the silence rule, or a voice with no Talk up
         for (int i = 0; i < text_n; i++) (void)pro_cable_needs_text(texts[i]);   // a lost one is asked once more
         if (ask) {

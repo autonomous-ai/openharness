@@ -17,13 +17,15 @@
 #define MAX_TALK_LEVEL_BINS 64        // quarter octaves of the envelope (1.5 dB), for a session's median
 #define MAX_TALK_WAVE_MS 100u         // at most one sample this often, while listening
 #define MAX_TALK_SILENCE_MS 10000u    // nothing heard this long after the mic opened: cancelled, nothing sent
+#define MAX_TALK_SERIES (MAX_TALK_SILENCE_MS / MAX_TALK_WAVE_MS)   // a session's first levels: the 10 s the rule judges
 // Heard: the recorder's gate (pro_rec_heard), or this many wave samples of a sound held at or over the speech envelope
 // across a whole sample (over it at the last sample too, and not only fading since), in total: about 300 ms of it at
-// one sample per MAX_TALK_WAVE_MS. A lone knock or pop never counts. The Max's mic is quieter than
-// the Pro's, so speech dips under the gate's bar between words and it can miss a whole talk (#5912). The band is
-// 12 dB over the loudest room-floor median seen (1,024; minima 724-979), the start of level 12; speech peaked at
-// 7.8k-47k (Max USB log 2026-12-22, fw 0.0.7).
-#define MAX_TALK_SPEECH_ENVELOPE 4096u
+// one sample per MAX_TALK_WAVE_MS. A lone knock or pop never counts. The Max's mic is quieter than the Pro's, so speech
+// dips under the gate's bar between words and it can miss a whole talk (#5912). The band is 6 dB over the loudest
+// room-floor median seen (1,024; minima 719-979), the start of level 10: speech medians on this mic were 2,435-2,896
+// and speech mostly sits at 1.5k-4k (Max USB log 2026-12-22). The first band, 4,096, sat at the gate's own bar and
+// missed Diego's speech on the device (#5912, 2026-12-22 03:37Z).
+#define MAX_TALK_SPEECH_ENVELOPE 2048u
 #define MAX_TALK_SPEECH_SAMPLES 3u
 // Held, not the fade of an earlier peak: over 4/5 of the last sample. The meter holds a peak and fades it 31/32 a 10 ms
 // read (voice_level_feed), to at most x0.728 in a sample's 10 reads, so a knock's fade never counts however loud; 4/5
@@ -45,9 +47,10 @@ typedef enum {
 // The voice, read under the Max's lock once a render step: pro_voice_open/_waiting/_start_pending, pro_rec_heard and
 // pro_rec_envelope.
 typedef struct { bool open, waiting, start_pending, heard; uint32_t envelope; } max_voice_t;
-// A Talk session's envelope, for its one log line: the samples, the least and greatest, and the median to a quarter
-// octave (its bin's lower edge). Numbers only: no audio is kept.
-typedef struct { uint32_t n, min, median, max; } max_talk_levels_t;
+// A Talk session's envelope, for its two log lines: the samples, the least and greatest, the median to a quarter
+// octave (its bin's lower edge), and its first MAX_TALK_SERIES samples' levels as hex digits, 0..f, NUL-terminated:
+// what the silence rule judged, step by step. Numbers only: no audio is kept.
+typedef struct { uint32_t n, min, median, max; char series[MAX_TALK_SERIES + 1]; } max_talk_levels_t;
 
 typedef struct {
     max_talk_phase_t phase;                        // Talk is on the glass while not IDLE
@@ -66,7 +69,8 @@ typedef struct {
     uint32_t mic_ms;                               // LISTENING began (the mic opened)
     uint32_t clock_s;                              // the clock, frozen at the send
     uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;   // levels, 0..MAX_TALK_LEVELS - 1
-    uint32_t level_n, level_min, level_max;        // this session's samples, kept after it ends for its log line
+    uint32_t level_n, level_min, level_max;        // this session's samples, kept after it ends for its log lines
+    uint8_t series[MAX_TALK_SERIES];               // its first samples' levels, as many as level_n counts up to this
     uint32_t speech_n, speech_last;                // its held samples at or over MAX_TALK_SPEECH_ENVELOPE, until
                                                    // heard, and the last sample's envelope
     uint16_t level_bins[MAX_TALK_LEVEL_BINS];
