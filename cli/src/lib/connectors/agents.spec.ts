@@ -36,13 +36,18 @@ vi.mock('../codexProfiles.js', async original => {
   }
 })
 
-// Pass-through, each discovery read held while [hold] is set: a stalled disk, without one in the test.
-const fsGate = vi.hoisted(() => ({ hold: null as Promise<void> | null }))
+// Pass-through, each read held while [hold] is set: a stalled disk, without one in the test. The reads held are kept, so
+// that a case's end lets them go and waits for them: one still held would leave `answered` (accounts/answered.ts) holding
+// its question, and a later case's look refused.
+const fsGate = vi.hoisted(() => ({ hold: null as Promise<void> | null, release: () => {}, held: [] as Promise<unknown>[] }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
-  const gated = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
-    if (fsGate.hold) await fsGate.hold
-    return call(...args)
+  const gated = <A extends unknown[], R>(call: (...args: A) => Promise<R>) => (...args: A): Promise<R> => {
+    const hold = fsGate.hold
+    if (!hold) return call(...args)
+    const answer = hold.then(() => call(...args))
+    fsGate.held.push(answer)
+    return answer
   }
   const fs = { ...actual, readdir: gated(actual.readdir), stat: gated(actual.stat), realpath: gated(actual.realpath),
     access: gated(actual.access), open: gated(actual.open) }
@@ -54,6 +59,27 @@ vi.mock('./store.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./store.js')>()
   return { ...actual, locked: vi.fn(actual.locked) }
 })
+
+/** Every read held until the case lets go, or ends. */
+function stall(): void {
+  fsGate.hold = new Promise((go) => { fsGate.release = go })
+}
+
+/** The real loop's turn: fake timers replace the global one. */
+const turn = setImmediate
+
+/** [promise], once settled, fake time running on meanwhile. A folder's look waits for a disk that doesn't answer on
+ *  `answered`'s timers, which start only once its real reads (the links on the way) are back: so the loop turns between
+ *  steps. Bounded: 60 s of fake time is past any wait of `answered`'s. */
+async function settled<T>(promise: Promise<T>): Promise<T> {
+  let done = false
+  promise.then(() => { done = true }, () => { done = true })
+  for (let step = 0; !done && step < 120; step++) {
+    await new Promise((go) => turn(go))
+    await vi.advanceTimersByTimeAsync(500)
+  }
+  return promise
+}
 
 let home: string
 let env: NodeJS.ProcessEnv
@@ -76,10 +102,12 @@ beforeEach(() => {
   resetProfileCache()
   resetDiscoveryForTests()
 })
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
   fsGate.hold = null
+  fsGate.release()
+  await Promise.allSettled(fsGate.held.splice(0))
   // A held read leaves its scan stuck: the next case must start its own.
   resetDiscoveryForTests()
   rmSync(home, { recursive: true, force: true })
@@ -168,7 +196,8 @@ describe('the Codex profile listing', () => {
 })
 
 // A listing cut off at discovery's 3 s bound is unknown, not empty: it takes nothing away, and a launch's listing and
-// lock wait together end inside the 5 s the core waits for it (#5388).
+// lock wait together end inside the 5 s the core waits for it (#5388). Past that bound, a listed folder on a disk that
+// doesn't answer holds the listing for `answered`'s wait, which is bounded: the look itself once held the thread (#5896).
 describe('connections on a cut-off Codex listing', () => {
   const NOT_LISTED = '[connections] profile home not listed in time; launched with what its config holds'
   let profile: string
@@ -186,20 +215,16 @@ describe('connections on a cut-off Codex listing', () => {
     mkdirSync(folder)
     writeFileSync(config, text)
     writePrivate(join(vault.root, 'projections.json'), { [`codex:${folder}`]: ['linear'] })
-    fsGate.hold = new Promise(() => {})
-    const synced = sync(vault, env, undefined, 'darwin')
-    await vi.advanceTimersByTimeAsync(3_000)
-    await synced
+    stall()
+    await settled(sync(vault, env, undefined, 'darwin'))
     expect(readFileSync(config, 'utf8')).toBe(text)
     expect(vault.file('projections.json')).toMatchObject({ [`codex:${folder}`]: ['linear'] })
   })
 
   it('a launch on a Codex home a cut-off listing does not hold writes nothing and says so in one line', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    fsGate.hold = new Promise(() => {})
-    const launched = syncProfileHome(vault, 'codex', profile, env)
-    await vi.advanceTimersByTimeAsync(3_000)
-    expect(await launched).toEqual([])
+    stall()
+    expect(await settled(syncProfileHome(vault, 'codex', profile, env))).toEqual([])
     expect(readFileSync(join(profile, 'config.toml'), 'utf8')).toBe('')
     expect(Object.keys(vault.file('projections.json'))).toEqual([])
     expect(warn).toHaveBeenCalledWith(NOT_LISTED)
@@ -207,11 +232,10 @@ describe('connections on a cut-off Codex listing', () => {
   })
 
   it('a launch waits for the lock what is left of 4.5 s after its listing, at most 3 s', async () => {
-    let release!: () => void
-    fsGate.hold = new Promise(resolve => { release = resolve })
+    stall()
     const launched = syncProfileHome(vault, 'codex', profile, env)
     await vi.advanceTimersByTimeAsync(2_000)
-    release()
+    fsGate.release()
     expect(await launched).toEqual(['linear'])
     expect(vi.mocked(locked).mock.calls.at(-1)![2]).toBe(2_500)
     await syncProfileHome(vault, 'claude', join(home, '.claude-work'), env)
@@ -220,10 +244,8 @@ describe('connections on a cut-off Codex listing', () => {
 
   it('keeps only a complete listing for 30 s', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    fsGate.hold = new Promise(() => {})
-    const launched = syncProfileHome(vault, 'codex', profile, env)
-    await vi.advanceTimersByTimeAsync(3_000)
-    expect(await launched).toEqual([])
+    stall()
+    expect(await settled(syncProfileHome(vault, 'codex', profile, env))).toEqual([])
     // The stuck read is gone: the next launch may list afresh.
     resetDiscoveryForTests()
     fsGate.hold = null

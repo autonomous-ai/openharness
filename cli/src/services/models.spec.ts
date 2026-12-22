@@ -26,8 +26,8 @@ import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { ensureManagedGrid, startGridPinRecheck } from '../lib/runtimeInstall.js'
 import { ApiConnections, apiConnectionsRequest } from '../lib/apiConnections.js'
 import { apiModelsRequest, apiTargetAnswer, refreshApiFor, rememberSavedApis } from '../lib/apiModels.js'
-import { linkClaudeProfile } from '../lib/claudeProfiles.js'
-import { listClaudeProfiles, profileId } from '../lib/claudeHomes.js'
+import { linkClaudeProfile, listClaudeProfiles } from '../lib/claudeProfiles.js'
+import { profileId } from '../lib/claudeHomes.js'
 import { linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { compactRuntimePickerModels, launchTarget, MODELS_REQUESTS, runtimeModelCatalog, startModels } from './models.js'
@@ -81,10 +81,10 @@ vi.mock('../lib/apiModels.js', () => ({
 }))
 vi.mock('../lib/claudeHomes.js', async (importOriginal) => ({
   profileId: (await importOriginal<typeof import('../lib/claudeHomes.js')>()).profileId,
-  listClaudeProfiles: vi.fn((observed: string[]) => observed.map((path) => ({ id: 'p', path, label: 'Claude' }))),
 }))
 vi.mock('../lib/claudeProfiles.js', () => ({
   linkClaudeProfile: vi.fn((path: string) => (path ? { profile: { id: 'p', path, label: 'Linked' } } : { error: 'INVALID_PATH' })),
+  listClaudeProfiles: vi.fn(async (observed: string[]) => observed.map((path) => ({ id: 'p', path, label: 'Claude' }))),
 }))
 vi.mock('../lib/codexProfiles.js', () => ({
   defaultCodexHome: () => '/home/me/.codex',
