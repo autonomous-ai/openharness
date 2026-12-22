@@ -166,8 +166,8 @@ class _CodexAccountFieldState extends State<CodexAccountField> {
                 SelectOption(
                   value: account.path,
                   label: account.label,
-                  note: account.signedOut ? kNotSignedIn : null,
-                  enabled: !account.signedOut,
+                  note: account.why,
+                  enabled: account.why == null,
                 ),
             ],
             onChanged: (value) => _select(choices[value]),

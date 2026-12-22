@@ -6,12 +6,7 @@ import '../accounts/accounts_models.dart';
 /// filesystem itself: discovery runs on that machine, which is what makes it work for a remote
 /// machine too. No credentials are copied — this is a path and a display label only.
 class LocalCodexProfile {
-  const LocalCodexProfile(
-    this.path,
-    this.label, {
-    this.id,
-    this.signedOut = false,
-  });
+  const LocalCodexProfile(this.path, this.label, {this.id, this.why});
 
   final String path;
   final String label;
@@ -19,8 +14,9 @@ class LocalCodexProfile {
   /// The account's id on that machine, or null from a CLI that says none.
   final String? id;
 
-  /// Nobody is signed in to the account: offered, but not to be picked, as the Desktop's other account pickers show one.
-  final bool signedOut;
+  /// Why nobody can pick the account now ([unusableLine]): offered greyed with it, never picked, as the Desktop's other
+  /// account pickers show one. Null: it can be.
+  final String? why;
 
   factory LocalCodexProfile.fromJson(Map<String, dynamic> json) =>
       LocalCodexProfile(
@@ -49,7 +45,7 @@ List<LocalCodexProfile> codexAccountFolders(
                 folder.path,
                 accountName(account),
                 id: account.id,
-                signedOut: account.state == AccountState.signedOut,
+                why: unusableLine(account),
               ),
   ];
 }

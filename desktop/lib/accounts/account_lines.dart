@@ -35,6 +35,15 @@ const kSystemDefault = 'System default';
 /// Why an account nobody is signed in to can't be picked: the Models menu's words, and every account picker's.
 const kNotSignedIn = 'Not signed in';
 
+const kFolderNotFound = 'Folder not found';
+
+/// Why nobody can pick [account] for an agent, as Settings and the Models menu grey it; null when somebody can.
+String? unusableLine(EngineAccount account) => account.canUse
+    ? null
+    : account.state == AccountState.signedOut
+    ? kNotSignedIn
+    : kFolderNotFound;
+
 /// An account as its row names it. One the person gave no name, or an email as its name, also says its number: that is
 /// what agents call it.
 String accountTitle(EngineAccount account) => account.isDefault
@@ -79,7 +88,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     case AccountState.apiKey:
       return 'Uses an API key';
     case AccountState.missing:
-      return 'Folder not found';
+      return kFolderNotFound;
     case AccountState.unknown:
       return "Couldn't check the sign-in";
     case AccountState.signedIn:
