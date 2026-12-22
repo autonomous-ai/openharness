@@ -573,6 +573,21 @@ describe('at a start, what an earlier release left (#5896)', () => {
     })
   })
 
+  // The start's run leaves a folder a stopped agent stays on where it is, which the person who asks Remove did not ask.
+  it("a person's Remove asked while the start's run on the same folder is under way waits for it, then runs its own", async () => {
+    const { account, folder, left } = await linkedTheirs('claude')
+    const rows = async () => [row({ agentId: 'stays', claudeHome: folder, active: false })]
+    const stays: Stays[] = [{ agentId: 'stays', why: 'history_apart', files: [] }]
+    const leaving = held(), service = folders()
+    const start = service.finishRemovals(rows, async () => { await leaving.promise; return { stays } })
+    await vi.waitFor(() => { expect(service.isLeaving(account.id)).toBe(true) }, WAIT)
+    const asked = service.remove(account.id, rows, async () => ({ stays }))
+    leaving.settle()
+    expect(await asked).toEqual({ ok: true, stays })
+    await start
+    expect([contents(folder), listed('claude', account.home)]).toEqual([left, false])
+  })
+
   it("a folder of the person's whose links can't be taken stays on the list as it was, said by its kind", async () => {
     const { account, folder } = await linkedTheirs('claude'), before = contents(folder)
     logged = []
