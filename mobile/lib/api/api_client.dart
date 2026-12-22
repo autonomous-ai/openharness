@@ -56,6 +56,26 @@ class ApiClient {
     return Map<String, dynamic>.from(unwrapApiResponse(response) as Map);
   }
 
+  /// The account's experiments, one choice for all its computers (backend/src/routes/experimentalSettings.ts): what
+  /// each is set to, which the server offers, and whose they are.
+  Future<Map<String, dynamic>> experimentalSettings() async {
+    final response = await _dio.get('/api/experimental-settings');
+    return Map<String, dynamic>.from(unwrapApiResponse(response) as Map);
+  }
+
+  /// Sets [feature] for [accountId], and answers as [experimentalSettings] does. The server refuses another account's.
+  Future<Map<String, dynamic>> setExperimentalSetting(
+    String accountId,
+    String feature,
+    bool enabled,
+  ) async {
+    final response = await _dio.patch(
+      '/api/experimental-settings',
+      data: {'accountId': accountId, 'feature': feature, 'enabled': enabled},
+    );
+    return Map<String, dynamic>.from(unwrapApiResponse(response) as Map);
+  }
+
   final AppConfig config;
   final AuthSession session;
   final AccessTokenSource? auth;
