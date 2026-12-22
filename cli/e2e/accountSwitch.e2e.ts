@@ -462,8 +462,10 @@ describe('claude: an account removed, with an agent whose background command run
     try {
       await agent.turn(`!background echo $$ > "${release}.pid"; while [ ! -e "${release}" ]; do sleep 0.2; done`)
       const pid = await until('the command', () => existsSync(`${release}.pid`) && Number(readFileSync(`${release}.pid`, 'utf8')))
+      // Its conversation as it was: Remove deletes the folder Harness made, the path it was read by (#5896).
+      const file = fileOf(agent.transcript(a))
       expect(await on!.remove(a)).toEqual({ ok: true })
-      await runsOn(agent, standard, before)
+      await runsOn(agent, standard, before, file)
       expect(IsolatedDaemon.alive(pid)).toBe(false)
       await agent.turn('after it')
       expect(agent.said(standard, 'after it')).toBe(1)
