@@ -693,6 +693,9 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
           ? entry.machineName
           : '${entry.machineName}:$project',
       branch: asking || branch == null || branch.isEmpty ? null : branch,
+      // Its account, as the Desktop's History names it: not where a question or a usage limit is the line, and a
+      // limit's names the account itself.
+      tail: asking ? null : row.account,
       detailColor: asking || question != null && entry.isWaiting
           ? tty.text
           : null,
