@@ -40,7 +40,8 @@ function openRouterKey(): string | undefined {
 const LATIN = /[^\P{L}\p{scx=Latin}]/u
 /**
  * A letter outside each voice language's scripts (#5955): gpt-4o-transcribe takes `language` as a hint, and answered a
- * vi clip in Thai. Script_Extensions lets ー and 々 pass for ja; marks, digits and punctuation are not letters.
+ * vi clip in Thai. Script_Extensions lets ー and its half-width form pass for ja; marks, digits and punctuation are not
+ * letters.
  */
 export const FOREIGN_LETTER = new Map<string, RegExp>([
   ['en', LATIN], ['vi', LATIN], ['es', LATIN], ['fr', LATIN], ['it', LATIN], ['de', LATIN],
