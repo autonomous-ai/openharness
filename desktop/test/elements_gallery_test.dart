@@ -1542,7 +1542,7 @@ class _Gallery extends StatelessWidget {
             'accounts',
             'Accounts: Switch accounts automatically, on, with agents left to '
                 'move; System default in use, one with its usage, one signed '
-                'out, one read with nothing said, one at its limit, one that is System default\'s too, and '
+                'out, one read with nothing said and paused, one at its limit, one that is System default\'s too, and '
                 'one signed in on another computer only; an old figure; the sign-in panel\'s '
                 'steps; the status bar\'s subscriptions, each account\'s percent, and the menu a click '
                 'opens; the account of the focused pane in its context, at '
@@ -1597,7 +1597,7 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'account-note',
-            'An agent\'s account under its pane\'s header: every state; then '
+            'An agent\'s account under its pane\'s header: every state, also with only paused accounts left; then '
                 '300 wide, and there at twice the text size',
             [
               for (final agent in _accountStates.keys)
@@ -1619,9 +1619,9 @@ class _Gallery extends StatelessWidget {
 }
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
-/// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit; a switch that waits,
-/// with commands its Now stops or can't count, goes on, may not have gone on (one that went through says nothing, #5852), or
-/// was made by a Now, also with a command that outlived it; and each reason for none.
+/// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit, or the others
+/// paused; a switch that waits, with commands its Now stops or can't count, goes on, may not have gone on (one that went
+/// through says nothing, #5852), or was made by a Now, also with a command that outlived it; and each reason for none.
 const _atMenu = 'at-menu';
 final _accountStates = () {
   // Within a day, and the same words whenever it runs.
@@ -1654,6 +1654,7 @@ final _accountStates = () {
     'alone': state('choice', to: null),
     _atMenu: state('choice', to: null),
     'none': state('none', to: 'full'),
+    'none-paused': {...state('none', to: null), 'paused': true},
     'waiting': state('waiting', stop: null),
     'waiting-commands': state('waiting', stop: null, commands: 2),
     'waiting-uncounted': {...state('waiting', stop: null), 'uncounted': true},
@@ -2077,6 +2078,7 @@ class _AccountsDaemon extends WsConn {
               name: 'Spare',
               email: 'grace',
               unavailable: true,
+              paused: true,
             ),
             _account(
               'full',
@@ -2123,6 +2125,7 @@ class _AccountsDaemon extends WsConn {
     String? sameAs,
     Duration read = Duration.zero,
     bool unavailable = false,
+    bool paused = false,
   }) {
     final now = DateTime.now();
     // Not a whole minute ahead, nor [read] a whole hour ago, so that a slow run reads the same.
@@ -2142,6 +2145,7 @@ class _AccountsDaemon extends WsConn {
       'limitedUntil': limited ? resets : null,
       'sameAs': sameAs,
       if (unavailable) 'usageUnavailable': true,
+      if (paused) 'paused': true,
       'usage': [
         if (used != null)
           {
