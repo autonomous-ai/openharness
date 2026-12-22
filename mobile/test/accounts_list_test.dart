@@ -1148,7 +1148,7 @@ void main() {
 
     test('says why its computer couldn\'t check it, in its computer\'s words (#6006)', () {
       const why =
-          "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh.";
+          "Codex may be waiting for keychain access. Allow it, then refresh.";
       expect(line(const [], state: 'unknown', unknownLine: why), why);
       expect(
         line([windowJson(61, at: _ago(minute))], unknownLine: why),

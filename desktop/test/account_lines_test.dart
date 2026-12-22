@@ -193,7 +193,7 @@ void main() {
     );
     // Why its computer couldn't check it is its computer's to say, word for word (#6006).
     const why =
-        "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh.";
+        "Codex may be waiting for keychain access. Allow it, then refresh.";
     expect(line(_account(state: AccountState.unknown, unknownLine: why)), why);
     expect(
       line(_account(unknownLine: why), _usage(4)),

@@ -150,7 +150,7 @@ describe('the list by label', () => {
     })
 
   it("an unknown one has its identity's line, which the service alone words, and the others none (#6006)", async () => {
-    const line = "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh."
+    const line = "Codex may be waiting for keychain access. Allow it, then refresh."
     const { claude } = world({
       accounts: [standard(), added('home', { name: 'Home' })],
       identities: { 'id-default': { state: 'unknown', unknownLine: line }, 'id-home': { state: 'unknown' } },

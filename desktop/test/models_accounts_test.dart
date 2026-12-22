@@ -716,7 +716,7 @@ void main() {
       'a Codex account its computer couldn\'t check says why, as its computer does',
       (tester) async {
         const why =
-            "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh.";
+            "Codex may be waiting for keychain access. Allow it, then refresh.";
         final studio = _studio()
           ..codex.addAll([
             {

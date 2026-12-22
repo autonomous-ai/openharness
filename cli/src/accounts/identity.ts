@@ -35,7 +35,7 @@ const STANDS_MS = 60_000
 /** What a Codex folder's unknown sign-in says on a Mac while the last status run there is one Harness ended (#6006): one
  *  that waits on a keychain prompt nobody answered is what we have seen hang (lib/engineAccount.ts). The apps' refresh
  *  reads it again. On Linux and Windows no cause is known, and the apps say their own plain line. */
-const KEYCHAIN_LINE = "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh."
+const KEYCHAIN_LINE = "Codex may be waiting for keychain access. Allow it, then refresh."
 
 interface Folder {
   kept?: { identity: Identity; at: number }

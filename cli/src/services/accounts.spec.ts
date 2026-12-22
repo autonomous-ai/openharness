@@ -473,7 +473,7 @@ describe('an account whose usage was read and said nothing (#5819)', () => {
 })
 
 describe("an account whose sign-in Codex didn't answer (#6006)", () => {
-  const LINE = "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh."
+  const LINE = "Codex may be waiting for keychain access. Allow it, then refresh."
   const shown = (engine: Json) => engine.accounts.map((row: Json) => [row.state, 'unknownLine' in row ? row.unknownLine : 'none'])
 
   it('carries its identity\'s line to the apps, and nothing where there is none', async () => {

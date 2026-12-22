@@ -370,7 +370,7 @@ describe('when the engine is asked', () => {
 })
 
 /** What a Codex folder's unknown sign-in says on a Mac while its last status run there is one Harness ended (#6006). */
-const KEYCHAIN = "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh."
+const KEYCHAIN = "Codex may be waiting for keychain access. Allow it, then refresh."
 
 describe('a Codex folder whose last status run Harness ended (#6006)', () => {
   /** [platform]'s reader, whose first Codex run there hung and was ended by Harness after its unknown. */

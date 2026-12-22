@@ -32,7 +32,7 @@ const frame = (id: string, over: Partial<Frame> = {}): Frame => ({
 })
 const used = (usedPercent: number, resetsAt: number | null) => ({ usedPercent, resetsAt })
 /** A service's line for a Codex sign-in that did not answer on a Mac (accounts/identity.ts). */
-const KEYCHAIN = "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh."
+const KEYCHAIN = "Codex may be waiting for keychain access. Allow it, then refresh."
 /** An account with room, read a minute ago. */
 const account = (label: string, over: Json = {}): Json => ({
   label, state: 'ready', fiveHour: used(7, at('19T17:10')), week: used(12, at('24T08:00')), readAt: NOW - MIN,

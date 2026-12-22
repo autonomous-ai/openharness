@@ -2338,9 +2338,7 @@ class _AccountsDaemon extends WsConn {
               'stuck',
               number: 1,
               state: 'unknown',
-              unknownLine:
-                  "Codex didn't answer. It may be waiting for keychain access: "
-                  'allow it, then refresh.',
+              unknownLine: 'Codex may be waiting for keychain access. Allow it, then refresh.',
             ),
           ],
         },

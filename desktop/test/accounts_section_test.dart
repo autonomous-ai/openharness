@@ -27,7 +27,7 @@ final _now = DateTime.fromMillisecondsSinceEpoch(1790000000000);
 
 /// What a Mac's daemon says of a Codex account whose sign-in check it ended (#6006).
 const _keychain =
-    "Codex didn't answer. It may be waiting for keychain access: allow it, then refresh.";
+    "Codex may be waiting for keychain access. Allow it, then refresh.";
 
 _Json _read(
   double used, {
