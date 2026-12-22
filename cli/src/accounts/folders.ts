@@ -356,11 +356,14 @@ export function createFolders({
     return { error: 'FOLDER_NOT_REMOVED' }
   }
 
-  /** [place]'s path off its list, then its record: dropped once its folder is gone, so that the next account made there is
-   *  a new one (store.ts `look`), and marked removed while its folder, [there] still, keeps the path taken. */
+  /** [place]'s record marked removed, then its path off its list, then the record dropped once its folder is gone, so that
+   *  the next account made there is a new one (store.ts `look`); while its folder, [there] still, keeps the path taken, the
+   *  record stays marked. Marked first, a removal cut short at any step after is one the next start finishes
+   *  ([finishRemovals]). */
   async function offTheList(place: Place, there: boolean): Promise<void> {
+    await store.remove(place.id)
     await lists.unlink(place.engine, place.home)
-    await (there ? store.remove(place.id) : store.forget(place.id))
+    if (!there) await store.forget(place.id)
     await forgetSetup(place)
   }
 
