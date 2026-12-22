@@ -250,7 +250,11 @@ describe('the Windows dial tools', () => {
         await ended('theirs')
         await ended('other')
       })).toBe('')
-      expect(log.mock.calls.flat()).toEqual([expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i)])
+      // These two among the lines, not alone: a runner opens windows of its own during a watch (wsl.exe on CI's ARM machines, #5779).
+      expect(log.mock.calls.flat()).toEqual(expect.arrayContaining([
+        expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i),
+        expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of powershell\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i),
+      ]))
     } finally {
       log.mockRestore()
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
