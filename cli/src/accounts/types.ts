@@ -86,7 +86,7 @@ export interface Heard {
 
 /** Why an agent was not switched, or what to know about its switch. */
 export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'signed_out' | 'busy' | 'waited' | 'disk' | 'went_back'
-  | 'lab_refused' | 'unsure' | 'stopped' | 'no_room' | 'history_apart' | 'not_ready'
+  | 'lab_refused' | 'unsure' | 'stopped' | 'no_room' | 'history_apart' | 'not_ready' | 'paused'
 
 /** Who asked, the first in this order going first: the person, an agent, the automatic setting. */
 export type SwitchBy = 'tap' | 'agent' | 'auto'

@@ -746,7 +746,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (from?.id === to) return { error: 'ALREADY_ON' }
     if (from && (await readNow(from)).state === 'apiKey') return { error: 'NO_ACCOUNTS' }
     if (!await canMove()) return { error: 'UNSUPPORTED' }
-    const no = await switcher.check(row, account, mayEnd)
+    const no = await switcher.check(row, account, mayEnd, 'tap')
     if (no) return { error: 'REFUSED', why: no.why, ...(no.until === undefined ? {} : { resetsAt: no.until }), ...(no.commands ? { commands: no.commands } : {}) }
     const taken = switcher.ask({ row, stop: null, to: account, by: 'tap', mayEnd, named: true })
     return 'error' in taken ? taken : { state: taken.state }

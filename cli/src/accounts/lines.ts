@@ -60,6 +60,7 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     lab_refused: (_, to) => `${ENGINES[engine]} can't continue this conversation on ${to || 'the other account'}`,
     history_apart: (from) => `History on another disk · Still on ${from || 'this account'}`,
     not_ready: (_, to) => `${to || 'The other account'} isn't ready yet · Try again`,
+    paused: (_, to) => `${to || 'The other account'} is paused`,
   }
   const line = show === 'refused' ? refused[why ?? 'unsure']
     : show === 'none' && parts.paused ? (from: string) => `${limit(from)} · Others are paused`
