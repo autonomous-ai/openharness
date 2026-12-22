@@ -213,9 +213,13 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final actions = _actions(context, engine, account);
+    final detail = [
+      if (account.paused) kPaused,
+      ?usageLine(account, accounts.usageOf(account), DateTime.now()),
+    ].join(' · ');
     return SettingsRow(
       title: accountTitle(account),
-      detail: usageLine(account, accounts.usageOf(account), DateTime.now()),
+      detail: detail.isEmpty ? null : detail,
       value: account.id == engine.newAgents ? kActive : null,
       onTap: actions.isEmpty
           ? null
@@ -244,7 +248,7 @@ class _ComputerAccounts extends StatelessWidget {
           label: useOnLabel(_name),
           onTap: () => unawaited(accounts.use(_id, account)),
         ),
-      if (!account.isDefault) ...[
+      if (!account.isDefault)
         PhoneSheetAction(
           icon: LucideIcons.pencil300,
           label: kRename,
@@ -263,6 +267,14 @@ class _ComputerAccounts extends StatelessWidget {
             );
           },
         ),
+      // Whose it is: System default's too. One with none is nobody's account to keep out.
+      if (account.key != null)
+        PhoneSheetAction(
+          icon: account.paused ? LucideIcons.play300 : LucideIcons.pause300,
+          label: account.paused ? kResume : kPause,
+          onTap: () => unawaited(accounts.pause(_id, account, !account.paused)),
+        ),
+      if (!account.isDefault) ...[
         // System default keeps the first place.
         if (place > 1)
           PhoneSheetAction(

@@ -65,6 +65,7 @@ class AgentAccountState {
     this.uncounted = false,
     this.stoppedTurn = false,
     this.survivors = 0,
+    this.paused = false,
   });
 
   final AgentAccountShow show;
@@ -88,6 +89,9 @@ class AgentAccountState {
 
   /// The background commands still running after a switch made at once.
   final int survivors;
+
+  /// Of [AgentAccountShow.none]: an account the person paused would have been offered.
+  final bool paused;
 
   /// Null also for a state or a reason that only a newer Harness knows: nothing is said then, and nothing is offered.
   static AgentAccountState? read(Object? value) {
@@ -117,6 +121,7 @@ class AgentAccountState {
       uncounted: value['uncounted'] == true,
       stoppedTurn: value['stoppedTurn'] == true,
       survivors: survivors > 0 ? survivors : 0,
+      paused: value['paused'] == true,
     );
   }
 
@@ -163,6 +168,7 @@ class AgentAccountState {
     uncounted: uncounted,
     stoppedTurn: stoppedTurn,
     survivors: survivors,
+    paused: paused,
   );
 
   Object get _all => (
@@ -176,6 +182,7 @@ class AgentAccountState {
     uncounted,
     stoppedTurn,
     survivors,
+    paused,
   );
 
   @override
@@ -338,6 +345,7 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.paused = false,
   });
 
   final String id;
@@ -367,24 +375,33 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// The person keeps it out of the next account an agent is moved to, on every computer.
+  final bool paused;
+
   /// Whether new agents can start on it there: not while nobody is signed in, or its folder is gone. System default can
   /// be also signed out: with no other, it is the only way back from an account whose folder is gone.
   bool get canUse =>
       state != AccountState.missing &&
       (state != AccountState.signedOut || isDefault);
 
-  EngineAccount named(String? name) => EngineAccount._(
-    id: id,
-    engine: engine,
-    isDefault: isDefault,
-    key: key,
-    number: number,
-    name: name,
-    state: state,
-    limitedUntil: limitedUntil,
-    usage: usage,
-    usageUnavailable: usageUnavailable,
-  );
+  EngineAccount named(String? name) => _with(name: name, paused: paused);
+
+  EngineAccount pausedAs(bool paused) => _with(name: name, paused: paused);
+
+  EngineAccount _with({required String? name, required bool paused}) =>
+      EngineAccount._(
+        id: id,
+        engine: engine,
+        isDefault: isDefault,
+        key: key,
+        number: number,
+        name: name,
+        state: state,
+        limitedUntil: limitedUntil,
+        usage: usage,
+        usageUnavailable: usageUnavailable,
+        paused: paused,
+      );
 
   static EngineAccount? _from(
     Object? value,
@@ -412,6 +429,7 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage._listFrom(value['usage'], now),
       usageUnavailable: value['usageUnavailable'] == true,
+      paused: value['paused'] == true,
     );
   }
 }

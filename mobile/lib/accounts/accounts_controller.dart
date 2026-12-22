@@ -70,7 +70,7 @@ class AccountsController extends ChangeNotifier {
   /// What each computer said of its accounts.
   final _lists = <String, _Computer>{};
 
-  /// Renames, moves and picks, until every computer has said them itself.
+  /// Renames, Pauses, moves and picks, until every computer has said them itself.
   final _changes = <_Change>[];
 
   /// Counts the questions about a list, so that of two answers the one asked for later is shown.
@@ -181,9 +181,6 @@ class AccountsController extends ChangeNotifier {
 
   /// [name] null takes the person's name off.
   Future<void> rename(String machineId, EngineAccount account, String? name) {
-    bool isIt(EngineAccount each, String machine) =>
-        each.key != null && each.key == account.key ||
-        machine == machineId && each.id == account.id;
     return _change(
       machineId,
       account.engine,
@@ -191,10 +188,36 @@ class AccountsController extends ChangeNotifier {
       target: account.key ?? (machineId, account.id),
       (engine, machine) => engine.having([
         for (final each in engine.accounts)
-          isIt(each, machine) ? each.named(name) : each,
+          _isSame(each, machine, account, machineId) ? each.named(name) : each,
       ]),
     );
   }
+
+  /// [paused]: [account] is kept out of the next account agents are moved to, on every computer.
+  Future<void> pause(String machineId, EngineAccount account, bool paused) {
+    return _change(
+      machineId,
+      account.engine,
+      {'action': 'pause', 'id': account.id, 'paused': paused},
+      target: ('pause', account.key ?? (machineId, account.id)),
+      (engine, machine) => engine.having([
+        for (final each in engine.accounts)
+          _isSame(each, machine, account, machineId)
+              ? each.pausedAs(paused)
+              : each,
+      ]),
+    );
+  }
+
+  /// Whether [each], as [machine] lists it, is [account] of [machineId]: by whose it is, or the row itself.
+  static bool _isSame(
+    EngineAccount each,
+    String machine,
+    EngineAccount account,
+    String machineId,
+  ) =>
+      each.key != null && each.key == account.key ||
+      machine == machineId && each.id == account.id;
 
   /// Moves [account] [by] places among the added ones of its engine, as they are shown now.
   Future<void> move(String machineId, EngineAccount account, int by) async {
@@ -694,7 +717,7 @@ class _Computer {
   bool changeFailed = false;
 }
 
-/// A rename, a move or a pick, shown on every computer that has the account until that computer has said it itself.
+/// A rename, a Pause, a move or a pick, shown on every computer that has the account until that computer has said it itself.
 class _Change {
   _Change({
     required this.machineId,
@@ -729,7 +752,7 @@ class _Change {
       listEquals(_said(engine), _said(on(engine, machineId)));
 
   static List<Object?> _said(EngineAccounts engine) => [
-    for (final each in engine.accounts) (each.id, each.name),
+    for (final each in engine.accounts) (each.id, each.name, each.paused),
   ];
 }
 
