@@ -175,6 +175,22 @@ describe('a change made here', () => {
     expect(lines).toEqual({ opened: 8, closed: 8 })
   })
 
+  it('a Pause reaches the other store, and a Resume after it; an older computer that sends the record without it keeps it', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    studio.exchange.send({ shared: await studio.store.pause('claude', W, true) })
+    await quiet(studio)
+    expect([[...macbook.store.paused('claude')], macbook.store.shared()]).toEqual([[W], studio.store.shared()])
+    // An older computer drops a field it doesn't know, and sends its record with its own later rename.
+    const { paused: _paused, ...older } = studio.store.shared()[0]
+    macbook.exchange.send({ shared: [{ ...older, name: { value: 'Work', at: now + 1 } }] })
+    await quiet(macbook)
+    expect(studio.store.shared()).toEqual([{ ...older, name: { value: 'Work', at: now + 1 }, paused: { value: true, at: now } }])
+    now += MINUTE
+    studio.exchange.send({ shared: await studio.store.pause('claude', W, false) })
+    await quiet(studio)
+    expect([[...macbook.store.paused('claude')], macbook.store.shared()]).toEqual([[], studio.store.shared()])
+  })
+
   it('a hundred readings of one spent window are one send', async () => {
     const studio = computer('studio'); computer('macbook')
     for (let i = 0; i < 100; i++) {

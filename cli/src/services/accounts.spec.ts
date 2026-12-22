@@ -809,11 +809,66 @@ describe('a change', () => {
     expect([answer.newAgents, ...rows(answer, 'inUse')]).toEqual([idOf('a'), [false], [true]])
   })
 
+  describe('a Pause', () => {
+    const sent = () => other.sent.flatMap((each) => each.shared ?? [])
+
+    it('the list says paused: true, and after Resume the field is left out; each goes to the others', async () => {
+      link('a'); link('b')
+      people = { a: signedIn(X), b: signedIn(Y) }
+      other.answer = holds([])
+      const service = started()
+      await list(service)
+      await vi.waitFor(() => expect(sent().map((each) => each.key)).toEqual([X, Y]))
+      other.sent = []
+      const paused = claude(await update(service, { action: 'pause', id: idOf('a'), paused: true }))
+      expect(rows(paused, 'id', 'paused')).toEqual([[idOf('claude default'), undefined], [idOf('a'), true], [idOf('b'), undefined]])
+      expect(rows(await list(service), 'id', 'paused')).toEqual(rows(paused, 'id', 'paused'))
+      await vi.waitFor(() => expect(sent()).toContainEqual(expect.objectContaining({ key: X, paused: { value: true, at: NOW } })))
+      now += MINUTE
+      const resumed = claude(await update(service, { action: 'pause', id: idOf('a'), paused: false }))
+      expect(resumed.accounts.map((row: Json) => 'paused' in row)).toEqual([false, false, false])
+      await vi.waitFor(() => expect(sent()).toContainEqual(expect.objectContaining({ key: X, paused: { value: false, at: NOW + MINUTE } })))
+    })
+
+    it('of an account signed out is of the account its row still shows', async () => {
+      link('a')
+      people = { a: signedIn(X) }
+      const service = started()
+      await list(service)
+      people = { a: { state: 'out' } }
+      await list(service)
+      expect(rows(claude(await update(service, { action: 'pause', id: idOf('a'), paused: true })), 'key', 'state', 'paused')).toEqual([
+        [null, 'out', undefined], [X, 'out', true],
+      ])
+    })
+
+    it('of System default signed in, with no record, makes its record', async () => {
+      people = { 'claude default': signedIn(W) }
+      other.answer = holds([])
+      const service = started()
+      await list(service)
+      const answer = claude(await update(service, { action: 'pause', id: idOf('claude default'), paused: true }))
+      expect(rows(answer, 'id', 'key', 'number', 'paused')).toEqual([[idOf('claude default'), W, null, true]])
+      await vi.waitFor(() => expect(sent()).toContainEqual({
+        engine: 'claude', key: W, place: { value: expect.any(Number), at: 0 }, number: { value: 1, at: NOW }, paused: { value: true, at: NOW },
+      }))
+    })
+
+    it('of a folder nobody signed in to is no request', async () => {
+      link('a')
+      const service = started()
+      await list(service)
+      expect(await update(service, { action: 'pause', id: idOf('a'), paused: true })).toEqual({ error: 'INVALID_REQUEST' })
+    })
+  })
+
   it.each([
     [{ engine: 'gemini', action: 'dismiss' }, 'INVALID_REQUEST'], [{ action: 'paint' }, 'INVALID_REQUEST'], [{ action: 'order' }, 'INVALID_REQUEST'],
     [{ action: 'order', ids: [1] }, 'INVALID_REQUEST'], [{ action: 'order', ids: ['x', 'x'] }, 'INVALID_REQUEST'], [{ action: 'order', ids: ['x'] }, 'NOT_FOUND'],
     [{ action: 'rename', name: 'Work' }, 'INVALID_REQUEST'], [{ action: 'rename', id: 'x' }, 'INVALID_REQUEST'], [{ action: 'rename', id: 'x', name: 'n'.repeat(400) }, 'INVALID_REQUEST'],
     [{ action: 'rename', id: 'x', name: null }, 'NOT_FOUND'], [{ action: 'use' }, 'INVALID_REQUEST'], [{ action: 'use', id: 'x' }, 'NOT_FOUND'],
+    [{ action: 'pause', paused: true }, 'INVALID_REQUEST'], [{ action: 'pause', id: 'x' }, 'INVALID_REQUEST'],
+    [{ action: 'pause', id: 'x', paused: 'yes' }, 'INVALID_REQUEST'], [{ action: 'pause', id: 'x', paused: true }, 'NOT_FOUND'],
   ])('%j is %s', async (payload, error) => {
     expect(await update(started(), payload)).toEqual({ error })
   })
