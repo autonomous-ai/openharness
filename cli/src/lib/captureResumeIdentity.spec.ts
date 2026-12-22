@@ -142,11 +142,13 @@ it('holds an explicit file-backed resume whose announced conversation is unavail
   await expect(captureResumeIdentity(row)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
   expect(findLiveSession).not.toHaveBeenCalled()
 })
-it('prefers current Claude native metadata to old resume argv', async () => {
+it('prefers current Claude native metadata to old resume argv, read with the process\'s own start ticks', async () => {
+  // Claude Code on Linux names its start in clock ticks, which only the process's own ticks read (#5902).
+  row.processIdentity!.startTicks = 29_114_338
   vi.mocked(resumeSessionId).mockReturnValue('old')
   vi.mocked(processSessionEvidence).mockResolvedValue({ session: { sessionId: 'current', transcriptPath: '/current' }, verify: vi.fn() })
   expect(await captureResumeIdentity(row)).toMatchObject({ sessionId: 'current' }); expect(findResumedTranscript).not.toHaveBeenCalled()
-  expect(processSessionEvidence).toHaveBeenCalledWith('claude', 77, '/work', Date.parse(row.processIdentity!.startMarker), expect.anything())
+  expect(processSessionEvidence).toHaveBeenCalledWith('claude', 77, '/work', Date.parse(row.processIdentity!.startMarker), expect.anything(), 29_114_338)
 })
 it('captures a unique fresh session before its first hook arrives', async () => {
   vi.mocked(findLiveSession).mockResolvedValue({ sessionId: 'new', transcriptPath: '/new' })
@@ -159,7 +161,7 @@ it('passes a start marker it cannot read on as no time', async () => {
   row.processIdentity!.startMarker = 'unreadable'
   vi.mocked(processRows).mockResolvedValue([{ ...row.processIdentity!, args: 'claude', parentPid: 1 }])
   expect(await captureResumeIdentity(row)).toBe(row)
-  expect(processSessionEvidence).toHaveBeenCalledWith('claude', 77, '/work', NaN, expect.anything())
+  expect(processSessionEvidence).toHaveBeenCalledWith('claude', 77, '/work', NaN, expect.anything(), undefined)
   expect(findLiveSession).toHaveBeenCalledWith('claude', '/work', NaN, expect.anything())
 })
 it.each(['claude', 'codex'] as const)('does not give an unbound %s fork its parent from the recent-file pool', async engine => {

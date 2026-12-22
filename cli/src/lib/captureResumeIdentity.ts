@@ -54,7 +54,8 @@ export async function captureResumeIdentity(session: RegisteredSession, platform
   if (!live) { await owner.verify(); return session }
   const explicit = resumeSessionId(session.engine, live.args, live.nativeArgv)
   // An engine whose process names its own session in a record (Claude Code's, removed at exit) is read now.
-  const claim = await processSessionEvidence(session.engine, expected.pid, session.cwd, startMarkerMs(expected.startMarker) ?? NaN, budget)
+  const claim = await processSessionEvidence(session.engine, expected.pid, session.cwd, startMarkerMs(expected.startMarker) ?? NaN, budget,
+    expected.startTicks)
   const native = claim.session
   // Once a conversation is seen (a native record, a resume on the command line, one found live), a failure to read it
   // holds it: a close of a harness still starting may stop one whose conversation was never seen, never this one.

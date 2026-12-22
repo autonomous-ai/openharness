@@ -788,6 +788,17 @@ describe('an account picked by name', () => {
   const reset = NOW + 3 * HOUR
   const pick = (name: string, over: Partial<Want> = {}): Partial<Want> => ({ to: account(name), named: true, stop: null, ...over })
 
+  // Two folders of one sign-in are two accounts: the agent leaves the one it is on, which can then be removed (#5893).
+  it('takes an idle agent to another folder of the same sign-in, with its conversation', async () => {
+    await start('b', 'c')
+    agent('agent-1', { lines: '' })
+    signedIn.set('c', signedIn.get('default')!)
+    expect(await switcher.check(rowOf(), account('c'), 0)).toBeNull()
+    expect(await switched(pick('c'))).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('c'))
+    expect(switcher.state('agent-1')).toEqual({ show: 'moved', from: id('default'), to: id('c') })
+  })
+
   it('takes an idle agent that is at no limit, with no message', async () => {
     await start('b', 'c')
     agent('agent-1', { lines: '' })
@@ -805,7 +816,11 @@ describe('an account picked by name', () => {
     ['in a folder that doesn\'t answer', { why: 'busy' }, () => { signedIn.set('b', { state: 'unknown' }) }],
     ['one that can\'t be asked', { why: 'busy' }, () => { signedIn.set('b', failure('EIO')) }],
     ['on a key', { why: 'busy' }, () => { signedIn.set('b', { state: 'apiKey' }) }],
-    ['the one it is on', { why: 'busy' }, () => { signedIn.set('b', signedIn.get('default')!) }],
+    // The same sign-in in another folder: its limit is the login's (#5893).
+    ['of the same sign-in, at its limit', { why: 'no_room', until: reset }, () => {
+      signedIn.set('b', signedIn.get('default')!)
+      return store.cool([{ engine: 'claude', key: keyOf('default'), window: 'seven_day', until: reset, hitAt: NOW }], now)
+    }],
     ['spent by its fresh reading', { why: 'no_room', until: reset }, () => { usage.set('b', async () => [window(100, { resetsAt: reset })]) }],
     ['cooling down', { why: 'no_room', until: reset }, () => store.cool([{ engine: 'claude', key: keyOf('b'), window: 'seven_day', until: reset, hitAt: NOW }], now)],
   ])('that is %s is refused: nothing is copied, and no other is taken', async (_, no, happens) => {

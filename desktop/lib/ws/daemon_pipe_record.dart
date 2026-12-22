@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/harness_home.dart';
 import '../core/home_dir.dart';
+import '../core/runtime_platform.dart';
 
 /// The daemon's Windows pipe, as the core records it, and the token that
 /// proves it (CLI `lib/daemonRecord.ts`, `lib/windows/pipeAuth.ts`).
@@ -58,7 +59,7 @@ String? defaultDaemonDataDir({
   bool? isWindows,
   HomeLook? look,
 }) {
-  final env = environment ?? Platform.environment;
+  final env = environment ?? RuntimePlatform.environment;
   final windows = isWindows ?? Platform.isWindows;
   final context = windows ? p.windows : p.posix;
   final override = env['ADAPTER_DATA_DIR'];

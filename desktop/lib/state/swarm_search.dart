@@ -403,9 +403,8 @@ class SwarmSearchController extends ChangeNotifier {
     final own = _ownAccount;
     if (own == null) return true;
     if (own.state == AccountState.apiKey) return false;
-    if (own.key == null) return own.state == AccountState.unknown;
-    // The same one in a second folder.
-    return account.state != AccountState.signedIn || account.key != own.key;
+    // The same sign-in in a second folder is another account, which the pane can go to and so leave its own (#5893).
+    return own.key != null || own.state == AccountState.unknown;
   }
 
   /// What a pick of [row]'s account does, as its button says it. Null: nothing, and it has no button.

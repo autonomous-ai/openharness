@@ -1427,8 +1427,9 @@ under the Accounts page's name in full (`System default · Personal`), which a s
 on a row selects it, and Return does what its button says. Who opened the picker decides what that is:
 
 - **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
-  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit,
-  uses an API key, or is the same one in a second folder; none does where the pane's own uses an API key.
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit
+  or uses an API key; none does where the pane's own uses an API key. The same sign-in in a second folder
+  is another account, so the pane can go there and its own can be removed.
   Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
   the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to
