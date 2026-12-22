@@ -62,7 +62,7 @@ describe('codexProfiles', () => {
     const { linkCodexProfile } = await loadModule()
     const folder = join(home, '.codex-linked')
     mkdirSync(folder)
-    expect(linkCodexProfile(folder)).toEqual({ path: folder, label: '.codex-linked' })
+    expect(await linkCodexProfile(folder)).toEqual({ path: folder, label: '.codex-linked' })
     const persisted = JSON.parse(readFileSync(join(dataDir, 'codex-profiles.json'), 'utf8'))
     expect(persisted).toEqual([folder])
   })
@@ -74,13 +74,13 @@ describe('codexProfiles', () => {
     const folder = join(home, '.codex-linked')
     mkdirSync(folder)
     disk.events = []
-    linkCodexProfile(folder)
+    await linkCodexProfile(folder)
     const renamed = disk.events.indexOf(`rename ${file}`)
     expect(renamed).toBeGreaterThanOrEqual(0)
     expect(disk.events.indexOf(`open ${dataDir}`, renamed)).toBeGreaterThan(renamed)
 
     chmodSync(file, 0o660)
-    expect(() => linkCodexProfile(join(home, '.codex-linked'))).toThrow('state file is group/world writable')
+    await expect(linkCodexProfile(join(home, '.codex-linked'))).rejects.toThrow('state file is group/world writable')
     expect(statSync(file).mode & 0o777).toBe(0o660)
   })
 
@@ -93,7 +93,7 @@ describe('codexProfiles', () => {
     const folder = join(home, '.codex-linked')
     mkdirSync(folder)
 
-    expect(linkCodexProfile(folder)).toEqual({ path: folder, label: '.codex-linked' })
+    expect(await linkCodexProfile(folder)).toEqual({ path: folder, label: '.codex-linked' })
 
     expect(readFileSync(`${file}.unreadable`, 'utf8')).toBe('["/a')
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([folder])
@@ -112,7 +112,7 @@ describe('codexProfiles', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     disk.failRead = file
     try {
-      expect(() => linkCodexProfile(folder)).toThrow('codex-profiles.json could not be read (EMFILE)')
+      await expect(linkCodexProfile(folder)).rejects.toThrow('codex-profiles.json could not be read (EMFILE)')
     } finally { disk.failRead = '' }
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([kept])
     expect(existsSync(`${file}.unreadable`)).toBe(false)
@@ -131,20 +131,53 @@ describe('codexProfiles', () => {
     writeFileSync(file, '["/a')
     expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([])
     expect(existsSync(`${file}.unreadable`)).toBe(false)
-    expect(() => linkCodexProfile(folder)).toThrow('state file is group/world writable')
+    await expect(linkCodexProfile(folder)).rejects.toThrow('state file is group/world writable')
     expect(readFileSync(file, 'utf8')).toBe('["/a')
   })
 
   it('linkCodexProfile refuses a folder that does not exist', async () => {
     const { linkCodexProfile } = await loadModule()
-    expect(linkCodexProfile(join(home, 'ghost'))).toEqual({ error: 'NOT_FOUND' })
+    expect(await linkCodexProfile(join(home, 'ghost'))).toEqual({ error: 'NOT_FOUND' })
+  })
+
+  it('unlinkCodexProfile drops the entry equal to path; with none, nothing is written', async () => {
+    const { linkCodexProfile, unlinkCodexProfile } = await loadModule()
+    const file = join(dataDir, 'codex-profiles.json')
+    const [a, b] = [join(home, '.codex-a'), join(home, '.codex-b')]
+    for (const folder of [a, b]) { mkdirSync(folder); await linkCodexProfile(folder) }
+
+    expect(await unlinkCodexProfile(a)).toEqual({ unlinked: true })
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([b])
+
+    const before = statSync(file)
+    expect(await unlinkCodexProfile(join(home, '.codex-c'))).toEqual({ unlinked: false })
+    const after = statSync(file)
+    expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs])
+  })
+
+  // A folder on a volume that is gone would hold the accounts service for as long as the system waits for it.
+  it('linkCodexProfile looks through answered: a folder that doesn\'t answer is NOT_FOUND, and nothing is written', async () => {
+    const dead = join(home, '.codex-dead')
+    mkdirSync(dead)
+    vi.doMock('../accounts/answered.js', async original => {
+      const actual = await original<typeof import('../accounts/answered.js')>()
+      return { ...actual, answered: <T>(path: string, ask: () => Promise<T>): Promise<T> =>
+        path === dead ? Promise.reject(actual.noAnswer()) : actual.answered(path, ask) }
+    })
+    try {
+      const { linkCodexProfile } = await loadModule()
+      expect(await linkCodexProfile(dead)).toEqual({ error: 'NOT_FOUND' })
+      expect(existsSync(join(dataDir, 'codex-profiles.json'))).toBe(false)
+    } finally {
+      vi.doUnmock('../accounts/answered.js')
+    }
   })
 
   it('listCodexProfiles returns a previously linked folder', async () => {
     const { linkCodexProfile, listCodexProfiles } = await loadModule()
     const folder = join(home, '.codex-linked')
     mkdirSync(folder)
-    linkCodexProfile(folder)
+    await linkCodexProfile(folder)
     // A link is a folder this machine knows (New Harness makes them).
     expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([{ path: folder, label: '.codex-linked' }])
   })
@@ -153,7 +186,7 @@ describe('codexProfiles', () => {
     const { linkCodexProfile, listCodexProfiles } = await loadModule()
     const folder = join(home, '.codex-linked')
     mkdirSync(folder)
-    linkCodexProfile(folder)
+    await linkCodexProfile(folder)
     rmSync(folder, { recursive: true, force: true })
     expect((await listCodexProfiles([], emptyDiscovery)).profiles).toEqual([])
   })
@@ -179,7 +212,7 @@ describe('codexProfiles', () => {
     const folder = join(home, '.codex')
     mkdirSync(folder)
     writeFileSync(join(folder, 'config.toml'), '')
-    linkCodexProfile(folder)
+    await linkCodexProfile(folder)
     expect((await listCodexProfiles([folder], { home, environment: {} })).profiles).toEqual([{ path: folder, label: '.codex' }])
   })
 

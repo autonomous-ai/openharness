@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
 import { harnessPath } from '../config/harnessHome.js'
@@ -121,7 +121,7 @@ describe('claudeProfiles', () => {
     const { linkClaudeProfile, listClaudeProfiles } = await loadModule()
     const folder = join(home, 'custom')
     mkdirSync(folder)
-    const linked = linkClaudeProfile(folder, machineId)
+    const linked = await linkClaudeProfile(folder, machineId)
     expect(linked).toEqual({ profile: expect.objectContaining({ path: folder, label: 'custom' }) })
     const again = await loadModule()
     expect(again.listClaudeProfiles([], { home, environment: {}, machineId }).map((p) => p.path)).toEqual([home, folder])
@@ -137,7 +137,7 @@ describe('claudeProfiles', () => {
     const folder = join(home, 'custom')
     mkdirSync(folder)
 
-    expect(linkClaudeProfile(folder, machineId)).toEqual({ profile: expect.objectContaining({ path: folder }) })
+    expect(await linkClaudeProfile(folder, machineId)).toEqual({ profile: expect.objectContaining({ path: folder }) })
 
     expect(readFileSync(`${file}.unreadable`, 'utf8')).toBe('["/a')
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([folder])
@@ -157,7 +157,7 @@ describe('claudeProfiles', () => {
     const busy = () => { throw Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' }) }
     vi.spyOn(fs, 'rmSync').mockImplementation(busy)
     vi.spyOn(fs, 'unlinkSync').mockImplementation(busy)
-    expect(() => linkClaudeProfile(folder, machineId)).toThrow(denied)
+    await expect(linkClaudeProfile(folder, machineId)).rejects.toThrow(denied)
   })
 
   it('a profile list that cannot be read for a moment is not written over', async () => {
@@ -170,7 +170,7 @@ describe('claudeProfiles', () => {
     writeFileSync(file, JSON.stringify([kept]), { mode: 0o600 })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     failing.read = file
-    expect(() => linkClaudeProfile(folder, machineId)).toThrow('claude-profiles.json could not be read (EMFILE)')
+    await expect(linkClaudeProfile(folder, machineId)).rejects.toThrow('claude-profiles.json could not be read (EMFILE)')
     failing.read = ''
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([kept])
     expect(existsSync(`${file}.unreadable`)).toBe(false)
@@ -189,17 +189,17 @@ describe('claudeProfiles', () => {
     writeFileSync(file, '["/a')
     expect(readLinkedPaths()).toEqual(new Set())
     expect(existsSync(`${file}.unreadable`)).toBe(false)
-    expect(() => linkClaudeProfile(folder, machineId)).toThrow('state file is group/world writable')
+    await expect(linkClaudeProfile(folder, machineId)).rejects.toThrow('state file is group/world writable')
     expect(readFileSync(file, 'utf8')).toBe('["/a')
   })
 
   it('refuses a relative path with INVALID_PATH, a missing folder or file with NOT_FOUND', async () => {
     const { linkClaudeProfile } = await loadModule()
-    expect(linkClaudeProfile('relative/x', machineId)).toEqual({ error: 'INVALID_PATH' })
-    expect(linkClaudeProfile('/tmp/a\nb', machineId)).toEqual({ error: 'INVALID_PATH' })
-    expect(linkClaudeProfile(join(home, 'nope'), machineId)).toEqual({ error: 'NOT_FOUND' })
+    expect(await linkClaudeProfile('relative/x', machineId)).toEqual({ error: 'INVALID_PATH' })
+    expect(await linkClaudeProfile('/tmp/a\nb', machineId)).toEqual({ error: 'INVALID_PATH' })
+    expect(await linkClaudeProfile(join(home, 'nope'), machineId)).toEqual({ error: 'NOT_FOUND' })
     writeFileSync(join(home, 'file'), '')
-    expect(linkClaudeProfile(join(home, 'file'), machineId)).toEqual({ error: 'NOT_FOUND' })
+    expect(await linkClaudeProfile(join(home, 'file'), machineId)).toEqual({ error: 'NOT_FOUND' })
   })
 
   // #4183: on Windows a profile folder is `C:\\…`, and the check that wanted a leading '/' refused every one.
@@ -207,10 +207,43 @@ describe('claudeProfiles', () => {
     host.win32 = true
     try {
       const { linkClaudeProfile } = await loadModule()
-      expect(linkClaudeProfile('Z:\\no\\such\\.claude-work', machineId)).toEqual({ error: 'NOT_FOUND' })
-      expect(linkClaudeProfile('/Users/u/.claude-work', machineId)).toEqual({ error: 'INVALID_PATH' })
+      expect(await linkClaudeProfile('Z:\\no\\such\\.claude-work', machineId)).toEqual({ error: 'NOT_FOUND' })
+      expect(await linkClaudeProfile('/Users/u/.claude-work', machineId)).toEqual({ error: 'INVALID_PATH' })
     } finally {
       host.win32 = false
+    }
+  })
+
+  it('unlinkClaudeProfile drops the path as given, and writes nothing when it is not listed', async () => {
+    const { linkClaudeProfile, readLinkedPaths, unlinkClaudeProfile } = await loadModule()
+    const file = join(dataDir, 'claude-profiles.json')
+    const [a, b] = [join(home, 'a'), join(home, 'b')]
+    for (const folder of [a, b]) { mkdirSync(folder); await linkClaudeProfile(folder, machineId) }
+
+    expect(await unlinkClaudeProfile(a)).toEqual({ unlinked: true })
+    expect(readLinkedPaths()).toEqual(new Set([b]))
+
+    const before = statSync(file)
+    expect(await unlinkClaudeProfile(join(home, 'c'))).toEqual({ unlinked: false })
+    const after = statSync(file)
+    expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs])
+  })
+
+  // A folder on a volume that is gone would hold the accounts service for as long as the system waits for it.
+  it('linkClaudeProfile looks through answered: a folder that doesn\'t answer is NOT_FOUND, and nothing is written', async () => {
+    const dead = join(home, 'dead')
+    mkdirSync(dead)
+    vi.doMock('../accounts/answered.js', async original => {
+      const actual = await original<typeof import('../accounts/answered.js')>()
+      return { ...actual, answered: <T>(path: string, ask: () => Promise<T>): Promise<T> =>
+        path === dead ? Promise.reject(actual.noAnswer()) : actual.answered(path, ask) }
+    })
+    try {
+      const { linkClaudeProfile } = await loadModule()
+      expect(await linkClaudeProfile(dead, machineId)).toEqual({ error: 'NOT_FOUND' })
+      expect(existsSync(join(dataDir, 'claude-profiles.json'))).toBe(false)
+    } finally {
+      vi.doUnmock('../accounts/answered.js')
     }
   })
 
@@ -280,7 +313,7 @@ describe('profileHome', () => {
     mkdirSync(real)
     const given = join(home, '.claude-link')
     symlinkSync(real, given)
-    const linked = linkClaudeProfile(given, machineId)
+    const linked = await linkClaudeProfile(given, machineId)
     expect(linked).toMatchObject({ profile: { path: given, id: profileId(machineId, 'claude', real) } })
     const listed = listClaudeProfiles([], { home, environment: {}, machineId })
     expect(listed.filter((p) => p.path === given)).toHaveLength(1)
@@ -322,7 +355,7 @@ describe('profileHome', () => {
     const { claudeHomeListed, linkClaudeProfile } = await loadModule()
     const linked = join(home, 'linked'), other = join(home, 'other'), found = join(home, '.claude-found'), inherited = join(home, 'inherited')
     for (const folder of [linked, other, found, inherited]) account(folder, {})
-    for (const folder of [linked, other]) linkClaudeProfile(folder, machineId)
+    for (const folder of [linked, other]) await linkClaudeProfile(folder, machineId)
     const options = { home, environment: { CLAUDE_CONFIG_DIR: inherited } }
     for (const [asked, listed] of [[linked, true], [found, true], [inherited, true], [join(home, 'not-listed'), false]] as const) {
       looked.at = []
@@ -334,10 +367,10 @@ describe('profileHome', () => {
   it('takes no linked or found claudeHome that is gone, holds no Claude files or is the machine\'s own home, nor a link to a listed one', async () => {
     const { claudeHomeListed, linkClaudeProfile } = await loadModule()
     const work = join(home, 'work'), gone = join(home, 'gone'), bare = join(home, '.claude-bare'), self = join(home, 'self'), alias = join(home, 'alias')
-    for (const folder of [work, gone]) { account(folder, {}); linkClaudeProfile(folder, machineId) }
+    for (const folder of [work, gone]) { account(folder, {}); await linkClaudeProfile(folder, machineId) }
     rmSync(gone, { recursive: true, force: true })
     mkdirSync(bare)
-    symlinkSync(home, self, 'junction'); linkClaudeProfile(self, machineId)
+    symlinkSync(home, self, 'junction'); await linkClaudeProfile(self, machineId)
     symlinkSync(work, alias, 'junction')
     for (const refused of [gone, bare, self, alias]) expect(claudeHomeListed(refused, { home, environment: {} }), refused).toBe(false)
     expect(claudeHomeListed(work, { home, environment: {} })).toBe(true)
