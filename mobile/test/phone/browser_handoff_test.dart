@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
+import 'package:harness_mobile/accounts/redirect_catcher.dart';
 import 'package:harness_mobile/core/config.dart';
 import 'package:harness_mobile/phone/browser_handoff.dart';
 import 'package:harness_mobile/state/app_state.dart';
@@ -72,13 +73,14 @@ class _App extends AppNotifier {
 
 /// The handoff, its in-app browser faked: the pages it opened and how often it was closed.
 class _Phone {
-  _Phone() {
+  /// [opens]: whether the in-app browser opens.
+  _Phone({bool opens = true}) {
     handoff = BrowserHandoff(
       app,
       say: (_) {},
       open: (page) async {
         opened.add(page);
-        return true;
+        return opens;
       },
       closeBrowser: () async => closed++,
     );
@@ -171,5 +173,27 @@ void main() {
     expect(phone.app.handedBack, [
       ('m', 'http://localhost:$port/callback?code=c&state=n3xt'),
     ]);
+  });
+
+  // A port left bound would refuse the next sign-in's redirect on this phone.
+  test('a page that does not open frees its port', () async {
+    final phone = _Phone(opens: false);
+    final port = await _freePort();
+    await phone.handoff.open('m', _page(port));
+
+    final next = await RedirectCatcher.listen(Uri.parse(_page(port)));
+    expect(next, isNotNull);
+    await next!.close();
+  });
+
+  test('dispose frees the port', () async {
+    final phone = _Phone();
+    final port = await _freePort();
+    await phone.handoff.open('m', _page(port));
+    await phone.handoff.dispose();
+
+    final next = await RedirectCatcher.listen(Uri.parse(_page(port)));
+    expect(next, isNotNull);
+    await next!.close();
   });
 }
