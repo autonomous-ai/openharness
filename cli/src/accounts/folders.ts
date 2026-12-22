@@ -22,7 +22,9 @@ import { startEngine } from '../lib/engineProcess.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
+import { homeOf } from './choices.js'
 import { isShared } from './claudeHistory.js'
+import { isCodexShared } from './codexHistory.js'
 import type { CoreDoor } from './coreDoor.js'
 import { prepareSetup } from './setup.js'
 import { isOne, see, type AccountStore } from './store.js'
@@ -37,6 +39,8 @@ export interface FoldersDeps {
   env(): Promise<NodeJS.ProcessEnv>
   /** Whether the login shell said its part of that. */
   shellAnswers(): Promise<boolean>
+  /** Every agent of this computer: a Codex account's conversations move only while none of them uses it (codexHistory.ts). */
+  rows(): Promise<readonly AgentView[]>
   /** Injected, as the three below, so that a spec is in no real home, sees what starts and waits for no 25 s. */
   home?: string
   start?: StartEngine
@@ -57,8 +61,9 @@ export interface Folders {
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
-  /** Once a start: a folder of the person's that is on the list leaves it, and each Claude Code account gets the person's
-   *  setup and history, as before a switch, so an agent moved before that has its history again (#5832). Never rejects. */
+  /** Once a start: a folder of the person's that is on the list leaves it, and each account whose history is not linked yet
+   *  gets the person's setup and history, as before a switch, so an agent moved before that has its history again (#5832,
+   *  #5900). Never rejects. */
   setUpAll(): Promise<void>
 }
 
@@ -79,7 +84,7 @@ type Made = Awaited<ReturnType<Folders['make']>>
 type Removed = Awaited<ReturnType<Folders['remove']>>
 
 export function createFolders({
-  store, door, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
+  store, door, identities, dataDir, env, shellAnswers, rows, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
   signOutMs = SIGN_OUT_MS,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
@@ -139,9 +144,9 @@ export function createFolders({
       } catch (error) { log(`[accounts] ${engine} folder of the person's · still on the list · ${errorKind(error)}`) }
     }
     // One whose history is linked already, as every account this release makes, has nothing to bring at a start.
-    for (const account of added('claude')) {
-      try { if (await isShared(account.home)) continue } catch (error) {
-        log(`[accounts] claude setup not brought · ${errorKind(error)}`)
+    for (const engine of ENGINES) for (const account of added(engine)) {
+      try { if (await (engine === 'claude' ? isShared : isCodexShared)(account.home)) continue } catch (error) {
+        log(`[accounts] ${engine} setup not brought · ${errorKind(error)}`)
         continue
       }
       await setUp(account)
@@ -154,7 +159,11 @@ export function createFolders({
     const run = (async () => {
       try {
         const launch = await env()
-        await prepareSetup(account, defaultFolder(account.engine, launch), { dataDir, env: launch })
+        await prepareSetup(account, defaultFolder(account.engine, launch), {
+          dataDir, env: launch, homes: ENGINES.flatMap(added).map(({ home }) => home),
+          // An agent that runs there may write a conversation as it moves; one stopped writes nothing.
+          inUse: async () => account.home !== null && (await agentsUsing(account as Added, (await rows()).filter(({ active }) => active))).length > 0,
+        })
       } catch (error) { log(`[accounts] ${account.engine} setup failed · ${errorKind(error)}`) }
     })()
     settingUp.set(account.id, run)
@@ -208,7 +217,7 @@ export function createFolders({
     await store.look()
     const account = find(id)
     if (!account) return { error: 'NOT_FOUND' }
-    const agents = await agentsOn(account, rows)
+    const agents = await agentsUsing(account, rows)
     if (agents.length) return { error: 'IN_USE', agents }
     await settingUp.get(id)
     if (account.made && await isThere(account.home) && !await signedOut(id, account.engine)) return { error: 'SIGN_OUT_FAILED' }
@@ -239,7 +248,7 @@ export function createFolders({
 
   /** Why [account]'s folder stays. Null: it is the one that was made, and it is sure that nobody is in it. */
   async function whyKept(account: Added, rows: readonly AgentView[]): Promise<string | null> {
-    if ((await agentsOn(account, rows)).length) return 'an agent uses it'
+    if ((await agentsUsing(account, rows)).length) return 'an agent uses it'
     if (!await shellAnswers()) return 'shell not read'
     const launch = await env()
     const [there, places, standard] = await Promise.all([
@@ -256,12 +265,6 @@ export function createFolders({
     return await isThere(join(account.home, ADDING)) ? null : 'somebody signed in'
   }
 
-  /** The ids of those of [rows] that use [account]. */
-  async function agentsOn({ engine, home: folder }: Added, rows: readonly AgentView[]): Promise<string[]> {
-    const real = await realOf(folder)
-    const using = await Promise.all(rows.map((row) => uses(row, engine, real)))
-    return rows.filter((_, i) => using[i]).map(({ agentId }) => agentId)
-  }
 
   return {
     make: (engine, creationId) => once(making, `${engine} ${creationId}`, () => makeOne(engine, creationId)),
@@ -336,11 +339,21 @@ function under({ engine, home }: Added, launch: NodeJS.ProcessEnv): NodeJS.Proce
   return { ...Object.fromEntries(Object.entries(launch).filter(([name]) => !others.has(name.toUpperCase()))), [VARIABLE[engine]]: home }
 }
 
+/** The ids of those of [rows] that use [account]. */
+export async function agentsUsing({ engine, home: folder }: Account & { home: string }, rows: readonly AgentView[]): Promise<string[]> {
+  const real = await realOf(folder)
+  const using = await Promise.all(rows.map((row) => uses(row, engine, real)))
+  return rows.filter((_, i) => using[i]).map(({ agentId }) => agentId)
+}
+
 /** Whether the agent of [row] runs in the folder that really is [real], or is on its way there. One started by hand may have
- *  no home in its row: then its conversation says it. */
+ *  no home in its row: then its conversation says it, by the home its path names, as the conversations of every account are
+ *  System default's by a link (#5900). One that runs and says none at all, as one started by hand before its first hook, may
+ *  be on any account. */
 async function uses(row: AgentView, engine: AccountEngine, real: string): Promise<boolean> {
   if (row.engine !== engine) return false
-  const homes = [engine === 'codex' ? row.codexHome : row.claudeHome, row.launch && 'home' in row.launch ? row.launch.home?.home : null, row.transcriptPath]
+  const homes = [engine === 'codex' ? row.codexHome : row.claudeHome, row.launch && 'home' in row.launch ? row.launch.home?.home : null, homeOf(row)]
+  if (row.active === true && homes.every((path) => !path)) return true
   const found = await Promise.all(homes.map((path) => path ? realOf(path) : null))
   return found.some((path) => path !== null && within(real, path))
 }

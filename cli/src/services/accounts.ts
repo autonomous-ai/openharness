@@ -113,7 +113,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const store = createAccountStore(core.dataDir, {
     machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
   })
-  const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, shellAnswers, home })
+  const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, shellAnswers, rows: async () => eachOnce(await rows()), home })
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
     take: async (id) => {
