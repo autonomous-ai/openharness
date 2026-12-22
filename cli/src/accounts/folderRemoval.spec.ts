@@ -112,6 +112,44 @@ describe('removeFolder', () => {
     expect(readFileSync(join(sd, 'history.jsonl'), 'utf8')).toBe('{"display":"new"}\n')
   })
 
+  // A disk with no file ids gives every file 0: the account's own prompts would look like System default's.
+  it("on a disk with no file ids, the account's history.jsonl stays", async () => {
+    systemDefault()
+    put(join(home, 'history.jsonl'), '{"display":"own"}\n')
+    const noIds: RemovalIo = {
+      ...io,
+      lstat: async (path, options) => {
+        const stats = await lstat(path, options)
+        return path.endsWith('history.jsonl') ? Object.assign(Object.create(Object.getPrototypeOf(stats) as object) as typeof stats, stats, { dev: 1n, ino: 0n }) : stats
+      },
+    }
+    expect(await removeFolder('claude', home, sd, noIds)).toEqual({ unlinked: 0, kept: 1 })
+    expect(tree(home)).toEqual({ 'history.jsonl': '{"display":"own"}\n' })
+  })
+
+  // A disk mounted in the folder, by the person or the system, is none of the account's.
+  it('never crosses a mount point: a folder on another disk is kept, nothing under it is unlinked or removed', async () => {
+    const before = systemDefault()
+    const mounted = join(home, 'mounted')
+    put(join(mounted, 'deep', 'mine.md'), 'mine\n')
+    linkFolder(join(sd, 'projects'), join(mounted, 'projects'))
+    put(join(home, '.claude.json'), '{}\n')
+    const inside = tree(mounted), changed: string[] = []
+    const mount: RemovalIo = {
+      ...io,
+      lstat: async (path, options) => {
+        const stats = await lstat(path, options)
+        return path === mounted ? Object.assign(Object.create(Object.getPrototypeOf(stats) as object) as typeof stats, stats, { dev: stats.dev + 1n }) : stats
+      },
+      unlink: async (path) => { changed.push(path); return unlink(path) },
+      rmdir: async (path) => { changed.push(path); return rmdir(path) },
+    }
+    expect(await removeFolder('claude', home, sd, mount)).toEqual({ unlinked: 0, kept: 1 })
+    expect(changed.filter((path) => path.startsWith(mounted))).toEqual([])
+    expect(tree(home)).toEqual(Object.fromEntries(Object.entries(inside).map(([path, text]) => [`mounted/${path}`, text])))
+    expect(tree(sd)).toEqual(before)
+  })
+
   it('Codex keeps sessions and archived_sessions', async () => {
     const codex = join(root, 'codex-profiles', '1')
     put(join(codex, 'sessions', '2026', '12', '22', 'rollout-a.jsonl'), '{"a":1}\n')
