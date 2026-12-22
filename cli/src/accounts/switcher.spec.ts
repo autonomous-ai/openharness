@@ -14,7 +14,7 @@ import type { SessionFiles } from './copy.js'
 import type { Look, Restarted } from './coreDoor.js'
 import { stopIn } from './stops.js'
 import { createAccountStore, type AccountStore } from './store.js'
-import { createSwitcher, type SwitchDeps } from './switcher.js'
+import { createSwitcher, LANDS_MS, type SwitchDeps } from './switcher.js'
 import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, UsageWindow } from './types.js'
 
 /** All that was done, in its order; and what happens before each of these, which can fail it. */
@@ -1252,16 +1252,42 @@ describe('the copy and the restart', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'stopped' })
   })
 
-  it('whose end isn\'t known, with the engine still on its way, is not called over: its record stays', async () => {
+  // Under load the core's restart can be over before the engine it started has named itself to the row (#5985).
+  it('whose end isn\'t known, with the engine still on its way: waits for its row, and it moved once that is there', async () => {
+    await start('b')
+    agent()
+    instead = [async (_, as) => {
+      await as()
+      agents.get('agent-1')!.row = { ...rowOf(), launch: { state: 'starting', home: { home: folder('b'), transcriptPath: 'x' } } } as unknown as AgentView
+      throw failure('RESTART_UNCONFIRMED')
+    }]
+    const ended = switched()
+    await until(() => restarts.length === 1)
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moving' })
+    // Its engine names itself: the row's launch is over.
+    const { launch: _, ...ready } = rowOf() as AgentView & { launch?: unknown }
+    agents.get('agent-1')!.row = ready as AgentView
+    switcher.back(rowOf())
+    expect(await ended).toBe('done')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', to: id('b') })
+    expect(said).toHaveLength(1)
+  })
+
+  it('whose end isn\'t known, with the engine on its way past its time: it says so, and its record stays', async () => {
     await start('b')
     agent()
     instead = [async () => {
       agents.get('agent-1')!.row = { ...rowOf(), launch: { state: 'starting', home: { home: folder('b'), transcriptPath: 'x' } } } as unknown as AgentView
       throw failure('RESTART_UNCONFIRMED')
     }]
-    await switched()
+    const ended = switched()
+    await until(() => restarts.length === 1)
+    await vi.advanceTimersByTimeAsync(LANDS_MS)
+    await ended
     expect(said).toEqual([])
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'unsure' })
+    expect(logged).toContain('[accounts] claude restart · no row of it in 30 s')
     expect(store.switches(now)).toMatchObject([{ step: 'restarting', creationId: restarts[0].creationId }])
     expect(ends).toEqual([])
   })
@@ -1376,7 +1402,7 @@ describe('the copy and the restart', () => {
 
   it.each<[string, () => void]>([
     ['in another conversation', () => {}],
-  ])('%s, and still on its way back: its record stays until that is known', async (_, happens) => {
+  ])('%s, and still on its way back past its time: its record stays until that is known', async (_, happens) => {
     await start('b')
     agent()
     const there = rowOf()
@@ -1385,7 +1411,10 @@ describe('the copy and the restart', () => {
       throw failure('RESTART_UNCONFIRMED')
     }]
     happens()
-    expect(await switched()).toBe('went_back')
+    const ended = switched()
+    await until(() => restarts.length === 2)
+    await vi.advanceTimersByTimeAsync(LANDS_MS)
+    expect(await ended).toBe('went_back')
     expect([switcher.state('agent-1')?.why, ends]).toEqual(['unsure', []])
     expect(store.switches(now)).toMatchObject([{ step: 'restarting', said: true, creationId: restarts[1].creationId }])
     agents.set('agent-1', { row: there, doing: IDLE })
@@ -2985,13 +3014,15 @@ describe('a service that starts again', () => {
     expect(switcher.state('agent-1')).toMatchObject({ why: 'went_back' })
   })
 
-  it('leaves a restart that is still on its way, and settles it at the next start', async () => {
+  it('leaves a restart that is still on its way past its time, and settles it at the next start', async () => {
     await start('b')
     agent()
     const row = rowOf()
     agents.get('agent-1')!.row = { ...row, launch: { state: 'ready', home: { home: folder('b'), transcriptPath: 'x' } } } as unknown as AgentView
     instead = [async () => { throw failure('RESTART_UNCONFIRMED') }]
     await left('restarting')
+    await until(() => restarts.length === 1)
+    await vi.advanceTimersByTimeAsync(LANDS_MS)
     await until(() => switcher.state('agent-1')?.show === 'refused')
     expect([switcher.state('agent-1')?.why, store.switches(now).length, ends, said]).toEqual(['unsure', 1, [], []])
     agents.get('agent-1')!.row = row
