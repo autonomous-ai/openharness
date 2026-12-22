@@ -321,13 +321,15 @@ for a harness that stands at a limit. `--next <claude|codex>` gives the one acco
 limit (below), for you, for the harness `--for` names, or for a new one. It moves nothing and keeps no place; with none
 that has room it says the first reset and exits 1. An account the person paused says `paused` first on its line, and
 `--next` never gives one: where only paused ones are left, it says so, with the first reset if there is one, and exits 1.
+An account whose sign-in is unknown says the machine's own reason when it has one (`unknownLine`): on a Mac, a Codex
+check that Harness ended says it may be waiting for keychain access.
 `harness accounts --help` ends with the guide for agents: heavy work, a limit, every account spent, a paused account,
 several agents. The skill has the same.
 
 ```
 {"you", "machines": [{"machine", "current", "state": "ok" | "unreachable" | "unsupported" | "refused" | "failed" | "not_asked",
   "detail"?, "engines"?: [{"engine", "accounts": [{"label", "state", "fiveHour", "week", "readAt", "limited", "limitedModels",
-  "agents", "moreAgents", "newAgents", "yours", "paused"?: true}]}]}], "otherMachines"?, "next"}
+  "agents", "moreAgents", "newAgents", "yours", "paused"?: true, "unknownLine"?}]}]}], "otherMachines"?, "next"}
 {"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM", "paused"?: true}     with --next
 ```
 

@@ -25,7 +25,9 @@ export interface Account {
 /** Who a folder is signed in as. `apiKey`: not a subscription, by its login or its own settings. */
 export type Identity =
   | { state: 'in'; key: string; email: string | null; organization: string | null; plan: string | null }
-  | { state: 'out' | 'apiKey' | 'unknown' | 'missing' }
+  | { state: 'out' | 'apiKey' | 'missing' }
+  /** [unknownLine]: why, as the apps show it where the daemon knows more than they do (accounts/identity.ts). */
+  | { state: 'unknown'; unknownLine?: string }
 
 /** The account's two limits, and a model's own weekly one. */
 export type LimitWindow = 'five_hour' | 'seven_day' | 'model'

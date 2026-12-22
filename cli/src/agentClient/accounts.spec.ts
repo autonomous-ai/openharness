@@ -170,7 +170,7 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
     ['a line that is no text: the plain words', bare('Work', 'unknown', { unknownLine: 7 }), 'sign-in unknown · usage unknown'],
     ['an empty line: the plain words', bare('Work', 'unknown', { unknownLine: '' }), 'sign-in unknown · usage unknown'],
     ['a line beside a state that is known: not said', account('Work', { unknownLine: KEYCHAIN }), '5h 7% used, resets 5:10 pm · week 12% used, resets Thu 8:00 am'],
-    ['a line with control characters, on one line', bare('Work', 'unknown', { unknownLine: 'Codex\n\u001b[2Jwaits' }), 'Codex waits · usage unknown'],
+    ['a line with control characters, on one line', bare('Work', 'unknown', { unknownLine: 'Codex\n\u0007waits\u0000' }), 'Codex waits · usage unknown'],
     ['signed out', bare('Work', 'signed_out'), 'signed out'],
     ['an API key', bare('Work', 'no_subscription'), 'no subscription'],
     ['its folder is gone, and new agents start there', bare('Work', 'missing', { newAgents: true }), 'folder not found · new agents'],

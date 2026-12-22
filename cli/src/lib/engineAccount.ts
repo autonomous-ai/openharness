@@ -45,7 +45,9 @@ export interface EngineAccount {
  *  a signal ended it, or it had not answered in time. */
 type EngineStatus = { code: number | null; stdout: string } | null
 /** Runs `claude` or `codex` with [args] under [env]; injected by specs. */
-export type EngineStatusRun = (engine: 'claude' | 'codex', args: readonly string[], env: NodeJS.ProcessEnv) => Promise<EngineStatus>
+/** [statusEndedByHarness]: told if Harness ends the run past its bound, as `EngineAccountDeps` has it. */
+export type EngineStatusRun = (engine: 'claude' | 'codex', args: readonly string[], env: NodeJS.ProcessEnv,
+  statusEndedByHarness?: () => void) => Promise<EngineStatus>
 
 export interface EngineAccountDeps {
   home?: string
@@ -197,14 +199,14 @@ type StatusDeps = Pick<EngineAccountDeps, 'run' | 'start' | 'statusEndedByHarnes
 
 /** What Claude Code itself says of its sign-in under [env], or null when it cannot say. Never to be logged: it names the
  *  account. */
-export async function claudeStatus(env: NodeJS.ProcessEnv, { start, run = (...ask) => runEngineStatus(...ask, start) }: StatusDeps = {}): Promise<ClaudeStatus | null> {
+export async function claudeStatus(env: NodeJS.ProcessEnv, { start, run = (engine, args, under) => runEngineStatus(engine, args, under, start) }: StatusDeps = {}): Promise<ClaudeStatus | null> {
   return claudeStatusOf((await run('claude', ['auth', 'status', '--json'], env))?.stdout ?? '')
 }
 
 /** Whether Codex itself says it is signed in under [env], or null when it cannot say. */
 export async function codexSignedIn(env: NodeJS.ProcessEnv,
-  { start, statusEndedByHarness, run = (...ask) => runEngineStatus(...ask, start, statusEndedByHarness) }: StatusDeps = {}): Promise<boolean | null> {
-  const status = await run('codex', ['login', 'status'], env)
+  { start, statusEndedByHarness, run = (engine, args, under, ended) => runEngineStatus(engine, args, under, start, ended) }: StatusDeps = {}): Promise<boolean | null> {
+  const status = await run('codex', ['login', 'status'], env, statusEndedByHarness)
   return status ? status.code === 0 : null
 }
 
