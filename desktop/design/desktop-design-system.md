@@ -653,10 +653,12 @@ with no answer, or one that names no account, there is no row.
 signs in and removes as the Desktop's page does, in its words. Each engine's
 heading on each computer has `Add account` at the right; while it adds, it
 reads `Adding…` and nothing else on the page can be pressed, and a refusal
-says why under it in red. A signed-out account's row has `Sign in`; an account
-signed in on another computer only has a row of its own, as the Desktop's: its
-name over `Sign in to <name> on <computer>`, read to the end, and `Sign in`
-under them, which adds it there and signs it in. A row's sheet has
+says why under it in red. A signed-out account's row has `Sign in` under its
+name and usage; an account signed in on another computer only has a row of its
+own, as the Desktop's: its name over `Sign in to <name> on <computer>`, read to
+the end, and `Sign in` under them, which adds it there and signs it in. Under
+the words, not at the row's right, each row's name reads whole on a small phone
+at the largest text. A row's sheet has
 `Sign in again` and, in a card of its own, red `Remove…`. The agent's limit
 card has `Sign in`, which opens Accounts at that computer and begins a sign-in
 only for an account another computer has. Every sign-in, the chat's System
@@ -664,7 +666,8 @@ default too, is one sheet on `phoneSheetRoute`, titled
 `Sign in to <account> · <computer>` (`Add <engine> account · <computer>` while
 one is added), with the Desktop panel's steps and words: `Opening the sign-in
 page…`; `Sign in with your browser` with `Open again` and `Copy link`; `Paste
-the code from the page`; `Open the page and enter this code`, the code on one
+the code from the page` with `Open page`, and `Copy link` beside it when there
+is a link; `Open the page and enter this code`, the code on one
 line with `Copy` and `Open page`; `Finishing…`, whose `Close` leaves it to the
 computer; a failure's line with `Try again` and `Close`. The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
