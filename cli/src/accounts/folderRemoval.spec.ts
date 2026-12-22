@@ -1,5 +1,5 @@
 import { linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { lstat, readdir, rename, rmdir, symlink, unlink } from 'node:fs/promises'
+import { lstat, readdir, realpath, rename, rmdir, symlink, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -7,7 +7,7 @@ import { ownFolder, REMOVAL_LIMITS, removeFolder, type RemovalIo } from './folde
 
 const windows = process.platform === 'win32'
 const ENTRIES = REMOVAL_LIMITS.entries
-const io: RemovalIo = { lstat, readdir, unlink, rmdir }
+const io: RemovalIo = { lstat, readdir, realpath, unlink, rmdir }
 /** All in the test's own temp folder: `person/.claude` stands for System default, `claude-profiles/1` for the account. */
 let root = '', sd = '', profiles = '', home = ''
 
@@ -123,6 +123,36 @@ describe('removeFolder', () => {
       'sessions/2026/12/22/rollout-a.jsonl': '{"a":1}\n',
       'archived_sessions/rollout-b.jsonl': '{"b":1}\n',
     })
+  })
+
+  it('keeps each file it is given and the folders that hold it, counted, and deletes the rest', async () => {
+    const before = systemDefault()
+    linkFolder(join(sd, 'projects'), join(home, 'projects'))
+    put(join(home, 'notes', 'deep', 'kept.jsonl'), '{"kept":1}\n')
+    put(join(home, 'notes', 'deep', 'other.json'), '{}\n')
+    put(join(home, 'notes', 'gone.md'), 'gone\n')
+    put(join(home, 'kept.jsonl'), '{"kept":2}\n')
+    put(join(home, '.claude.json'), '{}\n')
+    // Named by another way to the folder, as an agent's row may name it.
+    const way = join(root, 'a way to it')
+    linkFolder(home, way)
+    const keep = [join(way, 'notes', 'deep', 'kept.jsonl'), join(home, 'kept.jsonl')]
+    expect(await removeFolder('claude', home, sd, io, keep)).toEqual({ unlinked: 1, kept: 2 })
+    expect(tree(home)).toEqual({ 'notes/deep/kept.jsonl': '{"kept":1}\n', 'kept.jsonl': '{"kept":2}\n' })
+    expect(tree(sd)).toEqual(before)
+  })
+
+  it('a file to keep through a link, outside the folder or not there is none of it, and nothing is followed', async () => {
+    const before = systemDefault()
+    linkFolder(join(sd, 'projects'), join(home, 'projects'))
+    put(join(home, '.claude.json'), '{}\n')
+    const elsewhere = join(root, 'elsewhere')
+    put(join(elsewhere, 'x.jsonl'), '{"x":1}\n')
+    const keep = [join(home, 'projects', '-work-app', 'a.jsonl'), join(elsewhere, 'x.jsonl'), join(home, '..', 'x.jsonl'), join(home, 'never-written.jsonl')]
+    expect(await removeFolder('claude', home, sd, io, keep)).toEqual({ unlinked: 1, kept: 0 })
+    expect(gone(home)).toBe(true)
+    expect(tree(sd)).toEqual(before)
+    expect(tree(elsewhere)).toEqual({ 'x.jsonl': '{"x":1}\n' })
   })
 
   it('a folder swapped for a link during the walk stops with MOVED', async () => {

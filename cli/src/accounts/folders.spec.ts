@@ -1,6 +1,6 @@
 import {
   chmodSync,
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join } from 'node:path'
@@ -8,10 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { harnessPath } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
 import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
-import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { linkClaudeProfile, unlinkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
-import { linkCodexProfile } from '../lib/codexProfiles.js'
+import { linkCodexProfile, unlinkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
 import { ADDING, isAdded } from '../lib/addingAccount.js'
@@ -19,6 +19,7 @@ import { EngineSignIns, startEngineLogin, type EngineLogin, type SignInStands } 
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { readSettings } from './files.js'
+import { REMOVAL_LIMITS, removeFolder } from './folderRemoval.js'
 import { createFolders, type FoldersDeps } from './folders.js'
 import { createIdentities } from './identity.js'
 import { createAccountStore, linkedFolders, readAccountFolder, type AccountStore } from './store.js'
@@ -108,6 +109,10 @@ async function link(engine: AccountEngine, path: string) {
   const linked = engine === 'claude' ? await linkClaudeProfile(path, MACHINE) : await linkCodexProfile(path)
   return 'error' in linked ? linked : { path: 'profile' in linked ? linked.profile.path : linked.path }
 }
+/** And to an unlink. */
+async function unlink(engine: AccountEngine, path: string): Promise<void> {
+  await (engine === 'claude' ? unlinkClaudeProfile(path) : unlinkCodexProfile(path))
+}
 /** Ends the sign-ins into an account's folder, as the probe service does for the door. */
 async function endSignIn(id: string): Promise<void> {
   ended.push(id)
@@ -130,7 +135,7 @@ const identities = () => createIdentities({
 })
 /** The service as it starts, or starts again. */
 const folders = (over: Partial<FoldersDeps> = {}) => createFolders({
-  store, dataDir: data, home, env: async () => launch, identities: identities(), door: { endSignIn, signInStands }, lists: { link },
+  store, dataDir: data, home, env: async () => launch, identities: identities(), door: { endSignIn, signInStands }, lists: { link, unlink },
   shellAnswers: async () => true,
   start: (asked) => { started.push(asked); const run = startEngine(asked); ran.push(run); return run },
   ...over,
@@ -197,6 +202,25 @@ const row = (over: Partial<AgentView>): AgentView => ({ agentId: 'agent-1', engi
 /** No agent, and none taken off an account: a removal as before #5895. */
 const NONE = async (): Promise<AgentView[]> => []
 const STAYS = async (): Promise<{ stays: Stays[] }> => ({ stays: [] })
+/** Every file and link under [folder] by its path, read here following no link: a file's text, a link's own text. */
+function contents(folder: string, under = ''): Record<string, string> {
+  const found: Record<string, string> = {}
+  for (const entry of readdirSync(join(folder, under), { withFileTypes: true })) {
+    const path = under ? `${under}/${entry.name}` : entry.name, at = join(folder, path)
+    if (entry.isSymbolicLink()) found[path] = `-> ${readlinkSync(at)}`
+    else if (entry.isDirectory()) Object.assign(found, contents(folder, path))
+    else found[path] = readFileSync(at, 'utf8')
+  }
+  return found
+}
+/** How many links are under [folder], by the same look. */
+const linksUnder = (folder: string): number => Object.values(contents(folder)).filter((each) => each.startsWith('-> ')).length
+const listed = (engine: AccountEngine, path: string): boolean => linkedFolders(engine).has(path)
+/** The walk as it is, with each call noted: how many logouts had started by then. */
+function walks(): { calls: number[]; removeFolder: typeof removeFolder } {
+  const calls: number[] = []
+  return { calls, removeFolder: (...asked) => { calls.push(started.length); return removeFolder(...asked) } }
+}
 /** A promise to be settled by hand. */
 function held<T = void>() {
   let settle: (value: T) => void = () => {}
@@ -621,7 +645,10 @@ describe('an account removed', () => {
       let rows = [row({ agentId: 'kept', claudeHome: account.home, active: false }), row({ agentId: 'resumed', claudeHome: account.home, active: false })]
       const left: Stays[] = [{ agentId: 'kept', why: 'history_apart', files: ['/f.jsonl'] }, { agentId: 'resumed', why: 'running', files: [] }]
       const leave = async () => { rows = rows.map((each) => each.agentId === 'resumed' ? { ...each, active: true } : each); return { stays: left } }
-      expect(await folders().remove(account.id, async () => rows, leave)).toEqual({ error: 'IN_USE', agents: ['resumed'] })
+      const before = contents(account.home), walked = walks()
+      expect(await folders({ removeFolder: walked.removeFolder }).remove(account.id, async () => rows, leave)).toEqual({ error: 'IN_USE', agents: ['resumed'] })
+      // One that runs holds the folder as it is.
+      expect([started, walked.calls, contents(account.home), listed('claude', account.home)]).toEqual([[], [], before, true])
       rows = rows.filter(({ agentId }) => agentId === 'kept')
       expect(await folders().remove(account.id, async () => rows, leave)).toEqual({ ok: true, stays: [left[0]] })
     }, SLOW)
@@ -633,29 +660,153 @@ describe('an account removed', () => {
     })
   })
 
-  it.each(ENGINES)('%s, in a folder Harness made: signed out there and nowhere else, and every file stays', async (engine) => {
+  it.each(ENGINES)('%s, in a folder Harness made: signed out there and nowhere else, then deleted, off the list and forgotten', async (engine) => {
     hasSetup()
     const account = await made(engine), other = await made(engine, 'made-2')
-    const conversation = join(account.home, 'projects', 'p', 's.jsonl')
-    mkdirSync(dirname(conversation), { recursive: true })
-    writeFileSync(conversation, '{}')
-    const before = readdirSync(account.home).filter((name) => name !== 'fake-account.json')
+    // What its links lead to: System default's, which stays as it is.
+    const standard = join(home, `.${engine}`)
+    mkdirSync(join(standard, 'projects', 'p'), { recursive: true })
+    writeFileSync(join(standard, 'projects', 'p', 's.jsonl'), '{}')
+    symlinkSync(join(standard, 'projects'), join(account.home, 'linked-projects'), 'junction')
+    const before = contents(standard), links = linksUnder(account.home)
     expect(existsSync(setupRecord(account))).toBe(true)
     // A key of the shell's, in any letter case as Windows takes them, and the shell's own folder.
     Object.assign(launch, Object.fromEntries(CLAUDE_ENV.map((name) => [name, ''])), { Anthropic_Api_Key: '', CLAUDE_CONFIG_DIR: join(root, 'shell'), CODEX_HOME: join(root, 'shell') })
 
-    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    const walked = walks()
+    expect(await folders({ removeFolder: walked.removeFolder }).remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
     expect(started.map(({ args }) => args)).toEqual([LOGOUT[engine]])
     const { env = {} } = started[0]!
     expect(env[VARIABLE[engine]]).toBe(account.home)
     expect(Object.keys(env).filter((name) => CLAUDE_ENV.includes(name.toUpperCase()))).toEqual([])
-    expect([signedIn(account.home), signedIn(other.home)]).toEqual([false, true])
+    // Signed out before it was walked.
+    expect(walked.calls).toEqual([1])
+    expect([existsSync(account.home), signedIn(other.home)]).toEqual([false, true])
+    expect(contents(standard)).toEqual(before)
     expect(added(engine).map(({ id }) => id)).toEqual([other.id])
-    expect(readdirSync(account.home)).toEqual(before)
-    expect([existsSync(conversation), existsSync(setupRecord(account)), existsSync(setupRecord(other))]).toEqual([true, false, true])
-    // No new one is ever put there.
-    expect(await folders().make(engine, 'made-3')).toMatchObject({ account: { home: join(places(engine), '3') } })
+    expect([listed(engine, account.home), listed(engine, other.home), store.removedFolders()]).toEqual([false, true, []])
+    expect([existsSync(setupRecord(account)), existsSync(setupRecord(other))]).toEqual([false, true])
+    expect(logged.at(-1)).toBe(`[accounts] ${engine} folder removed · unlinked ${links} · kept 0`)
   }, SLOW)
+
+  it('the next account made where a removed one was is a new one: being added, with nobody\'s sign-in', async () => {
+    const account = await made()
+    await store.setKey(account.id, 'a'.repeat(16))
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect(await folders().make('claude', 'made-2')).toMatchObject({ account: { home: account.home, adding: true, key: null } })
+  }, SLOW)
+
+  it('a history kept apart stays, and the folder with it: off the list, its record marked removed', async () => {
+    const account = await made()
+    // As an earlier release left it: its own folder, not a link.
+    rmSync(join(account.home, 'projects'))
+    mkdirSync(join(account.home, 'projects', 'p'), { recursive: true })
+    writeFileSync(join(account.home, 'projects', 'p', 's.jsonl'), '{"uuid":"1"}\n')
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect(contents(account.home)).toEqual({ 'projects/p/s.jsonl': '{"uuid":"1"}\n' })
+    expect([listed('claude', account.home), added('claude'), store.removedFolders()]).toEqual([false, [], [expect.objectContaining({ id: account.id, made: true })]])
+    expect(logged.at(-1)).toMatch(/^\[accounts\] claude folder removed · unlinked \d+ · kept 1$/)
+  }, SLOW)
+
+  it('a file an agent that stays there wrote stays, with the folders that hold it', async () => {
+    const account = await made()
+    const file = join(account.home, 'kept', 'deep', 's.jsonl')
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, '{"uuid":"1"}\n')
+    const rows = [row({ agentId: 'stays', claudeHome: account.home, transcriptPath: file, active: false })]
+    const left: Stays[] = [{ agentId: 'stays', why: 'history_apart', files: [file] }]
+    expect(await folders().remove(account.id, async () => rows, async () => ({ stays: left }))).toEqual({ ok: true, stays: left })
+    expect(contents(account.home)).toEqual({ 'kept/deep/s.jsonl': '{"uuid":"1"}\n' })
+    expect([listed('claude', account.home), store.removedFolders()]).toEqual([false, [expect.objectContaining({ id: account.id })]])
+    expect(logged.at(-1)).toMatch(/^\[accounts\] claude folder removed · unlinked \d+ · kept 1$/)
+  }, SLOW)
+
+  // The move to System default stopped at its bound (stoppedToDefault.ts): the next start moves them, and finishes it.
+  it('with agents still to move: signed out, but neither walked nor off the list, and its record marked removed', async () => {
+    const account = await made(), before = contents(account.home)
+    const rows = [row({ agentId: 'later', claudeHome: account.home, active: false })]
+    const left: Stays[] = [{ agentId: 'later', why: 'later', files: [] }]
+    const walked = walks()
+    expect(await folders({ removeFolder: walked.removeFolder }).remove(account.id, async () => rows, async () => ({ stays: left }))).toEqual({ ok: true, stays: left })
+    expect([started.length, walked.calls, signedIn(account.home)]).toEqual([1, [], false])
+    const { 'fake-account.json': _signedIn, ...rest } = before
+    expect(contents(account.home)).toEqual(rest)
+    expect([listed('claude', account.home), added('claude'), store.removedFolders()]).toEqual([true, [], [expect.objectContaining({ id: account.id })]])
+    expect(logged.at(-1)).toBe('[accounts] claude folder left for the next start · agents to move 1')
+  }, SLOW)
+
+  it('a walk that fails stops there: the account stays listed, and a second Remove finishes it', async () => {
+    const account = await made()
+    let fails = true
+    const once: typeof removeFolder = (...asked) => {
+      if (!fails) return removeFolder(...asked)
+      fails = false
+      return Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+    }
+    expect(await folders({ removeFolder: once }).remove(account.id, NONE, STAYS)).toEqual({ error: 'FOLDER_NOT_REMOVED' })
+    expect([existsSync(account.home), listed('claude', account.home), added('claude').map(({ id }) => id), store.removedFolders()])
+      .toEqual([true, true, [account.id], []])
+    expect(logged.at(-1)).toBe('[accounts] claude folder not removed · EBUSY')
+    expect(await folders({ removeFolder: once }).remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect([existsSync(account.home), listed('claude', account.home), added('claude')]).toEqual([false, false, []])
+  }, SLOW)
+
+  it('past the bound of entries: the account stays listed, and a second Remove goes on', async () => {
+    const account = await made(), most = REMOVAL_LIMITS.entries
+    for (let n = 0; n < 8; n++) writeFileSync(join(account.home, `${n}.json`), '{}')
+    REMOVAL_LIMITS.entries = 5
+    try {
+      expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ error: 'FOLDER_NOT_REMOVED' })
+    } finally { REMOVAL_LIMITS.entries = most }
+    expect([listed('claude', account.home), added('claude').map(({ id }) => id)]).toEqual([true, [account.id]])
+    expect(logged.at(-1)).toBe('[accounts] claude folder not removed · TOO_MANY_ENTRIES')
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect([existsSync(account.home), listed('claude', account.home)]).toEqual([false, false])
+  }, SLOW)
+
+  // Folder 1 is taken again by the next account made: not before its record is gone, else that one would have it.
+  it('a make while a Remove deletes its folder waits its turn, and is a new account there', async () => {
+    const account = await made(), reached = held(), release = held()
+    await store.setKey(account.id, 'a'.repeat(16))
+    const service = folders({ removeFolder: async (...asked) => {
+      reached.settle()
+      await release.promise
+      return removeFolder(...asked)
+    } })
+    const removing = service.remove(account.id, NONE, STAYS)
+    await Promise.race([reached.promise, removing])
+    // Harness's folders answer nothing for now: a make that went on would ask them for the first free one.
+    silentDisk.path = places('claude')
+    const making = service.make('claude', 'made-2')
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(silentDisk.asked).toEqual([])
+    await answers()
+    release.settle()
+    expect(await removing).toEqual({ ok: true, stays: [] })
+    expect(await making).toMatchObject({ account: { home: account.home, adding: true, key: null } })
+  }, SLOW)
+
+  it.each<[string, () => string]>([['elsewhere', () => join(root, 'moved')], ['beside it', () => join(places('claude'), 'moved')]])(
+    'one whose folder is a link to another, %s, since: neither signed out nor walked, off the list and its record marked removed', async (_, at) => {
+      const account = await made(), moved = at()
+      // Another folder of files and a link of its own, the account's moved out of the way.
+      renameSync(account.home, join(root, 'was'))
+      mkdirSync(join(root, 'notes'))
+      writeFileSync(join(root, 'notes', 'n.md'), 'Mine.')
+      mkdirSync(moved)
+      writeFileSync(join(moved, 'mine.md'), 'Mine.')
+      symlinkSync(join(root, 'notes'), join(moved, 'notes'), 'junction')
+      symlinkSync(moved, account.home, 'junction')
+      const before = contents(moved)
+      // Its id is that of the folder its path leads to now.
+      await store.look()
+      const [now] = added('claude')
+      expect(now).toMatchObject({ home: account.home })
+      const walked = walks()
+      expect(await folders({ removeFolder: walked.removeFolder }).remove(now!.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+      expect([started, walked.calls, contents(moved), lstatSync(account.home).isSymbolicLink()]).toEqual([[], [], before, true])
+      expect([listed('claude', account.home), added('claude'), store.removedFolders()]).toEqual([false, [], [expect.objectContaining({ id: now!.id })]])
+    }, SLOW)
 
   it.each(ENGINES)('%s, in the person\'s own folder: signed out nowhere, and its sign-in is left alone', async (engine) => {
     const account = await mine(engine)
@@ -663,11 +814,48 @@ describe('an account removed', () => {
     expect([started, ended, signedIn(account.home), added(engine)]).toEqual([[], [], true, []])
   })
 
+  it.each(ENGINES)("%s, in the person's own folder: Harness's links in it and its path go, and nothing else", async (engine) => {
+    const standard = join(home, `.${engine}`)
+    for (const [at, text] of [['projects/p/a.jsonl', '{"a":1}\n'], ['projects/p/b.jsonl', '{"b":1}\n'], ['projects/q/c.jsonl', '{"c":1}\n'], ['history.jsonl', '{"display":"hi"}\n']]) {
+      mkdirSync(dirname(join(standard, at)), { recursive: true })
+      writeFileSync(join(standard, at), text)
+    }
+    const folder = join(root, 'mine'), elsewhere = join(root, 'elsewhere')
+    mkdirSync(folder)
+    mkdirSync(elsewhere)
+    signIn(folder)
+    writeFileSync(join(elsewhere, 'n.md'), 'Mine.')
+    writeFileSync(join(folder, 'settings.json'), '{}')
+    // Harness's: to System default's entry of the same name. The person's own: anywhere else.
+    symlinkSync(join(standard, 'projects'), join(folder, 'projects'), 'junction')
+    if (canLinkFiles) symlinkSync(join(standard, 'history.jsonl'), join(folder, 'history.jsonl'), 'file')
+    symlinkSync(elsewhere, join(folder, 'notes'), 'junction')
+    const account = await theirs(engine, folder), before = contents(standard)
+    logged = []
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect(contents(folder)).toEqual({ 'fake-account.json': JSON.stringify({ email: EMAIL, orgId: 'org-1' }), 'settings.json': '{}', notes: `-> ${elsewhere}` })
+    expect([contents(standard), contents(elsewhere), started]).toEqual([before, { 'n.md': 'Mine.' }, []])
+    expect([listed(engine, account.home), added(engine), store.removedFolders()]).toEqual([false, [], [expect.objectContaining({ id: account.id, made: false })]])
+    expect(logged).toEqual([`[accounts] ${engine} folder of the person's · off the list`])
+  })
+
+  it("in the person's own folder, with agents still to move: its links and its path stay, and its record is marked removed", async () => {
+    const account = await mine()
+    symlinkSync(join(home, '.claude'), join(account.home, 'projects'), 'junction')
+    const before = contents(account.home)
+    const left: Stays[] = [{ agentId: 'later', why: 'later', files: [] }]
+    const rows = [row({ agentId: 'later', claudeHome: account.home, active: false })]
+    expect(await folders().remove(account.id, async () => rows, async () => ({ stays: left }))).toEqual({ ok: true, stays: left })
+    expect([contents(account.home), listed('claude', account.home), added('claude')]).toEqual([before, true, []])
+    expect(store.removedFolders()).toEqual([expect.objectContaining({ id: account.id, made: false })])
+    expect(logged.at(-1)).toBe('[accounts] claude folder left for the next start · agents to move 1')
+  })
+
   // A logout can outlast an app's wait, and the app then asks again.
-  it('asked twice at once: one logout, and both hear how it went', async () => {
-    const account = await made(), service = folders()
+  it('asked twice at once: one logout and one walk, and both hear how it went', async () => {
+    const account = await made(), walked = walks(), service = folders({ removeFolder: walked.removeFolder })
     expect(await Promise.all([service.remove(account.id, NONE, STAYS), service.remove(account.id, NONE, STAYS)])).toEqual([{ ok: true, stays: [] }, { ok: true, stays: [] }])
-    expect(started).toHaveLength(1)
+    expect([started.length, walked.calls.length]).toEqual([1, 1])
     expect(await service.remove(account.id, NONE, STAYS)).toEqual({ error: 'NOT_FOUND' })
   }, SLOW)
 
@@ -678,11 +866,11 @@ describe('an account removed', () => {
     expect(store.picked('claude').account.home).toBeNull()
   }, SLOW)
 
-  it('whose folder is gone: with no logout', async () => {
+  it('whose folder is gone: with no logout, off the list and forgotten', async () => {
     const account = await made()
     rmSync(account.home, { recursive: true })
     expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
-    expect([started, ended, added('claude')]).toEqual([[], [], []])
+    expect([started, ended, added('claude'), listed('claude', account.home), store.removedFolders()]).toEqual([[], [], [], false, []])
   })
 
   it.each<[string, AccountEngine, string, boolean]>([
@@ -693,8 +881,9 @@ describe('an account removed', () => {
     const account = await made(engine)
     writeFileSync(join(account.home, 'fake-logout'), how)
     expect(await folders().remove(account.id, NONE, STAYS)).toEqual(gone ? { ok: true, stays: [] } : { error: 'SIGN_OUT_FAILED' })
-    expect([added(engine).length, signedIn(account.home), started.length]).toEqual(gone ? [0, false, 1] : [1, true, 1])
-    expect(logged).toEqual(gone ? [] : [`[accounts] ${engine} sign-out failed · still in · exit ${how === 'kept' ? 0 : 1}`])
+    expect([added(engine).length, existsSync(account.home), signedIn(account.home), started.length]).toEqual(gone ? [0, false, false, 1] : [1, true, true, 1])
+    expect(logged).toEqual(gone ? [expect.stringMatching(new RegExp(`^\\[accounts\\] ${engine} folder removed · unlinked \\d+ · kept 0$`))]
+      : [`[accounts] ${engine} sign-out failed · still in · exit ${how === 'kept' ? 0 : 1}`])
   }, SLOW)
 
   it('a logout that hangs: the account stays once its time is over', async () => {
@@ -727,16 +916,16 @@ describe('an account removed', () => {
     expect(logged).toEqual(['[accounts] claude sign-out failed · SHELL_NOT_READ'])
   }, SLOW)
 
-  it('that the login shell names as System default, read only as the sign-out asks again: nothing is signed out', async () => {
+  it('that the login shell names as System default, read only as the removal asks: nothing is signed out, nor walked', async () => {
     const account = await made()
     let read = false
     const shell: Partial<FoldersDeps> = {
       env: async () => read ? { ...launch, CLAUDE_CONFIG_DIR: account.home } : launch,
       shellAnswers: async () => read = true,
     }
-    expect(await folders(shell).remove(account.id, NONE, STAYS)).toEqual({ error: 'SIGN_OUT_FAILED' })
-    expect([signedIn(account.home), added('claude')]).toEqual([true, [account]])
-    expect(logged).toEqual(['[accounts] claude sign-out failed · FOLDER_CHANGED'])
+    expect(await folders(shell).remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect([started, signedIn(account.home), added('claude'), listed('claude', account.home)]).toEqual([[], true, [], false])
+    expect(store.removedFolders()).toEqual([expect.objectContaining({ id: account.id, made: true })])
   }, SLOW)
 
   it('while another account is on a disk that does not answer: it is signed out and goes all the same', async () => {
@@ -815,11 +1004,12 @@ describe('an account removed', () => {
       expect([started, signedIn(other)]).toEqual([[], true])
     })
 
-    it('System default, when the shell names one Harness made', async () => {
-      const account = await made()
+    it('System default, when the shell names one Harness made: it leaves the list, and is neither signed out nor walked', async () => {
+      const account = await made(), before = contents(account.home)
       launch.CLAUDE_CONFIG_DIR = account.home
-      expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ error: 'SIGN_OUT_FAILED' })
-      expect([started, signedIn(account.home), added('claude').length]).toEqual([[], true, 1])
+      expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+      expect([started, contents(account.home), added('claude'), listed('claude', account.home)]).toEqual([[], before, [], false])
+      expect(store.removedFolders()).toEqual([expect.objectContaining({ id: account.id, made: true })])
     })
   })
 
@@ -885,7 +1075,7 @@ describe('an account removed', () => {
     expect(added('claude')).toHaveLength(1)
     arrives.settle()
     expect([await making, await removing]).toEqual([{ account }, { ok: true, stays: [] }])
-    expect([existsSync(join(account!.home!, 'CLAUDE.md')), existsSync(setupRecord(account!))]).toEqual([true, false])
+    expect([existsSync(account!.home!), existsSync(setupRecord(account!))]).toEqual([false, false])
   }, SLOW)
 
   it('logs nothing an engine said, no email and no folder', async () => {
@@ -900,6 +1090,7 @@ describe('an account removed', () => {
     expect(logged).toEqual(ENGINES.flatMap((engine) => [
       expect.stringMatching(new RegExp(`^\\[accounts\\] ${engine} setup · changed \\d+ · \\d+ ms$`)),
       `[accounts] ${engine} sign-out failed · still in · exit 1`,
+      expect.stringMatching(new RegExp(`^\\[accounts\\] ${engine} folder removed · unlinked \\d+ · kept 0$`)),
     ]))
   }, SLOW)
 })
