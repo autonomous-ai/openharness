@@ -7,6 +7,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/phone/accounts_page.dart';
+import 'package:harness_mobile/phone/phone_header.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -91,8 +93,10 @@ void main() {
 
   /// Back to Settings: the Accounts page is gone.
   Future<void> leaveAccounts(WidgetTester tester) async {
-    await tester.pageBack();
-    await frames(tester);
+    Navigator.of(tester.element(find.byType(PhoneHeader).last)).pop();
+    // Cupertino's slide back, then the page is gone.
+    await frames(tester, count: 8);
+    expect(find.byType(AccountsPage), findsNothing);
   }
 
   Future<void> close(WidgetTester tester, ViewerRig rig) async {
@@ -101,10 +105,7 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
   }
 
-  Finder theSwitch() => find.byWidgetPredicate(
-    (widget) => widget is Switch,
-    description: 'the automatic switch',
-  );
+  Finder theSwitch() => find.byKey(const ValueKey('switch-accounts'));
   bool isOn(WidgetTester tester) => tester.widget<Switch>(theSwitch()).value;
 
   Finder on(String machineId, Finder finder) => find.descendant(

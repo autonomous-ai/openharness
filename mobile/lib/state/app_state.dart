@@ -1,6 +1,7 @@
 import '../accounts/account_lines.dart';
 import '../accounts/accounts_controller.dart';
 import '../accounts/accounts_models.dart';
+import '../accounts/automatic_setting.dart';
 import '../chat/chat_transcript.dart';
 import '../core/agent_command.dart';
 import '../core/agent_model_choice.dart';
@@ -6360,6 +6361,15 @@ class AppNotifier extends ChangeNotifier {
     computers: () => accountsMachines.map((each) => each.machine.machineId),
   )..addListener(notifyListeners);
 
+  AutomaticSwitch? _automaticSwitch;
+
+  /// The account's automatic switch, one choice for all the person's computers, read while the Accounts page is open.
+  AutomaticSwitch get automaticSwitch => _automaticSwitch ??= AutomaticSwitch(
+    read: () => api.experimentalSettings(),
+    write: (accountId, on) =>
+        api.setExperimentalSetting(accountId, 'switch_accounts', on),
+  )..addListener(notifyListeners);
+
   /// The person's own computers that this phone is let in to, whose accounts they may see.
   Iterable<MachineState> get accountsMachines => machineStates.values.where(
     (each) => each.machine.isOwn && !each.needsLink,
@@ -12338,6 +12348,8 @@ class AppNotifier extends ChangeNotifier {
         // `lib/webWs.ts`). [PhoneDesk.noticeRevision] is what makes four
         // machines mean one GET.
         _desk.noticeRevision(payload['revision']);
+        // Also what a change of the account's experiments says, as revision 0 (backend/src/routes/experimentalSettings.ts).
+        _automaticSwitch?.changedElsewhere();
         return;
       case 'zoo_changed':
         // The account's daemons and eggs changed — an egg earned on a computer,
@@ -13238,6 +13250,7 @@ class AppNotifier extends ChangeNotifier {
     sessionPreviews.dispose();
     agentNotices.dispose();
     _accounts?.dispose();
+    _automaticSwitch?.dispose();
     for (final (follow, _) in _cloneFollows.values) {
       follow.dispose();
     }

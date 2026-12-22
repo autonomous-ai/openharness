@@ -6,6 +6,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_controller.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
+import 'package:harness_mobile/accounts/automatic_setting.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
@@ -47,6 +48,7 @@ class _AccountsPageState extends State<AccountsPage>
   Timer? _redraw;
 
   AccountsController get _accounts => widget.notifier.accounts;
+  AutomaticSwitch get _automatic => widget.notifier.automaticSwitch;
 
   @override
   void initState() {
@@ -57,6 +59,7 @@ class _AccountsPageState extends State<AccountsPage>
 
   void _comeInFront() {
     _accounts.open();
+    _automatic.open();
     _redraw ??= Timer.periodic(
       const Duration(minutes: 1),
       (_) => setState(() {}),
@@ -65,6 +68,7 @@ class _AccountsPageState extends State<AccountsPage>
 
   void _goAway() {
     _accounts.close();
+    _automatic.close();
     _redraw?.cancel();
     _redraw = null;
   }
@@ -100,7 +104,8 @@ class _AccountsPageState extends State<AccountsPage>
             const PhoneHeader(title: 'Accounts'),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: _accounts.refresh,
+                onRefresh: () =>
+                    Future.wait([_accounts.refresh(), _automatic.refresh()]),
                 child: ListenableBuilder(
                   listenable: widget.notifier,
                   builder: (context, _) => ListView(
@@ -112,6 +117,7 @@ class _AccountsPageState extends State<AccountsPage>
                       MediaQuery.paddingOf(context).bottom + 24,
                     ),
                     children: [
+                      _AutomaticChoice(_automatic),
                       for (final machine in widget.notifier.accountsMachines)
                         _ComputerAccounts(
                           key: ValueKey(
@@ -193,7 +199,7 @@ class _ComputerAccounts extends StatelessWidget {
             ),
           for (final engine in engines)
             if (engine.accounts.isNotEmpty) ...[
-              _Line(engine.engine.label, bottom: 8),
+              _EngineLine(engine),
               SettingsGroup(
                 children: [
                   for (final account in engine.accounts)
@@ -283,17 +289,17 @@ class _ComputerAccounts extends StatelessWidget {
 
 /// A line of the page that is no row: an engine's name over its accounts, or what is to say of a computer.
 class _Line extends StatelessWidget {
-  const _Line(this.text, {this.top = 8, this.bottom = 0, this.isError = false});
+  const _Line(this.text, {this.top = 8, this.isError = false});
 
   final String text;
-  final double top, bottom;
+  final double top;
   final bool isError;
 
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
     return Padding(
-      padding: EdgeInsets.fromLTRB(4, top, 4, bottom),
+      padding: EdgeInsets.fromLTRB(4, top, 4, 0),
       child: Semantics(
         container: true,
         child: Text(
@@ -376,6 +382,163 @@ class _AccountNameDialogState extends State<_AccountNameDialog> {
         ),
         FilledButton(onPressed: _submit, child: const Text('Save')),
       ],
+    );
+  }
+}
+
+/// The account's automatic switch, first on the page: one choice for all the person's computers. Nothing until it is
+/// read, and nothing from a backend without it unless it is on there.
+class _AutomaticChoice extends StatelessWidget {
+  const _AutomaticChoice(this.choice);
+
+  final AutomaticSwitch choice;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    if (!choice.shown) return const SizedBox.shrink();
+    final error = choice.error;
+    final small = TextStyle(fontSize: 12.5, height: 1.4);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SettingsGroup(
+        children: [
+          MergeSemantics(
+            child: SettingsRow(
+              title: kSwitchAccounts,
+              detail: kSwitchAccountsLine,
+              detailLines: null,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _Beta(),
+                  const SizedBox(width: 8),
+                  Switch.adaptive(
+                    key: const ValueKey('switch-accounts'),
+                    // What was asked shows at once; a refused write turns it back.
+                    value: choice.on,
+                    activeTrackColor: Tty.of(context).green,
+                    onChanged: choice.saving
+                        ? null
+                        : (on) => unawaited(choice.set(on)),
+                  ),
+                ],
+              ),
+              onTap: choice.saving
+                  ? null
+                  : () => unawaited(choice.set(!choice.on)),
+              below: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, right: 6),
+                        child: Icon(
+                          LucideIcons.triangleAlert300,
+                          size: 14,
+                          color: AppPalette.warn,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          kSwitchWarning,
+                          style: small.copyWith(color: AppPalette.warn),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (error != null)
+                    Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            error,
+                            style: small.copyWith(
+                              color: AppPalette.usageCritical,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => unawaited(choice.refresh()),
+                          child: const Text(kRefresh),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The amber tag of a choice that is still being tried.
+class _Beta extends StatelessWidget {
+  const _Beta();
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: AppPalette.warn.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        child: Text(
+          kBeta,
+          style: TextStyle(
+            color: AppPalette.warn,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An engine's name over its accounts, and how many of its agents are still moving to another account, when any are.
+class _EngineLine extends StatelessWidget {
+  const _EngineLine(this.engine);
+
+  final EngineAccounts engine;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    final style = TextStyle(color: AppPalette.textSecondary, fontSize: 13);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              container: true,
+              child: Text(engine.engine.label, style: style),
+            ),
+          ),
+          if (engine.left > 0)
+            Semantics(
+              container: true,
+              liveRegion: true,
+              child: Text(
+                movingAgents(engine.left),
+                style: style.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

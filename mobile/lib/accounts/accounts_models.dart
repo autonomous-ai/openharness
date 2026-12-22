@@ -418,19 +418,42 @@ class EngineAccount {
 
 /// One engine's accounts on one computer: System default first, then the added ones in the person's order.
 class EngineAccounts {
-  const EngineAccounts._(this.engine, this.accounts, this.newAgents);
+  const EngineAccounts._(
+    this.engine,
+    this.accounts,
+    this.newAgents, [
+    this.left = 0,
+  ]);
 
   final AccountEngine engine;
   final List<EngineAccount> accounts;
+
+  /// Agents still to move to another account by themselves, at a usage limit; 0 when none are.
+  final int left;
 
   /// The account new agents start on.
   final String? newAgents;
 
   EngineAccounts having(List<EngineAccount> accounts) =>
-      EngineAccounts._(engine, accounts, newAgents);
+      EngineAccounts._(engine, accounts, newAgents, left);
 
   EngineAccounts startingOn(String id) =>
-      EngineAccounts._(engine, accounts, id);
+      EngineAccounts._(engine, accounts, id, left);
+
+  /// With [left] agents still to move.
+  EngineAccounts withLeft(int left) => left == this.left
+      ? this
+      : EngineAccounts._(engine, accounts, newAgents, left);
+
+  /// The engines' counts of an `accounts_list {left: true}` answer, or null when it holds no list of them.
+  static Map<AccountEngine, int>? leftFrom(Map<String, dynamic> answer) {
+    final engines = answer['engines'];
+    if (engines is! List) return null;
+    return {
+      for (final each in _list(engines).whereType<Map<Object?, Object?>>())
+        ?AccountEngine.of(_text(each['engine'])): _left(each['left']),
+    };
+  }
 
   /// The engines of an `accounts_list` or `accounts_update` answer, or null when it holds no list of them.
   static List<EngineAccounts>? listFrom(
@@ -456,9 +479,16 @@ class EngineAccounts {
           ?EngineAccount._from(account, engine, now, isDefault: i == 0),
       ], (account) => account.id),
       _text(value['newAgents']),
+      _left(value['left']),
     );
   }
 }
+
+/// Agents still to move. A computer whose Harness predates the count names none.
+int _left(Object? value) => switch (value) {
+  final int left when left > 0 => left,
+  _ => 0,
+};
 
 /// [items] without a second one of the same [id]: each is a row, and a row's id is its alone.
 List<T> _once<T>(List<T> items, Object Function(T) id) {
