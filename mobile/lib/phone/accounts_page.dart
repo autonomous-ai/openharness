@@ -388,8 +388,7 @@ class _ComputerAccounts extends StatelessWidget {
                   SettingsGroup(
                     children: [
                       for (final account in engine.accounts)
-                        // Heard as one, also where nothing can be done with it.
-                        MergeSemantics(child: _row(context, engine, account)),
+                        _row(context, engine, account),
                       for (final account in engine.notHere)
                         MergeSemantics(child: _elsewhere(engine, account)),
                     ],
@@ -458,19 +457,21 @@ class _ComputerAccounts extends StatelessWidget {
   ) {
     final actions = _actions(context, engine, account);
     final idle = adding == null;
-    return SettingsRow(
+    // The computer signs in to an added account alone.
+    final signsIn =
+        !account.isDefault && account.state == AccountState.signedOut;
+    final row = SettingsRow(
       title: accountTitle(account),
       detail: usageLine(account, accounts.usageOf(account), DateTime.now()),
       value: account.id == engine.newAgents ? kActive : null,
-      // The computer signs in to an added account alone.
-      trailing: account.isDefault || account.state != AccountState.signedOut
-          ? null
-          : OutlinedButton(
+      trailing: signsIn
+          ? OutlinedButton(
               onPressed: idle
                   ? () => signIn(account.engine, AccountHere(account))
                   : null,
               child: const Text(kSignIn),
-            ),
+            )
+          : null,
       onTap: actions.isEmpty || !idle
           ? null
           : () => unawaited(
@@ -496,6 +497,8 @@ class _ComputerAccounts extends StatelessWidget {
               ),
             ),
     );
+    // Heard as one, also where nothing can be done with it; but merged, a tap on Sign in would be the row's.
+    return signsIn ? row : MergeSemantics(child: row);
   }
 
   /// An account signed in on another computer only: what to do for it to be here too.
