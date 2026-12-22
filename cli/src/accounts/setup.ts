@@ -130,7 +130,7 @@ export function prepareSetup(account: Account, source: string, deps: SetupDeps):
     const done = shared.logins ? await bringSetup(account.id, account.engine, home, part, source, deps, shared.logins) : { changed: 0, left: 0 }
     // Its history too, System default's: an agent that moves finds its conversations and what it learned (#5832, #5844, #5900).
     if (account.engine === 'claude') await shareHistory({ home, source, number: account.number })
-    else await shareCodexHistory({ home, source }, { inUse: deps.inUse })
+    else await shareCodexHistory({ home, source }, { inUse: deps.inUse, homes: deps.homes })
     return done
   })().finally(() => running.delete(account.id))
   running.set(account.id, run)

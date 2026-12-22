@@ -238,6 +238,31 @@ it('a home whose conversations folder is a link of its own is left as it is, cou
   expect(realpathSync(join(home, 'sessions'))).toBe(join(root, 'mine'))
 })
 
+describe('a System default that is the account\'s own place by another name (#5934)', () => {
+  // Every rollout would be found there already, by its only name, and removed as the same.
+  it('whose conversations folder is a link to the account\'s: nothing moves or goes, and it is counted', async () => {
+    put(ROLLOUT, lines('a'))
+    symlinkSync(join(home, 'sessions'), join(source, 'sessions'), 'junction')
+    expect(await share()).toEqual({ linked: 1, moved: 0, same: 0, kept: 0, left: 2 })
+    expect([read(ROLLOUT, home), lstatSync(join(home, 'sessions')).isDirectory()]).toEqual([lines('a'), true])
+    expect(logged.join('\n')).toMatch(/left 2 · same place · waits$/m)
+  })
+
+  it('whose conversations folder is a link into the folder set aside, or into another account\'s', async () => {
+    const other = join(root, 'accounts', '2')
+    put(`sessions.harness-aside/${ROLLOUT.slice('sessions/'.length)}`, lines('a'))
+    symlinkSync(join(home, 'sessions.harness-aside'), join(source, 'sessions'), 'junction')
+    put('archived_sessions/rollout-2026-11-01T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl', lines('old'))
+    put('archived_sessions/rollout-2026-11-01T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl', lines('old'), other)
+    symlinkSync(join(other, 'archived_sessions'), join(source, 'archived_sessions'), 'junction')
+    expect(await share({ ...free, homes: [home, other] })).toEqual({ linked: 0, moved: 0, same: 0, kept: 0, left: 3 })
+    expect(files(home)).toEqual([
+      'archived_sessions/rollout-2026-11-01T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl', `sessions.harness-aside/${ROLLOUT.slice('sessions/'.length)}`,
+    ])
+    expect(files(other)).toEqual(['archived_sessions/rollout-2026-11-01T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl'])
+  })
+})
+
 it('a switch is offered no Codex account whose conversations are its own still, nor one not there', async () => {
   const account = (home: string | null, engine = 'codex') => ({ account: { engine, home } })
   const [unmoved, fresh] = [join(root, 'accounts', '2'), join(root, 'accounts', '3')]

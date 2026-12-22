@@ -30,6 +30,7 @@ import { sessionStore } from '../engines/codex/sessionStore.js'
 import { errorKind } from '../lib/log.js'
 import { answered } from './answered.js'
 import { asideOf, drop, makeLink, onceFree, removePart } from './files.js'
+import { anotherName, overlapping } from './samePlace.js'
 import { holdWriterLocks, type LockDeps, type WriterLocks } from './writerLocks.js'
 
 const SESSIONS = launch.resumeRepair!.sessions.folder
@@ -48,6 +49,8 @@ export const MOVE_LIMITS = { entries: 200_000 }
 /** At once in one folder: a first move of thousands of rollouts, each by its own calls, would take seconds more one by one. */
 const AT_ONCE = 16
 const PIECE_BYTES = 1024 * 1024
+/** Why a folder stays as it is: System default's is the account's own place by another name (samePlace.ts). */
+const SAME_PLACE = 'same place'
 
 export interface CodexShare {
   /** Folders linked. */
@@ -65,6 +68,8 @@ export interface CodexShare {
 export interface ShareDeps extends LockDeps {
   /** Whether an agent's row uses [home] now. Without it, a home with conversations of its own waits. */
   inUse?(): Promise<boolean>
+  /** Every account's folder: System default's folders never lead into one (#5934). */
+  homes?: readonly string[]
 }
 
 type Outcome = 'linked' | 'unchanged' | string
@@ -162,6 +167,10 @@ async function shareFolder(name: string, move: Move, free: () => Promise<string 
   await answered(source, () => mkdir(shared, { recursive: true, mode: 0o700 }))
   const aside = asideOf(own)
   const there = await present(own)
+  // System default's a link or a mount into what would move: each file would be found there already, by its only name (#5934).
+  for (const place of [home, ...move.deps.homes ?? [], ...there?.isSymbolicLink() ? [] : [own], aside]) {
+    if (await overlapping(shared, place)) return SAME_PLACE
+  }
   if (there?.isSymbolicLink()) {
     // A home whose folder is a link of its own leads somewhere else: it is no earlier release's, and is left as it is.
     if (!await sameTarget(own, shared)) return 'its own link'
@@ -248,8 +257,18 @@ async function moveEntry(at: string, into: string, move: Move, path: string): Pr
     move.result.moved++
     return true
   }
-  const theirs = existing ? into : other!
-  const order = (existing ?? twin)!.isFile() ? await compareTexts(at, item, theirs) : 'differ'
+  const theirs = existing ? into : other!, look = (existing ?? twin)!
+  if (look.dev === item.dev && look.ino === item.ino) {
+    // The same file: its name here goes only when System default's folder holds a name of its own for it.
+    if (!await anotherName(at, theirs)) {
+      move.held(SAME_PLACE)
+      return false
+    }
+    await drop(at)
+    move.result.same++
+    return true
+  }
+  const order = look.isFile() ? await compareTexts(at, item, theirs) : 'differ'
   if (order === 'same' || order === 'shorter') {
     await drop(at)
     move.result.same++
