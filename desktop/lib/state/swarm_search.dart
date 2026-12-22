@@ -2133,13 +2133,19 @@ class SwarmSearchController extends ChangeNotifier {
               : a.label.compareTo(b.label),
         );
       final current = agentSelection;
-      // The agent's account id: its folder's, or the engine's default.
+      // The agent's account id: System default's own when the agent names no folder or System default's, else its
+      // folder's.
       final currentHome = current?.engine == 'claude'
           ? current?.claudeHome
           : current?.codexHome;
+      final systemDefault = _agentProfiles[current?.engine]
+          ?.where((p) => p.key == 'default')
+          .firstOrNull;
       final currentId = current == null
           ? null
-          : accountId(current.engine ?? '', currentHome ?? 'default');
+          : currentHome == null || currentHome == systemDefault?.path
+          ? systemDefault?.id ?? accountId(current.engine ?? '', 'default')
+          : accountId(current.engine ?? '', currentHome);
       // [profile]: the one of the engine's several accounts the row is for.
       SwarmDestination row(EngineIdentity engine, [AgentProfile? profile]) {
         final isCurrent =

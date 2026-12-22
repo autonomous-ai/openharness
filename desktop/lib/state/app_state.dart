@@ -15402,7 +15402,11 @@ class AppNotifier extends ChangeNotifier {
             return (
               path: path,
               label: row['label'] as String? ?? path,
-              id: isDefault ? defaultId : (rowId ?? accountId(engine, path)),
+              // System default keeps the id its daemon sends: one that made ids with a machine id still knows it
+              // by that one.
+              id: isDefault
+                  ? (rowId == null || legacy ? defaultId : rowId)
+                  : (rowId ?? accountId(engine, path)),
               isDefault: isDefault,
               legacy: legacy,
             );
