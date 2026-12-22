@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'viewer_app_fixture.dart';
 
@@ -50,6 +51,9 @@ class FakeAccounts {
   final Map<String, List<Json>> engines;
   Map<String, String> newAgents;
 
+  /// By engine: the accounts signed in on other computers only, as `notHere` lists them.
+  final notHere = <String, List<Json>>{};
+
   /// Each engine's agents still to move to another account, as `left` says it; any value, as a computer may send.
   Map<String, Object?> left = const {};
 
@@ -62,6 +66,21 @@ class FakeAccounts {
   /// In place of its own answer to each, or thrown.
   Object? onList, onUpdate;
 
+  /// In place of an add's own answer, or thrown.
+  Object? onAdd;
+
+  /// In place of a removal's own answer, or thrown.
+  Object? onRemove;
+
+  /// What `engine_sign_in` answers, in turn; the last again once they run out. A cancel takes no turn.
+  List<Json> signIns = [];
+
+  /// The folders made, by creation id: one per id, however often it is asked.
+  final made = <String, String>{};
+
+  /// The engine of each folder made, by its id.
+  final _engineOf = <String, String>{};
+
   Json get list => {
     'engines': [
       for (final MapEntry(key: engine, value: accounts) in engines.entries)
@@ -71,6 +90,7 @@ class FakeAccounts {
             for (final each in accounts) {...each},
           ],
           'newAgents': newAgents[engine] ?? accounts.firstOrNull?['id'],
+          'notHere': notHere[engine] ?? const <Json>[],
           if (left.containsKey(engine)) 'left': left[engine],
           'moving': ?moving[engine],
         },
@@ -139,6 +159,49 @@ class FakeAccounts {
     return list;
   });
 
+  Json answerAdd(Json payload) => _orElse(onAdd, () {
+    final engine = payload['engine'] as String;
+    final id = made.putIfAbsent(
+      payload['creationId'] as String,
+      () => 'added-${made.length + 1}',
+    );
+    _engineOf[id] = engine;
+    return {
+      'ok': true,
+      'account': {'id': id},
+    };
+  });
+
+  /// Takes the account out of its engine's list; one that is in none is refused, as a computer does.
+  Json answerRemove(Json payload) => _orElse(onRemove, () {
+    for (final accounts in engines.values) {
+      final before = accounts.length;
+      accounts.removeWhere((each) => each['id'] == payload['id']);
+      if (accounts.length < before) return {'ok': true};
+    }
+    throw refusal('NOT_FOUND');
+  });
+
+  /// Once one is done, a folder that was made is listed, signed in: a computer lists none before.
+  Json answerSignIn(Json payload) {
+    if (payload['cancel'] == true) return {'ok': true};
+    final answer = signIns.length > 1
+        ? signIns.removeAt(0)
+        : signIns.firstOrNull ?? {'ok': true, 'state': 'starting'};
+    final id = payload['account'];
+    final engine = _engineOf[id];
+    if (answer['state'] == 'done' && engine != null) {
+      final accounts = engines.putIfAbsent(engine, () => []);
+      if (!accounts.any((each) => each['id'] == id)) {
+        final numbers = accounts.map((each) => each['number']).whereType<int>();
+        accounts.add(
+          accountJson(id as String, number: numbers.fold(0, max) + 1),
+        );
+      }
+    }
+    return answer;
+  }
+
   static Json _orElse(Object? said, Json Function() own) => switch (said) {
     null => own(),
     final Json answer => answer,
@@ -148,5 +211,8 @@ class FakeAccounts {
   void serve(ScriptedConn conn) {
     conn.answers['accounts_list'] = answerList;
     conn.answers['accounts_update'] = answerUpdate;
+    conn.answers['accounts_add'] = answerAdd;
+    conn.answers['accounts_remove'] = answerRemove;
+    conn.answers['engine_sign_in'] = answerSignIn;
   }
 }

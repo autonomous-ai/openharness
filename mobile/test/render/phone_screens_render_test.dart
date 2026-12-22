@@ -789,7 +789,7 @@ void main() {
       find.text(engine == 'codex' ? 'OpenAI' : 'Anthropic'),
       findsOneWidget,
     );
-    if (engine == 'codex') expect(find.text('profile'), findsOneWidget);
+    if (engine == 'codex') expect(find.text('account'), findsOneWidget);
     return key;
   }
 

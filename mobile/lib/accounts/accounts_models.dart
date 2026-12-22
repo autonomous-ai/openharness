@@ -202,6 +202,7 @@ class AccountChoice {
     this.to,
     this.isNaming = false,
     this.codex = false,
+    this.signsIn = false,
     this.busy = false,
     this.error,
   });
@@ -220,7 +221,7 @@ class AccountChoice {
   final bool codex;
 
   /// Somebody has to sign in to [to] at its computer before anything can switch to it.
-  bool get signsIn => state.why == SwitchWhy.signedOut;
+  final bool signsIn;
 
   /// An answer is on its way, or the agent has not said yet what came of it.
   final bool busy;
@@ -427,12 +428,61 @@ class EngineAccount {
   }
 }
 
+/// An account signed in on other computers only, which this one could be signed in to.
+class AccountElsewhere {
+  const AccountElsewhere({
+    required this.key,
+    this.number,
+    this.name,
+    this.computers = const [],
+  });
+
+  final String key;
+  final int? number;
+  final String? name;
+
+  /// The ids of the computers that have it.
+  final List<String> computers;
+
+  static AccountElsewhere? _from(Object? value) {
+    if (value is! Map) return null;
+    final key = _text(value['key']);
+    if (key == null) return null;
+    return AccountElsewhere(
+      key: key,
+      number: _number(value['number']),
+      name: _text(value['name']),
+      computers: [for (final id in _list(value['computers'])) ?_text(id)],
+    );
+  }
+}
+
+/// The account a person asked to sign in to, on one computer.
+sealed class AccountToSignIn {
+  const AccountToSignIn();
+}
+
+/// It has a folder there, which is signed out.
+class AccountHere extends AccountToSignIn {
+  const AccountHere(this.account);
+
+  final EngineAccount account;
+}
+
+/// It is signed in on other computers only, and has no folder there yet.
+class AccountNotHere extends AccountToSignIn {
+  const AccountNotHere(this.account);
+
+  final AccountElsewhere account;
+}
+
 /// One engine's accounts on one computer: System default first, then the added ones in the person's order.
 class EngineAccounts {
   const EngineAccounts._(
     this.engine,
     this.accounts,
-    this.newAgents, [
+    this.newAgents,
+    this.notHere, [
     this.left = 0,
     this.moving,
   ]);
@@ -445,21 +495,44 @@ class EngineAccounts {
 
   /// The account new agents start on.
   final String? newAgents;
+  final List<AccountElsewhere> notHere;
 
   /// Move all's progress, or what it came to: a day long, or until the next.
   final MoveAll? moving;
 
   EngineAccounts having(List<EngineAccount> accounts) =>
-      EngineAccounts._(engine, accounts, newAgents, left, moving);
+      EngineAccounts._(engine, accounts, newAgents, notHere, left, moving);
 
   EngineAccounts startingOn(String id) =>
-      EngineAccounts._(engine, accounts, id, left, moving);
+      EngineAccounts._(engine, accounts, id, notHere, left, moving);
+
+  /// Without the account [id]. New agents start on System default when it was theirs, as that computer has it.
+  EngineAccounts without(String id) => EngineAccounts._(
+    engine,
+    [
+      for (final each in accounts)
+        if (each.id != id) each,
+    ],
+    newAgents == id
+        ? accounts.where((each) => each.isDefault).firstOrNull?.id
+        : newAgents,
+    notHere,
+    left,
+    moving,
+  );
 
   /// With [left] agents still to move, and Move all's [moving].
   EngineAccounts withLeft(EngineLeft left) =>
       left.left == this.left && left.moving == moving
       ? this
-      : EngineAccounts._(engine, accounts, newAgents, left.left, left.moving);
+      : EngineAccounts._(
+          engine,
+          accounts,
+          newAgents,
+          notHere,
+          left.left,
+          left.moving,
+        );
 
   /// The agents on other accounts that Move all would move to [account], by id: none on a Harness too old to say.
   List<String> toMove(EngineAccount account) => [
@@ -506,6 +579,10 @@ class EngineAccounts {
           ?EngineAccount._from(account, engine, now, isDefault: i == 0),
       ], (account) => account.id),
       _text(value['newAgents']),
+      _once([
+        for (final account in _list(value['notHere']))
+          ?AccountElsewhere._from(account),
+      ], (account) => account.key),
       _left(value['left']),
       MoveAll.from(value['moving']),
     );

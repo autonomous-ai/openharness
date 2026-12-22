@@ -7,6 +7,7 @@ import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_controller.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/accounts/automatic_setting.dart';
+import 'package:harness_mobile/accounts/sign_in_sheet.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/app_dialog.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
@@ -31,12 +32,23 @@ Widget? buildAccountsSettingsRow(BuildContext context, AppNotifier notifier) =>
       );
 
 /// Settings ▸ Accounts: the Claude Code and Codex accounts on each of the person's computers, what is used of them, and
-/// the one new agents start on. The Desktop has the same page, with what needs a browser or a folder: an account is added,
-/// signed in to and removed there.
+/// the one new agents start on. An account is added and signed in to as on the Desktop's page: its computer runs the
+/// login, and its page opens on the phone.
 class AccountsPage extends StatefulWidget {
-  const AccountsPage({super.key, required this.notifier});
+  const AccountsPage({
+    super.key,
+    required this.notifier,
+    this.opensOn,
+    this.signInTo,
+  });
 
   final AppNotifier notifier;
+
+  /// The computer whose accounts are brought into view as it opens, by its id.
+  final String? opensOn;
+
+  /// The account it begins to sign in to, as that row's `Sign in` does: as it opens, or once a list has it.
+  final SignInFinder? signInTo;
 
   @override
   State<AccountsPage> createState() => _AccountsPageState();
@@ -50,12 +62,74 @@ class _AccountsPageState extends State<AccountsPage>
   AccountsController get _accounts => widget.notifier.accounts;
   AutomaticSwitch get _automatic => widget.notifier.automaticSwitch;
 
+  /// From a press until what it started is over, its sheet too: a second press starts nothing.
+  bool _busy = false;
+
+  /// Where an account is being added. Nothing else can be pressed meanwhile, so that its sheet opens over nothing else.
+  _Place? _adding;
+
+  /// Why the last one was not added, under its button.
+  (_Place, String)? _addError;
+
+  /// The sign-in the page was opened for, until it or anything else is started here, or the person touches the page.
+  late SignInFinder? _asked = widget.signInTo;
+
+  /// Until every list that can be read is, what is over [AccountsPage.opensOn]'s section grows, and it is brought into
+  /// view again.
+  late bool _follows = widget.notifier.accountsMachines.any(
+    (each) => each.machine.machineId == widget.opensOn,
+  );
+  final _opensOn = GlobalKey();
+
+  /// Where it was last scrolled to: anywhere else, the person has scrolled since.
+  double? _at;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _accounts.addListener(_beginAsked);
     _comeInFront();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _beginAsked();
+    });
   }
+
+  /// Begins it once its account is found, unless the page is on its way out.
+  void _beginAsked() {
+    final asked = _asked?.call();
+    if (asked == null || ModalRoute.of(context)?.isCurrent == false) return;
+    final (:machineId, :engine, :account) = asked;
+    final machine = widget.notifier.accountsMachines
+        .where((each) => each.machine.machineId == machineId)
+        .firstOrNull;
+    if (machine == null) return;
+    unawaited(
+      _once(
+        () => _signIn(machine, engine, AccountNotHere(account)),
+        place: (machineId, engine),
+      ),
+    );
+  }
+
+  /// Brings that section into view after this frame, until the lists are read or the person has scrolled.
+  void _follow() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    final section = _opensOn.currentContext;
+    if (!mounted || !_follows || section == null) return;
+    final position = Scrollable.of(section).position;
+    if (_at != null && position.pixels != _at) {
+      _follows = false;
+      return;
+    }
+    unawaited(position.ensureVisible(section.findRenderObject()!));
+    _at = position.pixels;
+    // An offline computer is never asked: its section says so, and stays as it is until it is back.
+    _follows = widget.notifier.accountsMachines.any(
+      (each) =>
+          !phoneMachineAway(each) &&
+          _accounts.statusOf(each.machine.machineId) == AccountsStatus.reading,
+    );
+  });
 
   void _comeInFront() {
     _accounts.open();
@@ -88,8 +162,92 @@ class _AccountsPageState extends State<AccountsPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _accounts.removeListener(_beginAsked);
     _goAway();
     super.dispose();
+  }
+
+  /// Runs one press's [start], none while another's runs. What it answers is said under [place]'s `Add account`.
+  Future<void> _once(Future<String?> Function() start, {_Place? place}) async {
+    if (_busy) return;
+    _busy = true;
+    _asked = null;
+    setState(() => _addError = null);
+    try {
+      final error = await start();
+      if (error != null && place != null && mounted) {
+        setState(() => _addError = (place, error));
+      }
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Signs in to [asked] on [machine], or with none to a new one. One that has no folder there is added there first.
+  /// Answers why it was not added.
+  Future<String?> _signIn(
+    MachineState machine,
+    AccountEngine engine, [
+    AccountToSignIn? asked,
+  ]) async {
+    final machineId = machine.machine.machineId;
+    final machineName = machine.machine.displayName;
+    final String id;
+    final String? name;
+    if (asked case AccountHere(:final account)) {
+      // Codex signs the folder out before its page opens.
+      if (engine == AccountEngine.codex &&
+          account.state != AccountState.signedOut &&
+          !await confirmPhoneAction(
+            context,
+            title: kSignInAgain,
+            detail: machineName,
+            message: signsOutLine(accountName(account)),
+            confirmLabel: kSignIn,
+            icon: LucideIcons.logIn300,
+            danger: false,
+          )) {
+        return null;
+      }
+      id = account.id;
+      // Nobody has signed in there yet: it is still being added.
+      name = account.key == null ? null : accountName(account);
+    } else {
+      setState(() => _adding = (machineId, engine));
+      final added = await _accounts.add(machineId, engine);
+      if (mounted) setState(() => _adding = null);
+      if (added.id == null) return added.error;
+      id = added.id!;
+      name = asked is AccountNotHere ? elsewhereName(asked.account) : null;
+    }
+    if (!mounted) return null;
+    await showSignInSheet(
+      context,
+      signIn: _accounts.signIn(machineId, engine, id),
+      machineName: machineName,
+      accountName: name,
+    );
+    return null;
+  }
+
+  Widget _computer(MachineState machine) {
+    final id = machine.machine.machineId;
+    return _ComputerAccounts(
+      key: ValueKey('accounts-$id'),
+      accounts: _accounts,
+      machine: machine,
+      adding: _adding,
+      addError: _addError,
+      add: (engine) =>
+          unawaited(_once(() => _signIn(machine, engine), place: (id, engine))),
+      signIn: (engine, account) => unawaited(
+        _once(
+          () => _signIn(machine, engine, account),
+          // An account that is added first says why it was not under its engine's `Add account`.
+          place: (id, engine),
+        ),
+      ),
+    );
   }
 
   @override
@@ -106,28 +264,38 @@ class _AccountsPageState extends State<AccountsPage>
               child: RefreshIndicator(
                 onRefresh: () =>
                     Future.wait([_accounts.refresh(), _automatic.refresh()]),
-                child: ListenableBuilder(
-                  listenable: widget.notifier,
-                  builder: (context, _) => ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.fromLTRB(
-                      Tty.origin,
-                      0,
-                      Tty.origin,
-                      MediaQuery.paddingOf(context).bottom + 24,
-                    ),
-                    children: [
-                      _AutomaticChoice(_automatic),
-                      for (final machine in widget.notifier.accountsMachines)
-                        _ComputerAccounts(
-                          key: ValueKey(
-                            'accounts-${machine.machine.machineId}',
-                          ),
-                          accounts: _accounts,
-                          machine: machine,
+                child: Listener(
+                  onPointerDown: (_) => _asked = null,
+                  child: ListenableBuilder(
+                    listenable: widget.notifier,
+                    builder: (context, _) {
+                      if (_follows) _follow();
+                      // Every computer is laid out, so that the one it opens on can be brought into view: a person has
+                      // a few.
+                      return SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(
+                          Tty.origin,
+                          0,
+                          Tty.origin,
+                          MediaQuery.paddingOf(context).bottom + 24,
                         ),
-                      const _Line(kAccountsFooter, top: 22),
-                    ],
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _AutomaticChoice(_automatic),
+                            for (final machine
+                                in widget.notifier.accountsMachines)
+                              KeyedSubtree(
+                                key: machine.machine.machineId == widget.opensOn
+                                    ? _opensOn
+                                    : null,
+                                child: _computer(machine),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -139,16 +307,31 @@ class _AccountsPageState extends State<AccountsPage>
   }
 }
 
+/// A computer's engine, by the computer's id.
+typedef _Place = (String, AccountEngine);
+
 /// One computer: its name, and its accounts or why there are none.
 class _ComputerAccounts extends StatelessWidget {
   const _ComputerAccounts({
     super.key,
     required this.accounts,
     required this.machine,
+    required this.adding,
+    required this.addError,
+    required this.add,
+    required this.signIn,
   });
 
   final AccountsController accounts;
   final MachineState machine;
+
+  /// Where an account is being added, on any computer: nothing here can be pressed meanwhile.
+  final _Place? adding;
+  final (_Place, String)? addError;
+
+  /// Adds an account of the engine here, and signs in to it.
+  final void Function(AccountEngine engine) add;
+  final void Function(AccountEngine engine, AccountToSignIn account) signIn;
 
   String get _id => machine.machine.machineId;
   String get _name => machine.machine.displayName;
@@ -198,27 +381,90 @@ class _ComputerAccounts extends StatelessWidget {
               ),
             ),
           for (final engine in engines)
-            if (engine.accounts.isNotEmpty) ...[
-              _EngineLine(engine),
-              SettingsGroup(
+            if (engine.accounts.isNotEmpty)
+              Column(
+                key: ValueKey('accounts-$_id-${engine.engine.name}'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final account in engine.accounts) ...[
-                    // Heard as one, also where nothing can be done with it.
-                    MergeSemantics(child: _row(context, engine, account)),
-                    if (engine.moving case final moving?
-                        when moving.to == account.id)
-                      _MoveLine(
-                        moving: moving,
-                        to: accountName(account),
-                        nameOf: (agentId) => accounts.agentNameOf(_id, agentId),
-                        onStop: () =>
-                            unawaited(accounts.stopMoving(_id, engine.engine)),
-                      ),
-                  ],
+                  _heading(engine),
+                  const SizedBox(height: 8),
+                  SettingsGroup(
+                    children: [
+                      for (final account in engine.accounts) ...[
+                        _row(context, engine, account),
+                        if (engine.moving case final moving?
+                            when moving.to == account.id)
+                          _MoveLine(
+                            moving: moving,
+                            to: accountName(account),
+                            nameOf: (agentId) =>
+                                accounts.agentNameOf(_id, agentId),
+                            onStop: () => unawaited(
+                              accounts.stopMoving(_id, engine.engine),
+                            ),
+                          ),
+                      ],
+                      for (final account in engine.notHere)
+                        MergeSemantics(child: _elsewhere(engine, account)),
+                    ],
+                  ),
                 ],
               ),
-            ],
         ],
+      ],
+    );
+  }
+
+  /// An engine's name, with how many of its agents are still moving to another account when any are and `Add account`
+  /// at its end, and why the last one was not added.
+  Widget _heading(EngineAccounts accounts) {
+    final engine = accounts.engine;
+    final place = (_id, engine);
+    final error = addError?.$1 == place ? addError!.$2 : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // At a large text size what is at the end goes under the name.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            _Line(engine.label, top: 0),
+            // Inset as the name is, so wrapped under it they start where it does.
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 4),
+              child: Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (accounts.left > 0)
+                    Semantics(
+                      container: true,
+                      liveRegion: true,
+                      child: Text(
+                        movingAgents(accounts.left),
+                        style: TextStyle(
+                          color: AppPalette.textSecondary,
+                          fontSize: 13,
+                          fontFeatures: AppFont.tabularFigures,
+                        ),
+                      ),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: adding == null ? () => add(engine) : null,
+                    icon: const Icon(LucideIcons.plus300, size: 20),
+                    label: Text(adding == place ? kAdding : kAddAccount),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (error != null)
+          Semantics(
+            liveRegion: true,
+            child: _Line(error, top: 0, isError: true),
+          ),
       ],
     );
   }
@@ -229,11 +475,25 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final actions = _actions(context, engine, account);
-    return SettingsRow(
+    final idle = adding == null;
+    // The computer signs in to an added account alone.
+    final signsIn =
+        !account.isDefault && account.state == AccountState.signedOut;
+    final row = SettingsRow(
       title: accountTitle(account),
       detail: usageLine(account, accounts.usageOf(account), DateTime.now()),
       value: account.id == engine.newAgents ? kActive : null,
-      onTap: actions.isEmpty
+      // Under the words, as an account on another computer has it: at the row's right it cuts the name on a small
+      // phone at a large text size.
+      below: signsIn
+          ? OutlinedButton(
+              onPressed: idle
+                  ? () => signIn(account.engine, AccountHere(account))
+                  : null,
+              child: const Text(kSignIn),
+            )
+          : null,
+      onTap: actions.isEmpty || !idle
           ? null
           : () => unawaited(
               showPhoneSheet(
@@ -241,8 +501,60 @@ class _ComputerAccounts extends StatelessWidget {
                 title: accountName(account),
                 place: '${account.engine.label} · $_name',
                 actions: actions,
+                sections: [
+                  // A card of its own, apart from what can be undone.
+                  if (!account.isDefault)
+                    PhoneSheetSection(
+                      actions: [
+                        PhoneSheetAction(
+                          icon: LucideIcons.trash2300,
+                          label: '$kRemove…',
+                          destructive: true,
+                          onTap: () => _remove(context, account),
+                        ),
+                      ],
+                    ),
+                ],
               ),
             ),
+    );
+    // Heard as one, also where nothing can be done with it; but merged, a tap on Sign in would be the row's.
+    return signsIn ? row : MergeSemantics(child: row);
+  }
+
+  /// An account signed in on another computer only: what to do for it to be here too. Titled as a row of the phone
+  /// names an account, never by an email.
+  Widget _elsewhere(EngineAccounts engine, AccountElsewhere account) =>
+      SettingsRow(
+        title: elsewhereName(account),
+        detail: signInOnLine(account, _name),
+        // What its button does is read to the end, whatever the names.
+        detailLines: null,
+        // Under the words, not at their right: there it leaves the name too little room on a small phone at a large
+        // text size.
+        below: OutlinedButton(
+          onPressed: adding == null
+              ? () => signIn(engine.engine, AccountNotHere(account))
+              : null,
+          child: const Text(kSignIn),
+        ),
+      );
+
+  /// Asks before [account] is taken out of Harness here, and stays open while its computer does it.
+  void _remove(BuildContext context, EngineAccount account) {
+    // Its computer may have left the account under the sheet.
+    if (!context.mounted) return;
+    unawaited(
+      confirmPhoneAction(
+        context,
+        title: removeTitle(account),
+        detail: _name,
+        message: kRemoveLine,
+        confirmLabel: kRemove,
+        icon: LucideIcons.trash2300,
+        run: () => accounts.remove(_id, account),
+        working: kRemoving,
+      ),
     );
   }
 
@@ -363,6 +675,13 @@ class _ComputerAccounts extends StatelessWidget {
             );
           },
         ),
+        // One whose folder is gone has nowhere to sign in.
+        if (account.state != AccountState.missing)
+          PhoneSheetAction(
+            icon: LucideIcons.logIn300,
+            label: kSignInAgain,
+            onTap: () => signIn(account.engine, AccountHere(account)),
+          ),
         // System default keeps the first place.
         if (place > 1)
           PhoneSheetAction(
@@ -652,41 +971,6 @@ class _Beta extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// An engine's name over its accounts, and how many of its agents are still moving to another account, when any are.
-class _EngineLine extends StatelessWidget {
-  const _EngineLine(this.engine);
-
-  final EngineAccounts engine;
-
-  @override
-  Widget build(BuildContext context) {
-    AppTheme.watch(context);
-    final style = TextStyle(color: AppPalette.textSecondary, fontSize: 13);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              container: true,
-              child: Text(engine.engine.label, style: style),
-            ),
-          ),
-          if (engine.left > 0)
-            Semantics(
-              container: true,
-              liveRegion: true,
-              child: Text(
-                movingAgents(engine.left),
-                style: style.copyWith(fontFeatures: AppFont.tabularFigures),
-              ),
-            ),
-        ],
       ),
     );
   }
