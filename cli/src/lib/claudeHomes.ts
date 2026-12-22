@@ -13,7 +13,7 @@
  */
 
 import { createHash } from 'crypto'
-import { readdirSync, realpathSync, statSync } from 'fs'
+import { lstatSync, readdirSync, realpathSync, statSync } from 'fs'
 import { basename, join, resolve, sep } from 'path'
 import { env } from '../config/env.js'
 import { harnessPath } from '../config/harnessHome.js'
@@ -113,22 +113,21 @@ function holdsProfile(folder: string): boolean {
   })
 }
 
-/** Where profiles are found by their names: the inherited CLAUDE_CONFIG_DIR, and of each folder searched, the entries its
- *  rule takes (conventional `~/.claude-*` folders, and the homes another app and Desktop make for each profile). With no
- *  look at any: claudeHomeListed and the list (lib/claudeProfiles.ts) each look in their own way. */
+/** Where the person's own profiles are found by their names: the inherited CLAUDE_CONFIG_DIR, and of each folder searched,
+ *  the entries its rule takes (conventional `~/.claude-*` folders, and the homes another app makes for each profile). Not
+ *  Harness's own `claude-profiles`: one of those is a profile while it is on the list (#5896), as its make links it before
+ *  anything launches there, and one Remove left or an old Desktop made and never linked is none. With no look at any:
+ *  claudeHomeListed and the list (lib/claudeProfiles.ts) each look in their own way. */
 export function namedFolders(home: string, environment: NodeJS.ProcessEnv): {
   inherited?: string
   searched: { folder: string; take: (name: string) => string | undefined }[]
 } {
   const orca = join(home, 'Library', 'Application Support', 'orca', 'claude-profiles')
-  // Where Desktop's "Add Claude account…" puts the folders it creates.
-  const own = harnessPath('claude-profiles', home)
   return {
     inherited: environment.CLAUDE_CONFIG_DIR || undefined,
     searched: [
       { folder: home, take: (name) => name.startsWith('.claude-') ? join(home, name) : undefined },
       { folder: orca, take: (name) => join(orca, name, 'home') },
-      { folder: own, take: (name) => join(own, name) },
     ],
   }
 }
@@ -148,15 +147,13 @@ function named(home: string, environment: NodeJS.ProcessEnv): string[] {
 
 /**
  * Whether [claudeHome] may be handed to an agent as its CLAUDE_CONFIG_DIR: a profile this machine lists (the default account
- * has none), or a folder under Harness's `claude-profiles` (harnessPath: `~/.harness`'s, or the XDG data root's on Linux),
- * where Desktop's "Add Claude account" makes a new one before it holds any file. Any other path would be written into
- * (hooks, folder trust) and adopted for good (core/agents/launches.ts). It is found by its text, which is what is launched,
- * and then looked at alone: another home may be on a volume that does not answer. So a folder listed by another text is
- * taken by either.
+ * has none). A folder under Harness's `claude-profiles` is one by the list alone (#5896): a removed account's, gone or not,
+ * is no home. Any other path would be written into (hooks, folder trust) and adopted for good (core/agents/launches.ts). It
+ * is found by its text, which is what is launched, and then looked at alone: another home may be on a volume that does not
+ * answer. So a folder listed by another text is taken by either.
  */
 export function claudeHomeListed(claudeHome: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {}): boolean {
   const home = options.home ?? accountHome()
-  if (resolve(claudeHome) === claudeHome && claudeHome.startsWith(harnessFolder(home))) return true
   if (!readLinkedPaths().has(claudeHome)
     && !(named(home, options.environment ?? process.env).includes(claudeHome) && holdsProfile(claudeHome))) return false
   const real = resolveFolder(claudeHome)
@@ -165,11 +162,28 @@ export function claudeHomeListed(claudeHome: string, options: { home?: string; e
 
 /**
  * [home] when this machine lists it for [engine], else null: System default, which an agent on a home no longer listed goes
- * back to (#5895). Null stays null. A listed home is also there: a folder of Harness's own is listed by its text before it
- * holds a file, and a removed account's folder may be gone.
+ * back to (#5895). Null stays null. A listed home is there: each list's check looks at the folder.
  */
 export function listedHomeOr(engine: 'claude' | 'codex', home: string | null, options: { home?: string; environment?: NodeJS.ProcessEnv } = {}): string | null {
   if (home === null) return null
   if (engine === 'codex') return listedCodexHome(home) === null ? null : home
-  return claudeHomeListed(home, options) && typeof resolveFolder(home) === 'string' ? home : null
+  return claudeHomeListed(home, options) ? home : null
+}
+
+/**
+ * Whether [claudeHome] is a folder under Harness's `claude-profiles` (harnessPath: `~/.harness`'s, or the XDG data root's on
+ * Linux) that is not listed and is there. An old Desktop's "Add Claude account" makes one and creates an agent in it to
+ * `/login` before it is linked; on System default that `/login` would replace System default's sign-in, so a create into
+ * one is refused (core/agents/launches.ts), where one into any other unlisted home starts on System default (#5896). Found
+ * by its text, which is what is launched, then one `lstat` of it alone. One that can't be looked at may be there: refused,
+ * as every unlisted folder of Harness's was before.
+ */
+export function unlistedHarnessFolder(claudeHome: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {}): boolean {
+  const home = options.home ?? accountHome()
+  if (resolve(claudeHome) !== claudeHome || !claudeHome.startsWith(harnessFolder(home)) || claudeHomeListed(claudeHome, options)) return false
+  try {
+    return lstatSync(claudeHome, { throwIfNoEntry: false }) !== undefined
+  } catch {
+    return true
+  }
 }
