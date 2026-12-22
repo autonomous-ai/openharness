@@ -138,15 +138,15 @@ available by name in **Cmd-Shift-P** command search.
     different source agent/project and check that its draft is independent.
     Drafts last for the current app window; they do not survive app restart.
 11. **Agent settings.** Open Agent and highlight Codex with a different agent
-    saved. Permissions and Codex profile should appear directly underneath it.
+    saved. Permissions and Account should appear directly underneath it.
     Down moves into those settings without changing their target. Escape
-    without choosing must preserve the saved agent and profile. Choose a mode
-    or profile with typing, arrows, and Enter to commit it with Codex. It returns
+    without choosing must preserve the saved agent and account. Choose a mode
+    or account with typing, arrows, and Enter to commit it with Codex. It returns
     to Agent; Escape returns to launch, summarizing nondefault permissions
-    beside the agent name. For Codex, choose Codex profile: it lists profiles
-    on the selected machine, plus Default profile, Refresh, and Link profile
-    folder. Discovery must not change the account. Switch machines and verify
-    the old profile is cleared. Escape leaves an uncommitted choice unchanged.
+    beside the agent name. For Codex, choose Account: it lists the selected
+    machine's accounts by name, System default first, with no folder path and
+    no way to link one. Loading must not change the account. Switch machines
+    and verify the old account is cleared. Escape leaves an uncommitted choice unchanged.
     Agent and Machine pickers should have no repeated Agent/Machine/Project
     summary; that summary remains on the main launch screen.
     Cmd-period retains the full creation form; its nested agent picker must
@@ -227,7 +227,7 @@ available by name in **Cmd-Shift-P** command search.
     the new agent should open at the original destination. The prompt explains
     conversation continuation versus a handoff when supported by the engine.
 25. **Clone Agent (⇧⌘N).** On an owned agent in Plan or Read-only mode, with a
-    Codex profile or a named agent if one is at hand. A new tile opens beside
+    Codex account or a named agent if one is at hand. A new tile opens beside
     it at once, named `<source> - clone`, in the same folder with the same mode
     (check the launch argv) and an empty conversation; the source is untouched
     and the tab count does not change. Works the same on a linked remote
