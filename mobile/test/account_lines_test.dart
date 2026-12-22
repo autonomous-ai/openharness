@@ -217,7 +217,7 @@ void main() {
         SwitchWhy.twoPanes:
             'This conversation is open somewhere else. Close it first.',
         SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
-        SwitchWhy.busy: 'The agent is still working. Try again.',
+        SwitchWhy.busy: "The agent is still working. Try when it's done.",
         SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
         SwitchWhy.disk: 'Not enough disk space to switch',
         SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
@@ -345,7 +345,7 @@ void main() {
       remove({
         'error': 'AGENT_STAYS',
         'agents': [
-          {'agentId': 'a1', 'why': 'working'},
+          {'agentId': 'a1', 'why': 'busy'},
           {'agentId': 'a2', 'why': 'draft'},
         ],
       }),
@@ -398,9 +398,14 @@ void main() {
       now: now,
       h24: true,
     );
+    // At work: the switch's own line, by its name (#6005). `working`, an older Harness's name for it: not lost.
+    expect(
+      held({'agentId': 'a1', 'why': 'busy'}),
+      "Fix login is still working. Try when it's done.",
+    );
     expect(
       held({'agentId': 'a1', 'why': 'working'}),
-      "Fix login is working. Try when it's done.",
+      "Fix login can't go to System default now.",
     );
     expect(
       held({'agentId': 'a2', 'why': 'draft'}),

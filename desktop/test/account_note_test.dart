@@ -71,6 +71,9 @@ class _Computer extends WsConn {
 
   /// Every question about accounts.
   final asked = <(String, _Json)>[];
+
+  /// Every other request, by its type: a restart's among them.
+  final others = <String>[];
   _Json answer = const {'ok': true};
   bool codex = false;
   String name = 'Work';
@@ -98,7 +101,10 @@ class _Computer extends WsConn {
     _Json payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (!type.startsWith('accounts_')) return const {};
+    if (!type.startsWith('accounts_')) {
+      others.add(type);
+      return const {};
+    }
     asked.add((type, payload));
     if (type != 'accounts_switch') await reading?.future;
     return switch (type) {
@@ -721,9 +727,9 @@ void main() {
     );
   });
 
-  // Refused for no work, it says what to do: try again, or restart the agent (#5993).
+  // Refused for no work, it says what to do: try again, or restart the agent (#5993), which Restart does (#6005).
   testWidgets(
-    'a switch refused for no work says what to do, and Switch tries again',
+    'a switch refused for no work says what to do, Switch tries again, and Restart restarts the agent',
     (tester) async {
       final pane = _Pane(tester);
       await pane.open(_choice());
@@ -738,9 +744,11 @@ void main() {
       await pane.frame(_refused('home_unknown', stop: 'stop-1'));
       expect(
         pane.shown,
-        "Can't tell which account it's on. Restart the agent. | Not now",
+        "Can't tell which account it's on. Restart the agent. | Restart | Not now",
       );
-      await pane.tap('Not now');
+      // The pane's own restart, and the line goes as Not now's does.
+      await pane.tap('Restart');
+      expect(pane.computer.others, contains('agent_restart'));
       expect(pane.computer.switches.last['action'], 'dismiss');
     },
   );
@@ -799,7 +807,7 @@ void main() {
       ),
       (
         _refused('busy'),
-        'The agent is still working. Try again.',
+        "The agent is still working. Try when it's done.",
         ['Switch to Work', 'Not now'],
       ),
       (
@@ -811,7 +819,7 @@ void main() {
       (
         _refused('home_unknown'),
         "Can't tell which account it's on. Restart the agent.",
-        ['Not now'],
+        ['Restart', 'Not now'],
       ),
       (
         _refused('disk'),

@@ -277,7 +277,7 @@ void main() {
         await line({
           'error': 'AGENT_STAYS',
           'agents': [
-            {'agentId': 'a1', 'why': 'working'},
+            {'agentId': 'a1', 'why': 'busy'},
             {'agentId': 'a3', 'why': 'later'},
             {'agentId': 'a2', 'why': 'signed_out'},
           ],
@@ -292,7 +292,7 @@ void main() {
         [
           [
             'a1',
-            {'agentId': 'a1', 'why': 'working'},
+            {'agentId': 'a1', 'why': 'busy'},
             true,
           ],
           [
@@ -310,7 +310,7 @@ void main() {
       );
       // One shape alone: anything else is no answer this window reads.
       expect(
-        await line({'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'working'}),
+        await line({'error': 'AGENT_STAYS', 'agentId': 'a1', 'why': 'busy'}),
         "Couldn't remove Work. Try again.",
       );
       // The next try starts afresh.
@@ -362,7 +362,9 @@ void main() {
       );
       String of(String why, [Map<String, dynamic> more = const {}]) =>
           said({'agentId': 'a1', 'why': why, ...more});
-      expect(of('working'), "Fix the login is working. Try when it's done.");
+      // At work: the switch's own line, by its name (#6005). `working`, an older Harness's name for it: not lost.
+      expect(of('busy'), "Fix the login is still working. Try when it's done.");
+      expect(of('working'), "Fix the login can't go to System default now.");
       expect(of('signed_out'), 'System default is signed out.');
       expect(of('draft'), 'Fix the login: Send or clear your text first.');
       // Its background commands are never ended for it.
@@ -660,7 +662,7 @@ void main() {
           SwitchWhy.twoPanes:
               'This conversation is open somewhere else. Close it first.',
           SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
-          SwitchWhy.busy: 'The agent is still working. Try again.',
+          SwitchWhy.busy: "The agent is still working. Try when it's done.",
           SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
           SwitchWhy.disk: 'Not enough disk space to switch',
           SwitchWhy.wentBack: 'Work did not start. Still on Personal.',

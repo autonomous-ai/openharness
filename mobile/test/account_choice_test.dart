@@ -444,6 +444,27 @@ void main() {
     await page.close();
   });
 
+  // "Restart the agent" is offered: the page's own restart, and the line goes as Not now's does (#6005).
+  testWidgets(
+    "one that can't tell its account offers Restart, which restarts it",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open({
+        ...choiceState,
+        'show': 'refused',
+        'why': 'home_unknown',
+      });
+      expect(
+        page.shown,
+        "Can't tell which account it's on. Restart the agent. | Restart | Not now",
+      );
+      await page.tap('Restart');
+      expect(page.conn.payloads['agent_restart'], hasLength(1));
+      expect(page.sent.single['action'], 'dismiss');
+      await page.close();
+    },
+  );
+
   testWidgets('a Codex agent is offered no switch', (tester) async {
     final page = _Page(tester, engine: 'codex');
     await page.open(choiceState);
