@@ -132,6 +132,20 @@ describe('claudeProfiles', () => {
     expect(await listClaudeProfiles([folder, join(home, 'gone'), 'relative'], { home, environment: {}, machineId })).toHaveLength(2)
   })
 
+  // The asker names the folders it saw this computer's agents in. One the core does not take (claudeHomeListed), as one an
+  // agent ran in before its account was removed, is offered no more: picked, it would start on System default (#5896).
+  it('lists an observed folder only as the core takes it: on the list, or found by its name', async () => {
+    const { claudeHomeListed, linkClaudeProfile, listClaudeProfiles } = await loadModule()
+    const [unlinked, made, linked, found] = [join(home, 'unlinked'), join(harnessPath('claude-profiles', home), '1'), join(home, 'linked'),
+      join(home, '.claude-found')]
+    for (const folder of [unlinked, made, linked, found]) account(folder, {})
+    await linkClaudeProfile(linked, machineId)
+    const options = { home, environment: {} }
+    const observed = [unlinked, made, linked, found]
+    expect(observed.map((folder) => claudeHomeListed(folder, options))).toEqual([false, false, true, true])
+    expect((await listClaudeProfiles(observed, { ...options, machineId })).map((p) => p.path)).toEqual([home, found, linked])
+  })
+
   it('a torn profile list is set aside, not written over', async () => {
     const { linkClaudeProfile } = await loadModule()
     const file = join(dataDir, 'claude-profiles.json')
