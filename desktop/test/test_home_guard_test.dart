@@ -132,7 +132,32 @@ void main() {
         final file = p.join(person, 'srv', name);
         final guard = RealHomeGuard(environment: {name: file});
         expect(() => guard.createFile(file), throwsStateError, reason: name);
-        expect(guard.createFile('$file.beside').path, '$file.beside');
+        final beside = p.join(person, 'srv', 'beside-$name');
+        expect(guard.createFile(beside).path, beside);
+      }
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+
+    test('a file\'s sidecars and temp siblings, by the guard', () {
+      // SQLite writes its journal beside the store (OPENCODE_DB), and an atomic write makes its
+      // temp file beside the one it replaces: each holds the file's content.
+      final file = p.join(person, 'srv', 'opencode.db');
+      final guard = RealHomeGuard(environment: {'OPENCODE_DB': file});
+      for (final sibling in [
+        '$file-wal',
+        '$file-shm',
+        '$file-journal',
+        '$file.tmp.4821',
+        if (Platform.isWindows) ...[
+          '${p.dirname(file)}/OPENCODE.DB-wal',
+          '${p.dirname(file)}\\Opencode.db.tmp',
+        ],
+      ]) {
+        expect(
+          () => guard.createFile(sibling),
+          throwsStateError,
+          reason: sibling,
+        );
       }
       expect(expectNothingRefused, throwsA(isA<TestFailure>()));
     });
