@@ -425,8 +425,9 @@ class AccountSignIn extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// Not to a sheet that is gone: one left finishing still runs.
   void _say(SignInNote? note, String id) {
-    if (id != _id || !_running) return;
+    if (id != _id || !_running || _disposed) return;
     _note = note;
     notifyListeners();
   }
