@@ -26,13 +26,19 @@ const _channel = MethodChannel('harness/swarm_tabs');
 /// The folder of [name]'s account; System default has none.
 String _folder(String name) => '/made/up/$name';
 
-_Json _account(String on, String folder, {int? number, String? name}) => {
+_Json _account(
+  String on,
+  String folder, {
+  String engine = 'claude',
+  int? number,
+  String? name,
+}) => {
   'id': swarmProfileId(
     on,
-    'claude',
+    engine,
     folder == 'default' ? folder : _folder(folder),
   ),
-  'key': 'claude-$folder',
+  'key': '$engine-$folder',
   'number': number,
   'name': name,
   'email': '$folder@example.invalid',
@@ -41,7 +47,7 @@ _Json _account(String on, String folder, {int? number, String? name}) => {
 
 /// A computer's accounts service and its agents.
 class _Computer extends WsConn {
-  _Computer(String id, this.claude)
+  _Computer(String id, this.claude, [this.codex = const []])
     : super(
         wsBaseUrl: 'ws://fixture.invalid',
         autonomousEnv: 'test',
@@ -52,7 +58,7 @@ class _Computer extends WsConn {
         onStatus: (_) {},
       );
 
-  final List<_Json> claude;
+  final List<_Json> claude, codex;
   final agents = <String, _Json>{};
 
   @override
@@ -80,13 +86,16 @@ class _Computer extends WsConn {
     }
     return {
       'engines': [
-        {
-          'engine': 'claude',
-          'newAgents': claude.first['id'],
-          'accounts': [
-            for (final each in claude) {...each, 'inUse': each == claude.first},
-          ],
-        },
+        for (final (engine, accounts) in [('claude', claude), ('codex', codex)])
+          if (accounts.isNotEmpty)
+            {
+              'engine': engine,
+              'newAgents': accounts.first['id'],
+              'accounts': [
+                for (final each in accounts)
+                  {...each, 'inUse': each == accounts.first},
+              ],
+            },
       ],
     };
   }
@@ -129,14 +138,21 @@ class _Window {
   final List<_Computer> computers;
   late final AppNotifier app;
 
-  /// A pane with the agent [id] of [on] in it, in the folder of [account] (none for System default).
-  Future<void> openAgent(_Computer on, String id, {String? account}) async {
+  /// A pane with the agent [id] of [on] in it, in the folder of [account] (none for System default). [gridModel]: the
+  /// model it runs on that is no account's.
+  Future<void> openAgent(
+    _Computer on,
+    String id, {
+    String? account,
+    String engine = 'claude',
+    String? gridModel,
+  }) async {
     final pane = app.adoptSessionForTest(
       TerminalSession(
           machineId: on.machineId,
           agentId: id,
           agentName: 'Builder $id',
-          engineId: 'claude',
+          engineId: engine,
           send: (_, _) async => true,
           sendBinary: (_) async => true,
         )
@@ -146,9 +162,10 @@ class _Window {
     final agent = on.agents[id] = {
       'id': id,
       'name': 'Builder $id',
-      'engine': 'claude',
+      'engine': engine,
       'terminal': {'available': true},
-      if (account != null) 'claudeHome': _folder(account),
+      if (account != null) '${engine}Home': _folder(account),
+      if (gridModel != null) 'grid': {'model': gridModel},
     };
     await app.handleEventForTest(on.machineId, {
       'type': 'agent_synced',
@@ -259,4 +276,36 @@ void main() {
     expect(window.row(studio, 'work'), endsWith('MacStudio · System default'));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'A Codex agent is named by its own folder, one on a grid model by none',
+    (tester) async {
+      final studio = _Computer(
+        'studio',
+        [
+          _account('studio', 'default'),
+          _account('studio', 'work', number: 1, name: 'Work'),
+        ],
+        [
+          _account('studio', 'default', engine: 'codex'),
+          _account('studio', 'team', engine: 'codex', number: 1, name: 'Team'),
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      await window.show();
+      await window.openAgent(studio, 'codex', account: 'team', engine: 'codex');
+      await window.openAgent(
+        studio,
+        'grid',
+        account: 'work',
+        gridModel: 'Qwen',
+      );
+
+      await window.openHistory();
+      expect(window.row(studio, 'codex'), endsWith('MacStudio · Team'));
+      // It runs on no account, as the footer says none (WorkspacePaneAccount).
+      expect(window.row(studio, 'grid'), endsWith('MacStudio'));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
