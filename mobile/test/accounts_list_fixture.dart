@@ -30,6 +30,7 @@ Json accountJson(
   DateTime? limitedUntil,
   List<Json> usage = const [],
   bool usageUnavailable = false,
+  bool? made,
 }) => {
   'id': id,
   'key': key ?? 'key-$id',
@@ -42,6 +43,7 @@ Json accountJson(
   'limitedUntil': ?limitedUntil?.millisecondsSinceEpoch,
   'usage': usage,
   if (usageUnavailable) 'usageUnavailable': true,
+  'made': ?made,
 };
 
 /// A computer's accounts service: it keeps the changes it is asked for, and lists them.

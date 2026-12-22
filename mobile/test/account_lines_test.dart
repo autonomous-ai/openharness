@@ -437,4 +437,26 @@ void main() {
       'Update Harness CLI on Mac Studio to choose an account.',
     );
   });
+
+  // What Remove does (#5896): a folder Harness made is signed out and deleted, one the person linked keeps its files. An
+  // older CLI never says which: its row is taken as made.
+  test('Remove says what goes of a made folder and of a linked one', () {
+    EngineAccount account(Object? made) => EngineAccounts.listFrom({
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': [
+            {'id': 'system', 'state': 'in'},
+            {'id': 'work', 'name': 'Work', 'state': 'in', 'made': ?made},
+          ],
+        },
+      ],
+    }, now)!.single.accounts[1];
+    expect(
+      removeLine(account(true)),
+      'Its folder and sign-in are deleted. Its conversations stay.',
+    );
+    expect(removeLine(account(false)), 'Its files stay.');
+    expect(removeLine(account(null)), kRemoveLine);
+  });
 }

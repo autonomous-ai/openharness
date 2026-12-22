@@ -457,10 +457,12 @@ void main() {
     await close(tester, rig);
   });
 
-  /// Mac Studio as [studio] has it, with Side added too.
-  FakeAccounts withSide({String name = 'Side'}) =>
-      studio()
-        ..engines['claude']!.add(accountJson('side', number: 2, name: name));
+  /// Mac Studio as [studio] has it, with Side added too: [made] by Harness, linked by the person, or by an older CLI that
+  /// doesn't say.
+  FakeAccounts withSide({String name = 'Side', bool? made}) => studio()
+    ..engines['claude']!.add(
+      accountJson('side', number: 2, name: name, made: made),
+    );
 
   /// The question [title] asks, open.
   Finder question(String title) =>
@@ -487,10 +489,13 @@ void main() {
       ),
       findsOneWidget,
     );
+    // An older CLI's row, which doesn't say whether Harness made its folder: taken as made.
     expect(
-      find.text(
-        'Its conversations stay on disk, and a folder Harness made is signed '
-        'out.',
+      find.descendant(
+        of: question('Remove Side?'),
+        matching: find.text(
+          'Its folder and sign-in are deleted. Its conversations stay.',
+        ),
       ),
       findsOneWidget,
     );
@@ -514,6 +519,34 @@ void main() {
     expect(rig.conn('m').payloadsOf('accounts_remove'), hasLength(1));
     await close(tester, rig);
   });
+
+  // What Remove does (#5896), in the Desktop's words: a folder Harness made is deleted, one the person linked keeps its
+  // files.
+  for (final (made, line) in [
+    (true, 'Its folder and sign-in are deleted. Its conversations stay.'),
+    (false, 'Its files stay.'),
+  ]) {
+    testWidgets(
+      'Remove… of a folder ${made ? 'Harness made' : 'the person '
+                'linked'} says what goes',
+      (tester) async {
+        final rig = await phone(tester, first: withSide(made: made));
+        await openAccounts(tester, rig.app);
+        await tapAndWait(tester, row('m', 'Side'));
+        await tapAndWait(tester, find.text('Remove…'));
+        expect(
+          find.descendant(
+            of: question('Remove Side?'),
+            matching: find.text(line),
+          ),
+          findsOneWidget,
+        );
+        await tapAndWait(tester, find.text('Cancel'));
+        expect(rig.conn('m').payloadsOf('accounts_remove'), isEmpty);
+        await close(tester, rig);
+      },
+    );
+  }
 
   testWidgets('one gone already is gone', (tester) async {
     final service = withSide();
