@@ -237,13 +237,14 @@ it('a home whose conversations folder is a link of its own is left as it is, cou
   expect(realpathSync(join(home, 'sessions'))).toBe(join(root, 'mine'))
 })
 
-it('a switch is offered no Codex account whose conversations are not System default\'s yet', async () => {
+it('a switch is offered no Codex account whose conversations are its own still, nor one not there', async () => {
   const account = (home: string | null, engine = 'codex') => ({ account: { engine, home } })
-  const unmoved = join(root, 'accounts', '2')
+  const [unmoved, fresh] = [join(root, 'accounts', '2'), join(root, 'accounts', '3')]
   mkdirSync(join(unmoved, 'sessions'), { recursive: true })
+  mkdirSync(fresh)
   await share({})
-  const all = [account(null), account(home), account(unmoved), account(unmoved, 'claude'), account(join(root, 'gone'))]
-  expect(await switchable(all)).toEqual([all[0], all[1], all[3]])
+  const all = [account(null), account(home), account(unmoved), account(unmoved, 'claude'), account(join(root, 'gone')), account(fresh)]
+  expect(await switchable(all)).toEqual([all[0], all[1], all[3], all[5]])
 })
 
 it('builds a lock\'s path only from a thread id in the shape Codex gives one', async () => {

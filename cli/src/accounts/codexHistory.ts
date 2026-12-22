@@ -48,8 +48,6 @@ export const MOVE_LIMITS = { entries: 200_000 }
 /** At once in one folder: a first move of thousands of rollouts, each by its own calls, would take seconds more one by one. */
 const AT_ONCE = 16
 const PIECE_BYTES = 1024 * 1024
-/** Windows has no such flag: the identity check after the open stands for it there. */
-const NO_LINK = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
 
 export interface CodexShare {
   /** Folders linked. */
@@ -117,12 +115,23 @@ export async function isCodexShared(home: string): Promise<boolean> {
   return true
 }
 
-/** Those of [candidates] a switch may go to: an added Codex account whose conversations are not System default's yet is
- *  none, as the agent's would not be there (#5900). One whose folder does not answer is none either. */
+/** Those of [candidates] a switch may go to: an added Codex account whose conversations are its own still is none, as the
+ *  agent's would not be there (#5900). One with no such folder yet is linked by the switch's setup, with nothing to move. One
+ *  whose folder does not answer is none either. */
 export async function switchable<T extends { account: { engine: string; home: string | null } }>(candidates: readonly T[]): Promise<T[]> {
   const ready = await Promise.all(candidates.map(({ account: { engine, home } }) =>
-    engine !== 'codex' || home === null ? true : isCodexShared(home).catch(() => false)))
+    engine !== 'codex' || home === null ? true : hasNoneOfItsOwn(home).catch(() => false)))
   return candidates.filter((_, index) => ready[index])
+}
+
+/** Rejects for a [home] that is not there. */
+async function hasNoneOfItsOwn(home: string): Promise<boolean> {
+  await answered(home, () => lstat(home))
+  for (const name of CODEX_HISTORY_FOLDERS) {
+    const there = await answered(home, () => present(join(home, name)))
+    if (there && !there.isSymbolicLink()) return false
+  }
+  return true
 }
 
 function counted(outcome: Outcome, result: CodexShare, leave: (reason: string) => void): void {
@@ -314,7 +323,8 @@ async function written(into: string, fill: (part: Writable) => Promise<void>): P
 
 /** [path] open, when it is still the regular file [item] was, by its device and number, and no link. */
 async function openSame(path: string, item: BigIntStats): Promise<FileHandle> {
-  const handle = await answered(path, () => open(path, NO_LINK))
+  // Windows has neither flag (an absent one is 0): the identity check after the open stands for them there.
+  const handle = await answered(path, () => open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK))
   const opened = await handle.stat({ bigint: true }).catch(async (error: unknown) => {
     await handle.close()
     throw error

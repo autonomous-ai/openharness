@@ -1,6 +1,6 @@
 /**
  * A session's files, copied into the folder of the account it goes on under (docs/plans/2026-12-18-account-switch-design.md,
- * "The switch"). Which files those are is each engine's own part's to say: claudeFiles.ts, codexFiles.ts.
+ * "The switch"). Which files those are is the switch's to say (switcher.ts `filesOf`).
  *
  * Nothing is written before everything that is there already was checked. The transcript comes once the files beside it are
  * there, and after it only what it begins in, if that is of the same conversation (`after`). A copy that ends in the middle,

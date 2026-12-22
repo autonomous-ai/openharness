@@ -7,20 +7,22 @@
  * taken for a yes: an account whose folder doesn't answer is none to go to, and an agent whose own can't be told stays.
  */
 import { randomUUID } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { errorKind } from '../lib/log.js'
+import { within } from '../lib/pathContainment.js'
 import { answered, leadsTo } from './answered.js'
 import { accountOf } from './choices.js'
 import { keptApart } from './claudeHistory.js'
-import { codexFiles } from './codexFiles.js'
+import { switchable } from './codexHistory.js'
 import { copySession, dropParts, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
+import { agentsUsing } from './folders.js'
 import { prepareSetup } from './setup.js'
 import { askedSince, isOrganizations, stopIn, type FoundStop } from './stops.js'
 import { defaultFolders, type AccountStore } from './store.js'
@@ -507,7 +509,14 @@ export function createSwitcher(deps: SwitchDeps): {
     show(job.record, { ...shown(job, 'moving'), to: to.id })
     // Each one's history too, System default's (claudeHistory.ts): one that wasn't linked at the start, as Windows leaves a
     // folder with a file open in it, is tried again here.
-    for (const account of [to, from]) if (account.home !== null) await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
+    const homes = (['claude', 'codex'] as const).flatMap((each) => store.list(each)).flatMap(({ home }) => home === null ? [] : [home])
+    for (const account of [to, from]) {
+      if (account.home === null) continue
+      const { home: folder } = account
+      // A Codex account's conversations move only while no agent that runs uses it (codexHistory.ts): this one does, on [from].
+      const inUse = async (): Promise<boolean> => (await agentsUsing({ ...account, home: folder }, await live())).length > 0
+      await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch, homes, inUse })
+    }
     const way = { from, to, launch }, key = await keyOf(to)
     let why: SwitchWhy = 'busy', other = false
     while (job.copies < COPIES_MAX) {
@@ -603,11 +612,12 @@ export function createSwitcher(deps: SwitchDeps): {
       return null
     })
 
-  /** A Codex conversation's files. A Claude Code one's is its transcript alone, under [to]'s folder as under [from]'s: its
-   *  project's folder of `projects` is System default's for every account (claudeHistory.ts), so the copy finds it there. */
-  const filesOf = async ({ engine, transcriptPath, sessionId }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
-    if (engine === 'codex') return codexFiles(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
-    const there = join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
+  /** A conversation's files: its transcript alone, under [to]'s folder as under [from]'s. Its folder is System default's for
+   *  every account, Claude Code's project of `projects` (claudeHistory.ts) and Codex's `sessions` or `archived_sessions`
+   *  (codexHistory.ts), so the copy finds it there. */
+  const filesOf = async ({ engine, transcriptPath }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
+    const there = engine === 'codex' ? codexPlace(transcriptPath!, folderOf(from, launch), folderOf(to, launch))
+      : join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
     // One file, the same at both ends: no line of it is looked at.
     return { transcript: { from: transcriptPath!, to: there }, others: [], isTalk: () => true }
   }
@@ -615,17 +625,19 @@ export function createSwitcher(deps: SwitchDeps): {
   const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
     deps.openElsewhere(row, [folderOf(from, launch), folderOf(to, launch)])
 
-  /** Copies the conversation as it is now. `path`: where its transcript is there. A Claude Code one is there already, as every
-   *  account's history is System default's (#5844): the copy finds the same file and writes nothing. One whose history is apart
+  /** Copies the conversation as it is now. `path`: where its transcript is there. It is there already, as every account's
+   *  history is System default's (#5844, #5900): the copy finds the same file and writes nothing. One whose history is apart
    *  is no switch. */
   async function copy(row: AgentView, { from, to, launch }: Way) {
     try {
       const files = await filesOf(row, from, to, launch)
-      if (row.engine === 'claude' && !await isSameFile(files.transcript.to, files.transcript.from)) {
-        // Its history is its own: for good, as on another disk than System default's, or until a later try links it.
-        const source = defaultFolder('claude', launch)
-        const apart = (await Promise.all([from, to].map((account) => keptApart(folderOf(account, launch), source)))).some(Boolean)
-        log(`[accounts] claude switch · history ${apart ? 'apart' : 'not linked yet'}`)
+      if (!await isSameFile(files.transcript.to, files.transcript.from)) {
+        // Its history is its own: for good, as on another disk than System default's, or until a later try links it. A Codex
+        // one waits for its folder's conversations to move, while no agent runs there.
+        const source = defaultFolder(row.engine as AccountEngine, launch)
+        const apart = row.engine === 'claude'
+          && (await Promise.all([from, to].map((account) => keptApart(folderOf(account, launch), source)))).some(Boolean)
+        log(`[accounts] ${row.engine} switch · history ${apart ? 'apart' : 'not linked yet'}`)
         return { ok: false, why: apart ? 'history_apart' : 'not_ready' } as const
       }
       const copied = await copySession(files)
@@ -985,7 +997,9 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The next account, asked afresh before it is taken, and the one after it when that shows it spent or signed out. `spent`:
    *  the limits those readings show. None that is being added: its folder may still be taken away. */
   async function choose(engine: AccountEngine, from: Whose): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
-    const candidates = await Promise.all(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id)).map(async (account): Promise<Candidate> => {
+    // A Codex account whose conversations are not System default's yet would not have the agent's (#5900).
+    const ready = await switchable(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id)).map((account) => ({ account })))
+    const candidates = await Promise.all(ready.map(({ account }) => account).map(async (account): Promise<Candidate> => {
       const identity = await who(account)
       return { account, identity, windows: identity.state === 'in' ? await deps.reading(engine, identity.key) : null }
     }))
@@ -1166,4 +1180,12 @@ export function createSwitcher(deps: SwitchDeps): {
       return !job || job.goes || job.closing ? null : job.parked ? 'turn' : 'queue'
     },
   }
+}
+
+/** Where Codex's rollout [path], of the folder [from], is in the folder [to]: the same place below `sessions` or
+ *  `archived_sessions`. Its path names the home it was written in, which can be the link's or System default's. */
+export function codexPlace(path: string, from: string, to: string): string {
+  if (within(from, path)) return join(to, relative(from, path))
+  const [, folder, rest] = /[\\/](sessions|archived_sessions)[\\/]((?:\d{4}[\\/]\d\d[\\/]\d\d[\\/])?[^\\/]+)$/.exec(path) ?? []
+  return folder ? join(to, folder, rest!) : join(to, basename(path))
 }

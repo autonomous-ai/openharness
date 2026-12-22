@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
@@ -10,6 +10,7 @@ import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
+import { CODEX_HISTORY_FOLDERS } from './codexHistory.js'
 import type { SessionFiles } from './copy.js'
 import type { Look, Restarted } from './coreDoor.js'
 import { stopIn } from './stops.js'
@@ -163,6 +164,11 @@ function agent(agentId = 'agent-1', { on = 'default', n = 1, lines = limited(NOW
 async function codex(): Promise<string> {
   await start()
   mkdirSync(folder('b'))
+  // As this release makes an account: its conversations are System default's (codexHistory.ts).
+  for (const part of CODEX_HISTORY_FOLDERS) {
+    mkdirSync(join(folder('default', 'codex'), part), { recursive: true })
+    symlinkSync(join(folder('default', 'codex'), part), join(folder('b'), part), 'junction')
+  }
   linkCodexProfile(folder('b'))
   await open()
   for (const name of ['default', 'b']) signedIn.set(name, { state: 'in', key: keyOf(name), email: null, organization: null, plan: null })
@@ -1052,11 +1058,16 @@ describe('the copy and the restart', () => {
   it('takes the file the conversation is in by then, as of a Codex prompt that was edited', async () => {
     await codex()
     const before = rowOf(), path = `sessions/2026/12/19/rollout-2026-12-19T11-00-00-${CODEX_ID}.jsonl`, now_ = join(folder('default', 'codex'), path)
-    const ended = switched({ stop: codexStop() })
-    writeFileSync(now_, `${readFileSync(before.transcriptPath!, 'utf8')}${line('system', 'edited', NOW)}`)
-    agents.get('agent-1')!.row = { ...before, transcriptPath: now_ }
-    expect(await ended).toBe('done')
-    expect(restarts).toMatchObject([{ bytes: statSync(now_).size }])
+    // As the switch brings the setups, before its copy: with nothing to copy any more, the copy is too quick to come between.
+    let edited = 0
+    did.preparing = () => {
+      writeFileSync(now_, `${readFileSync(before.transcriptPath!, 'utf8')}${line('system', 'edited', NOW)}`)
+      edited = statSync(now_).size
+      agents.get('agent-1')!.row = { ...before, transcriptPath: now_ }
+    }
+    expect(await switched({ stop: codexStop() })).toBe('done')
+    // The file is every account's: what the switch said there afterwards is in it too.
+    expect(restarts).toMatchObject([{ bytes: edited }])
     expect(rowOf().transcriptPath).toBe(join(folder('b'), path))
     expect(said).toHaveLength(1)
   })
@@ -1309,6 +1320,17 @@ describe('the copy and the restart', () => {
     instead = [async (_, as) => { const ran = await as(); agents.delete('agent-1'); return ran }]
     expect(await switched()).toBe('done')
     expect([said, switcher.state('agent-1'), store.switches(now)]).toEqual([[], null, []])
+  })
+
+  // Its conversations would not have the agent's until they are System default's (#5900): nothing is copied for it any more.
+  it('takes no Codex account whose conversations are its own still: nothing is copied, and none is the next', async () => {
+    await codex()
+    for (const part of CODEX_HISTORY_FOLDERS) {
+      rmSync(join(folder('b'), part))
+      mkdirSync(join(folder('b'), part))
+    }
+    expect(await switched({ stop: codexStop() })).toBe('no_account')
+    expect([copies(), restarts, readdirSync(join(folder('b'), 'sessions'))]).toEqual([0, [], []])
   })
 
   it('moves a Codex agent the same way', async () => {
