@@ -324,7 +324,7 @@ describe('the daemon\'s shape', () => {
   it('a service\'s link to the core loads no core or service code: every service, engine worker and the gateway run it', () => {
     // Each of those processes evaluates what services/process.ts imports, whether it uses it or not: the core's API
     // and registry would cost every engine worker and the gateway their memory (#5944).
-    expect([...closureOf('services/process.ts').keys()].filter(file => /^(core|services)\//.test(file) && file !== 'services/process.ts'),
+    expect([...closureOf('services/process.ts').keys()].filter(file => /^(core|services)\//.test(file) && !['services/process.ts', 'services/coreLinks.ts'].includes(file)),
       'Keep services/process.ts to the link: what a service builds on it imports the link, not the other way round.').toEqual([])
   })
 

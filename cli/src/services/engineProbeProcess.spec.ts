@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ENGINE_PROBE_REQUESTS, type CoreApi } from '../core/api.js'
 import { runEngineProbeService } from './engineProbeProcess.js'
 import { runServiceProcess, type ServiceProcessOptions } from './process.js'
-import { serviceLinks } from './processCoreApi.js'
+import { coreLinks } from './coreLinks.js'
 
 // The real default reaches a real socket: never in a test.
 vi.mock('./process.js', () => ({ runServiceProcess: vi.fn(() => ({ stop: vi.fn() })) }))
@@ -32,14 +32,14 @@ describe('the engine probe in its own process', () => {
     expect(() => api.count!('account_sign_in_claude_done')).not.toThrow()
     const query = vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true }))
     // As the service's process holds it while connected (services/process.ts), under the name it runs as.
-    serviceLinks.set(options.name, { query })
+    coreLinks.set(options.name, { query })
     try {
       api.count!('account_sign_in_codex_expired')
       expect(query.mock.calls).toEqual([['count', { metric: 'account_sign_in_codex_expired' }]])
       query.mockRejectedValueOnce(new Error('gone'))
       expect(() => api.count!('account_sign_in_codex_failed')).not.toThrow()
       await new Promise((resolve) => setImmediate(resolve))
-    } finally { serviceLinks.delete(options.name) }
+    } finally { coreLinks.delete(options.name) }
   })
 
   it('runs as a real service by default, answering every request the core routes to it', () => {

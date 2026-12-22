@@ -53,6 +53,30 @@ it('counts over the service\'s own link while the core holds it, from any copy o
   await Promise.resolve()
 })
 
+it('counts over the new link once the core takes the service back, and an older link closing leaves a newer one (#5944)', async () => {
+  const link = { name: 'accounts', socketPath: '/s', machineId: 'm', token: 't', requests: {}, env: {}, log: () => {}, initialBackoffMs: 0 }
+  const first = new LinkSocket(), back = new LinkSocket(), other = new LinkSocket()
+  let redialled!: () => void
+  const dialledAgain = new Promise<void>((resolve) => { redialled = resolve })
+  const sockets = [first, back]
+  const service = runServiceProcess({ ...link, connect: () => { const socket = sockets.shift()!; if (socket === back) redialled(); return socket as unknown as WebSocket } })
+  const api = processCoreApi('/data', 'accounts')
+  first.open(); first.say({ type: 'connected' })
+  first.drop()
+  await dialledAgain
+  back.open(); back.say({ type: 'connected' })
+  api.count!('account_add_claude_ok')
+  expect(back.counts()).toEqual(['account_add_claude_ok'])
+  // A second link under the same name (a test's, or a host's mistake): whichever closes, the one still open counts.
+  const second = runServiceProcess({ ...link, connect: () => other as unknown as WebSocket })
+  other.open(); other.say({ type: 'connected' })
+  service.stop(); back.drop()
+  api.count!('account_remove_codex_in_use')
+  expect(other.counts()).toEqual(['account_remove_codex_in_use'])
+  expect(back.counts()).toEqual(['account_add_claude_ok'])
+  second.stop(); other.drop()
+})
+
 it('builds each service\'s core API under the name it runs as, so its counts go over its own link', () => {
   const dir = dirname(fileURLToPath(import.meta.url))
   const built = readdirSync(dir).filter((file) => file.endsWith('Process.ts')).map((file) => {

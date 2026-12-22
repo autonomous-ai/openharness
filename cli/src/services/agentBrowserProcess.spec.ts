@@ -5,7 +5,7 @@ import type { AgentBrowserOptions } from './agentBrowser.js'
 import { agentBrowserCoreApi, runAgentBrowserService } from './agentBrowserProcess.js'
 import { encodeTerminalLocal, TerminalBinaryKind } from '../lib/terminalBinary.js'
 import { runServiceProcess, type CoreConnection, type ServiceProcessOptions } from './process.js'
-import { serviceLinks } from './processCoreApi.js'
+import { coreLinks } from './coreLinks.js'
 import { turnsLink } from './turnsLink.js'
 
 // The real default reaches a real socket: never in a test.
@@ -505,12 +505,12 @@ describe('the agent browser in its own process', () => {
     api.count!('agent_browser_enabled')
     const query = vi.fn(async (): Promise<Record<string, unknown>> => { throw new Error('gone') })
     // As the service's process holds it while connected (services/process.ts), under the name it runs as.
-    serviceLinks.set(options.name, { query })
+    coreLinks.set(options.name, { query })
     try {
       api.count!('agent_browser_start_ok')
       expect(query.mock.calls).toEqual([['count', { metric: 'agent_browser_start_ok' }]])
       await Promise.resolve()
-    } finally { serviceLinks.delete(options.name) }
+    } finally { coreLinks.delete(options.name) }
   })
 
   it('stops the browsers\' watch with the process', () => {

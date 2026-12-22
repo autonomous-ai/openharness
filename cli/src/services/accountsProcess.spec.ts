@@ -6,7 +6,7 @@ import { ACCOUNTS_REQUESTS, type CoreApi } from '../core/api.js'
 import type { AccountsDeps } from './accounts.js'
 import { runAccountsService } from './accountsProcess.js'
 import { runServiceProcess, type ServiceProcessOptions } from './process.js'
-import { serviceLinks } from './processCoreApi.js'
+import { coreLinks } from './coreLinks.js'
 
 // The real default reaches a real socket: never in a test.
 vi.mock('./process.js', () => ({ runServiceProcess: vi.fn(() => ({ stop: vi.fn() })) }))
@@ -87,7 +87,7 @@ describe('the accounts in their own process', () => {
     expect(() => core().count!('account_add_claude_ok')).not.toThrow()
     const query = vi.fn(async (): Promise<Record<string, unknown>> => ({ ok: true }))
     // As the service's process holds it while connected (services/process.ts), under the name it runs as.
-    serviceLinks.set(options.name, { query })
+    coreLinks.set(options.name, { query })
     try {
       core().count!('account_remove_codex_in_use')
       expect(query).toHaveBeenCalledWith('count', { metric: 'account_remove_codex_in_use' })
@@ -96,7 +96,7 @@ describe('the accounts in their own process', () => {
       expect(() => core().count!('account_switch_claude_tap_done')).not.toThrow()
       expect(query).toHaveBeenCalledWith('count', { metric: 'account_switch_claude_tap_done' })
       await new Promise((resolve) => setImmediate(resolve))
-    } finally { serviceLinks.delete(options.name) }
+    } finally { coreLinks.delete(options.name) }
   })
 
   it('run as a real service by default, answering every request the core routes to them', () => {
