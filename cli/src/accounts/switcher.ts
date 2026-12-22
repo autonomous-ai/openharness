@@ -12,6 +12,7 @@ import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { transcriptIn } from '../lib/engineHomes.js'
 import { errorKind } from '../lib/log.js'
 import { answered, leadsTo } from './answered.js'
 import { accountOf } from './choices.js'
@@ -215,8 +216,8 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
   check(row: AgentView, to: Account, mayEnd: number): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
   /** The conversation of a stopped agent's [row], from [from] into [to], as a switch copies it, in turn with the switches'
-   *  copies. `path`: where its transcript is there; null for one with no conversation. Nothing of the agent is closed, nor its
-   *  record written. */
+   *  copies. `path`: where its transcript is there, or would be for one never written; null for one with no conversation.
+   *  Nothing of the agent is closed, nor its record written. */
   carry(row: AgentView, from: Account, to: Account): Promise<{ path: string | null } | { why: SwitchWhy }>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
    *  automatic one; so does a tap that names another account, of an earlier tap. [to]: for a tap, the account its button named,
@@ -1064,9 +1065,16 @@ export function createSwitcher(deps: SwitchDeps): {
       }
     },
     async carry(row, from, to) {
-      if (!row.transcriptPath || !row.sessionId) return { path: row.transcriptPath ?? null }
+      const { transcriptPath } = row
+      if (!transcriptPath || !row.sessionId) return { path: transcriptPath ?? null }
       try {
-        const copied = await copy(row, { from, to, launch: await deps.env() })
+        const launch = await deps.env()
+        // An engine writes a conversation's file at its first turn: one stopped before that has nothing to copy, and goes
+        // where it would be there. A folder that doesn't answer is no such one.
+        if (!await orNothing(answered(transcriptPath, () => stat(transcriptPath)))) {
+          return { path: transcriptIn(transcriptPath, folderOf(from, launch), folderOf(to, launch)) }
+        }
+        const copied = await copy(row, { from, to, launch })
         // A copy that failed for no reason it names leaves the agent where it was.
         return copied.ok ? { path: copied.path } : { why: copied.why === 'failed' ? 'unsure' : copied.why }
       } catch (error) {

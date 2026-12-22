@@ -1352,6 +1352,15 @@ describe("a stopped agent's conversation, carried to another account", () => {
     expect(copies()).toBe(1)
   })
 
+  // An engine writes a conversation's file at its first turn.
+  it('one whose conversation was never written: nothing is copied, and its place there is said', async () => {
+    const { row, path } = await stoppedCodex()
+    rmSync(row.transcriptPath!)
+    expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ path: join(folder('default', 'codex'), path) })
+    expect(copies()).toBe(0)
+    expect(existsSync(join(folder('default', 'codex'), path))).toBe(false)
+  })
+
   it('with no conversation has none to carry', async () => {
     await start('a')
     const row = { agentId: 'agent-3', engine: 'claude', sessionId: null, transcriptPath: null, claudeHome: folder('a'), active: false } as unknown as AgentView
