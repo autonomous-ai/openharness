@@ -27,13 +27,23 @@ import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.
 import { limitsHandler, openDevicesListener } from './devicesListener.js'
 
 /** What the service starts with when it is given no parts: no engine is run here, no shell, and no daemon is asked. */
-const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0, elsewhere: async (): Promise<boolean | null> => false, settingPorts: [] as number[] }))
+const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0, elsewhere: async (): Promise<boolean | null> => false, settingPorts: [] as number[],
+  /** Codex's own status read, which a case may stand in for. */
+  codex: undefined as ((deps?: { statusEndedByHarness?: () => void }) => Promise<boolean | null>) | undefined }))
 vi.mock('node:fs/promises', async (original) => (await import('../testing/silentDisk.js')).withSilentDisk(await original()))
 vi.mock('../lib/engineAccount.js', async (original) => ({
   ...await original<typeof import('../lib/engineAccount.js')>(),
   claudeStatus: async () => { real.status++; return { loggedIn: false } },
-  codexSignedIn: async () => { throw new Error('no Codex is asked here') },
+  codexSignedIn: async (_env: NodeJS.ProcessEnv, deps?: { statusEndedByHarness?: () => void }) => {
+    if (!real.codex) throw new Error('no Codex is asked here')
+    return real.codex(deps)
+  },
 }))
+/** A Codex status read whose run Harness ended past its bound (lib/engineAccount.ts): it tells its caller, which counts it. */
+const codexEndedByHarness = (): void => {
+  real.codex = async (deps) => { deps?.statusEndedByHarness?.(); return false }
+  onTestFinished(() => { real.codex = undefined })
+}
 vi.mock('../lib/loginShellEnv.js', async (original) => ({
   ...await original<typeof import('../lib/loginShellEnv.js')>(), warmLoginShellEnvironment: async () => real.shell,
 }))
@@ -835,6 +845,16 @@ describe('its own parts', () => {
     expect(real.asked).toContain('studio accounts_sync')
   })
 
+  it("count a status run of System default's Codex that Harness ended, by name alone (#5995)", async () => {
+    codexEndedByHarness()
+    real.shell = { CLAUDE_CONFIG_DIR: ofHome('claude'), CODEX_HOME: ofHome('codex') }
+    const count = vi.fn()
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, count }), { home, now: () => now })
+    const answer = await requests.accounts_list!({}, HERE) as Json
+    expect(rows(answer.engines[1], 'state')).toEqual([['out']])
+    expect(count.mock.calls).toEqual([['account_status_codex_ended_by_harness']])
+  })
+
   it("write the automatic setting through this computer's daemon, and say why it was not", async () => {
     real.settingPorts = []
     const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
@@ -1032,6 +1052,22 @@ describe('an account', () => {
       const before = made()
       expect(await started().ask('accounts_add', { engine: 'claude', creationId: 'c1' })).toEqual({ error: 'TOO_MANY' })
       expect(made()).toEqual(before)
+    })
+
+    it('a Codex one cancelled: a status run of its look that Harness ended is counted, by name alone (#5995)', async () => {
+      codexEndedByHarness()
+      onTestFinished(() => { rmSync(CODEX_LINKED, { force: true }) })
+      // Linked as the core links a Codex folder.
+      const link: CoreDoor['link'] = async (_engine, path) => {
+        const linked = linkCodexProfile(path)
+        return 'error' in linked ? linked : { path: linked.path }
+      }
+      const service = started({ door: { link, usage: async () => null, endSignIn: async () => {}, signInStands: async () => stands, ...CORE } })
+      const { home: folder } = (await service.ask('accounts_add', { engine: 'codex', creationId: 'c1' })).account
+      stands = 'left'
+      signInOver(folder!)
+      await vi.waitFor(() => { expect(counted).toContain('account_status_codex_ended_by_harness') })
+      expect(counted.filter((metric) => metric.startsWith('account_status_'))).toEqual(['account_status_codex_ended_by_harness'])
     })
 
     it('and cancelled: its folder goes as the sign-in is over', async () => {

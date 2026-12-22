@@ -105,9 +105,12 @@ interface Seen { identity: Identity; windows: UsageWindow[]; read?: boolean }
 
 /** [deps]: the real ones unless given. */
 export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): ServiceRequests {
+  // A `codex login status` of an identity's or a folder's look that Harness ended past its bound (lib/engineAccount.ts,
+  // #5995), by name alone.
+  const statusEndedByHarness = (): void => { core.count?.('account_status_codex_ended_by_harness') }
   const {
     now = Date.now, home = accountHome(), door = createCoreDoor(), env = launchEnv, shellAnswers = loginShellAnswers,
-    identities = createIdentities({ readText: settingsThere, env }),
+    identities = createIdentities({ readText: settingsThere, env, statusEndedByHarness }),
     rows = async () => core.agents.all(), connected = Promise.resolve(), reconnected = () => {},
     local = () => openDaemon(whereFor(undefined)),
     tellDials = () => tellLimits(core.dataDir), background = backgroundOf,
@@ -131,7 +134,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const folders = createFolders({
     store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home,
     addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
-    removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) },
+    removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) }, statusEndedByHarness,
   })
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
@@ -247,8 +250,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     onRead: events.read, onStop: (found, row) => events.stopped(found, row, () => stopped(found, row)), onAsked: choices.asked, log,
   })
 
-  /** Who is signed in to the account [id]. What its engine said stands for a minute (accounts/identity.ts), and its folder
-   *  can go in that time: then the look says so, here as for a new agent's start ([newAgents]). */
+  /** Who is signed in to the account [id]. What its engine said stands for a minute, an unknown up to half an hour
+   *  (accounts/identity.ts), and its folder can go in that time: then the look says so, here as for a new agent's start
+   *  ([newAgents]). */
   const identityOf = (id: string): Identity =>
     store.isThere(id) ? seen.get(id)?.identity ?? { state: 'unknown' } : { state: 'missing' }
 

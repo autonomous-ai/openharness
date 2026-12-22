@@ -59,6 +59,8 @@ export interface FoldersDeps {
    *  A start's own removals are none: nobody asked for them. */
   addEnded?: (engine: AccountEngine, end: AddEnd) => void
   removeEnded?: (engine: AccountEngine, end: RemoveEnd) => void
+  /** Told of a Codex status run that Harness ended past its bound, to count (lib/engineAccount.ts). */
+  statusEndedByHarness?: () => void
 }
 
 export type AddEnd = 'ok' | 'too_many' | 'failed'
@@ -123,7 +125,7 @@ type NotRemoved = { error: 'SIGN_OUT_FAILED' | 'FOLDER_NOT_REMOVED' }
 export function createFolders({
   store, door, lists, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
   signOutMs = SIGN_OUT_MS, removeFolder: walk = removeFolder, unlinkHarnessLinks: unlinkLinks = unlinkHarnessLinks,
-  isShared: historyShared = isShared, addEnded = () => {}, removeEnded = () => {},
+  isShared: historyShared = isShared, addEnded = () => {}, removeEnded = () => {}, statusEndedByHarness,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
   const making = new Map<string, Promise<Made>>()
@@ -521,7 +523,7 @@ export function createFolders({
     if (!await shellAnswers()) return 'shell not read'
     const launch = await env()
     if (!await ownFolder(account, { profiles: profilesOf(account.engine), systemDefault: defaultFolder(account.engine, launch) })) return 'another folder'
-    const as = under(account, launch), signedIn = account.engine === 'codex' ? await codexSignedIn(as, { start }) : (await claudeStatus(as, { start }))?.loggedIn
+    const as = under(account, launch), signedIn = account.engine === 'codex' ? await codexSignedIn(as, { start, statusEndedByHarness }) : (await claudeStatus(as, { start }))?.loggedIn
     if (signedIn !== false) return signedIn ? 'somebody signed in' : 'not known who is signed in'
     if (await door.signInStands(account.id) === 'running') return 'a sign-in runs'
     // One begun since, if any. And one that ended well meanwhile has taken the mark off.
