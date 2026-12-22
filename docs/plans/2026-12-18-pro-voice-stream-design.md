@@ -103,6 +103,10 @@ Today nothing shows while he talks. After the tap that stops, the screen waits a
 
 ### 5.1 The split: who takes the new flow
 
+> Replaced by #5916: every cable dial streams; no board or hello condition. The daemon streams the Talk turn and card
+> Reply of the Pro, the Max and the round dial alike, as nothing on the cable differs since #5804. `voiceStream` and
+> `CABLE_HELLO_VOICE_STREAM` are gone. The rest of this section is the split as first built.
+
 **The Pro advertises the flow:**
 - Its hello gains `voiceStream: "v1"`.
 - It is behind `CABLE_HELLO_VOICE_STREAM` in `pro_cable.c`. That macro defaults to 1, following `CABLE_BOARD` / `CABLE_HELLO_OTA`.

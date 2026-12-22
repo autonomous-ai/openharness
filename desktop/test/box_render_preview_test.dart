@@ -512,15 +512,11 @@ void main() {
       await type(line, 'co');
       await shot('09-new-agent-filtered');
       await key(tester, LogicalKeyboardKey.enter);
-      await openAgentSetting(
-        tester,
-        'codex',
-        NewHarnessController.permissionsId,
-      );
+      await openLaunchRow(tester, 'approvals');
       await shot('09-agent-permissions');
       await type(line, 'ask');
       await key(tester, LogicalKeyboardKey.enter);
-      await openAgentSetting(tester, 'codex', NewHarnessController.profileId);
+      await openLaunchRow(tester, 'profile');
       await tester.pump(const Duration(milliseconds: 200));
       await shot('09-codex-profiles');
       await type(line, 'Work');
