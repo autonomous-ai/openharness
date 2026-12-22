@@ -9,6 +9,7 @@ import 'package:harness_mobile/accounts/accounts_controller.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
 
 import 'account_fixture.dart' show Json, choiceState, namedChoice;
+import 'accounts_list_fixture.dart' show FakeAccounts, accountJson;
 
 /// Computers that answer when the test says so.
 class _Fixture {
@@ -178,13 +179,35 @@ void main() {
     final f = _Fixture();
     f.frame(choiceState);
     f.frame(choiceState, machine: 'other');
+    // A switch asked for by hand on each, not answered yet: its answer says nothing then.
+    final work = EngineAccounts.listFrom(
+      FakeAccounts({
+        'claude': [accountJson('id-to')],
+      }).list,
+      DateTime.now(),
+    )!.single.accounts.single;
+    final picks = {
+      for (final machine in ['m', 'other'])
+        machine: f.controller.switchAgent(machine, 'b', to: work),
+    };
+    void refuse(String machine) => f.asked
+        .singleWhere(
+          (each) => each.machine == machine && each.type == 'accounts_switch',
+        )
+        .answer
+        .complete(const {'error': 'REFUSED', 'why': 'draft'});
+    const none = (refused: null, error: null);
     f.controller.machineGone('m');
     expect((f.choice(), f.choice('other') != null), (null, true));
+    refuse('m');
+    expect(await picks['m'], none);
     f.controller.reset();
     expect(f.choice('other'), isNull);
+    refuse('other');
+    expect(await picks['other'], none);
     final changes = f.changes;
     for (final each in f.asked) {
-      each.answer.complete(namedChoice());
+      if (!each.answer.isCompleted) each.answer.complete(namedChoice());
     }
     await pumpEventQueue();
     expect(f.changes, changes);

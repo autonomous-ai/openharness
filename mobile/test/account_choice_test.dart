@@ -46,15 +46,20 @@ class _Refusal extends WsRequestFailure {
   Json get payload => answer;
 }
 
-/// Its computer, whose answer to a switch can be held back.
+/// Its computer, whose answers can be held back.
 class _Conn extends EdgeConn {
   _Conn(super.answers, super.respond);
 
-  /// Holds back each switch until it completes.
-  Completer<void>? switchGate;
+  /// Holds back each question of a type until its gate completes.
+  final gates = <String, Completer<void>>{};
 
-  /// Each switch as it is asked for, before it is held back.
-  final switches = <Json>[];
+  /// Each question as it is asked, before it is held back.
+  final asked = <(String, Json)>[];
+
+  List<Json> get switches => [
+    for (final (type, payload) in asked)
+      if (type == 'accounts_switch') payload,
+  ];
 
   @override
   Future<Map<String, dynamic>> request(
@@ -62,10 +67,8 @@ class _Conn extends EdgeConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (type == 'accounts_switch') {
-      switches.add(payload);
-      await switchGate?.future;
-    }
+    asked.add((type, payload));
+    await gates[type]?.future;
     return super.request(type, payload: payload, timeout: timeout);
   }
 }
@@ -563,8 +566,8 @@ void main() {
 
   group("from the agent's menu, it goes on with another account (#5897)", () {
     /// Claude Code's accounts on its computer: Personal, which it runs on, and Work; Spare is signed out, Busy at its limit,
-    /// Key an API key's.
-    Json five() => {
+    /// Key an API key's, and Twin Personal's own login in a second folder. [own]: how Personal is signed in.
+    Json claudeAccounts({String own = 'in'}) => {
       'engines': [
         {
           'engine': 'claude',
@@ -572,6 +575,7 @@ void main() {
             accountJson(
               'id-from',
               name: 'Personal',
+              state: own,
               usage: [windowJson(12, at: DateTime.now())],
             ),
             accountJson(
@@ -588,6 +592,7 @@ void main() {
               limitedUntil: DateTime.now().add(const Duration(hours: 2)),
             ),
             accountJson('id-key', number: 4, name: 'Key', state: 'apiKey'),
+            accountJson('id-twin', key: 'key-id-from', number: 5, name: 'Twin'),
           ],
           'newAgents': 'id-from',
         },
@@ -595,7 +600,7 @@ void main() {
     };
 
     _Page onPersonal(WidgetTester tester) => _Page(tester)
-      ..accounts = five()
+      ..accounts = claudeAccounts()
       ..on = 'id-from';
 
     testWidgets(
@@ -604,7 +609,7 @@ void main() {
         final page = onPersonal(tester);
         await page.open(null);
         await page.accountsOf();
-        expect(find.textContaining('Claude Code'), findsWidgets);
+        expect(find.text('Claude Code · studio'), findsOneWidget);
         expect(find.text('System default · Personal'), findsOneWidget);
         expect(find.text('In use'), findsOneWidget);
         expect(find.text('Work'), findsOneWidget);
@@ -618,6 +623,7 @@ void main() {
           'Spare',
           'Busy',
           'Key',
+          'Twin',
         ]) {
           await tester.tap(find.text(name));
           await frames(tester);
@@ -628,11 +634,25 @@ void main() {
       },
     );
 
+    testWidgets('on an API key, it goes to no account', (tester) async {
+      final page = _Page(tester)
+        ..accounts = claudeAccounts(own: 'apiKey')
+        ..on = 'id-from';
+      await page.open(null);
+      await page.accountsOf();
+      expect(find.text('In use'), findsOneWidget);
+      await tester.tap(find.text('Work'));
+      await frames(tester);
+      expect(find.text('Work'), findsOneWidget);
+      expect(page.conn.switches, isEmpty);
+      await page.close();
+    });
+
     testWidgets(
       'a tap on another switches it there, asked once, and its card follows the switch',
       (tester) async {
         final page = onPersonal(tester);
-        page.conn.switchGate = Completer();
+        final gate = page.conn.gates['accounts_switch'] = Completer();
         await page.open(null);
         await page.accountsOf();
         await tester.tap(find.text('Work'));
@@ -646,7 +666,7 @@ void main() {
         await tester.tap(find.text('Work'));
         await frames(tester);
         expect(page.conn.switches, hasLength(1));
-        page.conn.switchGate!.complete();
+        gate.complete();
         await frames(tester);
         expect(page.sent, hasLength(1));
         expect(find.byType(SnackBar), findsNothing);
@@ -656,6 +676,56 @@ void main() {
         expect(page.button('Cancel'), findsOneWidget);
         await page.tap('Now');
         expect(page.sent.last, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      'it opens on what the menu read, and asks nothing more: a tap at once switches',
+      (tester) async {
+        final page = onPersonal(tester);
+        await page.open(null);
+        await page.menu();
+        final asked = page.conn.asked.length;
+        // Its computer is slow by now.
+        final gate = page.conn.gates['accounts_list'] = Completer();
+        await tester.tap(find.text('Account'));
+        await frames(tester);
+        expect(find.text('In use'), findsOneWidget);
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(
+          [for (final (type, _) in page.conn.asked.skip(asked)) type],
+          ['accounts_switch'],
+        );
+        expect(page.conn.switches, [
+          {'agentId': 'b', 'to': 'id-to'},
+        ]);
+        gate.complete();
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      'asked again before its computer answered, the answer is told once',
+      (tester) async {
+        final page = onPersonal(tester)
+          ..answer = const {
+            'error': 'REFUSED',
+            'why': 'commands',
+            'commands': 2,
+          };
+        final gate = page.conn.gates['accounts_switch'] = Completer();
+        await page.open(null);
+        for (var i = 0; i < 2; i++) {
+          await page.accountsOf();
+          await tester.tap(find.text('Work'));
+          await frames(tester);
+        }
+        gate.complete();
+        await frames(tester);
+        expect(page.conn.switches, hasLength(1));
+        expect(find.text('2 background commands will stop.'), findsOneWidget);
         await page.close();
       },
     );
@@ -701,29 +771,29 @@ void main() {
         'Work already has another copy of this conversation',
       ),
       ({'error': 'NO_ACCOUNTS'}, "Couldn't switch the account. Try again."),
-      ({'error': 'UNSUPPORTED'}, null),
-      // It is there already, or its computer went: its frames tell.
+      ({'error': 'UNSUPPORTED'}, 'Update Harness on studio.'),
+      // It is there already, goes there already, or its computer went: its frames tell.
       ({'error': 'ALREADY_ON'}, null),
+      ({'error': 'ALREADY'}, null),
       ({'error': 'UNREACHABLE'}, null),
     ]) {
-      testWidgets('refused with ${answer['why'] ?? answer['error']}, says so', (
-        tester,
-      ) async {
-        final page = onPersonal(tester)..answer = answer;
-        await page.open(null);
-        await page.accountsOf();
-        await tester.tap(find.text('Work'));
-        await frames(tester);
-        if (answer['error'] == 'UNSUPPORTED') {
-          expect(find.textContaining('Update Harness on'), findsOneWidget);
-        } else if (line == null) {
-          expect(find.byType(SnackBar), findsNothing);
-        } else {
-          expect(find.text(line), findsOneWidget);
-        }
-        expect(page.sent, hasLength(1));
-        await page.close();
-      });
+      testWidgets(
+        'answered ${answer['why'] ?? answer['error']}, it says ${line ?? 'nothing'}',
+        (tester) async {
+          final page = onPersonal(tester)..answer = answer;
+          await page.open(null);
+          await page.accountsOf();
+          await tester.tap(find.text('Work'));
+          await frames(tester);
+          if (line == null) {
+            expect(find.byType(SnackBar), findsNothing);
+          } else {
+            expect(find.text(line), findsOneWidget);
+          }
+          expect(page.sent, hasLength(1));
+          await page.close();
+        },
+      );
     }
 
     testWidgets("a Codex agent's Account opens Settings ▸ Accounts", (

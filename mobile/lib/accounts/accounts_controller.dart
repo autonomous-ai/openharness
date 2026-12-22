@@ -65,7 +65,7 @@ class AccountsController extends ChangeNotifier {
   final _switching = <_AgentId, Object>{};
 
   /// Each agent's switch asked for by hand, until it is answered.
-  final _picks = <_AgentId, _Pick>{};
+  final _picks = <_AgentId, Map<String, dynamic>>{};
 
   /// The computers that have no accounts service, until they reconnect: they may run another Harness then.
   final _unsupported = <String>{};
@@ -515,13 +515,13 @@ class AccountsController extends ChangeNotifier {
 
   /// Switches [agentId] at [machineId] to [to], as the Desktop's `Switch this pane` (cli/src/services/accounts.ts `pick`).
   /// [mayEnd]: how many of its background commands the person let stop. The same asked again before it is answered is
-  /// asked once; of two others, the later counts.
+  /// asked once, and answered to the first alone, or each sheet that asked would say it; of two others, the later counts.
   Future<SwitchAnswer> switchAgent(
     String machineId,
     String agentId, {
     required EngineAccount to,
     int mayEnd = 0,
-  }) {
+  }) async {
     final id = (machine: machineId, agent: agentId),
         computer = _nameOf(machineId);
     final payload = {
@@ -529,35 +529,31 @@ class AccountsController extends ChangeNotifier {
       'to': to.id,
       if (mayEnd > 0) 'mayEnd': mayEnd,
     };
-    if (_picks[id] case final going? when mapEquals(going.payload, payload)) {
-      return going.answer;
-    }
+    if (mapEquals(_picks[id], payload)) return (refused: null, error: null);
     if (!to.engine.switchesAgents) {
-      return Future.value((refused: null, error: switchError(null, computer)));
+      return (refused: null, error: switchError(null, computer));
     }
     if (!_canAsk(machineId)) {
-      return Future.value((refused: null, error: unreachableLine(computer)));
+      return (refused: null, error: unreachableLine(computer));
     }
-    final pick = _picks[id] = _Pick(payload);
-    return pick.answer = () async {
-      final answer = await _ask(machineId, 'accounts_switch', payload);
-      // Another was asked for since, or the person signed out.
-      if (_disposed || !identical(_picks[id], pick)) {
-        return (refused: null, error: null);
-      }
-      _picks.remove(id);
-      final error = answer['error'];
-      if (_goesOn(error, SwitchTap.go)) return (refused: null, error: null);
-      if (error == 'REFUSED') {
-        final refused = AgentAccountState.read({
-          ...answer,
-          'show': 'refused',
-          'to': to.id,
-        });
-        if (refused?.why != null) return (refused: refused, error: null);
-      }
-      return (refused: null, error: switchError(error, computer));
-    }();
+    _picks[id] = payload;
+    final answer = await _ask(machineId, 'accounts_switch', payload);
+    // Another was asked for since, the person signed out, or its computer is no longer theirs.
+    if (_disposed || !identical(_picks[id], payload)) {
+      return (refused: null, error: null);
+    }
+    _picks.remove(id);
+    final error = answer['error'];
+    if (_goesOn(error, SwitchTap.go)) return (refused: null, error: null);
+    if (error == 'REFUSED') {
+      final refused = AgentAccountState.read({
+        ...answer,
+        'show': 'refused',
+        'to': to.id,
+      });
+      if (refused?.why != null) return (refused: refused, error: null);
+    }
+    return (refused: null, error: switchError(error, computer));
   }
 
   /// Whether the agent's next frame says what came of an answer with [error]: it was taken, was so already, or nobody
@@ -676,6 +672,7 @@ class AccountsController extends ChangeNotifier {
     _unsupported.remove(machineId);
     _agents.removeWhere((id, _) => id.machine == machineId);
     _switching.removeWhere((id, _) => id.machine == machineId);
+    _picks.removeWhere((id, _) => id.machine == machineId);
   }
 
   /// The person signed out: nothing of their accounts stays.
@@ -789,14 +786,6 @@ class _Change {
 }
 
 /// What an agent's frames say of its account, from one limit to the next.
-/// A switch asked for by hand ([AccountsController.switchAgent]).
-class _Pick {
-  _Pick(this.payload);
-
-  final Map<String, dynamic> payload;
-  late final Future<SwitchAnswer> answer;
-}
-
 class _AgentAccount {
   _AgentAccount(this.engine, this.said) : state = said;
 

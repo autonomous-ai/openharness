@@ -8,28 +8,23 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../accounts/account_lines.dart';
 import '../accounts/accounts_models.dart';
 import '../accounts/agent_account_line.dart';
-import '../core/models.dart';
 import '../state/app_state.dart';
 import 'accounts_page.dart';
 import 'phone_sheet.dart';
 import 'phone_navigation.dart';
 
-/// The person's own Claude Code [agent] at [machineId]: its computer's accounts of that engine, the one it is on, and the
-/// door to Settings ▸ Accounts. Those it can't go on with are listed dimmed, with why.
+/// The person's own agent [agentId] of [engine] at [machineId]: its computer's accounts of that engine, the one it is on,
+/// and the door to Settings ▸ Accounts. Those it can't go on with are listed dimmed, with why. [line]: its menu's, which
+/// knows already which account it runs on, so nothing is asked again and every row can be tapped at once; closed with the
+/// sheet.
 Future<void> showAgentAccounts(
   BuildContext context, {
   required AppNotifier notifier,
   required String machineId,
-  required Agent agent,
+  required String agentId,
+  required AccountEngine engine,
+  required AgentAccountLine line,
 }) async {
-  final engine = AccountEngine.of(agent.engine);
-  final line = AgentAccountLine.of(
-    notifier.accounts,
-    machineId,
-    agent,
-    own: true,
-  );
-  if (engine == null || line == null) return;
   final computer =
       notifier.stateOf(machineId)?.machine.displayName ?? 'that computer';
   await showPhoneSheet(
@@ -54,7 +49,7 @@ Future<void> showAgentAccounts(
                 context,
                 notifier,
                 machineId,
-                agent.id,
+                agentId,
                 to: account,
                 from: from,
                 computer: computer,
