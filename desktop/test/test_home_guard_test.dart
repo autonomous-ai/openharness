@@ -140,7 +140,8 @@ void main() {
 
     test('a file\'s sidecars and temp siblings, by the guard', () {
       // SQLite writes its journal beside the store (OPENCODE_DB), and an atomic write makes its
-      // temp file beside the one it replaces: each holds the file's content.
+      // temp file beside the one it replaces, hidden or not (HarnessFileStore's
+      // `.<name>.<pid>_<time>.tmp`): each holds the file's content.
       final file = p.join(person, 'srv', 'opencode.db');
       final guard = RealHomeGuard(environment: {'OPENCODE_DB': file});
       for (final sibling in [
@@ -148,6 +149,7 @@ void main() {
         '$file-shm',
         '$file-journal',
         '$file.tmp.4821',
+        p.join(p.dirname(file), '.opencode.db.4821_1766400000000000.tmp'),
         if (Platform.isWindows) ...[
           '${p.dirname(file)}/OPENCODE.DB-wal',
           '${p.dirname(file)}\\Opencode.db.tmp',
