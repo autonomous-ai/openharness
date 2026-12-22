@@ -23,9 +23,9 @@ enum SignInStep { opening, browser, code, device, finishing, done, failed }
 /// What came of the last press, or of opening the page.
 enum SignInNote { notOpened, copied, notCopied }
 
-/// What a Codex System default sign-in says when this phone can't catch its redirect: Codex's one-time code is an
-/// account's alone (cli `lib/engineSignIn.ts` refuses `device` without one).
-const kNotCaughtHere = "Couldn't sign in to Codex from this phone. Try again.";
+/// How a Codex System default sign-in fails when this phone can't catch its redirect: Codex's one-time code is an
+/// account's alone (cli `lib/engineSignIn.ts` refuses `device` without one), so only the computer can sign it in.
+const kNotCaught = 'NOT_CAUGHT';
 
 final _oneTimeCode = RegExp(r'^[A-Z0-9]{3,8}-[A-Z0-9]{3,8}$');
 
@@ -266,7 +266,7 @@ class AccountSignIn extends ChangeNotifier {
       _go(SignInStep.code);
       await openPage();
     } else if (_systemDefault) {
-      _giveUp('NOT_CAUGHT', line: kNotCaughtHere);
+      _giveUp(kNotCaught);
     } else {
       await _begin(device: true);
     }

@@ -61,7 +61,9 @@ String signInFailureLine(
     'E2EE_REQUIRED' => updateLine(machineName),
     // The page is one a newer Harness may open: this phone is the one behind.
     'PAGE_NEWER' => 'Update Harness on this phone.',
-    // The engine's own line, a refused page's, and Codex's System default that can't be caught here.
+    kNotCaught =>
+      "Couldn't sign in to $name from this phone. Sign in on $machineName.",
+    // The engine's own line, and a refused page's.
     final line when line.contains(' ') => line,
     _ => otherwise ?? 'The sign-in ended on $machineName.',
   };
@@ -69,6 +71,11 @@ String signInFailureLine(
 
 /// An account that is gone, which can't be signed in to again.
 const _removed = 'ACCOUNT_NOT_FOUND';
+
+/// The failures a second try from this sheet ends in again: an account that is gone, a phone behind the computer, which
+/// updating closes the app, and Codex's System default, which only the computer can sign in. Every other one may pass
+/// once the line is back, time has gone by, or the computer was set right meanwhile.
+const _final = {_removed, 'PAGE_NEWER', kNotCaught};
 
 /// What [showSignInSheet] shows, one step at a time.
 class SignInSheet extends StatefulWidget {
@@ -198,7 +205,7 @@ class _SignInSheetState extends State<SignInSheet> {
                       }),
                     ),
                     if (step == SignInStep.failed &&
-                        _signIn.failure != _removed)
+                        !_final.contains(_signIn.failure))
                       FilledButton(
                         onPressed: () => unawaited(_signIn.start()),
                         child: const Text(kTryAgain),
