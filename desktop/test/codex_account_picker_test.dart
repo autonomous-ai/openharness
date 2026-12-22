@@ -56,6 +56,9 @@ class _Daemon extends WsConn {
   /// How many times the folder list was asked for.
   int folderReads = 0;
 
+  /// The folder list can't be read.
+  bool foldersFail = false;
+
   @override
   bool get isReady => true;
 
@@ -124,6 +127,7 @@ class _Daemon extends WsConn {
       case 'codex_profiles_list':
         folderReads++;
         await folders?.future;
+        if (foldersFail) return {'error': 'CODEX_PROFILES_FAILED'};
         return {
           'profiles': [
             {
@@ -600,6 +604,33 @@ void main() {
     await tester.tap(_create);
     await tester.pumpAndSettle();
     expect(daemon.created.single['codexHome'], '/made/up/personal');
+  });
+
+  testWidgets('New Harness tries the accounts again from the list', (
+    tester,
+  ) async {
+    daemon.foldersFail = true;
+    final box = NewHarnessController(
+      app,
+      machineId: 'm',
+      engine: 'codex',
+      folder: '/work',
+    )..useDesktopChoices(true);
+    addTearDown(box.dispose);
+    await _openNewHarness(tester, box);
+    expect(find.text('Work'), findsNothing);
+    expect(
+      find.textContaining('Could not load accounts on Studio.'),
+      findsWidgets,
+    );
+    daemon.foldersFail = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Try again'), findsNothing);
+    expect(find.textContaining('Could not load accounts'), findsNothing);
+    await tester.tap(find.text('Work'));
+    await tester.pumpAndSettle();
+    expect(box.profileLabel, 'Work');
   });
 
   testWidgets('New agent picks a Codex account by its name', (tester) async {
