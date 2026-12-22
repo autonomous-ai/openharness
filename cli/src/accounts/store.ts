@@ -111,14 +111,18 @@ export interface AccountStore {
   hear(entries: readonly SharedAccount[], now: number): Promise<SharedAccount[]>
   /** Whose the folder is. Null: nobody's. Its row then still shows the account it was. */
   setKey(id: string, key: string | null): Promise<SharedAccount[]>
-  /** A folder that is linked already. One that was removed is back with its name, place and number. */
+  /** A folder that is linked already. At a removed one's path it is a new account, with nobody's sign-in, name or number. */
   add(engine: AccountEngine, home: string): Promise<Account>
   /** A mark here: the lists of linked folders are the models service's to write. */
   remove(id: string): Promise<void>
   /** Somebody is signed in to an account that was being added: it is one now. */
   added(id: string): Promise<void>
-  /** Nothing is known any more of an account that was being added, once its folder is gone. */
+  /** Nothing is known any more of the folder [id], whatever its state, once it is gone or off its list. The account
+   *  that was signed in there keeps its row: its name and number, by its login. */
   forget(id: string): Promise<void>
+  /** The folders marked removed whose record is kept, for what a removal left to finish. [linked]: whether the last look
+   *  found its path on its engine's list. */
+  removedFolders(): readonly { id: string; engine: AccountEngine; home: string; made: boolean; linked: boolean }[]
   /** What is chosen by: none ended, none set aside here. */
   cooldowns(now: number): Cooldown[]
   /** What is shown: none ended. */
@@ -252,14 +256,19 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const known = reals.map((real) => take((folder) => folder.real === real))
     reals.forEach((real, i) => {
       const ways = seen.filter((each) => each.real === real)
-      const folder = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path)) ?? newFolder(engine, '')
+      const kept = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path))
+      // A removed one never comes back. Added again, as the next account Harness makes takes the first free path, it is
+      // a new one, else it would have the removed one's sign-in, name and number (#5896). Its id is the same, so that
+      // record goes.
+      const again = kept?.removed === true && adding !== undefined && ways.some((each) => each.home === adding)
+      if (again) draft.folders = draft.folders.filter((each) => each !== kept)
+      const folder = kept && !again ? kept : newFolder(engine, '')
       if (!draft.folders.includes(folder)) draft.folders.push(folder)
       const way = ways.find((each) => each.home === folder.home) ?? ways[0]
       Object.assign(folder, {
         id: profileId(deps.machineId, engine, way.path), home: way.home, real, linked: true, there: true,
         made: harness !== null && isInside(harness.real, real),
       })
-      if (adding !== undefined && ways.some((each) => each.home === adding)) delete folder.removed
       // Only one that Harness made says so, and that nobody was ever signed in to.
       if (folder.made && marked.has(real) && folder.key === null && folder.account === undefined) folder.adding = true
       else delete folder.adding
@@ -384,8 +393,11 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       delete folder.adding
     }),
     forget: (id) => change(accounts, (draft) => {
-      draft.folders = draft.folders.filter((each) => each.id !== id || !each.adding)
+      // System default's stays: every list starts with it.
+      draft.folders = draft.folders.filter((each) => each.id !== id || each.home === null)
     }),
+    removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, removed }) =>
+      removed && home !== null ? [{ id, engine, home, made, linked }] : []),
     cooldowns: (now) => {
       const aside = accounts.kept().aside.filter((each) => each.until > now)
       return limits(now).filter((each) => !aside.some((one) => isSameLimit(one, each)))
@@ -617,7 +629,7 @@ function rowOf(from: Accounts, folder: Folder): SharedAccount | undefined {
 }
 
 /** All that has a place and a number in [engine]'s order: the accounts, and the folders nobody has signed in to, the
- *  removed among them, for their return. */
+ *  removed among them while their record is kept, so that no other folder is given their number meanwhile. */
 function records(from: Accounts, engine: AccountEngine): SharedAccount[] {
   return [
     ...from.accounts.filter((each) => each.engine === engine),
