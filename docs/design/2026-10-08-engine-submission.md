@@ -4,6 +4,9 @@ Claude Code and Codex read whether a prompt core typed was taken through `Engine
 their existing engine worker. Core keeps the writer, the lease, every Enter, the delivery receipts and
 every verdict. A worker gets text and answers facts. It has no terminal handle and cannot type.
 
+Antigravity (`agy`) answers the same readings from `engines/agy/submission.ts`, in the core's process, where its
+screen is read too: it has no worker of its own. Its reader has no terminal handle either.
+
 ## What moved
 
 | Reading | Was in | Now |
@@ -13,8 +16,8 @@ every verdict. A worker gets text and answers facts. It has no terminal handle a
 | A turn's prompt as recorded, unwrapped (Claude Code 2.1.283's `<pasted_content>` envelope) | `lib/sessionInput.ts` | `engines/claude/submission.ts` `echo`. Codex answers the whole text |
 | Types while busy, the verify window, the Device's busy mode (Codex steering from 0.106) | constants in `sessionInput.ts`, `deviceInput.ts` | declared data, `engines/{claude,codex}/submissionPolicy.ts` |
 
-The readings moved verbatim, so each route decides as it did before. Other engines keep the core's
-reading (`engines/kit/submission.ts` holds the shared composer mechanics) until their own batches.
+The readings moved verbatim, so each route decides as it did before. Engines with no policy
+keep the core's reading (`engines/kit/submission.ts` holds the shared composer mechanics) until their own batches.
 
 ## Policy is data
 
@@ -22,7 +25,31 @@ Core reads the policy in line, as a message arrives. It needs it before typing (
 and to arm the check's timer. A worker round trip there would sit in front of every message, and would
 need a fallback for a missing worker. So, like the launch contract, the policy is declared data. Core
 gets it injected (`SubmissionReader.policy`). The input modules do not import it, and
-`architecture.spec.ts` keeps their closure free of Claude Code and Codex files.
+`architecture.spec.ts` keeps their closure free of Claude Code and Codex files. Antigravity's policy is in
+its contract, `engines/agy/contract.ts`.
+
+## The key after a message's Enter
+
+An engine may queue a message typed mid-turn and need one more key to read it before the turn ends. Only the
+engine can tell from its screen, and only core may press. So the policy says whether to ask (`keyAfterEnter`),
+and the engine's `nextKey(capture, text)` names the key, or none. Unsure is none: the message then waits in the
+engine's own queue, and nobody else's words are sent. Only Antigravity declares it. An engine that does not is
+never asked, and its messages cost no wait and no extra capture. The worker link has no method for it.
+
+Three conditions hold for every engine that answers:
+
+- **Only in the message's own write.** Core asks right after the Enter of a message Harness typed, under the
+  same pane lock. A timer, a turn event or another message's write never asks, so no key lands on a screen
+  that has moved on to something else.
+- **Only on the capture just read.** One capture gives both what holds the pane and the engine's answer. With a
+  question, a permission or a dialog open the engine is not asked, and after a Stop no key is pressed.
+- **Only a closed list of keys.** The answer is `alt-m`, `enter` or none, so no screen can make core press
+  another. Each is pressed at most once.
+
+Core looks at once, then every 100 ms, for 300 ms at most when no answer comes, so the pane's lock is not held
+for long. An `enter`, for a message whose first Enter only picked a file name, is pressed at the last look, as
+the engine may still be drawing the first; the looks then run once more. A look or a key that fails never fails
+the write, which would have the message sent twice.
 
 ## Private transport
 
