@@ -130,8 +130,42 @@ it.each(['shell', 'successor'] as const)('goes when the engine leaves its shell:
   expect(disk()[0]).not.toHaveProperty('wordsInBox')
 })
 
+/** The marked agent archived while its pane goes on as a shell's, as a restore that cannot see its engine does
+ *  (lib/retainExitedSession.ts). The engine may be running still, the words in its box. */
+async function archived() {
+  const { registry } = await marked()
+  const { StoppedAgentStore } = await import('./stoppedAgents.js')
+  const store = new StoppedAgentStore(join(root, 'stopped-agents'))
+  store.save(registry.byAgent(id)!)
+  expect(await registry.confirmEngineExit(id, 'successor')).toMatchObject({ state: 'confirmed', entry: { engine: 'terminal' } })
+  return { registry, saved: store.get(id)!, shell: registry.list()[0].agentId }
+}
+
+it('is there when an archived agent is brought back with its engine running', async () => {
+  const { registry, saved, shell } = await archived()
+  expect((await registry.reinstateArchived(shell, saved, identity))?.wordsInBox).toEqual(mark)
+  expect(disk()).toHaveLength(1)
+  expect(disk()[0]).toMatchObject({ agentId: id, wordsInBox: mark })
+})
+
+it('goes when an archived agent is brought back with another process', async () => {
+  const { registry, saved, shell } = await archived()
+  const back = await registry.reinstateArchived(shell, saved, another)
+  expect(back?.agentId).toBe(id)
+  expect(back).not.toHaveProperty('wordsInBox')
+  expect(disk()[0]).not.toHaveProperty('wordsInBox')
+})
+
+it('goes when an archived agent is resumed', async () => {
+  const { registry, saved } = await archived()
+  const resumed = await registry.resumePendingAgent(saved, [{ backend: 'tmux', paneId: '%2' }])
+  expect(resumed?.agentId).toBe(id)
+  expect(resumed).not.toHaveProperty('wordsInBox')
+  expect(disk().find(row => row.agentId === id)).not.toHaveProperty('wordsInBox')
+})
+
 it.each<[unknown]>([[{ at: 1 }], [{ process: identity }], [{ process: identity, at: -1 }], [{ process: identity, at: 'x' }],
-  [{ process: { pid: 101 }, at: 1 }], [{ process: another, at: 1 }], ['words'], [null],
+  [{ process: { pid: 101, startMarker: 'fixture-101' }, at: 1 }], [{ process: another, at: 1 }], ['words'], [null],
 ])('a half-formed one, or another process\'s, is dropped, and the row kept: %j', async wordsInBox => {
   const { strictPersistedRow } = await marked()
   const row = { ...disk()[0], wordsInBox }
@@ -159,6 +193,8 @@ it('is not written again when nothing changes', async () => {
   const { registry } = await open()
   await registry.flush()
   const { touchedAt } = registry.byAgent(id)!
+  // Asked for at all: a save of an unchanged row writes nothing, but it takes its turn and reads the file.
+  const save = vi.spyOn(registry as unknown as { save(): Promise<void> }, 'save')
   const writes = async (set: WordsInBox | null) => {
     files.images = 0
     expect(registry.setWordsInBox(id, set)).toBe(true)
@@ -169,6 +205,7 @@ it('is not written again when nothing changes', async () => {
   expect(await writes(mark)).toBe(1)
   expect(await writes(structuredClone(mark))).toBe(0)
   expect(await writes(null)).toBe(1)
+  expect(save).toHaveBeenCalledTimes(2)
   expect(disk()[0]).not.toHaveProperty('wordsInBox')
   // A mark is no activity of the agent's.
   expect(registry.byAgent(id)!.touchedAt).toBe(touchedAt)
