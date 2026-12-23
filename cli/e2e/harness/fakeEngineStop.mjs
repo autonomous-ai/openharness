@@ -6,6 +6,8 @@
 //   - Codex 0.180.0, Esc: the same, but as one message, `first\nsecond`.
 //   - Codex 0.180.0, Ctrl-C: nothing stops yet. It asks (`CODEX_STOP_MENU`), and `Cancel task` stops the turn and puts the
 //     waiting messages back in its box as `first\nsecond`, unsent.
+//   - With words typed in the box and not sent, at a Ctrl-C: Claude Code stops the same, and they stay there. Codex clears them
+//     and does no more: its turn goes on, and what waits still does.
 //
 // Not drawn: the waiting messages, which the real ones show by their box while the turn runs.
 
@@ -30,6 +32,9 @@ export const CODEX_STOP_MENU = [
 /** What [key] does in that menu: `cancel` takes its first row, highlighted as it opens, and `back` closes it, the turn going
  *  on. Its other two rows end Codex, which no test asks for: any other key, a paste included, does nothing. */
 export const stopMenuPick = (key) => key === '\r' || key === '\n' || key === '1' ? 'cancel' : key === '\x1b' ? 'back' : null
+
+/** What a Ctrl-C does with [unsent], what the box holds as a turn runs: what it holds then, and whether the turn stops. */
+export const unsentAtStop = (engine, unsent) => engine === 'claude' ? { box: unsent, stops: true } : { box: '', stops: !unsent }
 
 /** The messages sent and not yet read, oldest first: each a request to come, its texts together. */
 export function messagesWaiting() {

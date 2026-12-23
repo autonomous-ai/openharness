@@ -1,8 +1,9 @@
 /**
  * The person stops an agent while a message waits in its engine's own queue, typed into the turn that ran (#6050). What the
  * engine does with it is its own (harness/fakeEngineStop.mjs): Claude Code reads it at once, by itself, and Codex, once the
- * person has said to cancel the task, puts it back in its box, unsent. A teammate's is read once either way, never with the
- * person's next message; the person's own is theirs again, and Harness never sends it by itself.
+ * person has said to cancel the task, puts it back in its box, unsent. One typed and not sent stays in Claude Code's box, and is
+ * cleared from Codex's. A teammate's is read once either way, never with the person's next message; the person's own is theirs
+ * again, and Harness never sends it by itself.
  *
  * What the model read is the stand-in's own note (`read-prompts`), and what was pressed in it are three more: each Enter
  * (`submitted-prompts`), each stop (`interrupts`), each key its menu took (`question-keys-codex`). The turn stopped holds for
@@ -15,7 +16,7 @@ import { screen } from '../src/engines/codex/screen.js'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
-import { CODEX_STOP_MENU, messagesWaiting, stopMenuPick } from './harness/fakeEngineStop.mjs'
+import { CODEX_STOP_MENU, messagesWaiting, stopMenuPick, unsentAtStop } from './harness/fakeEngineStop.mjs'
 
 const ME: FakeMachine = { machineId: 'b6'.repeat(16), computerId: 'e2e-computer-0000-0000-0000000000b6', name: 'studio', token: 'e2e-token-stop' }
 const HOLD = '!slow 600000'
@@ -44,6 +45,11 @@ describe('the stand-ins\' waiting messages at a stop', () => {
     const one = messagesWaiting()
     one.add('first')
     expect(one.giveBack()).toBe('first')
+  })
+
+  it('words typed and not sent stay in Claude Code\'s box; Codex clears them alone, and stops at an empty box', () => {
+    expect([unsentAtStop('claude', 'typed'), unsentAtStop('claude', '')]).toEqual([{ box: 'typed', stops: true }, { box: '', stops: true }])
+    expect([unsentAtStop('codex', 'typed'), unsentAtStop('codex', '')]).toEqual([{ box: '', stops: false }, { box: '', stops: true }])
   })
 
   it('with no stop each is a request of its own', () => {
@@ -126,8 +132,15 @@ describe('a stop while a message waits in the engine\'s queue', () => {
       }, 60_000, 250)).toMatchObject({ via: 'prompt' })
       return until('the engine to hold it', () => sent().find((words) => words.includes(text)) ?? null, 15_000, 50)
     }
+    /** [text] from the teammate, typed into the running turn with its Enter held back, as the box was not drawn. */
+    const unsent = async (text: string): Promise<void> => {
+      writeFileSync(join(d.root, 'composer.hide'), '')
+      const answer = await messages({ action: 'send', pane: lead.tmuxPane, to: [name], text })
+      expect(answer.error, JSON.stringify(answer)).toBeUndefined()
+      await until('its Enter to wait', () => /typed, its Enter waits/.test(d.log()) || null, 60_000, 50)
+    }
     return {
-      d, say, sent, read, pressed, teammate,
+      d, say, sent, read, pressed, teammate, unsent,
       stop: () => c.send('cancel', { agentId: agent.id }),
       shown: async (what: string, words: string) => until(what, async () => (await d.capture(agent.tmuxPane)).includes(words) || null, 15_000, 50),
       enter: () => d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter'),
@@ -177,6 +190,42 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     await t.ended('the next ask')
     expect(t.sent()).toEqual([HOLD, ...theirs, theirs.join('\n'), 'the next ask'])
     expect(t.pressed()).toEqual({ stops: 1, menu: ['Enter'] })
+  })
+
+  it('claude: a teammate\'s typed behind another, its Enter not in at the stop, stays in the box: read once, on its own, before the next message', async () => {
+    const t = await working('claude')
+    const first = await t.teammate('The review is in.')
+    await t.unsent('The cleanup leaves workers running.')
+    t.stop()
+    await t.ended(first)
+    expect(t.read()).toEqual([[HOLD], [first]])
+    expect(t.sent()).toEqual([HOLD, first])
+    t.say('the next ask')
+    await t.ended('the next ask')
+    const second = expect.stringContaining('The cleanup leaves workers running.')
+    expect(t.read()).toEqual([[HOLD], [first], [second], ['the next ask']])
+    expect(t.sent()).toEqual([HOLD, first, second, 'the next ask'])
+    expect(t.pressed()).toEqual({ stops: 1, menu: [] })
+    expect(t.told()).toEqual([])
+  })
+
+  it('codex: a teammate\'s whose Enter is not in at the stop is cleared from its box, the turn going on: typed again, it is read once', async () => {
+    const t = await working('codex')
+    await t.unsent('The review is in.')
+    t.stop()
+    await until('it to be typed again, and sent', () => t.sent().length === 2 || null, 60_000, 50)
+    const [, theirs] = t.sent()
+    expect(theirs).toContain('The review is in.')
+    expect(t.read()).toEqual([[HOLD]])
+    expect(t.pressed()).toEqual({ stops: 1, menu: [] })
+    // The turn still runs: the person stops it again, with nothing in the box.
+    t.stop()
+    await t.shown('the menu', 'Task is still running')
+    t.say('the next ask')
+    await t.enter()
+    await until('the next ask to be read', () => t.read().at(-1)?.at(-1)?.includes('the next ask') || null, 60_000, 50)
+    expect(t.read()).toEqual([[HOLD], [theirs], ['the next ask']])
+    expect(t.pressed()).toEqual({ stops: 2, menu: ['Enter'] })
   })
 
   it('codex: the person\'s own waiting message, back in its box, is never sent by itself; their next message goes in behind it', async () => {

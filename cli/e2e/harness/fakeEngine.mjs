@@ -174,7 +174,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
 import { definitionOf, keepSubagent, lastRun, runLines, settingsRun } from './fakeEngineModels.mjs'
-import { CODEX_STOP_MENU, messagesWaiting, STOPPED_LINE, stopMenuPick } from './fakeEngineStop.mjs'
+import { CODEX_STOP_MENU, messagesWaiting, STOPPED_LINE, stopMenuPick, unsentAtStop } from './fakeEngineStop.mjs'
 
 /**
  * The events each CLI fires that the daemon installs hooks for (engines/<engine>/hookContract.ts), or will: Claude
@@ -1306,7 +1306,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
     process.stdout.write(`${composerRows > 1 ? `\x1b[${composerRows - 1}A` : ''}\r\x1b[0J`)
     composerRows = 0
   }
+  // `composer.hide` in the test's root: the next paste goes in with the composer not drawn, as one caught between two frames, until
+  // a Ctrl-C. Harness holds its Enter back meanwhile.
+  let hidden = false
   const drawComposer = () => {
+    if (hidden) return
     if (bottom?.pager) { process.stdout.write(bottom.pager); composerRows = 0; return }
     // A dialog takes the composer's place, as the CLIs draw theirs, until it is answered; so does Codex's
     // model picker, until a choice or Esc closes it.
@@ -3030,6 +3034,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       if (part === '\x1b[201~') {
         pasting = false
         buffer += placeholder(pasted)
+        const hide = config.root && join(config.root, 'composer.hide')
+        if (hide && existsSync(hide)) { rmSync(hide); hidden = true }
         draw()
         askOnPaste()
         // What follows the paste goes to the request, once it is up.
@@ -3077,14 +3083,17 @@ export async function run(engine, config = {}, { native = false } = {}) {
         continue
       }
       if (part === '\x03') {
-        // Ctrl-C ends a running turn, and empties the composer either way; a second within 1 s at an empty composer with no
-        // turn open quits.
+        // Ctrl-C ends a running turn, and empties the composer either way, but as `unsentAtStop` says with `realStop`; a second
+        // within 1 s at an empty composer with no turn open quits.
         const at = Date.now()
         const twice = !open && !buffer && at - lastCtrlC <= 1_000
         lastCtrlC = at
-        buffer = ''
+        const { box, stops } = open && config.realStop ? unsentAtStop(engine, buffer) : { box: '', stops: true }
+        buffer = box
+        hidden = false
         noteInterrupt('C-c')
         if (twice) { void quit(); return }
+        if (!stops) { draw(); continue }
         if (open && config.realStop && engine === 'codex') {
           eraseComposer()
           dialog = { kind: 'stop', lines: CODEX_STOP_MENU, cursor: 0, drawn: 0, resolve: (pick) => {
