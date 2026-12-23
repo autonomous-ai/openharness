@@ -31,29 +31,27 @@ VoiceMicAction voiceMicAction(
     ? _holdAction(voice, session)
     : _tapAction(voice, session, resend);
 
-/// A take begins, or a first task goes the way one does: meant for what runs in [session]'s pane now. Words still held
-/// stay meant for theirs, with what is said on top.
-void beginWords(VoiceInputController voice, TerminalSession session) {
-  if (voice.transcript.isNotEmpty) return;
-  voice.begunAt = (
-    machineId: session.machineId,
-    agentId: session.agentId,
-    engine: session.engineId ?? '',
-  );
+/// A take begins, or a first task goes the way one does: meant for what runs in [session]'s pane now, or in a search or
+/// a form for no agent's. Words still held stay meant for theirs, with what is said on top.
+void beginWords(VoiceInputController voice, [TerminalSession? session]) {
+  if (voice.transcript.isEmpty) voice.meantFor.clear();
+  if (session != null) _meantFor(voice, session);
 }
 
+String _meantFor(VoiceInputController voice, TerminalSession session) =>
+    voice.meantFor.putIfAbsent((
+      machineId: session.machineId,
+      agentId: session.agentId,
+    ), () => session.engineId ?? '');
+
 /// Where a take's words go. They name what they were begun for: it can end before they go, and the mic never shows
-/// them, so a terminal must not run them. Begun at another agent, they are for what runs here at this press.
+/// them, so a terminal must not run them. Begun elsewhere, they are for what runs here at the first press.
 Future<bool> Function(String text) _deliver(
   VoiceInputController voice,
   TerminalSession session,
 ) {
   final deliver = session.voiceDeliver ?? session.sendComposerText;
-  final begun = voice.begunAt;
-  final engine =
-      begun?.machineId == session.machineId && begun?.agentId == session.agentId
-      ? begun!.engine
-      : session.engineId ?? '';
+  final engine = _meantFor(voice, session);
   return (text) => deliver(text, engine: engine);
 }
 
