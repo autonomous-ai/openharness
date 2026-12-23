@@ -308,8 +308,9 @@ it('logs how many of each, and never a word or an id', async () => {
 **Effort:** high. **Depends on:** Tasks 2 and 3.
 
 **Files:**
-- Modify: `cli/src/core/main.ts`
-- Test: `cli/e2e/messageOverRestart.e2e.ts` (committed, red), `cli/src/core/updateHandoff.spec.ts`
+- Modify: `cli/src/core/main.ts`, `cli/src/core/agents/bind.ts`, `cli/src/lib/sessionInput.ts`
+- Test: `cli/e2e/messageOverRestart.e2e.ts` (committed, red), `cli/src/core/updateHandoff.spec.ts`,
+  `cli/src/core/agents/bind.spec.ts`
 
 **Interfaces:**
 - Consumes: `SessionInputController.answerWaiting()`.
@@ -326,6 +327,10 @@ it('logs how many of each, and never a word or an id', async () => {
   - `updateTeardown`: `['the messages waiting', () => input.answerWaiting()]`, the first of the returned steps.
   - `shutdown`: after the `updateHandoff.restarting()` check and before `ports.devices?.stop()`:
     `deadline.at('the messages waiting')`, then the awaited call. A throw is logged by kind and the stop goes on.
+
+- [ ] **Step 3b: No first task leaves its row once a stop began** (Task 3's review). `expectFirstTask` answers false while
+  stopping, and `handOverFirstTask` then returns before `takeFirstTask`: given back while the registry closes, the row
+  would keep "typed" and the task be lost. Test: a save slower than the rest of the stop.
 
 - [ ] **Step 4: Run Step 1's command again.** Expected: PASS but for the dial's two tests, which may fail until Task 6.
   Those two need a Mac whose screen belongs to the account that runs them.
