@@ -19,18 +19,24 @@ function confirmsClaudeAutoEffort(content: string): boolean {
   ].some((pattern) => pattern.test(content))
 }
 
+/**
+ * The model a `/model` reply names, from the words after `Set model to`, as an alias or a model id; null for any other.
+ * 2.1.357 quotes it (``Set model to `Sonnet 5.6` and saved as your default for new sessions``, the #6038 kit): only what
+ * the backticks hold is its name, and it counts only whole. Older ones bolded it, or left it bare, with words after it.
+ */
 export function normalizeClaudeDisplay(value: string): string | null {
-  const cleaned = value
-    .replace(/\u001b\[[0-9;]*m/g, '')
+  const plain = value.replace(/\u001b\[[0-9;]*m/g, '')
+  const quoted = /^\s*`([^`\n]*)`/.exec(plain)
+  const cleaned = (quoted ? quoted[1] : plain
     .replace(/\s+\(default\).*$/i, '')
     .replace(/\s+and saved.*$/i, '')
-    .replace(/\s+for (?:the )?current session.*$/i, '')
+    .replace(/\s+for (?:the )?current session.*$/i, ''))
     .trim()
   if (!cleaned) return null
   const alias = /^(default|best|fable|opus|sonnet|haiku)(\[1m\])?$/i.exec(cleaned)
   if (alias) return `${alias[1].toLowerCase()}${alias[2]?.toLowerCase() ?? ''}`
   const family = /^(Fable|Opus|Sonnet|Haiku)\s+(\d+(?:\.\d+)*)(?:\s+\(1M context\))?/i.exec(cleaned)
-  if (family) return `claude-${family[1].toLowerCase()}-${family[2].replace(/\./g, '-')}${/1M context/i.test(cleaned) ? '[1m]' : ''}`
+  if (family && (!quoted || family[0] === cleaned)) return `claude-${family[1].toLowerCase()}-${family[2].replace(/\./g, '-')}${/1M context/i.test(cleaned) ? '[1m]' : ''}`
   if (/^claude-[a-z0-9._:-]+(?:\[1m\])?$/i.test(cleaned)) return cleaned.toLowerCase()
   return null
 }
