@@ -47,7 +47,13 @@ const FRAGMENT = 8
 const CUT_START = / '.*\. ?\. ?\. ?'/
 
 /** An answered question, as agy repeats it over what comes next. */
-const REPEATED = /^\? (?!for shortcuts)/
+const REPEATED = /^\?(?: |$)/
+/** agy's idle hint, right under its box's rule: an answered question has an empty row over it. */
+const HINT = /^\? for shortcuts/
+/** What agy writes under a question the person skipped. */
+const SKIPPED = '(skipped)'
+/** A permission's keys, as far as a narrow pane shows them. */
+const AMENDS = /^ {2}↑\/↓ Navigate · t/
 const ALLOWS = /^Yes, (?:run command$|and always allow )/
 
 const OTHER_SPACE = /[^\S\r\n ]|[\x7f-\x9f]/g
@@ -89,9 +95,11 @@ function locateOwnDialog(capture: string): FoundDialog | null {
   const above = lines.slice(floor, first)
   const found = (view: PaneView): FoundDialog | null => view && { view, at: footer }
   const ruled = (at: number) => at > 1 && !above[at - 1] && RULE.test(above[at - 2])
+  // agy's rule is as wide as the pane, under its title. What wraps of a command is narrower.
+  const own = (at: number) => ruled(at) && above[at - 3] === 'Command' && lines.slice(floor + at).every((line) => line.length <= above[at - 2].length)
   // A permission's choices are agy's own words: a command that holds a question's heading is never read as one. Each is read
   // from its first heading, so that no row of it is left out.
-  const allows = rows.some((row) => ALLOWS.test(row.label))
+  const allows = AMENDS.test(lines[footer]) || rows.some((row) => ALLOWS.test(row.label))
   const asks = allows ? -1 : above.findIndex((line, k) => QUESTION.test(line) && ruled(k))
   const at = asks < 0 ? above.findIndex((line, k) => line === PERMISSION && !above[k - 1]) : asks
   if (at < 0) return null
@@ -102,7 +110,8 @@ function locateOwnDialog(capture: string): FoundDialog | null {
   // A row's look doesn't say whose it is: agy draws the colour codes in a command, and in an answered question, which it
   // repeats at the edge. So what is read is known to be this command, whole, only from a start that agy's rule is over, with
   // no end of a dialog and no such question above it, and in agy's one colour.
-  const sure = ruled(at) && floor === 0 && !above.slice(0, at).some((line) => REPEATED.test(line)) && raw.slice(at + 1, first).every(plain)
+  const sure = own(at) && floor === 0 && !lines.slice(at, footer).includes(SKIPPED)
+    && !above.slice(0, at).some((line, k) => REPEATED.test(line) && !(HINT.test(line) && RULE.test(above[k - 1] ?? ''))) && raw.slice(floor + at + 1, first).every(plain(raw[floor + at]))
   return found(permission(said.slice(1), rows, sure))
 }
 
@@ -155,9 +164,14 @@ function permission(said: string[], choices: QuestionRow[], sure: boolean): Pane
   return { kind: 'question', permission: true, ...card, command: text, whole, multi: false, typeRow: null, dialog: `${PERMISSION} command-${which}` }
 }
 
-/** Whether a row of a command has agy's colour alone: another is a code of the command's own, which the card can't show. Bold
- *  is agy's for the words under the command. */
-const plain = (row: string): boolean => RUN_IT.test(stripVTControlCharacters(row).trimEnd()) || !/\u001b\[(?!(?:0|37|39|49)?m)/.test(row)
+/** Whether a row of a command has agy's colour alone, its [heading]'s, which is each colour scheme's own: another is a code
+ *  of the command's own, which the card can't show. A heading in no colour (NO_COLOR) has rows in none. Bold is agy's for the
+ *  words under the command. */
+const plain = (heading: string) => {
+  const colour = /\u001b\[(3[0-7]|9[0-7]|38;5;\d+|38;2;\d+;\d+;\d+)m/.exec(heading)?.[1]
+  return (row: string): boolean => RUN_IT.test(stripVTControlCharacters(row).trimEnd())
+    || [...row.matchAll(/\u001b\[([0-9;:]*)m/g)].every(([, code]) => ['', '0', '39', '49', colour].includes(code))
+}
 
 /** Whether each row is one agy draws: a line's first, three spaces in, an empty line, or what wrapped of the row above. */
 const explained = (drawn: string[]): boolean => drawn.every((line, k) => !line || line.startsWith('   ') || (/^\S/.test(line) && !!drawn[k - 1]))

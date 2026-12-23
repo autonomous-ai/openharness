@@ -350,7 +350,7 @@ describe('a command agy draws like the start or the end of a dialog', () => {
   })
 
   it('agy\'s idle hint over it is no question agy repeats', () => {
-    expect(asked(`? for shortcuts      Gemini 4 Neon\n${fixture('permission-80x30')}`).whole).toBe(true)
+    expect(asked(`${'─'.repeat(80)}\n? for shortcuts      Gemini 4 Neon\n${fixture('permission-80x30')}`).whole).toBe(true)
   })
 
   it('a control letter that would hide what follows is said by its code', () => {
@@ -380,6 +380,59 @@ describe('a command agy draws like the start or the end of a dialog', () => {
     const cut = [head, LINE, '', `${BOLD}Requesting permission for:${OFF}`, '   git status', ...rest.slice(rest.findIndex((row) => row.includes('Run this command?')) - 1)]
     expect(asked(cut.join('\n')).whole).toBe(false)
     expect(legacyScreen('agy', cut.join('\n').replace('Requesting permission for:', 'Question 1/1: Which one?').replace('   git status\n', '')).question).toBeNull()
+  })
+})
+
+describe('a permission that keeps its yes from afar', () => {
+  it.each([['permission-dark-80x30', 'echo hi\necho two'], ['permission-light-80x30', 'echo hi\necho two'], ['permission-second-80x30', 'sleep 1; echo step 2'], ['permission-after-no-80x30', 'echo three']])(
+    '%s: in another colour scheme, and after one that was answered', (name, command) => {
+      expect(asked(fixture(name))).toMatchObject({ command, whole: true })
+      expect(onComputer(fixture(name))).toEqual([false, false, false, false])
+    })
+})
+
+describe('a low pane, where the dialog\'s own top is cut', () => {
+  const COLOUR = '\u001b[37m'
+  const cut = (above: string[], from: RegExp, name = 'permission-40x30') => {
+    const lines = fixture(name).split('\n')
+    return [...above, ...lines.slice(lines.findIndex((line) => from.test(line.replace(/\u001b\[[0-9;:]*m/g, ''))))].join('\n')
+  }
+  const forged = (rule: string) => [`${COLOUR}   rm -rf x #`, rule, '', 'Requesting permission for:', '   git status', '']
+  const noYes = (capture: string) => {
+    const { question } = legacyScreen('agy', capture)
+    if (question) expect(question).toMatchObject({ permission: true, whole: false, rows: expect.arrayContaining([expect.objectContaining({ number: '1', onComputer: true })]) })
+  }
+
+  // Letters tmux drops leave an empty row in the capture.
+  it('a command\'s own rows are not its start', () => {
+    noYes(cut(forged('─'.repeat(34)), /^Run this command/))
+    noYes(cut(['Command', ...forged('─'.repeat(34)).slice(1)], /^Run this command/))
+  })
+
+  it.each([['? Shall we?'], ['? for shortcuts, or not?'], ['?'], ['words of a long question']])('nor are the words of a question the person skipped: %s', (first) => {
+    for (const heading of ['Requesting permission for:', 'Question 1/1: Which one?']) {
+      noYes(cut([first, 'Command', '─'.repeat(80), '', `\u001b[1m${COLOUR}${heading}`, `\u001b[0m${COLOUR}   git status`, '(skipped)', ''], /^Run this command/))
+    }
+  })
+
+  it('a rule without agy\'s title over it is not agy\'s', () => {
+    noYes(cut(['words', '─'.repeat(80), '', `\u001b[1m${COLOUR}Requesting permission for:`, `\u001b[0m${COLOUR}   git status`, ''], /^Run this command/))
+  })
+
+  it.each([['its mark alone on a row', ['?', 'Shall we?']], ['words like agy\'s idle hint', ['? for shortcuts, or not?']]])('a question agy repeats is one with %s', (_what, words) => {
+    expect(asked([...words, '', fixture('permission-80x30')].join('\n')).whole).toBe(false)
+  })
+
+  it('a permission whose keys row is cut short is one by its choices', () => {
+    const narrow = cut(['Question', '─'.repeat(80), '', 'Question 1/1: Which one?'], /^> 1\. Yes, run command/).replace(/(↑\/↓[^\n]*?Navigate)[^\n]*/, '$1')
+    expect(narrow).toMatch(/Navigate\n/)
+    noYes(narrow)
+  })
+
+  it('the end of agy\'s choices under a question\'s own is no question', () => {
+    const capture = cut([`? Which?`, '─'.repeat(80), '', 'Question 1/1: Which one?', '> 1. Red', '  2. Green', '  3. Blue'], /^ {2}4\. No, cancel/)
+    expect(capture).toContain('4. No, cancel')
+    noYes(capture)
   })
 })
 
