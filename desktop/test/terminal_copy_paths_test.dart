@@ -212,6 +212,33 @@ void main() {
     expect(paneController(tester).selection, chosen);
   }, variant: desktops);
 
+  testWidgets('a copy clears its selection while output fills the scrollback', (
+    tester,
+  ) async {
+    // The pane keeps 10,000 rows: each row after them drops the oldest, and
+    // every row's number with it.
+    final session = await openPane(
+      tester,
+      [for (var i = 0; i < 10000; i++) 'row $i'].join('\r\n'),
+    );
+    final last = session.terminal.buffer.lines.length - 1;
+    final hold = holdWrites();
+    choose(tester, 0, last - 1, 8, last);
+    await tester.tapAt(
+      cellCenter(tester, 2, last),
+      buttons: kSecondaryMouseButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    session.terminal.write('\r\nrow 10000');
+    await tester.pump();
+    hold.complete();
+    await tester.pump();
+    expect(clipboard.text, 'row 9998\nrow 9999');
+    expect(paneController(tester).selection, isNull);
+    await tester.pump(kDoubleTapTimeout);
+  }, variant: desktops);
+
   testWidgets('a right-click with nothing selected pastes, with no menu', (
     tester,
   ) async {
