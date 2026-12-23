@@ -70,6 +70,7 @@ export interface FoldersDeps {
 
 export type AddEnd = 'ok' | 'too_many' | 'failed'
 export type RemoveEnd = 'ok' | 'in_use' | 'failed'
+export type TwinEnd = 'gone' | 'stays' | 'later'
 
 export interface Folders {
   /** A new folder of Harness's, linked, with the person's setup in it. Not signed in. Asked again with the [creationId] it
@@ -88,9 +89,10 @@ export interface Folders {
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
   /** Takes the account [id], being added, away with its folder: its sign-in was another added account's login (#5899). It
    *  is signed out there first, then goes as [takeUnused] takes one: the links in its folder go, never what they lead to.
-   *  False: it stays, as one that is not being added, one a Remove takes off now, another folder in its place, or one whose
-   *  sign-out failed. */
-  takeTwin(id: string): Promise<boolean>
+   *  `stays`: as one that is not being added, one a Remove takes off now, another folder in its place, or one whose sign-out
+   *  failed. `later`: signed out as far as it can be, it could not go yet, as while a file in it is open: it may be asked for
+   *  again, with every agent's row as in [takeUnused], and stays then also while one of them uses it. */
+  takeTwin(id: string, again?: readonly AgentView[]): Promise<TwinEnd>
   /** Whether that account is being taken off now, from the moment [remove] was asked until its sign-out is over, also one
    *  that answered as failed before that. */
   isLeaving(id: string): boolean
@@ -655,39 +657,43 @@ export function createFolders({
   }
 
   /** Signed out as a twin first, then taken away as [takeUnusedOne] takes one: by the one walk, and off the lists. */
-  async function takeTwinOne(id: string): Promise<boolean> {
+  async function takeTwinOne(id: string, again?: readonly AgentView[]): Promise<TwinEnd> {
     // A Remove of it under way takes it off itself: taken away meanwhile, that Remove would find no account to sign out.
-    if (removing.has(id)) return false
+    if (removing.has(id)) return 'stays'
     await store.look()
     const account = find(id)
-    if (!account?.adding) return false
+    if (!account?.adding) return 'stays'
     await settingUp.get(id)
+    // Tried again, it was signed out before: only its folder is left to go.
+    let end: TwinEnd = again ? 'later' : 'stays'
     try {
+      if (again && (await rowsOn(account, again)).length) {
+        log(`[accounts] ${account.engine} folder not taken away · an agent uses it`)
+        return end
+      }
       // A link or System default's in its place is neither signed out nor walked: it stays, as [takeUnusedOne] keeps it.
       const at = await whereMade(account)
       if (at.there && !at.real) {
         log(`[accounts] ${account.engine} folder not taken away · another folder`)
-        return false
+        return 'stays'
       }
       if (at.real && !await signedOut(id, account.engine, at.real, true)) {
         log(`[accounts] ${account.engine} folder not taken away · already added, not signed out`)
-        return false
+        return end
       }
+      end = 'later'
       const listed = store.listedAs(account.id)
-      let removal: Removal | null = null
-      try { if (at.there) removal = await takeAway(account) } finally {
-        // Who was read here a moment ago is not who is in a folder put at this place after it (#6013), nor in this one when the
-        // walk took its login and then failed (#6033). Not waited for: whoever reads it from now on gets this answer or a later
-        // one.
-        void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
-      }
+      const removal = at.there ? await takeAway(account) : null
+      // Who was read here a moment ago is not who is in a folder put at this place after it (#6013). Not waited for: whoever
+      // reads it from now on gets this answer or a later one.
+      void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
       // Last, so that one cut short is found again.
       await offTheList(account, (removal?.kept ?? 0) > 0, listed)
       log(`[accounts] ${account.engine} folder taken away · already added`)
-      return true
+      return 'gone'
     } catch (error) {
       log(`[accounts] ${account.engine} folder not taken away · ${errorKind(error)}`)
-      return false
+      return end
     }
   }
 
@@ -748,7 +754,7 @@ export function createFolders({
     remove: (id, rows, leave) => removeAs(id, rows, leave, false),
     // In turn with those that are made: one may be given the same folder again.
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
-    takeTwin: (id) => inTurn(() => takeTwinOne(id)),
+    takeTwin: (id, again) => inTurn(() => takeTwinOne(id, again)),
     isLeaving,
     linkByHand,
     finishRemovals,

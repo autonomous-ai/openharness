@@ -140,7 +140,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
     take: async (id) => {
-      await folders.takeUnused(id, await rows())
+      const agents = await rows()
+      await (taking.has(id) ? takeTwin(id, agents) : folders.takeUnused(id, agents))
       seen.delete(id)
     },
     keep: store.added,
@@ -289,8 +290,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const elsewhere = (engine: AccountEngine) => store.elsewhere().flatMap(({ machineId, accounts }) =>
     accounts.filter((each) => each.engine === engine).map((each) => ({ ...each, machineId })))
 
-  /** The new accounts being taken away as another's login. */
+  /** The new accounts refused as another's login, until their folder is gone: no list has them. One whose folder can't go yet
+   *  is tried again as one being added is (accounts/adding.ts). In memory alone: after a restart a list may find it. */
   const taking = new Set<string>()
+  const takeTwin = async (id: string, agents?: readonly AgentView[]): Promise<void> => {
+    if (await folders.takeTwin(id, agents) !== 'later') taking.delete(id)
+  }
 
   /** At the end of a sign-in into the new account's [folder]: whether another added account has that login. Then it is taken
    *  away, as two added accounts of one login leave a switch between them nowhere to go (#5899). Else it is one from here
@@ -300,6 +305,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     await store.look()
     const account = all().find((each) => each.adding && each.home === folder)
     if (!account) return false
+    // Signed in to again since it was refused, it is another sign-in's to say.
+    taking.delete(account.id)
     const { id, engine } = account, identity = await identities.read(account, true)
     if (identity.state !== 'in') return false
     const others = (): Account[] => store.list(engine).filter((other) => other.id !== id && other.home !== null && !other.adding)
@@ -311,22 +318,20 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!twin) await store.added(id)
     else {
       taking.add(id)
-      void folders.takeTwin(id).catch((error: unknown) => { log(`a login added already not taken away · ${errorKind(error)}`) })
-        .finally(() => { taking.delete(id) })
+      void takeTwin(id).catch((error: unknown) => { log(`a login added already not taken away · ${errorKind(error)}`) })
     }
     return twin
   }
 
   /** Who is signed in to [account]'s folder, now known here and in the store. `changed`: the records, for the others. */
   async function whoIs(account: Account, fresh: boolean, failures: Failures): Promise<{ identity: Identity; changed: SharedAccount[] }> {
-    const { id } = account, wasTaking = taking.has(id)
+    const { id } = account
     let identity = await failures.of('identity not read', identities.read(account, fresh)) ?? { state: 'unknown' }
     if (account.adding && identity.state === 'in') {
       // While its sign-in runs or is asked about, that one's end says whether it is kept (#6013). Asked only now, as one may
-      // have begun while the engine was, and [taking] after it, as a refusal sets that before its sign-in is over. And before
-      // it all: a removal that failed meanwhile may have taken the login that was read (#6033).
+      // have begun while the engine was, and [taking] after it, as a refusal sets that before its sign-in is over.
       const stands = await failures.of('sign-in not asked about', door.signInStands(id)) ?? 'running'
-      if (stands === 'running' || wasTaking || taking.has(id)) identity = { state: 'unknown' }
+      if (stands === 'running' || taking.has(id)) identity = { state: 'unknown' }
       else await failures.of('not kept as added', store.added(id))
     }
     const before = whose(account), kept = seen.get(id)?.windows ?? []
@@ -808,6 +813,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!('ok' in answer)) return answer
     // Added again, it is read again.
     seen.delete(id)
+    taking.delete(id)
     choices.again()
     // A Move all there ends: those still in line stay where they are.
     if (engine && automatic.batch(engine)?.to === id) automatic.stopAll(engine)
