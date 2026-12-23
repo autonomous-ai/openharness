@@ -201,6 +201,9 @@ interface InputState {
   turnOpen: boolean
   awaitingFingerprint: string | null
   awaitingContent: string | null
+  /** The first message typed since a turn last started or ended, once another was typed behind it: the turn that starts with
+   *  its text took the later one as a follow-up ([onTurnStarted]). */
+  aheadFingerprint: string | null
   /** When the message awaiting confirmation was pasted. */
   pastedAt: number
   /** The prompt of the turn that started last, which Cursor leaves on its "→" line ([cursorComposerEchoes]): null until a
@@ -785,6 +788,7 @@ export class SessionInputController {
         turnOpen: false,
         awaitingFingerprint: null,
         awaitingContent: null,
+        aheadFingerprint: null,
         pastedAt: 0,
         lastPrompt: null,
         firstTask: false,
@@ -1128,8 +1132,8 @@ export class SessionInputController {
         const deliveryId = state.deliveryId
         state.deliveryId = undefined
         state.deliveryFingerprint = undefined
-        void this.echoes(session, userMessage, expected).then(started => this.delivery(sessionId, deliveryId,
-          started ? 'started' : 'unknown', started ? undefined : 'prompt_mismatch'))
+        void this.typedPrint(session, userMessage).then(typed => this.delivery(sessionId, deliveryId,
+          typed === expected ? 'started' : 'unknown', typed === expected ? undefined : 'prompt_mismatch'))
       }
     }
     if (state.settleTimer) clearTimeout(state.settleTimer)
@@ -1157,16 +1161,17 @@ export class SessionInputController {
       const content = state.awaitingContent!
       const receipt = state.awaitingReceipt
       state.awaitingReceipt = undefined
-      const mismatched = (): void => {
+      // One whose paste only may have gone in, or typed into an engine that takes none while a turn runs, may be nowhere.
+      const ahead = session && this.typesWhileBusy(session.engine) && !state.ambiguousDispatch ? state.aheadFingerprint : null
+      const began = (typed: string | null): void => {
+        if (typed === expected) { receipt?.('started'); return }
         console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
-        // Its box already held a picture or a draft, sent with it.
-        if (sentBehind(userMessage, content)) receipt?.took?.()
+        // Typed into the turn of the one ahead of it, or its box already held a picture or a draft, sent with it.
+        if ((typed !== null && typed === ahead) || sentBehind(userMessage, content)) receipt?.took?.()
         receipt?.('prompt_mismatch')
       }
-      if (expected !== observedFingerprint) {
-        if (engineReads) void this.echoes(session, userMessage, expected).then(matched => { if (matched) receipt?.('started'); else mismatched() })
-        else mismatched()
-      } else receipt?.('started')
+      if (engineReads && expected !== observedFingerprint && ahead !== observedFingerprint) void this.typedPrint(session, userMessage).then(began)
+      else began(observedFingerprint)
       state.awaitingFingerprint = null
       state.awaitingContent = null
       state.retries = 0
@@ -1175,16 +1180,17 @@ export class SessionInputController {
       if (state.timer) clearTimeout(state.timer)
       state.timer = null
     }
+    state.aheadFingerprint = null
     this.drainOne(sessionId, state)
   }
 
   /**
-   * Whether a turn's prompt, as the engine recorded it, is the prompt typed: the part of the record the
-   * engine says is the typed text, compared exactly. No reading is no match.
+   * The [fingerprint] of the prompt typed, from a turn's prompt as the engine recorded it: of the part of the record the
+   * engine says is the typed text. Null, which matches none, with no reading.
    */
-  private async echoes(session: RegisteredSession, recorded: string, expected: string): Promise<boolean> {
+  private async typedPrint(session: RegisteredSession, recorded: string): Promise<string | null> {
     const span = await this.deps.submission.echo(session, recorded).catch(() => null)
-    return !!span && fingerprint(recorded.slice(span.start, span.end)) === expected
+    return span && fingerprint(recorded.slice(span.start, span.end))
   }
 
   /**
@@ -1215,6 +1221,7 @@ export class SessionInputController {
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
+    state.aheadFingerprint = null
     state.retries = 0
     state.observes = 0
     state.ambiguousDispatch = false
@@ -1317,6 +1324,7 @@ export class SessionInputController {
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
+    state.aheadFingerprint = null
     state.ambiguousDispatch = false
     if (state.timer) clearTimeout(state.timer)
     state.timer = null
@@ -1472,6 +1480,7 @@ export class SessionInputController {
     console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
     // The one typed before it, never refused, was taken as the message before this one.
     this.settle(state, 'taken')
+    state.aheadFingerprint ??= state.awaitingFingerprint
     state.awaitingReceipt = receipt
     // Sent, whatever becomes of that turn, and in a plain Terminal, which has none. Its count still comes with its end ([settle]).
     if ((typeof delivery === 'boolean' || delivery.state === 'succeeded')
@@ -1639,6 +1648,7 @@ export class SessionInputController {
       // A person's message typed before it, into an engine that takes typing mid-turn, was taken as the message before this
       // one, as [injectLegacy] settles it: the turn that starts next is read against this one's text.
       this.settle(state, 'taken')
+      state.aheadFingerprint ??= state.awaitingFingerprint
       state.awaitingFingerprint = fingerprint(content)
       state.deliveryFingerprint = state.awaitingFingerprint
       state.awaitingContent = content
