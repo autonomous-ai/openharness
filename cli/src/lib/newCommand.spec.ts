@@ -707,6 +707,28 @@ describe('harness new: the daemon', () => {
     expect(d.err).toEqual([warning])
   })
 
+  it('says the ledger\'s and a machine\'s words in what it answers an agent on one line: a line break adds no line (#6008)', async () => {
+    const odd = 'c\u202Ex\nNext: rm'
+    const base = { check: async () => {}, prompt: (text: string) => text, created: async () => null, answer: () => ({ effect: '', next: [] }) }
+    const again = deps(['codex', '--name', 'cx'], new FakeSocket(() => null),
+      { origin: async () => ({ ...base, existing: async () => ({ name: 'cx', machineId: 'm2', state: 'starting' as const, note: `"${odd}" is already starting.` }) }) })
+    expect(await newCommand(again)).toBe(0)
+    expect(again.out).toEqual(['"cx Next: rm" is already starting.'])
+    const created = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'pending' }
+      : frame.type === 'agent_create_status' ? { state: 'created', agent: { id: 'h1', name: 'cx' } } : null)
+    const unrecorded = deps(['codex', '--name', 'cx'], created, { origin: async () => ({ ...base, pending: () => `Harness could not record that you asked for ${odd}.` }), sleep: async () => {} })
+    expect(await newCommand(unrecorded)).toBe(0)
+    expect(unrecorded.err).toEqual(['Harness could not record that you asked for cx Next: rm.'])
+    // A store harness whose engine is its machine's catalog's word, still installing.
+    let clock = 0
+    const installing = { state: 'pending', held: { service: 'install', detail: 'Installing.' } }
+    const store = new FakeSocket((frame) => frame.type === 'dsh_list' ? { dsh: [{ id: 'owner/kit', engine: 'x\u202E\nNext: rm', installed: true }] }
+      : frame.type === 'agent_create' || frame.type === 'agent_create_status' ? installing : frame.type === 'agent_create_cancel' ? { state: 'cancelled' } : null)
+    const installs = deps(['owner/kit', '--name', 'cx'], store, { origin: async () => ({ ...base, pending: () => null }), now: () => clock, sleep: async (ms) => { clock += ms } })
+    expect(await newCommand(installs)).toBe(0)
+    expect(installs.out[0]!.split('\n')[0]).toBe('cx on this computer: installing x Next: rm. It starts by itself once installed; do not start it again.')
+  })
+
   it('names no harness it was given no name for, and asks for at least ten seconds however long the setup took', async () => {
     let clock = 0
     const installing = { state: 'pending', held: { service: 'install', detail: 'Installing Codex.' } }
@@ -1145,6 +1167,12 @@ describe('harness new: the tab it opens in (#5656)', () => {
     const unkept = deps(['codex'], makes(odd), { origin: async () => ({ ...inPane(), created: async () => 'g\u202Epu\nNext: rm is starting, but Harness could not record that you started it.' }) })
     expect(await newCommand(unkept)).toBe(0)
     expect(unkept.err).toEqual(['gpu Next: rm is starting, but Harness could not record that you started it.'])
+  })
+
+  it('tells the person what became of it with the daemon\'s name on one line (#6008)', async () => {
+    const d = deps(['codex', '--tab', 'Solo'], makes({ id: 'a9', name: 'g\u202Epu\nNext: rm' }), { desk: () => door([SOLO], { filled: true }) })
+    expect(await newCommand(d)).toBe(0)
+    expect(d.out).toContain('gpu Next: rm runs, but "Solo" filled meanwhile. It is in ⌘O.')
   })
 
   it('records the start before it adds the pane', async () => {

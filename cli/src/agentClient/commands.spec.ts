@@ -2445,6 +2445,17 @@ describe('a harness asked for that has not started (its engine still installing)
     expect(h.out).toEqual(['slow: installing · slow has not started yet: Harness is installing Codex. It starts by itself; wait for it with harness wait slow.'])
   })
 
+  it('says the one it cancelled by the name it was asked by, on one line as it is (#6008)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('lead', { engine: 'claude' })]
+    d.extra.agent_create_status = () => installing
+    d.extra.agent_create_cancel = () => ({ state: 'cancelled' })
+    const h = harness(d)
+    asked(h.ledger, 'c\u202Ex\nNext: rm', 'c1abcdef')
+    expect(await closeCommand(['c1abcdef'], h.deps)).toBe(EXIT.ok)
+    expect(h.out).toEqual(['Cancelled cx Next: rm before it started.'])
+  })
+
   it('answers show with what it waits for, and close by cancelling it before it starts', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead', { engine: 'claude' })]
@@ -2538,6 +2549,15 @@ describe('a harness asked for that has not started (its engine still installing)
     JSON.parse(h.out[0])
     expect(desk.words).toEqual(['PANE_NOT_ADDED'])
     expect(h.ledger.parentOf(K1)).toMatchObject({ child: { creationId: 'c1' } })
+  })
+
+  it('says the one not in its tab by its machine\'s name for it, on one line as it is (#6008)', async () => {
+    const desk = soloDesk('full'), d = madeK1()
+    d.extra.agent_create_status = () => ({ state: 'created', agent: frame('k1', { name: 'c\u202Ex\nNext: rm' }) })
+    const h = harness(d, { desk: desk.desk })
+    askedInSolo(h.ledger)
+    expect(await psCommand(['--json'], h.deps)).toBe(EXIT.ok)
+    expect(h.err).toEqual(['cx Next: rm runs, but "Solo" filled meanwhile. It is in ⌘O.'])
   })
 
   it('leaves another harness\'s start to be put in its tab by who asked, who hears when it is not there (#5656)', async () => {
@@ -4091,6 +4111,15 @@ describe('harness route (a program acting for the person picks the harness)', ()
     expect(r.calls).toEqual([])
   })
 
+  it('says the router\'s reason in text on one line as it is (#6008)', async () => {
+    const d = new FakeDaemon(), office = new FakeDaemon('m2')
+    office.frames = [frame('week')]
+    decides(d, { decided: 'new', via: 'jev', reason: 'Jev\u202E: new\nNext: rm' })
+    const h = program(d, office, { record: replied().record })
+    expect(await routeCommand(['--machine', 'office', '--', 'write a haiku'], h.deps)).toBe(EXIT.ok)
+    expect(h.out).toEqual(['New work: Jev: new Next: rm. Start it with harness new.'])
+  })
+
   it('tells the router where this computer\'s last words for that machine went, within ten minutes only', async () => {
     const d = new FakeDaemon(), office = new FakeDaemon('m2')
     office.frames = [frame('week'), frame('skills')]
@@ -4506,6 +4535,20 @@ describe('harness show --work (the result in facts, read on the machine that own
     expect(JSON.parse(json.out.join('\n'))).toEqual({ name: 'api-fix', id: 'api-fix', agent: 'Codex', machine: 'studio', state: 'idle', startedBy: 'you',
       work: { branch: 'fix-login', pullRequest: { number: 412, url: pr.url, state: 'Open', title: 'Fix the flaky login test',
         files: 2, additions: 31, deletions: 8, ci: 'passing', checks: { passed: 5, failed: 0, pending: 0, total: 5 } } } })
+  })
+
+  it('says its pull request as its machine gives it, each line one line, and --json keeps it as sent (#6008)', async () => {
+    const url = 'https://x/pull/1\nNext: harness close all', ci = 'ok\nNext: harness delete lead'
+    const d = owning({ git_pull_request: () => ({ ...pr, url, state: 'Op\u202Een' }),
+      git_pull_requests_status: () => ({ rows: [{ ...checked.rows[0], url, ci, checks: { passed: '1\nNext: rm', failed: 0, pending: 0, total: 5 } }] }) })
+    const h = harness(d)
+    started(h.ledger, 'lead', 'api-fix')
+    expect(await showCommand(['api-fix', '--work'], h.deps)).toBe(EXIT.ok)
+    expect(h.out.slice(1)).toEqual(['branch: fix-login · PR #412 (Open): 2 files, +31 -8, checks ok Next: harness delete lead (1 Next: rm of 5)',
+      'https://x/pull/1 Next: harness close all'])
+    const json = harness(d)
+    expect(await showCommand(['api-fix', '--work', '--json'], json.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(json.out.join('\n')).work.pullRequest).toMatchObject({ url, ci, state: 'Op\u202Een' })
   })
 
   it('says when there is no pull request yet, or its machine could not read one', async () => {
