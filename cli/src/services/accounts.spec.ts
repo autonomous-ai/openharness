@@ -474,6 +474,27 @@ describe('an account whose usage was read and said nothing (#5819)', () => {
   })
 })
 
+describe("an account whose sign-in Codex didn't answer (#6006)", () => {
+  const LINE = "Codex may be waiting for keychain access. Allow it, then refresh."
+  const shown = (engine: Json) => engine.accounts.map((row: Json) => [row.state, 'unknownLine' in row ? row.unknownLine : 'none'])
+
+  it('carries its identity\'s line to the apps, and nothing where there is none', async () => {
+    people = { 'claude default': { state: 'unknown' }, 'codex default': { state: 'unknown', unknownLine: LINE } }
+    const service = started()
+    const { engines } = await service.ask('accounts_list', {})
+    expect([shown(engines[0]), shown(engines[1])]).toEqual([[['unknown', 'none']], [['unknown', LINE]]])
+    people['codex default'] = { state: 'out' }
+    expect(shown((await service.ask('accounts_list', { refresh: idOf('codex default') })).engines[1])).toEqual([['out', 'none']])
+  })
+
+  it('carries it to the tools\' list by label', async () => {
+    people = { 'codex default': { state: 'unknown', unknownLine: LINE } }
+    const { engines } = await started().ask('accounts_list', { labels: true })
+    expect(engines[1].accounts).toMatchObject([{ label: 'System default', state: 'unknown', unknownLine: LINE }])
+    expect('unknownLine' in engines[0].accounts[0]).toBe(false)
+  })
+})
+
 describe('where new agents start', () => {
   const start = (service: Service): Promise<Json> => service.ask('accounts_list', { newAgents: true })
 
