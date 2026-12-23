@@ -12915,6 +12915,15 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             })
           })
 
+        // #6018: an agent's own question (AskUserQuestion) takes typed text or several rows, as the menu never does. In the
+        // menu's very words it is still the agent's: no card offers its rows as the menu's, and no pick answers it.
+        it.each<[string, Record<string, unknown>]>([['takes typed text', { canText: true }], ['takes several rows', { multi: true }]])(
+          "an agent's own question in the menu's words that %s is a plain pane row", async (_, own) => {
+            const { port } = withNeeds()
+            port.card(question('r2', [{ ...MENU_Q, options: [MENU_Q.options[0], MENU_Q.options[1], 'Switch to usage credits'], ...own }]))
+            expect(rows().map(({ act, opts }) => [act, opts])).toEqual([['', undefined]])
+          })
+
         it('another question with three rows is a plain pane row, beside the quota row', async () => {
           const { port, listener } = withNeeds()
           port.swarms(null)

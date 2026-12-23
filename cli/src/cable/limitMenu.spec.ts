@@ -116,6 +116,12 @@ describe("Claude Code's usage-limit menu (#5326)", () => {
       options: ['Stop and wait for limit to reset', 'Switch to usage credits', 'Upgrade your plan'] }],
     ['more rows than the menu has choices', { q: 'What do you want to do?', options: ['Stop and wait for limit to reset',
       'Wait here, then continue automatically at 3:50pm', ...Array.from({ length: 7 }, (_, n) => `Choice ${n + 3}`)] }],
+    // An agent's own question (AskUserQuestion) always takes typed text, or several rows: in the menu's very words, it is
+    // still the agent's (#6018).
+    ["an agent's own question in its very words, which takes typed text", { q: 'What do you want to do?', canText: true,
+      options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at 3:50pm', 'Switch to usage credits'] }],
+    ["an agent's own question in its very words, of several rows", { q: 'What do you want to do?', multi: true,
+      options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at 3:50pm', 'Switch to usage credits'] }],
   ])('%s is not the menu', (_, question) => {
     expect(limitMenu(question, AT_C, utc)).toBeNull()
   })
