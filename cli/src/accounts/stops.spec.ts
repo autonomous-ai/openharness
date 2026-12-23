@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { askedSince, endedInError, lastAsked, modelIs, stopIn, type FoundStop } from './stops.js'
+import { askedSince, endedInError, isLoginExpired, lastAsked, modelIs, stopIn, type FoundStop } from './stops.js'
 
 /**
  * The fixtures in `__fixtures__/stops/`: captured lines, with every id, path and text made up.
@@ -12,6 +12,11 @@ import { askedSince, endedInError, lastAsked, modelIs, stopIn, type FoundStop } 
  * `fable-week` `seven_day_overage_included`, `spend` and `credits` `overage`, and `five-hour-and-spend` `five_hour` with
  * the person's extra usage at its monthly cap. In `subagent` only the subagent was refused, and `subagent-own` is that
  * subagent's file. Left out: the lines that hold a request's own text.
+ *
+ * `claude-2.1.357-login-*.jsonl`: what Claude Code 2.1.357 for Linux wrote on 2026-12-23 in the same kind of container, signed
+ * in with a made-up login, against a stand-in for the API and its token endpoint that refused every request with 401 (#6030).
+ * In `login-expired` the stand-in refused the renewal itself (`invalid_grant`); in `login-401` it answered the renewal with a
+ * 500, as a good login meets for a moment.
  *
  * `codex-five-hour.jsonl`: the last turn Codex 0.178.0 wrote on 2026-12-18 against a loopback stand-in that answered 429
  * `usage_limit_reached`, under a made-up login.
@@ -227,6 +232,44 @@ describe('Claude Code\'s stop', () => {
     // The turn began before the lines read.
     expect(claude(CLAUDE.filter((line) => refusal(JSON.parse(line))))).toMatchObject({ model: null, stop: { window: 'five_hour' } })
     expect(codex(CODEX.filter((line) => !line.includes('"turn_context"')))).toMatchObject({ model: null, stop: { window: 'five_hour' } })
+  })
+})
+
+describe('a login that can no longer be renewed (#6030)', () => {
+  const EXPIRED = fixture('claude-2.1.357-login-expired'), FAILED = fixture('claude-2.1.357-login-401')
+  const ends = (row: Json): boolean => row.isApiErrorMessage === true
+  /** The refused renewal's last line, changed by [change]. */
+  const expired = (change: (row: Json) => void): string[] => edited(EXPIRED, ends, change)
+
+  it('is the refused renewal as Claude Code 2.1.357 writes it', () => {
+    expect(isLoginExpired(EXPIRED)).toBe(true)
+  })
+
+  it('is not the 401 the server passed on, as after a renewal that met a 500: the login may be good', () => {
+    expect(JSON.parse(FAILED.at(-1)!)).toMatchObject({ error: 'authentication_failed', apiErrorStatus: 401 })
+    expect(isLoginExpired(FAILED)).toBe(false)
+  })
+
+  it.each<[string, (row: Json) => void]>([
+    ['a network error', (row) => { Object.assign(row, { error: 'unknown', apiErrorParams: undefined }) }],
+    ['an overload', (row) => { Object.assign(row, { error: 'server_error', apiErrorStatus: 529, apiErrorParams: undefined }) }],
+    ['a rate limit', (row) => { Object.assign(row, { error: 'rate_limit', apiErrorStatus: 429, apiErrorParams: undefined }) }],
+    ['an organization\'s refusal', (row) => { Object.assign(row, { error: 'oauth_org_not_allowed', apiErrorParams: undefined }) }],
+    ['the same words with a status', (row) => { row.apiErrorStatus = 401 }],
+    ['a flag that isn\'t true', (row) => { row.apiErrorParams.login_expired = 'true' }],
+    ['no flag', (row) => { delete row.apiErrorParams }],
+    ['another error\'s name', (row) => { row.error = 'login_expired' }],
+    ['a line no refusal of Claude Code\'s', (row) => { delete row.isApiErrorMessage }],
+    ['a subagent\'s', (row) => { row.isSidechain = true }],
+  ])('is not %s, nor any other shape of it', (_, change) => {
+    expect(isLoginExpired(expired(change))).toBe(false)
+  })
+
+  it('is not a limit, nor a turn that went on after it', () => {
+    expect(isLoginExpired(CLAUDE)).toBe(false)
+    expect(isLoginExpired([...EXPIRED, claudeAsked('go on', Date.now())])).toBe(false)
+    expect(isLoginExpired([...EXPIRED, claudeSays('Done.')])).toBe(false)
+    expect(isLoginExpired([])).toBe(false)
   })
 })
 
