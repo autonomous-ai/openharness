@@ -2020,6 +2020,20 @@ class _TerminalPanelState extends State<TerminalPanel>
         _lastClick = null;
       }
     }
+    // A drag that ends on the letter it began on selects just that letter: a
+    // click that slipped, not a selection. Told on the text, not by pixels:
+    // output may have scrolled the pane under the drag (#6035).
+    bool oneLetter(BufferRange? selection) {
+      if (selection == null) return true;
+      final range = selection.normalized;
+      final (begin, end) = (range.begin, range.end);
+      if (begin.y != end.y) return false;
+      final cells = end.x - begin.x;
+      if (cells <= 1) return true;
+      return cells == 2 &&
+          widget.session.terminal.buffer.lines[begin.y].getWidth(begin.x) == 2;
+    }
+
     // xterm's tap and drag recognizers settle in the gesture arena, after this
     // listener has seen the release: read the selection once they have.
     scheduleMicrotask(() {
@@ -2029,11 +2043,8 @@ class _TerminalPanelState extends State<TerminalPanel>
         _selectLine(event.position);
       } else if (!_selectionChanged ||
           // One click selects nothing in xterm, so what changed was not the
-          // person's; a drag that ends in the cell it began in selects just
-          // that cell: a click that slipped, not a selection.
-          (click
-              ? _clicks == 1
-              : _gestureCell(press.position) == _gestureCell(event.position))) {
+          // person's.
+          (click ? _clicks == 1 : oneLetter(_controller.selection))) {
         return;
       }
       // The listener fills the pane's stack, so its local point is the stack's.

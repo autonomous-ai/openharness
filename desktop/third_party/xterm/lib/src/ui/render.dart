@@ -380,8 +380,14 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
 
   /// Selects entire words in the terminal that contains [from] and [to].
   void selectWord(Offset from, [Offset? to]) {
-    final fromOffset = getCellOffset(from);
-    final fromBoundary = _terminal.buffer.getWordBoundary(fromOffset);
+    selectWordCells(getCellOffset(from), to == null ? null : getCellOffset(to));
+  }
+
+  /// Selects entire words in the terminal that contain the cells [from] and
+  /// [to]. Cells, not pixels: a long press keeps its first word on its text
+  /// while output scrolls the view (#6035).
+  void selectWordCells(CellOffset from, [CellOffset? to]) {
+    final fromBoundary = _terminal.buffer.getWordBoundary(from);
     if (fromBoundary == null) return;
     if (to == null) {
       _controller.setSelection(
@@ -390,8 +396,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         mode: SelectionMode.line,
       );
     } else {
-      final toOffset = getCellOffset(to);
-      final toBoundary = _terminal.buffer.getWordBoundary(toOffset);
+      final toBoundary = _terminal.buffer.getWordBoundary(to);
       if (toBoundary == null) return;
       final range = fromBoundary.merge(toBoundary);
       _controller.setSelection(

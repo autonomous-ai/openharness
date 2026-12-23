@@ -1,5 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
+import 'package:xterm/src/core/buffer/cell_offset.dart';
+import 'package:xterm/src/core/buffer/line.dart';
 import 'package:xterm/src/core/mouse/button.dart';
 import 'package:xterm/src/core/mouse/button_state.dart';
 import 'package:xterm/src/terminal_view.dart';
@@ -55,11 +57,21 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
 
   RenderTerminal get renderTerminal => terminalView.renderTerminal;
 
-  DragStartDetails? _lastDragStartDetails;
+  /// Where the drag, or the long press, began: a cell on its text, not a
+  /// pixel, so output that scrolls the view or drops rows from a full
+  /// scrollback never moves it (#6035).
+  CellAnchor? _dragStart;
 
-  LongPressStartDetails? _lastLongPressStartDetails;
+  /// Where the pointer is in the drag, local to the view.
+  Offset? _dragPointer;
 
   bool _hostHandlesTap = false;
+
+  @override
+  void dispose() {
+    _dragStart?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -174,31 +186,60 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   }
 
   void onLongPressStart(LongPressStartDetails details) {
-    _lastLongPressStartDetails = details;
+    _keepDragStart(details.localPosition);
     renderTerminal.selectWord(details.localPosition);
   }
 
   void onLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
-    renderTerminal.selectWord(
-      _lastLongPressStartDetails!.localPosition,
-      details.localPosition,
+    final start = _dragStartOnBuffer;
+    if (start == null) return;
+    renderTerminal.selectWordCells(
+      start,
+      renderTerminal.getCellOffset(details.localPosition),
     );
   }
 
   // void onLongPressUp() {}
 
   void onDragStart(DragStartDetails details) {
-    _lastDragStartDetails = details;
-
+    _keepDragStart(details.localPosition);
     details.kind == PointerDeviceKind.mouse
         ? renderTerminal.selectCharacters(details.localPosition)
         : renderTerminal.selectWord(details.localPosition);
   }
 
   void onDragUpdate(DragUpdateDetails details) {
-    renderTerminal.selectCharacters(
-      _lastDragStartDetails!.localPosition,
-      details.localPosition,
+    _dragPointer = details.localPosition;
+    _selectToPointer();
+  }
+
+  /// Selects from the drag's start to the cell under the pointer.
+  void _selectToPointer() {
+    final start = _dragStartOnBuffer;
+    final pointer = _dragPointer;
+    if (start == null || pointer == null) return;
+    renderTerminal.selectCells(start, renderTerminal.getCellOffset(pointer));
+  }
+
+  /// Keeps the cell at [local] as the start of a drag or long press.
+  void _keepDragStart(Offset local) {
+    _dragStart?.dispose();
+    _dragStart = terminalView.widget.terminal.buffer.createAnchorFromOffset(
+      renderTerminal.getCellOffset(local),
     );
+    _dragPointer = null;
+  }
+
+  /// The drag's start, or null once it is no longer on the terminal's
+  /// buffer: its row left a full scrollback, or a keyframe replaced the
+  /// terminal, or the alternate screen took over. Its old cell would select
+  /// someone else's text there.
+  CellOffset? get _dragStartOnBuffer {
+    final start = _dragStart;
+    if (start == null || !start.attached) return null;
+    final lines = terminalView.widget.terminal.buffer.lines;
+    final y = start.y;
+    if (y >= lines.length || !identical(lines[y], start.line)) return null;
+    return start.offset;
   }
 }
