@@ -4010,6 +4010,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       return { t, gate, typed, onError, events, controller, tick: (ms = 1) => vi.advanceTimersByTimeAsync(ms) }
     }
     type Run = ReturnType<typeof setup>
+    const STOPPED = 'Not sent: you pressed Stop while it waited.'
     beforeEach(() => { for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {}) })
     afterEach(() => vi.restoreAllMocks())
     const held = <T,>(answer: T) => { let go!: () => void; const done = new Promise<T>(resolve => { go = () => resolve(answer) }); return { done, go } }
@@ -4038,10 +4039,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     ]
     const keys: Array<[string, () => Promise<TerminalActionResult | boolean>]> = [['in', async () => true], ['refused', async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED)]]
 
-    it.each(places.flatMap(([where, stand]) => keys.map(([how, key]) => [where, how, stand, key] as const)))(
-      '%s, the Stop\'s key %s: it is never typed, cancelled once, and one sent after it is typed', async (where, _how, stand, key) => {
-        const r = setup(), told = vi.fn(), go = await stand(r)
-        r.controller.submit('s1', 'mine', undefined, told)
+    it.each(places.flatMap(([where, stand]) => keys.flatMap(([how, key]) => [1, 3].map((count) => [where, how, count, stand, key] as const))))(
+      '%s, the Stop\'s key %s (%i of them): never typed, each told so once, in order, and one sent after is typed', async (where, _how, count, stand, key) => {
+        const r = setup(), told: unknown[][] = [], go = await stand(r)
+        const mine = Array.from({ length: count }, (_, i) => `mine ${i}`)
+        for (const text of mine) {
+          r.controller.submit('s1', text, undefined, Object.assign((outcome: MessageOutcome) => { told.push([text, 'counted', outcome]) },
+            { id: text, became: (...ending: [string, string?]) => { told.push([text, ...ending]) } }))
+        }
         await r.tick()
         if (where !== 'held by an earlier Stop') r.t.key = key
         r.controller.cancel('s1')
@@ -4050,8 +4055,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         r.controller.submit('s1', 'after it')
         await r.tick(3_000)
         expect(r.typed).toEqual(['after it'])
-        expect(told.mock.calls).toEqual([['cancelled']])
-        expect(r.onError).not.toHaveBeenCalled()
+        expect(told).toEqual(mine.flatMap((text) => [[text, 'refused', STOPPED], [text, 'counted', 'cancelled']]))
+        expect(r.onError.mock.calls).toEqual(mine.map(() => ['s1', STOPPED]))
         r.controller.forget('s1')
       })
 
@@ -4068,12 +4073,13 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         const ends = r.events.filter((event) => event.startsWith(`${id} `) && !event.endsWith('queued'))
         expect(ends).toHaveLength(1)
         expect(over).toContain(ends[0])
+        expect(r.onError).not.toHaveBeenCalled()
         r.controller.forget('s1')
       }
     })
 
     // An agent's input is kept by what it was addressed to: its id, or its session's.
-    it('one sent to the session of the agent the Stop names is cancelled too', async () => {
+    it('one sent to the session of the agent the Stop names is told so too', async () => {
       const r = setup(), told = vi.fn(), { agentId } = session('codex')
       r.controller.submit(agentId, 'typed before', undefined)
       await r.tick(3_000)
@@ -4086,6 +4092,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       await r.tick(3_000)
       expect(r.typed).toEqual(['typed before'])
       expect(told.mock.calls).toEqual([['cancelled']])
+      expect(r.onError.mock.calls).toEqual([['s1', STOPPED]])
       for (const id of ['s1', agentId]) r.controller.forget(id)
     })
 

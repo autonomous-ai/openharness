@@ -7,7 +7,8 @@ import { messageBehindText, messageHoldText, messageStillWaitsText, messageWaits
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { terminalActionNotStarted, terminalEnterWithheld, TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
-import { createInput, messageWriter, type InputDeps } from './input.js'
+import { MoveGate } from '../lib/hostMove/gate.js'
+import { createInput, createKeyRequest, messageWriter, type InputDeps } from './input.js'
 import { LeftInBox } from './leftInBox.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed', value: undefined } as never
@@ -419,7 +420,7 @@ const build = (engine: 'claude' | 'codex' | 'agy' = 'codex') => {
     const messageId = randomUUID(), counted: string[] = []
     messageRequest({ agentId: 'a1', content, messageId }, (outcome) => { counted.push(outcome) })
     await pass(1_000)
-    return { counted, told: () => outcomes.filter((outcome) => outcome.messageId === messageId).map(({ state, message }) => message ? [state, message] : [state]) }
+    return { messageId, counted, told: () => outcomes.filter((outcome) => outcome.messageId === messageId).map(({ state, message }) => message ? [state, message] : [state]) }
   }
   return { ...a, input, deviceInput, said, events, outcomes, ask }
 }
@@ -1135,6 +1136,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
   // the box: the write asked for a Stop only from its last look at the pane on (#6050).
   describe.each([['agy', replaces], ['claude', runs], ['codex', clears]] as const)('%s: a message sent before a Stop, and not typed yet as it comes', (engine, way) => {
     type Run = ReturnType<typeof atWork>
+    const STOPPED = 'Not sent: you pressed Stop while it waited.'
     /** The Stop comes at the [nth] [step] of the write from now. */
     const stopAt = (r: Run, step: 'checked' | 'read' | 'pasted', nth = 1): void => {
       r.t.at = (now) => { if (now === step && !--nth) { r.t.at = undefined; r.input.cancel('a1') } }
@@ -1152,9 +1154,10 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         r.whileTyping()
         return () => { r.input.cancel('a1'); r.t.dialog = null; r.t.box = '' }
       }],
+      ['a caller holds the pane', (r) => { const release = r.input.acquireControl('a1', { forAnswer: true })!; return () => { r.input.cancel('a1'); release() } }],
     ]
 
-    it.each(places)('as %s: it is never typed, and the app is told it was cancelled, once', async (_what, arrange) => {
+    it.each(places)('as %s: it is never typed, and the app is told so once, to put its words back', async (_what, arrange) => {
       const r = atWork(engine, way), then = await arrange(r)
       const app = await r.ask('one more thing')
       then?.()
@@ -1162,10 +1165,47 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(r.t).toMatchObject({ box: '', sent: [], queue: [] })
       expect(r.t.keys).not.toContain('Enter')
       expect(app.counted).toEqual(['cancelled'])
-      expect(app.told()).toEqual([['cancelled']])
+      expect(app.told()).toEqual([['refused', STOPPED]])
+      // An older app reads the same words as an error.
+      expect(r.said).toEqual([STOPPED])
       // One sent after the Stop is typed.
       await r.send('go on', 'app')
       expect(r.t.sent).toEqual(['go on'])
+      expect(r.said).toHaveLength(1)
+      r.done()
+    })
+
+    // At the first place the Stop comes as the first is sent.
+    it.each(places.slice(1))('three of them, the first as %s: each is told once, in the order they were sent', async (_what, arrange) => {
+      const r = atWork(engine, way), then = await arrange(r)
+      const asked = await Promise.all(['one', 'two', 'three'].map((text) => r.ask(text)))
+      then?.()
+      await pass(30_000)
+      expect(r.t).toMatchObject({ box: '', sent: [], queue: [] })
+      expect(r.outcomes).toEqual(asked.map(({ messageId }) => ({ messageId, state: 'refused', message: STOPPED })))
+      expect(asked.map(({ counted }) => counted)).toEqual([['cancelled'], ['cancelled'], ['cancelled']])
+      expect(r.said).toEqual([STOPPED, STOPPED, STOPPED])
+      r.done()
+    })
+
+    // Harness presses it to move an agent to another account (accounts/coreDoor.ts `interrupt`): not the person's Stop.
+    it('an Escape asked for by `agent_keys` takes none back: each is typed once after it', async () => {
+      const r = atWork(engine, way)
+      const press = createKeyRequest({ resolve: () => r.t.session, held: (id) => r.input.controlHeld(id), moveGate: new MoveGate(),
+        key: (id, key) => r.deps.terminal.keyTerminalAction(id, key), alone: (id, until, write) => r.deviceInput.exclusiveWrite(id, until, write) })
+      r.t.lease = false
+      const asked = await Promise.all([r.ask('waits for its pane'), r.ask('behind it')])
+      const answer = vi.fn()
+      press({ agentId: 'a1', keys: ['Escape'], engine }, answer)
+      await pass(2_000)
+      expect(answer.mock.calls).toEqual([[{ ok: true, pressed: 1 }]])
+      expect(r.t.keys).toEqual(['Escape'])
+      expect(r.outcomes).toEqual([])
+      r.t.lease = true
+      await pass(5_000)
+      expect([...r.t.sent, ...r.t.queue]).toEqual(['waits for its pane', 'behind it'])
+      expect(asked.map((app) => app.told())).toEqual([[['sent']], [['sent']]])
+      expect(r.said).toEqual([])
       r.done()
     })
 
@@ -1202,7 +1242,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(r.t).toMatchObject(engine === 'claude' ? { box: '', sent: ['one'] } : { box: 'one', sent: [] })
       expect(r.t.keys).toEqual(['C-c'])
       expect(first.told()).toEqual([['sent']])
-      expect(second.told()).toEqual([['cancelled']])
+      expect(second.told()).toEqual([['refused', STOPPED]])
       r.done()
     })
 
@@ -1218,14 +1258,15 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it('those typed behind another\'s write are cancelled at the Stop, and a teammate\'s goes back', async () => {
+    it('typed as the Stop came it is cancelled; those behind its write are told so, in order, and a teammate\'s goes back', async () => {
       const r = atWork(engine, way)
       r.whileTyping(() => { r.input.cancel('a1') })
-      const [one, two] = [r.ask('one'), r.ask('two')]
+      const asked = ['one', 'two', 'three', 'four'].map((text) => r.ask(text))
       r.input.submit('a1', 'review 3f2a9c1', 'team:msg:9')
       await pass(5_000)
       r.whileTyping()
-      expect([(await one).told(), (await two).told()]).toEqual([[['cancelled']], [['cancelled']]])
+      const [one, ...behind] = await Promise.all(asked)
+      expect(r.outcomes).toEqual([{ messageId: one!.messageId, state: 'cancelled' }, ...behind.map(({ messageId }) => ({ messageId, state: 'refused', message: STOPPED }))])
       expect(r.events).toEqual(['team:msg:9 queued', 'team:msg:9 rejected'])
       expect(r.t).toMatchObject({ box: engine === 'codex' ? '' : 'one', sent: [], queue: [] })
       r.done()

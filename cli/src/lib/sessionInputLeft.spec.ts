@@ -120,7 +120,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     expect(t.look).toHaveBeenCalledTimes(looks)
     for (const told of [first, second]) expect(told.mock.calls).toEqual([['cancelled']])
     expect(t.typed()).toEqual(['first', 'third'])
-    expect(t.told()).toEqual([waits])
+    expect(t.told()).toEqual([waits, 'Not sent: you pressed Stop while it waited.'])
     t.controller.forget('s1')
   })
 
