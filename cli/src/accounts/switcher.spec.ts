@@ -1888,6 +1888,17 @@ describe("an agent that waits on the person's answer is none at work (#6023)", (
       expect([menusLogged(), menus]).toEqual([0, 0])
     })
 
+    it('is any menu once the limit its conversation ends at has reset', async () => {
+      await start('b')
+      agent()
+      now = stopOf().resetsAt!
+      stands(UNKNOWN)
+      take(pick())
+      await waits()
+      expect([menusLogged(), menus]).toEqual([0, 0])
+      switcher.cancel('agent-1')
+    })
+
     it('away from a limit is any menu: nothing is said or counted', async () => {
       await start('b')
       agent('agent-1', { lines: '' })

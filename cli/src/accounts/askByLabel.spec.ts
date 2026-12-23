@@ -13,8 +13,8 @@ const folder = (id: string, name: string | null, over: Partial<Account> = {}): A
 const A = folder('a', 'Personal'), B = folder('b', 'Work', { number: 2 }), C = folder('c', null, { number: 3 })
 
 let accounts: Account[], identities: Map<string, Identity>, row: AgentView, doing: Look
-/** The agent can't be looked at. */
-let unseen: Error | null
+/** The agent can't be looked at, or that isn't known yet. */
+let unseen: Error | Promise<Error> | null
 let state: AccountState | null, under: 'same' | 'ALREADY' | null, until: number | null
 /** What the switcher's check says, as asked [by] someone. */
 let check: ((by: SwitchBy) => Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>), wanted: object[], read: string[]
@@ -45,7 +45,7 @@ beforeEach(() => {
         return { state: want.self ? 'waiting' : 'moving', ended: Promise.resolve('done') }
       },
     },
-    door: { look: async () => { if (unseen) throw unseen; return doing } },
+    door: { look: async () => { if (unseen) throw await unseen; return doing } },
     commands: async () => running,
     rows: async () => [row],
     identity: (id) => identities.get(id) ?? { state: 'unknown' },
@@ -147,6 +147,15 @@ describe('an ask by a label', () => {
     state = { show: 'waiting', from: 'a', to: 'b' }
     unseen = new Error('planted')
     expect(await ask()).toEqual({ state: 'waiting', ...both })
+  })
+
+  it('that waits says so after 25 s too, where its agent is still being looked at', async () => {
+    under = 'same'
+    state = { show: 'waiting', from: 'a', to: 'b' }
+    unseen = new Promise(() => {})
+    const asked = ask()
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await asked).toEqual({ state: 'waiting', ...both })
   })
 
   it('of itself is answered at once, whatever its screen shows', async () => {
