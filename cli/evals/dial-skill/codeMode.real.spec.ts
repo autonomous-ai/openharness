@@ -1,4 +1,4 @@
-/** Code mode with the real Codex 0.172, on a stub: what checks/codeMode.ts claims, each with a control that fired. Run by
+/** Code mode with the real Codex 0.180, on a stub: what checks/codeMode.ts claims, each with a control that fired. Run by
  *  hand (vitest.real.config.ts). */
 import { mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

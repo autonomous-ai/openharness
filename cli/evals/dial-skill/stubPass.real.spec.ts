@@ -1,4 +1,4 @@
-/** One whole pass of the train cases through the runner, with the real Codex 0.172 on a stub of this spec's: the runner as a
+/** One whole pass of the train cases through the runner, with the real Codex 0.180 on a stub of this spec's: the runner as a
  *  person starts it, in an environment of this spec's, with a `claude` on its PATH that says it was started. It is asked of
  *  exits and files alone, and its own process writes down each Codex it starts. Run by hand (vitest.real.config.ts). */
 import { spawn, spawnSync } from 'node:child_process'

@@ -1,4 +1,4 @@
-/** Each way to stop a pass that holds a login, with the real Codex 0.172 and the real runner, on a stub and logins of nobody's
+/** Each way to stop a pass that holds a login, with the real Codex 0.180 and the real runner, on a stub and logins of nobody's
  *  (checks/stops.ts). A pass takes about 17 s and starts Codex four times: there are 12, two moments of a refresh for each way,
  *  and the `login` check has a third. Run by hand (vitest.real.config.ts). */
 import { readdirSync } from 'node:fs'

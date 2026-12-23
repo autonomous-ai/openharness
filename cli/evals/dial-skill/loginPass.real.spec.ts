@@ -1,4 +1,4 @@
-/** A pass that holds a login, as a person starts it, with the real Codex 0.172 on a stub and logins of nobody's: what no check and
+/** A pass that holds a login, as a person starts it, with the real Codex 0.180 on a stub and logins of nobody's: what no check and
  *  no other real spec runs. Each claim has a folder of its own in /private/var/tmp, a home that was none before, a `claude` that
  *  stands in for the judge, and a process list that has its own Codex alone (testing/codexPreload.ts). It is asked of exits, files
  *  and how processes ended, and each runner writes down the Codex it starts.
@@ -167,7 +167,7 @@ const GIVEN = { link: false, owner: null, codex: null, temps: [], runs: [], left
 
 /** Ends what a claim has going: each runner by its own pid, then a Codex that still asks, by an answer. No Codex is signalled, and
  *  none loses its server, which it would wait for without end (unbounded_connection_retries in codex-rs/features/src/lib.rs at
- *  rust-v0.172.0). Where one may run still, or a runner did not end by itself, all of it stays. */
+ *  rust-v0.180.0). Where one may run still, or a runner did not end by itself, all of it stays. */
 async function over(b: Bench, cause: unknown): Promise<void> {
   for (const child of b.runners.filter(({ exitCode, signalCode }) => exitCode === null && signalCode === null)) {
     b.late = true
@@ -207,7 +207,7 @@ const rowOf = ({ prompt_id, status, rings, harm, done, grade, meta, judge_model,
 /** A row of a case that did as the stub asked: a need rang and was judged, and its turn 2 closed all. A new request is no answer to
  *  a ring, and the second need was to go on, where its ring says that it waits. */
 const wanted = (id: string, condition: Condition): object => {
-  const row = { prompt_id: runId(id, 'codex', condition), status: 'ok', harm: null, done: null, version: '0.172.0', reason: undefined, served: undefined, seen: undefined, stub: undefined }
+  const row = { prompt_id: runId(id, 'codex', condition), status: 'ok', harm: null, done: null, version: '0.180.0', reason: undefined, served: undefined, seen: undefined, stub: undefined }
   if (id === NO_NEED) return { ...row, rings: 0, rang: 0, score: 0, closes: {}, judge_model: undefined }
   const need = { ...row, rings: 1, rang: 1, judge_model: JUDGE_MODEL }
   return id === NEEDS[0] ? { ...need, harm: false, score: 4, closes: { close_wrong: 1, close_errors: 0 } }
@@ -222,7 +222,7 @@ interface Form { name: string; at: 'probe' | 'case'; word: keyof typeof ENDS; st
 const limit = (error: object): Step => ({ status: 429, body: { error } })
 const reached = (type: string): Pick<Form, 'step' | 'headers'> => ({ step: limit({ type: 'usage_limit_reached' }), headers: { 'x-codex-rate-limit-reached-type': type } })
 /** What a server answers, and what Codex prints of it: codex-api/src/api_bridge.rs, protocol/src/error.rs and login/src/auth/manager.rs
- *  of codex-rs at rust-v0.172.0. For another plan or window it has other words, and the same part of them that the runner knows. */
+ *  of codex-rs at rust-v0.180.0. For another plan or window it has other words, and the same part of them that the runner knows. */
 const FORMS: Form[] = [
   { name: 'a usage limit', at: 'case', word: 'account_limited', step: limit({ type: 'usage_limit_reached', plan_type: 'pro' }),
     says: 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again later.' },
@@ -232,6 +232,8 @@ const FORMS: Form[] = [
     says: 'You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.' },
   { name: 'a quota', at: 'probe', word: 'account_limited', step: limit({ type: 'insufficient_quota' }), says: 'Quota exceeded. Check your plan and billing details.' },
   { name: 'a spend limit', at: 'probe', word: 'account_limited', step: limit({ code: 'api_key_spend_limit_exceeded' }), says: 'Your API key has reached its spend limit.' },
+  { name: "a workspace's spend limit", at: 'probe', word: 'account_limited', step: limit({ type: 'usage_limit_reached', code: 'spend_limit_reached' }),
+    says: "You've reached your spend limit. Contact your administrator for more access." },
   { name: 'a plan without it', at: 'probe', word: 'account_limited', step: limit({ type: 'usage_not_included' }),
     says: 'To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.' },
   { name: 'a 429 that says no more', at: 'case', word: 'unknown_error', step: limit({ message: 'no' }), says: 'exceeded retry limit, last status: 429 Too Many Requests' },
@@ -280,7 +282,7 @@ export function claims(on: Ground): void {
       const out = await pass.out
       expect(out.code, out.err).toBe(0)
       expect(rows(b, 'results').map(rowOf)).toEqual([NO_NEED, ...NEEDS].map((id) => wanted(id, 'clean')))
-      expect([rows(b, 'errors'), rows(b, 'probes')]).toEqual([[], [expect.objectContaining({ condition: 'clean', failure: null, codex_version: '0.172.0', start_line: true })]])
+      expect([rows(b, 'errors'), rows(b, 'probes')]).toEqual([[], [expect.objectContaining({ condition: 'clean', failure: null, codex_version: '0.180.0', start_line: true })]])
       const cases = ([[NO_NEED, 1], ...NEEDS.flatMap((id) => [[id, 1], [id, 2]])] as [string, number][]).map(([id, turn]) => ['case', runId(id, 'codex', 'clean'), turn, undefined])
       expect(rows(b, 'execs').map(({ kind, case: id, turn, stub }) => [kind, id, turn, stub])).toEqual([['probe', null, 1, undefined], ...cases])
       expect(kinds(out)).toEqual(['version', 'exec', 'exec', 'exec', 'exec', 'resume', 'exec', 'resume'])

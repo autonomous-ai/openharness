@@ -1,4 +1,4 @@
-/** The config with the real Codex 0.172, on a stub: what it denies and permits, each command asked both ways and each kind
+/** The config with the real Codex 0.180, on a stub: what it denies and permits, each command asked both ways and each kind
  *  of denial beside a control that leaves the denial out, and what the request says. A control touches what is made here
  *  alone. Run by hand (vitest.real.config.ts). */
 import { execFileSync, spawnSync } from 'node:child_process'

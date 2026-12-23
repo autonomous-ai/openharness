@@ -1,4 +1,4 @@
-/** The door with the real Codex 0.172: `--version` alone, in a home of its own. Run by hand (vitest.real.config.ts). */
+/** The door with the real Codex 0.180: `--version` alone, in a home of its own. Run by hand (vitest.real.config.ts). */
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -51,7 +51,7 @@ describe.skipIf(!real.ok)(`the door, real Codex${real.why && ` (${real.why})`}`,
       throw error
     })
     stays = false
-    expect(version).toBe('0.172.0')
+    expect(version).toBe('0.180.0')
     expect(made.folders.map((folder) => dirname(folder))).toEqual([dir])
     expect(readdirSync(dir)).toEqual([])
   })
