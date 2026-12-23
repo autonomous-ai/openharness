@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { open, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
@@ -10,10 +10,18 @@ import { holdWriterLocks, lockedFiles } from './writerLocks.js'
 
 /** The moves that cross a disk, by the end of their source: their rename fails as the system's does then. */
 const crossing = vi.hoisted(() => ({ from: '' }))
+/** What happens as a file read for a move closes: a Codex outside Harness writing it meanwhile. */
+const closing = vi.hoisted(() => ({ hook: undefined as ((path: string) => void) | undefined }))
 vi.mock('node:fs/promises', async (real) => {
   const actual = await real<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args)
+      const close = handle.close.bind(handle)
+      handle.close = async () => { await close(); closing.hook?.(String(args[0])) }
+      return handle
+    },
     rename: (from: string, to: string) => crossing.from && String(from).includes(crossing.from)
       ? Promise.reject(Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' })) : actual.rename(from, to),
     link: (from: string, to: string) => crossing.from && String(from).includes(crossing.from)
@@ -29,6 +37,7 @@ beforeEach(() => {
   home = join(root, 'accounts', '1')
   for (const folder of [source, home]) mkdirSync(folder, { recursive: true })
   crossing.from = ''
+  closing.hook = undefined
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -95,6 +104,21 @@ describe('an earlier release\'s home', () => {
     put(shorter, lines('a', 'b'), source)
     expect(await share()).toEqual({ linked: 3, moved: 0, same: 2, kept: 0, left: 0 })
     expect([read(ROLLOUT), read(shorter)]).toEqual([lines('a'), lines('a', 'b')])
+  })
+
+  // On Linux no writer lock is held: a Codex started outside Harness can add a line between the look and the removal.
+  it.each([['the same', lines('a')], ['the start of System default\'s', lines('a')]])('one %s that grows as it is compared stays for the next call, whole', async (_, ours) => {
+    put(ROLLOUT, ours)
+    put(ROLLOUT, _ === 'the same' ? lines('a') : lines('a', 'b'), source)
+    const theirs = read(ROLLOUT)
+    let added = false
+    closing.hook = (path) => {
+      if (added || path !== join(home, ROLLOUT)) return
+      added = true
+      appendFileSync(path, lines('late'))
+    }
+    expect(await share()).toMatchObject({ moved: 0, same: 0 })
+    expect([read(ROLLOUT, home), read(ROLLOUT)]).toEqual([ours + lines('late'), theirs])
   })
 
   // A conversation a switch copied, and that went on in the account.

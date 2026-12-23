@@ -3191,5 +3191,3 @@ export class ObservedSource implements HostSource {
     this.emit()
   }
 }
-
-/** Whether [a] and [b] are one folder, by a link: never when either is not there. */

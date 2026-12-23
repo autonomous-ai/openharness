@@ -297,6 +297,8 @@ async function moveEntry(at: string, into: string, move: Move, path: string): Pr
   }
   const order = look.isFile() ? await compareTexts(at, item, theirs) : 'differ'
   if (order === 'same' || order === 'shorter') {
+    // On Linux nothing holds the writer locks: a line a Codex added since the look would go with the file. It stays then.
+    await sameStill(at, item)
     await drop(at)
     move.result.same++
   } else if (order === 'longer') {

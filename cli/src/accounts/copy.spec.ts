@@ -64,7 +64,7 @@ describe('fails, and says no name or folder', () => {
     await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     expect(await copying).toEqual({ ok: false, why: 'failed' })
-    expect(logged).toEqual([expect.stringMatching(/^\[accounts\] session not copied \(ETIMEDOUT\) · \d+ ms$/)])
+    expect(logged).toEqual([expect.stringContaining('disk given up on'), expect.stringMatching(/^\[accounts\] session not copied \(ETIMEDOUT\) · \d+ ms$/)])
   })
 })
 
