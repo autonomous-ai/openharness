@@ -561,6 +561,76 @@ describe('a folder made that nobody signed in to, taken away', () => {
   })
 })
 
+// A sign-in into a new account's folder whose login another added account has already (#5899).
+describe('a folder made whose login is another added account\'s, taken away', () => {
+  async function adding(engine: AccountEngine): Promise<Account & { home: string }> {
+    const answer = await folders().make(engine, 'made-2')
+    if ('error' in answer) throw new Error(answer.error)
+    return answer.account as Account & { home: string }
+  }
+  /** One somebody signed in to, and kept. */
+  async function kept(engine: AccountEngine): Promise<Account & { home: string }> {
+    const account = await made(engine)
+    isAdded(account.home)
+    await store.look()
+    return account
+  }
+
+  // Codex's own logout revokes that sign-in alone: a twin of one login stays in and works (Codex 0.175, 2026-12-22). Claude
+  // Code's sign-in goes from this computer alone where that can be done: a file in its folder. On a Mac it is in the
+  // keychain, which only its own logout clears.
+  it.each<[AccountEngine, NodeJS.Platform, string[] | null]>([
+    ['codex', 'darwin', LOGOUT.codex],
+    ['codex', 'linux', LOGOUT.codex],
+    ['claude', 'darwin', LOGOUT.claude],
+    ['claude', 'linux', null],
+    ['claude', 'win32', null],
+  ])('%s on %s: its sign-in goes, its folder, setup and record go, and the account it is the same as stays', async (engine, platform, logout) => {
+    hasSetup()
+    const other = await kept(engine), account = await adding(engine)
+    signIn(account.home)
+    expect(await folders({ platform }).takeTwin(account.id)).toBe(true)
+    expect(started.map(({ args }) => args)).toEqual(logout ? [logout] : [])
+    if (logout) expect([started[0]!.env?.[VARIABLE[engine]], started[0]!.env?.CODEX_REVOKE_TOKEN_URL_OVERRIDE]).toEqual([account.home, undefined])
+    expect([existsSync(account.home), existsSync(setupRecord(account)), signedIn(other.home)]).toEqual([false, false, true])
+    await store.look()
+    expect(added(engine).map(({ id }) => id)).toEqual([other.id])
+  }, SLOW)
+
+  it('claude: no file behind its history links goes, each counted before and after', async () => {
+    const shared = join(home, '.claude')
+    for (const part of HISTORY_FOLDERS) {
+      mkdirSync(join(shared, part, 'deep'), { recursive: true })
+      writeFileSync(join(shared, part, 'deep', 'c.json'), part)
+    }
+    const count = (): number => readdirSync(shared, { recursive: true }).length
+    await kept('claude')
+    const before = count(), account = await adding('claude')
+    for (const part of HISTORY_FOLDERS) expect(lstatSync(join(account.home, part)).isSymbolicLink()).toBe(true)
+    signIn(account.home)
+    expect(await folders({ platform: 'darwin' }).takeTwin(account.id)).toBe(true)
+    expect([existsSync(account.home), count()]).toEqual([false, before])
+  }, SLOW)
+
+  it.each<[string, () => Promise<Account>]>([
+    ['one somebody kept', () => kept('claude')],
+    ['one nobody has', async () => ({ id: 'nobody' }) as Account],
+  ])('%s is never taken', async (_, which) => {
+    const account = await which()
+    expect(await folders().takeTwin(account.id)).toBe(false)
+    expect(started).toEqual([])
+  })
+
+  it('one whose sign-out fails stays', async () => {
+    await kept('claude')
+    const account = await adding('claude')
+    signIn(account.home)
+    // The login shell says nothing, so no sign-out can run: no clock races the logout.
+    expect(await folders({ shellAnswers: async () => false }).takeTwin(account.id)).toBe(false)
+    expect([existsSync(account.home), signedIn(account.home)]).toEqual([true, true])
+  })
+})
+
 describe('an account removed', () => {
   it('is not found for System default, and for an id nobody has', async () => {
     const { id } = await mine()

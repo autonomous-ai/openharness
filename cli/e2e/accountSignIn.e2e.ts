@@ -42,7 +42,7 @@ require('node:diagnostics_channel').subscribe('http.server.request.start', ({ re
 const claudeAccount = (name: string): Json => ({ email: `${name}@example.invalid`, orgId: `org-${name}`, orgName: `Organization of ${name}`, subscriptionType: 'max' })
 const codexAccount = (name: string, usedPercent = 12): Json => ({ email: `${name}@example.invalid`, accountId: `account-${name}`, rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt: RESETS } } })
 const accountOf = { claude: claudeAccount, codex: codexAccount }
-const PRIVATE = /example\.invalid|Organization of|\b(?:org|account)-(?:ada|grace|alan|edith|joan|mary|ida)\b/
+const PRIVATE = /example\.invalid|Organization of|\b(?:org|account)-(?:ada|grace|alan|edith|joan|mary|ida|nell)\b/
 
 function signedInAs(home: string, account: Json, file = 'fake-account.json'): void {
   mkdirSync(home, { recursive: true })
@@ -150,6 +150,24 @@ describe('an account signed in on another computer', () => {
     expect(await ended(operation)).toMatchObject({ ok: true, state: 'done' })
     reported(account.home, 34)
     expect(await row('claude', account.id)).toMatchObject({ state: 'in', email: 'alan@example.invalid', organization: 'Organization of alan', plan: 'max', usage: usage(34) })
+  })
+
+  // Two added accounts of one login leave a switch between them nowhere to go (#5899).
+  it('Claude Code: a second account signed in as one already added is refused, its folder goes, and the first stays', async () => {
+    const signsIn = async (account: { id: string }): Promise<Json> => {
+      const { operation, page } = await begun(account.id)
+      expect((await ask({ ...operation, callback: redirectOf(page) })).error).toBeUndefined()
+      return ended(operation)
+    }
+    const first = await added('claude', 'nell')
+    expect(await signsIn(first)).toMatchObject({ ok: true, state: 'done' })
+    expect(await row('claude', first.id)).toMatchObject({ state: 'in', email: 'nell@example.invalid' })
+    const second = await added('claude', 'nell')
+    expect(await signsIn(second)).toMatchObject({ error: 'ALREADY_ADDED', detail: 'This account is already added.' })
+    await until('its folder to go', () => !existsSync(second.home), 30_000, 100)
+    const ids = (await list(onB)).claude.accounts.map(({ id }: Json) => id)
+    expect([ids.includes(first.id), ids.includes(second.id)]).toEqual([true, false])
+    expect(await row('claude', first.id)).toMatchObject({ state: 'in', email: 'nell@example.invalid' })
   })
 
   it('Claude Code: a wrong code fails, and a new sign-in by a pasted code works', async () => {

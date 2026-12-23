@@ -302,8 +302,10 @@ export const PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS = [
   'account_add_codex_ok', 'account_add_codex_too_many', 'account_add_codex_failed',
   'account_sign_in_claude_done', 'account_sign_in_claude_failed', 'account_sign_in_claude_refused',
   'account_sign_in_claude_expired', 'account_sign_in_claude_cancelled', 'account_sign_in_claude_not_started',
+  'account_sign_in_claude_already_added',
   'account_sign_in_codex_done', 'account_sign_in_codex_failed', 'account_sign_in_codex_refused',
   'account_sign_in_codex_expired', 'account_sign_in_codex_cancelled', 'account_sign_in_codex_not_started',
+  'account_sign_in_codex_already_added',
   'account_remove_claude_ok', 'account_remove_claude_in_use', 'account_remove_claude_failed',
   'account_remove_codex_ok', 'account_remove_codex_in_use', 'account_remove_codex_failed'] as const
 /** A Codex status run Harness ended (#5995): a `codex login status` still running a minute after its answer, counted once
