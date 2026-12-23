@@ -89,7 +89,7 @@ import { DeviceFleet } from '../device/deviceFleet.js'
 import type { DeviceFrame, DeviceLink, Undelivered } from '../device/deviceLink.js'
 import * as engineHomes from '../lib/engineHomes.js'
 import { claudeProjectsRoots, codexHomeRoots } from '../lib/engineHomes.js'
-import { CLAUDE_TRUST_PROMPT } from '../lib/__fixtures__/takeoverScreens.js'
+import { CLAUDE_TRUST_PROMPT, CODEX_TRUST_PROMPT } from '../lib/__fixtures__/takeoverScreens.js'
 import { externalReadFailed } from '../lib/sessionSearch/evidence.js'
 import { OpenSessions } from '../lib/sessionSearch/external.js'
 import type { ExternalProvider, ProcessView, RunningProcess } from '../lib/sessionSearch/externals/types.js'
@@ -1076,6 +1076,9 @@ const dialsOn = async (
   return dials
 }
 
+/** Codex 0.178.0 at its update prompt. */
+const CODEX_UPDATE = readFileSync(new URL('../engines/codex/__fixtures__/update-prompt-0.178.0-100x30.txt', import.meta.url), 'utf8')
+
 // What the dialog look reads of a person's own terminals (#5624): processes, terminals and panes of the spec's own.
 /** The makers of the terminals, each on none: tmux's server, kitty and WezTerm. */
 const MAKERS: Record<DialogHostId, RunningProcess> = {
@@ -1129,7 +1132,7 @@ const fakeReads = (...pids: number[]) => {
     },
     hosts: { tmux: host('tmux'), wezterm: host('wezterm'), kitty: host('kitty') },
   } satisfies DevicesDeps['dialogs']
-  return { add, asked, reads, table }
+  return { add, asked, reads, screens, table }
 }
 
 /** The turn starts the dial's usage counts and ring counts were told, as `usage <agent>` and `rings <agent>`: watched
@@ -17908,6 +17911,56 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(Object.keys(counts).filter((name) => /^dial_(wait|value)_/.test(name))).toEqual([])
       })
 
+      // An update is not urgent enough for the dial (Ken, 2026-12-23): the apps alone say it (#6016).
+      it('Codex\'s update prompt has no row, ring, count or needs-you state, and holds no card back; the sign-in after it rings', async () => {
+        const { port, listener } = devices({ core: bound() })
+        port.swarms(null)
+        await plugged([ROUND, NEEDS], async ([round, needs]) => {
+          await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+          port.card(dialog('update'))
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rows()).toEqual([])
+          expect([rang(needs), items(framed(needs, 'needs').at(-1))]).toEqual([[], []])
+          for (const dial of [round, needs]) expect(framed(dial, 'question')).toEqual([])
+          expect((seen.dial as unknown as DaemonCableHost).harness.stateOf('h1')).toBeUndefined()
+          const card = ring(listener, ASK, 's-h1')
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id: card, kind: 'card' })])
+          expect(host().needsIgnore(card, 'card')).toBe(true)
+          port.card(closed('d_1'))
+          port.card(dialog('sign_in', 'd_2'))
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rows()).toEqual([expect.objectContaining({ text: 'Sign in' })])
+          expect(rang(needs)).toEqual([`${card} take`, `${rows()[0].id} take`])
+        })
+        expect(dialogs(await counted(port))).toEqual({ dial_needs_dialog_sign_in: 1 })
+      })
+
+      // A dial keeps its last list through the restart into the version that has no such row, unplugged or not: each
+      // greeting is answered the whole list, an empty one too, which takes its place.
+      it('a row a dial held from before a restart is gone by its first list after it, on the round dial, the Pro and the Max, as the core says the update prompt again', async () => {
+        const HELLOS = [NEEDS, { ...POD, needs: 'v1' }, { ...POD, board: 'max', hw: 'harness-max', needs: 'v1' }]
+        const before = devices({ core: bound() })
+        before.port.swarms(null)
+        await plugged(HELLOS, async (dials) => {
+          before.port.card(dialog())
+          await vi.advanceTimersByTimeAsync(1_000)
+          for (const dial of dials) expect(items(framed(dial, 'needs').at(-1))).toHaveLength(1)
+        })
+        await before.port.stop()
+        const { port } = devices({ core: bound() })
+        port.swarms(null)
+        port.card(dialog('update'))
+        await plugged(HELLOS, async (dials) => {
+          port.card(dialog('update'))
+          await vi.advanceTimersByTimeAsync(1_000)
+          for (const dial of dials) {
+            expect(framed(dial, 'needs').length).toBeGreaterThan(0)
+            for (const frame of framed(dial, 'needs')) expect(frame).toMatchObject({ total: 0, items: [] })
+          }
+        })
+      })
+
       it('a dialog the devices do not know makes no row and no question', async () => {
         const counts = await aDialog(async (port, dials) => {
           port.card(dialog('rewind'))
@@ -18021,6 +18074,26 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // Fixed words, the kind and the counts: no pid, terminal, pane, agent id or word of the screen.
         expect(looked()).toEqual(['[dialogs] trust · rang', LOOK(1, 1), '[dialogs] closed · dial'])
         expect(logs.join('\n')).not.toContain(SCREEN_WORDS)
+      })
+
+      it('an unhooked Codex at its update prompt has no row, ring or count; its trust dialog after it rings (#6016)', async () => {
+        const { add, asked, reads, screens } = fakeReads()
+        const { port } = devices({ dialogs: reads })
+        port.swarms(null)
+        await plugged([NEEDS], async ([needs]) => {
+          await eventually(() => expect(asked.processes).toBe(1))
+          add(4545, 'tmux', 'codex')
+          screens.set('%4545', CODEX_UPDATE)
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(asked.reads).toEqual(['%4545']))
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect([rows(), rang(needs)]).toEqual([[], []])
+          screens.set('%4545', CODEX_TRUST_PROMPT)
+          await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+          await eventually(() => expect(rang(needs)).toEqual([`${rows()[0]?.id} take`]))
+          expect(rows()).toEqual([expect.objectContaining({ engine: 'codex', text: TRUST })])
+        })
+        expect(dialogCounts(await counted(port))).toEqual({ dial_needs_dialog_trust: 1 })
       })
 
       // Decision 6 (docs/plans/2026-12-17-startup-dialogs-outside-pane-plan.md): a dialog there before the dial came is a
@@ -34284,6 +34357,32 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       [expect.objectContaining({ kind: 'pane', act: '', text: 'Choose a Claude account', ring: true })], [], [],
       [expect.objectContaining({ kind: 'pane', act: '', text: 'Trust this folder?', ring: true })], []])
     expect(remote).toEqual(local)
+  })
+
+  it('Codex\'s update prompt in a Harness pane, then its sign-in: the sign-in alone, as if its agent ran on A (#6016)', async () => {
+    const says = (dialog: string, requestId: string): Step => (_p, on) =>
+      on.card({ type: 'commander_question', agentId: agentOf(on, 7), payload: { requestId, questions: [], dialog } })
+    const closed: Step = (_p, on) => on.card({ type: 'commander_question_close', agentId: agentOf(on, 7), payload: { requestId: 'd_1' } })
+    const settled: Step = () => vi.advanceTimersByTimeAsync(5_000)
+    const { local, remote } = await parity([settled, says('update', 'd_1'), closed, says('sign_in', 'd_2')])
+    expect(rowsOf(local)).toEqual([[], [], [], [expect.objectContaining({ kind: 'pane', act: '', text: 'Sign in', ring: true })]])
+    expect(local.map(({ pro, round }) => [pro.rings, round.rings])).toEqual([[0, 0], [0, 0], [0, 0], [1, 1]])
+    expect(remote).toEqual(local)
+  })
+
+  // B's row from before it restarted into the version that has none: its first post names every row it has (#6016).
+  it('a dialog\'s row of B from before its restart is gone from A\'s dials once B is back and its core says the update prompt', async () => {
+    const p = await pair()
+    const says = (dialog: string) =>
+      p.b.card({ type: 'commander_question', agentId: agentOf(p.b, 7), payload: { requestId: 'd_1', questions: [], dialog } })
+    says('daemon')
+    await settle()
+    for (const dial of [p.pro, p.round]) onlyRow(dial)
+    await p.b.started.port.stop()
+    await p.boot(p.b)
+    says('update')
+    await settle()
+    for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
   })
 
   // No hook tells of it: the dialog look reads its terminal after each open scan (#5624), on A under A's dial and on B under

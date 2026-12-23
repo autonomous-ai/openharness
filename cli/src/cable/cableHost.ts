@@ -61,7 +61,7 @@ import { APP_LIMIT, AppRings, DialRing, pagesOf, type RingRank } from './hosts/s
 import { FRONT_NONE } from './hosts/frontApp.js'
 import { deriveAnswerCard } from '../lib/deviceRecap.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
-import { isPersonDialog } from './dialogLines.js'
+import { dialTakes, isPersonDialog } from './dialogLines.js'
 import { capsLetters, type AppEntry, type AppList, type AppPick, type DialView, type HostAgent, type HostAgentState, type PaneSwitch, type PaneTell, type SendKind, type SwitchCause, type ViewCause } from './hosts/types.js'
 
 /** Which of an app's agents its ring lists while that app is shown and settled in front (Orca's worktree on screen), on
@@ -2231,12 +2231,12 @@ export function cableQuestionFor(
   const requestId = frame.payload?.requestId
   const questions = frame.payload?.questions
   if (typeof requestId !== 'string' || !requestId || !Array.isArray(questions)) return null
-  // A dialog the engine waits on (#5479): a code, which only the known ones pass. Another is no question with none to
-  // ask, so it is dropped whole rather than shown as an empty one.
+  // A dialog the engine waits on (#5479): a code, which only the known ones the dial takes pass. Another is no question
+  // with none to ask, so it is dropped whole rather than shown as an empty one.
   const dialog = frame.payload?.dialog
   // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
   if (dialog === undefined) return { agentId: frame.agentId, requestId, questions, ...(frame.payload?.queued === true && { queued: true as const }) }
-  return isPersonDialog(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
+  return isPersonDialog(dialog) && dialTakes(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 
 /**
