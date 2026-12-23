@@ -171,7 +171,7 @@ describe('messages sent as /clear gives the agent another conversation (#5748)',
     expect(t.said).toEqual([])
   })
 
-  it.each([['/clear', 'sent'], ['the first ask', 'unknown']])('the app that sent %s hears it is %s, and it is counted as before', async (content, state) => {
+  it.each([['/clear', 'sent'], ['the first ask', 'unknown'], ['/some/path/a.ts is broken', 'unknown']])('the app that sent %s hears it is %s, and it is counted as before', async (content, state) => {
     const { t, messageRequest, rebound } = build(), counted = vi.fn()
     messageRequest({ agentId: 'a1', content, messageId: 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a45' }, counted)
     await pass(PASTE_MS + 1)
@@ -260,5 +260,37 @@ describe('messages sent as /clear gives the agent another conversation (#5748)',
     const { t, rebound } = build()
     await rebound()
     expect(t).toMatchObject({ sent: [], box: '', dial: [] })
+  })
+
+  // Given back too, the person sent "never mind, keep it", and the agent got "delete the old table" first (#6057).
+  describe('one whose Enter was never taken waits in the prompt, and the app is told so', () => {
+    const never = async () => {
+      const run = build(), counted = vi.fn()
+      const send = () => run.messageRequest({ agentId: 'a1', content: 'delete the old table', messageId: 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a45' }, counted)
+      run.t.deaf = true
+      send()
+      await pass(20_000)
+      expect(run.t).toMatchObject({ sent: [], box: 'delete the old table', outcomes: ['in_prompt'] })
+      expect(run.t.said).toEqual(['The agent did not accept the message. Please try again.'])
+      expect(counted.mock.calls).toEqual([['not_submitted']])
+      run.t.deaf = false
+      return { ...run, send }
+    }
+
+    it('the next message sends it first, as it was told', async () => {
+      const { t, input } = await never()
+      input.submit('a1', 'the next ask')
+      await pass(20_000)
+      expect(t.sent).toEqual(['delete the old table', 'the next ask'])
+    })
+
+    it('a copy of it, sent when that word was lost, sends it by its one Enter', async () => {
+      const { t, input, send } = await never()
+      send()
+      await pass(2_000)
+      expect(t).toMatchObject({ sent: ['delete the old table'], box: '' })
+      input.onTurnStarted('a1', 'delete the old table')
+      expect(t.outcomes).toEqual(['in_prompt', 'sent'])
+    })
   })
 })

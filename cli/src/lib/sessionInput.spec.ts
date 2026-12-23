@@ -1,5 +1,6 @@
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
+import { appMessage } from '../testing/appMessage.js'
 import { readFileSync } from 'node:fs'
 import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
@@ -16,7 +17,7 @@ import { screenFor } from '../engines/screens.js'
 import { submissionFor } from '../engines/submissions.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 
-function session(engine: 'claude' | 'codex' | 'cursor' | 'commandcode' | 'openclaw' | 'terminal' = 'codex'): RegisteredSession {
+function session(engine: RegisteredSession['engine'] = 'codex'): RegisteredSession {
   return {
     schemaVersion: 2,
     active: true,
@@ -945,6 +946,25 @@ describe('SessionInputController', () => {
       await vi.advanceTimersByTimeAsync(200)
       expect(sendKey).not.toHaveBeenCalled()
       expect(onError).toHaveBeenCalledWith('s1', expect.stringContaining('did not accept'))
+      controller.forget('s1')
+    })
+
+    // "Refused", its text would be back in the app too, and sent a second time (#6057).
+    it.each<[string, () => string | null, string, string]>([
+      ['still in its box', () => readyPane('Say hello'), 'in_prompt', 'Your message still waits in OpenClaw\'s prompt. Press Enter in its terminal to send it, or clear it there.'],
+      ['still in its box, on a pane that cannot send', () => startingPane('Say hello'), 'in_prompt', 'Your message still waits in OpenClaw\'s prompt. Press Enter in its terminal to send it, or clear it there.'],
+      ['its box empty', () => readyPane(), 'unknown', 'The message delivery could not be confirmed. Check the agent before trying again.'],
+      ['its box holding other text', () => readyPane('my own words'), 'unknown', 'The message delivery could not be confirmed. Check the agent before trying again.'],
+      ['its pane not read', () => null, 'unknown', 'The message delivery could not be confirmed. Check the agent before trying again.'],
+    ])('an OpenClaw message given up is never told as refused: %s', async (_, pane, state, words) => {
+      vi.useFakeTimers()
+      const { controller, onError } = paneController(pane), { told, counted, receipt } = appMessage()
+
+      controller.submit('s1', 'Say hello', undefined, receipt)
+      await vi.advanceTimersByTimeAsync(181_000)
+      expect(told).toEqual([[state, words]])
+      expect(counted).toEqual(['not_submitted'])
+      expect(onError.mock.calls).toEqual([['s1', 'The agent did not accept the message. Please try again.']])
       controller.forget('s1')
     })
 
@@ -4005,6 +4025,7 @@ describe('a message the app gave an id', () => {
     taken('cancelled')
     taken('started')
     taken.waits!('too late')
+    taken.took!()
     expect(first.said).toEqual([['cancelled']])
     expect(controller.take('a1', message().receipt)).not.toBeNull()
   })
@@ -4060,9 +4081,6 @@ describe('a message the app gave an id', () => {
     ['its process ended while its reader started', 'runtime_gone', NOT_RUNNING, async t => { t.send(); await pass(10) }, 'claude', {
       validateRuntime: vi.fn<SessionInputDeps['validateRuntime']>().mockResolvedValueOnce(true).mockResolvedValue(false),
       engineStarting: () => new Promise(resolve => setTimeout(() => resolve(true), 10)) }],
-    ['its process ended before Enter was pressed again', 'runtime_gone', NOT_RUNNING, async t => { t.send(); await pass(60_000) }, 'claude', {
-      validateRuntime: vi.fn<SessionInputDeps['validateRuntime']>().mockResolvedValueOnce(true).mockResolvedValue(false),
-      capture: async () => claudeBox('hello') }],
     ['a dialog is open', 'held', 'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.',
       async t => { t.send(); await pass(0) }, 'claude', { inject: async () => terminalActionNotStarted('permission_open') }],
     ['its box went unread too long', 'held', 'Not sent: Claude Code\'s prompt can\'t be read and may hold an earlier message. Restart Claude Code, then send again.',
@@ -4071,8 +4089,6 @@ describe('a message the app gave an id', () => {
     ['typed, its Enter not pressed', 'withheld', 'Claude Code asked for permission just as your message was typed, so it was not sent; it waits in Claude Code\'s prompt. Answer the request in the app or in its terminal, then press Enter in its terminal to send the message, or clear it there.',
       async t => { t.send(); await pass(0) }, 'claude', { inject: async () => terminalEnterWithheld('permission_open') }],
     ['the paste failed', 'paste_failed', 'The message could not be delivered to the agent.', async t => { t.send(); await pass(0) }, 'claude', { inject: async () => false }],
-    ['it never left the composer', 'not_submitted', NOT_ACCEPTED, async t => { t.send(); await pass(120_000) }, 'claude', { capture: async () => claudeBox('hello') }],
-    ['Cursor never showed it', 'not_submitted', NOT_ACCEPTED, async t => { t.send(); await pass(60_000) }, 'cursor', { capture: undefined }],
     ['its pane could never send it', 'not_submitted', NOT_ACCEPTED, async t => { t.send(); await pass(PANE_WAIT_MAX_MS + 1_000) }, 'openclaw',
       { inject: async () => terminalActionNotStarted('openclaw_not_ready') }],
     ['the queue is full', 'queue_full', 'This agent already has too many queued messages. Try again after the current operation finishes.', t => {
@@ -4092,6 +4108,63 @@ describe('a message the app gave an id', () => {
     t.controller.forget('s1')
     await pass(1_000)
     expect(t.said).toHaveLength(1)
+  })
+
+  // Once typed, its words may be in the agent's prompt still, or with the agent. Told as refused, or as sent when nothing shows
+  // it, the person would send it twice or lose it.
+  describe('what the app hears of one that was typed, beside its count', () => {
+    const still = (name: string) => `Your message still waits in ${name}'s prompt. Press Enter in its terminal to send it, or clear it there.`
+    const maybe: SessionInputDeps['inject'] = async () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' })
+    /** One sent, then [drive]: its id is free again after each of these endings, and nothing more is said. */
+    const ended = async (engine: Parameters<typeof session>[0], over: Partial<SessionInputDeps>, drive: (t: Run) => unknown = () => pass(60_000)) => {
+      const t = setup(engine, over), { told, counted, receipt } = appMessage()
+      t.controller.submit('s1', 'hello', undefined, receipt)
+      await pass(0)
+      await drive(t)
+      const said = { told: [...told], counted: [...counted], errors: t.onError.mock.calls.map(([, words]) => words) }
+      expect(t.controller.take('s1', appMessage().receipt)).not.toBeNull()
+      t.controller.forget('s1')
+      await pass(1_000)
+      expect({ told, counted }).toEqual({ told: said.told, counted: said.counted })
+      return said
+    }
+
+    it.each<[string, Parameters<typeof session>[0], string]>([
+      ['Claude Code', 'claude', claudeBox('hello')],
+      ['Codex', 'codex', codexComposer('hello')],
+      ['Cursor', 'cursor', '→ hello\n\nAuto'],
+      ['Command Code', 'commandcode', '────\n❯ hello'],
+    ])('never taken, and read to be in the box still, it waits there: %s', async (name, engine, pane) => {
+      expect(await ended(engine, { capture: async () => pane })).toEqual({ told: [['in_prompt', still(name)]], counted: ['not_submitted'], errors: [NOT_ACCEPTED] })
+    })
+
+    it.each<[string, Parameters<typeof session>[0], (string | null)?]>([
+      ...(['opencode', 'kilo', 'pi', 'hermes', 'muse', 'amp', 'grok', 'agy', 'copilot'] as const).map((engine): [string, typeof engine, string] => [engine, engine, claudeBox('hello')]),
+      ['cursor, its pane not read', 'cursor', null],
+      ['codex, with nothing to read its pane', 'codex'],
+      ['commandcode, its words on screen and no box', 'commandcode', 'hello'],
+    ])('never seen taken, and its box not read, it is not known: %s', async (_how, engine, pane) => {
+      expect(await ended(engine, { capture: pane === undefined ? undefined : async () => pane }))
+        .toEqual({ told: [['unknown', NOT_CONFIRMED]], counted: ['not_submitted'], errors: [NOT_ACCEPTED] })
+    })
+
+    it('its process ended after the paste: it is not known', async () => {
+      const validateRuntime = vi.fn<SessionInputDeps['validateRuntime']>().mockResolvedValueOnce(true).mockResolvedValue(false)
+      expect(await ended('claude', { validateRuntime, capture: async () => claudeBox('hello') }))
+        .toEqual({ told: [['unknown', NOT_CONFIRMED]], counted: ['runtime_gone'], errors: [NOT_RUNNING] })
+    })
+
+    const permission = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'permission-claude.txt'), 'utf8')
+    it.each<[string, Parameters<typeof session>[0], (t: Run) => unknown, string?]>([
+      ['the running turn ended', 'claude', t => { t.controller.setTurnOpen('s1', true); t.controller.onTurnEnded('s1') }],
+      ['the next message was typed', 'claude', t => { t.controller.submit('s1', 'next'); return pass(0) }],
+      ['a delivery was typed', 'claude', t => { t.controller.submit('s1', 'next', 'd1'); return pass(0) }],
+      ['a permission is open', 'claude', () => pass(5_000), permission],
+      ['Command Code works', 'commandcode', () => pass(7_000), '❯ hello\n✧ Sculpting…  esc to interrupt • 59s\n────\n❯ Ask your question...'],
+      ['the first task is confirmed', 'openclaw', t => { t.controller.expectFirstTask('s1'); t.controller.firstTaskConfirmed('s1') }],
+    ])('a paste that only may have gone in is not known where any other was taken: %s', async (_how, engine, drive, pane = claudeBox('')) => {
+      expect(await ended(engine, { inject: maybe, capture: async () => pane }, drive)).toEqual({ told: [['unknown', NOT_CONFIRMED]], counted: ['taken'], errors: [] })
+    })
   })
 
   it('an agent closed while its message is being typed says one outcome, and its id is free', async () => {
@@ -4258,7 +4331,8 @@ describe('a message the app gave an id', () => {
       await pass(0)
       expect(t.said).toEqual([])
       t.controller.onTurnEnded('s1')
-      expect(t.said).toEqual([['taken']])
+      expect(t.said).not.toContainEqual(['took'])
+      expect(t.said.at(-1)).toEqual(['taken'])
       t.controller.forget('s1')
     })
   })
@@ -4287,6 +4361,44 @@ describe('a message the app gave an id', () => {
       t.controller.onTurnStarted('s1', prompt)
       await pass(0)
       expect(said).toEqual([...words.slice(1).map(() => [['taken']]), [['took'], ['prompt_mismatch']]])
+      t.controller.forget('s1')
+    })
+
+    const permission = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '__fixtures__', 'permission-claude.txt'), 'utf8')
+    /** The first was taken, its turn not seen yet: its words left the box, or a permission stands over it. */
+    const taken = async (pane = claudeBox('')) => {
+      const t = setup('claude', { capture: async () => pane }), [first] = await sendAll(t, ['one'])
+      await pass(19_000)
+      expect(first).toEqual([['taken']])
+      return t
+    }
+
+    it.each([['its words left the box', undefined], ['a permission is open', permission]])('one typed after the first was taken is sent, once: %s', async (_how, pane) => {
+      const t = await taken(pane), later = message('later')
+      t.controller.submit('s1', 'two', undefined, later.receipt)
+      await pass(0)
+      t.controller.onTurnStarted('s1', 'one')
+      await pass(0)
+      expect(later.said).toEqual([['took'], ['prompt_mismatch']])
+      t.controller.forget('s1')
+    })
+
+    it.each<[string, (t: Run) => unknown]>([
+      ['its turn began', t => t.controller.onTurnStarted('s1', 'one')],
+      ['a turn ended', t => t.controller.onTurnEnded('s1')],
+      ['the person stopped the agent', t => t.controller.cancelConfirmed('s1')],
+      // No turn may ever come to let it go: `/cost` starts none.
+      ['5 minutes passed', () => pass(5 * 60_000)],
+    ])('the first, taken, is let go once %s: its words begun again say nothing of a later message', async (_when, drive) => {
+      const t = await taken(), later = message('later')
+      await drive(t)
+      t.controller.setTurnOpen('s1', false)
+      await pass(1_000)
+      t.controller.submit('s1', 'three', undefined, later.receipt)
+      await pass(0)
+      t.controller.onTurnStarted('s1', 'one')
+      await pass(0)
+      expect(later.said).toEqual([['prompt_mismatch']])
       t.controller.forget('s1')
     })
 
@@ -4412,14 +4524,13 @@ describe('a message the app gave an id', () => {
       return said
     }
 
-    it.each<[string, Parameters<typeof session>[0], string, Partial<SessionInputDeps>, unknown[], ((t: Run) => unknown)?]>([
+    it.each<[string, Parameters<typeof session>[0], string, Partial<SessionInputDeps>, unknown[]]>([
       ['its menu is open', 'codex', '/model', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
       ['a view took the box\'s place', 'claude', '/config', { capture: async () => SETTINGS }, ['ambiguous', NOT_CONFIRMED]],
       ['it left a screen that shows no box', 'commandcode', '/model', { capture: async () => 'Pick a model' }, ['ambiguous', NOT_CONFIRMED]],
-      ['a turn ended that none saw begin', 'claude', '/compact', {}, ['turn_ended'], t => t.controller.onTurnEnded('s1')],
-      ['it closed its agent', 'claude', '/exit', {}, ['ambiguous'], t => t.controller.forget('s1')],
-    ])('whose Enter went in is sent, and counted as before: %s', async (_how, engine, content, over, counted, drive) => {
-      expect(await run(engine, content, over, drive)).toEqual([['took'], counted])
+      ['a plugin\'s, with words after it', 'codex', '/my-plugin:check_all the build', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
+    ])('whose Enter went in is sent, and counted as before: %s', async (_how, engine, content, over, counted) => {
+      expect(await run(engine, content, over)).toEqual([['took'], counted])
     })
 
     it('typed into a running turn it is told so once', async () => {
@@ -4432,7 +4543,7 @@ describe('a message the app gave an id', () => {
       t.controller.forget('s1')
     })
 
-    it.each<[string, Parameters<typeof session>[0], string, Partial<SessionInputDeps>, unknown[]]>([
+    it.each<[string, Parameters<typeof session>[0], string, Partial<SessionInputDeps>, unknown[], ((t: Run) => unknown)?]>([
       ['it is still in the box, under its suggestions', 'codex', '/model', { capture: async () => SUGGESTED }, ['ambiguous', NOT_CONFIRMED]],
       ['it never left the box', 'claude', '/model', { capture: async () => claudeBox('/model') }, ['not_submitted', NOT_ACCEPTED]],
       ['its screen is blank', 'claude', '/model', { capture: async () => '\n\n' }, ['ambiguous', NOT_CONFIRMED]],
@@ -4440,8 +4551,13 @@ describe('a message the app gave an id', () => {
       ['a paste that only may have gone in', 'codex', '/model', { capture: async () => MENU, inject: async () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }) },
         ['ambiguous', NOT_CONFIRMED]],
       ['any other message, with a menu open', 'codex', 'hello', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
-    ])('is not said to be sent when nothing shows it: %s', async (_how, engine, content, over, ending) => {
-      expect(await run(engine, content, over)).toEqual([ending])
+      ['one that begins with a path, with a menu open', 'codex', '/some/path/a.ts is broken', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
+      ['a turn ended that none saw begin', 'claude', '/compact', {}, ['turn_ended'], t => t.controller.onTurnEnded('s1')],
+      ['its agent was closed', 'claude', '/exit', {}, ['ambiguous'], t => t.controller.forget('s1')],
+    ])('is not said to be sent when nothing shows it: %s', async (_how, engine, content, over, ending, drive) => {
+      const said = await run(engine, content, over, drive)
+      expect(said).not.toContainEqual(['took'])
+      expect(said.at(-1)).toEqual(ending)
     })
   })
 })

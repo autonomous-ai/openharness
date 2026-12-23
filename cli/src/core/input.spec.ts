@@ -1048,6 +1048,7 @@ describe('what became of a message, told to the app that sent it', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
   const messageId = 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a45'
   const NOT_DELIVERED = 'The message could not be delivered to the agent.'
+  const NOT_CONFIRMED = 'The message delivery could not be confirmed. Check the agent before trying again.'
   const frame = (state: string, message?: string, agentId = 'a1') =>
     ({ type: 'message_outcome', agentId, dbSessionId: agentId, payload: { messageId, state, ...(message ? { message } : {}) } })
 
@@ -1183,9 +1184,10 @@ describe('what became of a message, told to the app that sent it', () => {
 
     it.each<[CloudResult, string, string?]>([
       [{ ok: true, detail: 'queued there' }, 'sent'],
-      // Off, failing, or slower than the core waits: it may have taken it.
-      [{ ok: false, error: 'SERVICE_UNAVAILABLE', detail: 'Not running here.' }, 'unknown', 'Not running here.'],
-      [{ ok: false, error: 'SERVICE_UNAVAILABLE' }, 'unknown'],
+      // Off, failing, or slower than the core or its service waits: it may have taken it, so its "Try again" is not said.
+      [{ ok: false, error: 'SERVICE_UNAVAILABLE', detail: 'Not running here. Try again in a moment.' }, 'unknown', NOT_CONFIRMED],
+      [{ ok: false, error: 'SERVICE_UNAVAILABLE' }, 'unknown', NOT_CONFIRMED],
+      [{ ok: false, error: 'UNREACHABLE', detail: 'It could not be reached. Try again.' }, 'unknown', NOT_CONFIRMED],
       [{ ok: false, error: 'STOPPED', detail: 'It is stopped.' }, 'refused', 'It is stopped.'],
       [{ ok: false, error: 'STOPPED' }, 'refused', NOT_DELIVERED],
     ])('%j is %s', async (result, state, words) => {
