@@ -432,7 +432,9 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Ends [job], whose time is over, for what its agent does now: it may have begun to ask since it was parked, or been
    *  answered. A turn that ends as it is looked at, a Now or a cancel goes first. */
   async function overdue(job: Job): Promise<void> {
-    const why = await asksNow(job) ? 'asks' : 'waited'
+    const why = await asksNow(job) ? 'asks' : 'waited', { agentId } = job.record
+    // A Now that is being written goes on with the switch; where it can't be written, its time is over all the same.
+    for (let going; (going = hurrying.get(agentId));) await going.catch(() => {})
     if (!job.parked) return
     job.parked = false
     return end(job, refused(job, why))
@@ -915,12 +917,13 @@ export function createSwitcher(deps: SwitchDeps): {
     }
   }
 
-  /** Closes the limit's menu, and says whether it did. At a stop a menu there that no form knows is told of, once a stop: more
-   *  than one switch can meet it. Away from one it may be any menu of the engine's. */
-  async function closeMenu({ row, stop: its }: Job): Promise<boolean> {
+  /** Closes the limit's menu, and says whether it did. Where the conversation ends at a stop, answered on its row or not, a menu
+   *  that no form knows is told of, once a stop: more than one switch can meet it. Elsewhere it may be any menu of the engine's,
+   *  also after the stop the switch was asked at. */
+  async function closeMenu({ row }: Job): Promise<boolean> {
     const menu = await door.closeLimitMenu(row)
     if (menu !== 'unknown') return menu === 'closed'
-    const stop = its ?? await lastTurn(row).then(standsAt).catch((error: unknown) => {
+    const stop = await lastTurn(row).then((last) => last?.stop, (error: unknown) => {
       log(`[accounts] ${row.engine} turn not read · ${errorKind(error)}`)
       return null
     })
