@@ -295,6 +295,13 @@ describe('a reason a receiving computer writes, by its code (#5463)', () => {
     }
   })
 
+  it('an engine with no messages hook has codes of its own, whose words name no tool call (#6050)', () => {
+    expect(shownReason({ state: 'queued', code: 'AGENT_IN_TURN' })).toBe('working: arrives when its turn ends')
+    expect(shownReason({ state: 'queued', code: 'NEWS_UNTIL_READ' })).toBe('news: arrives when it reads its messages; it starts no turn')
+    // Neither first clause says why it waited, as with the hook's own two.
+    for (const waited of ['working: arrives when its turn ends', 'news: arrives when it reads its messages; it starts no turn']) expect(expiredReason(waited)).toBe('Not delivered in 7 days.')
+  })
+
   it('a code it does not know reads as refused when failed and as nothing otherwise, never as the code; none reads nothing', () => {
     for (const code of ['NO_SUCH_CODE', 'TELL_OFF', 'MESSAGES_OFF']) {
       expect(shownReason({ state: 'failed', code })).toBe(lineOf(MESSAGE_LINES, 'REFUSED'))
