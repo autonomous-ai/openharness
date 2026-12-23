@@ -1594,6 +1594,25 @@ describe('an account removed, with agents on it', () => {
     expect(await remove()).toEqual({ error: 'IN_USE', agents: ['one'] })
     go()
   })
+
+  // Codex's own count of how its switch went back, beside the switch's end and its why (#5900).
+  it('a Codex agent whose engine starts again on its own account went back, and is counted so once', async () => {
+    const cx = await codexAccount('cx'), transcriptPath = join(home, '.codex', ROLLOUT)
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, rollout(CODEX_ID))
+    const row = { agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: join(home, '.codex'), claudeHome: null, transcriptPath,
+      model: null, registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
+    all.push(row)
+    begin({ restart: async ({ row: { agentId }, home: to, sessionId }) => { restarts.push([agentId, to]); return { ran: 'old', sessionId } } })
+    service.tell({ kind: 'running', session: row })
+    expect(await service.ask('accounts_switch', { agentId: 'codex', to: codexIdOf('cx') })).toEqual({ state: 'moving' })
+    const ends = () => counted.filter((metric) => metric.startsWith('account_switch_') || metric.startsWith('account_codex_'))
+    await soon(() => expect(ends()).toHaveLength(3))
+    await settled()
+    expect(restarts).toEqual([['codex', cx]])
+    expect(ends().toSorted()).toEqual(['account_codex_went_back_launch', 'account_switch_codex_tap_went_back', 'account_switch_refused_went_back'])
+    for (const metric of ends()) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
+  })
 })
 
 describe("the account's own people alone", () => {
