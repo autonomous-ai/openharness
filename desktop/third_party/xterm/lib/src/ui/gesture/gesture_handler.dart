@@ -182,8 +182,9 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     );
     _tellProgram(TerminalMouseButtonState.up, at ?? last);
     // Again as the button comes up: a field that had the keyboard, as the
-    // host's Find bar, gave it up at the press, after the request above.
-    terminalView.focusForProgramPress();
+    // host's Find bar, gave it up at the press, after the request above. Not
+    // for a pointer that was lost: nobody let go there.
+    if (at != null) terminalView.focusForProgramPress();
   }
 
   CellOffset _cellAt(Offset global) =>
