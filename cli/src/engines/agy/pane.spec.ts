@@ -187,6 +187,15 @@ describe('what only looks like agy\'s box', () => {
       .toEqual({ pane: DIALOG, teamHold: 'team_waiting_user', messageHold: 'prompt_hidden' })
   })
 
+  // An open list ends on the same keys as these, and `popup_open` lets the Enter through, which would answer.
+  it.each([
+    ['trust-110x32', 'prompt_hidden'], ['sign-in-110x32', 'prompt_hidden'], ['model-picker-110x32', 'prompt_hidden'],
+    ['question-110x32', 'question_open'], ['permission-110x32', 'permission_open'],
+  ])('%s under a box whose draft would open a list, left by an agy before it', (name, messageHold) => {
+    const before = fixture('draft-slash-two-rows-110x40').trimEnd()
+    expect(read([before, fixture(name)].join('\n'))).toEqual({ pane: DIALOG, teamHold: 'team_waiting_user', messageHold })
+  })
+
   it('a box or a dialog left on screen by an agy that ended, a shell prompt under it', () => {
     const ended = { pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: 'prompt_hidden' }
     const prompt = 'user@computer project % '
