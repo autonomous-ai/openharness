@@ -31,9 +31,7 @@ it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell
     // Which words depends on whether the core has closed the row by then.
     expect((await asked.send('exit'))()).toEqual([['message_outcome', 'sent', undefined]])
     await until('the shell to end', () => client.frames.some((frame) => frame.type === 'terminal_closed'), 30_000)
-    const told = (await asked.send('dir'))()
-    expect(told[0]).toEqual(['message_outcome', 'refused', expect.stringMatching(/^(?:Not sent: this terminal has ended\. Open a new one|This harness is no longer available)\.$/)])
-    expect(told[1]).toEqual(['error', undefined, told[0][2]])
+    expect(await asked.refused('dir')).toMatch(/^(?:Not sent: this terminal has ended\. Open a new one|This harness is no longer available)\.$/)
     client.close()
   } finally {
     await d.close()

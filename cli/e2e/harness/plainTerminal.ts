@@ -66,6 +66,15 @@ export class PlainTerminal {
     return () => this.client.frames.slice(from).filter((frame) => ['message_outcome', 'error'].includes(frame.type) && frame.agentId === this.id)
       .map((frame) => [frame.type, frame.payload?.state, frame.payload?.message])
   }
+
+  /** One that is refused: the words the app is told, once with its outcome and once as the error an older app reads. */
+  async refused(content: string): Promise<string> {
+    const told = await this.send(content)
+    await until('the error of a refused message', () => told().length > 1)
+    const words = told()[0][2]!
+    expect(told()).toEqual([['message_outcome', 'refused', words], ['error', undefined, words]])
+    return words
+  }
 }
 
 /** [command] writes `asking` to `answers`, asks two questions, and writes each answer: the message's Enter is its only one. */

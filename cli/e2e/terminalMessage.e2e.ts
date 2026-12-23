@@ -39,8 +39,7 @@ describe.skipIf(process.platform === 'win32').each(['/bin/zsh', '/bin/bash'])('a
     await d.tmux.run('set-option', '-p', '-t', tmuxPane, 'remain-on-exit', 'on')
     expect((await asked.send('exit'))()).toEqual([['message_outcome', 'sent', undefined]])
     await until('the shell to end', async () => await d.tmux.run('display-message', '-p', '-t', tmuxPane, '#{pane_dead}') === '1')
-    const words = 'Not sent: this terminal has ended. Open a new one.'
-    expect((await asked.send('ls'))()).toEqual([['message_outcome', 'refused', words], ['error', undefined, words]])
+    expect(await asked.refused('ls')).toBe('Not sent: this terminal has ended. Open a new one.')
     client.close()
   })
 })

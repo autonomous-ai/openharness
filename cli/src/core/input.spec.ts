@@ -63,7 +63,7 @@ function deps(over: Partial<InputDeps> = {}) {
       submitTerminalAction: vi.fn(async (id: string, text: string) => { calls.push(`submit ${id} ${text}`); return ok }),
       keyTerminalAction: vi.fn(async (id: string, key: string) => { calls.push(`key ${id} ${key}`); return ok }),
       pinTerminalControl: vi.fn(() => () => { calls.push('unpin') }),
-      terminalShell: vi.fn(async () => 'unknown' as const),
+      terminalShell: async () => 'unknown',
     },
     deliveries: {
       settled: vi.fn((event: SessionInputDelivery) => { calls.push(`delivery settled ${event.deliveryId}`) }),
@@ -1237,7 +1237,7 @@ describe('a person\'s message to a plain Terminal', () => {
   const NOT_DELIVERED = 'The message could not be delivered to the agent.'
   const NOT_CONFIRMED = 'The message delivery could not be confirmed. Check the agent before trying again.'
   const ENDED = 'Not sent: this terminal has ended. Open a new one.'
-  const ASKING = 'Terminal is asking you a question. Answer it first, in the app or in its terminal, then send the message again.'
+  const ASKING = 'Terminal is asking for permission. Answer it first, in the app or in its terminal, then send the message again.'
   const outcome = (state: string, message?: string, n = 1) => ({ type: 'message_outcome', agentId: 'sh', dbSessionId: 'sh', payload: { messageId: uuid(n), state, ...(message ? { message } : {}) } })
   const error = (message: string) => ({ type: 'error', agentId: 'sh', dbSessionId: 'sh', payload: { message } })
   const pane1: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }, pane2: TerminalRuntimeRef = { backend: 'tmux', paneId: '%2' }
@@ -1398,7 +1398,7 @@ describe('a person\'s message to a plain Terminal', () => {
   })
 
   it('a dialog opened once it is typed keeps its Enter from being pressed, then or later', async () => {
-    const t = terminal(), words = 'Not sent: Terminal asked you a question first. Answer it, then press Enter in its terminal to send your message, or clear it there.'
+    const t = terminal(), words = 'Not sent: Terminal asked for permission first. Answer it, then press Enter in its terminal to send your message, or clear it there.'
     t.pasted = async () => { t.screen = CLAUDE_PERMISSION }
     t.send('ls')
     await minute()

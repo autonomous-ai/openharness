@@ -1,8 +1,8 @@
-import type { AgentEngine } from '../engines/types.js'
+import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import { errorKind } from './log.js'
 import type { RegisteredSession } from './registry.js'
 import { TERMINAL_UNAVAILABLE_CODE, type TerminalBackend, type TerminalBackendPrepared } from './terminalBackend.js'
-import { processIdentityKey, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
+import { primaryRuntime, processIdentityKey, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import {
   TERMINAL_LEASE_REFUSED,
   terminalActionNotStarted,
@@ -52,6 +52,10 @@ function primaryPlacement(session: Pick<RegisteredSession, 'runtimes' | 'primary
 function runtimeGeneration(session: Pick<RegisteredSession, 'engine' | 'processIdentity' | 'runtimes' | 'primaryRuntimeKey'>): string {
   const process = session.processIdentity ? processIdentityKey(session.engine, session.processIdentity) : ''
   return `${process}\u0000${primaryPlacement(session)}\u0000${session.runtimes.map(terminalPlacementKey).sort().join('\u0001')}`
+}
+
+function leaseOf(session: RegisteredSession, runtime: TerminalRuntimeRef): TerminalControlLease {
+  return { agentId: session.agentId, runtime, placementKey: terminalPlacementKey(runtime), generation: runtimeGeneration(session) }
 }
 
 const LEGACY_KEYS: Record<string, TerminalLogicalKey> = {
@@ -209,19 +213,22 @@ export class TerminalBackendCoordinator {
     if (!session.active) return { state: 'failed', reason: 'terminal agent is dormant' }
     for (const runtime of this.orderedRuntimes(session)) {
       const validation = await this.validateRuntime(this.backendFor(runtime)!, runtime, session)
-      if (validation.state === 'alive') {
-        return {
-          state: 'succeeded',
-          value: {
-            agentId: session.agentId,
-            runtime,
-            placementKey: terminalPlacementKey(runtime),
-            generation: runtimeGeneration(session),
-          },
-        }
-      }
+      if (validation.state === 'alive') return { state: 'succeeded', value: leaseOf(session, runtime) }
     }
     return { state: 'failed', reason: 'no terminal runtime could be leased' }
+  }
+
+  /**
+   * The shell of a plain Terminal, leased for a person's message to it and nothing else (terminals/control.ts
+   * `terminalShell`): no engine runs there, so `validate`, and every write that asks for it, finds it gone. Never an
+   * agent's. `ended` is known; `unknown`, a pane that could not be asked for, is no reason to write.
+   */
+  async leaseShell(session: RegisteredSession): Promise<TerminalControlLease | 'ended' | 'unknown'> {
+    if (!isTerminalEngine(session.engine)) return 'unknown'
+    const runtime = primaryRuntime(session)
+    const pane = await this.backendFor(runtime)?.paneState(runtime) ?? 'unknown'
+    if (pane === 'unknown') return pane
+    return pane === 'gone' || pane.dead ? 'ended' : leaseOf(session, runtime)
   }
 
   leaseIsCurrent(lease: TerminalControlLease, session: RegisteredSession): boolean {
