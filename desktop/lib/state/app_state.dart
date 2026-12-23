@@ -303,7 +303,7 @@ class AgentProfile {
     this.paused = false,
   });
 
-  /// The account's Swarm profile id ([swarmProfileId]): what `usage_read` and the current-account check use.
+  /// The account's id ([accountId]): what `usage_read` and the current-account check use.
   final String id;
 
   /// What [AppNotifier.changeAgent] is given: the folder, or `'default'` for the default account.
@@ -15387,7 +15387,7 @@ class AppNotifier extends ChangeNotifier {
     await roster;
     final rows = reply['profiles'];
     if (rows is! List) return const [];
-    final defaultId = swarmProfileId(machineId, engine, 'default');
+    final defaultId = accountId(engine, 'default');
     final listed = [
       for (final row in rows)
         if (row is Map && row['path'] is String)
@@ -15407,9 +15407,11 @@ class AppNotifier extends ChangeNotifier {
             return (
               path: path,
               label: row['label'] as String? ?? path,
+              // System default keeps the id its daemon sends: one that made ids with a machine id still knows it
+              // by that one.
               id: isDefault
-                  ? defaultId
-                  : (rowId ?? swarmProfileId(machineId, engine, path)),
+                  ? (rowId == null || legacy ? defaultId : rowId)
+                  : (rowId ?? accountId(engine, path)),
               isDefault: isDefault,
               legacy: legacy,
             );

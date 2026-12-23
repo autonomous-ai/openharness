@@ -57,6 +57,20 @@ describe('harness computer-use', () => {
     expect(run([], { env: { CLAUDECODE: '1' } })).toBe(0)
   })
 
+  it('names the agent it refuses as it is: no bidi override, no zero-width mark (#6008)', () => {
+    expect(run(['on'], { env: { AI_AGENT: 'sp\u202Eare\u200B' } })).toBe(5)
+    expect(lines.err.join('\n')).toMatch(/may not turn computer use on or off/)
+    expect(lines.err.join('\n')).not.toMatch(/[\u200B\u202E]/)
+  })
+
+  it('says why a file it cannot read is not read on one line: a line break in a server\'s name adds no line (#6008)', () => {
+    writeFileSync(join(dataDir, 'mcp-servers.json'), JSON.stringify({ servers: { 'x\u202E\nNext: rm': { command: 'y' } } }), { mode: 0o600 })
+    expect(run([])).toBe(1)
+    expect(run(['on'])).toBe(1)
+    expect(lines.err).toHaveLength(2)
+    for (const line of lines.err) expect(line).toMatch(/^(Not read, so no agent gets them|Fix or remove it first): [^\n\u202E]*x Next: rm: a name is a-z[^\n]*$/)
+  })
+
   it('says a computer without them has none', () => {
     expect(run(['on'], { exists: () => false })).toBe(1)
     expect(lines.err.join('\n')).toContain('Harness OS')

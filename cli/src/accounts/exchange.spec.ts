@@ -96,7 +96,7 @@ function computer(id: string, over: (self: Computer) => Partial<ExchangeDeps> = 
   const home = join(root, id, 'home'), data = join(root, id, 'data')
   mkdirSync(home, { recursive: true }); mkdirSync(data, { mode: 0o700 })
   const self = { id, signed: [], state: 'ready', skew: 0 } as unknown as Computer
-  self.store = createAccountStore(data, { machineId: id, now: () => now + self.skew, home, env: async () => ({}) })
+  self.store = createAccountStore(data, { now: () => now + self.skew, home, env: async () => ({}) })
   computers.set(id, self)
   pins.set(id, { machineId: id, pub: 'made-up', label: id, linkedAt: NOW })
   self.exchange = createExchange({ ...depsOf(self), ...over(self) })
@@ -154,7 +154,7 @@ describe('a change made here', () => {
     for (const name of ['work', 'home']) {
       const path = join(root, 'studio', 'home', name)
       mkdirSync(path)
-      await linkClaudeProfile(path, 'studio')
+      await linkClaudeProfile(path)
     }
     await studio.store.look()
     const id = (name: string) => studio.store.list('claude').find(({ home }) => home !== null && basename(home) === name)!.id
@@ -782,7 +782,7 @@ describe('what crosses between computers', () => {
     for (const self of [studio, macbook]) {
       const path = join(root, self.id, 'home', 'work')
       mkdirSync(path)
-      await linkClaudeProfile(path, self.id)
+      await linkClaudeProfile(path)
       await self.store.look()
       const id = self.store.list('claude')[1].id
       const shared = await self.store.setKey(id, W)

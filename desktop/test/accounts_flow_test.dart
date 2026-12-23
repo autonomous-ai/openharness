@@ -1567,7 +1567,7 @@ void main() {
   testWidgets(
     'a pane goes on with another account from its model chip, and new agents from Models',
     (tester) async {
-      final own = swarmProfileId('studio', 'claude', 'default');
+      final own = accountId('claude', 'default');
       final studio = _Computer(
         'studio',
         claude: [

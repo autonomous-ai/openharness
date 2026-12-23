@@ -12,7 +12,6 @@ import { createFolders } from './folders.js'
 import { createProfileLists } from './profileLists.js'
 import { createAccountStore } from './store.js'
 
-const MACHINE = 'machine-1'
 
 let root = '', home = '', data = ''
 
@@ -30,11 +29,11 @@ afterEach(() => {
 })
 
 it.each(['claude', 'codex'] as const)('%s: a made folder is on the list before make answers', async (engine) => {
-  const store = createAccountStore(data, { machineId: MACHINE, now: Date.now, home, env: async () => ({}) })
+  const store = createAccountStore(data, { now: Date.now, home, env: async () => ({}) })
   const launch = { HOME: home, CODEX_HOME: join(home, '.codex') }
   const folders = createFolders({
     store, dataDir: data, home, env: async () => launch, shellAnswers: async () => true,
-    lists: createProfileLists({ machineId: () => MACHINE, own: () => true, accountHomes: store.homes }),
+    lists: createProfileLists({ own: () => true, accountHomes: store.homes }),
     // A make signs nobody in or out, and reads no identity.
     door: { endSignIn: () => Promise.reject(new Error('not asked')), signInStands: () => Promise.reject(new Error('not asked')) },
     identities: { read: () => Promise.reject(new Error('not asked')) },

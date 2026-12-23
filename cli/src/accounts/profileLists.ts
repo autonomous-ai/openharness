@@ -50,7 +50,6 @@ const LIB: ProfileListFunctions = {
 }
 
 export interface ProfileListsDeps {
-  machineId: () => string
   /** Who may ask any of them: the accounts service's gate for the person's own (services/accounts.ts `ownAccount`). */
   own: (asker: Asker) => boolean
   /** Every path an account record of [engine] holds, made or the person's, in any state (store.ts `homes`). */
@@ -59,7 +58,7 @@ export interface ProfileListsDeps {
   lib?: Partial<ProfileListFunctions>
 }
 
-export function createProfileLists({ machineId, own, accountHomes, lib: given = {} }: ProfileListsDeps): ProfileLists {
+export function createProfileLists({ own, accountHomes, lib: given = {} }: ProfileListsDeps): ProfileLists {
   const lib = { ...LIB, ...given }
   let last: Promise<unknown> = Promise.resolve()
   /** One change of a list at a time: each reads what the one before it wrote. */
@@ -68,7 +67,7 @@ export function createProfileLists({ machineId, own, accountHomes, lib: given = 
     last = done.catch(() => {})
     return done
   }
-  const linkClaude = (path: string) => inTurn(() => lib.linkClaude(path, machineId()))
+  const linkClaude = (path: string) => inTurn(() => lib.linkClaude(path))
   const linkCodex = (path: string) => inTurn(() => lib.linkCodex(path))
   async function unlink(engine: AccountEngine, path: string): Promise<void> {
     await inTurn(() => engine === 'claude' ? lib.unlinkClaude(path) : lib.unlinkCodex(path))
@@ -99,22 +98,22 @@ export function createProfileLists({ machineId, own, accountHomes, lib: given = 
       // CLAUDE_CONFIG_DIR folders, with their ids and labels.
       ...owned('claude_profiles_list', async ({ observedPaths }) => {
         try {
-          return { profiles: await lib.listClaude(paths(observedPaths), { machineId: machineId() }) }
+          return { profiles: await lib.listClaude(paths(observedPaths)) }
         } catch {
           return { error: 'CLAUDE_PROFILES_FAILED' }
         }
       }),
       ...owned('claude_profile_link', ({ path }) => linkClaude(typeof path === 'string' ? path : '')),
       ...unlinked('claude'),
-      // CODEX_HOME folders, each with its account's one id: the default's is shared with the machine report, and it is
-      // marked, as Claude's is.
+      // CODEX_HOME folders, each with its account's one id, as the accounts and the apps name it; the default is marked,
+      // as Claude's is.
       ...owned('codex_profiles_list', async ({ observedPaths }) => {
         try {
           const { profiles } = await lib.listCodex(paths(observedPaths), undefined, Date.now() + LIST_MS)
-          const standard = await codexDefault(), machine = machineId()
+          const standard = await codexDefault()
           return { profiles: profiles.map((profile) => profile.path === standard
-            ? { ...profile, id: profileId(machine, 'codex', 'default'), default: true }
-            : { ...profile, id: profileId(machine, 'codex', profile.path) }) }
+            ? { ...profile, id: profileId('codex', 'default'), default: true }
+            : { ...profile, id: profileId('codex', profile.path) }) }
         } catch {
           return { error: 'CODEX_PROFILES_FAILED' }
         }

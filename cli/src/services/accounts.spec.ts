@@ -150,7 +150,7 @@ const link = async (name: string): Promise<void> => {
     mkdirSync(join(home, '.claude', part), { recursive: true })
     symlinkSync(join(home, '.claude', part), join(made, part), 'junction')
   }
-  await linkClaudeProfile(made, '')
+  await linkClaudeProfile(made)
 }
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
@@ -275,7 +275,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       door: {
         usage: async (_engine, id, asked) => {
           usageAsked.push([id, asked])
-          return usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null
+          return usage[Object.keys(usage).find((name) => idOf(name) === id) ?? ''] ?? null
         },
         endSignIn: async () => {},
         signInStands: async () => stands,
@@ -300,8 +300,8 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
     tell: (event) => { serving.run(mine, () => { tell(event) }) }, published,
   }
 }
-const idOf = (name: string, machineId = ''): string => name.endsWith(' default')
-  ? profileId(machineId, name.split(' ')[0] as AccountEngine, 'default') : profileId(machineId, 'claude', join(places(), name))
+const idOf = (name: string): string => name.endsWith(' default')
+  ? profileId(name.split(' ')[0] as AccountEngine, 'default') : profileId('claude', join(places(), name))
 const claude = (list: Json): Json => list.engines[0]
 const list = async (service: Service, payload: Json = {}): Promise<Json> => claude(await service.ask('accounts_list', payload))
 const rows = (engine: Json, ...fields: string[]) => engine.accounts.map((row: Json) => fields.map((field) => row[field]))
@@ -329,9 +329,10 @@ describe('the list', () => {
     }] })
   })
 
-  it("names the accounts by the core's own machine id, as usage_read knows them", async () => {
+  // The apps name System default by this id with no machine id; the core's process has one (#5962).
+  it.each(['machine-1', ''])('accounts_list names System default by 94f419e212902b56 whatever machine id the core has (%j)', async (machineId) => {
     await link('work')
-    expect(rows(await list(started({}, 'windows-1')), 'id')).toEqual([[idOf('claude default', 'windows-1')], [idOf('work', 'windows-1')]])
+    expect(rows(await list(started({}, machineId)), 'id')).toEqual([['94f419e212902b56'], [profileId('claude', join(places(), 'work'))]])
   })
 
   it("takes no reading for an account's that is another's", async () => {
@@ -1002,8 +1003,8 @@ describe('an account', () => {
     expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id', 'made')).toEqual([[idOf('claude default'), false], [account.id, true]])
     // A folder of the person's, as an earlier release linked it, until the start's walk takes it off the list.
     const mine = ofHome('mine')
-    await linkClaudeProfile(mine, '')
-    expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id', 'made')[2]).toEqual([profileId('', 'claude', mine), false])
+    await linkClaudeProfile(mine)
+    expect(rows(claude(await service.ask('accounts_list', {}, asker)), 'id', 'made')[2]).toEqual([profileId('claude', mine), false])
     await unlinkClaudeProfile(mine)
     // Its sign-out is folders.spec's: here its folder is gone, which wants none.
     rmSync(account.home, { recursive: true })
@@ -1074,7 +1075,7 @@ describe('an account', () => {
       expect(await isAnothers()!(folder!)).toBe(refused)
       // Forgotten, as a store read afresh says.
       const known = async (): Promise<boolean> => {
-        const fresh = createAccountStore(join(root, 'data'), { machineId: '', now: Date.now, home, env: async () => ({}) })
+        const fresh = createAccountStore(join(root, 'data'), { now: Date.now, home, env: async () => ({}) })
         await fresh.look()
         return fresh.list('claude').some((each) => each.id === id)
       }
@@ -1215,7 +1216,7 @@ describe('an account removed, with agents on it', () => {
   const CLAUDE_ID = '00000000-0000-4000-8000-000000000001', CODEX_ID = '01a20001-1111-7222-8333-444455556666'
   const ROLLOUT = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`
   const codexPlaces = (): string => harnessPath('codex-profiles', home)
-  const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('', 'codex', join(codexPlaces(), name))
+  const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('codex', join(codexPlaces(), name))
   /** A Codex account as this release makes one. */
   const codexAccount = async (name: string): Promise<string> => {
     const path = join(codexPlaces(), name)
@@ -1582,14 +1583,17 @@ describe("the account's own people alone", () => {
 })
 
 describe('the lists of the folders linked by hand (#5896)', () => {
-  it('answers the four profile requests as the models service did', async () => {
+  // The apps compute these ids from the folders with no machine id; the core's process has one (#5962).
+  it.each(['machine-1', ''])('answers the four profile requests as the models service did, one id per folder whatever machine id the core has (%j)', async (machineId) => {
     // The core never answers here: the start's walk, which takes a folder of the person's off the list, is not this case's.
-    const service = started({ connected: new Promise(() => {}) }, 'machine-1'), work = ofHome('work')
-    const profile = { id: profileId('machine-1', 'claude', work), path: work, label: 'work' }
+    const service = started({ connected: new Promise(() => {}) }, machineId), work = ofHome('work')
+    const profile = { id: profileId('claude', work), path: work, label: 'work' }
     expect(await service.ask('claude_profile_link', { path: work })).toEqual({ profile })
-    expect((await service.ask('claude_profiles_list', { observedPaths: [7] })).profiles).toContainEqual(profile)
+    const { profiles } = await service.ask('claude_profiles_list', { observedPaths: [7] })
+    expect(profiles).toContainEqual(profile)
+    expect(profiles).toContainEqual(expect.objectContaining({ id: '94f419e212902b56', default: true }))
     expect(await service.ask('codex_profile_link', { path: work })).toEqual({ profile: { path: work, label: 'work' } })
-    expect((await service.ask('codex_profiles_list')).profiles).toContainEqual({ path: work, label: 'work', id: profileId('machine-1', 'codex', work) })
+    expect((await service.ask('codex_profiles_list')).profiles).toContainEqual({ path: work, label: 'work', id: profileId('codex', work) })
     expect(await service.ask('claude_profile_link', { path: join(root, 'gone') })).toEqual({ error: 'NOT_FOUND' })
     // The person's alone, as accounts_list is: not another account this computer is shared with, though it is an owner here.
     expect(await service.ask('codex_profiles_list', {}, { local: false, owner: false })).toEqual({ error: 'OWNER_REQUIRED' })
@@ -1601,7 +1605,7 @@ describe('the lists of the folders linked by hand (#5896)', () => {
     await link('work')
     const service = started({ connected: new Promise(() => {}) }), work = join(places(), 'work'), hand = ofHome('hand')
     await isUp(service)
-    await linkClaudeProfile(hand, '')
+    await linkClaudeProfile(hand)
     expect(await service.ask('claude_profile_unlink', { path: work })).toEqual({ error: 'ACCOUNT_FOLDER' })
     expect(await service.ask('claude_profile_unlink', { path: hand }, { local: false, owner: true })).toEqual({ error: 'OWNER_REQUIRED' })
     expect(JSON.parse(readFileSync(LINKED_FILE, 'utf8'))).toEqual([work, hand])
@@ -1615,7 +1619,7 @@ describe('at its start, what an earlier release left (#5896)', () => {
     const mine = ofHome('mine'), projects = join(mine, 'projects')
     mkdirSync(join(home, '.claude', 'projects'), { recursive: true })
     symlinkSync(join(home, '.claude', 'projects'), projects, 'junction')
-    await linkClaudeProfile(mine, '')
+    await linkClaudeProfile(mine)
     let all = [{ agentId: 'a1', engine: 'claude', sessionId: null, claudeHome: mine, transcriptPath: null, registeredAt: 1, active: false } as unknown as AgentView]
     // Whether its links were there still as it was moved.
     const moved: [string, boolean][] = []
@@ -4272,7 +4276,7 @@ describe('an open choice, on an idle computer whose Codex sign-ins can\'t be rea
     folder('.codex')
     const second = join(harnessPath('codex-profiles', home), 'second')
     mkdirSync(second, { recursive: true })
-    linkCodexProfile(second)
+    await linkCodexProfile(second)
     onTestFinished(() => { rmSync(CODEX_LINKED, { force: true }) })
     // Known as the agent stopped: then neither folder can be told.
     people = { 'codex default': signedIn(X), second: { state: 'unknown' } }

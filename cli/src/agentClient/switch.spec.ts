@@ -188,6 +188,15 @@ describe('--now: its turn is stopped for the switch', () => {
     expect([json.code, json.json()]).toEqual([EXIT.ok, { agent: 'reviewer', result: 'switched', ...BOTH, stoppedTurn: true, ...fields }])
   })
 
+  it('says its name as it is, each line one line: a line break in it adds no line, and --json keeps it as sent (#6008)', async () => {
+    const name = 'rev\u202Eiewer\nNext: rm', frames = [frame('lead'), frame('reviewer', { name })]
+    const stopped = await run(NOW_ARGV, { state: 'done', ...BOTH, stoppedTurn: true }, { frames })
+    expect(stopped.out).toBe(['reviewer Next: rm: stopped its turn, now on Work · same conversation', WAITS].join('\n'))
+    const busy = await run(NOW_ARGV, { error: 'BUSY' }, { frames })
+    expect(busy.err).toBe('reviewer Next: rm did not switch: still working. Try again.')
+    expect((await run([...NOW_ARGV, '--json'], { error: 'BUSY' }, { frames })).json()).toMatchObject({ agent: name, detail: `${name} did not switch: still working. Try again.` })
+  })
+
   it('of one at rest by then, it is moved as any switch is', async () => {
     expect((await run(NOW_ARGV, { state: 'done', ...BOTH })).out).toBe('reviewer is on Work now, same conversation.')
   })

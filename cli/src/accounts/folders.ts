@@ -30,6 +30,7 @@ import { unlinkHarnessLinks } from './harnessLinks.js'
 import type { ProfileLists } from './profileLists.js'
 import type { Stays } from './stoppedToDefault.js'
 import { prepareSetup } from './setup.js'
+import { setupRecordFile } from './setupRecords.js'
 import { isOne, see, type AccountStore } from './store.js'
 import type { Account, AccountEngine, Identity } from './types.js'
 
@@ -501,7 +502,7 @@ export function createFolders({
   }
 
   /** The record of its setup is kept with the account, not with the folder. */
-  const forgetSetup = ({ id, engine }: Pick<Account, 'id' | 'engine'>): Promise<void> => rm(join(dataDir, 'accounts-setup', `${id}.json`), { force: true })
+  const forgetSetup = ({ id, engine }: Pick<Account, 'id' | 'engine'>): Promise<void> => rm(setupRecordFile(dataDir, id), { force: true })
     .catch((error) => log(`[accounts] ${engine} setup record not deleted · ${errorKind(error)}`))
 
   async function takeUnusedOne(id: string, rows: readonly AgentView[]): Promise<void> {

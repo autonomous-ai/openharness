@@ -40,7 +40,6 @@ const { fakeEngineShim } = await import('../../e2e/harness/daemon.js' as string)
 }
 
 const ENGINES = ['claude', 'codex'] as const
-const MACHINE = 'machine-1'
 const EMAIL = 'someone@example.invalid'
 const VARIABLE = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' } as const
 const SYSTEM_PATH = process.platform === 'win32' ? [dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')] : ['/usr/bin', '/bin']
@@ -104,11 +103,11 @@ function install(engine: AccountEngine, script: string): void {
   writeFileSync(join(root, 'bin', `${engine}.cmd`), shim.replace('node_modules\\@openai\\codex\\bin\\codex.js', `${engine}.js`))
 }
 
-const newStore = (): AccountStore => createAccountStore(data, { machineId: MACHINE, now: Date.now, home, env: async () => ({}) })
+const newStore = (): AccountStore => createAccountStore(data, { now: Date.now, home, env: async () => ({}) })
 
 /** The lists' answer to a link, by the code they link with. */
 async function link(engine: AccountEngine, path: string) {
-  const linked = engine === 'claude' ? await linkClaudeProfile(path, MACHINE) : await linkCodexProfile(path)
+  const linked = engine === 'claude' ? await linkClaudeProfile(path) : await linkCodexProfile(path)
   return 'error' in linked ? linked : { path: 'profile' in linked ? linked.profile.path : linked.path }
 }
 /** And to an unlink. */
@@ -355,7 +354,7 @@ describe('a folder made', () => {
 it('the 33rd account of an engine is too many: nothing is made and nothing is linked', async () => {
   for (let i = 1; i <= 31; i++) {
     mkdirSync(join(root, `linked-${i}`))
-    await linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
+    await linkClaudeProfile(join(root, `linked-${i}`))
   }
   const service = folders()
   const answers = await Promise.all([service.make('claude', 'one'), service.make('claude', 'two')])
@@ -1874,7 +1873,7 @@ describe('is counted as it ends (#5944)', () => {
   it('an add with 32 already: too_many', async () => {
     for (let i = 1; i <= 32; i++) {
       mkdirSync(join(root, `linked-${i}`))
-      await linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
+      await linkClaudeProfile(join(root, `linked-${i}`))
     }
     expect(await counting().make('claude', 'c1')).toEqual({ error: 'TOO_MANY' })
     expect(counts).toEqual(['claude too_many'])

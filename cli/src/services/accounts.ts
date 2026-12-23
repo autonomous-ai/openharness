@@ -125,13 +125,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return writeSetting({ fetch: daemonFetch(core.dataDir, port), port, headers: () => localCredentialHeaders(core.dataDir) })(enabled)
     },
   } = deps
-  // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
   // A login shell that failed or was slow is no error: all here go by what this process knows until it is asked again, a
   // minute later (lib/loginShellEnv.ts). An error itself still leaves a list; whoever else asks for it says so.
-  const store = createAccountStore(core.dataDir, {
-    machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
-  })
-  const lists = createProfileLists({ machineId: () => core.daemon.machineId(), own: ownAccount, accountHomes: store.homes })
+  const store = createAccountStore(core.dataDir, { now, home, env: () => env().catch(() => process.env) })
+  const lists = createProfileLists({ own: ownAccount, accountHomes: store.homes })
   const folders = createFolders({
     store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home,
     addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
