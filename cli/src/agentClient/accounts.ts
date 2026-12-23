@@ -310,12 +310,13 @@ function whoOn({ agents, moreAgents, yours }: LabelledAccount, you: string | und
 }
 
 function textOf({ machine, current, state, detail, engines }: Told, you: string | undefined, now: number): string {
-  if (!engines) return `${machine}: ${state === 'unreachable' ? 'unreachable. ' : state === 'not_asked' ? 'not asked. ' : ''}${detail}`
-  const width = Math.max(...engines.flatMap(({ accounts }) => accounts.map(({ label }) => label.length)))
-  return [`${machine}${current ? ' (this machine)' : ''}`, ...engines.filter(({ accounts }) => accounts.length).flatMap(({ engine, accounts }) =>
+  // Its machine's name and the labels on one line each (`shownOneLine`), the labels' column counted as shown.
+  if (!engines) return shownOneLine(`${machine}: ${state === 'unreachable' ? 'unreachable. ' : state === 'not_asked' ? 'not asked. ' : ''}${detail}`)
+  const width = Math.max(...engines.flatMap(({ accounts }) => accounts.map(({ label }) => shownOneLine(label).length)))
+  return [`${shownOneLine(machine)}${current ? ' (this machine)' : ''}`, ...engines.filter(({ accounts }) => accounts.length).flatMap(({ engine, accounts }) =>
     [`  ${engineName(engine)}`, ...accounts.flatMap((each) => {
       const who = whoOn(each, you)
-      return [`    ${each.label.padEnd(width)}   ${leftOf(each, now)}${each.newAgents ? ' · new agents' : ''}`, ...(who ? [`      ${who}`] : [])]
+      return [`    ${shownOneLine(each.label).padEnd(width)}   ${leftOf(each, now)}${each.newAgents ? ' · new agents' : ''}`, ...(who ? [`      ${who}`] : [])]
     })])].join('\n')
 }
 

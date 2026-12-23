@@ -636,7 +636,9 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     return 2
   }
   // Text output carries other machines' and accounts' words (a shared machine's label, the daemon's names, folders and
-  // details): every line of it is shown as it is (`shownLines`), as agentClient's `run` does. --json escapes its own.
+  // details): every line of it is shown as it is (`shownLines`), as agentClient's `run` does. --json output is left as
+  // sent, by #6008's scope: JSON.stringify escapes the control characters below U+0020, but not a bidi override
+  // (U+202E), a zero-width mark (U+200B) or a line separator (U+2028).
   const { output: print, error: warn } = deps
   deps = { ...deps, error: (line) => warn(shownLines(line)), ...(args.json ? {} : { output: (line: string) => print(shownLines(line)) }) }
   if (!(await deps.daemonRunning())) {
@@ -679,8 +681,9 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     if (args.machine !== null) {
       const machine = resolveNewMachine(args.machine, await deps.listMachines())
       machineId = machine.machineId
-      // Another account names a machine it shares: on one line as it is (`shownOneLine`), in --json's notes too.
-      machineLabel = machine.current ? 'this computer' : shownOneLine(machine.label)
+      // Another account names a machine it shares: on one line as it is (`shownOneLine`), in --json's notes too; by its
+      // id's start where nothing is left of it, as agentClient names a machine with no name.
+      machineLabel = machine.current ? 'this computer' : shownOneLine(machine.label) || machine.machineId.slice(0, 8)
       local = machine.current
       theirs = machine.sharedBy !== undefined
     }
@@ -899,7 +902,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const project = (agent.project ?? {}) as Record<string, unknown>
         const folder = typeof project.cwd === 'string' ? project.cwd : cwd
         const name = String(agent.name ?? agent.id ?? 'The harness')
-        deps.output(`${name} on ${machineLabel}: starting. ${engineName(String(agent.engine ?? payload.engine ?? ''))}${folder ? `, in ${folder}` : ''}.`)
+        deps.output(shownOneLine(`${name} on ${machineLabel}: starting. ${engineName(String(agent.engine ?? payload.engine ?? ''))}${folder ? `, in ${folder}` : ''}.`))
         if (effect) deps.output(effect)
         if (trustNote) deps.output(trustNote)
         const next = formatNext(told.next)
@@ -908,7 +911,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const project = (agent.project ?? {}) as Record<string, unknown>
         const where = typeof project.cwd === 'string' ? ` in ${project.cwd}` : cwd ? ` in ${cwd}` : ''
         const name = String(agent.name ?? agent.id ?? 'a harness')
-        deps.output(`Created ${name} on ${machineLabel}${where}.`)
+        deps.output(shownOneLine(`Created ${name} on ${machineLabel}${where}.`))
         if (trustNote) deps.output(trustNote)
         deps.output(effect ?? 'Open it in Harness with ⌘O.')
         // Started on another machine by a person or a program, it is read and waited for through that machine, named as

@@ -837,8 +837,9 @@ export async function run(usage: string, deps: ClientDeps, json: (argv: readonly
   body: (s: Setup) => Promise<number>): Promise<number> {
   const s = setup(deps)
   // Text output carries the daemon's, other machines' and agents' words: every line of it is shown as it is
-  // (`shownLines`), so none can redraw the terminal or pass one name for another. JSON escapes what it carries itself,
-  // and only stdout carries it.
+  // (`shownLines`), so none can redraw the terminal or pass one name for another. --json output is left as sent, by
+  // #6008's scope: JSON.stringify escapes the control characters below U+0020, but not a bidi override (U+202E), a
+  // zero-width mark (U+200B) or a line separator (U+2028). Only stdout carries JSON.
   const { out, err } = s
   if (!json(argv)) s.out = (text) => out(shownLines(text))
   s.err = (text) => err(shownLines(text))
@@ -854,11 +855,17 @@ export async function run(usage: string, deps: ClientDeps, json: (argv: readonly
     if (json(argv)) {
       s.out(JSON.stringify({ error: code, detail: message,
         ...(refused ? { code, ...(error.reason ? { reason: error.reason } : {}), next: refusalNext(s.env, error) } : {}) }))
-    } else s.err(message)
+    // One line: a name in it with a line break would add a line of its own.
+    } else s.err(shownOneLine(message))
     return refused ? EXIT.refused : EXIT.failed
   }
 }
-export const wantsJson = (argv: readonly string[]): boolean => argv.includes('--json')
+/** Whether [argv] asks for JSON: `--json` (or `--json=…`, as `words` reads it) before the first `--`. Past it every word
+ *  is the text a verb sends (`harness tell kid -- add a --json flag`), which `tell`, `reply` and `route` read no flag in. */
+export const wantsJson = (argv: readonly string[]): boolean => {
+  const dash = argv.indexOf('--')
+  return (dash < 0 ? argv : argv.slice(0, dash)).some((word) => word === '--json' || word.startsWith('--json='))
+}
 
 // ── ps ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1041,9 +1048,9 @@ async function psMachines(s: Setup, all: boolean, json: boolean): Promise<number
     sayAccounts(machines[0].harnesses!, await accounts)
     const context = contextFor(s, o)
     if (json) { s.out(JSON.stringify({ you: o.caller ? o.caller.name : null, context, machines }, null, 1)); return EXIT.ok }
-    const said = machines.map((m) => m.state === 'ok' ? `${m.machine}${m.current ? ' (this machine)' : ''}:\n${formatRows(m.harnesses!, s.now(), m.machine)}`
-      : m.state === 'unreachable' ? `${m.machine}: unreachable. ${m.detail}`
-      : `${m.machine}: not asked; at most ${PS_MACHINES_MAX} machines are asked at once.`)
+    const said = machines.map((m) => m.state === 'ok' ? `${shownOneLine(m.machine)}${m.current ? ' (this machine)' : ''}:\n${formatRows(m.harnesses!, s.now(), shownOneLine(m.machine))}`
+      : m.state === 'unreachable' ? shownOneLine(`${m.machine}: unreachable. ${m.detail}`)
+      : shownOneLine(`${m.machine}: not asked; at most ${PS_MACHINES_MAX} machines are asked at once.`))
     s.out([o.caller || o.orphan ? formatContext(context) : null, ...said].filter(Boolean).join('\n\n'))
     return EXIT.ok
   } finally { o.daemon.close() }
@@ -1192,7 +1199,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         const work = await workOf(t)
         const head = { name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, startedBy }
         if (flags.has('--json')) s.out(JSON.stringify({ ...head, work }, null, 1))
-        else for (const line of [`${shownName(head.name, head.id)} on ${head.machine}: ${stateSaid(state)} · ${head.agent} · started by ${startedBy}`, ...workLines(work)]) s.out(line)
+        else for (const line of [shownOneLine(`${shownName(head.name, head.id)} on ${head.machine}: ${stateSaid(state)} · ${head.agent} · started by ${startedBy}`), ...workLines(work)]) s.out(line)
         return EXIT.ok
       }
       const turn = await readLastTurn(t)
@@ -1226,7 +1233,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       if (flags.has('--json')) s.out(JSON.stringify(result, null, 1))
       else {
-        s.out(`${shownName(result.name, result.id)} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`)
+        s.out(shownOneLine(`${shownName(result.name, result.id)} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`))
         for (const line of accountLines(known?.get(t.frame.id), s.now())) s.out(line)
         if (named) s.out(named.held ? `held: ${named.sentence}` : named.sentence)
         s.out(`folder: ${folderSaid(result.folder, result.branch)}`)
@@ -1238,7 +1245,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           s.out(result.answer || '(no text)')
           if (result.truncated) s.out(`… ${answer.length - chars} more characters: ${step(s.env, 'show', at, { flag: `--chars ${answer.length}`, arg: `chars: ${answer.length}` })}`)
         }
-        for (const link of result.links ?? []) s.out(`${link.label}: ${link.url}`)
+        for (const link of result.links ?? []) s.out(shownOneLine(`${link.label}: ${link.url}`))
         if (pendingTell) s.out(`It has not taken the work you told it ${ago(new Date(pendingTell.at).toISOString(), s.now())} ago yet: this answer is to the work before.`)
         if (background) s.out(backgroundSaid(background))
         const said = formatNext(next)
@@ -1279,7 +1286,7 @@ async function workOf(t: Target): Promise<Work> {
 
 /** `show --work` as a line, then the pull request's address. */
 function workLines(work: Work): string[] {
-  const branch = `branch: ${work.branch ?? '-'}`
+  const branch = `branch: ${shownOneLine(work.branch ?? '-')}`
   const pr = work.pullRequest
   if (pr === 'none') return [`${branch} · no pull request`]
   if (pr === 'unavailable') return [`${branch} · its pull request could not be read on its machine`]
@@ -1332,7 +1339,7 @@ export function replyCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
         const failed = reply.state === 'failed'
         const effect = failed ? `${name} did not take it: ${typeof reply.reason === 'string' ? reply.reason : 'its machine refused it'}.` : `${name} has it: typed once its composer is free.`
         s.out(flags.has('--json') ? JSON.stringify({ ok: !failed, name, id: t.frame.id, message: reply.id ?? null, state: reply.state ?? 'queued', effect, next: failed ? [] : next })
-          : [`${name} on ${t.machine}: ${effect}`, failed ? null : formatNext(next)].filter(Boolean).join('\n'))
+          : [shownOneLine(`${name} on ${t.machine}: ${effect}`), failed ? null : formatNext(next)].filter(Boolean).join('\n'))
         return failed ? EXIT.failed : EXIT.ok
       }
       const reply = await t.daemon.request('cloud_send', { agentId: t.frame.id, text }, 3 * 60_000)
@@ -1395,7 +1402,7 @@ export function routeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
         confidence: typeof verdict.p === 'number' ? Math.round(verdict.p * 1000) / 1000 : null,
         reason: typeof verdict.trace === 'string' ? verdict.trace : null }
       if (!flags.has('--send')) {
-        s.out(flags.has('--json') ? JSON.stringify(decided) : `${row.name} on ${on.machine}${decided.confidence !== null ? ` (${Math.round(decided.confidence * 100)}%)` : ''}`)
+        s.out(flags.has('--json') ? JSON.stringify(decided) : shownOneLine(`${row.name} on ${on.machine}${decided.confidence !== null ? ` (${Math.round(decided.confidence * 100)}%)` : ''}`))
         return EXIT.ok
       }
       const frame = frames.find((f) => f.id === row.id)!
@@ -1414,7 +1421,7 @@ export function routeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
         ? [{ run: step(s.env, 'wait', at), when: 'it is still on the last words: then send these with harness reply. Never start new work for them' }]
         : sent.error ? [] : [{ run: step(s.env, 'wait', at), when: 'for its answer' }]
       s.out(flags.has('--json') ? JSON.stringify({ ...decided, sent, next })
-        : [`${row.name} on ${on.machine}: ${sent.error ? `not sent (${sent.detail})` : 'has it: typed once its composer is free.'}`, formatNext(next)].filter(Boolean).join('\n'))
+        : [shownOneLine(`${row.name} on ${on.machine}: ${sent.error ? `not sent (${sent.detail})` : 'has it: typed once its composer is free.'}`), formatNext(next)].filter(Boolean).join('\n'))
       return EXIT.ok
     } finally { line?.close(); o.daemon.close() }
   })
@@ -1492,7 +1499,7 @@ export function resumeCommand(argv: readonly string[], deps: ClientDeps = {}): P
       const effect = resumed ? `${name} is open, with its conversation.` : `${name} is open, in a new conversation: its agent could not resume the earlier one.`
       const next: NextStep[] = [{ run: `harness reply ${at} -- <words>`, when: 'to give it more work' }]
       s.out(flags.has('--json') ? JSON.stringify({ ok: true, name, id: t.frame.id, state: stateOf(agent), resumed, effect, next })
-        : [`${name} on ${t.machine}: ${effect}`, formatNext(next)].join('\n'))
+        : [shownOneLine(`${name} on ${t.machine}: ${effect}`), formatNext(next)].join('\n'))
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
@@ -1571,7 +1578,7 @@ export function tellCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       const effect = failed ? `${name} did not take it: ${typeof reply.reason === 'string' ? reply.reason : 'its machine refused it'}.`
         : `${name} has it: typed once it is free, or given at its next tool call while it works.`
       s.out(flags.has('--json') ? JSON.stringify({ name, id: t.frame.id, message: reply.id ?? null, state, effect, next: failed ? [] : next })
-        : [`${name} on ${t.machine}: told. ${effect}`, failed ? null : formatNext(next)].filter(Boolean).join('\n'))
+        : [shownOneLine(`${name} on ${t.machine}: told. ${effect}`), failed ? null : formatNext(next)].filter(Boolean).join('\n'))
       return failed ? EXIT.failed : EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
@@ -1936,7 +1943,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           // Harness closes one another agent started once it has sat idle half an hour (services/agentCleanup.ts): its
           // answer is still there to read.
           : r.state === 'stopped' ? `it was stopped; its answer is kept: ${read}` : 'it is gone'
-        s.out(`${shownName(r.name, r.id)}: ${stateSaid(r.state)} · ${next}`)
+        s.out(shownOneLine(`${shownName(r.name, r.id)}: ${stateSaid(r.state)} · ${next}`))
         for (const line of told.get(r.id) ?? []) s.out(line)
         // Gone says nothing of why: whether it was closed is in the list of the stopped ones.
         if (r.state === 'gone' || limit) s.out(formatNext(nextOf(r))!)
@@ -1945,7 +1952,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       for (const r of results) {
         if (!r.accountUnknown) continue
         const read = step(s.env, 'show', onAway(addressOf({ machineId: '', agentId: r.id, name: r.name, engine: '' }), away))
-        s.err(`${r.name}: its machine did not say whether it is at a usage limit; read it: ${read}`)
+        s.err(shownOneLine(`${r.name}: its machine did not say whether it is at a usage limit; read it: ${read}`))
       }
       const states = results.map((r) => r.state)
       // A harness its machine refused and a failed cloud harness keep 4, which clients already read. One whose account its machine
@@ -2154,7 +2161,7 @@ async function watchMine(s: Setup, json: boolean, chars: number, timeoutMs: numb
           live = await list(daemon, false)
         } catch (error) {
           if (!(error instanceof AgentClientError)) throw error
-          s.err(`${labelOf(machineId)}: not followed. ${error.message}`)
+          s.err(shownOneLine(`${labelOf(machineId)}: not followed. ${error.message}`))
           continue
         }
       }
@@ -2179,7 +2186,7 @@ async function watchMine(s: Setup, json: boolean, chars: number, timeoutMs: numb
         const { daemon, remote, machine } = f.target
         if (!remote || !(error instanceof AgentClientError)) throw error
         if (![...active].some((one) => one.target.daemon === daemon)) return null
-        s.err(`${machine}: no longer followed. ${error.message}`)
+        s.err(shownOneLine(`${machine}: no longer followed. ${error.message}`))
         for (const gone of active) if (gone.target.daemon === daemon) active.delete(gone)
         return null
       }
@@ -2213,7 +2220,7 @@ function printAccount(s: Setup, { json, machine }: { json: boolean; machine?: st
   s.out(json ? JSON.stringify({
     event: event.kind, at: new Date(event.at).toISOString(), name, id: t.frame.id, ...(machine ? { machine } : {}), agent,
     state: event.kind === 'limit' && needsPerson ? EVENT_STATES.needs_person : stateOf(t.frame), ...eventFields(event),
-  }) : `${clockOf(event.at)} ${shownName(t.frame.name, t.frame.id)}${machine ? ` @${machine}` : ''}: ${eventSaid(event, agent, now)}`)
+  }) : shownOneLine(`${clockOf(event.at)} ${shownName(t.frame.name, t.frame.id)}${machine ? ` @${machine}` : ''}: ${eventSaid(event, agent, now)}`))
 }
 
 /** One `watch` line: a JSON object with `--json`, else the time, the harness, the event and its words. */
@@ -2244,7 +2251,8 @@ function printWatch(s: Setup, { json, chars, machine }: { json: boolean; chars: 
     : typeof words.namedState === 'string' ? words.namedState
     : typeof words.question === 'string' ? words.question : typeof words.summary === 'string' ? words.summary
     : typeof words.ask === 'string' ? `asked: ${clip(words.ask, 200)}` : ''
-  s.out(`${at.slice(11, 19)}Z ${shownName(t.frame.name, t.frame.id)}${machine ? ` @${machine}` : ''}: ${event.replace('_', ' ')}${said ? `: ${said}` : ''}`)
+  // One event a line: an answer of several lines is said on one, so none of its lines reads as another event.
+  s.out(shownOneLine(`${at.slice(11, 19)}Z ${shownName(t.frame.name, t.frame.id)}${machine ? ` @${machine}` : ''}: ${event.replace('_', ' ')}${said ? `: ${said}` : ''}`))
 }
 
 // ── close ──────────────────────────────────────────────────────────────────────────────────────────
@@ -2336,8 +2344,8 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       const open = o.caller ? contextFor(s, o).quota?.open ?? null : null
       s.out(flags.has('--json')
         ? JSON.stringify({ name, id: t.frame.id, closed: true, ...(kept ? {} : { conversationKept: false }), effect, next: [], ...(open === null ? {} : { open }) })
-        : [`${name} on ${t.machine}: closed. ${effect}`, open === null ? null : `Next: nothing; you have ${open} open.`].filter(Boolean).join('\n'))
-      for (const computer of notKept) s.err(`${computer.name} did not keep them: they close with ${name}.`)
+        : [shownOneLine(`${name} on ${t.machine}: closed. ${effect}`), open === null ? null : `Next: nothing; you have ${open} open.`].filter(Boolean).join('\n'))
+      for (const computer of notKept) s.err(shownOneLine(`${computer.name} did not keep them: they close with ${name}.`))
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
@@ -2470,11 +2478,11 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
       const kept = Array.isArray(reply.kept) ? reply.kept as Kept[] : []
       if (flags.has('--json')) s.out(JSON.stringify({ name, id: t.frame.id, deleted: true, kept }))
       else {
-        s.out(kept.length ? `${name} on ${t.machine}: deleted. Everything Harness kept of it is erased.`
-          : `${name} on ${t.machine}: deleted. Its conversation and everything Harness kept of it are erased.`)
+        s.out(shownOneLine(kept.length ? `${name} on ${t.machine}: deleted. Everything Harness kept of it is erased.`
+          : `${name} on ${t.machine}: deleted. Its conversation and everything Harness kept of it are erased.`))
         for (const k of kept) s.out(k.reason)
       }
-      for (const computer of notKept) s.err(`${computer.name} did not keep them: they close with ${name}.`)
+      for (const computer of notKept) s.err(shownOneLine(`${computer.name} did not keep them: they close with ${name}.`))
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })

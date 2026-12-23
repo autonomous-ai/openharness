@@ -468,7 +468,7 @@ describe('harness show', () => {
     expect(work.out.slice(0, 2)).toEqual([head, 'branch: main https://fake · no pull request'])
     const watch = person()
     expect(await watchCommand(['kid', '--timeout', '10s'], watch.deps)).toBe(EXIT.timeout)
-    expect(watch.out.join('\n').split('\n').filter((line) => / lead: done: /.test(line))).toEqual([])
+    expect(watch.out.join('\n').split('\n').filter((line) => line.startsWith('12:00:00Z lead'))).toEqual([])
     const close = harness(d)
     started(close.ledger, 'lead', 'kid')
     expect(await closeCommand(['kid'], close.deps)).toBe(EXIT.ok)
