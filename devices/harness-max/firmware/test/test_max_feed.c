@@ -437,7 +437,7 @@ static void test_screen_name(void)
         sc.kind = names[i].kind;
         CHECK(!strcmp(max_screen_name(&sc), names[i].name));
     }
-    // The agent page: a done agent's draws the Done recap (max_view.c page_settled).
+    // The agent page: "recap" for a done agent's alone, "agent" for every other.
     sc.kind = MAX_SCREEN_AGENT;
     sc.cells = 1;
     for (max_state_t st = MAX_STATE_NEEDS; st <= MAX_STATE_OFFLINE; st++) {
@@ -955,7 +955,7 @@ static void test_page_talk(void)
     CHECK(!max_feed_step(&s_feed, +1) && !strcmp(s_feed.page_agent, "b"));
 }
 
-// ---- M4: the Done recap's scroll (frame 07) ---------------------------------------------------------------
+// ---- M4: the recap's scroll (frame 07) --------------------------------------------------------------------
 
 // a, b and c listed, a's turn done with a recap, and a's page open.
 static void recap_open(void)
@@ -997,6 +997,28 @@ static void recap_scrolled(void)
     recap_open();
     CHECK(max_feed_recap_drag(&s_feed, "a", true, 108, 10));
     CHECK(screen().recap_scroll == 2);
+}
+
+// The page turns to Failed, or to Resting, with the same recap: the box stays where it was, a drag under way goes on
+// from there, and the next one starts there (#5975).
+static void test_recap_scroll_survives_a_settled_turn(void)
+{
+    recap_scrolled();
+    max_feed_turn(&s_feed, "a", "error", "", 0, 4000);
+    CHECK(screen().cell_state[0] == MAX_STATE_FAILED && screen().recap_scroll == 2);
+    CHECK(max_feed_recap_drag(&s_feed, "a", false, 162, 10));
+    CHECK(screen().recap_scroll == 3);
+
+    // Done to Resting: a question asked and answered since, then the library's idle row.
+    recap_scrolled();
+    max_feed_question(&s_feed, "a", "q1", "Ship it?");
+    CHECK(screen().cell_state[0] == MAX_STATE_NEEDS);
+    max_feed_question_close(&s_feed, "a", "q1");
+    const pro_library_row_t idle = {.id = "a", .name = "a", .engine = "claude", .machine = "", .status = "idle"};
+    max_feed_library(&s_feed, &idle, 1, 0, 1, 5000);
+    CHECK(screen().cell_state[0] == MAX_STATE_RESTING && screen().recap_scroll == 2);
+    CHECK(max_feed_recap_drag(&s_feed, "a", true, 54, 10));
+    CHECK(screen().recap_scroll == 3);
 }
 
 // A new recap, a new turn or another page starts the box at its top.
@@ -3652,6 +3674,7 @@ int main(void)
     test_why_not_talk();
     test_page_talk();
     test_recap_drag();
+    test_recap_scroll_survives_a_settled_turn();
     test_recap_scroll_resets();
     test_card_letter_geometry();
     test_card_keeps_the_cut_ellipsis();
