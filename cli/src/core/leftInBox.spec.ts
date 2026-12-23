@@ -937,7 +937,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     })
 
     // Kept with those the engine still queued, it no longer read as the box did: the person's next message was typed behind it (#6050).
-    it('a Stop whose key was refused left the last one alone in the box: it is kept as it was, and the person\'s next message waits for it, told', async () => {
+    it('a Stop whose key was refused left the last one alone in the box: nothing moved, and it goes before the person\'s next message', async () => {
       const r = atWork(engine)
       await r.send('review 3f2a9c1')
       r.whileTyping(() => { r.t.dialog = permission })
@@ -948,11 +948,8 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       Object.assign(r.t, { enterLease: true, dialog: null })
       const next = await r.ask('go on')
       await pass(60_000)
-      expect(r.t).toMatchObject({ box: 'see the log', sent: [], queue: ['review 3f2a9c1'], keys: [] })
-      expect(next.told()).toEqual([['waiting', messageBehindText(engine)]])
-      r.t.box = ''
-      await pass(2_000)
-      expect(r.t.queue).toEqual(['review 3f2a9c1', 'go on'])
+      expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1', 'see the log', 'go on'], keys: ['Enter'] })
+      expect(next.told()).toEqual([['sent']])
       r.done()
     })
 
@@ -1159,10 +1156,83 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     })
   })
 
-  // A Stop that presses nothing stops nothing. It left the Enter of a teammate's words an earlier Stop had put back held back for
-  // good all the same, and every message after them waited for the person's hand (#6050).
+  // A Stop that presses nothing stops nothing. It left the Enter of a teammate's held back for good all the same, or that of those
+  // an earlier Stop had put back, and every message after them waited for the person's hand (#6050).
   describe('codex, whose Stop presses no key', () => {
-    const FIRST = 'review 3f2a9c1'
+    const FIRST = 'review 3f2a9c1', LAST = 'see the log'
+    const UNSENT = "Codex didn't stop: its prompt has unsent text. Clear it in Codex's terminal, then press Stop again."
+    /** [LAST] typed as the Stop came, with one waiting for the turn's next step: Esc would send that one, Ctrl-C only clear the box. */
+    const unsure = async ({ before = 'teammate', from = 'teammate' }: { before?: From; from?: From } = {}) => {
+      const r = atWork('codex')
+      await r.send(FIRST, before)
+      r.whileTyping(() => { r.input.cancel('a1') })
+      await r.send(LAST, from)
+      r.whileTyping()
+      await pass(5_000)
+      expect(r.t).toMatchObject({ working: true, box: LAST, sent: [], queue: [FIRST], keys: [] })
+      expect(r.said).toEqual([UNSENT])
+      return r
+    }
+
+    it.each(['teammate', 'app'] as const)('unsent text over one that waits, the %s\'s: the turn goes on, and it goes before the next message, read once', async (before) => {
+      const r = await unsure({ before })
+      expect(r.events.at(-1)).toMatch(/^team:msg:\d unknown$/)
+      const next = await r.ask('go on')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ working: true, box: '', sent: [], queue: [FIRST, LAST, 'go on'], keys: ['Enter'] })
+      expect(next.told()).toEqual([['sent']])
+      expect(r.said).toEqual([UNSENT])
+      r.done()
+    })
+
+    it('Stop pressed again with it there still: it is as it was', async () => {
+      const r = await unsure()
+      await r.stop()
+      expect(r.said).toEqual([UNSENT, UNSENT])
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', queue: [FIRST, LAST, 'go on'], keys: ['Enter'] })
+      r.done()
+    })
+
+    it('cleared by hand and Stop pressed again, as the person is told to: what waited is put back, and goes first alone', async () => {
+      const r = await unsure()
+      r.t.box = ''
+      await r.stop()
+      expect(r.t).toMatchObject({ working: false, box: FIRST, queue: [], keys: ['C-c'] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: [FIRST], queue: ['go on'], keys: ['C-c', 'Enter'] })
+      r.done()
+    })
+
+    it('the person\'s own there is theirs to send or clear: the next message waits, and is told why', async () => {
+      const r = await unsure({ from: 'app' }), next = await r.ask('go on')
+      await pass(60_000)
+      expect(r.t).toMatchObject({ box: LAST, queue: [FIRST], keys: [] })
+      expect(next.told()).toEqual([['waiting', messageBehindText('codex')]])
+      r.t.box = ''
+      await pass(2_000)
+      expect(r.t.queue).toEqual([FIRST, 'go on'])
+      expect(next.told().slice(1)).toEqual([['sent']])
+      r.done()
+    })
+
+    it('nothing going on, one typed as the Stop came: it stays there, and goes before the next message', async () => {
+      const r = atWork('codex')
+      r.t.working = false
+      r.input.onTurnEnded('a1')
+      r.whileTyping(() => { r.input.cancel('a1') })
+      await r.send(LAST)
+      r.whileTyping()
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: LAST, sent: [], keys: [] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: [LAST], queue: ['go on'], keys: ['Enter'] })
+      expect(r.said).toEqual([])
+      r.done()
+    })
 
     it('a Stop as a message sent before it is about to press the Enter of those put back: they are not sent for it, but for the next', async () => {
       const r = atWork('codex')

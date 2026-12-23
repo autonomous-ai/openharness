@@ -4780,12 +4780,13 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       })
 
       const unsure = terminalActionPossiblyExecuted('tmux key input did not complete')
-      it.each<[string, (r: Running) => () => Promise<boolean | TerminalActionResult>, string]>([
-        ['the Stop\'s key could not be pressed', () => async () => { await wait(5); throw new Error('the terminal is gone') }, 'cancelled_after_paste'],
-        ['the Stop\'s key had no lease', () => async () => { await wait(5); return terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }, 'cancelled_after_paste'],
-        ['the pane\'s host refused the Stop\'s key', () => async () => { await wait(5); return terminalActionRejected('no') }, 'cancelled_after_paste'],
-        ['its agent was forgotten with the key on its way', (r) => async () => { r.controller.forget('s1'); return true }, 'agent_gone'],
-      ])('%s: it is over, its box not looked at, and nothing is told', async (_what, key, over) => {
+      // Nothing moved: it alone is kept, those the engine queued being there still.
+      it.each<[string, (r: Running) => () => Promise<boolean | TerminalActionResult>, string, string[][]]>([
+        ['the Stop\'s key could not be pressed', () => async () => { await wait(5); throw new Error('the terminal is gone') }, 'cancelled_after_paste', [[B]]],
+        ['the Stop\'s key had no lease', () => async () => { await wait(5); return terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }, 'cancelled_after_paste', [[B]]],
+        ['the pane\'s host refused the Stop\'s key', () => async () => { await wait(5); return terminalActionRejected('no') }, 'cancelled_after_paste', [[B]]],
+        ['its agent was forgotten with the key on its way', (r) => async () => { r.controller.forget('s1'); return true }, 'agent_gone', []],
+      ])('%s: it is over, its box not looked at, and only what is there is kept', async (_what, key, over, kept) => {
         const r = running()
         await r.team(A)
         r.t.key = key(r)
@@ -4793,7 +4794,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         await r.team(B)
         await r.tick(2_000)
         expect(r.events.at(-1)).toBe(`team:2 unknown ${over}`)
-        expect(r.told.filter((said) => typeof said !== 'string')).toEqual([])
+        expect(r.told.filter((said) => typeof said !== 'string')).toEqual(kept)
         expect(r.asked).toEqual([])
         r.controller.forget('s1')
       })
@@ -4806,7 +4807,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         await r.team(B)
         await r.tick(2_000)
         expect(r.events.at(-1)).toBe('team:2 unknown cancelled_after_paste')
-        expect(r.told.filter((said) => typeof said !== 'string')).toEqual([])
+        expect(r.told.filter((said) => typeof said !== 'string')).toEqual([[B]])
         expect(r.asked).toEqual([])
         r.controller.forget('s1')
       })
