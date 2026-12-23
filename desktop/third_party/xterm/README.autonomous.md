@@ -419,9 +419,11 @@ it if one is dropped.
   Upstream kept a drag's and a long press's start as a pixel, so output that
   scrolled the view, or dropped rows from a full scrollback, moved the start
   onto other text (#6035). The start is now a `CellAnchor` on the buffer, and
-  `RenderTerminal.selectWordCells` takes cells. A start whose row left the
-  buffer (a full scrollback, a replaced terminal, the alternate screen) selects
-  nothing more. Regression: `test/terminal_drag_anchor_test.dart`.
+  `RenderTerminal.selectWordCells` takes cells. A start that is not on the
+  buffer shown (its row left a full scrollback, the terminal was replaced, the
+  alternate screen is up) selects nothing. The anchor is let go when the drag
+  or long press ends: it holds its row, and the row its whole buffer.
+  Regression: `test/terminal_drag_anchor_test.dart`.
 
 - **A drag past the edge, or the wheel during a drag, scrolls and goes on
   choosing** (`lib/src/ui/gesture/gesture_handler.dart`,

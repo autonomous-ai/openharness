@@ -1372,8 +1372,8 @@ copy shows no chip.
   and copies.
 - In an agent's pane a copy drops the margin all chosen rows share; a plain
   terminal copies exactly as shown.
-- Every way to copy gives the same text. ⌘C and Ctrl-Shift-C keep the
-  selection. A right-click, Windows Ctrl-C and Edit ▸ Copy clear it once the
+- Every way to copy gives the same text. ⌘C and Ctrl+Shift+C keep the
+  selection. A right-click, Windows Ctrl+C and Edit ▸ Copy clear it once the
   text is on the clipboard. A failed copy keeps it.
 - A right-click copies a selection, else pastes. No menu.
 
