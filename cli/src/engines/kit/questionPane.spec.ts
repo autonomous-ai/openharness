@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QuestionView } from '../facets/screen.js'
-import { isApprovalDialog } from './questionPane.js'
+import { isApprovalDialog, permissionCard } from './questionPane.js'
 
 const rows = (...labels: string[]) => labels.map((label, i) => ({ number: String(i + 1), label, checked: false }))
 const view = (dialog: string, labels: string[]): QuestionView => ({
@@ -26,5 +26,57 @@ describe('isApprovalDialog on a Codex approval read by its decline row', () => {
 
   it('is not a question whose rows say yes and no', () => {
     expect(isApprovalDialog(view('Should I add the notes?', ['Yes', 'No, and tell me more']))).toBe(false)
+  })
+})
+
+// #6063: the one place a command's permission card is made, for every engine's reader (#6060's agy too).
+describe('permissionCard: the command itself, whole, or said not to be', () => {
+  const rows = [
+    { number: '1', label: 'Yes', checked: false },
+    { number: '2', label: 'Yes, and always allow access to /work from this project', checked: false },
+    { number: '3', label: 'No', checked: false },
+  ]
+
+  it('is the heading and the command whole, its line breaks kept, its rows as they are', () => {
+    const command = 'set -e\nmkdir -p out\nfor name in alpha beta gamma; do\n  printf %s "$name" > "out/$name.txt"\ndone\nls out'
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }))
+      .toEqual({ question: `Bash command: ${command}`, rows })
+  })
+
+  it('is never cut at 160 letters', () => {
+    const command = `printf '%s\\n' ${Array.from({ length: 14 }, (_, i) => `segment-${i + 1}-of-the-long-command`).join(' ')} > long.txt`
+    expect(command.length).toBeGreaterThan(400)
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).question).toBe(`Bash command: ${command}`)
+  })
+
+  it('not whole: says so first, and every row that approves, "always allow" too, is answered on the computer', () => {
+    const card = permissionCard({ header: 'Bash command', command: 'touch a.txt', whole: false, rows, declineRow: '3' })
+    expect(card.question).toBe('Not the whole command: Bash command: touch a.txt')
+    expect(card.rows).toEqual([
+      { number: '1', label: 'Yes', checked: false, onComputer: true },
+      { number: '2', label: 'Yes, and always allow access to /work from this project', checked: false, onComputer: true },
+      { number: '3', label: 'No', checked: false },
+    ])
+  })
+
+  it('not whole with no row known to decline: every row is answered on the computer', () => {
+    const card = permissionCard({ header: 'Bash command', command: 'touch a.txt', whole: false, rows: rows.slice(0, 2), declineRow: null })
+    expect(card.rows.every((row) => row.onComputer)).toBe(true)
+  })
+
+  it.each([
+    ['a right-to-left override', 'echo safe\u202E; rm -rf ~', 'echo safe<U+202E>; rm -rf ~'],
+    ['a zero-width space', 'rm\u200B -rf /tmp/x', 'rm<U+200B> -rf /tmp/x'],
+    ['a zero-width joiner and a byte order mark', 'a\u200Db\uFEFFc', 'a<U+200D>b<U+FEFF>c'],
+    ['a control letter and a tab', 'echo\u0007 hi\tthere', 'echo<U+0007> hi<U+0009>there'],
+    ['a carriage return, which redraws a line over itself', 'echo ok\rrm -rf ~', 'echo ok<U+000D>rm -rf ~'],
+    ['an isolate and a mark', 'x\u2066y\u200Fz', 'x<U+2066>y<U+200F>z'],
+  ])('shows %s as an escape, never drops it', (_, command, shown) => {
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).question).toBe(`Bash command: ${shown}`)
+  })
+
+  it('escapes the heading too, and keeps every other letter as drawn', () => {
+    expect(permissionCard({ header: 'Bash\u200B command', command: 'echo "héllo 世界 🙂"', whole: true, rows, declineRow: '3' }).question)
+      .toBe('Bash<U+200B> command: echo "héllo 世界 🙂"')
   })
 })

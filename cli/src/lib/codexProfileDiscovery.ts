@@ -10,7 +10,7 @@
  *
  * Ported from the Flutter desktop app's `lib/core/codex_profile_discovery.dart` (this is the "get
  * data" half of the feature moving down onto the machine the agent will actually launch on, so it
- * works for a remote machine too — see `codex_profiles_list` in `backendSocket.ts`).
+ * works for a remote machine too — see `codex_profiles_list` in accounts/profileLists.ts).
  *
  * Every read is async and the 3 s bound is a timer, because the scan runs in daemon processes, the
  * core's among them: read synchronously, one `readSync` stalled 12 s held an answer 12,133 ms, and

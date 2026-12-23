@@ -3,7 +3,7 @@
  * a computer that uses no grid runs no models' process, about 70 MiB it never pays, and the first request that
  * needs models starts it, waits for it and is answered by it.
  * - Idle with no grid: no process, while the others run.
- * - A models request (the saved APIs, the picker's list, the Codex profiles): the first starts it, those that
+ * - A models request (the saved APIs, the picker's list): the first starts it, those that
  *   come while it starts wait with it, in order, and are answered by it; killed, it comes back.
  * - Grid in use here (a managed grid, saved grid pictures, local models): asked for as the core starts.
  * - Named in `HARNESSD_SERVICES` (tests, support), it starts with the daemon, as before.
@@ -39,21 +39,18 @@ describe('models\' process, once grid is in use or asked for', () => {
     expect(starts(d), 'a models\' process on a computer that uses no grid').toBe(0)
     expect(d.log()).not.toContain('asking for models\' process')
     const window = await LocalClient.connect(d)
-    // Three requests while it starts: each waits for it, and each is its answer, not SERVICE_UNAVAILABLE.
-    const [apis, profiles, grid] = await Promise.all([
+    // Two requests while it starts: each waits for it, and each is its answer, not SERVICE_UNAVAILABLE.
+    const [apis, grid] = await Promise.all([
       window.request('api_connections', { action: 'list' }, 30_000),
-      window.request('codex_profiles_list', {}, 30_000),
       window.request('grid_models_list', {}, 30_000),
     ])
     expect(apis.error, JSON.stringify(apis)).toBeUndefined()
     expect(apis).toHaveProperty('connections')
-    expect(profiles.error, JSON.stringify(profiles)).toBeUndefined()
-    expect(profiles).toHaveProperty('profiles')
     expect(grid.error, JSON.stringify(grid)).toBeUndefined()
     expect(starts(d)).toBe(1)
     expect(connections(d)).toBe(1)
     // Started, it stays: the next request is answered by the same process.
-    expect((await window.request('codex_profiles_list', {}, 30_000)).error).toBeUndefined()
+    expect((await window.request('api_connections', { action: 'list' }, 30_000)).error).toBeUndefined()
     expect(starts(d)).toBe(1)
     window.close()
   })
@@ -61,12 +58,12 @@ describe('models\' process, once grid is in use or asked for', () => {
   it('killed once started, comes back, and is answered by again', async () => {
     const d = await fresh()
     const window = await LocalClient.connect(d)
-    expect((await window.request('codex_profiles_list', {}, 30_000)).error).toBeUndefined()
+    expect((await window.request('api_connections', { action: 'list' }, 30_000)).error).toBeUndefined()
     const [pid] = pidsOf(d)
     process.kill(pid, 'SIGKILL')
     await until('the master to start models again', () => d.log().includes('[harnessd] service models started (pid') && starts(d) >= 2 || null, 30_000, 200)
     await until('models to connect again', () => connections(d) >= 2 || null, 30_000, 200)
-    expect((await window.request('codex_profiles_list', {}, 30_000)).error).toBeUndefined()
+    expect((await window.request('api_connections', { action: 'list' }, 30_000)).error).toBeUndefined()
     expect(d.coresStarted()).toBe(1)
     window.close()
   })

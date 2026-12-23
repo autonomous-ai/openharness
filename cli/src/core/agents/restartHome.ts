@@ -97,7 +97,7 @@ const answers = async (home: string): Promise<boolean> => !await folderNotAnswer
 export const notAnswering = (): Refusal => refuse('INVALID_HOME', 'The computer this home is on does not answer. Nothing was stopped.')
 
 /** What [path] names, whatever links or case it is spelled with; null for nothing. */
-function real(path: string): string | null {
+export function real(path: string): string | null {
   try { return realpathSync.native(path) } catch { return null }
 }
 
@@ -127,8 +127,8 @@ export function carried(engine: SessionStoreEngine, path: string, from: string, 
 }
 
 /** [typed], whose real path is [at], as the person's list of added homes spells it; null for a folder not on it. A folder
- *  the person made stays on that list when it leaves their accounts, and still resumes there. A hook can name any path:
- *  it only picks from the list, and is no home to launch by itself. */
+ *  leaves that list as its account is removed, the person's own too (#5896), and resumes there no more. A hook can name
+ *  any path: it only picks from the list, and is no home to launch by itself. */
 async function listedAs(typed: string, at: string | null): Promise<string | null> {
   if (claudeHomeListed(typed)) return typed
   if (at === null) return null
@@ -186,9 +186,15 @@ Promise<RegisteredSession | 'not-answering'> {
   if (standard === null) return session
   if (!await answers(standard)) return 'not-answering'
   // System default's own home, moved by the login shell (CODEX_HOME, CLAUDE_CONFIG_DIR), is no account's: it is never listed.
-  const at = real(named)
-  if (at !== null && at === real(standard)) return session
-  const { transcriptPath } = session, path = transcriptPath ? transcriptIn(transcriptPath, named, standard) : null
+  // It launches by the shell's text, never a link's: Claude Code keys its sign-in to that text.
+  const at = real(named), { transcriptPath } = session
+  if (at !== null && at === real(standard)) {
+    if (named === standard) return session
+    return transcriptPath
+      ? rowWith(session, { home: standard, transcriptPath: transcriptIn(transcriptPath, named, standard) ?? transcriptPath })
+      : { ...session, [session.engine === 'codex' ? 'codexHome' : 'claudeHome']: standard }
+  }
+  const path = transcriptPath ? transcriptIn(transcriptPath, named, standard) : null
   if (transcriptPath && (path === null || real(path) === null)) {
     console.log(`[${what}] ${sid(session.agentId)} · home · not listed · conversation not on System default`)
     return session

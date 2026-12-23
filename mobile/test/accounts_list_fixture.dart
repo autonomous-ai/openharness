@@ -30,6 +30,7 @@ Json accountJson(
   DateTime? limitedUntil,
   List<Json> usage = const [],
   bool usageUnavailable = false,
+  bool? made,
   bool paused = false,
 }) => {
   'id': id,
@@ -43,6 +44,7 @@ Json accountJson(
   'limitedUntil': ?limitedUntil?.millisecondsSinceEpoch,
   'usage': usage,
   if (usageUnavailable) 'usageUnavailable': true,
+  'made': ?made,
   if (paused) 'paused': true,
 };
 
