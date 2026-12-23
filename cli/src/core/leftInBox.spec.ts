@@ -39,11 +39,16 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
     if (box && t.working) t.queue.push(box)
     else if (box) { t.sent.push(box); t.began?.(box) }
   }
+  const drawn = (): string => {
+    const screen = screens[engine](...t.box.split('\n'))
+    // Between what it said and its box: its Stop reads up from the box, and a row of the conversation ends that read.
+    return engine === 'codex' && t.working ? screen.replace('• Done.\n\n', (said) => said + codexAtWork(t.queue)) : screen
+  }
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
     terminal: {
       validateTerminal: async () => { t.at?.('checked'); return true },
-      captureTerminal: async () => { t.at?.('read'); return !t.readable ? null : t.dialog ?? (engine === 'codex' && t.working ? codexAtWork(t.queue) : '') + screens[engine](...t.box.split('\n')) },
+      captureTerminal: async () => { t.at?.('read'); return !t.readable ? null : t.dialog ?? drawn() },
       keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
         // The pane's lease is waited for, then [allowed] is asked, as terminals/control.ts does.
         if (key === 'Enter') t.leased?.()
