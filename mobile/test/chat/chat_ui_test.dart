@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -13,6 +14,8 @@ import 'package:harness_mobile/phone/settings_page.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -120,6 +123,7 @@ class _Sending {
           agentId: 'a',
           voice: _voice,
         ),
+        brightness: AppTheme.brightness.value,
       ),
     );
     await frames(tester);
@@ -497,6 +501,32 @@ void main() {
   });
 
   group('what became of a message', () {
+    for (final palette in [HarnessPalette.graphite, HarnessPalette.paper]) {
+      testWidgets('why it did not go is easy to read on ${palette.name}', (
+        tester,
+      ) async {
+        final paletteWas = AppTheme.palette.value;
+        AppTheme.palette.value = palette;
+        addTearDown(() => AppTheme.palette.value = paletteWas);
+        setBrightness(palette.isDark ? Brightness.dark : Brightness.light);
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await sending.refuse();
+
+        final ink = tester
+            .widget<Text>(find.text(_refused))
+            .style!
+            .color!
+            .computeLuminance();
+        final ground = AppPalette.windowBg.computeLuminance();
+        final contrast =
+            (math.max(ink, ground) + .05) / (math.min(ink, ground) + .05);
+        expect(contrast, greaterThanOrEqualTo(4.5));
+        await sending.close();
+      });
+    }
+
     testWidgets(
       'one that waits says so over the mic, and the longest words are whole',
       (tester) async {
