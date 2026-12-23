@@ -1790,6 +1790,38 @@ describe("an agent that waits on the person's answer is none at work (#6023)", (
     expect(switcher.state('agent-1')).toEqual({ show: 'moved', from: id('default'), to: id('b') })
   })
 
+  it('whose Now is being written as it is looked at for its end is switched by that Now', async () => {
+    const { ended } = await parked(WORKING), look = held()
+    await timeIsUp()
+    await until(look.asked)
+    let write!: () => void, isWriting = false
+    const written = new Promise<void>((resolve) => { write = resolve })
+    dying = async () => { isWriting = true; await written }
+    const hurried = switcher.hurry('agent-1', 0)
+    await until(() => isWriting)
+    dying = async () => {}
+    look.go()
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(switcher.state('agent-1')?.show).toBe('waiting')
+    write()
+    expect(await hurried).toBe('ok')
+    expect(await ended).toBe('done')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', stoppedTurn: true })
+  })
+
+  it('whose Now can\'t be written as it is looked at for its end has its end', async () => {
+    const { ended } = await parked(WORKING), look = held()
+    await timeIsUp()
+    await until(look.asked)
+    unsaved.set('waiting', failure('ENOSPC'))
+    const hurried = switcher.hurry('agent-1', 0)
+    look.go()
+    await expect(hurried).rejects.toThrow()
+    expect(await ended).toBe('refused')
+    untouched()
+    expect(switcher.state('agent-1')).toEqual(refusedFor('asks'))
+  })
+
   it.each<[string, () => void, 'asks' | 'busy', string]>([
     ['asks', () => { does(ASKS) }, 'asks', 'asks'], ['works', () => {}, 'busy', 'still at work'],
     ['can\'t be looked at', () => { does(ASKS); vi.spyOn(door, 'look').mockRejectedValueOnce(failure('DISCONNECTED')) }, 'busy', 'still at work'],
@@ -1835,6 +1867,25 @@ describe("an agent that waits on the person's answer is none at work (#6023)", (
       await waits()
       expect([menusLogged(), menus]).toEqual([1, 1])
       switcher.cancel('agent-1')
+    })
+
+    it('is counted too where the person had answered that stop on its row', async () => {
+      await start('b')
+      agent()
+      await store.handle(stopOf())
+      stands(UNKNOWN)
+      take(pick())
+      await waits()
+      expect([menusLogged(), menus]).toEqual([1, 1])
+      switcher.cancel('agent-1')
+    })
+
+    it('is any menu once its conversation went on past the stop its switch was asked at', async () => {
+      await start('b')
+      agent('agent-1', { lines: `${limited(NOW - MINUTE)}${asked('go on', NOW - SECOND)}` })
+      stands(UNKNOWN)
+      expect(await switched({ by: 'auto' })).toBe('refused')
+      expect([menusLogged(), menus]).toEqual([0, 0])
     })
 
     it('away from a limit is any menu: nothing is said or counted', async () => {
