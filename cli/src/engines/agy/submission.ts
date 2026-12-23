@@ -40,44 +40,45 @@ function isOurs({ text, key }: AgyQueued, message: string, width: number): boole
   return cut && columns(shown) >= FEWEST_SHOWN && bare(lines[0]).startsWith(bare(shown))
 }
 
-/** The columns of [text] with [each] for a letter outside ASCII: how agy measures one was not seen, but it is none to two. */
-const spread = (text: string, each: number): number => [...text].reduce((sum, char) => sum + (char > '~' ? each : 1), 0)
-/** The shortest start of a word that a wrap might part from the rest, behind a sign or a letter outside ASCII. agy was seen to
- *  break at spaces alone, but never with room left for such a start. */
-const PART = /^.*?(?:\w\W|[-/]|[^\x00-\x7f])(?=.)/u
+const LETTERS = new Intl.Segmenter('und', { granularity: 'grapheme' })
+/** What was never typed into a real agy, so how wide it is and whether a row breaks there is not known: other scripts, other
+ *  spaces, letters that are not drawn, half a flag, a sign that is an emoji only where the terminal says so. */
+const UNTRIED = /[^\p{sc=Common}\p{sc=Inherited}\p{sc=Latin}\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]|(?![ \u00a0\u3000])\s|(?!\u200d)[\p{C}\p{Me}\p{RI}\ufe0e]/u
 
-/** Behind a line's last word stand the cursor and the space typed after a message whose end opens the list: whether they take a
- *  row more at the edge was not seen. */
-const EDGE = 2
+/** The columns agy gives one visible [letter], its marks and joined parts included, or null where that is not known. */
+function letterColumns(letter: string): number | null {
+  if (/^[ -~]$/.test(letter)) return 1
+  if (/\ufe0f|^\p{RI}{2}$/u.test(letter)) return 2
+  const wide = Math.max(...[...letter].map((char) => cellAdvance(char.codePointAt(0)!)))
+  return UNTRIED.test(letter) || (wide === 1 && /\p{Extended_Pictographic}/u.test(letter)) ? null : wide
+}
 
-/** The rows agy wraps [line] into, [room] columns each, or null where its screens don't say for sure. It breaks at a space, and
- *  a row takes every word that fits. */
+/** The rows agy wraps [line] into, [room] columns each, or null where that is not known. A word goes on a row with the one space
+ *  behind it, which alone breaks; one longer than a row starts its own, and is cut where that is full. */
 function wrapped(line: string, room: number): string[] | null {
-  // Drawn as something else: a tab, a space of another kind.
-  if (/[^\S ]|\p{Cc}/u.test(line)) return null
-  if (spread(line, 2) + EDGE <= room) return [line.trimEnd()]
-  const words = line.split(' ')
-  // Laid as narrow and as wide as it can be, a line that breaks alike breaks so at any width between.
-  const lay = (each: number, over: number): string[] | null => {
-    const rows: string[] = []
-    let left = -1
-    for (const [index, word] of words.entries()) {
-      const wide = spread(word, each) + (index === words.length - 1 ? over : 0)
-      if (!word || wide > room) return null
-      if (wide < left) {
-        rows[rows.length - 1] += ` ${word}`
-        left -= wide + 1
-        continue
-      }
-      const part = PART.exec(word)
-      if (part && spread(part[0], each) < left) return null
-      rows.push(word)
-      left = room - wide
-    }
-    return rows
+  // No letter takes more than two columns, so all of it fits.
+  if (line.length * 2 <= room) return [line]
+  const rows = ['']
+  let word = '', wide = 0, used = 0
+  const put = (fits: boolean) => {
+    if (!fits) { rows.push(''); used = 0 }
+    rows[rows.length - 1] += word
+    used += wide
+    word = ''
+    wide = 0
   }
-  const narrow = lay(0, -1), widest = lay(2, EDGE)
-  return narrow && widest && narrow.join('\n') === widest.join('\n') ? narrow : null
+  for (const { segment: letter } of LETTERS.segment(line)) {
+    const columns = letterColumns(letter)
+    if (columns === null) return null
+    const breaks = letter === ' ' || letter === '\u3000'
+    if (!breaks && wide + columns > room) put(!used)
+    word += letter
+    wide += columns
+    if (breaks) put(used + wide <= room)
+    else if (wide === room) put(!used)
+  }
+  put(used + wide <= room)
+  return rows
 }
 
 /** What a box too short for its text holds of [message]: its own only when the rows shown are the last ones of ours, and those
@@ -85,28 +86,24 @@ function wrapped(line: string, room: number): string[] | null {
 function tallHolds({ above, rows, columns }: AgyTall, message: string): SubmissionReading['box'] {
   const shown = rows.join('\n')
   if (!bare(shown) || !bare(message).endsWith(bare(shown))) return 'other'
-  // Its text is set in by two columns, and as many stay free at its right.
-  const ours = message.split('\n').map((line) => wrapped(line, columns - 4))
+  // Its text is set in by two columns, and one stays free at its right. A tab is four spaces to agy, a hard space read as any.
+  const ours = message.replaceAll('\t', '    ').split('\n').map((line) => wrapped(line, columns - 3))
   if (ours.includes(null)) return 'maybe'
-  const whole = ours.flat()
-  return whole.length === above + rows.length && whole.slice(above).join('\n') === shown ? 'own' : 'other'
+  const last = ours.flat().slice(above).map((row) => row!.replaceAll('\u00a0', ' ').trimEnd())
+  return last.join('\n') === shown ? 'own' : 'other'
 }
 
 /** What agy's box holds of [message]. */
 function boxHolds({ text, tall }: AgyBox, message: string): SubmissionReading['box'] {
   if (!text) return 'empty'
   if (tall) return tallHolds(tall, message)
-  const shown = bare(text), ours = bare(message)
-  if (shown === ours) return 'own'
+  if (bare(text) === bare(message)) return 'own'
   const folded = FOLDED.exec(text)
-  if (folded) {
-    const [, lines, chars] = folded
-    // Whole characters are counted, and the space typed after a message whose end opens the list, which a folded paste keeps.
-    const spaces = AGY_SUBMISSION.opensList!.test(message) ? 1 : 0
-    return (lines ? Number(lines) === message.split('\n').length : Number(chars) === [...message].length + spaces) ? 'maybe' : 'other'
-  }
-  // A box that scrolled shows some of its rows. One row alone could be anybody's few words.
-  return text.includes('\n') && ours.includes(shown) ? 'maybe' : 'other'
+  if (!folded) return 'other'
+  const [, lines, chars] = folded
+  // Whole characters are counted, and the space typed after a message whose end opens the list, which a folded paste keeps.
+  const spaces = AGY_SUBMISSION.opensList!.test(message) ? 1 : 0
+  return (lines ? Number(lines) === message.split('\n').length : Number(chars) === [...message].length + spaces) ? 'maybe' : 'other'
 }
 
 const NATIVE_DRAFT = { own: 'pending', maybe: 'unreadable', empty: 'clear', other: 'clear', unreadable: 'unreadable' } as const
