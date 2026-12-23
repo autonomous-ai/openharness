@@ -3781,6 +3781,31 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
+    // Its Esc closed the list and no more: with a message waiting and words in the box, no key ends the turn.
+    it('moves nothing kept when it closed a list and then was not sure, and a later Stop still finds it all', async () => {
+      const told: Array<readonly string[]> = [], left = { ...nothingLeft(), back: (_session: RegisteredSession, texts: readonly string[]) => { told.push(texts) } }
+      let shown = screen('working-command')
+      const t = reading(() => shown, { left, beforeTeamWrite: async () => null, injectTeam: async () => true })
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', 'later 1', 'team:1')
+      await vi.advanceTimersByTimeAsync(1_000)
+      shown = screen('list-open-working')
+      const stopped = t.controller.cancelConfirmed('s1').catch((error: Error & { told?: string }) => error.told)
+      // The Esc is pressed; what it hid is drawn then.
+      await vi.advanceTimersByTimeAsync(50)
+      shown = screen('message-waiting-words-in-box')
+      expect(await settle(stopped)).toMatch(/^Codex didn't stop: /)
+      expect([t.keys, told]).toEqual([['Escape'], []])
+      expect(t.controller.awaitingConfirmation('s1')).toBe(false)
+      t.controller.submit('s1', 'go on')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(t.typed).toEqual(['Escape', 'go on'])
+      shown = screen('message-waiting')
+      expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
+      expect([t.keys, told]).toEqual([['Escape', 'C-c'], [['later 1']]])
+      t.controller.forget('s1')
+    })
+
     // Just sent, Codex has not drawn its turn yet: idle then means not started, not over.
     it('reads again a moment when a message awaits its turn, and presses Esc once the turn shows', async () => {
       const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'))
@@ -4277,16 +4302,16 @@ describe('optional lamp delivery preserves legacy behavior', () => {
   // The person stopped the agent, and what they had sent before that was typed and read all the same: only a Stop between the paste
   // and its Enter was seen (a real agy, #6050).
   describe('a message sent before a Stop, and typed nowhere yet', () => {
-    const setup = () => {
+    const setup = (engine: 'claude' | 'codex' = 'claude') => {
       vi.useFakeTimers()
       const gate = new MoveGate(), typed: string[] = [], onError = vi.fn(), events: string[] = []
-      const t = { checked: async (): Promise<unknown> => null, write: async (): Promise<boolean | TerminalActionResult> => true, key: async (): Promise<boolean | TerminalActionResult> => true }
+      const t = { screen: engine === 'claude' ? claudeBox('') : codexComposer('') as string | null, checked: async (): Promise<unknown> => null, write: async (): Promise<boolean | TerminalActionResult> => true, key: async (): Promise<boolean | TerminalActionResult> => true }
       const write = async (_id: string, text: string) => { const answer = await t.write(); if (answer === true && text !== 'another') typed.push(text); return answer }
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('claude'), moveGate: gate,
-        validateRuntime: async () => { await t.checked(); return true }, beforeTeamWrite: async () => null, inject: write, injectTeam: write, capture: async () => claudeBox(''), onError,
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine), moveGate: gate,
+        validateRuntime: async () => { await t.checked(); return true }, beforeTeamWrite: async () => null, inject: write, injectTeam: write, capture: async () => t.screen, onError,
         onDelivery: ({ deliveryId, state, reason }) => { events.push([deliveryId, state, reason].filter(Boolean).join(' ')) },
         sendKey: async (_id, key) => key === 'C-c' ? t.key() : true, left: nothingLeft() })
-      controller.setTurnOpen('s1', true)
+      controller.setTurnOpen('s1', engine === 'claude')
       return { t, gate, typed, onError, events, controller, tick: (ms = 1) => vi.advanceTimersByTimeAsync(ms) }
     }
     type Run = ReturnType<typeof setup>
@@ -4357,6 +4382,30 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         r.controller.forget('s1')
       }
     })
+
+    // Its Stop reads the screen first, and may press no key (#6069): the message was stopped all the same.
+    it.each(places.slice(0, -1).flatMap(([where, stand]) => ([['nothing going on', codexComposer(''), []], ['its screen not read', null, ['Stop did not reach this agent.']]] as const)
+      .map(([finds, screen, unsure]) => [where, finds, screen, unsure, stand] as const)))(
+      '%s, Codex\'s Stop pressing no key, %s: never typed either, the person\'s told so and a teammate\'s back in its mailbox', async (_where, _finds, screen, unsure, stand) => {
+        const r = setup('codex'), said = vi.fn(), go = await stand(r)
+        r.controller.submit('s1', 'mine', undefined, said)
+        r.controller.submit('s1', 'theirs', 'team:1')
+        await r.tick()
+        r.t.screen = screen
+        r.controller.cancel('s1')
+        await r.tick()
+        await go()
+        await r.tick(5_000)
+        expect(r.typed).toEqual([])
+        expect(said.mock.calls).toEqual([['cancelled']])
+        expect(r.events.filter((event) => !event.endsWith('queued'))).toEqual(['team:1 rejected team_waiting_control'])
+        expect(r.onError.mock.calls.map(([, text]) => text).sort()).toEqual([STOPPED, ...unsure].sort())
+        r.t.screen = codexComposer('')
+        r.controller.submit('s1', 'after it')
+        await r.tick(3_000)
+        expect(r.typed).toEqual(['after it'])
+        r.controller.forget('s1')
+      })
 
     // An agent's input is kept by what it was addressed to: its id, or its session's.
     it('one sent to the session of the agent the Stop names is told so too', async () => {

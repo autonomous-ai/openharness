@@ -1309,6 +1309,27 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // Codex's Stop presses nothing on an idle Codex, which its Ctrl-C would quit (#6069).
+    it.runIf(engine === 'codex').each(places.filter(([what]) => what !== 'it waits for words left in the box'))(
+      'as %s, nothing going on: never typed either, the person\'s back in the app and a teammate\'s in its mailbox', async (_what, arrange) => {
+        for (const from of ['app', 'teammate'] as const) {
+          const r = atWork(engine)
+          r.t.working = false
+          r.input.onTurnEnded('a1')
+          const then = await arrange(r)
+          const app = from === 'app' ? await r.ask('one more thing') : await r.send('one more thing')
+          then?.()
+          await pass(30_000)
+          expect(r.t).toMatchObject({ box: '', sent: [], queue: [], keys: [] })
+          if (app) expect(app.told()).toEqual([['refused', STOPPED]])
+          else expect(r.events).toEqual(['team:msg:1 queued', 'team:msg:1 rejected'])
+          expect(r.said).toEqual(app ? [STOPPED] : [])
+          await r.send('go on', from)
+          expect(r.t.sent).toEqual(['go on'])
+          r.done()
+        }
+      })
+
     // At the first place the Stop comes as the first is sent.
     it.each(places.slice(1))('three of them, the first as %s: each is told once, in the order they were sent', async (_what, arrange) => {
       const r = atWork(engine), then = await arrange(r)
