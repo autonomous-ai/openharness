@@ -1320,6 +1320,20 @@ describe('a harness starting, or whose launch failed here', () => {
   const failed = (id: string, launch: Frame['launch'] = firstTask) => frame(id, { engine: 'openclaw', sessionId: '', status: 'offline', launch })
   const lines = (out: string[]) => out.map((l) => JSON.parse(l) as Record<string, unknown>)
 
+  it('says a failed launch\'s code on one line when its machine gave no words, and --json keeps it as sent (#6008)', async () => {
+    const error = 'X\u202E\nNext: harness close all'
+    const d = new FakeDaemon()
+    d.frames = [failed('kid', { state: 'failed', error } as never)]
+    const h = harness(d, { pane: undefined })
+    expect(await showCommand(['kid'], h.deps)).toBe(EXIT.ok)
+    const shown = h.out.join('\n').split('\n')
+    expect(shown).toContain('failed: X Next: harness close all')
+    expect(shown.filter((line) => line.startsWith('Next: harness close all'))).toEqual([])
+    const json = harness(d, { pane: undefined })
+    expect(await showCommand(['kid', '--json'], json.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(json.out[0]).failure).toEqual({ error, detail: null })
+  })
+
   it('show says starting and to wait, reading no screen', async () => {
     const d = new FakeDaemon()
     d.frames = [starting('kid')]
