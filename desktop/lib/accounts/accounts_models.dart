@@ -378,6 +378,7 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.unknownLine,
     this.sameAs,
     this.made = true,
     this.agents,
@@ -427,6 +428,10 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// Why its computer couldn't check the sign-in, in that computer's words, while [state] is unknown (#6006). Null: it has
+  /// no reason to give, or a CLI too old to say one.
+  final String? unknownLine;
+
   /// The first account in the list that is the same one.
   final String? sameAs;
 
@@ -464,6 +469,7 @@ class EngineAccount {
     limitedUntil: limitedUntil,
     usage: usage,
     usageUnavailable: usageUnavailable,
+    unknownLine: unknownLine,
     sameAs: sameAs,
     made: made,
     agents: agents,
@@ -499,6 +505,7 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage.listFrom(value['usage']),
       usageUnavailable: value['usageUnavailable'] == true,
+      unknownLine: _text(value['unknownLine']),
       sameAs: _text(value['sameAs']),
       made: value['made'] != false,
       agents: value['agents'] is List

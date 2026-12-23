@@ -656,6 +656,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           usage,
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
           ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
+          // The daemon's own words for an unknown one, which the apps show in place of theirs (#6006).
+          ...(identity.state === 'unknown' && identity.unknownLine ? { unknownLine: identity.unknownLine } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
           // A key two rows share is counted on its first.
           ...(running ? { agents: key !== null && first === i ? running.get(key) ?? [] : [] } : {}),

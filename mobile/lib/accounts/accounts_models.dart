@@ -370,6 +370,7 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.unknownLine,
     this.made = true,
     this.agents,
     this.paused = false,
@@ -406,6 +407,10 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// Why its computer couldn't check the sign-in, in that computer's words, while [state] is unknown (#6006). Null: it has
+  /// no reason to give, or a CLI too old to say one.
+  final String? unknownLine;
+
   /// The person's own agents on that computer that run on it and could move to another, by id (#5820). Null: a Harness too
   /// old to say. A key two rows share has them on its first row.
   final List<String>? agents;
@@ -437,6 +442,7 @@ class EngineAccount {
         limitedUntil: limitedUntil,
         usage: usage,
         usageUnavailable: usageUnavailable,
+        unknownLine: unknownLine,
         made: made,
         agents: agents,
         paused: paused,
@@ -468,6 +474,7 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage._listFrom(value['usage'], now),
       usageUnavailable: value['usageUnavailable'] == true,
+      unknownLine: _text(value['unknownLine']),
       made: value['made'] != false,
       agents: value['agents'] is List
           ? [for (final id in _list(value['agents'], _agentsMost)) ?_text(id)]

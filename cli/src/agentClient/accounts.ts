@@ -181,6 +181,8 @@ function noAccounts(error: unknown): { state: State; code: string; detail: strin
 const isEngine = (value: unknown): value is AccountEngine => value === 'claude' || value === 'codex'
 const time = (value: unknown): number | null => { const at = positive(value); return at !== null && at <= TIME_MAX ? at : null }
 const modelIn = (value: unknown): string | null => typeof value === 'string' && QUOTA_LIMIT.test(value) ? value : null
+/** Longer than the service's own line for an unknown sign-in (accounts/identity.ts). */
+const UNKNOWN_LINE_MAX = 160
 const STATES: ReadonlySet<unknown> = new Set<LabelledAccount['state']>(['ready', 'limited', 'signed_out', 'no_subscription', 'missing', 'unknown'])
 
 function windowIn(value: unknown): LabelledWindow | null {
@@ -192,6 +194,9 @@ function windowIn(value: unknown): LabelledWindow | null {
 function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
   const its = fields(value), label = labelIn(its.label), limited = fields(its.limited), ends = time(limited.until)
   if (label === null) return null
+  // Another machine's words: on one line, shown as all such text is (`shownOneLine`), and no longer than a line its
+  // service writes. Cleaned before it is judged, so one of unshown characters alone leaves the plain words.
+  const unknownLine = its.state === 'unknown' && typeof its.unknownLine === 'string' ? shownOneLine(its.unknownLine) : ''
   const agents = arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map(shownOneLine)
   return {
     label, state: STATES.has(its.state) ? its.state as LabelledAccount['state'] : 'unknown',
@@ -205,6 +210,7 @@ function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
     agents: agents.filter(Boolean),
     moreAgents: (positive(its.moreAgents) ?? 0) + agents.filter((name) => !name).length, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
     ...(its.paused === true ? { paused: true as const } : {}),
+    ...(unknownLine ? { unknownLine: clip(unknownLine, UNKNOWN_LINE_MAX) } : {}),
   }
 }
 const arrayIn = (value: unknown): unknown[] => Array.isArray(value) ? value : []
@@ -287,14 +293,14 @@ const SIGN_IN: Partial<Record<LabelledAccount['state'], string>> = {
 }
 
 /** What is left of an account, and what keeps agents off it. */
-function leftOf({ state, fiveHour, week, readAt, limited, limitedModels, paused }: LabelledAccount, now: number): string {
+function leftOf({ state, fiveHour, week, readAt, limited, limitedModels, paused, unknownLine }: LabelledAccount, now: number): string {
   const used = (name: string, window: LabelledWindow | null): string =>
     window ? `${name} ${Math.round(window.usedPercent)}% used${window.resetsAt === null ? '' : `, resets ${until(window.resetsAt, now)}`}` : ''
   const windows = [used('5h', fiveHour), used('week', week)].filter(Boolean).join(' · ')
   const isRead = state === 'ready' || state === 'limited' || state === 'unknown'
   return [
     paused && 'paused',
-    SIGN_IN[state],
+    unknownLine ?? SIGN_IN[state],
     windows ? `${windows}${readAt !== null && now - readAt > OLD_MS ? ` (${replyAge(readAt, now)})` : ''}` : isRead && 'usage unknown',
     limited ? `Limited until ${until(limited.until, now)}` : state === 'limited' && 'Limited',
     ...limitedModels.map((each) => `${each.model} limited until ${until(each.until, now)}`),

@@ -1375,7 +1375,9 @@ one the person paused, then its email, organization and plan. Right, in a 300-po
 over its Usage bar, then refresh and ⋯. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
-also while its folder's disk doesn't answer. One nobody has read says nothing, never
+also while its folder's disk doesn't answer. Where its computer says why, the line is
+the computer's words instead: a Mac whose Codex check Harness ended says `Codex may be
+waiting for keychain access. Allow it, then refresh.`, wrapped in the column. One nobody has read says nothing, never
 0%; one read with nothing said of its limits is `Usage unavailable`. The last figure stands until its window's reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour. At its limit the line is
