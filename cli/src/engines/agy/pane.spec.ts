@@ -3,8 +3,10 @@
  * lists and the person's sent messages do. A screen made from a capture rather than captured says so where it is made.
  */
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { messageWriter, type InputDeps } from '../../core/input.js'
 import { legacyScreen } from '../../lib/legacyScreen.js'
+import type { RegisteredSession } from '../../lib/registry.js'
 
 const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
@@ -80,6 +82,36 @@ describe('an agy that is not idle', () => {
     'idle-custom-statusline-90x20', 'idle-exit-hint-110x32',
   ])('%s waits, and the person can still type', (name) => {
     expect(read(fixture(name))).toEqual({ pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: null })
+  })
+})
+
+/** Made, not captured: neither screen could be brought up. agy's own words for each, in place of the box of a real idle
+ *  capture; the second capture's history keeps an older idle box, hint and all. */
+describe('an agy whose prompt is not on screen', () => {
+  const SURVEY = ['How\'s the CLI experience so far? Help us improve:', '  1 Good   2 Fine   3 Bad   0 Skip']
+  const RETRY = ['Press enter to retry your last message, or esc to dismiss']
+  const instead = (name: string, words: string[], footer: boolean) => redrawn(fixture(name), (rows, at) => {
+    rows.splice(at(/^>$/) - 1, footer ? 3 : 4, ...words)
+  })
+  const screens = ['idle-after-turn-110x32', 'idle-after-skip-110x52'].flatMap((name) => [['its survey', SURVEY], ['a retry card', RETRY]]
+    .flatMap(([what, words]) => [true, false].map((footer) => [
+      `${what as string}, ${footer ? 'agy\'s footer under it' : 'nothing under it'} (${name})`, instead(name, words as string[], footer),
+    ])))
+
+  it.each(screens)('holds every message at %s', (_what, screen) => {
+    expect(read(screen)).toEqual({ pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: 'prompt_hidden' })
+  })
+
+  it.each(screens)('types no digit into %s', async (_what, screen) => {
+    const typed = vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const }))
+    const write = messageWriter({
+      resolve: () => ({ agentId: 'a', sessionId: 's', engine: 'agy' }) as RegisteredSession,
+      readScreen: async (session, capture) => legacyScreen(session.engine, capture),
+      terminal: { validateTerminal: async () => true, captureTerminal: async () => screen, submitTerminalAction: typed } as unknown as InputDeps['terminal'],
+    })
+    expect(await write('a', '1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'prompt_hidden' })
+    expect(await write('a', '1', (_session, reading) => reading!.teamHold)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
+    expect(typed).not.toHaveBeenCalled()
   })
 })
 
