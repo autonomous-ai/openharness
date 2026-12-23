@@ -449,6 +449,11 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     let current = true
     vi.mocked(buildLaunchOverrides).mockImplementationOnce(async () => { current = false; return { ok: true, overrides: built() } })
     expect(await helpers.relaunchStopped(row, row, () => current)).toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
+    // Or as the last of its preparation runs, once the build itself has looked.
+    current = true
+    vi.mocked(buildLaunchOverrides).mockResolvedValueOnce({ ok: true, overrides: built() })
+    vi.mocked(deps.prepareApiTools).mockImplementationOnce(() => { current = false })
+    expect(await helpers.relaunchStopped(row, row, () => current)).toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
     expect(deps.readRunning).not.toHaveBeenCalled()
   })
 })

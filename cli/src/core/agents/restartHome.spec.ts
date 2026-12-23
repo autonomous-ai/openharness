@@ -180,7 +180,7 @@ async function offeredFrom(session: RegisteredSession, homes: string[]): Promise
 function world({ port = 19_473, store, sync = async () => [] }: { port?: number; store?: () => Record<string, string>
   sync?: HomeLaunchDeps['syncProfileHome'] } = {}) {
   const helpers = createLaunchHelpers({
-    authority: () => () => true, prepareApiTools: () => {}, setGridLaunch: () => true, prepareResume: async () => ({ repairedItems: 0 }),
+    authority: () => () => true, prepareApiTools: () => {}, setGridLaunch: () => true, prepareResume: async () => ({ repairedItems: 0 }), readRunning: async () => null, runningHosted: () => false,
     launchOverridesDeps: {
       machine: () => ({ hermesSystemManaged: false, opencodeMajor: null }), capabilities: async () => ({ sessionEnv: true }) as never,
       gridLaunch: async () => { throw Error('unexpected grid') }, writeGridConfigDir: async () => { throw Error('unexpected grid') },

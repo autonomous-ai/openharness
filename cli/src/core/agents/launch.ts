@@ -17,6 +17,8 @@ import { dropPermissionFlagIfUnsupported } from '../../lib/engineLaunch.js'
 import { gridUnavailable, type GridLaunchAnswer, type GridLaunchRequest } from '../../lib/gridLaunchWire.js'
 import { buildLaunchOverrides, type LaunchOverrides, type LaunchOverridesDeps, type LaunchOverridesResult, type LaunchSource } from '../../lib/launchOverrides.js'
 import type { ModelsPort } from '../api.js'
+import { EngineReadError, readerEngine } from '../../engines/worker/protocol.js'
+import { keptArgs, restartAnswer, type RestartAnswer, type RestartAsk } from '../../engines/worker/restartProtocol.js'
 import { errorKind, hashOf, sid } from '../../lib/log.js'
 import { prepareInstructionWrites } from '../../scm/launch.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
@@ -54,9 +56,22 @@ export interface LaunchHelperDeps {
   setGridLaunch: typeof registry.setGridLaunch
   /** The publication coordinator moves the tail in the same turn as its atomic replacement. */
   prepareResume: (source: ResumeSource, current: () => boolean) => Promise<HistoryRepair>
+  /** The engine worker's restart read (engines/worker/restartProtocol.ts): its answer, or an EngineReadError once it
+   *  fails or passes RESTART_WAIT_MS. */
+  readRunning: (engine: string, ask: RestartAsk) => Promise<unknown>
+  /** Whether the engine's worker runs in a process of its own, where its restart read is. */
+  runningHosted: (engine: string) => boolean
 }
 
-export function createLaunchHelpers({ authority, prepareApiTools, launchOverridesDeps, setGridLaunch, prepareResume }: LaunchHelperDeps) {
+const changed = { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during launch preparation.' } as const
+
+/** The effort word of a checked answer, for its log line: Claude Code's `--effort`'s, or Codex's `model_reasoning_effort`'s. */
+const effortOf = (args: readonly string[]): string => {
+  const at = args.findIndex((word) => word === '--effort' || word === '-c')
+  return at < 0 ? '-' : args[at + 1]!.replace(/^model_reasoning_effort="(.*)"$/, '$1')
+}
+
+export function createLaunchHelpers({ authority, prepareApiTools, launchOverridesDeps, setGridLaunch, prepareResume, readRunning, runningHosted }: LaunchHelperDeps) {
   // Whatever the source (the row itself, or a grid override the desktop just sent), the agent's DSH,
   // workspace, named agent and who started it come from the row: a retarget must not silently drop the harness
   // the agent is, or bring a pane opened as `harness-compute` back as a general session.
@@ -67,7 +82,6 @@ export function createLaunchHelpers({ authority, prepareApiTools, launchOverride
     const dispatchCurrent = authority(session.agentId, opts)
     const current = () => operationCurrent() && dispatchCurrent()
     session = structuredClone(session)
-    const changed = { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during launch preparation.' } as const
     if (!current()) return changed
     const result = await buildLaunchOverrides(launchOverridesDeps, session.engine, { dsh: session.dsh ?? null, dshRuntime: session.dshRuntime ?? null, cwd: session.cwd, agent: session.agent ?? null, scmLaunch: session.scmLaunch ?? null, startedBy: session.startedBy ?? null, launchArgs: session.launchArgs, ...source, gridLaunch: source.gridLaunch ?? null, openclawLocal: session.openclawLocal ?? null }, configKey, current, native)
     if (!current()) return changed
@@ -155,5 +169,41 @@ export function createLaunchHelpers({ authority, prepareApiTools, launchOverride
     }
     return repair.repairedItems > 0
   }
-  return { relaunchOverrides, refreshGridWebSearch, downgradedPermission, prepareSessionResume }
+
+  /**
+   * What the conversation runs now, as its engine's worker reads it from the conversation's own file, for a restart once
+   * its old engine has stopped (#6038): checked launch words, or null for the launch as built. A grid or saved-API agent,
+   * or a launch onto one, runs the grid's model and asks nothing. Never throws: a worker that is slow, gone or older,
+   * or an answer the core refuses, is null, and the line says why.
+   */
+  const askRunning = async (session: RegisteredSession, launch?: Pick<LaunchOverrides, 'gridLaunchRecord'>): Promise<RestartAnswer | null> => {
+    const { engine, sessionId, transcriptPath } = session
+    if (!readerEngine(engine) || !runningHosted(engine) || !sessionId || !transcriptPath || session.gridLaunch || launch?.gridLaunchRecord) return null
+    const started = performance.now()
+    const took = () => `${Math.round(performance.now() - started)} ms`
+    try {
+      const answer = await readRunning(engine, { sessionId, transcriptPath, cliVersion: session.cliVersion ?? null })
+      // Its words become argv: checked here, where they are put in, whatever read them (cli/AGENTS.md, rule 5).
+      if (!restartAnswer(engine, answer)) throw new EngineReadError('ENGINE_INVALID_REPLY')
+      console.log(answer ? `[restart] ${sid(session.agentId)} keeps ${answer.rule} · ${effortOf(answer.args)} · ${took()}` : `[restart] ${sid(session.agentId)} keeps nothing · ${took()}`)
+      return answer
+    } catch (error) {
+      console.log(`[restart] ${sid(session.agentId)} keeps nothing · ${error instanceof EngineReadError ? error.code : errorKind(error)} · ${took()}`)
+      return null
+    }
+  }
+
+  /**
+   * A stopped agent's resume (lib/resumeAgentService.ts): its overrides, with what its conversation runs in place of the
+   * launch model's words. Its engine is not running, so the read is of a file no engine writes; it comes before the
+   * resume's Codex repair, one after the other.
+   */
+  const relaunchStopped = async (session: RegisteredSession, source: RegisteredSession, current: () => boolean): Promise<LaunchOverridesResult> => {
+    const built = await relaunchOverrides(session, source, current)
+    if (!built.ok) return built
+    if (!current()) return changed
+    const kept = await askRunning(session, built.overrides)
+    return { ...built, overrides: { ...built.overrides, extraArgs: keptArgs(session.engine, built.overrides.extraArgs, kept) } }
+  }
+  return { relaunchOverrides, refreshGridWebSearch, downgradedPermission, prepareSessionResume, askRunning, relaunchStopped }
 }

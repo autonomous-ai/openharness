@@ -26,6 +26,9 @@ import { createBackgroundJobs } from './engines/backgroundJobs.js'
 import { masterRunsEngineProviderMove } from '../harnessd/services.js'
 import { createProviderMoves } from './engines/providerMoves.js'
 import { createResumeRepairs } from './engines/resumeRepairs.js'
+import { createSnapshotTransport } from './engines/snapshotTransport.js'
+import { restartAnswer, RESTART_CAPABILITIES, RESTART_IN_FLIGHT, RESTART_QUEUED, RESTART_READ, RESTART_REPLY_BYTES,
+  RESTART_VERSION, RESTART_WAIT_MS } from '../engines/worker/restartProtocol.js'
 import { masterRunsEngineResumeRepair } from '../harnessd/services.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 import { createSubmissionTransport } from './engines/submissionTransport.js'
@@ -819,6 +822,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     hold: (sessionId, file, timeoutMs) => watcher.hold(sessionId, file, timeoutMs),
     setTail: (sessionId, offset) => watcher.setTail(sessionId, offset),
   })
+  // A restart asks the engine's worker what the conversation runs now, once its old engine has stopped (#6038).
+  const restartReads = createSnapshotTransport({
+    call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
+  }, { version: RESTART_VERSION, capabilities: RESTART_CAPABILITIES, capability: 'restart', inFlight: RESTART_IN_FLIGHT,
+    queued: RESTART_QUEUED, waitMs: RESTART_WAIT_MS, replyBytes: RESTART_REPLY_BYTES })
   // Which engine workers are linked now: a close's read refused by a restart waits here for the new link.
   const engineLinks = createEngineLinks()
   const runtimeProfiles = createRuntimeProfiles({
@@ -1789,6 +1797,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       backgroundJobs.connected(service)
       providerMoves.connected(service)
       resumeRepairs.connected(service)
+      restartReads.connected(service)
       engineLinks.connected(service)
       modelControls.connected(service)
       questionControls.connected(service)
@@ -1818,6 +1827,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       backgroundJobs.disconnected(service)
       providerMoves.disconnected(service)
       resumeRepairs.disconnected(service)
+      restartReads.disconnected(service)
       engineLinks.disconnected(service)
       modelControls.disconnected(service)
       questionControls.disconnected(service)
@@ -2622,6 +2632,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     launchOverridesDeps,
     setGridLaunch: (agentId, launch) => registry.setGridLaunch(agentId, launch),
     prepareResume: resumeRepairs.prepare,
+    readRunning: (engine, ask) => restartReads.read(engine, RESTART_READ, { ...ask }, answer => restartAnswer(engine, answer)),
+    runningHosted: isolatedLive,
   })
   const relaunchOverrides = launchHelpers.relaunchOverrides
   const refreshGridWebSearch = launchHelpers.refreshGridWebSearch
@@ -3055,7 +3067,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     pinnedControls,
     retainExitedSession,
     announceSession,
-    relaunchOverrides,
+    relaunchOverrides: launchHelpers.relaunchStopped,
     prepareSessionResume,
     stopBackgroundJob: backgroundJobs.stop,
     refreshGridWebSearch,
