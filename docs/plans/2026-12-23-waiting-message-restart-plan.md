@@ -55,10 +55,12 @@ From a search for the row type, `registry.json`, and each place `firstTaskTyped`
 |---|---|
 | `registry.ts` `strictPersistedRow` | Kept only if whole and of the row's own process (T1) |
 | `registry.ts` `load`, `register` | Rebuild the row field by field: must carry it (T1) |
-| `registry.ts` `openProcessAgent`, `updateProcessIdentity`, `clearProcessIdentity` | Drop it when the process is another one (T1) |
-| `registry.ts` `shellEntry`; `stoppedAgents.ts` `save`, `get` | Delete it (T1) |
+| `registry.ts` `openProcessAgent`, `updateProcessIdentity`, `clearProcessIdentity` | It goes when the process is another one: at once in the last two, as the row is stored in the first (T1) |
+| `registry.ts` `shellEntry` | No process, so it goes as the row is stored (T1) |
+| `stoppedAgents.ts` `save`, `get` | Spread the row, the mark with it: a record doesn't prove the engine stopped |
 | `registry.ts` `persistedRow`, the merge at save, `beginLaunch` | Carry it, no change |
-| `registry.ts` `resumePendingAgent`, `reinstateArchived` | From the archive, which has none |
+| `registry.ts` `resumePendingAgent`, `reinstateArchived` | From the archive. An engine a restore couldn't see comes back with its process, box and mark; a new process ends it (T1) |
+| `cli/hook/notify.mjs` `fallbackRegister` | Spreads the row while the daemon is down: carries it |
 | `core/agents/fork.ts`, `createAgentPane.ts`, `core/wifiAgents.ts` | Named fields: none |
 | `core/agents/hostMove.ts`, `restoreAgents.ts` | Copy the row; the new engine's process ends it |
 | `agentFrame.ts`, `core/frameParts.ts` | Named fields: never on a frame (T1 pins it) |
@@ -87,7 +89,7 @@ Not exercised by the spec's own tests, most likely first. Each has a test in the
 **Effort:** xhigh. **Depends on:** nothing.
 
 **Files:**
-- Modify: `cli/src/lib/registry.ts`, `cli/src/lib/stoppedAgents.ts`, `cli/src/architecture.coreSpecs.txt`
+- Modify: `cli/src/lib/registry.ts`, `cli/src/architecture.coreSpecs.txt`
   (generated: `npx tsx scripts/gen-core-specs.ts` in `cli`)
 - Test: create `cli/src/lib/registry.wordsInBox.spec.ts`; extend `cli/src/lib/stoppedAgents.spec.ts`,
   `cli/src/lib/agentFrame.spec.ts`
@@ -119,7 +121,7 @@ it('says false for an agent that is gone')       // setWordsInBox('gone', mark) 
 it('keeps the mark in memory when the write fails, and saveUnsaved writes it')
 ```
 
-  In `stoppedAgents.spec.ts`: a saved record of a marked row has no `wordsInBox`. In `agentFrame.spec.ts`:
+  In `stoppedAgents.spec.ts`: a saved row reinstated with the same process has its mark, with another none. In `agentFrame.spec.ts`:
   `expect(JSON.stringify(agentFrame(marked))).not.toContain('wordsInBox')`.
 
 - [ ] **Step 2: Run them and see them fail.** In `cli`:
@@ -178,7 +180,7 @@ it.each(['a draft', 'an open dialog', 'an unreadable box'])('%s, 24 hours on: th
   // MARK_MAX_MS - 1 waits; at MARK_MAX_MS { end: 'gone' } and wordsInBox undefined
 it('a mark from a clock since moved back is over 24 hours after it is first read')   // Review Focus 3: at = now + 1 week
 it('own words that can be sent are sent, however old')  // no restart: { end: 'sent' }
-it('forget ends the mark')
+it('forget drops the entry in memory and leaves the row\'s mark')   // the agent may come back with the same process
 
 describe('glance, as a turn begins', () => {
   it('an empty box ends the mark')
@@ -205,10 +207,18 @@ describe('glance, as a turn begins', () => {
     is `waits(LEFT_UNSURE)`, never `theirs`.
   - The 24 hours are checked where `look` would otherwise answer `waits` or `unreadable`.
   - Processes are compared with `sameProcessIdentity`, two absent ones counting as the same, as now.
-  - `typed` sets the mark; `ended` and `forget` remove it.
+  - `typed` sets the mark; `ended` removes it. `forget` leaves it: `retainExitedSession` forgets an agent whose engine may still run, and
+    the process check or the row's own end takes the mark otherwise.
   - `glance` captures and reads as `look` does, ends the entry on `empty`, and does nothing else. It checks that the entry
     is still the same after each wait. For an entry never drawn, `empty` counts only after `DRAWN_WITHIN_MS`.
   - The file's header says the entry is no longer in memory only.
+  - From Task 1's review, each with a test:
+    - The mark's process comes from the row as it is now, through `launchBound`: `typed` can hold a row from before it had one.
+    - `setWordsInBox` says false for a process that isn't the row's, and throws once the registry is closing. The wiring
+      catches that and logs its kind: nothing in the input path fails because of a mark.
+    - A home restart taken back drops the mark while the entry in memory stays: a look or a glance that finds words sets it
+      again when the row has none.
+    - A mark dated after now is written back with today's time, or each restart would start its 24 hours again.
 
 - [ ] **Step 4: Wire it.** `createInput` takes `markWordsInBox: LeftInBoxDeps['mark']`; `main.ts` passes
   `registry.setWordsInBox`. In `core/input.ts`, `left.turnStarted` runs today's `turnStarted`, then, if `has`, `glance`
@@ -278,7 +288,7 @@ it('logs how many of each, and never a word or an id', async () => {
      content, delivery id, receipt and promise.
   5. Settle each by how it ended. One still running, or awaiting its turn, goes through `failAmbiguousSubmission`; a
      teammate's or a first task only through `keepGivenUp`.
-  6. Drop each state as `forget` does, **without** `left.forget`, which would remove the mark. Every loop still waiting
+  6. Drop each state as `forget` does; the row's mark stays (Task 2). Every loop still waiting
      then finds its state gone and types nothing.
 
 - [ ] **Step 4: Run them and see them pass,** with `src/lib/sessionInput*.spec.ts`, `src/lib/hostMove`,
