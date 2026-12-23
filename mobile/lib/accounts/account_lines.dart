@@ -40,9 +40,13 @@ const kTryAgain = 'Try again';
 const kAddAccount = 'Add account', kAdding = 'Adding…';
 const kRemove = 'Remove', kRemoving = 'Removing…';
 
-/// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
+/// Of a folder Harness made. Its conversations stay where they are: shared history in System default's folder, history
+/// kept apart in the account's folder, which Remove leaves.
 const kRemoveLine =
-    'Its conversations stay on disk, and a folder Harness made is signed out.';
+    'Its folder and sign-in are deleted. Its conversations stay.';
+
+/// Of a folder the person linked, which Remove neither signs out nor deletes: only Harness's links in it go.
+const kRemoveLinkedLine = 'Its files stay.';
 
 const kAccountRemoved = 'That account was removed.';
 
@@ -121,11 +125,12 @@ String useAccountLine(String name) => 'Use $name.';
 /// Codex signs a folder out before its page opens.
 String signsOutLine(String name) => 'This signs $name out until you finish.';
 
-/// What Remove of [account] says before it goes: its running agents move to System default, and their background commands
-/// stop as with Move all (#5895). Only where the phone knows agents run on it.
-String removeLine(EngineAccount account) => (account.agents ?? const []).isEmpty
-    ? kRemoveLine
-    : '$kRemoveLine $kCommandsStop';
+/// What Remove says goes of [account], and where the phone knows agents run on it, that their background commands stop
+/// as with Move all as they move to System default (#5895).
+String removeLine(EngineAccount account) {
+  final line = account.made ? kRemoveLine : kRemoveLinkedLine;
+  return (account.agents ?? const []).isEmpty ? line : '$line $kCommandsStop';
+}
 
 String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
 
@@ -223,6 +228,7 @@ String stayedWhy(SwitchWhy? why, String to) => switch (why) {
   SwitchWhy.twoPanes => 'Open in two places',
   SwitchWhy.signedOut => '$to is signed out',
   SwitchWhy.busy || SwitchWhy.waited => 'Still working',
+  SwitchWhy.asks => 'Asking you',
   SwitchWhy.disk => 'Not enough disk space',
   SwitchWhy.wentBack => "$to didn't start",
   SwitchWhy.labRefused => "Can't continue on $to",
@@ -297,7 +303,8 @@ String limitNoticeLine(
 );
 
 /// What the row and the page of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's
-/// two accounts are called, or null for one nobody can name. Null: nothing.
+/// two accounts are called, or null for one nobody can name. [asks]: a question is open in its terminal now, which a switch that
+/// waits waits for (#6023). Null: nothing.
 String? agentAccountLine(
   AgentAccountState state, {
   required AccountEngine engine,
@@ -306,6 +313,7 @@ String? agentAccountLine(
   required String? to,
   required DateTime now,
   required bool h24,
+  required bool asks,
 }) {
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
@@ -349,7 +357,7 @@ String? agentAccountLine(
     AgentAccountShow.waiting => [
       'Switches',
       if (to != null) 'to $to',
-      'when this turn ends',
+      asks ? 'once you answer' : 'when this turn ends',
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
@@ -363,6 +371,10 @@ String? agentAccountLine(
     AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
 }
+
+/// Of an agent that waits on the person: trying again won't help before they answer it.
+String _asksYou(String subject) =>
+    '$subject is asking you something. Answer it first.';
 
 /// Why an agent on [computer] was not switched to [to]. [reset]: when that one's limit ends, as [resetTime] says it.
 String? switchWhyLine(
@@ -384,6 +396,7 @@ String? switchWhyLine(
       'This conversation is open somewhere else. Close it first.',
     SwitchWhy.signedOut => 'Sign in to $name on $computer',
     SwitchWhy.busy => 'The agent is still working. Try again.',
+    SwitchWhy.asks => _asksYou('The agent'),
     SwitchWhy.waited => "Its turn didn't end in 30 minutes. Try again.",
     SwitchWhy.disk => 'Not enough disk space to switch',
     SwitchWhy.wentBack =>
@@ -496,6 +509,8 @@ String removeError(
     // An older Harness, which keeps an account its agents are on.
     'IN_USE' => _inUse(name, agents is List ? agents.length : 0),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
+    'FOLDER_NOT_REMOVED' =>
+      "Couldn't delete $name's folder. Close any program using it, then try again.",
     _ => _computerError(error, computer) ?? "Couldn't remove $name. Try again.",
   };
 }
@@ -537,6 +552,7 @@ String heldLine(
         );
   return switch (held['why']) {
     'working' => "$agent is working. Try when it's done.",
+    'asks' => _asksYou(agent),
     'signed_out' => '$kSystemDefault is signed out.',
     'commands' => '$agent has $commands background ${_noun(commands)} running.',
     _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',

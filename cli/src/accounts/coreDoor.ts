@@ -31,9 +31,9 @@ export interface CoreDoor {
   /** The first look that is `idle` or `draft`, as [settled]. */
   rested(row: AgentView, signal: AbortSignal): Promise<Look>
   /** Closes Claude Code's usage-limit menu, and waits until the core has let go of its question, MENU_MS at most. One that the
-   *  core hasn't read yet is waited for as long. False when it wasn't there, or is still: a question that isn't the menu by
-   *  all its rows is never answered. */
-  closeLimitMenu(row: AgentView): Promise<boolean>
+   *  core hasn't read yet is waited for as long. Null when it wasn't there, or is still. `unknown`: a menu is open that isn't
+   *  that one by all its rows, and such a one is never answered. */
+  closeLimitMenu(row: AgentView): Promise<'closed' | 'unknown' | null>
   /** Has Claude Code wait at that menu, and go on by itself once the limit resets. [rows]: the menu's, as the person saw them.
    *  False: the question that is open now isn't the menu with those very rows, and nothing was pressed. Rejects when the
    *  answer wasn't taken. */
@@ -52,8 +52,6 @@ export interface CoreDoor {
   /** [inputId]: `program:` and a UUID. `rejected`: the agent has none of it. `unsure`: it may have, so it is never sent
    *  again. Rejects only when nothing was sent. */
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>
-  /** `path`: as it is linked now. */
-  link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
   /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
   /** [asked]: `fresh`, not what was read of it minutes ago (a Refresh of that account); `known`, what is known now, with no
    *  Claude Code asked (a stop at a limit, which must not wait for its /usage). */
@@ -294,12 +292,13 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
     rested: (row, signal) => watched(row, signal, ({ state }) => state === 'idle' || state === 'draft'),
     async closeLimitMenu(row) {
       const rows = await openRows(row), stop = rows && limitMenuAnswer(rows, 'stop')
-      if (!stop) return false
+      // One of the agent's own questions has no rows (rowsOf).
+      if (!stop) return rows?.length ? 'unknown' : null
       const { ok } = await ask('question_response', { agentId: row.agentId, ...stop, requestId: '' })
-      if (ok !== true) return false
+      if (ok !== true) return null
       // When that can't be seen, the next look says what there is.
       await watchedMenu(row, (look) => !asksUnnamed(look)).catch(() => {})
-      return true
+      return 'closed'
     },
     async waitAtLimitMenu(row, rows) {
       const wait = limitMenuAnswer(rows, 'wait')
@@ -350,13 +349,6 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
         if (state === 'taken') return 'taken'
         return NOT_TAKEN.has(error) || (state === 'rejected' && !IN_ITS_BOX.has(reason)) ? 'rejected' : 'unsure'
       } catch { return 'unsure' } finally { line.close() }
-    },
-    async link(engine, path) {
-      const { error, profile } = await ask(`${engine}_profile_link`, { path })
-      if (error === 'INVALID_PATH' || error === 'NOT_FOUND') return { error }
-      const linked = (profile as { path?: unknown } | undefined)?.path
-      if (typeof linked !== 'string') throw refusal(error, `Harness did not link the ${engine} folder.`)
-      return { path: linked }
     },
     async usage(engine, id, asked) {
       const askUsage = () => ask('usage_read', { profile: { engine, id }, ...asked ? { [asked]: true } : {} })

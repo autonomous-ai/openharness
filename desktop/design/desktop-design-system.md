@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `footer`, `account-note` and
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -653,7 +653,8 @@ per account of the engine there with its usage line, the one it runs on saying
 `In use`, then `All accounts`, the door to Settings ▸ Accounts. A tap on
 another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
 this pane`, once until it is answered; the agent page's account card then says
-the rest (`Switches to Work when this turn ends`, `Now`, `Cancel`). Those it
+the rest (`Switches to Work when this turn ends`, or `once you answer`,
+`Now`, `Cancel`). Those it
 can't go on with are dimmed with the Accounts page's line
 (`Sign in to see usage`, `Limited · resets …`, `Uses an API key`), as the
 picker offers them no button. Where its background commands would stop, a
@@ -1324,7 +1325,9 @@ where Codex has room, `Use Codex` first, and `Not now`; where the others are pau
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
 menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` with `Now`
-and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
+and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`);
+while a question is open in the agent's terminal (a menu, a permission, a dialog), `Switches to Work once you
+answer`, with the same two;
 `Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
 that went through asks nothing, so the line goes, but for one made by `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
 commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent then waits at its
@@ -1335,7 +1338,9 @@ than the line had said, it asks again in the first one's words, limit and all. `
 already has another copy of this conversation` and `Work keeps its history on another
 disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; so has
 `Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell).
-`The agent is still working. Try again.` is said only of an agent at work. `Couldn't switch just now. Try again.`
+`The agent is still working. Try again.` is said only of an agent at work. One that asks something in its terminal waits
+on the person, so trying again alone never helps: `The agent is asking you something. Answer it first.`, with
+`Switch to Work` and `Not now`, also where a switch waited 30 minutes for that answer. `Couldn't switch just now. Try again.`
 (something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
 `Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
 can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered no switch yet
@@ -1411,14 +1416,18 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. Where agents run on the account, its question adds
-Move all's line: `Background commands stop; each agent is told to start them again.`
-Remove takes the account's agents to System default
-first, each in its own conversation: a stopped one by what was saved of it, a running
+red, `Remove…`, which asks first (`AccountConfirm`; gallery `account-remove`): `Remove Work?`, the computer,
+`Its folder and sign-in are deleted. Its conversations stay.` (for a folder the person linked, which is neither signed
+out nor deleted, `Its files stay.`), `Cancel`, focused, and `Remove` in red. Where agents run on the account, its line
+adds Move all's: `Background commands stop; each agent is told to start them again.` A refusal
+says why in the dialog, which stays; a folder it couldn't delete (gallery `account-remove`, last) says
+`Couldn't delete Work's folder. Close any program using it, then try again.`
+Remove takes the account's agents to System default first, each in its own conversation: a stopped one by what was saved of it, a running
 one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
 dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
 under it each of them on a row of its own, with why (`Docs is working. Try when it's
-done.`, `System default is signed out.`, `Docs has 1 background command running.` for one
+done.`, `Docs is asking you something. Answer it first.`,
+`System default is signed out.`, `Docs has 1 background command running.` for one
 started since Remove asked, or `Docs:` and the switch's own line, with
 when System default's limit resets as the account lines say it) and
 `Switch`, the pane's own switch to System default, which turns to `Switching…`; none
@@ -1428,9 +1437,9 @@ pressed again once they are off it. A stopped one never keeps it: one whose
 conversation can't go stays in the account's folder, and once it is removed a quiet line
 under the engine's rows says so (`1 conversation stays in Work's folder.`, `2
 conversations stay…`) until the next Remove. `Pause` keeps the account out of every next account, on
-all the person's computers; it keeps its place. Rows of the same account (`Same account as
-Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in to. System default's is
-`Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
+all the person's computers; it keeps its place, and a paused account can still be removed. Rows of the same account
+(`Same account as Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in
+to. System default's is `Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
 `Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
 back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
 computer knows no `Pause`). While the person's Claude Code agents there run on other accounts,

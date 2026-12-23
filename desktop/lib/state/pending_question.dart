@@ -1,6 +1,12 @@
 /// What a dialog kind may look like; anything else is not drawn (#5479).
 final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
 
+/// The first row of Claude Code's menu at a usage limit, in its words then and now.
+final _limitStop = RegExp(r'^Stop and wait for (the )?limit to reset\b');
+
+/// Its rows at most: stop, wait and the six other choices Claude Code 2.1.357 names.
+const _limitMenuRows = 8;
+
 /// The dialog's line as the daemon sent it, kept only as 1 to 80 characters
 /// once trimmed, counted by code point; anything else is null (#5694).
 String? _sentLine(Object? line) {
@@ -113,13 +119,16 @@ class PendingQuestion {
   late final String oneLine = _oneLine(line);
 
   /// The rows of Claude Code's own menu at a usage limit, where this is that one: as the daemon tells it
-  /// (cli/src/cable/limitMenu.ts), by all three, as an agent's own question may be in the same words.
+  /// (cli/src/cable/limitMenu.ts), by its question and its first two rows, as an agent's own question may
+  /// be in the same words. The rows after them vary by account (#6018: `Upgrade your plan`, `Switch to
+  /// usage credits`, `Add funds to continue with usage credits`): they are named in the answer, never
+  /// picked.
   List<String>? get limitMenu => switch (options) {
-    [final stop, final wait, final upgrade]
-        when prompt == 'What do you want to do?' &&
-            stop.startsWith('Stop and wait for') &&
-            wait.startsWith('Wait here, then continue') &&
-            upgrade.startsWith('Upgrade your plan') =>
+    [final stop, final wait, ...]
+        when options.length <= _limitMenuRows &&
+            prompt == 'What do you want to do?' &&
+            _limitStop.hasMatch(stop) &&
+            wait.startsWith('Wait here, then continue') =>
       options,
     _ => null,
   };

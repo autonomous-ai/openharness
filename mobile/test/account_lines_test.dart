@@ -28,6 +28,7 @@ void main() {
     bool paused = false,
     AccountEngine engine = AccountEngine.claude,
     bool h24 = false,
+    bool asks = false,
   }) => agentAccountLine(
     AgentAccountState(
       show: show,
@@ -46,6 +47,7 @@ void main() {
     to: to,
     now: now,
     h24: h24,
+    asks: asks,
   );
 
   test('when a limit resets, in 12 and 24 hours', () {
@@ -167,6 +169,27 @@ void main() {
     );
   });
 
+  // It waits on the person then, not on the turn (#6023).
+  test(
+    'a switch that waits while a question is open says what it waits for',
+    () {
+      expect(
+        line(AgentAccountShow.waiting, asks: true),
+        'Switches to Work once you answer',
+      );
+      expect(
+        line(AgentAccountShow.waiting, to: null, toId: null, asks: true),
+        'Switches once you answer',
+      );
+      // Of no other state is that the line.
+      expect(line(AgentAccountShow.moving, asks: true), 'Switching to Work…');
+      expect(
+        line(AgentAccountShow.refused, why: SwitchWhy.busy, asks: true),
+        'The agent is still working. Try again.',
+      );
+    },
+  );
+
   test('a switch made at once: its button, and the line after (#5869)', () {
     expect(nowLabel(0), 'Now');
     expect(nowLabel(1), 'Now · stops 1 command');
@@ -221,6 +244,7 @@ void main() {
             'This conversation is open somewhere else. Close it first.',
         SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
         SwitchWhy.busy: 'The agent is still working. Try again.',
+        SwitchWhy.asks: 'The agent is asking you something. Answer it first.',
         SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
         SwitchWhy.disk: 'Not enough disk space to switch',
         SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
@@ -359,6 +383,10 @@ void main() {
       remove({'error': 'SIGN_OUT_FAILED'}),
       'Work is still signed in, so it stays. Try again.',
     );
+    expect(
+      remove({'error': 'FOLDER_NOT_REMOVED'}),
+      "Couldn't delete Work's folder. Close any program using it, then try again.",
+    );
     expect(remove({'error': 'INTERNAL'}), "Couldn't remove Work. Try again.");
     expect(remove({'error': 'UNREACHABLE'}), "Mac Studio isn't reachable.");
     expect(remove({'error': 'UNSUPPORTED'}), 'Update Harness on Mac Studio.');
@@ -368,7 +396,7 @@ void main() {
 
     // Its running agents move to System default, their background commands stopping as with Move all.
     const removing =
-        'Its conversations stay on disk, and a folder Harness made is signed out.';
+        'Its folder and sign-in are deleted. Its conversations stay.';
     expect(removeLine(work), removing);
     expect(
       removeLine(
@@ -404,6 +432,10 @@ void main() {
     expect(
       held({'agentId': 'a1', 'why': 'working'}),
       "Fix login is working. Try when it's done.",
+    );
+    expect(
+      held({'agentId': 'a1', 'why': 'asks'}),
+      'Fix login is asking you something. Answer it first.',
     );
     expect(
       held({'agentId': 'a2', 'why': 'draft'}),
@@ -532,9 +564,32 @@ void main() {
     );
   });
 
+  // What Remove does (#5896): a folder Harness made is signed out and deleted, one the person linked keeps its files. An
+  // older CLI never says which: its row is taken as made.
+  test('Remove says what goes of a made folder and of a linked one', () {
+    EngineAccount account(Object? made) => EngineAccounts.listFrom({
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': [
+            {'id': 'system', 'state': 'in'},
+            {'id': 'work', 'name': 'Work', 'state': 'in', 'made': ?made},
+          ],
+        },
+      ],
+    }, now)!.single.accounts[1];
+    expect(
+      removeLine(account(true)),
+      'Its folder and sign-in are deleted. Its conversations stay.',
+    );
+    expect(removeLine(account(false)), 'Its files stay.');
+    expect(removeLine(account(null)), kRemoveLine);
+  });
+
   // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).
   test('why an agent stayed, in a few words', () {
     expect(stayedWhy(SwitchWhy.busy, 'Work'), 'Still working');
+    expect(stayedWhy(SwitchWhy.asks, 'Work'), 'Asking you');
     expect(stayedWhy(SwitchWhy.notReady, 'Work'), 'Not ready just now');
     expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
     expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");

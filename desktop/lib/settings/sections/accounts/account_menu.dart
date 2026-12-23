@@ -130,7 +130,7 @@ Future<void> showRemoveAccount(
   EngineAccount account,
 ) => showTerminalPrompt<void>(
   context,
-  builder: (_) => _Confirm(
+  builder: (_) => AccountConfirm(
     title: removeTitle(account),
     computer: computer.name,
     line: removeLine(account),
@@ -228,7 +228,7 @@ Future<bool> confirmSignsOut(
 ) async =>
     await showTerminalPrompt<bool>(
       context,
-      builder: (_) => _Confirm(
+      builder: (_) => AccountConfirm(
         title: kSignInAgain,
         computer: computer.name,
         line: signsOutLine(accountName(account)),
@@ -370,9 +370,10 @@ class _MoveAllPromptState extends State<MoveAllPrompt> {
   }
 }
 
-/// Pops true once [action] was pressed and [run] answered no error.
-class _Confirm extends StatefulWidget {
-  const _Confirm({
+/// Pops true once [action] was pressed and [run] answered no error. Public for the elements gallery.
+class AccountConfirm extends StatefulWidget {
+  const AccountConfirm({
+    super.key,
     required this.title,
     required this.computer,
     required this.line,
@@ -394,10 +395,10 @@ class _Confirm extends StatefulWidget {
   final Future<String?> Function()? run;
 
   @override
-  State<_Confirm> createState() => _ConfirmState();
+  State<AccountConfirm> createState() => _AccountConfirmState();
 }
 
-class _ConfirmState extends State<_Confirm> {
+class _AccountConfirmState extends State<AccountConfirm> {
   final _cancel = FocusNode(debugLabel: 'Cancel');
   final _keys = FocusNode(debugLabel: 'Pending confirm');
   bool _running = false;

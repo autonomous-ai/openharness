@@ -179,6 +179,7 @@ const WHY: Record<SwitchWhy, (its: Switch) => string> = {
   draft: () => 'it has unsent text',
   two_panes: () => 'it is open in another pane',
   busy: () => 'it was busy',
+  asks: () => 'it waits on a choice in its terminal',
   waited: () => "its turn didn't end in 30 minutes",
   disk: () => 'not enough disk space',
   other_copy: ({ to }) => `${to ?? 'the other account'} already has another copy of this conversation`,

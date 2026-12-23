@@ -13,6 +13,8 @@ const folder = (id: string, name: string | null, over: Partial<Account> = {}): A
 const A = folder('a', 'Personal'), B = folder('b', 'Work', { number: 2 }), C = folder('c', null, { number: 3 })
 
 let accounts: Account[], identities: Map<string, Identity>, row: AgentView, doing: Look
+/** The agent can't be looked at, or that isn't known yet. */
+let unseen: Error | Promise<Error> | null
 let state: AccountState | null, under: 'same' | 'ALREADY' | null, until: number | null
 /** What the switcher's check says, as asked [by] someone. */
 let check: ((by: SwitchBy) => Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>), wanted: object[], read: string[]
@@ -25,7 +27,7 @@ beforeEach(() => {
   accounts = [A, B, C]
   identities = new Map(accounts.map(({ id, key }) => [id, { state: 'in', key: key!, email: 'planted@example.invalid', organization: 'planted', plan: null }]))
   row = { agentId: 'one', engine: 'claude', active: true, claudeHome: A.home, transcriptPath: null } as unknown as AgentView
-  doing = { state: 'idle', dialog: null, commands: 0 }
+  doing = { state: 'idle', dialog: null, commands: 0 }; unseen = null
   state = null; under = null; until = null; check = async () => null; wanted = []; read = []; running = 0; hurried = []
   const deps: AskByLabelDeps = {
     store: { look: async () => {}, list: (engine) => accounts.filter((each) => each.engine === engine) },
@@ -43,7 +45,7 @@ beforeEach(() => {
         return { state: want.self ? 'waiting' : 'moving', ended: Promise.resolve('done') }
       },
     },
-    door: { look: async () => doing },
+    door: { look: async () => { if (unseen) throw await unseen; return doing } },
     commands: async () => running,
     rows: async () => [row],
     identity: (id) => identities.get(id) ?? { state: 'unknown' },
@@ -88,7 +90,7 @@ describe('an ask by a label', () => {
   it.each<[string, AccountState | null, object]>([
     ['it waits for its agent after all', { show: 'waiting', from: 'a', to: 'b' }, { state: 'waiting', ...both }],
     ['it moved, and nobody knows if the message was taken', { show: 'moved', why: 'unsure', from: 'a', to: 'b' }, { state: 'done', ...both }],
-    ...(['busy', 'waited', 'disk', 'draft', 'other_copy', 'two_panes', 'signed_out', 'went_back', 'lab_refused', 'stopped', 'unsure', 'history_apart', 'not_ready',
+    ...(['busy', 'asks', 'waited', 'disk', 'draft', 'other_copy', 'two_panes', 'signed_out', 'went_back', 'lab_refused', 'stopped', 'unsure', 'history_apart', 'not_ready',
       'home_unknown'] as const).map(
       (why): [string, AccountState, object] => [why, { show: 'refused', why, from: 'a', to: 'b' }, { error: why.toUpperCase(), ...both }]),
     ['no_room', { show: 'refused', why: 'no_room', from: 'a', to: 'b', resetsAt: NOW + MINUTE }, { error: 'NO_ROOM', ...both, resetsAt: NOW + MINUTE }],
@@ -118,9 +120,42 @@ describe('an ask by a label', () => {
     expect(await asked).toEqual({ state: 'moving', ...both })
   })
 
-  it.each(['working', 'asks'] as const)('for an agent at work (%s) is answered at once, with another switch before it too', async (its) => {
+  it.each([['working', {}], ['asks', { asks: true }]] as const)('for an agent at work or that asks (%s) is answered at once, with another switch before it too: what it waits for', async (its, more) => {
     doing = { ...doing, state: its }
+    expect(await ask()).toEqual({ state: 'waiting', ...both, ...more })
+  })
+
+  // Asked again while it waits, once the queue came to it, or as a Now went back to waiting: what it does then, not before (#6023).
+  it.each<[string, object, AccountState['show'] | null]>([
+    ['asked again', {}, 'waiting'], ['after others in the queue', {}, null], ['whose Now went back to it', { now: true }, null],
+  ])('that comes to wait says so of an agent that asks by then: %s', async (_, over, before) => {
+    const waits: AccountState = { show: 'waiting', from: 'a', to: 'b' }
+    for (const [state_, more] of [['asks', { asks: true }], ['working', {}]] as const) {
+      under = before && 'same'
+      state = before && { ...waits, show: before }
+      doing = { ...doing, state: before ? state_ : 'idle' }
+      const answer = ask(over)
+      await turns()
+      doing = { ...doing, state: state_ }
+      says(waits)
+      expect(await answer).toEqual({ state: 'waiting', ...both, ...more })
+    }
+  })
+
+  it('that waits for an agent nobody can look at waits for its turn', async () => {
+    under = 'same'
+    state = { show: 'waiting', from: 'a', to: 'b' }
+    unseen = new Error('planted')
     expect(await ask()).toEqual({ state: 'waiting', ...both })
+  })
+
+  it('that waits says so after 25 s too, where its agent is still being looked at', async () => {
+    under = 'same'
+    state = { show: 'waiting', from: 'a', to: 'b' }
+    unseen = new Promise(() => {})
+    const asked = ask()
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await asked).toEqual({ state: 'waiting', ...both })
   })
 
   it('of itself is answered at once, whatever its screen shows', async () => {
@@ -319,6 +354,7 @@ describe('what an agent is told when it stays', () => {
     ['disk', 'Still on Personal: not enough disk space to switch. Go on.'],
     ['two_panes', 'Still on Personal: this conversation is open in another pane. Go on.'],
     ['busy', 'Still on Personal: the switch to Account 3 did not go through. Go on.'],
+    ['asks', 'Still on Personal: a choice was open in this terminal. Go on.'],
     ['history_apart', 'Still on Personal: Account 3 keeps its history on another disk. Go on.'],
     ['not_ready', "Still on Personal: the switch to Account 3 couldn't be made just now. Go on."],
     ['paused', 'Still on Personal: Account 3 is paused. Go on.'],

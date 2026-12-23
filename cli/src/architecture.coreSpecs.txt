@@ -10,8 +10,10 @@ accounts/events.spec.ts
 accounts/exchange.spec.ts
 accounts/files.compare.spec.ts
 accounts/files.spec.ts
+accounts/folders.listed.spec.ts
 accounts/folders.spec.ts
 accounts/identity.spec.ts
+accounts/profileLists.spec.ts
 accounts/setup.spec.ts
 accounts/store.spec.ts
 accounts/switcher.spec.ts
@@ -544,6 +546,7 @@ lib/commandcodeModel.spec.ts
 lib/commander.spec.ts
 lib/compactSummary.spec.ts
 lib/computerIdentity.spec.ts
+lib/connectors/agents.spec.ts
 lib/connectors/bridgePipe.spec.ts
 lib/connectors/call.spec.ts
 lib/connectors/connectorLines.spec.ts
