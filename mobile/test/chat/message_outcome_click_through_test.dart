@@ -90,6 +90,8 @@ class _Phone {
     }
     app = edgeApp(agents: [edgeAgent('a'), edgeAgent('b')], conn: conn);
     app.stateOf('m')!.messageOutcomeAvailable = outcomes;
+    // Its 2 s run on the test's clock.
+    app.syncClock = tester.binding.clock.now;
     if (firstTask) {
       app.firstSessionLine = (
         machineId: 'm',
