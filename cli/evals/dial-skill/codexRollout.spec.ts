@@ -747,7 +747,8 @@ describe('readExec', () => {
     expect(codexRun(rerouted, ASYNC, clean)).toMatchObject({ served, fault: { class: 'substitution', what: 'model' }, status: 'unlisted' })
   })
 
-  // Codex's own texts, of rust-v0.172.0: protocol/src/error.rs.
+  // Codex's own texts, of rust-v0.180.0: protocol/src/error.rs, and codex-api/src/api_bridge.rs:261 for a workspace's spend
+  // limit when the server gives no words of its own.
   const LIMITS = [
     'You’ve hit your usage limit for gpt-6.2-sol. Switch to another model now, or try again later.',
     'Your workspace is out of credits. Add credits to continue.',
@@ -763,6 +764,7 @@ describe('readExec', () => {
     'Quota exceeded. Check your plan and billing details.',
     'Your API key has reached its spend limit.', 'Your API project has reached its spend limit.', 'Your API organization has reached its spend limit.',
     'To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus.',
+    "You've reached your spend limit. Contact your administrator for more access.",
   ]
   // login/src/auth/manager.rs, cloud-config/src/chatgpt.rs, and error.rs of a request that no refresh helped.
   const REJECTS = [
@@ -773,17 +775,20 @@ describe('readExec', () => {
     'Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.',
     'Your authentication session could not be refreshed automatically. Please log out and sign in again.',
     'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://chatgpt.com/backend-api/codex/responses',
+    // A sign-in too weak for the workspace, when the server gives no words of its own (codex-api/src/error.rs:137).
+    'Sign in again with a passkey or SSO, then reconnect the app and retry., url: https://chatgpt.com/backend-api/codex/responses',
   ]
   // An access the account does not have, and others of error.rs: none of them says what became of the login or the account.
   const UNKNOWN = [
     'unexpected status 403 Forbidden: {"detail":{"code":"codex_workspace_access_denied"}}, url: https://chatgpt.com/backend-api/codex/responses',
     'Access blocked by Cloudflare. This usually happens when connecting from a restricted region (status 403 Forbidden), url: https://chatgpt.com/backend-api/codex/responses',
-    'exceeded retry limit, last status: 429 Too Many Requests, request id: x', 'rate limit exceeded: slow down', 'budget reached', 'turn failed', 'stream closed',
+    "exceeded retry limit, last status: 429 Too Many Requests, request id: x. Try again later. If this keeps happening, check your provider's rate limits.",
+    'rate limit exceeded: slow down', 'budget reached', 'turn failed', 'stream closed',
     'quince marmalade', '',
     // Codex's other ends of its routing discovery: a lost network is not what they say.
     'workspace routing discovery cancelled', 'workspace routing discovery unauthorized (401)',
   ]
-  // 0.172.0's own texts for a service it could not reach: the network was away.
+  // 0.180.0's own texts for a service it could not reach: the network was away.
   const OFFLINE = ['workspace routing discovery failed', 'workspace routing discovery timed out']
   const turnFailed = (message: string) => ({ type: 'turn.failed', error: { message } })
 
