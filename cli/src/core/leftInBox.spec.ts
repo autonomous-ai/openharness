@@ -1161,6 +1161,24 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     })
   })
 
+  // Three messages of 200 letters take 11 rows at 80x24, and its working line was looked for in the last 16 rows alone: no turn was
+  // seen going on, and the Stop pressed nothing (#6069).
+  it('codex, long messages waiting on its real screen: Ctrl-C puts them back, and they go first with the next one', async () => {
+    const captured = (name: string) => readFileSync(new URL(`../engines/codex/__fixtures__/stop-message-waiting-${name}-0.180.0-80x24.txt`, import.meta.url), 'utf8')
+    const words = [1, 2, 3].map((n) => `later ${n} ${Array.from({ length: 40 }, (_, at) => `word${at + 1}`).join(' ')}`.slice(0, 200))
+    const r = atWork('codex', (r, key) => { codex(r, key); r.t.dialog = captured('long-3-stopped') })
+    for (const text of words) await r.send(text)
+    r.t.dialog = captured('long-3')
+    await r.stop()
+    expect(r.t).toMatchObject({ working: false, box: words.join('\n'), sent: [], queue: [], keys: ['C-c'] })
+    r.t.leased = () => { r.t.dialog = null }
+    await r.send('go on', 'app')
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '', sent: [words.join('\n')], queue: ['go on'], keys: ['C-c', 'Enter'] })
+    expect(r.said).toEqual([])
+    r.done()
+  })
+
   // A Stop that presses nothing stops nothing. It left the Enter of a teammate's held back for good all the same, or that of those
   // an earlier Stop had put back, and every message after them waited for the person's hand (#6050).
   describe('codex, whose Stop presses no key', () => {
