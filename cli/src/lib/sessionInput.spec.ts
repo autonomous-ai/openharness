@@ -4001,7 +4001,7 @@ describe('a message the app gave an id', () => {
     expect(controller.take('a1', message().receipt)).toBeNull()
     expect(controller.take('a1', message('m2').receipt)).not.toBeNull()
     expect(controller.take('a2', message().receipt)).not.toBeNull()
-    for (let i = 0; i < 2; i++) expect(controller.take('a1', vi.fn())).toBeTypeOf('function')
+    for (let i = 0; i < 2; i++) expect(controller.take('a1', () => {})).toBeTypeOf('function')
     taken('cancelled')
     taken('started')
     taken.waits!('too late')

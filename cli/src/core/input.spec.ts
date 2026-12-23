@@ -1127,12 +1127,12 @@ describe('what became of a message, told to the app that sent it', () => {
     const words = 'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.'
     const refused = deps(), inputs = createInput(refused.deps)
     refused.setPane(CLAUDE_PERMISSION)
-    inputs.messageRequest({ agentId: 'a1', content: 'the private words', messageId }, vi.fn())
+    inputs.messageRequest({ agentId: 'a1', content: 'the private words', messageId }, () => {})
     await vi.waitFor(() => expect(refused.deps.clients.send).toHaveBeenCalledTimes(2))
     expect(vi.mocked(refused.deps.clients.send).mock.calls.map(([told]) => told)).toEqual([
       frame('refused', words), { type: 'error', agentId: 'a1', dbSessionId: 'a1', payload: { message: words } }])
     const taken = deps(), into = createInput(taken.deps)
-    into.messageRequest({ agentId: 'a1', content: 'the private words', messageId }, vi.fn())
+    into.messageRequest({ agentId: 'a1', content: 'the private words', messageId }, () => {})
     await vi.waitFor(() => expect(into.input.awaitingConfirmation('a1')).toBe(true))
     into.input.onTurnStarted('a1', 'the private words')
     expect(taken.deps.clients.send).toHaveBeenCalledExactlyOnceWith(frame('sent'))
