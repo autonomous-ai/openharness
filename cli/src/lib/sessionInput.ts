@@ -15,6 +15,8 @@ const MAX_QUEUE_ITEMS = 8
 const MAX_QUEUE_BYTES = 24 * 1024
 /** The app's ids kept, past which the oldest one sent goes ([SessionInputController.take]). */
 const MAX_IDS = 256
+/** The messages typed ahead kept, the oldest going first ([InputState.ahead]). */
+const MAX_AHEAD = 16
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
 const ITEM_TTL_MS = 5 * 60_000
@@ -208,10 +210,10 @@ interface InputState {
   turnOpen: boolean
   awaitingFingerprint: string | null
   awaitingContent: string | null
-  /** The first message typed since a turn last started or ended, once another was typed behind it or it was taken with its
-   *  turn not seen: the turn that starts with its text took the later one as a follow-up ([onTurnStarted]). Let go when a turn
-   *  starts or ends, when the person stops the agent, and minutes after the last message ([pasted]): its turn may never come. */
-  aheadFingerprint: string | null
+  /** The messages typed since a turn last started or ended, each once another was typed behind it or it was taken with its
+   *  turn not seen: a turn that starts with the text of one took the later ones as follow-ups ([onTurnStarted]). Let go when a
+   *  turn starts or ends, when the person stops the agent, and minutes after the last message ([pasted]): `/cost` starts none. */
+  ahead: readonly string[]
   /** When the message awaiting confirmation was pasted. */
   pastedAt: number
   /** The prompt of the turn that started last, which Cursor leaves on its "→" line ([cursorComposerEchoes]): null until a
@@ -804,7 +806,7 @@ export class SessionInputController {
         turnOpen: false,
         awaitingFingerprint: null,
         awaitingContent: null,
-        aheadFingerprint: null,
+        ahead: [],
         pastedAt: 0,
         lastPrompt: null,
         firstTask: false,
@@ -1182,15 +1184,15 @@ export class SessionInputController {
       const receipt = state.awaitingReceipt
       state.awaitingReceipt = undefined
       // One whose paste only may have gone in, or typed into an engine that takes none while a turn runs, may be nowhere.
-      const ahead = session && this.typesWhileBusy(session.engine) && !state.ambiguousDispatch ? state.aheadFingerprint : null
+      const ahead = session && this.typesWhileBusy(session.engine) && !state.ambiguousDispatch ? state.ahead : []
       const began = (typed: string | null): void => {
         if (typed === expected) { receipt?.('started'); return }
         console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
         // Typed into the turn of the one ahead of it, or its box already held a picture or a draft, sent with it.
-        if ((typed !== null && typed === ahead) || sentBehind(userMessage, content)) receipt?.became?.('sent')
+        if ((typed !== null && ahead.includes(typed)) || sentBehind(userMessage, content)) receipt?.became?.('sent')
         receipt?.('prompt_mismatch')
       }
-      if (engineReads && expected !== observedFingerprint && ahead !== observedFingerprint) void this.typedPrint(session, userMessage).then(began)
+      if (engineReads && expected !== observedFingerprint && !ahead.includes(observedFingerprint)) void this.typedPrint(session, userMessage).then(began)
       else began(observedFingerprint)
       state.awaitingFingerprint = null
       state.awaitingContent = null
@@ -1200,7 +1202,7 @@ export class SessionInputController {
       if (state.timer) clearTimeout(state.timer)
       state.timer = null
     }
-    state.aheadFingerprint = null
+    state.ahead = []
     this.drainOne(sessionId, state)
   }
 
@@ -1242,7 +1244,7 @@ export class SessionInputController {
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
-    state.aheadFingerprint = null
+    state.ahead = []
     state.retries = 0
     state.observes = 0
     state.ambiguousDispatch = false
@@ -1345,7 +1347,7 @@ export class SessionInputController {
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
-    state.aheadFingerprint = null
+    state.ahead = []
     state.ambiguousDispatch = false
     if (state.timer) clearTimeout(state.timer)
     state.timer = null
@@ -1501,7 +1503,7 @@ export class SessionInputController {
     console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
     // The one typed before it, never refused, was taken as the message before this one.
     this.settle(state, 'taken')
-    state.aheadFingerprint ??= state.awaitingFingerprint
+    this.keepAhead(state)
     state.awaitingReceipt = receipt
     // Sent, whatever becomes of that turn, and in a plain Terminal, which has none. Its count still comes with its end ([settle]).
     if ((typeof delivery === 'boolean' || delivery.state === 'succeeded')
@@ -1516,6 +1518,12 @@ export class SessionInputController {
     this.armSubmitCheck(sessionId, delivery === written ? session : this.enteredSession(session), state)
   }
 
+  /** The message awaited, if any, is one typed ahead of the next ([InputState.ahead]). */
+  private keepAhead(state: InputState): void {
+    const { ahead, awaitingFingerprint } = state
+    if (awaitingFingerprint) state.ahead = [...(ahead.length < MAX_AHEAD ? ahead : ahead.slice(1)), awaitingFingerprint]
+  }
+
   /**
    * The message awaiting confirmation was pasted: its bound runs from now, or from [firstPaste] for one typed again after
    * it was cleared, which stays cleared. Any other message may be cleared once of its own, but a first task, which is
@@ -1523,7 +1531,7 @@ export class SessionInputController {
    */
   private pasted(state: InputState, firstPaste: number | undefined): void {
     const now = (this.deps.now ?? Date.now)()
-    if (now - state.pastedAt >= ITEM_TTL_MS) state.aheadFingerprint = null
+    if (now - state.pastedAt >= ITEM_TTL_MS) state.ahead = []
     state.pastedAt = firstPaste ?? now
     state.adopted = false
     if (firstPaste === undefined && !state.firstTask) state.cleared = false
@@ -1671,7 +1679,7 @@ export class SessionInputController {
       // A person's message typed before it, into an engine that takes typing mid-turn, was taken as the message before this
       // one, as [injectLegacy] settles it: the turn that starts next is read against this one's text.
       this.settle(state, 'taken')
-      state.aheadFingerprint ??= state.awaitingFingerprint
+      this.keepAhead(state)
       state.awaitingFingerprint = fingerprint(content)
       state.deliveryFingerprint = state.awaitingFingerprint
       state.awaitingContent = content
@@ -2114,7 +2122,7 @@ export class SessionInputController {
     // agent started or failed. Its real turn event can arrive much later; pressing Enter again can
     // submit somebody else's draft. This was the false "Claude didn't start" on a queued voice turn.
     console.log(`[inject] ${sid(sessionId)} submit left composer; awaiting agent turn · engine=${session.engine}`)
-    state.aheadFingerprint ??= state.awaitingFingerprint
+    this.keepAhead(state)
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.observes = 0
@@ -2127,7 +2135,7 @@ export class SessionInputController {
    * dialog: on a permission prompt, "1. Yes", a command nobody approved. A prompt or a question the
    * agent asks means the message was taken and its turn has reached a tool; anything else leaves it
    * unknown, as does any delivery with a receipt, which the pane alone cannot settle. A menu or a view in
-   * the box's place says a slash command went in; its own suggestions, over a box that still holds it, do not.
+   * the box's place says a slash command went in; its own suggestions do not, and a box that holds it under them is said so.
    */
   private async dialogOverComposer(sessionId: string, session: RegisteredSession, state: InputState, capture: string | null | undefined): Promise<boolean> {
     if (capture === undefined) return false
@@ -2135,13 +2143,20 @@ export class SessionInputController {
     if (this.states.get(sessionId) !== state || state.turnOpen || !state.awaitingFingerprint) return true
     const hold = screen ? screen.messageHold : 'screen_unreadable'
     if (!hold) return false
+    const receipt = state.awaitingReceipt
+    if (hold === 'popup_open' && receipt && !state.ambiguousDispatch) {
+      // The whole box: the list drawn by it can name the command too.
+      const reading = await this.deps.submission.read(this.readingSession(session), capture!, state.awaitingContent!).catch(() => null)
+      if (!this.awaited(sessionId, state) || state.awaitingReceipt !== receipt) return true
+      if (reading?.box === 'own') receipt.became?.('in_prompt', messageStillWaitsText(session.engine))
+    }
     if (state.deliveryId || (hold !== 'permission_open' && hold !== 'question_open')) {
       this.failAmbiguousSubmission(sessionId, state, !!capture?.trim() && hold !== 'popup_open' && hold !== 'screen_unreadable')
       return true
     }
     console.log(`[inject] ${sid(sessionId)} accepted (${hold} on screen) · engine=${session.engine}`)
     this.settle(state, 'taken')
-    state.aheadFingerprint ??= state.awaitingFingerprint
+    this.keepAhead(state)
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.observes = 0
