@@ -24,8 +24,6 @@ const SESSION_B = 'bbbbbbbb-1111-4222-8333-444444444444'
 // Fast enough that a test waiting on a sweep finishes in milliseconds, slow enough that a sweep
 // never overlaps the one before it on a loaded CI box.
 const POLL_MS = 20
-// Red (#6071): a sweep that lands 2.1 s late, as on a loaded machine. Nothing about the discovery is wrong.
-const LOADED_POLL_MS = 2_100
 
 let cursorHome = ''
 
@@ -46,8 +44,19 @@ async function loadDiscovery() {
   return import('./discovery.js')
 }
 
-async function settle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, POLL_MS * 4))
+/** A found-callback and its first report: a finding is awaited, never given a time, as a sweep over many folders on a
+ *  loaded machine can take ten times as long as alone (#6071). */
+function reports() {
+  const onFound = vi.fn<(id: string, path: string) => void>()
+  const first = new Promise<[string, string]>((resolve) => { onFound.mockImplementation((id, path) => resolve([id, path])) })
+  return { onFound, first }
+}
+
+/** A wait for every sweep [discovery] starts from now on to end. Once it no longer polls no sweep starts, so after this
+ *  wait nothing more can be reported: what "reported once" and "reported nothing" wait for, not a time. */
+function sweepsOf(discovery: object): () => Promise<void> {
+  const sweep = vi.spyOn(discovery as unknown as { sweep(): Promise<void> }, 'sweep')
+  return async () => { await Promise.allSettled(sweep.mock.results.map((result) => result.value)) }
 }
 
 describe('CursorTranscriptDiscovery', () => {
@@ -78,8 +87,9 @@ describe('CursorTranscriptDiscovery', () => {
 
   it('polls only while a session is pending and reports the transcript once it appears', async () => {
     const { CursorTranscriptDiscovery } = await loadDiscovery()
-    const onFound = vi.fn()
-    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, LOADED_POLL_MS)
+    const { onFound, first } = reports()
+    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
+    const sweepsEnded = sweepsOf(discovery)
     await discovery.start()
 
     await discovery.add(SESSION_A)
@@ -87,33 +97,34 @@ describe('CursorTranscriptDiscovery', () => {
     expect(discovery.isPolling).toBe(true)
 
     const expected = writeTranscript('proj-late', SESSION_A)
-    await vi.waitFor(() => expect(onFound).toHaveBeenCalledWith(SESSION_A, expected))
+    expect(await first).toEqual([SESSION_A, expected])
 
     // Found once, then the poll shuts itself off — nothing is left to look for.
-    await settle()
-    expect(onFound).toHaveBeenCalledTimes(1)
     expect(discovery.isPolling).toBe(false)
+    await sweepsEnded()
+    expect(onFound).toHaveBeenCalledTimes(1)
     await discovery.stop()
   })
 
   it('finds transcripts added before start() once polling begins', async () => {
     const { CursorTranscriptDiscovery } = await loadDiscovery()
-    const onFound = vi.fn()
-    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, LOADED_POLL_MS)
+    const { onFound, first } = reports()
+    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
 
     await discovery.add(SESSION_A)
     expect(discovery.isPolling).toBe(false)
     const expected = writeTranscript('proj-1', SESSION_A)
 
     await discovery.start()
-    await vi.waitFor(() => expect(onFound).toHaveBeenCalledWith(SESSION_A, expected))
+    expect(await first).toEqual([SESSION_A, expected])
     await discovery.stop()
   })
 
   it('stops looking for a session that was removed', async () => {
     const { CursorTranscriptDiscovery } = await loadDiscovery()
-    const onFound = vi.fn()
-    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, LOADED_POLL_MS)
+    const { onFound, first } = reports()
+    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
+    const sweepsEnded = sweepsOf(discovery)
     await discovery.start()
     await discovery.add(SESSION_A)
     await discovery.add(SESSION_B)
@@ -122,10 +133,10 @@ describe('CursorTranscriptDiscovery', () => {
     writeTranscript('proj-1', SESSION_A)
     const expectedB = writeTranscript('proj-2', SESSION_B)
 
-    await vi.waitFor(() => expect(onFound).toHaveBeenCalledWith(SESSION_B, expectedB))
-    await settle()
-    expect(onFound).toHaveBeenCalledTimes(1)
+    expect(await first).toEqual([SESSION_B, expectedB])
     expect(discovery.isPolling).toBe(false)
+    await sweepsEnded()
+    expect(onFound).toHaveBeenCalledTimes(1)
     await discovery.stop()
   })
 
@@ -133,6 +144,7 @@ describe('CursorTranscriptDiscovery', () => {
     const { CursorTranscriptDiscovery } = await loadDiscovery()
     const onFound = vi.fn()
     const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
+    const sweepsEnded = sweepsOf(discovery)
     await discovery.start()
     await discovery.add(SESSION_A)
 
@@ -140,7 +152,7 @@ describe('CursorTranscriptDiscovery', () => {
     expect(discovery.isPolling).toBe(false)
     writeTranscript('proj-1', SESSION_A)
 
-    await settle()
+    await sweepsEnded()
     expect(onFound).not.toHaveBeenCalled()
   })
 
@@ -180,14 +192,13 @@ describe('CursorTranscriptDiscovery', () => {
     for (let i = 0; i < 1000; i++) mkdirSync(join(cursorHome, 'projects', `proj-${i}`, 'deep', 'er'), { recursive: true })
     // The finding itself, however long a sweep over these folders takes: about 100 ms alone, ten times that in a
     // full run on a loaded Mac, where vi.waitFor's default second and a two-second deadline both failed it (#6071).
-    let found: (report: [string, string]) => void = () => {}
-    const reported = new Promise<[string, string]>((resolve) => { found = resolve })
-    const discovery = new CursorTranscriptDiscovery(cursorHome, (id, path) => found([id, path]), POLL_MS)
+    const { onFound, first } = reports()
+    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
 
     await discovery.start()
     await discovery.add(SESSION_A)
     const expected = writeTranscript('proj-999', SESSION_A)
-    expect(await reported).toEqual([SESSION_A, expected])
+    expect(await first).toEqual([SESSION_A, expected])
     await discovery.stop()
   // Creating 3,000 fixture directories can exceed Vitest's default under concurrent builds.
   }, 30_000)
