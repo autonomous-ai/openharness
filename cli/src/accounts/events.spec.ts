@@ -35,14 +35,14 @@ const queued = new Set<string>()
 let people: Record<string, Identity>, windows: Record<string, UsageWindow[]>, states: Map<string, { state: AccountState; by: SwitchBy }>
 let looked: string[][], look: () => Promise<void>
 
-const id = (name: string): string => profileId('', 'claude', name === 'default' ? 'default' : join(home, name))
+const id = (name: string): string => profileId('claude', name === 'default' ? 'default' : join(home, name))
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
 const signedIn = (key: string): Identity => ({ state: 'in', key, email: 'planted@example.invalid', organization: 'planted', plan: 'planted' })
 const read = (usedPercent: number): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: NOW + 5 * HOUR, at: NOW })
 
 /** The service as it starts, also once more. */
 async function begin(): Promise<void> {
-  store = createAccountStore(join(root, 'data'), { machineId: '', now: () => now, home, env: async () => ({}) })
+  store = createAccountStore(join(root, 'data'), { now: () => now, home, env: async () => ({}) })
   await store.look()
   states = new Map()
   const identity = (of: string): Identity => people[Object.keys(people).find((name) => id(name) === of) ?? ''] ?? { state: 'unknown' }
@@ -66,7 +66,7 @@ beforeEach(async () => {
   people = { default: signedIn(W), work: signedIn(X), spare: signedIn(Y) }
   windows = { default: [read(100)], work: [read(100)], spare: [read(10)] }
   disk.silent = ''; queued.clear()
-  for (const name of ['work', 'spare']) linkClaudeProfile(folder(name), '')
+  for (const name of ['work', 'spare']) await linkClaudeProfile(folder(name))
   await begin()
   await store.rename(id('work'), 'Work')
 })
@@ -729,7 +729,7 @@ describe('the agents of an answer', () => {
     const accounts = join(root, 'data', 'accounts.json')
     rmSync(accounts)
     mkdirSync(accounts)
-    store = createAccountStore(join(root, 'data'), { machineId: '', now: () => now, home, env: async () => ({}) })
+    store = createAccountStore(join(root, 'data'), { now: () => now, home, env: async () => ({}) })
     events = createEvents({
       store, home, env: async () => ({}), now: () => now, log: () => {}, identity: () => ({ state: 'unknown' }), switcher: { state: () => null, by: () => null, waits: () => null },
       candidates: async () => [], lookNow: async () => {},

@@ -183,11 +183,7 @@ class ProfileConnection extends SwitchConnection {
         {
           'id':
               row['id'] ??
-              swarmProfileId(
-                'm',
-                engine,
-                i == 0 ? 'default' : row['path'] as String,
-              ),
+              accountId(engine, i == 0 ? 'default' : row['path'] as String),
           'name': row['name'] ?? row['label'],
           'state': row['state'] ?? 'in',
           if (row['paused'] == true) 'paused': true,
@@ -213,7 +209,7 @@ class ProfileConnection extends SwitchConnection {
             {
               'engine': 'codex',
               'accounts': _roster('codex', _codexRows),
-              'newAgents': swarmProfileId('m', 'codex', 'default'),
+              'newAgents': accountId('codex', 'default'),
             },
           ],
         };
@@ -273,7 +269,7 @@ class ProfileConnection extends SwitchConnection {
           };
         }
         final id = (payload['profile'] as Map)['id'];
-        if (id == '77103ab28be2ebd0') throw StateError('no reading');
+        if (id == 'b660403fe02650c4') throw StateError('no reading');
         return {
           'providers': [
             {
@@ -1953,7 +1949,7 @@ void main() {
         {
           'path': '/elsewhere/codex',
           'label': 'Default',
-          'id': swarmProfileId('m', 'codex', 'default'),
+          'id': accountId('codex', 'default'),
           'default': true,
         },
         {'path': '/home/me/.codex-a', 'label': 'A'},
@@ -1981,6 +1977,10 @@ void main() {
       // The plain read answers Claude first, then Codex: Claude's 88% used wins.
       expect(rows.first.usedPercent, 88);
       expect(connection.usageReads.any((r) => r.isEmpty), isTrue);
+      expect(
+        connection.usageReads.map((r) => (r['profile'] as Map?)?['id']),
+        isNot(contains('default')),
+      );
     });
 
     test('the default account passes no claudeHome', () async {
@@ -2037,8 +2037,8 @@ void main() {
       final ids = [
         for (final r in connection.usageReads) (r['profile'] as Map)['id'],
       ];
-      expect(ids, contains('07f54db4cdffbb30')); // codex default
-      expect(ids, contains(swarmProfileId('m', 'codex', '/home/me/.codex-a')));
+      expect(ids, contains('23e25eed06d3e1ee')); // codex default
+      expect(ids, contains(accountId('codex', '/home/me/.codex-a')));
       expect(ids, isNot(contains('/home/me/.codex-a')));
     });
 
@@ -2046,7 +2046,7 @@ void main() {
       final connection = ProfileConnection();
       for (var i = 0; i < 10; i++) {
         connection.claudeRows.add({
-          'id': swarmProfileId('m', 'claude', '/home/me/.c$i'),
+          'id': accountId('claude', '/home/me/.c$i'),
           'path': '/home/me/.c$i',
           'label': 'C$i',
         });

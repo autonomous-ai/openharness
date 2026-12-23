@@ -737,7 +737,7 @@ describe('production resume handler', () => {
     it('opens in the home the person added that holds its conversation, and its row says so', async () => {
       const a = join(homes, 'a')
       byHand(a)
-      linkClaudeProfile(a, 'machine-1')
+      await linkClaudeProfile(a)
       expect(await start()).toMatchObject({ ok: true, session: { agentId: saved.agentId, claudeHome: a } })
       expect(deps.relaunchOverrides).toHaveBeenCalledWith(expect.objectContaining({ claudeHome: a }), expect.objectContaining({ claudeHome: a }), expect.any(Function))
       expect(registry.byAgent(saved.agentId)?.claudeHome).toBe(a)

@@ -55,7 +55,6 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const NOW = 1_790_000_000_000
-const MACHINE = 'machine-1'
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
 const stopped = (list: string): string => `The switch stopped your background commands: ${list}. Start again the ones you still need.`
 const MAY_HAVE_STOPPED = 'Your background commands may have stopped with the switch; start again the ones you still need.'
@@ -122,7 +121,7 @@ const nameOf = (account: Account): string => account.home === null ? 'default' :
 const account = (name: string, engine: AccountEngine = 'claude'): Account =>
   store.list(engine).find((each) => nameOf(each) === name)!
 const id = (name: string, engine: AccountEngine = 'claude'): string =>
-  name === 'default' ? profileId(MACHINE, engine, 'default') : account(name, engine).id
+  name === 'default' ? profileId(engine, 'default') : account(name, engine).id
 const named = (accountId: string): string =>
   (['claude', 'codex'] as const).flatMap((engine) => store.list(engine)).find((each) => each.id === accountId)!.home?.split('/').at(-1) ?? 'default'
 
@@ -170,7 +169,7 @@ function agent(agentId = 'agent-1', { on = 'default', n = 1, lines = limited(NOW
 async function codex(): Promise<string> {
   await start()
   mkdirSync(folder('b'))
-  linkCodexProfile(folder('b'))
+  await linkCodexProfile(folder('b'))
   await open()
   for (const name of ['default', 'b']) signedIn.set(name, { state: 'in', key: keyOf(name), email: null, organization: null, plan: null })
   const path = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`, transcriptPath = join(folder('default', 'codex'), path)
@@ -302,7 +301,7 @@ async function start(...names: string[]): Promise<void> {
       mkdirSync(join(folder('default'), part), { recursive: true })
       symlinkSync(join(folder('default'), part), join(folder(name), part), 'junction')
     }
-    linkClaudeProfile(folder(name), MACHINE)
+    await linkClaudeProfile(folder(name))
   }
   await open()
   for (const [i, name] of ['default', ...names].entries()) {
@@ -312,7 +311,7 @@ async function start(...names: string[]): Promise<void> {
 }
 /** The service as it starts, over what is on the disk. */
 async function open(): Promise<void> {
-  store = createAccountStore(data, { machineId: MACHINE, now: () => now, home, env })
+  store = createAccountStore(data, { now: () => now, home, env })
   await store.look().catch(() => {})
   const real = store
   const deps: SwitchDeps = {
@@ -1204,7 +1203,7 @@ describe('the copy and the restart', () => {
     await start('b')
     const made = join(harnessRoot('data', home), 'claude-profiles', 'm')
     mkdirSync(made, { recursive: true })
-    linkClaudeProfile(made, MACHINE)
+    await linkClaudeProfile(made)
     await open()
     signedIn.set('m', { state: 'in', key: keyOf('m'), email: 'person9@example.invalid', organization: null, plan: null })
     await store.setKey(id('m'), keyOf('m'))
@@ -2992,7 +2991,7 @@ describe('an account that is gone to', () => {
   it.skipIf(!existsSync(tmpdir().toUpperCase()))('in other letters than the disk\'s is the one it came to', async () => {
     await codex()
     rmSync(CODEX_LINKED, { force: true })
-    linkCodexProfile(join(home, 'B'))
+    await linkCodexProfile(join(home, 'B'))
     await open()
     signedIn.set('B', { state: 'in', key: keyOf('b'), email: null, organization: null, plan: null })
     instead = [async ({ home: into }, as) => {

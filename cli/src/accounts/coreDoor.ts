@@ -52,8 +52,6 @@ export interface CoreDoor {
   /** [inputId]: `program:` and a UUID. `rejected`: the agent has none of it. `unsure`: it may have, so it is never sent
    *  again. Rejects only when nothing was sent. */
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>
-  /** `path`: as it is linked now. */
-  link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
   /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
   /** [asked]: `fresh`, not what was read of it minutes ago (a Refresh of that account); `known`, what is known now, with no
    *  Claude Code asked (a stop at a limit, which must not wait for its /usage). */
@@ -350,13 +348,6 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
         if (state === 'taken') return 'taken'
         return NOT_TAKEN.has(error) || (state === 'rejected' && !IN_ITS_BOX.has(reason)) ? 'rejected' : 'unsure'
       } catch { return 'unsure' } finally { line.close() }
-    },
-    async link(engine, path) {
-      const { error, profile } = await ask(`${engine}_profile_link`, { path })
-      if (error === 'INVALID_PATH' || error === 'NOT_FOUND') return { error }
-      const linked = (profile as { path?: unknown } | undefined)?.path
-      if (typeof linked !== 'string') throw refusal(error, `Harness did not link the ${engine} folder.`)
-      return { path: linked }
     },
     async usage(engine, id, asked) {
       const askUsage = () => ask('usage_read', { profile: { engine, id }, ...asked ? { [asked]: true } : {} })

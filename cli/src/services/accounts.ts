@@ -1,7 +1,8 @@
 /**
  * The person's Claude Code and Codex accounts: the folders each engine can be signed in under, who is signed in there, what
  * is left of each, and which one new agents start on. Its parts are in src/accounts/; this puts them together and answers
- * the apps, and the person's other computers (`accounts_sync`).
+ * the apps, and the person's other computers (`accounts_sync`). It also writes the lists of the folders linked by hand, and
+ * answers their requests (accounts/profileLists.ts).
  *
  * In the edge host, and on Windows in the core's process. So nothing here holds the thread, and a part that fails is a log
  * line by its kind: never an email, an organization, a name or a folder. With no account at its limit and none being
@@ -30,6 +31,7 @@ import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
+import { createProfileLists } from '../accounts/profileLists.js'
 import { agentsOn, createLabels, isOnOne } from '../accounts/labels.js'
 import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
 import { isName, nameOf, switchesAgents } from '../accounts/shared.js'
@@ -123,14 +125,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return writeSetting({ fetch: daemonFetch(core.dataDir, port), port, headers: () => localCredentialHeaders(core.dataDir) })(enabled)
     },
   } = deps
-  // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
   // A login shell that failed or was slow is no error: all here go by what this process knows until it is asked again, a
   // minute later (lib/loginShellEnv.ts). An error itself still leaves a list; whoever else asks for it says so.
-  const store = createAccountStore(core.dataDir, {
-    machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
-  })
+  const store = createAccountStore(core.dataDir, { now, home, env: () => env().catch(() => process.env) })
+  const lists = createProfileLists({ own: ownAccount, accountHomes: store.homes })
   const folders = createFolders({
-    store, door, identities, dataDir: core.dataDir, env, shellAnswers, home,
+    store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home,
     addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
     removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) }, statusEndedByHarness,
   })
@@ -643,18 +643,21 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const same = accounts.slice(1).find((_, i) => keys[0] !== null && keys[i + 1] === keys[0])
     return {
       engine,
-      accounts: accounts.map(({ id, key: kept, number, name }, i) => {
+      accounts: accounts.map(({ id, key: kept, number, name, made }, i) => {
         const key = keys[i], first = keys.indexOf(key), listed = key ?? kept
         const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
-          id, key: listed, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
+          // `made`: Harness made its folder, which its Remove deletes; a person's own stays (the Desktop's Remove says which).
+          id, key: listed, number, name, made, email, organization, plan, state: identity.state, inUse: id === inUse,
           // Left out when it isn't, so that an older client reads the same.
           ...(listed !== null && paused.has(listed) ? { paused: true } : {}),
           limitedUntil: limits.filter((limit) => limit.key === key).reduce<number | null>((last, { until }) => Math.max(last ?? 0, until), null),
           usage,
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
           ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
+          // The daemon's own words for an unknown one, which the apps show in place of theirs (#6006).
+          ...(identity.state === 'unknown' && identity.unknownLine ? { unknownLine: identity.unknownLine } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
           // A key two rows share is counted on its first.
           ...(running ? { agents: key !== null && first === i ? running.get(key) ?? [] : [] } : {}),
@@ -761,13 +764,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!isText(id)) return INVALID
     // One on its way there isn't on it yet. From here on it is leaving: no switch goes to it (switcher.ts `fits`).
     const agents = switcher.goingTo(id)
+    const engine = all().find(({ id: its, home }) => its === id && home !== null)?.engine
     if (agents.length) {
-      // Counted here, as folders.remove counts its own. None for an id no added account has: System default is none.
-      const engine = all().find(({ id: its, home }) => its === id && home !== null)?.engine
+      // folders.remove counts its own ends. None for an id no added account has, as there: System default is none.
       if (engine) core.count?.(`account_remove_${engine}_in_use`)
       return { error: 'IN_USE', agents }
     }
-    const engine = ENGINES.find((each) => store.list(each).some((account) => account.id === id))
     const answer = await folders.remove(id, async () => eachOnce(await rows()), leave)
     if (!('ok' in answer)) return answer
     // Added again, it is read again.
@@ -812,10 +814,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'), { ...was })
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
-    const { stays: left } = await moveStoppedToDefault(
-      { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, { engine: account.engine, home: account.home! }, stopped)
-    return { stays: left }
+    return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }
   }
+
+  /** The stopped agents of [on] that are on [account], each to System default in its own conversation (#5895): for a Remove,
+   *  and before a start finishes a removal (folders.ts `finishRemovals`). A running one stays, `running`. */
+  const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
+    { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
   /** Ends the switches [asked] that are still under way, as the removal stops for [row], with what its switch said of it. */
   function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working',
@@ -929,6 +934,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     await store.look()
     void folders.setUpAll()
     await connected
+    // What an earlier release left, once the core says where the agents are: a folder they are on is theirs until they move.
+    void folders.finishRemovals(async () => eachOnce(await rows()), stoppedToDefault)
     void adding.look()
     if (ENGINES.some((engine) => store.list(engine).length > 1)) await askOthers()
   })().catch((error) => log(`folders not looked at · ${errorKind(error)}`))
@@ -976,6 +983,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }),
     ...own('accounts_choices', asking),
     ...own('accounts_switch', (payload, _, closed) => payload.label === undefined ? switchAgent(payload) : asks.answer(payload, closed)),
+    ...lists.requests,
   }
 }
 

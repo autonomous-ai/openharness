@@ -64,7 +64,7 @@ beforeEach(async () => {
   people = {}; readings = {}; running = 0; hold = null
   changed = []; cooled = []; allLimited = []; logged = []
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
-  store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+  store = createAccountStore(data, { now: () => now, home, env: async () => ({}) })
   await store.look()
   opened()
 })
@@ -86,7 +86,7 @@ async function signIn(name: string, key: string | null): Promise<void> {
   if (!name.endsWith('default') && !account(name)) {
     const path = join(home, name)
     mkdirSync(path, { recursive: true })
-    if (engineOf(name) === 'codex') linkCodexProfile(path); else linkClaudeProfile(path, 'machine-1')
+    if (engineOf(name) === 'codex') await linkCodexProfile(path); else await linkClaudeProfile(path)
     // Each later than the one before, so they are in the order they are added in.
     now++
     await store.look()
@@ -802,17 +802,11 @@ describe('an account that is not signed in here', () => {
       expect(choices.at('one')).toMatchObject({ elsewhere: E, state: { why: 'signed_out' } })
     })
 
-    it('is offered where that one is the same account, signed out: System default, or a folder that was removed and is back', async () => {
+    it('is offered where that one is the same account, signed out: System default', async () => {
       await elsewhere(B, 100, 'Lab')
       await signIn('default', B)
       people.default = { state: 'out' }
       await stopped('one')
-      expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
-      await signIn('default', D); await signIn('b', B)
-      await store.remove(idOf('b'))
-      people.b = { state: 'out' }
-      expect(await store.add('claude', join(home, 'b'))).toMatchObject({ name: 'Lab', key: null })
-      await again()
       expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
     })
   })
@@ -834,7 +828,7 @@ describe('a choice is gone', () => {
     await stopped('one')
     expect(choices.at('one')).toBeNull()
     await vi.waitFor(() => expect(store.handled(id)).toBe(true))
-    store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+    store = createAccountStore(data, { now: () => now, home, env: async () => ({}) })
     choices.close()
     opened()
     await stopped('one')
@@ -929,7 +923,7 @@ describe('a choice is gone', () => {
     await stopped('one')
     const before = choices.at('one')
     choices.close()
-    store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+    store = createAccountStore(data, { now: () => now, home, env: async () => ({}) })
     opened()
     await choices.stopped(found('one'), row('one'))
     expect(choices.at('one')).toEqual(before)

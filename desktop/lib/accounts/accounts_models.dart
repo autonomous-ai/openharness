@@ -378,13 +378,19 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.unknownLine,
     this.sameAs,
+    this.made = true,
     this.agents,
     this.paused = false,
   });
 
   final String id;
   final AccountEngine engine;
+
+  /// Harness made its folder, which Remove deletes; a folder the person linked stays. An older CLI never says it: Remove
+  /// says what it said before.
+  final bool made;
 
   /// System default: the engine's own login on that computer. It has no number, no place and no name of its own; [name]
   /// is the one its account has where it was added.
@@ -421,6 +427,10 @@ class EngineAccount {
   /// That computer asked for its usage and was told nothing of its limits: not the same as not asked yet (#5819). An older
   /// CLI never says it.
   final bool usageUnavailable;
+
+  /// Why its computer couldn't check the sign-in, in that computer's words, while [state] is unknown (#6006). Null: it has
+  /// no reason to give, or a CLI too old to say one.
+  final String? unknownLine;
 
   /// The first account in the list that is the same one.
   final String? sameAs;
@@ -459,7 +469,9 @@ class EngineAccount {
     limitedUntil: limitedUntil,
     usage: usage,
     usageUnavailable: usageUnavailable,
+    unknownLine: unknownLine,
     sameAs: sameAs,
+    made: made,
     agents: agents,
     paused: paused ?? this.paused,
   );
@@ -493,7 +505,9 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage.listFrom(value['usage']),
       usageUnavailable: value['usageUnavailable'] == true,
+      unknownLine: _text(value['unknownLine']),
       sameAs: _text(value['sameAs']),
+      made: value['made'] != false,
       agents: value['agents'] is List
           ? [for (final id in _list(value['agents'], _agentsMost)) ?_text(id)]
           : null,

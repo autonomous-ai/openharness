@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `footer`, `account-note` and
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -1376,7 +1376,9 @@ one the person paused, then its email, organization and plan. Right, in a 300-po
 over its Usage bar, then refresh and ⋯. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
-also while its folder's disk doesn't answer. One nobody has read says nothing, never
+also while its folder's disk doesn't answer. Where its computer says why, the line is
+the computer's words instead: a Mac whose Codex check Harness ended says `Codex may be
+waiting for keychain access. Allow it, then refresh.`, wrapped in the column. One nobody has read says nothing, never
 0%; one read with nothing said of its limits is `Usage unavailable`. The last figure stands until its window's reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour. At its limit the line is
@@ -1412,10 +1414,13 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. Where agents run on the account, its question adds
-Move all's line: `Background commands stop; each agent is told to start them again.`
-Remove takes the account's agents to System default
-first, each in its own conversation: a stopped one by what was saved of it, a running
+red, `Remove…`, which asks first (`AccountConfirm`; gallery `account-remove`): `Remove Work?`, the computer,
+`Its folder and sign-in are deleted. Its conversations stay.` (for a folder the person linked, which is neither signed
+out nor deleted, `Its files stay.`), `Cancel`, focused, and `Remove` in red. Where agents run on the account, its line
+adds Move all's: `Background commands stop; each agent is told to start them again.` A refusal
+says why in the dialog, which stays; a folder it couldn't delete (gallery `account-remove`, last) says
+`Couldn't delete Work's folder. Close any program using it, then try again.`
+Remove takes the account's agents to System default first, each in its own conversation: a stopped one by what was saved of it, a running
 one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
 dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
 under it each of them on a row of its own, with why (`Docs is working. Try when it's
@@ -1429,9 +1434,9 @@ pressed again once they are off it. A stopped one never keeps it: one whose
 conversation can't go stays in the account's folder, and once it is removed a quiet line
 under the engine's rows says so (`1 conversation stays in Work's folder.`, `2
 conversations stay…`) until the next Remove. `Pause` keeps the account out of every next account, on
-all the person's computers; it keeps its place. Rows of the same account (`Same account as
-Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in to. System default's is
-`Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
+all the person's computers; it keeps its place, and a paused account can still be removed. Rows of the same account
+(`Same account as Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in
+to. System default's is `Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
 `Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
 back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
 computer knows no `Pause`). While the person's Claude Code agents there run on other accounts,

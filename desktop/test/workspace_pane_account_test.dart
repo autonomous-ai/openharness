@@ -30,12 +30,11 @@ typedef _Json = Map<String, dynamic>;
 /// The folder of [name]'s account; System default has none.
 String _folder(String name) => '/made/up/$name';
 
-String _id(String name, {String on = 'studio', String engine = 'claude'}) =>
-    swarmProfileId(on, engine, name == 'default' ? name : _folder(name));
+String _id(String name, {String engine = 'claude'}) =>
+    accountId(engine, name == 'default' ? name : _folder(name));
 
 _Json _account(
   String folder, {
-  String on = 'studio',
   String engine = 'claude',
   int? number,
   String? name,
@@ -44,7 +43,7 @@ _Json _account(
   final now = DateTime.now();
   int at(Duration from) => now.add(from).millisecondsSinceEpoch;
   return {
-    'id': _id(folder, on: on, engine: engine),
+    'id': _id(folder, engine: engine),
     'key': '$engine-$folder',
     'number': number,
     'name': name,
@@ -287,7 +286,7 @@ class _Window {
     String account = 'default',
     _Json? says,
   }) async {
-    final its = _id(account, on: on.machineId, engine: engine);
+    final its = _id(account, engine: engine);
     on.openedOn[id] =
         [...on.claude, ...on.codex].any((each) => each['id'] == its)
         ? its
@@ -568,8 +567,8 @@ void main() {
       (tester) async {
         final single = _Computer('studio', [_account('default', used: 5)]);
         final shared = _Computer('book', [
-          _account('default', on: 'book', used: 5),
-          _account('work', on: 'book', number: 1, name: 'Work', used: 9),
+          _account('default', used: 5),
+          _account('work', number: 1, name: 'Work', used: 9),
         ], owner: 'Grace');
         final window = _Window(tester, [single, shared], native: native);
         final alone = await window.openAgent(single);

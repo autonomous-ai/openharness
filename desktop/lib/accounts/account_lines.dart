@@ -73,31 +73,30 @@ String elsewhereTitle(AccountElsewhere account) =>
 String accountName(EngineAccount account) =>
     account.isDefault ? kSystemDefault : _name(account.name, account.number);
 
-/// The account an agent of [engine] on [machineId] runs on, by its folder [home], as a row about the agent names it. Null
+/// The account an agent of [engine] runs on, by its folder [home], as a row about the agent names it. Null
 /// where [accounts], that computer's of [engine], are fewer than two: nobody needs one named then. No folder, or one that
 /// is no listed account's (it was removed), is System default's: where such an agent goes back to (#5895).
 String? agentAccountLabel(
   List<EngineAccount> accounts,
-  String machineId,
   AccountEngine engine,
   String? home,
 ) {
   if (accounts.length < 2) return null;
-  final id = home == null ? null : _folderId(machineId, engine, home);
+  final id = home == null ? null : _folderId(engine, home);
   final account = accounts.where((each) => each.id == id).firstOrNull;
   return account == null ? kSystemDefault : accountName(account);
 }
 
 /// Each folder's account id, hashed once: a catalog of thousands of agents has a few folders among them, and a hash for
 /// each row tripled its rebuild. At most [_folderIdsKept].
-final _folderIds = <(String, AccountEngine, String), String>{};
+final _folderIds = <(AccountEngine, String), String>{};
 const _folderIdsKept = 256;
 
-String _folderId(String machineId, AccountEngine engine, String home) {
-  final key = (machineId, engine, home);
+String _folderId(AccountEngine engine, String home) {
+  final key = (engine, home);
   if (_folderIds[key] case final id?) return id;
   if (_folderIds.length >= _folderIdsKept) _folderIds.clear();
-  return _folderIds[key] = swarmProfileId(machineId, engine.name, home);
+  return _folderIds[key] = accountId(engine.name, home);
 }
 
 String _title(String? name, int? number) {
@@ -133,7 +132,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     case AccountState.missing:
       return kFolderNotFound;
     case AccountState.unknown:
-      return "Couldn't check the sign-in";
+      return account.unknownLine ?? "Couldn't check the sign-in";
     case AccountState.signedIn:
   }
   if (isLimited(account, now)) {
@@ -172,17 +171,22 @@ String signsOutLine(String name) => 'This signs $name out until you finish.';
 
 String menuLabel(EngineAccount account) => 'More for ${accountName(account)}';
 
-/// What Remove of [account] says before it goes: its running agents move to System default, and their background commands
-/// stop as with Move all (#5895). Only where this window knows agents run on it.
-String removeLine(EngineAccount account) => (account.agents ?? const []).isEmpty
-    ? kRemoveLine
-    : '$kRemoveLine $kCommandsStop';
+/// What Remove says goes of [account], and where this window knows agents run on it, that their background commands stop
+/// as with Move all as they move to System default (#5895).
+String removeLine(EngineAccount account) {
+  final line = account.made ? kRemoveLine : kRemoveLinkedLine;
+  return (account.agents ?? const []).isEmpty ? line : '$line $kCommandsStop';
+}
 
 String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
 
-/// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
+/// Of a folder Harness made. Its conversations stay where they are: shared history in System default's folder, history
+/// kept apart in the account's folder, which Remove leaves.
 const kRemoveLine =
-    'Its conversations stay on disk, and a folder Harness made is signed out.';
+    'Its folder and sign-in are deleted. Its conversations stay.';
+
+/// Of a folder the person linked, which Remove neither signs out nor deletes: only Harness's links in it go.
+const kRemoveLinkedLine = 'Its files stay.';
 
 const kAccountRemoved = 'That account was removed.';
 
@@ -322,6 +326,8 @@ String removeError(
     // An older Harness, which keeps an account its agents are on.
     'IN_USE' => _inUse(name, agents is List ? agents.length : 0),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
+    'FOLDER_NOT_REMOVED' =>
+      "Couldn't delete $name's folder. Close any program using it, then try again.",
     _ =>
       _computerError(answer, computer) ?? "Couldn't remove $name. Try again.",
   };

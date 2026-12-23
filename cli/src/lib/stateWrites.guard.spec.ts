@@ -96,6 +96,7 @@ const STATE_MODULES: readonly string[] = [
   'lib/keptStarters.ts',
   'accounts/store.ts',
   'accounts/setup.ts',
+  'accounts/setupRecords.ts',
 ]
 
 // Every way to put bytes in a file by its name or an open descriptor: a write, an append, a stream, a truncate, a copy,

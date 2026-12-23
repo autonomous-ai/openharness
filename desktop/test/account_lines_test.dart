@@ -18,6 +18,7 @@ EngineAccount _account({
   AccountState state = AccountState.signedIn,
   DateTime? limitedUntil,
   bool usageUnavailable = false,
+  String? unknownLine,
 }) => EngineAccount(
   id: 'a',
   engine: AccountEngine.claude,
@@ -30,6 +31,7 @@ EngineAccount _account({
   state: state,
   limitedUntil: limitedUntil,
   usageUnavailable: usageUnavailable,
+  unknownLine: unknownLine,
 );
 
 AccountUsage _usage(
@@ -189,6 +191,15 @@ void main() {
         "Couldn't check the sign-in",
       ],
     );
+    // Why its computer couldn't check it is its computer's to say, word for word (#6006).
+    const why =
+        "Codex may be waiting for keychain access. Allow it, then refresh.";
+    expect(line(_account(state: AccountState.unknown, unknownLine: why)), why);
+    expect(
+      line(_account(unknownLine: why), _usage(4)),
+      '4% used',
+      reason: 'it is signed in',
+    );
   });
 
   test('one signed in on another computer only', () {
@@ -271,6 +282,10 @@ void main() {
       expect(
         await line({'error': 'SIGN_OUT_FAILED'}),
         'Work is still signed in, so it stays. Try again.',
+      );
+      expect(
+        await line({'error': 'FOLDER_NOT_REMOVED'}),
+        "Couldn't delete Work's folder. Close any program using it, then try again.",
       );
       // Agents that can't go to System default now hold it (#5895): every one, each on its own line under this one.
       expect(

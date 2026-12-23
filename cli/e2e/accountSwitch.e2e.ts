@@ -52,14 +52,15 @@ async function pair(engine: HomeEngine): Promise<{ a: TestAccount; b: TestAccoun
   return { a, b, agent: await AccountAgent.begin(on!, a) }
 }
 
-/** The same harness in the same pane and conversation, on [at] with one engine, which asked nothing as it started. */
-async function runsOn(agent: AccountAgent, at: TestAccount, before: Json): Promise<void> {
+/** The same harness in the same pane and conversation, on [at] with one engine, which asked nothing as it started. Claude
+ *  Code's conversation is [file], the one it had: through its first account's folder, unless a Remove deleted it (#5896). */
+async function runsOn(agent: AccountAgent, at: TestAccount, before: Json, file = fileOf(agent.transcript(agent.a))): Promise<void> {
   const row = await agent.row()
   expect(row).toMatchObject({ id: agent.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active' })
   expect(row[agent.engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(at.home ?? (agent.engine === 'codex' ? at.files : null))
   expect(agent.engines()).toHaveLength(1)
   expect(await agent.screen()).not.toContain(ACCOUNT_SCREEN)
-  if (agent.engine === 'claude') expect(fileOf(agent.transcript(at))).toBe(fileOf(agent.transcript(agent.a)))
+  if (agent.engine === 'claude') expect(fileOf(agent.transcript(at))).toBe(file)
 }
 
 /** Nothing was closed, and nothing of the conversation was copied to [b]. */
@@ -411,9 +412,9 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an account removed, with an 
 
   it('running and idle: it is switched to System default, as picked by name, and then the account goes', async () => {
     const standard = await on!.systemDefault(engine), a = await on!.account(engine), agent = await AccountAgent.begin(on!, a)
-    const before = await agent.row()
+    const before = await agent.row(), file = fileOf(agent.transcript(a))
     expect(await on!.remove(a)).toEqual({ ok: true })
-    await runsOn(agent, standard, before)
+    await runsOn(agent, standard, before, file)
     await agent.turn('after it')
     expect([agent.said(standard, 'before the limit'), agent.said(standard, 'after it'), agent.said(standard, GO_ON)]).toEqual([1, 1, 0])
   })
@@ -434,7 +435,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an account removed, with an 
 })
 
 describe('claude: a home that is no longer listed (#5895)', () => {
-  // Remove keeps the folder: one is gone once it is taken away (#5896), or by hand.
+  // A folder Harness made is gone once Remove deletes it (#5896), or by hand.
   it('its folder gone: a stopped agent resumes on System default in the same conversation', async () => {
     const standard = await on!.systemDefault('claude'), a = await on!.account('claude'), agent = await AccountAgent.begin(on!, a)
     const { client } = on!, from = on!.d.log().length
@@ -461,8 +462,10 @@ describe('claude: an account removed, with an agent whose background command run
     try {
       await agent.turn(`!background echo $$ > "${release}.pid"; while [ ! -e "${release}" ]; do sleep 0.2; done`)
       const pid = await until('the command', () => existsSync(`${release}.pid`) && Number(readFileSync(`${release}.pid`, 'utf8')))
+      // Its conversation as it was: Remove deletes the folder Harness made, the path it was read by (#5896).
+      const file = fileOf(agent.transcript(a))
       expect(await on!.remove(a)).toEqual({ ok: true })
-      await runsOn(agent, standard, before)
+      await runsOn(agent, standard, before, file)
       expect(IsolatedDaemon.alive(pid)).toBe(false)
       await agent.turn('after it')
       expect(agent.said(standard, 'after it')).toBe(1)

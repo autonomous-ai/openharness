@@ -351,13 +351,11 @@ class AccountUsage {
   }
 }
 
-/// A profile (an engine account of a machine), as the CLI, the backend and
-/// this app all name it: the first 16 hex characters of
-/// sha256(`<machineId>:<engine>:<realpath>`), or `...:default` for the engine's
-/// default account. Same contract as the CLI's `profileId`, and the Desktop's.
-String swarmProfileId(String machineId, String engine, String pathOrDefault) =>
-    hexOf(sha256(utf8.encode('$machineId:$engine:$pathOrDefault')))
-        .substring(0, 16);
+/// An engine account's id, as the daemon makes it on every computer: the first 16 hex characters of
+/// sha256(`:<engine>:<folder>`), or `:<engine>:default` for System default. The CLI's `profileId` (claudeHomes.ts) and
+/// the Desktop's `accountId`, pinned by the shared vector (account-id-vectors.json).
+String accountId(String engine, String pathOrDefault) =>
+    hexOf(sha256(utf8.encode(':$engine:$pathOrDefault'))).substring(0, 16);
 
 /// One account folder of a computer. Its email, organization and plan are not read: the phone shows none.
 class EngineAccount {
@@ -372,12 +370,18 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.unknownLine,
+    this.made = true,
     this.agents,
     this.paused = false,
   });
 
   final String id;
   final AccountEngine engine;
+
+  /// Harness made its folder, which Remove deletes; a folder the person linked stays. An older CLI never says it: Remove
+  /// says what it says of a made one, as the Desktop does.
+  final bool made;
 
   /// System default: the engine's own login on that computer. It has no number, no place and no name of its own; [name]
   /// is the one its account has where it was added.
@@ -402,6 +406,10 @@ class EngineAccount {
   /// That computer asked for its usage and was told nothing of its limits: not the same as not asked yet (#5819). An older
   /// CLI never says it.
   final bool usageUnavailable;
+
+  /// Why its computer couldn't check the sign-in, in that computer's words, while [state] is unknown (#6006). Null: it has
+  /// no reason to give, or a CLI too old to say one.
+  final String? unknownLine;
 
   /// The person's own agents on that computer that run on it and could move to another, by id (#5820). Null: a Harness too
   /// old to say. A key two rows share has them on its first row.
@@ -434,6 +442,8 @@ class EngineAccount {
         limitedUntil: limitedUntil,
         usage: usage,
         usageUnavailable: usageUnavailable,
+        unknownLine: unknownLine,
+        made: made,
         agents: agents,
         paused: paused,
       );
@@ -464,6 +474,8 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage._listFrom(value['usage'], now),
       usageUnavailable: value['usageUnavailable'] == true,
+      unknownLine: _text(value['unknownLine']),
+      made: value['made'] != false,
       agents: value['agents'] is List
           ? [for (final id in _list(value['agents'], _agentsMost)) ?_text(id)]
           : null,
