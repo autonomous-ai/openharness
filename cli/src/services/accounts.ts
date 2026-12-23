@@ -64,7 +64,7 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
-/** How long a new account's login waits, in all, for whose the others not known yet are: the person's sheet waits for it. An
+/** How long a new account's login waits, in all, for whose the others are that may have it: the person's sheet waits for it. An
  *  engine that doesn't answer is given up on after 5 s (lib/engineAccount.ts), one of its accounts after another. */
 const OTHERS_WAIT_MS = 20_000
 /** How long a tool's list does: an agent waits for it at its prompt. */
@@ -141,7 +141,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
     take: async (id) => {
-      await folders.takeUnused(id, await rows())
+      const agents = await rows()
+      await (taking.has(id) ? takeTwin(id, agents) : folders.takeUnused(id, agents))
       seen.delete(id)
     },
     keep: store.added,
@@ -294,8 +295,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const elsewhere = (engine: AccountEngine) => store.elsewhere().flatMap(({ machineId, accounts }) =>
     accounts.filter((each) => each.engine === engine).map((each) => ({ ...each, machineId })))
 
-  /** The new accounts being taken away as another's login. */
+  /** The new accounts refused as another's login, until their folder is gone: no list has them. One whose folder can't go yet
+   *  is tried again as one being added is (accounts/adding.ts). In memory alone: after a restart a list may find it. */
   const taking = new Set<string>()
+  const takeTwin = async (id: string, agents?: readonly AgentView[]): Promise<void> => {
+    if (await folders.takeTwin(id, agents) !== 'later') taking.delete(id)
+  }
 
   /** At the end of a sign-in into the new account's [folder]: whether another added account has that login. Then it is taken
    *  away, as two added accounts of one login leave a switch between them nowhere to go (#5899). Else it is one from here
@@ -305,18 +310,20 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     await store.look()
     const account = all().find((each) => each.adding && each.home === folder)
     if (!account) return false
+    // Signed in to again since it was refused, it is another sign-in's to say.
+    taking.delete(account.id)
     const { id, engine } = account, identity = await identities.read(account, true)
     if (identity.state !== 'in') return false
     const others = (): Account[] => store.list(engine).filter((other) => other.id !== id && other.home !== null && !other.adding)
-    // One in which nobody is known to be signed in: somebody may have since it was read (#6013).
-    const unread = others().filter((other) => whose(other) === null && store.isThere(other.id))
-    await within(OTHERS_WAIT_MS, Promise.all(unread.map((other) => readNow(other, true))))
+    // Asked as they are now: one in which nobody is known to be signed in, as somebody may have since it was read (#6013), and
+    // one known by this login, as it may be signed out since, or somebody else's (#6033).
+    const unsure = others().filter((other) => [null, identity.key].includes(whose(other)) && store.isThere(other.id))
+    await within(OTHERS_WAIT_MS, Promise.all(unsure.map((other) => readNow(other, true))))
     const twin = others().some((other) => whose(other) === identity.key)
     if (!twin) await store.added(id)
     else {
       taking.add(id)
-      void folders.takeTwin(id).catch((error: unknown) => { log(`a login added already not taken away · ${errorKind(error)}`) })
-        .finally(() => { taking.delete(id) })
+      void takeTwin(id).catch((error: unknown) => { log(`a login added already not taken away · ${errorKind(error)}`) })
     }
     return twin
   }
