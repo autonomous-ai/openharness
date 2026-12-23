@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +31,9 @@ import * as pendingLaunches from './pendingLaunches.js'
  */
 const root = vi.hoisted(() => ({ projects: '' }))
 const host = vi.hoisted(() => ({ win32: false }))
+/** The login shell's environment a launch reads, where System default's homes are. */
+const shell = vi.hoisted(() => ({ environment: {} as Record<string, string> }))
+vi.mock('../../engines/kit/launchExecutable.js', async (real) => ({ ...await real<object>(), launchEnvironment: async () => ({ ...shell.environment }) }))
 vi.mock('../../engines/kit/windowsFiles.js', async (real) => {
   const actual = await real<typeof import('../../engines/kit/windowsFiles.js')>()
   return { ...actual, hostPlatform: () => host.win32 ? 'win32' : actual.hostPlatform() }
@@ -91,6 +94,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'launches-'))
   root.projects = join(dir, 'harnesses')
   mkdirSync(root.projects)
+  shell.environment = { HOME: join(dir, 'home') }
 })
 afterEach(() => {
   stopRequests.splice(0).forEach(stop => stop())
@@ -502,6 +506,34 @@ describe('agent_create, refused before any pane exists', () => {
     await ask({ engine: 'codex', cwd: '/w', codexHome: null }, true, false)
     expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual([null, '/homes/listed', '/homes/listed', null, null])
     expect(log.mock.calls.filter(([line]) => String(line).startsWith('[launch]'))).toEqual([['[launch] codex home not listed · System default']])
+  })
+
+  // The person's own home, moved by CODEX_HOME or CLAUDE_CONFIG_DIR in the login shell, is System default: no account's, so
+  // never on the list. Moved off it all the same, the agent left the person's own home.
+  it('a tool\'s codexHome on System default\'s own home, moved by the login shell, is launched as named, through a link too, and nothing is logged', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const own = join(dir, 'codex-work'), link = join(dir, 'codex-link')
+    mkdirSync(own)
+    symlinkSync(own, link)
+    shell.environment = { ...shell.environment, CODEX_HOME: own }
+    const { ask, create } = setup({ listedHomeOr: () => null })
+    for (const codexHome of [own, link]) expect(await ask({ engine: 'codex', cwd: '/w', codexHome }, true, false)).toStrictEqual({ agent: { id: 'new-agent' } })
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual([own, link])
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith('[launch]'))).toEqual([])
+  })
+
+  it('a claudeHome on System default\'s own home, moved by the login shell, is launched as named, through a link too, and nothing is logged', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const own = join(dir, 'claude-work'), link = join(dir, 'claude-link')
+    mkdirSync(own)
+    symlinkSync(own, link)
+    shell.environment = { ...shell.environment, CLAUDE_CONFIG_DIR: own }
+    const { ask, create } = setup({ listedHomeOr: () => null, underHarnessProfiles: () => false })
+    for (const ownerApp of [true, false]) {
+      for (const claudeHome of [own, link]) expect(await ask({ engine: 'claude', cwd: '/w', claudeHome }, true, ownerApp)).toStrictEqual({ agent: { id: 'new-agent' } })
+    }
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.claudeHome)).toEqual([own, link, own, link])
+    expect(log.mock.calls.filter(([line]) => String(line).startsWith('[launch]'))).toEqual([])
   })
 
   it('the owner\'s app starts Codex in any folder that is there, listed or not, without the list, and on System default where none is', async () => {
