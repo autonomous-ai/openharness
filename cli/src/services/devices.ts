@@ -4937,7 +4937,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return { mode }
   }
   // The core's calls failed to none when its link dropped: a transcript for a poll nobody holds would wait for nothing.
-  deps.onCoreGone?.(endHookCalls)
+  deps.onCoreGone?.(() => {
+    endHookCalls()
+    paneDelivery.coreLinked(false)
+  })
 
   /** That agent stopped on its account's quota (#5343): its Needs you row, in the dial's clock, rung within the notify
    *  limits with a dial attached. [card]: its turn's card is here, told next (Codex's, the row's source), and stands for
@@ -5186,7 +5189,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   // their link to the core is up, and the lane's token is the core's: that first hold failed with TOKEN_UNAVAILABLE on the
   // real B, and nothing held it again (#5597). So each connection to the core holds it again.
   followHosts()
-  deps.onCoreConnected?.(() => part.call('dial', () => { if (!stopped) followHosts() }))
+  deps.onCoreConnected?.(() => {
+    paneDelivery.coreLinked(true)
+    part.call('dial', () => { if (!stopped) followHosts() })
+  })
   if (deps.cableDisabled) log('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
   else if (!listening) cable.start()
   else {

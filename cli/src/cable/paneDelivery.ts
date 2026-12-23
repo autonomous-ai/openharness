@@ -113,6 +113,8 @@ export class PaneDelivery {
   private readonly unhear: () => void
   /** Ends `settle`'s wait, told as the last press is answered. */
   private settled: (() => void) | undefined
+  /** The link to the core is down (`coreLinked`): never inside the core's process. */
+  private linkDown = false
 
   constructor(private readonly deps: PaneDeliveryDeps) {
     // One listener for every press: inside the core's process (`HARNESSD_SERVICES=none`, Harness OS) it hears every
@@ -164,15 +166,23 @@ export class PaneDelivery {
 
   /** The devices stop, on `harness stop` beside the core, which says what became of each press before it goes (#6058): over
    *  once it has, or after SETTLE_WITHIN_MS. A press it said `queued` of may be being typed, so none is called "Not sent"
-   *  here. With none unanswered, over at once. */
+   *  here. With none unanswered, or no link for an answer to come over, over at once. */
   async settle(): Promise<void> {
-    if (this.presses.size === 0) return
+    // A new core already up reads as the one that held them, and is waited for to the end: nothing here tells the two apart.
+    if (this.presses.size === 0 || this.linkDown) return
     await new Promise<void>((resolve) => {
       const cancel = this.deps.after(SETTLE_WITHIN_MS, resolve)
       this.settled = () => { cancel(); resolve() }
     })
     // A card's answer reaches its dial's session through promises: one turn of the loop lets the last one there.
     await new Promise<void>((resolve) => { setImmediate(resolve) })
+  }
+
+  /** The link to the core came up or dropped. No press ends by it: the same core may be back, and tells then what became of
+   *  each meanwhile (core/main.ts `untilDelivered`). Only a stop's wait does. */
+  coreLinked(up: boolean): void {
+    this.linkDown = !up
+    if (!up) this.settled?.()
   }
 
   /** The devices stop: nothing more is heard, and each press waiting is answered that its agent did not answer. */
