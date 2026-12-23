@@ -25,6 +25,8 @@ export interface IdentityDeps {
   now?: () => number
   /** Told of a Codex status run that Harness ended past its bound, to count (lib/engineAccount.ts). */
   statusEndedByHarness?: () => void
+  /** Where the daemon runs: the keychain line is a Mac's alone. */
+  platform?: NodeJS.Platform
 }
 
 /** How long an identity stands. */
@@ -34,29 +36,44 @@ const STANDS_MS = 60_000
 const UNKNOWN_MS = 60_000
 const UNKNOWN_MAX_MS = 30 * 60_000
 
+/** What a Codex folder's unknown sign-in says on a Mac while the last status run there is one Harness ended (#6006): one
+ *  that waits on a keychain prompt nobody answered is what we have seen hang (lib/engineAccount.ts). The apps' refresh
+ *  reads it again. On Linux and Windows no cause is known, and the apps say their own plain line. */
+const KEYCHAIN_LINE = "Codex may be waiting for keychain access. Allow it, then refresh."
+
+/** An identity as it stands. [line]: an unknown's line, asked each time it is shown (Unknown). */
+interface Kept { identity: Identity; at: number; stands: number; line?: () => string | undefined }
+
 interface Folder {
-  kept?: { identity: Identity; at: number; stands: number }
+  kept?: Kept
   /** The unknowns in a row and the last one's why, which is logged only as it changes. */
   unknown?: { inRow: number; why: string }
   running?: Promise<Identity>
   /** What was asked afresh while one ran: it starts when that ends. */
   next?: Promise<Identity>
+  /** Codex's status runs here, numbered as they start; the last of them that Harness ended, and the last that answered. A hung
+   *  one is ended a minute after its unknown, so one started later may have answered by then (#6006). */
+  runs?: number
+  ended?: number
+  answered?: number
 }
 
-/** Why a folder's identity is unknown: the log line's last words, so never the engine's or a file's own. */
+/** Why a folder's identity is unknown: the log line's last words, so never the engine's or a file's own. [line]: what the
+ *  apps say of it, where the daemon knows more than they do. It is asked as it is shown: Harness ends a hung run a minute
+ *  after its unknown, while that unknown stands (#5989, #6006). */
 class Unknown extends Error {
-  constructor(readonly why: string) { super(why) }
+  constructor(readonly why: string, readonly line?: () => string | undefined) { super(why) }
 }
 
 export function createIdentities({
-  readText, run, codex = readCodexRateLimits, now = Date.now, env = launchEnv, statusEndedByHarness,
+  readText, run, codex = readCodexRateLimits, now = Date.now, env = launchEnv, statusEndedByHarness, platform = process.platform,
 }: IdentityDeps): { read(account: Account, fresh?: boolean): Promise<Identity> } {
   const folders = new Map<string, Folder>()
   /** The last ask of each engine, which the next one waits for: a fifth status command at once is refused
    *  (lib/engineAccount.ts), and a list of many accounts would show some as unknown. */
   const last: Record<AccountEngine, Promise<unknown>> = { claude: Promise.resolve(), codex: Promise.resolve() }
 
-  async function ask(account: Account, fresh: boolean): Promise<Identity | Unknown> {
+  async function ask(account: Account, fresh: boolean, place: Folder): Promise<Identity | Unknown> {
     try {
       // The variable is named for an added account alone. Claude Code keeps a login by it as well as by the folder, so
       // under it System default would be another login.
@@ -64,7 +81,7 @@ export function createIdentities({
       const launch = { ...await env(), ...(account.home === null ? {} : { [variable]: account.home }) }
       // System default with no folder is an engine that hasn't run yet: it says itself that it is signed out.
       if (account.home !== null && !await see(account.home)) return { state: 'missing' }
-      return await (account.engine === 'claude' ? claudeIdentity(account.home, launch) : codexIdentity(account.home, launch, fresh))
+      return await (account.engine === 'claude' ? claudeIdentity(account.home, launch) : codexIdentity(account.home, launch, fresh, place))
     } catch (error) {
       return error instanceof Unknown ? error : new Unknown(errorKind(error))
     }
@@ -89,12 +106,20 @@ export function createIdentities({
     }
   }
 
-  async function codexIdentity(home: string | null, launch: NodeJS.ProcessEnv, fresh: boolean): Promise<Identity> {
+  async function codexIdentity(home: string | null, launch: NodeJS.ProcessEnv, fresh: boolean, place: Folder): Promise<Identity> {
     const folder = home ?? launchCodexHome(null, launch)
     // At the top alone: a profile's counts only for who starts Codex with that profile.
     if (await says(join(folder, 'config.toml'), parseToml, ({ model_provider: provider }) => isSet(provider) && provider !== 'openai')) return { state: 'apiKey' }
-    const signedIn = await codexSignedIn(launch, { run, statusEndedByHarness })
-    if (signedIn === null) throw new Unknown('no answer')
+    const at = place.runs = (place.runs ?? 0) + 1
+    const ended = (): void => {
+      statusEndedByHarness?.()
+      place.ended = Math.max(place.ended ?? 0, at)
+    }
+    const signedIn = await codexSignedIn(launch, { run, statusEndedByHarness: ended })
+    if (signedIn === null) {
+      throw new Unknown('no answer', () => platform === 'darwin' && (place.ended ?? 0) > (place.answered ?? 0) ? KEYCHAIN_LINE : undefined)
+    }
+    place.answered = Math.max(place.answered ?? 0, at)
     if (!signedIn) return { state: 'out' }
     // By the folder's path, as usage_read asks, so that both share one app-server and its answer.
     const read = await codex({ codexHome: folder, fresh })
@@ -118,7 +143,7 @@ export function createIdentities({
   }
 
   function start(folder: Folder, account: Account, fresh: boolean): Promise<Identity> {
-    const asked = last[account.engine].then(() => ask(account, fresh))
+    const asked = last[account.engine].then(() => ask(account, fresh, folder))
     last[account.engine] = asked
     return folder.running = asked.then((answer) => {
       folder.running = undefined
@@ -131,10 +156,16 @@ export function createIdentities({
       if (folder.unknown?.why !== answer.why) console.log(`[accounts] ${account.engine} identity unknown · ${answer.why}`)
       const inRow = (folder.unknown?.inRow ?? 0) + 1
       folder.unknown = { inRow, why: answer.why }
-      const identity: Identity = { state: 'unknown' }
-      folder.kept = { identity, at: now(), stands: Math.min(UNKNOWN_MS * 2 ** (inRow - 1), UNKNOWN_MAX_MS) }
-      return identity
+      const stands = Math.min(UNKNOWN_MS * 2 ** (inRow - 1), UNKNOWN_MAX_MS)
+      folder.kept = { identity: { state: 'unknown' }, at: now(), stands, line: answer.line }
+      return shown(folder.kept)
     })
+  }
+
+  function shown({ identity, line }: Kept): Identity {
+    const said = line?.()
+    // Only an unknown has a line.
+    return said ? { state: 'unknown', unknownLine: said } : identity
   }
 
   return {
@@ -153,7 +184,7 @@ export function createIdentities({
       }
       const age = folder.kept ? now() - folder.kept.at : Infinity
       // Under 0, the clock was set back since.
-      return !fresh && folder.kept && age >= 0 && age < folder.kept.stands ? folder.kept.identity : start(folder, account, fresh)
+      return !fresh && folder.kept && age >= 0 && age < folder.kept.stands ? shown(folder.kept) : start(folder, account, fresh)
     },
   }
 }
