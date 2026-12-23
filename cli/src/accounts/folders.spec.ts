@@ -27,6 +27,7 @@ import { createIdentities } from './identity.js'
 import { createProfileLists, type ProfileListFunctions } from './profileLists.js'
 import { createAccountStore, linkedFolders, readAccountFolder, type AccountStore } from './store.js'
 import { claudeHomeListed } from '../lib/claudeHomes.js'
+import { accountKey } from '../lib/quotaReports.js'
 import type { Account, AccountEngine } from './types.js'
 import { moveStoppedToDefault, type Stays } from './stoppedToDefault.js'
 import { unlinkHarnessLinks } from './harnessLinks.js'
@@ -1493,12 +1494,50 @@ describe.each(ENGINES)('%s: another folder where a removed one was', (engine) =>
     expect(there(engine)).toEqual([])
   })
 
-  it('a mark an earlier release made has no such word: what is at the path is finished as it was', async () => {
-    const { account } = await replaced()
-    rewritten((folder) => { delete folder.removedFolder })
-    await folders().finishRemovals(NONE, STAYS)
-    expect([existsSync(account.home), listed(engine, account.home), store.removedFolders()]).toEqual([false, false, []])
-  }, SLOW)
+  describe('a mark an earlier release made, which has no such word', () => {
+    const MINUTE = 60_000
+    /** Signed in, then removed at [at]: what tells it from a folder made at its path since. */
+    async function removedAt(at: number): Promise<Account & { home: string }> {
+      const account = await made(engine)
+      await store.added(account.id)
+      store = createAccountStore(data, { now: () => at, home, env: async () => ({}) })
+      await store.setKey(account.id, accountKey(engine, 'acct-1'))
+      await store.remove(account.id)
+      return account
+    }
+    const old = (): void => { rewritten((folder) => { delete folder.removedFolder }) }
+
+    it('a folder born since the removal is another: left whole and on the list, in this start and the next', async () => {
+      const account = await removedAt(Date.now() - MINUTE)
+      renameSync(account.home, join(root, 'was'))
+      mkdirSync(account.home)
+      signIn(account.home)
+      writeFileSync(join(account.home, 'notes.md'), 'Mine.')
+      old()
+      const before = contents(account.home)
+      logged = []
+      for (let start = 0; start < 2; start++) {
+        store = newStore()
+        await folders().finishRemovals(NONE, STAYS)
+        expect([contents(account.home), listed(engine, account.home), store.removedFolders(), started]).toEqual([before, true, [], []])
+      }
+      expect(logged).toEqual([`[accounts] ${engine} old removal dropped · another folder may be at its path`])
+    }, SLOW)
+
+    it('a folder older than the removal is the removed one: finished', async () => {
+      const account = await removedAt(Date.now() + MINUTE)
+      old()
+      await folders().finishRemovals(NONE, STAYS)
+      expect([existsSync(account.home), listed(engine, account.home), store.removedFolders()]).toEqual([false, false, []])
+    }, SLOW)
+
+    it('one of an account nobody had signed in to says no time: what is at the path is finished', async () => {
+      const { account } = await replaced()
+      old()
+      await folders().finishRemovals(NONE, STAYS)
+      expect([existsSync(account.home), listed(engine, account.home), store.removedFolders()]).toEqual([false, false, []])
+    }, SLOW)
+  })
 
   it('the make asked again with its creation id makes a new one: a removed account never comes back', async () => {
     const account = await made(engine)
