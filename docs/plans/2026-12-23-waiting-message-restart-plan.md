@@ -253,8 +253,8 @@ generated spec list is shared.
 it.each(['queued behind a turn', 'behind another write', 'held by a cancel', 'held by a move', 'behind a draft', 'for its pane'])(
   'a message waiting %s is refused once, and never typed')   // receipts [['held', REFUSED]]; onError as today's refusal
 it.each(['dial:1', 'program:1'])('%s, waiting: its delivery is rejected')          // { state: 'rejected', reason: 'restarting' }
-it('a teammate\'s delivery gets nothing, wherever it is')                           // no delivery, no onError, no receipt
-it('an agent\'s first task gets nothing: its row keeps it')
+it('a teammate\'s delivery not typed gets nothing; one typed, or maybe, tells its mailbox')                           // no delivery, no onError, no receipt
+it('an agent\'s first task not typed goes back to its row (`untypeFirstTask`), one that comes after too')
 it('typed, its Enter held back: in the prompt, at once, and no Enter follows')
   // receipts [['withheld', messageStillWaitsText(engine)]]; left.stop called; resolves though left.look never does
 it('sent, its turn not seen: unknown, and kept as left in the box')                 // [['ambiguous', …]]; left.keep(agentId, text)
@@ -291,6 +291,12 @@ it('logs how many of each, and never a word or an id', async () => {
      teammate's or a first task only through `keepGivenUp`.
   6. Drop each state as `forget` does; the row's mark stays (Task 2). Every loop still waiting
      then finds its state gone and types nothing.
+
+  From the review of this task:
+  - A `team:` delivery that was typed or may have been hears what the normal path says (`queued`/`enter_withheld`,
+    `delivered`, else `unknown`): with nothing said, the mailbox types it again on the new core.
+  - `acquireControl` returns null while stopping: the dropped states no longer guard the pane.
+  - `onDelivery` (`core/input.ts`) guards the device's listener: one that throws would leave the rest unanswered.
 
 - [ ] **Step 4: Run them and see them pass,** with `src/lib/sessionInput*.spec.ts`, `src/lib/hostMove`,
   and `npm run typecheck`.

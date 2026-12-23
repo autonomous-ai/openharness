@@ -45,7 +45,8 @@ One step, first in both teardowns, while the connections are open. From then on 
 - The dial's waiting messages are refused as deliveries (`rejected`). On `harness stop` the devices, signalled beside the
   core, wait for that answer before they close, about 1 s at most and only while words of theirs are unanswered. Today
   each ends as `unknown` there (`cable/paneDelivery.ts` `stop`), which the dial does not show, by its code.
-- `team:` deliveries are left alone. Their mailbox takes them back when it meets the new core; a refusal it doesn't know
+- `team:` deliveries that weren't typed are left alone. One that was, or may have been, tells its mailbox so, or it would
+  be typed again. An agent's first task not typed yet goes back to its row. The mailbox takes them back when it meets the new core; a refusal it doesn't know
   would end them as unconfirmed.
 - With nothing waiting the step returns at once: no wait, no write.
 
