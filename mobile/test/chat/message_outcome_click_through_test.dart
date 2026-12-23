@@ -9,6 +9,7 @@ import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/first_task_suggestion.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/terminal_title.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
@@ -55,6 +56,14 @@ final _uuid = matches(
   ),
 );
 
+/// The first iPhone SE.
+const Phone _smallest = (
+  size: Size(320, 568),
+  top: 20,
+  bottom: 0,
+  keyboard: 253,
+);
+
 final _box = find.descendant(
   of: find.byType(ChatComposer),
   matching: find.byType(TextField),
@@ -64,7 +73,12 @@ final _mic = find.byType(VoiceMicButton);
 /// The phone's agent page over agents `a` and `b` of the computer `m`, every message it sends
 /// recorded, and what the computer then says of one.
 class _Phone {
-  _Phone(this.tester, {required bool outcomes, this.firstTask = false}) {
+  _Phone(
+    this.tester, {
+    required bool outcomes,
+    this.firstTask = false,
+    this.textScale = 1,
+  }) {
     conn = EdgeConn({
       'agents_list': {
         'agents': [
@@ -105,6 +119,7 @@ class _Phone {
 
   /// `a` is the onboarding's first session, its task not sent yet.
   final bool firstTask;
+  final double textScale;
   late final EdgeConn conn;
   late final AppNotifier app;
   final ({
@@ -177,6 +192,7 @@ class _Phone {
           agentId: agentId,
           voice: _voice.voice,
         ),
+        textScale: textScale,
       ),
     );
     await frames(tester);
@@ -299,10 +315,16 @@ void main() {
     bool outcomes = true,
     bool firstTask = false,
     Phone size = largePhone,
+    double textScale = 1,
   }) async {
     setPhone(tester, size);
     await chatViewStore.setChatByDefault(chat);
-    final phone = _Phone(tester, outcomes: outcomes, firstTask: firstTask);
+    final phone = _Phone(
+      tester,
+      outcomes: outcomes,
+      firstTask: firstTask,
+      textScale: textScale,
+    );
     for (final id in ['b', 'a']) {
       await liveTerminal(phone.app, id, sent: phone.conn.frames);
     }
@@ -594,10 +616,7 @@ void main() {
     });
 
     testWidgets('the longest words are not cut', (tester) async {
-      final phone = await open(
-        tester,
-        size: (size: const Size(320, 568), top: 20, bottom: 0, keyboard: 253),
-      );
+      final phone = await open(tester, size: _smallest);
       await phone.send(_text);
       await phone.outcome('in_prompt', words: _inPrompt);
       expect(phone.said, [_inPrompt]);
@@ -614,6 +633,41 @@ void main() {
       );
       await phone.close();
     });
+
+    for (final (name, size, textScale) in [
+      ('a small phone', _smallest, 1.0),
+      ('the largest text', smallPhone, 19 / 14),
+    ]) {
+      testWidgets(
+        'with the keyboard up, Send and the whole line stay in reach: $name',
+        (tester) async {
+          final phone = await open(tester, size: size, textScale: textScale);
+          await phone.send(_text);
+          await phone.type('one\ntwo\nthree\nfour\nfive\nsix\nseven');
+          raiseKeyboard(tester);
+          await frames(tester);
+          await phone.outcome('in_prompt', words: _inPrompt);
+
+          final line = find.text(_inPrompt);
+          final send = tester.getRect(find.byTooltip('Send'));
+          expect(send.bottom, lessThan(size.size.height - size.keyboard));
+          // What to do comes last, so its end is in sight; its start is a swipe away.
+          expect(
+            tester.getRect(line).bottom,
+            lessThanOrEqualTo(tester.getRect(_box).top),
+          );
+          await tester.drag(line, const Offset(0, 400));
+          await frames(tester);
+          expect(
+            tester.getRect(line).top,
+            greaterThanOrEqualTo(
+              tester.getRect(find.byType(TerminalTitle)).bottom,
+            ),
+          );
+          await phone.close();
+        },
+      );
+    }
 
     testWidgets('an older computer does as today', (tester) async {
       final phone = await open(tester, outcomes: false);
