@@ -248,7 +248,7 @@ One at a time on a machine. For an agent:
      conversation is one file under both. Before it looks, the switch links both accounts' history again, which does
      nothing to one linked already. An account whose history stays its own, on another disk, is refused before anything
      closes, with `<B> keeps its history on another disk`. One that could not be linked this time, as a Windows folder
-     with a file open in it, is refused the same way with `<B> isn't ready yet. Try again.`, and the next try links it.
+     with a file open in it, is refused the same way with `Couldn't switch just now. Try again.`, and the next try links it.
    - Codex: the rollout at the same dated path, its parents', and its subagents', each written beside its place and
      renamed into it: Codex looks an earlier subagent up there, and so do the agent's cards.
 
@@ -612,8 +612,8 @@ From any of their computers the person sees, sets and does the same with any age
 ### Measures
 
 By kind only, with no account and no id: switches by engine and by tap, agent or automatic, by outcome (`done`,
-`went_back`, `refused`, `server_refused`, `no_account`), and "every account at its limit" by engine. The backend takes
-the names first.
+`went_back`, `refused`, `server_refused`, `no_account`), each one refused once more by why
+(`account_switch_refused_<why>`, #5993), and "every account at its limit" by engine. The backend takes the names first.
 
 ## Parts
 

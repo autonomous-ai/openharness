@@ -186,7 +186,8 @@ const WHY: Record<SwitchWhy, (its: Switch) => string> = {
   unsure: () => 'it is not known how it ended, check the agent',
   stopped: () => 'it stopped on the way',
   history_apart: ({ to }) => `${to ?? 'the other account'} keeps its history on another disk`,
-  not_ready: ({ to }) => `${to ?? 'the other account'} isn't ready yet`,
+  not_ready: () => "it couldn't be switched just now",
+  home_unknown: () => "Harness can't tell which account it is on",
   paused: ({ to }) => `${to ?? 'the other account'} is paused`,
 }
 /** After these it isn't where it was, or nobody can tell. */
