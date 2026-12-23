@@ -29,11 +29,13 @@ export interface WaitBackstopDeps {
   /** Read what the transcript has that the tail has not delivered yet (Watcher.pollSession). */
   drain: (sessionId: string) => Promise<void>
   emit: (sessionId: string, events: LiveEvent[]) => void
+  /** The session's pane asks the person something, a permission or a question (core/questions.ts openQuestions). */
+  asks: (sessionId: string) => boolean
 }
 
-interface Watch { rule: WaitWatch; armedAt: number; timer?: NodeJS.Timeout; neitherSince?: number }
+interface Watch { rule: WaitWatch; armedAt: number; timer?: NodeJS.Timeout; neitherSince?: number; idleOnce?: boolean }
 
-export function createWaitBackstop({ streams, bySession, captureTerminal, drain, emit }: WaitBackstopDeps) {
+export function createWaitBackstop({ streams, bySession, captureTerminal, drain, emit, asks }: WaitBackstopDeps) {
   const watches = new Map<string, Watch>()
 
   const clearWaitWatch = (sessionId: string): void => {
@@ -60,22 +62,30 @@ export function createWaitBackstop({ streams, bySession, captureTerminal, drain,
     const capture = await captureTerminal(entry.agentId, watch.rule.lines)
     // A newer waiting Stop, or a real one, came while the pane was read: that one decides.
     if (watches.get(sessionId) !== watch) return
-    if (capture !== null && watch.rule.runs(capture)) { watch.neitherSince = undefined; next(sessionId, watch); return }
-    if (capture !== null && watch.rule.idle(capture)) { await close(sessionId, watch, 'no final Stop arrived'); return }
+    if (capture !== null && watch.rule.runs(capture)) { watch.neitherSince = watch.idleOnce = undefined; next(sessionId, watch); return }
+    // Idle twice in a row, 15 s apart: one reading may fall between the tray row going and a wake drawing its work, and
+    // a finish told there is a false one.
+    if (capture !== null && watch.rule.idle(capture)) {
+      if (watch.idleOnce) { await close(sessionId, watch, 'no final Stop arrived'); return }
+      watch.idleOnce = true
+      next(sessionId, watch, watch.rule.everyMs)
+      return
+    }
+    watch.idleOnce = undefined
     const now = Date.now()
     watch.neitherSince ??= now
     if (now - watch.neitherSince >= watch.rule.limitMs) { await close(sessionId, watch, 'at the wait limit'); return }
     next(sessionId, watch)
   }
 
-  const next = (sessionId: string, watch: Watch): void => {
+  const next = (sessionId: string, watch: Watch, inMs?: number): void => {
     const slow = Date.now() - watch.armedAt >= watch.rule.slowAfterMs
     watch.timer = setTimeout(() => {
       check(sessionId, watch).catch((err) => {
         if (watches.get(sessionId) === watch) watches.delete(sessionId)
         console.error('[turn] wait watch failed:', errorKind(err))
       })
-    }, slow ? watch.rule.slowEveryMs : watch.rule.everyMs)
+    }, inMs ?? (slow ? watch.rule.slowEveryMs : watch.rule.everyMs))
     watch.timer.unref?.()
   }
 
@@ -90,8 +100,10 @@ export function createWaitBackstop({ streams, bySession, captureTerminal, drain,
    * The engine said it still waits and no real Stop came since: its work goes on with nothing in the transcript, as a
    * lead's subagents do (core/turns/activity.ts `atWork`). Without it the open turn read `unknown` 30 s into a wait,
    * as agy's pane shows nothing busy then (measured in the real run, #6051). Only while that turn is open: an Esc that
-   * ends it between two checks ends the work at once, not at the next check.
+   * ends it between two checks ends the work at once, not at the next check. Nor while its pane asks the person: a wake
+   * that asks for a permission or an answer is waiting on them, and `harness wait` reads the screen only of an agent
+   * that is not working (Builder07's core review, #6051).
    */
-  const waits = (sessionId: string): boolean => watches.has(sessionId) && !!streams.get(sessionId)?.turnOpen
+  const waits = (sessionId: string): boolean => watches.has(sessionId) && !!streams.get(sessionId)?.turnOpen && !asks(sessionId)
   return { clearWaitWatch, armWaitWatch, waits }
 }

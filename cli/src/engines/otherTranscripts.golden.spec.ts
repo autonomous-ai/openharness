@@ -467,22 +467,23 @@ describe('the other engines\' conversations, through the core', () => {
       const live = livePath(core, session, '? for shortcuts')
       await live.attach.attachSession(session)
       live.normalizers.stopPollers()
-      // The backstop: a check of the pane, once, with no wait.
+      // The backstop: two checks of the pane, with no wait.
       const backstop = core.createWaitBackstop({
         streams: live.streams, bySession: () => session,
-        captureTerminal: async () => '? for shortcuts', drain: async () => {}, emit: (sessionId, events) => { live.out.push(['backstop', sessionId, events]); live.events.push(...events) },
+        captureTerminal: async () => '? for shortcuts', drain: async () => {}, asks: () => false, emit: (sessionId, events) => { live.out.push(['backstop', sessionId, events]); live.events.push(...events) },
       })
       const busy = livePath(core, session, null)
       await busy.attach.attachSession(session)
       const second = core.createWaitBackstop({
         streams: busy.streams, bySession: () => session,
-        captureTerminal: async () => '? for shortcuts', drain: async () => {}, emit: (sessionId, events) => { live.out.push(['backstop', sessionId, events]); live.events.push(...events) },
+        captureTerminal: async () => '? for shortcuts', drain: async () => {}, asks: () => false, emit: (sessionId, events) => { live.out.push(['backstop', sessionId, events]); live.events.push(...events) },
       })
       vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'], now: NOW })
       try {
         backstop.armWaitWatch(session.sessionId, AGY_WAIT_WATCH)
         second.armWaitWatch(session.sessionId, AGY_WAIT_WATCH)
-        await vi.advanceTimersByTimeAsync(15_000)
+        // Two idle readings in a row, 15 s apart.
+        await vi.advanceTimersByTimeAsync(30_000)
         backstop.clearWaitWatch(session.sessionId)
         second.clearWaitWatch(session.sessionId)
       } finally { vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW }) }

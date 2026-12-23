@@ -15,6 +15,8 @@ const MIN = 60_000
 function setup(over: Partial<WaitBackstopDeps> = {}) {
   // The engine's stream, as the core holds it: its close is its worker's, which says what the normalizer emits closing.
   const normalizer = { turnOpen: true } as { turnOpen: boolean }
+  // The sessions whose pane asks the person something (core/questions.ts openQuestions).
+  const asked = new Set<string>()
   const close = vi.fn(async () => { normalizer.turnOpen = false; return [{ type: 'turn_ended' as const, payload: {} }] })
   const deps: WaitBackstopDeps = {
     streams: { get: (sessionId) => sessionId === 's1' ? normalizer as unknown as OtherStream : undefined, close },
@@ -22,9 +24,10 @@ function setup(over: Partial<WaitBackstopDeps> = {}) {
     captureTerminal: vi.fn(async () => IDLE),
     drain: vi.fn(async () => {}),
     emit: vi.fn(),
+    asks: (sessionId) => asked.has(sessionId),
     ...over,
   }
-  return { deps, normalizer, close, backstop: createWaitBackstop(deps) }
+  return { deps, normalizer, close, asked, backstop: createWaitBackstop(deps) }
 }
 
 describe('the wait backstop: a turn whose engine said it still waits', () => {
@@ -53,11 +56,55 @@ describe('the wait backstop: a turn whose engine said it still waits', () => {
     backstop.armWaitWatch('s1', WATCH)
     await vi.advanceTimersByTimeAsync(15_000)
     expect(deps.emit).not.toHaveBeenCalled()
+    // One idle reading may be the moment between the tray row going and the wake drawing its work: not yet.
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(deps.emit).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(15_000)
     expect(deps.drain).toHaveBeenCalledWith('s1')
     expect(close).toHaveBeenCalledWith('s1', {})
     expect(deps.emit).toHaveBeenCalledExactlyOnceWith('s1', [{ type: 'turn_ended', payload: {} }])
     expect(log.mock.calls.map((call) => String(call[0]))).toEqual(['[turn] s1 closed by its wait watch · agy · no final Stop arrived'])
+  })
+
+  it('closes only at a second idle reading in a row, 15 s after the first in the slow phase too', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { deps, backstop } = setup()
+    // Ten minutes running, then idle, running (the wake drawing its work), idle, idle.
+    const readings = [...Array(40).fill(RUNS), IDLE, RUNS, IDLE]
+    vi.mocked(deps.captureTerminal).mockImplementation(async () => readings.shift() ?? IDLE)
+    backstop.armWaitWatch('s1', WATCH)
+    await vi.advanceTimersByTimeAsync(10 * MIN)
+    expect(deps.captureTerminal).toHaveBeenCalledTimes(40)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(deps.captureTerminal).toHaveBeenCalledTimes(41)
+    // The second reading comes 15 s after an idle one, not a minute: the idle reading broken by one running.
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(deps.captureTerminal).toHaveBeenCalledTimes(42)
+    expect(deps.emit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(deps.captureTerminal).toHaveBeenCalledTimes(43)
+    expect(deps.emit).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(deps.captureTerminal).toHaveBeenCalledTimes(44)
+    expect(deps.emit).toHaveBeenCalledOnce()
+  })
+
+  it('a wait is no work while the pane asks the person: a permission, or a question', async () => {
+    const { asked, backstop } = setup({ captureTerminal: vi.fn(async () => RUNS) })
+    backstop.armWaitWatch('s1', WATCH)
+    expect(backstop.waits('s1')).toBe(true)
+    // A wake asks for a permission: the person is waited on, and is told so.
+    asked.add('s1')
+    expect(backstop.waits('s1')).toBe(false)
+    // Answered: the work goes on, still waiting on its timer.
+    asked.delete('s1')
+    expect(backstop.waits('s1')).toBe(true)
+    // A wake asks a question: the same.
+    asked.add('s1')
+    expect(backstop.waits('s1')).toBe(false)
+    await vi.advanceTimersByTimeAsync(5 * MIN)
+    asked.delete('s1')
+    expect(backstop.waits('s1')).toBe(true)
   })
 
   it('closes at its limit a pane that reads neither, counted from the first such reading', async () => {
@@ -110,7 +157,7 @@ describe('the wait backstop: a turn whose engine said it still waits', () => {
     expect(backstop.waits('s1')).toBe(false)
     vi.mocked(deps.captureTerminal).mockResolvedValue(IDLE)
     backstop.armWaitWatch('s1', WATCH)
-    await vi.advanceTimersByTimeAsync(15_000)
+    await vi.advanceTimersByTimeAsync(30_000)
     expect(deps.emit).toHaveBeenCalledOnce()
     expect(backstop.waits('s1')).toBe(false)
   })
@@ -126,7 +173,8 @@ describe('the wait backstop: a turn whose engine said it still waits', () => {
     const drained = setup()
     vi.mocked(drained.deps.drain).mockImplementation(async () => { drained.normalizer.turnOpen = false })
     drained.backstop.armWaitWatch('s1', WATCH)
-    await vi.advanceTimersByTimeAsync(15_000)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(drained.deps.drain).toHaveBeenCalledOnce()
     expect(closed.deps.captureTerminal).not.toHaveBeenCalled()
     expect(gone.deps.captureTerminal).not.toHaveBeenCalled()
     expect(none.deps.captureTerminal).not.toHaveBeenCalled()
@@ -140,7 +188,8 @@ describe('the wait backstop: a turn whose engine said it still waits', () => {
     const { deps, backstop } = setup()
     vi.mocked(deps.drain).mockImplementationOnce(() => new Promise<void>((resolve) => { drained = resolve }))
     backstop.armWaitWatch('s1', WATCH)
-    await vi.advanceTimersByTimeAsync(15_000)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(deps.drain).toHaveBeenCalledOnce()
     backstop.armWaitWatch('s1', WATCH)
     drained()
     await vi.advanceTimersByTimeAsync(0)
@@ -198,7 +247,7 @@ describe('the wait backstop: a turn whose engine said it still waits', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(error.mock.calls).toEqual([['[turn] wait watch failed:', 'Error']])
     expect(backstop.waits('s1')).toBe(true)
-    await vi.advanceTimersByTimeAsync(15_000)
+    await vi.advanceTimersByTimeAsync(30_000)
     expect(deps.emit).toHaveBeenCalledOnce()
   })
 

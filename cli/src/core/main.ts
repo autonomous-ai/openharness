@@ -1550,6 +1550,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     captureTerminal,
     drain: (sessionId) => watcher.pollSession(sessionId),
     emit: (sessionId, events) => emitSessionEvents(sessionId, events),
+    // Made further down; read only once a wait is asked about.
+    asks: (sessionId) => asking.openQuestions.has(sessionId),
   })
   waitBackstopRef = waitBackstop
   const clearWaitWatch = waitBackstop.clearWaitWatch
