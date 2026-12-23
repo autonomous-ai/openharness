@@ -230,7 +230,8 @@ const SPAWN = 'tool:collaboration'
 /** What a stock request has and the eval's has not, whole: a tool by its name. */
 const GONE: ReadonlyMap<string, Difference['class']> = new Map<string, Difference['class']>([
   ...[SPAWN, ...['followup_task', 'interrupt_agent', 'list_agents', 'send_message', 'spawn_agent', 'wait_agent'].map((name) => `${SPAWN}.${name}`),
-    'developer:multi_agent_role', 'developer:multi_agent_mode'].map((key) => [key, 'subagents'] as const),
+    // 0.180.0 lists the subagents' models by a function of its own (core/src/tools/spec_plan.rs:1912 at rust-v0.180.0).
+    'tool:functions.list_agent_models', 'developer:multi_agent_role', 'developer:multi_agent_mode'].map((key) => [key, 'subagents'] as const),
   ...['tool:exec/## image_gen', 'tool:exec/image_gen__imagegen'].map((key) => [key, 'feature off'] as const),
 ])
 /** A text of them is what 0.172.0 gives gpt-6.2-sol, by its SHA-256: its tag alone could be around any other. At a re-pin of
