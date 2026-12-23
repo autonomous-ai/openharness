@@ -510,7 +510,8 @@ describe('agent_create, refused before any pane exists', () => {
 
   // The person's own home, moved by CODEX_HOME or CLAUDE_CONFIG_DIR in the login shell, is System default: no account's, so
   // never on the list. Moved off it all the same, the agent left the person's own home.
-  it('a tool\'s codexHome on System default\'s own home, moved by the login shell, is launched as named, through a link too, and nothing is logged', async () => {
+  // Claude Code keys its sign-in to its home's text, so a link to that folder launches by the shell's own text, for both engines.
+  it('a tool\'s codexHome on System default\'s own home, moved by the login shell, is launched by the shell\'s own text, through a link too, and nothing is logged', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const own = join(dir, 'codex-work'), link = join(dir, 'codex-link')
     mkdirSync(own)
@@ -518,11 +519,11 @@ describe('agent_create, refused before any pane exists', () => {
     shell.environment = { ...shell.environment, CODEX_HOME: own }
     const { ask, create } = setup({ listedHomeOr: () => null })
     for (const codexHome of [own, link]) expect(await ask({ engine: 'codex', cwd: '/w', codexHome }, true, false)).toStrictEqual({ agent: { id: 'new-agent' } })
-    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual([own, link])
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual([own, own])
     expect(log.mock.calls.filter(([line]) => String(line).startsWith('[launch]'))).toEqual([])
   })
 
-  it('a claudeHome on System default\'s own home, moved by the login shell, is launched as named, through a link too, and nothing is logged', async () => {
+  it('a claudeHome on System default\'s own home, moved by the login shell, is launched by the shell\'s own text, through a link too, and nothing is logged', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const own = join(dir, 'claude-work'), link = join(dir, 'claude-link')
     mkdirSync(own)
@@ -532,7 +533,7 @@ describe('agent_create, refused before any pane exists', () => {
     for (const ownerApp of [true, false]) {
       for (const claudeHome of [own, link]) expect(await ask({ engine: 'claude', cwd: '/w', claudeHome }, true, ownerApp)).toStrictEqual({ agent: { id: 'new-agent' } })
     }
-    expect(vi.mocked(create!).mock.calls.map(([input]) => input.claudeHome)).toEqual([own, link, own, link])
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.claudeHome)).toEqual([own, own, own, own])
     expect(log.mock.calls.filter(([line]) => String(line).startsWith('[launch]'))).toEqual([])
   })
 

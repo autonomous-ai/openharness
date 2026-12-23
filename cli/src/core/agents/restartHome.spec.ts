@@ -670,7 +670,7 @@ describe('a harness on a home that is no longer listed', () => {
 
   // The person's own home, moved by CODEX_HOME or CLAUDE_CONFIG_DIR in the login shell, is System default: no account's,
   // so never on the list, and never taken off it. Moved there all the same, a restart lost its home and was refused.
-  it('one on System default\'s own home, moved by the login shell, of either engine: as it is, and nothing is logged', async () => {
+  it('one on System default\'s own home, moved by the login shell, of either engine: as it is, by the shell\'s own text, and nothing is logged', async () => {
     const cx = home('codex', 'codex-work'), cl = home('claude', 'claude-work')
     fixture.environment = { ...fixture.environment, CODEX_HOME: cx, CLAUDE_CONFIG_DIR: cl }
     const codex = row('codex', cx), claude = row('claude', cl)
@@ -678,9 +678,10 @@ describe('a harness on a home that is no longer listed', () => {
       expect(await inItsHome(codex, what)).toBe(codex)
       expect(await inItsHome(claude, what)).toBe(claude)
     }
-    // Spelled through a link, it is the same folder.
-    const linked = row('codex', link(cx, 'codex-link'))
-    expect(await inItsHome(linked, 'restart')).toBe(linked)
+    // Spelled through a link, it is the same folder, launched by the shell's text: Claude Code keys its sign-in to that text.
+    const linked = row('codex', link(cx, 'codex-link')), claudeLinked = row('claude', link(cl, 'claude-link'))
+    expect(await inItsHome(linked, 'restart')).toEqual({ ...linked, codexHome: cx, transcriptPath: join(cx, PLACE.codex) })
+    expect(await inItsHome(claudeLinked, 'restart')).toEqual({ ...claudeLinked, claudeHome: cl, transcriptPath: join(cl, PLACE.claude) })
     expect(log()).toEqual([])
   })
 
