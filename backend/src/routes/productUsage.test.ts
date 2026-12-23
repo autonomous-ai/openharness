@@ -548,9 +548,10 @@ it('takes the active funnel\'s names (#5604)', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
-// docs/product-measurement.md, "How many dials are active in any 7 days?": written out from it.
-it('takes the active gaps\' names, and no other gap (#6012)', async () => {
-  const counters = Object.fromEntries(['1', '2', '3', '4', '5', '6', '7plus'].map((gap) => [`dial_active_gap_${gap}_installation_days`, 1]))
+// docs/product-measurement.md, "How many dials are active, or plugged in, in any 7 days?": written out from it.
+it('takes the active and connected gaps\' names, and no other gap (#6012)', async () => {
+  const counters = Object.fromEntries(['active', 'connected'].flatMap((kind) =>
+    ['1', '2', '3', '4', '5', '6', '7plus'].map((gap) => [`dial_${kind}_gap_${gap}_installation_days`, 1])))
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
   expect((await submit({ ...good, context: cli, counters: { dial_active_gap_7_installation_days: 1 } })).statusCode).toBe(400)
