@@ -836,6 +836,26 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       })
     })
 
+    // Kept with those the engine still queued, it no longer read as the box did: the person's next message was typed behind it (#6050).
+    it('a Stop whose key was refused left the last one alone in the box: it is kept as it was, and the person\'s next message waits for it, told', async () => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      r.whileTyping(() => { r.t.dialog = permission })
+      await r.send('see the log')
+      r.whileTyping()
+      r.t.enterLease = false
+      await r.stop()
+      Object.assign(r.t, { enterLease: true, dialog: null })
+      const next = await r.ask('go on')
+      await pass(60_000)
+      expect(r.t).toMatchObject({ box: 'see the log', sent: [], queue: ['review 3f2a9c1'], keys: [] })
+      expect(next.told()).toEqual([['waiting', messageBehindText(engine)]])
+      r.t.box = ''
+      await pass(2_000)
+      expect(r.t.queue).toEqual(['review 3f2a9c1', 'go on'])
+      r.done()
+    })
+
     // Not seen on a real one. What is kept no longer reads as the box does, so nothing there is Harness's to enter.
     it('an engine that keeps that one in its box beside the others: nothing there is entered, and it waits behind them', async () => {
       const r = atWork(engine, ({ t }) => { t.working = false; t.box = [...t.queue.splice(0), t.box].filter(Boolean).join('\n') })

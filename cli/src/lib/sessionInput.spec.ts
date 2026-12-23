@@ -10,7 +10,7 @@ import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInp
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
 import type { RegisteredSession } from './registry.js'
-import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalEnterWithheld, type ProcessIdentity, type TerminalActionResult } from './terminalTypes.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type ProcessIdentity, type TerminalActionResult } from './terminalTypes.js'
 import { createScreens } from '../core/engines/screens.js'
 import { createSubmissions } from '../core/engines/submissions.js'
 import { screenFor } from '../engines/screens.js'
@@ -3981,7 +3981,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       vi.useFakeTimers()
       const told: Array<string | readonly string[]> = [], events: string[] = []
       /** `kept`: words typed whose Enter was held back are in the box, which `look` looks at. */
-      const t = { write: async (): Promise<boolean | TerminalActionResult> => true, key: async () => true, kept: false,
+      const t = { write: async (): Promise<boolean | TerminalActionResult> => true, key: async (): Promise<boolean | TerminalActionResult> => true, kept: false,
         look: async (): Promise<LeftEnd> => ({ end: 'waits', reason: LEFT_IN_BOX }) }
       let n = 0
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine),
@@ -4224,9 +4224,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         r.controller.forget('s1')
       })
 
-      it.each<[string, (r: Running) => () => Promise<boolean>, string, string[][]]>([
+      const unsure = terminalActionPossiblyExecuted('tmux key input did not complete')
+      it.each<[string, (r: Running) => () => Promise<boolean | TerminalActionResult>, string, string[][]]>([
         ['the Stop\'s key could not be pressed', () => async () => { await wait(5); throw new Error('the terminal is gone') }, 'cancelled_after_paste', []],
-        ['the pane was another\'s as the Stop\'s key was to go in', () => async () => { await wait(5); return false }, 'cancelled_after_paste', [[A, B]]],
+        ['the Stop\'s key had no lease', () => async () => { await wait(5); return terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }, 'cancelled_after_paste', []],
+        ['the pane\'s host refused the Stop\'s key', () => async () => { await wait(5); return terminalActionRejected('no') }, 'cancelled_after_paste', []],
+        // The engine's queue may be back in its place: those are what may be there on their own.
+        ['nothing said whether the Stop\'s key went in', () => async () => { await wait(5); return unsure }, 'cancelled_after_paste', [[A, B], [A]]],
+        ['the same, said by a legacy embedder', () => async () => { await wait(5); return false }, 'cancelled_after_paste', [[A, B], [A]]],
         ['its agent was forgotten with the key on its way', (r) => async () => { r.controller.forget('s1'); return true }, 'agent_gone', []],
       ])('%s: it is over, as it may still be in the box', async (_what, key, over, kept) => {
         const r = running()
@@ -4236,6 +4241,20 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         await r.team(B)
         await r.tick(2_000)
         expect(r.events.at(-1)).toBe(`team:2 unknown ${over}`)
+        expect(r.told.filter((said) => typeof said !== 'string')).toEqual(kept)
+        r.controller.forget('s1')
+      })
+
+      it.each<[string, TerminalActionResult, string[][]]>([
+        ['refused', terminalActionNotStarted(TERMINAL_LEASE_REFUSED), []], ['not known to be in', unsure, [[A], [A, B], [A]]],
+      ])('the Stop\'s key %s before its write ended: the same', async (_what, answer, kept) => {
+        const r = running()
+        await r.team(A)
+        r.t.key = async () => answer
+        r.t.write = async () => { r.controller.cancel('s1'); await wait(5); return withheld(r, 'stopped') }
+        await r.team(B)
+        await r.tick(2_000)
+        expect(r.events.at(-1)).toBe('team:2 unknown cancelled_after_paste')
         expect(r.told.filter((said) => typeof said !== 'string')).toEqual(kept)
         r.controller.forget('s1')
       })
