@@ -270,6 +270,19 @@ describe('stopped harness persistence', () => {
     expect(store.get(saved.agentId)).not.toHaveProperty('previousAgentId')
   })
 
+  // Its engine is stopped, and its box with it: a mark that Harness's words may be there says nothing of the next one.
+  it('a saved record never keeps that words may be in its box, and one that has it is read without', async () => {
+    const { saved, store } = await fixture()
+    const wordsInBox = { process: saved.processIdentity!, at: 1_000 }
+    store.save({ ...saved, wordsInBox })
+    const path = join(directory, 'stopped-agents', `${saved.agentId}.json`)
+    const file = JSON.parse(readFileSync(path, 'utf8')) as { session: Record<string, unknown> }
+    expect(file.session).not.toHaveProperty('wordsInBox')
+    writeFileSync(path, JSON.stringify({ ...file, session: { ...file.session, wordsInBox } }), { mode: 0o600 })
+    expect(store.get(saved.agentId)).toMatchObject({ agentId: saved.agentId })
+    expect(store.get(saved.agentId)).not.toHaveProperty('wordsInBox')
+  })
+
   // The folder a Claude row drifted out of is corrected in place (cwdRepair.ts).
   it('patch corrects the folder in place: the name and touchedAt stay, and an id with no record answers false', async () => {
     const { saved, store } = await fixture()

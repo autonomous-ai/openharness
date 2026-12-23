@@ -184,6 +184,12 @@ describe('agentFrame', () => {
     expect(JSON.stringify(frame)).not.toContain('Fix the parser')
   })
 
+  it('that words may be in its box never rides the agent\'s frame', async () => {
+    const process = { pid: 7, executable: 'claude', startMarker: 'fixture-7' }
+    const marked = { ...session(null), processIdentity: process, wordsInBox: { process, at: 1 } }
+    expect(JSON.stringify(await agentFrame(marked, { selectedModel: null, terminalAvailable: true }))).not.toContain('wordsInBox')
+  })
+
   // Always present: a push without the key would leave a window showing a start that ended.
   it('says starting as its context reads it, and false without one', async () => {
     expect((await agentFrame(session(null), { selectedModel: null, terminalAvailable: true })).starting).toBe(false)

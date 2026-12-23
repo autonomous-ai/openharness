@@ -789,6 +789,7 @@ lib/registry.persistenceCost.spec.ts
 lib/registry.quarantine.spec.ts
 lib/registry.saveMerge.spec.ts
 lib/registry.spec.ts
+lib/registry.wordsInBox.spec.ts
 lib/registryAdmission.golden.spec.ts
 lib/registryLock.publish.spec.ts
 lib/registryPersistence.heldLoop.spec.ts
