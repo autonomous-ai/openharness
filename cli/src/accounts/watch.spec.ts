@@ -496,6 +496,21 @@ describe('a look that is asked for', () => {
     expect(isRead).toBe(true)
   })
 
+  it('is over for each that asked, also twice for one agent, where all is closed before its turn (#6048)', async () => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    for (const at of [path, other().transcriptPath!]) writeFileSync(at, BEFORE)
+    follow.row(row())
+    follow.row(other())
+    const stat = holding('stat', path), looks = [follow.lookNow(['agent-1'])]
+    await stat.waits
+    looks.push(follow.lookNow(['agent-2']), follow.lookNow(['agent-2']))
+    follow.close()
+    stat.answer()
+    await Promise.all(looks)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it.each([['readlink', 'links'], ['stat', 'stat'], ['open', 'read'], ['read', 'read']] as const)('that takes 1.5 s, held at a %s, is one line: how many wait, and for what (#6048)', async (ask, step) => {
     clock(AT - MINUTE)
     fakeWatches()

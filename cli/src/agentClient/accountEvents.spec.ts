@@ -614,6 +614,16 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect(its.took).toBeGreaterThan(2 * MINUTE)
   })
 
+  it('and whose machine can\'t read that its turn is over, and whose accounts service is down at the next look: said, with exit 1 (#6048)', async () => {
+    const p = place(where)
+    let asks = 0
+    const its = await wait(p, { ...picked(p), 10_000: () => {
+      p.bob.idles('bob', 'Done.')
+      p.bob.service.instead = (ask) => ask.after !== undefined ? null : asks++ ? { error: 'SERVICE_UNAVAILABLE' } : { ...UNREAD, agents: [{ id: 'bob', ...waits }] }
+    } }, '--json')
+    expect([its.code, its.err.length, waited(its)]).toEqual([EXIT.failed, 1, expect.objectContaining({ state: 'idle', accountUnknown: true })])
+  })
+
   it.each<[string, (service: Service) => void, number]>([
     ['is down', (service) => { service.instead = () => ({ error: 'SERVICE_UNAVAILABLE' }) }, EXIT.ok],
     // No answer can't say it has not stopped at a limit: the wait says so, with 1 (#5964).
