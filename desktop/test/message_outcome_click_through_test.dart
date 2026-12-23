@@ -5,10 +5,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/api/api_client.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
@@ -17,12 +18,13 @@ import 'package:harness/state/attached_task_delivery.dart';
 import 'package:harness/state/harness_attachments.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/terminal/terminal_font_store.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/terminal_composer.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
-import 'package:xterm/xterm.dart' show TerminalKey;
+import 'package:xterm/xterm.dart' show TerminalKey, TerminalView;
 
 typedef _Json = Map<String, dynamic>;
 
@@ -140,6 +142,33 @@ class _Computer extends WsConn {
   }
 }
 
+/// The account's list of computers: `m1` runs.
+class _Api extends ApiClient {
+  _Api() : super(config: AppConfig.dev, session: AuthSession());
+
+  @override
+  Future<List<Machine>> machines() async => const [
+    Machine(
+      machineId: 'm1',
+      authMode: MachineAuthMode.remote,
+      name: 'm1',
+      status: 'running',
+    ),
+  ];
+}
+
+/// No Harness on the computer the app is on.
+class _NoDaemon extends LocalCliDiscovery {
+  _NoDaemon() : super(config: AppConfig.dev);
+
+  @override
+  Future<String?> computerId() async => null;
+
+  @override
+  Future<LocalCliEndpoint?> discover({String? expectedComputerId}) async =>
+      null;
+}
+
 /// A pane on [computer]'s agents `a1` and `a2`, which shows `a1`, with the message box a person types in.
 class _Desk {
   _Desk(this.tester, {bool local = false, bool outcomes = true}) {
@@ -153,6 +182,7 @@ class _Desk {
       config: AppConfig.dev,
       authSession: AuthSession(),
       configStore: null,
+      localCliDiscovery: _NoDaemon(),
       connectionForTest: (_) => computer,
     )..machines = [machine];
     app.machineStates['m1'] = MachineState(machine)
@@ -188,6 +218,8 @@ class _Desk {
   Future<void> open({
     String? firstTask,
     double width = 900,
+    double height = 500,
+    bool compact = false,
     bool boxOpen = true,
   }) async {
     for (final id in ['a1', 'a2']) {
@@ -199,7 +231,7 @@ class _Desk {
         home: Scaffold(
           body: SizedBox(
             width: width,
-            height: 500,
+            height: height,
             child: ListenableBuilder(
               listenable: Listenable.merge([app, _shown]),
               builder: (context, _) {
@@ -209,6 +241,8 @@ class _Desk {
                   notifier: app,
                   session: pane.session!,
                   focused: true,
+                  viewportSize: Size(width, height),
+                  compactHeader: compact,
                   composerVisible: pane.composerVisible,
                   firstTask: pane.firstTask,
                   onFirstTaskSubmitted: pane.firstTask == null
@@ -386,6 +420,16 @@ class _Desk {
     await settle();
   }
 
+  /// The app reads the account's list of computers, as it does while one is away.
+  Future<void> listComputers() async {
+    app
+      ..api = _Api()
+      ..status = AppStatus.authenticated;
+    await app.refreshMachines();
+    await settle();
+    expect(app.stateOf('m1')!.nodeOnline, isTrue);
+  }
+
   Future<void> look(String agentId) async {
     _shown.value = agentId;
     await settle();
@@ -397,10 +441,33 @@ class _Desk {
     expect(find.byType(TerminalComposer), findsNothing);
   }
 
-  /// [words] stand once, right above the message box, and a screen reader hears them.
+  TerminalView get _terminal =>
+      tester.widget<TerminalView>(find.byType(TerminalView));
+
+  bool get keyboardInTerminal => _terminal.focusNode!.hasFocus;
+
+  bool get keyboardInBox =>
+      tester.widget<TextField>(_field).focusNode!.hasFocus;
+
+  double get scrolledTo => _terminal.scrollController!.offset;
+
+  /// Up in what the agent said before, away from its end.
+  Future<void> scrollUp() async {
+    final ScrollController scroll = _terminal.scrollController!;
+    expect(scroll.position.maxScrollExtent, greaterThan(200));
+    scroll.jumpTo(100);
+    await settle();
+  }
+
+  static final _surface = find.byKey(
+    const ValueKey('terminal-composer-surface'),
+  );
+
+  /// [words] stand once, right above the message box, or at the pane's foot when it has none, and a screen reader hears
+  /// them.
   void expectLine(String words) {
     final line = find.text(words);
-    expect(line, findsOneWidget, reason: 'the line above the message box');
+    expect(line, findsOneWidget, reason: 'the line under the terminal');
     expect(
       find.ancestor(
         of: line,
@@ -413,17 +480,35 @@ class _Desk {
     );
     final at = tester.getRect(line);
     expect(
-      at.top,
-      greaterThanOrEqualTo(tester.getRect(find.byType(ComposerGrip)).bottom),
-    );
-    expect(
       at.bottom,
       lessThanOrEqualTo(
-        tester
-            .getRect(find.byKey(const ValueKey('terminal-composer-surface')))
-            .top,
+        _surface.evaluate().isEmpty
+            ? tester.getRect(find.byType(TerminalPanel)).bottom
+            : tester.getRect(_surface).top,
       ),
     );
+  }
+
+  /// The box is on the pane, and all of [words] are over it: their end in sight, what doesn't fit a turn of the wheel
+  /// away.
+  Future<void> expectInReach(String words) async {
+    expectLine(words);
+    final pane = tester.getRect(find.byType(TerminalPanel));
+    expect(tester.getRect(_surface).bottom, lessThanOrEqualTo(pane.bottom));
+    final line = find.text(words), foot = tester.getRect(line);
+    expect(foot.left, greaterThanOrEqualTo(pane.left));
+    expect(foot.right, lessThanOrEqualTo(pane.right));
+    final shown = find.ancestor(of: line, matching: find.byType(Scrollable));
+    final terminal = tester.getRect(find.byType(TerminalView));
+    final top = shown.evaluate().isEmpty
+        ? terminal.bottom
+        : tester.getRect(shown.first).top;
+    expect(top, greaterThan(terminal.top));
+    final mouse = TestPointer(1, PointerDeviceKind.mouse)
+      ..hover(foot.bottomCenter - const Offset(0, 4));
+    await tester.sendEventToBinding(mouse.scroll(const Offset(0, -400)));
+    await settle();
+    expect(tester.getRect(line).top, greaterThanOrEqualTo(top));
   }
 
   void expectNoLine() => expect(_anyLine, findsNothing);
@@ -791,6 +876,22 @@ void main() {
   });
 
   testWidgets(
+    'and once when the list of computers says it is back before it does',
+    (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.send(_text);
+      await desk.nodeStatus(online: false);
+      await desk.listComputers();
+      await desk.nodeStatus(online: true);
+      desk.expectLine(_notKnown);
+      expect(desk.box, _text);
+      expect(desk.computer.tails, ['s-a1']);
+      await desk.close();
+    },
+  );
+
+  testWidgets(
     'sent again unedited keeps its id; edited, or once its outcome was heard, it gets a new one',
     (tester) async {
       final desk = _Desk(tester);
@@ -846,22 +947,98 @@ void main() {
     await desk.close();
   });
 
-  testWidgets('a hidden message box opens', (tester) async {
+  testWidgets('a hidden message box opens, and nothing else moves', (
+    tester,
+  ) async {
     final desk = _Desk(tester);
     await desk.open();
-    final refused = await desk.send(_text);
-    await desk.hideBox();
-    await desk.outcome(refused, 'refused', _refusal);
-    expect(find.byType(TerminalComposer), findsOneWidget);
-    desk.expectLine(_refusal);
-    expect(desk.box, _text);
+    desk.session.terminal.write('said before\r\n' * 100);
+    await desk.settle();
 
-    final left = await desk.send('second');
-    await desk.hideBox();
-    await desk.outcome(left, 'in_prompt', _inPrompt);
-    expect(find.byType(TerminalComposer), findsOneWidget);
-    desk.expectLine(_inPrompt);
+    Future<void> opens(_Json message, String state, String words) async {
+      await desk.hideBox();
+      await desk.scrollUp();
+      expect(desk.keyboardInTerminal, isTrue);
+      final place = desk.scrolledTo;
+      await desk.outcome(message, state, words);
+      expect(find.byType(TerminalComposer), findsOneWidget);
+      desk.expectLine(words);
+      expect(desk.keyboardInTerminal, isTrue);
+      expect(desk.scrolledTo, place);
+    }
+
+    await opens(await desk.send(_text), 'refused', _refusal);
+    expect(desk.box, _text);
+    await opens(await desk.send('second'), 'in_prompt', _inPrompt);
     expect(desk.box, '');
+    await desk.close();
+  });
+
+  testWidgets(
+    'a box the person shows takes the keyboard, also after a refusal',
+    (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      final message = await desk.send(_text);
+      await desk.hideBox();
+      await desk.outcome(message, 'refused', _refusal);
+      expect(desk.keyboardInBox, isFalse);
+
+      await desk.hideBox();
+      await tester.tap(find.byType(ComposerGrip));
+      await desk.settle();
+      expect(desk.keyboardInBox, isTrue);
+      desk.expectLine(_refusal);
+      expect(desk.box, _text);
+
+      // The next one that opens it, with the same words, leaves it again.
+      await desk.hideBox();
+      await desk.session.sendComposerText('second');
+      await desk.outcome(desk.sent.last, 'refused', _refusal);
+      expect(desk.box, '$_text\n\nsecond');
+      expect(desk.keyboardInTerminal, isTrue);
+      await desk.close();
+    },
+  );
+
+  testWidgets('one that waits says so over a hidden box, which stays hidden', (
+    tester,
+  ) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    final message = await desk.send(_text);
+    await desk.hideBox();
+    await desk.wait(2100);
+    desk.expectLine(_waiting);
+    expect(find.byType(TerminalComposer), findsNothing);
+    expect(desk.keyboardInTerminal, isTrue);
+
+    await desk.outcome(message, 'waiting', _waits);
+    desk.expectLine(_waits);
+    expect(find.byType(TerminalComposer), findsNothing);
+
+    await desk.outcome(message, 'sent');
+    desk.expectNoLine();
+    expect(find.byType(TerminalComposer), findsNothing);
+    await desk.close();
+  });
+
+  testWidgets('a draft costs the pane nothing as it is sent', (tester) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    await desk.type(_text);
+    // The pane was last drawn with the draft in its box.
+    desk.app.notifyListeners();
+    await desk.settle();
+
+    var drawn = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is TerminalPanel) drawn++;
+    };
+    await desk.enter();
+    debugOnRebuildDirtyWidget = null;
+    expect(desk.sent.single['content'], _text);
+    expect(drawn, 0);
     await desk.close();
   });
 
@@ -902,6 +1079,9 @@ void main() {
     await desk.wait(kAttachedTaskSettle.inMilliseconds);
     expect(problem, isNull);
     expect(desk.sent.single['content'], task);
+    expect(find.byType(TerminalComposer), findsNothing);
+    await desk.wait(2100);
+    desk.expectLine(_waiting);
     expect(find.byType(TerminalComposer), findsNothing);
 
     await desk.outcome(desk.sent.single, 'refused', _refusal);
@@ -1060,17 +1240,37 @@ void main() {
     final desk = _Desk(tester);
     await desk.open(width: 320);
     await desk.outcome(await desk.send(_text), 'in_prompt', _inPrompt);
-    desk.expectLine(_inPrompt);
-    final line = tester.renderObject<RenderParagraph>(
-      find.descendant(
-        of: find.text(_inPrompt),
-        matching: find.byType(RichText),
-      ),
-    );
-    expect(line.didExceedMaxLines, isFalse);
-    expect(tester.getRect(find.text(_inPrompt)).width, lessThanOrEqualTo(320));
+    await desk.expectInReach(_inPrompt);
     await desk.close();
   });
+
+  // The smallest pane of a half screen, and the least a pane is dragged to: 40 columns and 12 rows.
+  for (final (width, height) in [(480.0, 250.0), (336.0, 266.0)]) {
+    testWidgets(
+      'on a pane of $width by $height, the box and all of the words are in reach',
+      (tester) async {
+        const text = 'one\ntwo\nthree\nfour\nfive\nsix';
+        final desk = _Desk(tester);
+        await desk.open(width: width, height: height, compact: true);
+        final message = await desk.send(_text);
+        await desk.type(text);
+        await desk.outcome(message, 'in_prompt', _inPrompt);
+        await desk.expectInReach(_inPrompt);
+        expect(desk.box, text);
+
+        // Sent from there, a long one has its lines again.
+        await desk.enter();
+        expect(desk.sent.last['content'], text);
+        desk.expectNoLine();
+        await desk.type(text);
+        expect(
+          tester.getRect(desk._field).height,
+          greaterThan(6 * terminalFontStore.value.fontSize),
+        );
+        await desk.close();
+      },
+    );
+  }
 
   testWidgets('an older computer does as today', (tester) async {
     final desk = _Desk(tester, outcomes: false);
