@@ -876,36 +876,61 @@ static void ref_cell_zoomed(const ht_cell_frame_t *f, const ht_run_t *r, int uni
             *d = (uint16_t)((rr + n / 2) / n << 11 | (gg + n / 2) / n << 5 | (bb + n / 2) / n);
         }
 }
+// A grid in pack_rows format (gen_pro_codex.py): per row (skip, count) byte pairs, each followed by count non-zero
+// indices; at[r] is where row r starts. Returns the byte count.
+static size_t pack(const uint8_t *grid, int cols, int rows, uint8_t *bytes, uint16_t *at)
+{
+    size_t n = 0;
+    for (int r = 0; r < rows; r++) {
+        at[r] = (uint16_t)n;
+        const uint8_t *row = grid + (size_t)r * cols;
+        for (int x = 0; x < cols;) {
+            int skip = 0, run = 0;
+            while (x < cols && !row[x] && skip < 255) { skip++; x++; }
+            size_t head = n; n += 2;
+            while (x < cols && row[x] && run < 255) { bytes[n++] = row[x]; run++; x++; }
+            bytes[head] = (uint8_t)skip; bytes[head + 1] = (uint8_t)run;
+        }
+    }
+    return n;
+}
 // Every zoom the resampler takes, in eighths and in odd sixteenths, over a ground no two pixels of which are alike: whole, in a clip
-// cut on all four sides, and in the 12-row strips the glass is drawn in. Odd frames are noise, even ones flat areas with
-// holes, as the pets are: the runs of one colour the resampler fills at once.
+// cut on all four sides, and in strips of the boards' 12, 16 and 24 rows. Odd frames are noise, even ones flat areas with holes, as
+// the pets are: the runs of one colour the resampler fills at once. Half are as wide as the builder's props (259) or the widest
+// row the rasters unpack, seen at their left edge, their middle or their right; half are packed, as the pets' frames are.
 static void draw_test_cell_zoomed_matches_definition(void)
 {
     static uint16_t pal[16], a[W * H], b[W * H];
-    static uint8_t cells[24 * 24];
+    static uint8_t cells[HT_CELL_COLS_MAX * 24], packed[(2 * HT_CELL_COLS_MAX + 2) * 24];
+    static uint16_t row_at[24];
     for (int n = 0; n < 24; n++)
-        for (unsigned z16 = 3; z16 <= 48; z16++) {
+        for (unsigned z16 = 1; z16 <= 48; z16++) {
             if (z16 == 16 || z16 == 32 || (z16 > 16 && z16 % 2)) continue;   // the exact zooms' own paths; an odd one above 1x rounds down
             for (int k = 1; k < 16; k++) pal[k] = (uint16_t)rnd(0x10000);   // dark ones (they soften) and light ones
-            const int cols = 1 + (int)rnd(24), rows = 1 + (int)rnd(24);
+            const int cols = n % 4 == 2 ? 259 : n % 4 == 3 ? HT_CELL_COLS_MAX : 1 + (int)rnd(24), rows = 1 + (int)rnd(24);
             for (int i = 0; i < cols * rows; i++) cells[i] = n % 2 ? (uint8_t)(rnd(4) ? 1 + rnd(15) : 0) : 1;
-            for (int k = 0; k < 4 && !(n % 2); k++) {   // a flat area of another colour, or a hole
+            for (int k = 0; k < cols / 6 && !(n % 2); k++) {   // a flat area of another colour, or a hole
                 const int x0 = (int)rnd((unsigned)cols), y0 = (int)rnd((unsigned)rows), v = (int)rnd(3);
                 for (int y = y0; y < rows && y < y0 + 8; y++)
                     for (int x = x0; x < cols && x < x0 + 8; x++) cells[y * cols + x] = (uint8_t)v;
             }
-            const ht_cell_frame_t f = {(uint16_t)cols, (uint16_t)rows, 1, pal, cells, NULL, NULL, NULL};
+            const ht_cell_frame_t plain = {(uint16_t)cols, (uint16_t)rows, 1, pal, cells, NULL, NULL, NULL};
+            ht_cell_frame_t f = plain;
+            if (n % 8 >= 4) { pack(cells, cols, rows, packed, row_at); f.cells = packed; f.row_at = row_at; }
             ht_scene_t s; ht_scene_clear(&s, 0);
             CHECK(pod_cell16(&s, (int)rnd(16) - 8, (int)rnd(16) - 8, &f, z16));
-            const ht_run_t *r = &s.runs[0];
+            ht_run_t *r = &s.runs[0];
+            const unsigned part = cols > 24 ? rnd(3) : 0;   // a wide frame's left edge, its middle or its right edge
+            if (part) r->x = (int16_t)(part == 1 ? -(int)rnd((unsigned)r->w) : W - 8 - r->w + (int)rnd(16));
             const int unit = z16 % 2 ? 16 : 8, z = z16 % 2 ? (int)z16 : (int)z16 / 2;
             const ht_rect_t cut = {(int16_t)rnd(16), (int16_t)rnd(16), (int16_t)(1 + rnd(48)), (int16_t)(1 + rnd(48))};
-            for (int pass = 0; pass < 3; pass++) {
+            static const int strips[] = {H, H, 12, 16, 24};
+            for (int pass = 0; pass < 5; pass++) {
                 const ht_rect_t c = pass == 1 ? cut : clip;
                 for (int i = 0; i < c.w * c.h; i++) a[i] = b[i] = (uint16_t)(i * 40503u);
-                if (pass < 2) ht_pro_raster(r, c, a);
-                else for (int y = 0; y < H; y += 12) ht_pro_raster(r, (ht_rect_t){0, (int16_t)y, W, (int16_t)(H - y < 12 ? H - y : 12)}, a + y * W);
-                ref_cell_zoomed(&f, r, unit, z, c, b);
+                for (int y = 0; y < c.h; y += strips[pass])
+                    ht_pro_raster(r, (ht_rect_t){c.x, (int16_t)(c.y + y), c.w, (int16_t)(c.h - y < strips[pass] ? c.h - y : strips[pass])}, a + y * c.w);
+                ref_cell_zoomed(&plain, r, unit, z, c, b);
                 CHECK(!memcmp(a, b, (size_t)c.w * c.h * sizeof a[0]));
             }
         }
@@ -1072,25 +1097,6 @@ static void draw_test_cell16(void)
     CHECK(pod_cell_flat16(&fl, 4, 4, &h, 5, 0x1234) && pod_cell_flat(&fl, 4, 4, &h, 5, 0x1234));
     draw_over(&fl, 0x1234);
     CHECK(pod_cell_bakes() == 2);
-}
-
-// A grid in pack_rows format (gen_pro_codex.py): per row (skip, count) byte pairs, each followed by count non-zero
-// indices; at[r] is where row r starts. Returns the byte count.
-static size_t pack(const uint8_t *grid, int cols, int rows, uint8_t *bytes, uint16_t *at)
-{
-    size_t n = 0;
-    for (int r = 0; r < rows; r++) {
-        at[r] = (uint16_t)n;
-        const uint8_t *row = grid + (size_t)r * cols;
-        for (int x = 0; x < cols;) {
-            int skip = 0, run = 0;
-            while (x < cols && !row[x] && skip < 255) { skip++; x++; }
-            size_t head = n; n += 2;
-            while (x < cols && row[x] && run < 255) { bytes[n++] = row[x]; run++; x++; }
-            bytes[head] = (uint8_t)skip; bytes[head + 1] = (uint8_t)run;
-        }
-    }
-    return n;
 }
 
 enum { PC = 30, PR = 30, PBYTES = PR * (2 * PC + 2) };
