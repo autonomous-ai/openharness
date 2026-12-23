@@ -250,22 +250,24 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     expect(await claudeRestartArgs({ ...ask, transcriptPath: dir! }, until)).toBeNull()
   })
 
-  it('reads only the newest 256 MiB', async () => {
+  it('reads only the newest 64 MiB: an /effort further back is not seen', async () => {
     const ask = askOf(S2)
-    const size = READ_BYTES + 4 * 1024 * 1024
+    const MiB = 1024 * 1024, size = 100 * MiB
     truncateSync(ask.transcriptPath, size)
     const line = (r: Rec) => Buffer.from(JSON.stringify(r))
     const [caveat, command, output] = again(MAX_TRIPLE)
     output.parentUuid = command.uuid
     let walked: { end: number; max?: number } | undefined
-    const walk: typeof scanRecordsBackward = async (_path, end, visit, max) => {
+    /** The newest reply ran at low; the `/effort max` is [back] bytes from the end. */
+    const walkWith = (back: number): typeof scanRecordsBackward => async (_path, end, visit, max) => {
       walked = { end, max }
-      const records: Array<[Rec, number]> = [[REPLY, size - 100], [PROMPT, size - 200], [output, size - READ_BYTES - 10],
-        [command, size - READ_BYTES - 20], [caveat, size - READ_BYTES - 30]]
+      const records: Array<[Rec, number]> = [[REPLY, size - 100], [PROMPT, size - 200], [output, size - back],
+        [command, size - back - 10], [caveat, size - back - 20]]
       for (const [r, offset] of records) if (visit(line({ ...r, effort: r === REPLY ? 'low' : r.effort }), offset)) return true
       return true
     }
-    expect(await claudeRestartArgs(ask, Date.now() + 10_000, walk)).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    expect(await claudeRestartArgs(ask, Date.now() + 10_000, walkWith(64 * MiB - 100))).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await claudeRestartArgs(ask, Date.now() + 10_000, walkWith(64 * MiB + 10))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
     expect(walked).toEqual({ end: size, max: RECORD_BYTES })
   })
 
@@ -306,14 +308,14 @@ describe.runIf(process.env.RUN_PERF === '1')('the walk\'s time, warm (#6038)', (
     return Math.round(performance.now() - start)
   }
 
-  it('100 MB, 256 MiB, and four 256 MiB at once', async () => {
+  it('100 MB, 64 MiB, and four 64 MiB at once', async () => {
     dir = mkdtempSync(join(tmpdir(), 'claude-restart-perf-'))
     const small = join(dir, 'small.jsonl'), large = [0, 1, 2, 3].map((n) => join(dir!, `large-${n}.jsonl`))
     writeFileSync(small, filler(100_000_000))
     const big = filler(READ_BYTES)
     for (const path of large) writeFileSync(path, big)
     await time([small])
-    const numbers = { '100 MB': await time([small]), '256 MiB': await time([large[0]]), 'four 256 MiB': await time(large) }
+    const numbers = { '100 MB': await time([small]), '64 MiB': await time([large[0]]), 'four 64 MiB': await time(large) }
     console.log('restart read, warm, ms:', JSON.stringify(numbers))
   }, 300_000)
 })
