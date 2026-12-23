@@ -291,9 +291,14 @@ export function inspectPane(engine: AgentEngine, capture: string, takeover: Take
  */
 const IDE_CONTEXT_CHIPS = /^(?:\[⧉ [^\]]+\]\s*)+$/u
 
-/** The row of the engine's prompt: its latest prompt marker, or Claude Code's boxed `>` on Windows. -1 with none. */
-export const promptRow = (rawLines: string[], engine: AgentEngine): number =>
-  Math.max(latestPromptLine(rawLines, engine), engine === 'claude' ? claudeWindowsComposer(rawLines) : -1)
+/** The rows drawn as the engine's prompt, in order: its prompt markers, and Claude Code's boxed `>` on Windows. The last is
+ *  the prompt; a list row can be drawn as one (Claude Code's agent list under its prompt, a row selected). */
+export function promptRows(rawLines: string[], engine: AgentEngine): number[] {
+  const marks = promptMarker(engine)
+  const rows = rawLines.flatMap((line, index) => isPromptLine(line, engine, marks) ? [index] : [])
+  const boxed = engine === 'claude' ? claudeWindowsComposer(rawLines) : -1
+  return boxed < 0 || rows.includes(boxed) ? rows : [...rows, boxed].sort((a, b) => a - b)
+}
 
 /**
  * The latest composer prompt line; picker rows use the same glyphs, but numbered rows are not prompts. Claude Code draws
@@ -303,11 +308,13 @@ export const promptRow = (rawLines: string[], engine: AgentEngine): number =>
  */
 function latestPromptLine(rawLines: string[], engine: AgentEngine): number {
   const marks = promptMarker(engine)
-  return rawLines.findLastIndex((line) => {
-    const visible = stripAnsi(line)
-    const marker = visible.search(marks)
-    return marker >= 0 && (engine !== 'claude' || marker === 0) && !/^\s*\d+\.\s/.test(visible.slice(marker + 1))
-  })
+  return rawLines.findLastIndex((line) => isPromptLine(line, engine, marks))
+}
+
+function isPromptLine(line: string, engine: AgentEngine, marks: RegExp): boolean {
+  const visible = stripAnsi(line)
+  const marker = visible.search(marks)
+  return marker >= 0 && (engine !== 'claude' || marker === 0) && !/^\s*\d+\.\s/.test(visible.slice(marker + 1))
 }
 
 /**

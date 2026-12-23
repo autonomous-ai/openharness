@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { ComposerState, MessageHold, PaneInspection, PaneModal, PaneView, PersonDialog, ScreenReading } from '../facets/screen.js'
-import { claudeWindowsComposer, inspectPane, promptRow } from './pane.js'
+import { claudeWindowsComposer, inspectPane, promptRows } from './pane.js'
 import { isApprovalDialog, parseQuestionPane } from './questionPane.js'
 const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   rewind: 'rewind_picker_open', transcript: 'transcript_open', search: 'search_open', trust: 'trust_open',
@@ -58,15 +58,16 @@ const SPINNER = /^[✢✳✶✻✽·*]/u
  * background agent to finish`). Words said above that no longer count: a wait line left above a later answer kept a
  * finished agent busy, and its account switch waited out its 30 minutes. Read from that row, not from the prompt: a row
  * selected in Claude Code's agent list under the prompt has its `❯` at the edge too, and read from there, a count in the
- * footer between them was missed. With no prompt found the screen can't be told, so the words count anywhere in its last
- * rows, as before: a wrong idle could close or move someone's work. A draft in the composer, a dialog in its place, or
- * an answer's own rows under its first can still read busy: that errs the safe way.
+ * footer between them was missed. Where the screen can't be told, the words count anywhere in its last rows, as before: a
+ * wrong idle could close or move someone's work. It can't be told with no prompt found, or with no row of the agent's
+ * above it and more than one row drawn as a prompt, as one of them may be a list's. A draft in the composer, a dialog in
+ * its place, or an answer's own rows under its first can still read busy: that errs the safe way.
  */
 function workGoesOn(engine: AgentEngine, rows: string[]): boolean {
   const text = (from: number) => stripVTControlCharacters(rows.slice(from).join('\n'))
-  const prompt = promptRow(rows, engine)
-  if (prompt < 0) return WORK_GOES_ON.test(text(0))
+  const prompts = promptRows(rows, engine), prompt = prompts.at(-1) ?? -1
   const said = rows.findLastIndex((row, index) => index < prompt && SAID.test(stripVTControlCharacters(row)))
+  if (prompt < 0 || (said < 0 && prompts.length > 1)) return WORK_GOES_ON.test(text(0))
   return WORK_GOES_ON.test(text(said < 0 ? prompt : SPINNER.test(stripVTControlCharacters(rows[said])) ? said : said + 1))
 }
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
