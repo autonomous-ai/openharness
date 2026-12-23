@@ -88,7 +88,7 @@ describe('an ask by a label', () => {
   it.each<[string, AccountState | null, object]>([
     ['it waits for its agent after all', { show: 'waiting', from: 'a', to: 'b' }, { state: 'waiting', ...both }],
     ['it moved, and nobody knows if the message was taken', { show: 'moved', why: 'unsure', from: 'a', to: 'b' }, { state: 'done', ...both }],
-    ...(['busy', 'waited', 'disk', 'draft', 'other_copy', 'two_panes', 'signed_out', 'went_back', 'lab_refused', 'stopped', 'unsure', 'history_apart', 'not_ready',
+    ...(['busy', 'asks', 'waited', 'disk', 'draft', 'other_copy', 'two_panes', 'signed_out', 'went_back', 'lab_refused', 'stopped', 'unsure', 'history_apart', 'not_ready',
       'home_unknown'] as const).map(
       (why): [string, AccountState, object] => [why, { show: 'refused', why, from: 'a', to: 'b' }, { error: why.toUpperCase(), ...both }]),
     ['no_room', { show: 'refused', why: 'no_room', from: 'a', to: 'b', resetsAt: NOW + MINUTE }, { error: 'NO_ROOM', ...both, resetsAt: NOW + MINUTE }],
@@ -118,9 +118,9 @@ describe('an ask by a label', () => {
     expect(await asked).toEqual({ state: 'moving', ...both })
   })
 
-  it.each(['working', 'asks'] as const)('for an agent at work (%s) is answered at once, with another switch before it too', async (its) => {
+  it.each([['working', {}], ['asks', { asks: true }]] as const)('for an agent at work or that asks (%s) is answered at once, with another switch before it too: what it waits for', async (its, more) => {
     doing = { ...doing, state: its }
-    expect(await ask()).toEqual({ state: 'waiting', ...both })
+    expect(await ask()).toEqual({ state: 'waiting', ...both, ...more })
   })
 
   it('of itself is answered at once, whatever its screen shows', async () => {
@@ -319,6 +319,7 @@ describe('what an agent is told when it stays', () => {
     ['disk', 'Still on Personal: not enough disk space to switch. Go on.'],
     ['two_panes', 'Still on Personal: this conversation is open in another pane. Go on.'],
     ['busy', 'Still on Personal: the switch to Account 3 did not go through. Go on.'],
+    ['asks', 'Still on Personal: a choice was open in this terminal. Go on.'],
     ['history_apart', 'Still on Personal: Account 3 keeps its history on another disk. Go on.'],
     ['not_ready', "Still on Personal: the switch to Account 3 couldn't be made just now. Go on."],
     ['paused', 'Still on Personal: Account 3 is paused. Go on.'],
