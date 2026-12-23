@@ -73,7 +73,7 @@ describe('removeFolder', () => {
     // Claude Code's `sessions` is its live processes, not history: it goes.
     put(join(home, 'sessions', '123.json'), '{}\n')
     put(join(home, '.harness-adding'), '')
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 2, kept: 0 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 2, kept: 0 })
     expect(gone(home)).toBe(true)
     expect(tree(sd)).toEqual(before)
   })
@@ -86,7 +86,7 @@ describe('removeFolder', () => {
     put(join(home, 'history.jsonl.harness-replaced'), '{"display":"old"}\n')
     linkFolder(join(sd, 'todos'), join(home, 'todos'))
     put(join(home, '.claude.json'), '{}\n')
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 1, kept: 3 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 1, kept: 3 })
     expect(tree(home)).toEqual({
       'projects/-work-app/own.jsonl': '{"own":1}\n',
       'projects/-work-site/own.jsonl': '{"own":2}\n',
@@ -107,8 +107,8 @@ describe('removeFolder', () => {
     put(join(other, 'history.jsonl.harness-link'), '1:2\n')
     put(join(sd, 'history.jsonl.new'), '{"display":"new"}\n')
     renameSync(join(sd, 'history.jsonl.new'), join(sd, 'history.jsonl'))
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 1 })
-    expect(await removeFolder('claude', other, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 0, kept: 1 })
+    expect(await removeFolder('claude', other)).toEqual({ unlinked: 0, kept: 1 })
     expect(tree(home)).toEqual({ 'history.jsonl': '{"display":"own"}\n' })
     expect(tree(other)).toEqual({ 'history.jsonl': '{"display":"hi"}\n' })
     expect(readFileSync(join(sd, 'history.jsonl'), 'utf8')).toBe('{"display":"new"}\n')
@@ -120,31 +120,29 @@ describe('removeFolder', () => {
     put(join(home, 'history.jsonl'), '{"display":"hi"}\n')
     mkdirSync(other)
     linkSync(join(home, 'history.jsonl'), join(other, 'history.jsonl'))
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 0 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 0, kept: 0 })
     expect(gone(home)).toBe(true)
-    expect(await removeFolder('claude', other, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect(await removeFolder('claude', other)).toEqual({ unlinked: 0, kept: 1 })
     expect(tree(other)).toEqual({ 'history.jsonl': '{"display":"hi"}\n' })
   })
 
   it('a history.jsonl whose other name is one that waits beside it: that one stays', async () => {
     put(join(home, 'history.jsonl'), '{"display":"hi"}\n')
     linkSync(join(home, 'history.jsonl'), join(home, 'history.jsonl.harness-merge'))
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 0, kept: 1 })
     expect(tree(home)).toEqual({ 'history.jsonl.harness-merge': '{"display":"hi"}\n' })
   })
 
-  // A disk with no file ids gives every file 0: the account's own prompts would look like System default's.
-  it("on a disk with no file ids, the account's history.jsonl stays", async () => {
-    systemDefault()
+  it("on a disk that gives no count of a file's names, the account's history.jsonl stays", async () => {
     put(join(home, 'history.jsonl'), '{"display":"own"}\n')
-    const noIds: RemovalIo = {
+    const noCount: RemovalIo = {
       ...io,
       lstat: async (path, options) => {
         const stats = await lstat(path, options)
-        return path.endsWith('history.jsonl') ? Object.assign(Object.create(Object.getPrototypeOf(stats) as object) as typeof stats, stats, { dev: 1n, ino: 0n }) : stats
+        return path.endsWith('history.jsonl') ? Object.assign(Object.create(Object.getPrototypeOf(stats) as object) as typeof stats, stats, { nlink: 0n }) : stats
       },
     }
-    expect(await removeFolder('claude', home, sd, noIds)).toEqual({ unlinked: 0, kept: 1 })
+    expect(await removeFolder('claude', home, noCount)).toEqual({ unlinked: 0, kept: 1 })
     expect(tree(home)).toEqual({ 'history.jsonl': '{"display":"own"}\n' })
   })
 
@@ -166,7 +164,7 @@ describe('removeFolder', () => {
       unlink: async (path) => { changed.push(path); return unlink(path) },
       rmdir: async (path) => { changed.push(path); return rmdir(path) },
     }
-    expect(await removeFolder('claude', home, sd, mount)).toEqual({ unlinked: 0, kept: 1 })
+    expect(await removeFolder('claude', home, mount)).toEqual({ unlinked: 0, kept: 1 })
     expect(changed.filter((path) => path.split(sep).includes('mounted'))).toEqual([])
     expect(tree(home)).toEqual(Object.fromEntries(Object.entries(inside).map(([path, text]) => [`mounted/${path}`, text])))
     expect(tree(sd)).toEqual(before)
@@ -180,7 +178,7 @@ describe('removeFolder', () => {
     put(join(codex, 'harness-kept', 'sessions', '2026', '12', '22', 'rollout-c.jsonl'), '{"c":1}\n')
     put(join(codex, 'auth.json'), '{}\n')
     put(join(codex, 'config.toml'), 'model = "gpt"\n')
-    expect(await removeFolder('codex', codex, null)).toEqual({ unlinked: 0, kept: 3 })
+    expect(await removeFolder('codex', codex)).toEqual({ unlinked: 0, kept: 3 })
     expect(tree(codex)).toEqual({
       'sessions/2026/12/22/rollout-a.jsonl': '{"a":1}\n',
       'archived_sessions/rollout-b.jsonl': '{"b":1}\n',
@@ -200,7 +198,7 @@ describe('removeFolder', () => {
     const way = join(root, 'a way to it')
     linkFolder(home, way)
     const keep = [join(way, 'notes', 'deep', 'kept.jsonl'), join(home, 'kept.jsonl')]
-    expect(await removeFolder('claude', home, sd, io, keep)).toEqual({ unlinked: 1, kept: 2 })
+    expect(await removeFolder('claude', home, io, keep)).toEqual({ unlinked: 1, kept: 2 })
     expect(tree(home)).toEqual({ 'notes/deep/kept.jsonl': '{"kept":1}\n', 'kept.jsonl': '{"kept":2}\n' })
     expect(tree(sd)).toEqual(before)
   })
@@ -212,7 +210,7 @@ describe('removeFolder', () => {
     const elsewhere = join(root, 'elsewhere')
     put(join(elsewhere, 'x.jsonl'), '{"x":1}\n')
     const keep = [join(home, 'projects', '-work-app', 'a.jsonl'), join(elsewhere, 'x.jsonl'), join(home, '..', 'x.jsonl'), join(home, 'never-written.jsonl')]
-    expect(await removeFolder('claude', home, sd, io, keep)).toEqual({ unlinked: 1, kept: 0 })
+    expect(await removeFolder('claude', home, io, keep)).toEqual({ unlinked: 1, kept: 0 })
     expect(gone(home)).toBe(true)
     expect(tree(sd)).toEqual(before)
     expect(tree(elsewhere)).toEqual({ 'x.jsonl': '{"x":1}\n' })
@@ -236,7 +234,7 @@ describe('removeFolder', () => {
         return entriesOf(names)
       },
     }
-    await expect(removeFolder('claude', home, sd, swapping)).rejects.toMatchObject({ code: 'MOVED' })
+    await expect(removeFolder('claude', home, swapping)).rejects.toMatchObject({ code: 'MOVED' })
     expect(tree(sd)).toEqual(before)
   })
 
@@ -265,7 +263,7 @@ describe('removeFolder', () => {
         return stats
       },
     }
-    const walked = await removeFolder('claude', home, sd, racing).catch((error: NodeJS.ErrnoException) => error.code)
+    const walked = await removeFolder('claude', home, racing).catch((error: NodeJS.ErrnoException) => error.code)
     expect(tree(sd)).toEqual(before)
     expect([swapped, walked, gone(home)]).toEqual([true, { unlinked: 0, kept: 0 }, true])
   })
@@ -275,7 +273,7 @@ describe('removeFolder', () => {
     put(join(home, '.claude.json'), '{}\n')
     const names: string[] = []
     const noting: RemovalIo = { ...io, rename: async (from, to) => { names.push(basename(to)); await rename(from, to) } }
-    expect(await removeFolder('claude', home, sd, noting)).toEqual({ unlinked: 0, kept: 0 })
+    expect(await removeFolder('claude', home, noting)).toEqual({ unlinked: 0, kept: 0 })
     expect(names).toEqual([expect.stringMatching(new RegExp(`^\\.removing-${basename(home)}-[0-9a-f]{16}$`))])
   })
 
@@ -284,7 +282,7 @@ describe('removeFolder', () => {
     put(join(home, '.claude.json'), '{}\n')
     const before = tree(home)
     const refusing: RemovalIo = { ...io, rename: async () => { throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }) } }
-    await expect(removeFolder('claude', home, sd, refusing)).rejects.toMatchObject({ code: 'EXDEV' })
+    await expect(removeFolder('claude', home, refusing)).rejects.toMatchObject({ code: 'EXDEV' })
     expect([tree(home), readdirSync(profiles)]).toEqual([before, ['1']])
   })
 
@@ -293,11 +291,11 @@ describe('removeFolder', () => {
   it('the folder is back at its path when something stays, and when the walk stops', async () => {
     put(join(home, 'projects', '-work-app', 'own.jsonl'), '{"own":1}\n')
     put(join(home, '.claude.json'), '{}\n')
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 0, kept: 1 })
     expect([tree(home), readdirSync(profiles)]).toEqual([{ 'projects/-work-app/own.jsonl': '{"own":1}\n' }, ['1']])
     put(join(home, 'a.json'), '{}\n')
     const failing: RemovalIo = { ...io, unlink: async () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }) } }
-    await expect(removeFolder('claude', home, sd, failing)).rejects.toMatchObject({ code: 'EIO' })
+    await expect(removeFolder('claude', home, failing)).rejects.toMatchObject({ code: 'EIO' })
     expect(readdirSync(profiles)).toEqual(['1'])
   })
 
@@ -318,7 +316,7 @@ describe('removeFolder', () => {
       if (stops) throw Object.assign(new Error('EIO'), { code: 'EIO' })
       await unlink(path)
     } }
-    await expect(removeFolder('claude', home, sd, meanwhile)).rejects.toMatchObject({ code: stops ? 'EIO' : 'EEXIST' })
+    await expect(removeFolder('claude', home, meanwhile)).rejects.toMatchObject({ code: stops ? 'EIO' : 'EEXIST' })
     const [aside] = readdirSync(profiles).filter((name) => name !== '1')
     expect([tree(home), tree(join(profiles, aside!))['projects/-work-app/own.jsonl']]).toEqual([put_, '{"own":1}\n'])
   })
@@ -327,9 +325,9 @@ describe('removeFolder', () => {
     // 4 in each folder: only a bound on the whole walk is reached.
     for (const folder of ['a', 'b']) for (let n = 0; n < 4; n++) put(join(home, folder, `${n}.json`), '{}\n')
     REMOVAL_LIMITS.entries = 5
-    await expect(removeFolder('claude', home, sd)).rejects.toMatchObject({ code: 'TOO_MANY_ENTRIES' })
+    await expect(removeFolder('claude', home)).rejects.toMatchObject({ code: 'TOO_MANY_ENTRIES' })
     REMOVAL_LIMITS.entries = ENTRIES
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 0 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 0, kept: 0 })
     expect(gone(home)).toBe(true)
   })
 
@@ -337,9 +335,9 @@ describe('removeFolder', () => {
   it('one folder past the entry bound: a walk removes up to it, and the next finishes', async () => {
     for (let n = 0; n < 8; n++) put(join(home, `${n}.json`), '{}\n')
     REMOVAL_LIMITS.entries = 5
-    await expect(removeFolder('claude', home, sd)).rejects.toMatchObject({ code: 'TOO_MANY_ENTRIES' })
+    await expect(removeFolder('claude', home)).rejects.toMatchObject({ code: 'TOO_MANY_ENTRIES' })
     expect(readdirSync(home)).toHaveLength(3)
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 0 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 0, kept: 0 })
     expect(gone(home)).toBe(true)
   })
 
@@ -356,7 +354,7 @@ describe('removeFolder', () => {
         return rmdir(path)
       },
     }
-    const walked = removeFolder('claude', home, sd, pending)
+    const walked = removeFolder('claude', home, pending)
     if (platform === 'win32') expect(await walked).toEqual({ unlinked: 0, kept: 0 })
     else await expect(walked).rejects.toMatchObject({ code: 'ENOTEMPTY' })
     expect(asked).toBe(tries)
@@ -375,9 +373,9 @@ describe('removeFolder', () => {
         return unlink(path)
       },
     }
-    await expect(removeFolder('claude', home, sd, failing)).rejects.toMatchObject({ code: 'EIO' })
+    await expect(removeFolder('claude', home, failing)).rejects.toMatchObject({ code: 'EIO' })
     expect(gone(join(home, '.harness-adding'))).toBe(false)
-    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 0 })
+    expect(await removeFolder('claude', home)).toEqual({ unlinked: 0, kept: 0 })
     expect(gone(home)).toBe(true)
   })
 })
