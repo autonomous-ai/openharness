@@ -3,6 +3,7 @@
  * prompt as it recorded it. Core keeps the writer, the lease, every Enter and every verdict; an engine
  * only reads text core passes it and reports what it sees.
  */
+import type { MessageHold } from './screen.js'
 
 /**
  * The declared facts that time core's own decisions on the input path. Data, not code: core reads them
@@ -18,6 +19,18 @@ export interface SubmissionPolicy {
    * `steering` from the release `steeringSince` ([major, minor]) on.
    */
   readonly busyInput: { readonly mode: 'native_queue' | 'native_input'; readonly steeringSince?: readonly [number, number] }
+  /** How the app's Stop ends a turn, where Ctrl-C does not; absent, Ctrl-C, whatever the screen shows. */
+  readonly stop?: StopPolicy
+}
+
+/**
+ * The app's Stop as a key pressed only while the screen reads a turn going on (`busy`), or one of [over] open, which the
+ * key ends with the turn. A hold in [closes] takes the key for itself: pressed once for it, then the screen is read again.
+ */
+export interface StopPolicy {
+  readonly key: 'Escape'
+  readonly over: readonly MessageHold[]
+  readonly closes: readonly MessageHold[]
 }
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */

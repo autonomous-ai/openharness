@@ -12,4 +12,10 @@ export const policy: SubmissionPolicy = {
   typesWhileBusy: true,
   verifyMs: 1_500,
   busyInput: { mode: 'native_input', steeringSince: [0, 106] },
+  // The app's Stop (#6069). Ctrl-C quits a Codex that is idle, as one is when a Stop lands just as its turn ends, so Esc, the
+  // key its working line names, and only while its turn goes on or an approval is open: Esc there is "No, and tell Codex
+  // what to do differently", which ends the turn and runs nothing. A slash list open in the box takes the first Esc and
+  // keeps the box's words; the next ends the turn. Measured through Harness with Codex 0.175.0 and 0.180.0, which Harness
+  // starts with --no-daemon: the same on both (__fixtures__/stop-*).
+  stop: { key: 'Escape', over: ['permission_open'], closes: ['popup_open'] },
 }

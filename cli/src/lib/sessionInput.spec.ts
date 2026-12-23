@@ -3629,7 +3629,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     })
   })
 
-  // Seen once in seven Codex Stop runs (2026-11-10): a message sent within a second of Stop was typed while the
+  // Seen once in seven Codex Stop runs (2026-11-10), kept on Claude Code, whose Stop is still Ctrl-C whatever its screen shows
+  // (Codex's is Esc, read from its screen first: #6069): a message sent within a second of Stop was typed while the
   // Ctrl-C was still on its way, then the cancel's bookkeeping, done after the key, settled it as cancelled and
   // dropped its submit check, so it was received and never typed into a turn.
   it.each(['cancel', 'cancelConfirmed'] as const)('types a message sent while %s is still pressing Ctrl-C after the key, and keeps it', async (how) => {
@@ -3637,7 +3638,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     let pressed!: (ok: boolean) => void
     const keys: string[] = [], typed: string[] = [], said: string[] = []
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-      getSession: () => session('codex'), validateRuntime: async () => true,
+      getSession: () => session('claude'), validateRuntime: async () => true,
       inject: async (_id, text) => { typed.push(text); return true },
       sendKey: (_id, key) => { keys.push(key); return key === 'C-c' ? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true) },
       capture: async () => codexComposer(''), onError: vi.fn() })
@@ -3663,7 +3664,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       let pressed!: (ok: boolean) => void
       const typed: string[] = [], said: Record<string, string[]> = {}, onError = vi.fn()
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-        getSession: () => session('codex'), validateRuntime: over.validateRuntime ?? (async () => true),
+        getSession: () => session('claude'), validateRuntime: over.validateRuntime ?? (async () => true),
         inject: async (_id, text) => { typed.push(text); return over.inject ? over.inject(text) : true },
         sendKey: (_id, key) => key === 'C-c' ? over.key?.() ?? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true),
         capture: async () => codexComposer(''), onError })

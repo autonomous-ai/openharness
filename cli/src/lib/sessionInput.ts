@@ -6,6 +6,7 @@ import { openclawBoxExactly, openclawBoxHolds, openclawClearKeys, readOpenclawSc
 import { launchBound } from '../core/engines/sessionBinding.js'
 import { adaptSlashCommand } from './goalCommand.js'
 import type { RegisteredSession } from './registry.js'
+import type { StopPolicy } from '../engines/facets/submission.js'
 import { errorKind, sid } from './log.js'
 import { isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
 import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
@@ -15,6 +16,9 @@ const MAX_QUEUE_ITEMS = 8
 const MAX_QUEUE_BYTES = 24 * 1024
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
+/** How often, and how far apart, a declared Stop reads the screen again after its key closed a list over the box. */
+const STOP_REDRAW_READS = 5
+const STOP_REDRAW_MS = 100
 const ITEM_TTL_MS = 5 * 60_000
 // The window for an engine that declares none of its own (engines/submissionPolicies.ts declares Claude
 // Code's and Codex's, with the reasons).
@@ -1224,10 +1228,43 @@ export class SessionInputController {
         if (reportGone) this.deps.onError(sessionId, 'This agent process is no longer running.')
         return false
       }
-      const result = await this.deps.sendKey(session.agentId, 'C-c')
+      const stop = this.deps.submission.policy(session.engine)?.stop
+      const key = stop ? await this.stopKey(session, stop) : 'C-c'
+      if (key === undefined) {
+        console.warn(`[inject] ${sid(sessionId)} cancel pressed nothing · screen unreadable`)
+        if (reportGone) this.deps.onError(sessionId, 'Stop did not reach this agent.')
+      }
+      // Null: nothing goes on on the screen, the turn ended meanwhile, and a key would reach the engine's box (#6069). What was
+      // typed is settled as a key that did not go in settles it.
+      const result = key ? await this.deps.sendKey(session.agentId, key) : key === null
       this.interrupted(sessionId, state)
       return typeof result === 'boolean' ? result : result.dispatch === 'executed'
     } finally { release() }
+  }
+
+  /**
+   * The key an engine's declared Stop presses now, by its screen: null when nothing on it goes on, undefined when the screen
+   * cannot be read or the key closing a list over the box did not go in.
+   */
+  private async stopKey(session: RegisteredSession, stop: StopPolicy): Promise<string | null | undefined> {
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    const read = async () => {
+      const capture = await this.deps.capture?.(session.agentId).catch(() => null) ?? null
+      return capture === null ? null : this.deps.readScreen(this.readingSession(session), capture).catch(() => null)
+    }
+    let screen = await read()
+    if (screen?.messageHold && stop.closes.includes(screen.messageHold)) {
+      const closed = await this.deps.sendKey(session.agentId, stop.key)
+      if (closed === false || (typeof closed !== 'boolean' && closed.dispatch !== 'executed')) return undefined
+      for (let reads = 0; reads < STOP_REDRAW_READS; reads++) {
+        screen = await read()
+        if (!screen?.messageHold || !stop.closes.includes(screen.messageHold)) break
+        await sleep(STOP_REDRAW_MS)
+      }
+      if (screen?.messageHold && stop.closes.includes(screen.messageHold)) return undefined
+    }
+    if (!screen) return undefined
+    return screen.busy || (screen.messageHold && stop.over.includes(screen.messageHold)) ? stop.key : null
   }
 
   /** Hold one message for the cancel pressing now, cancellable as queued ones are: one sent now counted against the
