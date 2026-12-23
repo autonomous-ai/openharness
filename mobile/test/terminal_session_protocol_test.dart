@@ -1600,6 +1600,7 @@ void main() {
       expect(wire.last('message'), {
         'content': 'fix it',
         'agentId': 'a',
+        'engine': 'claude',
         'mode': 'auto',
       });
       expect(wire.binaries, isEmpty);

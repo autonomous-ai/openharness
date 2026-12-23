@@ -473,6 +473,7 @@ void main() {
       expect(framesOf(rig, 'message').single, {
         'content': 'Look',
         'agentId': 'a',
+        'engine': 'claude',
         'mode': 'auto',
       });
     });
