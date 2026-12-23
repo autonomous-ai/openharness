@@ -196,6 +196,12 @@ each stop that was offered another account, `account_offered_<claude|codex>`, an
   label, no room, the 10 minutes, a Codex agent) is in neither, so `agent` `refused` reads low.
 - `auto` is the automatic setting, which nothing has yet.
 
+A switch whose row says it was refused is counted once more by why, `account_switch_refused_<why>` (#5993): `busy` is an
+agent at work, `asks` one that waits on the person's answer in its terminal (#6023), which `busy` held before.
+`account_limit_menu_unknown` (#6023) is a menu at a usage limit that Harness has no form of
+(`cli/src/cable/limitMenu.ts`), met by a switch and counted once a stop, never with its words: more than a few say that
+Claude Code changed that menu.
+
 ## Account add, sign-in and remove
 
 The daemon counts each account add, sign-in and remove as it ends, so every app that asks for one is counted alike,
