@@ -329,6 +329,14 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     expect(parsed.length).toBeGreaterThan(0)
     expect(parsed.filter((text) => text.startsWith('{"type":"api-request'))).toEqual([])
   })
+
+  it('never parses an api-request-blob line past 5 replies, though it holds a command\'s text', async () => {
+    const blob = EFFORT.find((r) => r.type === 'api-request-blob' && JSON.stringify(r).includes('<command-name>/'))!
+    const parse = vi.spyOn(JSON, 'parse')
+    expect(await read(linked([blob], ...Array.from({ length: 6 }, () => turn('high'))))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    const parsed = parse.mock.calls.map(([text]) => String(text))
+    expect(parsed.filter((text) => text.startsWith('{"type":"api-request'))).toEqual([])
+  })
 })
 
 describe.runIf(process.env.RUN_PERF === '1')('the walk\'s time, warm (#6038)', () => {
