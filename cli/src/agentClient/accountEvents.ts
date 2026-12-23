@@ -17,6 +17,9 @@ export interface Happened extends AccountEvent { next: string | null }
 /** A harness as both verbs have it (commands.ts `Target`). */
 export interface Followed { daemon: Pick<Daemon, 'request' | 'features'>; frame: { id: string; location?: string | null }; remote: boolean }
 
+/** How a harness stands, asked afresh. `unread`: its machine could not read what it did last, so with no limit it may stand at one. */
+export interface Fresh extends LabelledAgent { unread?: true }
+
 /** Higher than every number there is: answered at once, with all that is kept (accounts/events.ts). */
 const ALL = Number.MAX_SAFE_INTEGER
 /** As many harnesses as one ask can name. */
@@ -95,14 +98,17 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
     return isAnswered
   }
 
-  /** [id] by itself, asked again while its machine has not read what it did last and so can't tell that it is at no limit (#6048). */
+  /** [id] by itself, asked again while its machine has not read what it did last and so can't tell that it is at no limit (#6048).
+   *  Once that was said, an answer without [id] doesn't take it back: its service went down, or has just started again. */
   async function askedAfresh(id: string): Promise<AccountsAnswer | null | 'unanswered'> {
     const until = now() + FRESH_ANSWER_MS
+    let isUnread = false
     for (let ms = FRESH_ANSWER_MS; ms > 0; ms = until - now()) {
       const asked = await accountsAsked(daemon, { agents: [id] }, ms)
-      if (asked === 'unanswered' || !asked?.unread) return asked
-      const its = asked.agents.get(id)
-      if (its?.limit || its?.switching) return asked
+      if (asked === 'unanswered') return asked
+      const its = asked?.agents.get(id)
+      isUnread = !!asked?.unread || isUnread && !its
+      if (!isUnread || its?.limit || its?.switching) return asked
       await new Promise((done) => { setTimeout(done, Math.min(UNREAD_MS, until - now())) })
     }
     return 'unanswered'
@@ -118,8 +124,9 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
     /** How it stood when it was last told. Null: not known. */
     now: (id: string): LabelledAgent | null => standing.get(id) ?? null,
     /** How it stands, asked afresh, with every event until then among its news. Null: nothing is known of it. `unanswered`: its
-     *  machine gave no answer in time, or could not read the agent, so whether it stands at a limit isn't known either. */
-    async fresh(id: string): Promise<LabelledAgent | null | 'unanswered'> {
+     *  machine gave no answer in time, or could not read the agent, so whether it stands at a limit isn't known either. One that is
+     *  being switched is given with `unread` instead, as its switch is known. */
+    async fresh(id: string): Promise<Fresh | null | 'unanswered'> {
       if (cursor === null && asking) {
         const isAnswered = await asking
         // It had its time, and hasn't answered.
@@ -136,7 +143,7 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
         // It tells the events alone: a stop that is being worked as it answers isn't in it.
         if (all) take(all, [], since)
       }
-      return its ?? null
+      return its ? { ...its, ...(answer?.unread && !its.limit ? { unread: true } : {}) } : null
     },
     /** What happened to it since the last time it was asked here. */
     news(id: string): Happened[] {
@@ -174,7 +181,7 @@ export function accountsFollowed(now: () => number, heard: () => void) {
       for (const { its } of lines.values()) its.look()
     },
     now: ({ daemon, frame }: Followed): LabelledAgent | null => lines.get(daemon)?.its.now(frame.id) ?? null,
-    fresh: async ({ daemon, frame }: Followed): Promise<LabelledAgent | null | 'unanswered'> => await lines.get(daemon)?.its.fresh(frame.id) ?? null,
+    fresh: async ({ daemon, frame }: Followed): Promise<Fresh | null | 'unanswered'> => await lines.get(daemon)?.its.fresh(frame.id) ?? null,
     news: ({ daemon, frame }: Followed): Happened[] => lines.get(daemon)?.its.news(frame.id) ?? [],
     stoppedAt: ({ daemon, frame }: Followed): number | null => lines.get(daemon)?.its.stoppedAt(frame.id) ?? null,
     close(): void { for (const { its } of lines.values()) its.close() },
