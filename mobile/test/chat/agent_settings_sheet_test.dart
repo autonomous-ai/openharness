@@ -202,6 +202,26 @@ void main() {
   );
 
   testWidgets(
+    'an agent Harness is reconnecting to says so, with nothing to clear',
+    (tester) async {
+      await open(
+        tester,
+        app(_ModelsConn(catalog: catalog, refusal: 'ENGINE_RESTARTING')),
+        onClearPrompt: () async => true,
+      );
+
+      await tester.tap(find.text('Haiku 4.5'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.text('Harness is reconnecting to the agent. Try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Clear prompt'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'a list the chat asked for as it opened is there the moment the sheet is',
     (tester) async {
       final connection = _ModelsConn(catalog: catalog);
