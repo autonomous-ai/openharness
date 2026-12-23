@@ -2,7 +2,10 @@
 
 /** The conversation's own file, and the version of the engine that wrote it. */
 export interface RestartAsk { sessionId: string; transcriptPath: string; cliVersion: string | null }
-/** Finished launch words for the restart, and which rule found them, for its log line: never content. */
+/** Finished launch words for the restart, and which rule found them, for its log line: never content. An answer wins
+ *  whole: the restart drops the launch's own model and effort words, also when [args] holds no effort, as for a Claude
+ *  Code `/effort auto` with no reply since (rule `auto`, which runs the model's default). Null is no answer: the launch
+ *  stays as built. */
 export interface RestartAnswer { args: string[]; rule: 'command' | 'auto' | 'replies' | 'thread' }
 /** How far back from the end a restart read walks the conversation's file, on both engines. A file over the bound is
  *  decided by its newest part rather than passing nothing (leader, #6038: 64 MiB). So a Claude Code `/effort` record, or

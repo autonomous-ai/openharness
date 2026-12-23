@@ -6,8 +6,11 @@
  *
  * - The newest `/effort` or `/model` record that names a level decides the effort, however its replies ran since: two
  *   sessions on one home run their own levels (note 1), and a `/model` that names none keeps it (note 2).
- * - `/effort auto` runs the model's default: the level most replies since it ran at, with none, nothing.
- * - With no such record, the level most of the newest 5 own replies ran at, an ultrathink or a skill turn left out.
+ * - `/effort auto` runs the model's default: the level most replies since it ran at, with none, an answer with no
+ *   `--effort`, so the restart drops the launch's own level.
+ * - With no such record, the level most of the newest 5 own replies ran at, leaving out an ultrathink turn and a turn a
+ *   typed skill command began. A skill the model calls mid-turn leaves its turn in: Harness's own agents do in most turns.
+ * - A `/model` counts only where its output confirms it (`Set model to …`): a refused or kept one is no record.
  * - A model only from a `/model` newer than the last reply: Claude Code loses one with no turn after it (note 4).
  *
  * Only the agent's own records count: a `type:"user"` output whose `parentUuid` is its own command's `uuid`, one `promptId`,
@@ -18,7 +21,7 @@
 import { scanRecordsBackward } from '../../lib/transcriptTail.js'
 import { storedLaunchModel } from '../../lib/launchModel.js'
 import { transcriptStat } from '../kit/transcriptOpen.js'
-import { flattenContent, record, text, versionAtLeast } from '../kit/runtime.js'
+import { record, text, versionAtLeast } from '../kit/runtime.js'
 import { READ_BYTES, RECORD_BYTES, type RestartAnswer, type RestartAsk } from '../worker/restartProtocol.js'
 import { CLAUDE_ULTRACODE_MIN_VERSION, normalizeClaudeDisplay } from './runtimeProfile.js'
 
@@ -34,13 +37,18 @@ const SET_EFFORT = new RegExp(`^Set effort level to (${LEVEL})(?=\\s|$)`)
 const SET_AUTO = /^Effort level set to auto$/
 const ULTRACODE = /^Ultracode on\b/
 const STAYS = new RegExp(`\\bEffort stays (${LEVEL})\\b`)
+/** `/effort ultracode off`'s words, beside `Ultracode on (this session only):` in 2.1.357's binary. */
+const ULTRACODE_OFF = new RegExp(`^Ultracode off\\. Effort stays (${LEVEL})\\.`)
+/** A `/model` output that confirms the change; the others (`Kept model as …`, `… is not a recognized model id.`) are none. */
+const SET_MODEL = /^Set model to /
 /** The name a `/model` output quotes, backticks and all (``Set model to `Sonnet 5.6` and saved…``, 2.1.357). Only a
  *  quoted name is read, and normalizeClaudeDisplay counts it only whole, as the runtime reader does the same line. */
 const QUOTED_MODEL = /^Set model to (`[^`\n]+`)/
 const PICKED_EFFORT = new RegExp(`\\bwith \`(${LEVEL})\` effort$`)
 const COMMAND = /^<command-name>\/(effort|model)<\/command-name>\n[ \t]*<command-message>\1<\/command-message>\n[ \t]*<command-args>([^<\n]*)<\/command-args>$/
 const OUTPUT = /^<local-command-stdout>([^<]*)<\/local-command-stdout>$/
-const SKILL = 'Base directory for this skill:'
+/** A prompt a typed skill or prompt command began: `<command-message>lowskill</command-message>\n<command-name>/lowskill…` */
+const SKILL_COMMAND = /^(?:<command-message>[^<\n]*<\/command-message>\n)?<command-name>\//
 
 /** Only a line holding one of these is parsed. Inside a JSON string its quotes are escaped, so no text holds one, and the
  *  request records (`api-request-blob`, `api-request-route`), which hold the conversation's text, are passed over unread. */
@@ -60,8 +68,10 @@ function most(levels: readonly string[]): string | null {
   return levels.find((level) => counts.get(level) === top) ?? null
 }
 
-/** A command's model, by its args, else by the name its output quotes when that maps whole; null for any other. */
-function modelOf(args: string, words: string): string | null {
+/** A command's model, by its args, else by the name its output quotes when that maps whole; null for any other name, and
+ *  undefined when the output does not confirm a change. */
+function modelOf(args: string, words: string): string | null | undefined {
+  if (!SET_MODEL.test(words)) return undefined
   const quoted = QUOTED_MODEL.exec(words)?.[1]
   const named = args.trim() || (quoted ? normalizeClaudeDisplay(quoted) : null)
   const model = named ? storedLaunchModel({ model: named, effort: null })?.model : null
@@ -106,7 +116,7 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
       const picked = PICKED_EFFORT.exec(words)?.[1]
       return picked ? { effort: picked, rule: 'command' } : undefined
     }
-    const level = SET_EFFORT.exec(words)?.[1]
+    const level = SET_EFFORT.exec(words)?.[1] ?? ULTRACODE_OFF.exec(words)?.[1]
     if (level) return { effort: level, rule: 'command' }
     if (SET_AUTO.test(words)) return { effort: most(since()), rule: 'auto' }
     if (!ULTRACODE.test(words)) return undefined
@@ -147,22 +157,21 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
     const uuid = text(r.uuid)
     const output = pending.get(uuid)
     if (output) pending.delete(uuid)
-    if (r.isMeta === true) {
-      if (flattenContent(content).startsWith(SKILL)) turnLeftOut = true
-      return false
-    }
+    if (r.isMeta === true) return false
     if (typeof content !== 'string') {
       // A tool's result is inside its turn; anything else a person sent starts one.
       if (!Array.isArray(content) || !content.some((item) => record(item)?.type === 'tool_result')) endTurn()
       return false
     }
+    if (SKILL_COMMAND.test(content)) turnLeftOut = true
     endTurn()
     const command = output && text(r.promptId) === output.promptId ? COMMAND.exec(content) : null
     if (command) {
       const [, kind, args] = command
       if (!found) found = effortOf(kind, output!.words) ?? null
-      if (kind === 'model' && !modelDecided) {
-        model = modelOf(args, output!.words)
+      const named = kind === 'model' && !modelDecided ? modelOf(args, output!.words) : undefined
+      if (named !== undefined) {
+        model = named
         modelDecided = true
       }
       return !!found && modelDecided
@@ -192,6 +201,9 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
     found = { effort, rule: 'replies' }
   }
   const args = [...(found.effort ? ['--effort', found.effort] : []), ...(model ? ['--model', model] : [])]
+  // `/effort auto` with no reply since decided the model's default: an answer with no `--effort`, never null, which would
+  // keep the launch's own level.
+  if (found.rule === 'auto') return { args, rule: 'auto' }
   if (!args.length) return null
   return { args, rule: found.effort ? found.rule : 'command' }
 }
