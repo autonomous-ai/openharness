@@ -19,6 +19,7 @@ import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/widgets/terminal_panel.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
 import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
@@ -581,6 +582,52 @@ void main() {
       expect(sending.boxText, 'next');
       await sending.close();
     });
+
+    for (final (meanwhile, act, sends, boxText)
+        in <(String, _Step, int, String)>[
+          (
+            'tapped again: sent once',
+            (sending) => sending.tester.tap(sending.mic),
+            2,
+            '',
+          ),
+          (
+            'swiped down: not sent',
+            (sending) => sending.tester.drag(sending.mic, const Offset(0, 60)),
+            1,
+            '',
+          ),
+          (
+            "in Chat by then: in its box, the person's to send",
+            (sending) => sending.showsChat(true),
+            1,
+            'one',
+          ),
+        ]) {
+      testWidgets('the mic takes the terminal back first; $meanwhile', (
+        tester,
+      ) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await sending.refuse();
+        await sending.showsChat(false);
+        expect(sending.micFace, VoiceMicFace.retry);
+        // Another app has just taken it; the mic has not heard yet.
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await tester.tap(sending.mic);
+        await act(sending);
+        expect(sending.messages, hasLength(1));
+
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect(sending.messages, hasLength(sends));
+        await sending.showsChat(true);
+        expect(sending.boxText, boxText);
+        await sending.close();
+      });
+    }
 
     testWidgets('what came back and answers the open question goes with it', (
       tester,
