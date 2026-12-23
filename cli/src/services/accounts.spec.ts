@@ -1282,6 +1282,30 @@ describe('an account', () => {
         expect([readFileSync(file, 'utf8'), endSignIn.mock.calls]).toEqual(['kept', []])
       })
 
+      // One that can't be told is kept, and nothing found out later takes it away.
+      it.each<[string, () => Identity]>([
+        ['its engine says nothing', () => ({ state: 'unknown' })],
+        ['its check fails', () => { throw new Error('EIO') }],
+      ])('is kept when %s as its sign-in ends, and stays with all in its folder once it is told', async (_, its) => {
+        const endSignIn = vi.fn(async () => {})
+        let isTold = false
+        const service = started({ ...notSignedOut(endSignIn), identities: { read: async (account) =>
+          nameOf(account) === '1' && !isTold ? its() : people[nameOf(account)] ?? { state: 'out' } } })
+        await list(service)
+        const { id, home: folder } = await adds(service), file = join(folder!, 'session.jsonl')
+        writeFileSync(file, 'kept')
+        people['1'] = signedIn(X)
+        // As the sign-in ends it (lib/engineSignIn.ts): no answer keeps it.
+        expect(await isRefused(folder!).catch(() => false)).toBe(false)
+        isAdded(folder!)
+        stands = 'done'
+        signInOver(folder!)
+        expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'unknown'])
+        isTold = true
+        for (let i = 0; i < 2; i++) expect(rows(await list(service, { refresh: id }), 'id', 'state')).toContainEqual([id, 'in'])
+        expect([readFileSync(file, 'utf8'), existsSync(join(folder!, ADDING)), endSignIn.mock.calls]).toEqual(['kept', false, []])
+      })
+
       it('waits 20 s for the other to say so, then goes by what was last read of it', async () => {
         let isAsked = false
         const service = started({ identities: { read: (account, fresh) => {
