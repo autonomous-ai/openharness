@@ -433,9 +433,10 @@ export function fingerprint(content: string): string {
 }
 
 /**
- * A first task as the turn that takes it records it, which tells that turn from any other: OpenClaw's editor makes each
- * pasted tab four spaces and drops every other control character (pi-tui `handlePaste`, engines/openclaw/contract.ts),
- * so it is compared with all of them and every space removed, as its box is (`openclawBoxHolds`).
+ * A first task, or a teammate's message, as the turn that takes it records it, which tells that turn from any other:
+ * OpenClaw's editor makes each pasted tab four spaces, as others do, and drops every other control character (pi-tui
+ * `handlePaste`, engines/openclaw/contract.ts), so it is compared with all of them and every space removed, as its box is
+ * (`openclawBoxHolds`).
  */
 function turnKey(content: string): string {
   return fingerprint(content.replace(/[\s\x00-\x1f\x7f]+/g, ''))
@@ -1251,11 +1252,12 @@ export class SessionInputController {
   }
 
   /** A turn began with [prompt]: a teammate's words it is of were read, and so were those before them. Some engines read all
-   *  that waits as one prompt, joined by a newline. */
+   *  that waits as one prompt, joined by a newline. Of two that differ in their spaces alone ([turnKey]) it is the first's, as
+   *  they are read in order. */
   private async teamRead(session: RegisteredSession, state: InputState, prompt: string): Promise<void> {
     const read = (text: string): boolean => {
-      const is = fingerprint(text)
-      const last = state.teamUnread.findIndex((own, i) => is === fingerprint(own) || is === fingerprint(state.teamUnread.slice(0, i + 1).join('\n')))
+      const is = turnKey(text)
+      const last = state.teamUnread.findIndex((own, i) => is === turnKey(own) || is === turnKey(state.teamUnread.slice(0, i + 1).join('\n')))
       state.teamUnread = state.teamUnread.slice(last + 1)
       return last >= 0
     }
