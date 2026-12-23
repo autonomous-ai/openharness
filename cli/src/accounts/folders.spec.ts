@@ -937,7 +937,7 @@ describe('at a start, what an earlier release left (#5896)', () => {
 describe('a removed folder linked again by hand (#5896)', () => {
   const PERSON = { local: true, owner: true }
   const byHand = async (service: Folders, engine: AccountEngine, path: string, lib: Partial<ProfileListFunctions> = {}) =>
-    await createProfileLists({ own: () => true, accountHomes: store.homes, dropRemoval: service.dropRemoval, lib })
+    await createProfileLists({ own: () => true, accountHomes: store.homes, linkByHand: service.linkByHand, lib })
       .requests[`${engine}_profile_link`]!({ path }, PERSON)
   const linkedOk = (engine: AccountEngine) => engine === 'claude' ? { profile: expect.objectContaining({ path: expect.any(String) }) } : { profile: { path: expect.any(String), label: expect.any(String) } }
   const leftTo = (stays: Stays['why']) => async (_: unknown, on: AgentView[]): Promise<{ stays: Stays[] }> =>
@@ -1124,18 +1124,18 @@ describe('a removed folder linked again by hand (#5896)', () => {
     expect([contents(account.home), listed('claude', account.home)]).toEqual([before, true])
   })
 
-  it('a folder left under its private name, another put at its path and linked: both are left whole', async () => {
+  // What was removed goes on going where it is, but for its conversations, and never into the folder at its path.
+  it('a folder left under its private name, another put at its path and linked: that one is left whole', async () => {
     const account = await cutShort()
     putBack(account.home, 'claude')
     const aside = join(places('claude'), `.removing-${basename(account.home)}-0123456789abcdef`)
     renameSync(account.home, aside)
-    const was = contents(aside)
     mkdirSync(account.home)
     writeFileSync(join(account.home, 'new.md'), 'New.')
     const service = folders()
     expect(await byHand(service, 'claude', account.home)).toEqual(linkedOk('claude'))
     await starts(service)
-    expect([contents(account.home), contents(aside)]).toEqual([{ 'new.md': 'New.' }, was])
+    expect([contents(account.home), contents(aside)]).toEqual([{ 'new.md': 'New.' }, { 'projects/p/s.jsonl': '{"uuid":"1"}\n' }])
   })
 
   it.each(ways)('%s: a service that goes between the drop and the list leaves it whole at the next starts', async (_, removed) => {

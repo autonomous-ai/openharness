@@ -599,7 +599,7 @@ person alone, at it or at another of theirs, as `accounts_list` does: another ac
 `claude_profile_unlink` and `codex_profile_unlink` (`{ path }`) take a folder linked by hand off its list, for the
 computer's person alone, as `accounts_remove` is; an account's own path is refused (`ACCOUNT_FOLDER`), as it leaves only
 by Remove. A removed folder linked again with `claude_profile_link` or `codex_profile_link` is a new account, and what is in
-it is never deleted for that Remove; while a Remove is taking it off, the link answers `NOT_FOUND`.
+it is never deleted for that Remove; a folder that is being deleted, or one inside it, answers `NOT_FOUND`.
 One that stops part way stays listed (`FOLDER_NOT_REMOVED`), and can be removed again; while some of its agents are still
 to move, the next start finishes it. The Desktop and the phone say `Couldn't delete Work's folder. Close any program using it, then try again.`
 While the login shell doesn't say its
