@@ -13,7 +13,8 @@ export function isPersonDialog(value: unknown): value is PersonDialog {
 }
 
 /** Whether the dial tells of [kind]: the one rule for a Harness pane and a person's own terminal (#6016). Codex's update
- *  prompt is not urgent enough for it, so the Desktop, the phone and `harness ps` alone say it. */
+ *  prompt is not urgent enough for it: the Desktop, the phone and `harness ps` say it for a Codex in a Harness pane, and
+ *  only its terminal for one in the person's own. */
 export function dialTakes(kind: PersonDialog): boolean {
   return kind !== 'update'
 }
