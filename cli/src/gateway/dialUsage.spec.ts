@@ -266,6 +266,83 @@ describe('the gateway\'s merge of the dial\'s day', () => {
     expect(merge(base.record, file, shift(TODAY, 1)).adds.filter(({ metric }) => /^dial_(active_d|new_)/.test(metric))).toEqual([])
   })
 
+  // docs/product-measurement.md, "How many dials are active in any 7 days?": the names written out from it.
+  const GAPS = ['1', '2', '3', '4', '5', '6', '7plus'].map(gap => `dial_active_gap_${gap}_installation_days`)
+  const gaps = (adds: DialAdd[]) => totals(adds, /^dial_active_gap_/)
+
+  it('the active gaps add up to the distinct computers active in any 7 days (#6012)', () => {
+    // A fixed seed: the same random days at every run.
+    let seed = 6012
+    const random = (): number => { seed = (seed * 48_271) % 2_147_483_647; return seed / 2_147_483_647 }
+    const length = 35, day = (n: number): string => shift(TODAY, n)
+    const sums: Record<string, number> = {}
+    const computers = [0.03, 0.1, 0.2, 0.4, 0.7, 1].flatMap(odds => [0, 1, 2].map(() =>
+      Array.from({ length }, () => random() < odds)))
+    for (const activeOn of computers) {
+      let record = freshDialRecord(false)
+      const days: DialFileRead['days'] = {}
+      activeOn.forEach((isActive, n) => {
+        if (isActive) days[day(n)] = active
+        // Yesterday closes at every other merge only, so its flag is read from an open day too.
+        const { record: next, adds } = mergeDial(record, fileOf(days), { closeBefore: day(n % 2 ? n : n - 1), desktopDays: [],
+          validDay: within(day(n)) })
+        for (const [name, value] of Object.entries(gaps(adds))) sums[name] = (sums[name] ?? 0) + value
+        record = next
+      })
+    }
+    const over = (n: number, k: number): number => GAPS.slice(k).reduce((sum, name) => sum + (sums[`${day(n)} ${name}`] ?? 0), 0)
+    for (let last = 6; last < length; last++) {
+      const byFormula = [0, 1, 2, 3, 4, 5, 6].reduce((sum, k) => sum + over(last - 6 + k, k), 0)
+      expect(byFormula, day(last)).toBe(computers.filter(activeOn => activeOn.slice(last - 6, last + 1).includes(true)).length)
+    }
+  })
+
+  it('an active day counts its gap that same day, once, across restarts and a file made again (#6012)', () => {
+    const on = (n: number): string => shift(TODAY, n)
+    const reread = (record: DialRecord, today: string): DialRecord => cleanDialRecord(JSON.parse(JSON.stringify(record)), within(today))
+    // A first ever active day. It is still open: nothing waits for its close.
+    const one = merge(freshDialRecord(false), fileOf({ [TODAY]: active }), TODAY)
+    expect(gaps(one.adds)).toEqual({ [`${TODAY} dial_active_gap_7plus_installation_days`]: 1 })
+    let record = reread(one.record, TODAY)
+    const again = merge(record, fileOf({ [TODAY]: active }), TODAY)
+    expect(gaps(again.adds)).toEqual({})
+    expect(gaps(merge(again.record, fileOf({ [TODAY]: active }, 2), TODAY).adds)).toEqual({})
+    expect(gaps(merge(again.record, fileOf({ [TODAY]: active }), on(1)).adds)).toEqual({})
+    // Then 1, 6, 7 and 8 days later, with a restart before each.
+    for (const [n, gap] of [[1, '1'], [7, '6'], [14, '7plus'], [22, '7plus']] as const) {
+      const next = merge(reread(record, on(n)), fileOf({ [on(n)]: active }), on(n))
+      expect(gaps(next.adds), on(n)).toEqual({ [`${on(n)} dial_active_gap_${gap}_installation_days`]: 1 })
+      record = next.record
+    }
+    // A day with no active flag, as every day of an older CLI, has no gap.
+    expect(gaps(merge(record, fileOf({ [on(23)]: { dial_used_installation_days: 1 } }), on(23)).adds)).toEqual({})
+  })
+
+  it('a clock set back a day counts no gap twice (#6012)', () => {
+    const tomorrow = shift(TODAY, 1)
+    const reread = (record: DialRecord, today: string): DialRecord => cleanDialRecord(JSON.parse(JSON.stringify(record)), within(today))
+    const one = merge(freshDialRecord(false), fileOf({ [tomorrow]: active }), tomorrow)
+    expect(gaps(one.adds)).toEqual({ [`${tomorrow} dial_active_gap_7plus_installation_days`]: 1 })
+    // Back a day, active there too, then the first day again.
+    const back = merge(reread(one.record, TODAY), fileOf({ [TODAY]: active }), TODAY)
+    expect(gaps(back.adds)).toEqual({})
+    const returned = merge(reread(back.record, tomorrow), fileOf({ [TODAY]: active, [tomorrow]: active }), tomorrow)
+    expect(gaps(returned.adds)).toEqual({})
+    // Back within the minute the day before is still open, so its other flags still go.
+    const open = mergeDial(freshDialRecord(false), fileOf({ [tomorrow]: active }),
+      { closeBefore: TODAY, desktopDays: [], validDay: within(tomorrow) })
+    const early = merge(open.record, fileOf({ [TODAY]: active }), TODAY)
+    expect(totals(early.adds, /^dial_active_/)).toEqual({ [`${TODAY} dial_active_installation_days`]: 1 })
+  })
+
+  it('a day taken as sent at a baseline is no earlier active day (#6012)', () => {
+    const base = merge(freshDialRecord(true), fileOf({ [TODAY]: active }), TODAY)
+    expect(gaps(base.adds)).toEqual({})
+    const next = shift(TODAY, 1)
+    expect(gaps(merge(base.record, fileOf({ [TODAY]: active, [next]: active }), next).adds))
+      .toEqual({ [`${next} dial_active_gap_7plus_installation_days`]: 1 })
+  })
+
   it('waits go to the used or the unused day, with its flag', () => {
     const elsewhereDay = shift(TODAY, -4), usedDay = shift(TODAY, -3), unusedDay = shift(TODAY, -2), noWait = shift(TODAY, -1)
     const file = fileOf({
@@ -395,12 +472,12 @@ describe('the gateway\'s merge of the dial\'s day', () => {
       earlierWaits: { [TODAY]: { dial_wait_none: 3, PRIVATE_PROJECT_CANARY: 1 }, [shift(TODAY, -40)]: { dial_wait_none: 1 } },
       usedDays: [TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY', TODAY, 5], usedOutsideDays: 'no',
       valueDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY'],
-      activeDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY', 5], newDialDay: TODAY }, within(TODAY)))
+      activeDays: [TODAY, TODAY, shift(TODAY, -40), 'PRIVATE_PROJECT_CANARY', 5], newDialDay: TODAY, gapDay: ahead }, within(TODAY)))
       .toEqual({ series: 3, baseline: true, closedThrough: ahead, sent: { [TODAY]: { dial_open_ok: 2 } },
         earlierWaits: { [TODAY]: { dial_wait_none: 3 } }, usedDays: [TODAY], usedOutsideDays: [], valueDays: [TODAY],
-        activeDays: [TODAY], newDialDay: TODAY })
+        activeDays: [TODAY], newDialDay: TODAY, gapDay: ahead })
     expect(cleanDialRecord(undefined, within(TODAY))).toEqual(freshDialRecord(false))
-    expect(cleanDialRecord({ closedThrough: '2026-02-30', series: 1.5 }, within(TODAY))).toEqual(freshDialRecord(false))
+    expect(cleanDialRecord({ closedThrough: '2026-02-30', gapDay: 'PRIVATE_PROJECT_CANARY', series: 1.5 }, within(TODAY))).toEqual(freshDialRecord(false))
     // A new-dial day past the window, or not a day, is none.
     expect(cleanDialRecord({ newDialDay: shift(TODAY, -40) }, within(TODAY)).newDialDay).toBeNull()
     expect(cleanDialRecord({ newDialDay: 'PRIVATE_PROJECT_CANARY' }, within(TODAY)).newDialDay).toBeNull()
@@ -489,5 +566,37 @@ describe('an answer on the dial whose wait is counted past UTC midnight', () => 
       .toEqual({ [`${TODAY} dial_connected_outside_app_installation_days`]: 1 })
     expect(record).toMatchObject({ usedDays, usedOutsideDays: usedDays })
     expect(merge(record, read.file, shift(TODAY, 1)).adds).toEqual([])
+  })
+})
+
+// The devices' own counts and file, then the gateway's merge.
+describe('a day\'s active gap, from what the dial did (#6012)', () => {
+  let dir: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'harness-dial-usage-'))
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(`${TODAY}T10:00:00Z`))
+  })
+  afterEach(() => { vi.useRealTimers(); rmSync(dir, { recursive: true, force: true }) })
+
+  it.each<[string, (usage: DialUsage) => void]>([
+    ['hand use only', usage => usage.used()],
+    ['a notice only', usage => usage.noticed('claude', 'shown', 'waiting')],
+    ['two notices', usage => { usage.noticed('claude', 'shown', 'waiting'); usage.noticed('codex', 'shown', 'proceeding') }],
+    ['hand use and a notice', usage => { usage.used(); usage.noticed('claude', 'shown', 'waiting') }],
+  ])('%s: one gap', (_name, act) => {
+    const path = join(dir, DIAL_USAGE_FILE)
+    const after = (ms: number, run: () => void) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer) }
+    const file = new DialUsageFile({ file: path, now: Date.now, after, signedIn: () => true, hadDial: () => false, log: () => {} })
+    const usage = createDialUsage({ sink: file, now: Date.now, after, describe: () => undefined, working: () => false,
+      away: () => false, log: () => {}, skills: () => [] })
+    usage.attached(true)
+    act(usage)
+    usage.stop()
+    file.close()
+    const { read } = readDialFile(path, within(TODAY))
+    if (read.state !== 'ok') throw new Error(read.state)
+    expect(totals(merge(freshDialRecord(false), read.file, TODAY).adds, /^dial_active_/)).toEqual({
+      [`${TODAY} dial_active_installation_days`]: 1, [`${TODAY} dial_active_gap_7plus_installation_days`]: 1 })
   })
 })

@@ -307,12 +307,15 @@ describe('the dial usage vocabulary', () => {
   })
 
   // docs/plans/2026-12-17-dial-active-funnel-design.md: written out from it, not from the lists.
-  it('names the active funnel: three device flags, eight gateway flags (#5604)', () => {
+  it('names the active funnel: three device flags, eight gateway flags, seven gaps (#5604, #6012)', () => {
     const device = ['dial_active_installation_days', 'dial_funnel_connected_installation_days',
       'dial_first_attach_installations']
     const derived = ['dial_active_d1_returning_installations', 'dial_active_d7_returning_installations',
       'dial_active_d28_returning_installations', 'dial_new_installations', 'dial_new_active_installations',
-      'dial_new_d1_returning_installations', 'dial_new_d7_returning_installations', 'dial_new_d28_returning_installations']
+      'dial_new_d1_returning_installations', 'dial_new_d7_returning_installations', 'dial_new_d28_returning_installations',
+      'dial_active_gap_1_installation_days', 'dial_active_gap_2_installation_days', 'dial_active_gap_3_installation_days',
+      'dial_active_gap_4_installation_days', 'dial_active_gap_5_installation_days', 'dial_active_gap_6_installation_days',
+      'dial_active_gap_7plus_installation_days']
     expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_(active|funnel|first_attach)_/.test(m)).sort()).toEqual([...device].sort())
     expect(DIAL_DERIVED_METRICS.filter((m) => /^dial_(active|new)_/.test(m)).sort()).toEqual([...derived].sort())
     expect(DIAL_USAGE_METRICS).toEqual(expect.arrayContaining([...device, ...derived]))

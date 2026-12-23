@@ -230,6 +230,8 @@ export const DIAL_WAIT_RAW_METRICS = [
 ] as const
 
 const RETURN_DAYS = [1, 7, 28] as const
+/** Days since the computer's active day before this one; `7plus` is 7 or more, or none before. */
+export const DIAL_ACTIVE_GAPS = ['1', '2', '3', '4', '5', '6', '7plus'] as const
 
 /** What only the gateway knows, added as a day closes, never in the file. The period flags count distinct computers
  * over 7 and 28 days (Decision 3); first use needs none, as it fires once ever per computer. */
@@ -253,6 +255,8 @@ export const DIAL_DERIVED_METRICS = [
   ...RETURN_DAYS.map(d => `dial_active_d${d}_returning_installations` as const),
   'dial_new_installations', 'dial_new_active_installations',
   ...RETURN_DAYS.map(d => `dial_new_d${d}_returning_installations` as const),
+  // One for each active day: what makes any 7 days' active computers distinct (docs/product-measurement.md).
+  ...DIAL_ACTIVE_GAPS.map(g => `dial_active_gap_${g}_installation_days` as const),
 ] as const
 
 export const DIAL_FILE_METRICS = [...DIAL_DEVICE_METRICS, ...DIAL_WAIT_RAW_METRICS] as const
