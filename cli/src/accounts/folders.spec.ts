@@ -536,6 +536,41 @@ describe('at a start, what an earlier release left (#5896)', () => {
     expect([...linkedFolders('claude')]).toEqual([])
   })
 
+  // Its record stays marked removed, and the look finds its path listed: that alone is not an earlier run's to finish.
+  it.each(ENGINES)("%s: a removed folder of the person's linked again since the service started stays as it is until the next start", async (engine) => {
+    const { account, folder, standard, left } = await linkedTheirs(engine)
+    await folders().finishRemovals(NONE, STAYS)
+    expect([listed(engine, account.home), store.removedFolders()]).toEqual([false, [expect.objectContaining({ id: account.id })]])
+    // A link as Harness makes one, which the walk would take out.
+    symlinkSync(join(standard, 'projects'), join(folder, 'projects'), 'junction')
+    const before = contents(folder), service = folders()
+    await link(engine, folder)
+    logged = []
+    await service.finishRemovals(NONE, STAYS)
+    expect([listed(engine, account.home), contents(folder), logged]).toEqual([true, before, []])
+    await folders().finishRemovals(NONE, STAYS)
+    expect([listed(engine, account.home), contents(folder)]).toEqual([false, left])
+  })
+
+  it.each(ENGINES)('%s: what a removal kept of a folder Harness made, linked again since the service started, is not walked until the next start', async (engine) => {
+    const account = await made(engine), history = join(account.home, engine === 'claude' ? 'projects' : 'sessions')
+    rmSync(history, { recursive: true, force: true })
+    mkdirSync(join(history, 'p'), { recursive: true })
+    writeFileSync(join(history, 'p', 's.jsonl'), '{"uuid":"1"}\n')
+    expect(await folders().remove(account.id, NONE, STAYS)).toMatchObject({ ok: true })
+    const kept = contents(account.home)
+    expect([Object.keys(kept), listed(engine, account.home)]).toEqual([[`${basename(history)}/p/s.jsonl`], false])
+    // A file the walk would delete.
+    writeFileSync(join(account.home, 'notes.md'), 'Mine.')
+    const service = folders()
+    await link(engine, account.home)
+    logged = []
+    await service.finishRemovals(NONE, STAYS)
+    expect([listed(engine, account.home), contents(account.home), logged]).toEqual([true, { ...kept, 'notes.md': 'Mine.' }, []])
+    await folders().finishRemovals(NONE, STAYS)
+    expect([listed(engine, account.home), contents(account.home)]).toEqual([false, kept])
+  }, SLOW)
+
   // What was on it then can't be told from what the person linked since.
   it.skipIf(process.platform === 'win32')('with a list that could not be read as the service started, a folder of the person\'s waits for the next start', async () => {
     const { home: own } = await mine()
