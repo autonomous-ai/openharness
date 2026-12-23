@@ -1,22 +1,23 @@
 /**
  * The person stops an agent while a message waits in its engine's own queue, typed into the turn that ran (#6050). What the
- * engine does with it is its own (harness/fakeEngineStop.mjs): Claude Code reads it at once, by itself, and Codex, once the
- * person has said to cancel the task, puts it back in its box, unsent. One typed and not sent stays in Claude Code's box, and is
- * cleared from Codex's. A teammate's is read once either way, never with the person's next message; the person's own is theirs
- * again, and Harness never sends it by itself.
+ * engine does with it is its own (harness/fakeEngineStop.mjs): Claude Code reads it at once, by itself, and Codex puts it back
+ * in its box, unsent. One typed and not sent stays in the box. A teammate's is read once either way, never with the person's
+ * next message; the person's own is theirs again, and Harness never sends it by itself. Codex is pressed Esc, or Ctrl-C while
+ * messages wait, as its screen says, and nothing while they wait with words in its box: the person is told (#6069).
  *
- * What the model read is the stand-in's own note (`read-prompts`), and what was pressed in it are three more: each Enter
- * (`submitted-prompts`), each stop (`interrupts`), each key its menu took (`question-keys-codex`). The turn stopped holds for
- * ten minutes, so nothing but the stop ends it, and a stop is pressed only once the stand-in has noted the Enter of what waits.
+ * What the model read is the stand-in's own note (`read-prompts`), and what was pressed in it are two more: each Enter
+ * (`submitted-prompts`) and each stop (`interrupts`). The turn stopped holds for ten minutes, so nothing but the stop ends it,
+ * and a stop is pressed only once the stand-in has noted the Enter of what waits.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { screen } from '../src/engines/codex/screen.js'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
-import { CODEX_STOP_MENU, messagesWaiting, stopMenuPick, unsentAtStop } from './harness/fakeEngineStop.mjs'
+import { codexAtWork, messagesWaiting, unsentAtStop } from './harness/fakeEngineStop.mjs'
 
 const ME: FakeMachine = { machineId: 'b6'.repeat(16), computerId: 'e2e-computer-0000-0000-0000000000b6', name: 'studio', token: 'e2e-token-stop' }
 const HOLD = '!slow 600000'
@@ -36,7 +37,7 @@ describe('the stand-ins\' waiting messages at a stop', () => {
     expect([codex.messages.take(codex.first), codex.messages.take(codex.second)]).toEqual([['first\nsecond'], null])
   })
 
-  it('Codex\'s cancelled task gives them back to the box, one line under the other, and reads none', () => {
+  it('Codex\'s Ctrl-C gives them back to the box, one line under the other, and reads none', () => {
     const { messages, first, second } = waiting()
     expect(messages.giveBack()).toBe('first\nsecond')
     expect([messages.take(first), messages.take(second)]).toEqual([null, null])
@@ -47,7 +48,7 @@ describe('the stand-ins\' waiting messages at a stop', () => {
     expect(one.giveBack()).toBe('first')
   })
 
-  it('words typed and not sent stay in Claude Code\'s box; Codex clears them alone, and stops at an empty box', () => {
+  it('at a Ctrl-C words typed and not sent stay in Claude Code\'s box; Codex clears them alone, and stops at an empty box', () => {
     expect([unsentAtStop('claude', 'typed'), unsentAtStop('claude', '')]).toEqual([{ box: 'typed', stops: true }, { box: '', stops: true }])
     expect([unsentAtStop('codex', 'typed'), unsentAtStop('codex', '')]).toEqual([{ box: '', stops: false }, { box: '', stops: true }])
   })
@@ -57,9 +58,19 @@ describe('the stand-ins\' waiting messages at a stop', () => {
     expect([messages.take(first), messages.take(second), messages.take(first)]).toEqual([['first'], ['second'], null])
   })
 
-  it('Codex\'s menu takes its first row on Enter or 1 and closes on Esc, and the core reads no prompt under it', () => {
-    expect(['\r', '1', '\x1b', '2', 'x', '\x1b[200~words\x1b[201~'].map(stopMenuPick)).toEqual(['cancel', 'cancel', 'back', null, null, null])
-    expect(screen.inspect([`> ${HOLD}`, ...CODEX_STOP_MENU].join('\n'))).toMatchObject({ messageHold: 'prompt_hidden', question: null })
+  it.each(['0.175.0', '0.180.0'])('Codex lists them under its working line as Codex %s draws them, and the core reads both', (version) => {
+    const real = readFileSync(new URL(`../src/engines/codex/__fixtures__/stop-message-waiting-${version}-80x24.txt`, import.meta.url), 'utf8')
+    const words = (screen: string) => stripVTControlCharacters(screen).split(/\s+/).join(' ')
+    const { messages } = waiting()
+    const drawn = (listed: string[][]) => codexAtWork(listed, (text) => [text])
+    expect(messages.listed().flat().map(stripVTControlCharacters)).toEqual(['  ↳ first', '  ↳ second'])
+    const later = messagesWaiting()
+    later.add('later 1')
+    expect(words(real)).toContain(words(drawn(later.listed()).slice(2).join('\n')).trim())
+    const reads = (rows: string[]) => screen.inspect([...rows, '', '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m', '', '  ~/work'].join('\n'))
+    expect(reads(drawn([]))).toMatchObject({ busy: true, messageHold: null })
+    expect(reads(drawn([])).waiting).toBeUndefined()
+    expect(reads(drawn(messages.listed()))).toMatchObject({ busy: true, messageHold: null, waiting: true })
   })
 })
 
@@ -108,7 +119,7 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     // The first of each is the teammate's greeting (below).
     const sent = (): string[] => noted('submitted-prompts').slice(1).map((line) => JSON.parse(line))
     const read = (): string[][] => noted('read-prompts').slice(1).map((line) => JSON.parse(line))
-    const pressed = () => ({ stops: noted('interrupts').length, menu: noted(`question-keys-${engine}`) })
+    const pressed = (): string[] => noted('interrupts').map((line) => line.split(' ')[0])
     const say = (content: string) => c.send('message', { agentId: agent.id, content })
     /** The turn that read [words] ended, as Harness tells it: what its end sends has been sent. */
     const ended = async (words: string) => {
@@ -143,7 +154,7 @@ describe('a stop while a message waits in the engine\'s queue', () => {
       d, say, sent, read, pressed, teammate, unsent,
       stop: () => c.send('cancel', { agentId: agent.id }),
       shown: async (what: string, words: string) => until(what, async () => (await d.capture(agent.tmuxPane)).includes(words) || null, 15_000, 50),
-      enter: () => d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter'),
+      keys: (...keys: string[]) => d.tmux.run('send-keys', '-t', agent.tmuxPane, ...keys),
       idle: () => until('the agent to read as not working', async () => (await row(agent.id)).activity?.state !== 'working' || null, 30_000, 100),
       ended,
       waits: () => /left in box · waits · /.test(d.log()),
@@ -161,35 +172,31 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     await t.ended(theirs.join('\n'))
     // The stop alone was pressed: no Enter, an empty one included.
     expect(t.sent()).toEqual([HOLD, ...theirs])
-    expect(t.pressed()).toEqual({ stops: 1, menu: [] })
+    expect(t.pressed()).toEqual(['C-c'])
     t.say('the next ask')
     await t.ended('the next ask')
     expect(t.read()).toEqual([[HOLD], theirs, ['the next ask']])
     expect(t.sent()).toEqual([HOLD, ...theirs, 'the next ask'])
-    expect(t.pressed()).toEqual({ stops: 1, menu: [] })
+    expect(t.pressed()).toEqual(['C-c'])
     expect(t.waits()).toBe(false)
     expect(t.told()).toEqual([])
   })
 
-  it.each([1, 2])('codex: %i of a teammate\'s, back in its box once its menu is answered, are read first, then the message that waited', async (count) => {
+  it.each([1, 2])('codex: %i of a teammate\'s, back in its box at the stop, are read first, on their own, then the next message', async (count) => {
     const t = await working('codex')
     const theirs: string[] = []
     for (const text of ['The review is in.', 'The cleanup leaves workers running.'].slice(0, count)) theirs.push(await t.teammate(text))
     t.stop()
-    await t.shown('the menu', 'Task is still running')
-    t.say('the next ask')
-    // Behind the teammate's words, which may be in the box the menu hides. Not answered in 15 s, the menu has the message refused
-    // (lib/sessionInput.ts LEASE_WAIT_MS), which this does not wait out.
-    await until('the next ask to wait behind them', () => t.waits() || null, 60_000, 50)
+    await t.shown('their words back in the box', `› ${theirs[0].split('\n')[0]}`)
+    await t.idle()
     expect(t.read()).toEqual([[HOLD]])
     expect(t.sent()).toEqual([HOLD, ...theirs])
-    expect(t.pressed()).toEqual({ stops: 1, menu: [] })
-    await t.enter()
-    await until('the next ask to be read', () => t.read().at(-1)?.at(-1)?.includes('the next ask') || null, 60_000, 50)
-    expect(t.read()).toEqual([[HOLD], [theirs.join('\n')], ['the next ask']])
+    t.say('the next ask')
     await t.ended('the next ask')
+    expect(t.read()).toEqual([[HOLD], [theirs.join('\n')], ['the next ask']])
     expect(t.sent()).toEqual([HOLD, ...theirs, theirs.join('\n'), 'the next ask'])
-    expect(t.pressed()).toEqual({ stops: 1, menu: ['Enter'] })
+    expect(t.pressed()).toEqual(['C-c'])
+    expect(t.told()).toEqual([])
   })
 
   it('claude: a teammate\'s typed behind another, its Enter not in at the stop, stays in the box: read once, on its own, before the next message', async () => {
@@ -205,27 +212,49 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     const second = expect.stringContaining('The cleanup leaves workers running.')
     expect(t.read()).toEqual([[HOLD], [first], [second], ['the next ask']])
     expect(t.sent()).toEqual([HOLD, first, second, 'the next ask'])
-    expect(t.pressed()).toEqual({ stops: 1, menu: [] })
+    expect(t.pressed()).toEqual(['C-c'])
     expect(t.told()).toEqual([])
   })
 
-  it('codex: a teammate\'s whose Enter is not in at the stop is cleared from its box, the turn going on: typed again, it is read once', async () => {
+  it('codex: a teammate\'s alone, its Enter not in at the stop, stays in the box: read once, on its own, before the next message', async () => {
     const t = await working('codex')
     await t.unsent('The review is in.')
     t.stop()
-    await until('it to be typed again, and sent', () => t.sent().length === 2 || null, 60_000, 50)
-    const [, theirs] = t.sent()
-    expect(theirs).toContain('The review is in.')
+    await t.idle()
+    await t.shown('it in the box still', 'The review is in.')
     expect(t.read()).toEqual([[HOLD]])
-    expect(t.pressed()).toEqual({ stops: 1, menu: [] })
-    // The turn still runs: the person stops it again, with nothing in the box.
-    t.stop()
-    await t.shown('the menu', 'Task is still running')
+    expect(t.sent()).toEqual([HOLD])
     t.say('the next ask')
-    await t.enter()
-    await until('the next ask to be read', () => t.read().at(-1)?.at(-1)?.includes('the next ask') || null, 60_000, 50)
+    await t.ended('the next ask')
+    const theirs = expect.stringContaining('The review is in.')
     expect(t.read()).toEqual([[HOLD], [theirs], ['the next ask']])
-    expect(t.pressed()).toEqual({ stops: 2, menu: ['Enter'] })
+    expect(t.sent()).toEqual([HOLD, theirs, 'the next ask'])
+    expect(t.pressed()).toEqual(['Escape'])
+    expect(t.told()).toEqual([])
+  })
+
+  it('codex: a teammate\'s waits and the person has words in the box: the stop presses no key and says why, and one after they are cleared puts it back', async () => {
+    const t = await working('codex')
+    const theirs = await t.teammate('The review is in.')
+    await t.keys('-l', 'my draft')
+    await t.shown('the draft', '› my draft')
+    t.stop()
+    await until('the person to be told', () => t.told().length || null, 60_000, 50)
+    expect(t.told()).toEqual([expect.stringMatching(/^Codex didn't stop: its prompt has unsent text\./)])
+    expect(t.pressed()).toEqual([])
+    expect(t.read()).toEqual([[HOLD]])
+    // As the person is told to: cleared in its terminal, where the turn goes on, then stopped again.
+    await t.keys('C-c')
+    await t.shown('the box empty', '› Ask Codex to do anything')
+    t.stop()
+    await t.shown('the teammate\'s words back in the box', `› ${theirs.split('\n')[0]}`)
+    await t.idle()
+    t.say('the next ask')
+    await t.ended('the next ask')
+    expect(t.read()).toEqual([[HOLD], [theirs], ['the next ask']])
+    expect(t.sent()).toEqual([HOLD, theirs, theirs, 'the next ask'])
+    expect(t.pressed()).toEqual(['C-c', 'C-c'])
+    expect(t.told()).toHaveLength(1)
   })
 
   it('codex: the person\'s own waiting message, back in its box, is never sent by itself; their next message goes in behind it', async () => {
@@ -233,13 +262,6 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     t.say('my own ask')
     await until('the engine to hold it', () => t.sent().length === 2 || null, 30_000, 50)
     t.stop()
-    await t.shown('the menu', 'Task is still running')
-    // With nothing of Harness's in the box, a message waits for the menu 15 s, then is refused, and the person told.
-    t.say('sent under the menu')
-    await until('the person to be told', () => t.told().length || null, 60_000, 50)
-    expect(t.told()).toEqual([expect.stringMatching(/^Codex isn't showing its prompt; .* then send the message again\.$/)])
-    expect(t.pressed()).toEqual({ stops: 1, menu: [] })
-    await t.enter()
     await t.shown('their words back in the box', '› my own ask')
     await t.idle()
     expect(t.read()).toEqual([[HOLD]])
@@ -249,6 +271,7 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     await t.ended('my own askthe next ask')
     expect(t.read()).toEqual([[HOLD], ['my own askthe next ask']])
     expect(t.sent()).toEqual([HOLD, 'my own ask', 'my own askthe next ask'])
-    expect(t.pressed()).toEqual({ stops: 1, menu: ['Enter'] })
+    expect(t.pressed()).toEqual(['C-c'])
+    expect(t.told()).toEqual([])
   })
 })
