@@ -1234,6 +1234,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     return [...rows, row]
   })
+  // The open turn's id, or null; declared before the composer, whose first draw reads it.
+  let open = null
+  /** Codex's working line, as 0.175.0 draws it; its spinner and seconds animate in the real one, and only the words count. */
+  const CODEX_WORKING = '\x1b[2m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m(1s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m'
   /** What the composer draws, row by row. */
   const composerLines = () => {
     if (bottom?.screen) return bottom.screen()
@@ -1247,7 +1251,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
       return [rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
-    const block = queuedAsk ? queuedLines() : []
+    // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
+    // 0.180.0, engines/codex/__fixtures__/stop-working-*), which the app's Stop reads before its key (#6069).
+    const block = queuedAsk ? queuedLines() : open ? [CODEX_WORKING, ''] : []
     if (queuedAsk?.view) return block
     const input = bottom?.dim ? '\x1b[2m› Ask Codex to do anything\x1b[0m'
       : text ? `\x1b[1m›\x1b[0m ${first}` : '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m'
@@ -1270,7 +1276,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const { questions, waiting, answered, view } = queuedAsk
     const mac = process.platform === 'darwin'
     const left = mac ? '⇧←' : 'shift+←', right = mac ? '⇧→' : 'shift+→', skip = mac ? '⌃]' : 'ctrl+]'
-    const lines = ['\x1b[2m•\x1b[0m \x1b[2mWorking\x1b[0m \x1b[2m(1s • \x1b[0;1mesc\x1b[0;2m to interrupt)\x1b[0m', '']
+    const lines = [CODEX_WORKING, '']
     if (answered.length) {
       // Wrapped two columns in where the pane is narrower than the header, as the 80-column capture shows it.
       const [head, ...wrap] = wrapWords('Messages to be submitted after next tool call (press esc to interrupt and send immediately)', columns() - 2)
@@ -1350,7 +1356,6 @@ export async function run(engine, config = {}, { native = false } = {}) {
   if (!lazySessionStart) await runHooks('SessionStart', { source: resumed ? 'resume' : 'startup' })
 
   let turn = 0
-  let open = null
   // The limit this conversation met last (`!limit`, Claude Code), for `/rate-limit-options`.
   let limited = null
   // The conversation came to this process by a resume: what `refuse-organization` and `refuse-history` refuse the turns of.
@@ -2288,6 +2293,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     turn++
     open = `turn-${turn}`
+    // Codex draws its working line as the turn starts.
+    if (engine === 'codex') draw()
     sayStatus('busy')
     const limit = /^!limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
     if (limit || broughtHere && refusesTurns) {
