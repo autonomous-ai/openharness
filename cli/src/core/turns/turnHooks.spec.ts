@@ -5,7 +5,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import { createSessionNormalizers } from '../transcripts/normalizers.js'
 import { noOtherStreams } from '../../testing/otherStreams.js'
 import { createTurnHooks, FIRST_STOP_MS, HOOK_SILENCE_MS, HOOKS_KEPT, STOP_HOOK_GRACE_MS, type TurnHookDeps } from './turnHooks.js'
-import { SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX } from '../../engines/kit/runningSubagents.js'
+import { SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX, WRITES_WAIT_MS } from '../../engines/kit/runningSubagents.js'
 import { engineHooks } from '../../engines/hooks.js'
 import { live as codexLive } from '../../engines/codex/live.js'
 import type { HookTurnContext } from '../../engines/facets/hooks.js'
@@ -1521,6 +1521,17 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
         expect(run.deps.emit).not.toHaveBeenCalled()
         await vi.advanceTimersByTimeAsync(0); ended(run)
         expect(lines(run.log)).toEqual(['[turn] s1 subagent count reset · no hook or progress in 10 min'])
+      })
+
+      it('a read that hangs for good: its turn ends after the wait, and the next turn at its own limit, with no other read', async () => {
+        const read = reads(), run = await silent()
+        read.mockReturnValue(new Promise(() => {}))
+        run.hooks.beat('s1'); await vi.advanceTimersByTimeAsync(WRITES_WAIT_MS); ended(run)
+        vi.mocked(run.deps.emit).mockClear()
+        run.prompt(3); run.start('b', 4); await run.stop(5, ['b']); open(run)
+        vi.advanceTimersByTime(SUBAGENT_TIMEOUT_MS)
+        run.hooks.beat('s1'); ended(run)
+        expect(read).toHaveBeenCalledOnce()
       })
 
       it.each<[string, (run: Awaited<ReturnType<typeof leading>>) => void]>([

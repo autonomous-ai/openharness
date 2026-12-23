@@ -54,7 +54,8 @@ export class RunningSubagents {
   private count = 0
   /** When a stop taken with none counted ran: a start its engine ran before, taken after, is its. */
   private countStopAt?: number
-  private reading = false
+  /** The read of their writes that has not ended: `waited` on, or `hung` past WRITES_WAIT_MS. */
+  private reading?: 'waited' | 'hung'
 
   constructor(private readonly now: () => number = () => Date.now()) {}
 
@@ -126,16 +127,21 @@ export class RunningSubagents {
    * Nothing was heard of them for SUBAGENT_TIMEOUT_MS. A subagent sends no hook while it works, but its transcript grows:
    * [settle] is given when the running ones last wrote, when that is within the limit, and nothing when none runs any
    * more. With none to read it is called at once; else after the read, which the caller does not wait on, one at a time.
+   * While one hangs past its wait no other starts, as each would hold one more of the process's few file threads: a
+   * later limit is told nothing, at once, or its turn would stay open for good.
    */
   atLimit(read: ((ids: string[]) => Promise<number | undefined>) | undefined, settle: (wroteAt?: number) => void): void {
-    if (this.reading) return
-    if (!read || !this.running.size) return settle()
-    this.reading = true
+    if (this.reading === 'waited') return
+    if (this.reading || !read || !this.running.size) return settle()
+    const ended = read([...this.running.keys()]).catch(() => undefined).finally(() => { this.reading = undefined })
+    this.reading = 'waited'
     let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), WRITES_WAIT_MS); timer.unref() })
-    void Promise.race([read([...this.running.keys()]), late]).catch(() => undefined).then((wroteAt) => {
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => { this.reading = 'hung'; resolve(undefined) }, WRITES_WAIT_MS)
+      timer.unref()
+    })
+    void Promise.race([ended, late]).then((wroteAt) => {
       clearTimeout(timer)
-      this.reading = false
       settle(wroteAt !== undefined && this.now() - wroteAt < SUBAGENT_TIMEOUT_MS ? wroteAt : undefined)
     }).catch((error) => { console.error('[turn] subagent limit failed:', errorKind(error)) })
   }

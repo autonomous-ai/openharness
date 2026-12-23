@@ -192,6 +192,41 @@ describe('the 10-minute limit', () => {
     expect(settle).toHaveBeenCalledTimes(2)
   })
 
+  // A hung stat holds a file thread of the process: four of them stall every file call it makes.
+  it('a read still hung after its time: no other starts, and each later limit is over at once', async () => {
+    const agents = new RunningSubagents(), settle = vi.fn(), read = vi.fn(() => new Promise<undefined>(() => {}))
+    agents.start('a', 1)
+    agents.atLimit(read, settle)
+    await vi.advanceTimersByTimeAsync(WRITES_WAIT_MS)
+    for (let limits = 1; limits <= 4; limits++) {
+      expect(settle).toHaveBeenCalledTimes(limits)
+      agents.atLimit(read, settle)
+    }
+    expect(settle.mock.calls.every(([wroteAt]) => wroteAt === undefined)).toBe(true)
+    expect(read).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['an answer', 'an error'])('a hung read that ends late, by %s, settles nothing, and the next limit reads again', async (end) => {
+    const agents = new RunningSubagents(), settle = vi.fn()
+    let answer!: (at: number) => void, fail!: (error: Error) => void
+    const hung = new Promise<number>((resolve, reject) => { answer = resolve; fail = reject })
+    const read = vi.fn(async (): Promise<number> => Date.now()).mockReturnValueOnce(hung)
+    agents.start('a', 1)
+    agents.atLimit(read, settle)
+    await vi.advanceTimersByTimeAsync(WRITES_WAIT_MS)
+    agents.atLimit(read, settle)
+    expect(read).toHaveBeenCalledOnce()
+    if (end === 'an answer') answer(Date.now())
+    else fail(new Error('gone'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(settle.mock.calls.map(([wroteAt]) => wroteAt)).toEqual([undefined, undefined])
+    agents.atLimit(read, settle)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(settle).toHaveBeenLastCalledWith(Date.now())
+  })
+
   it('an end that throws is logged by its kind, and the next limit reads again', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const agents = new RunningSubagents(), read = vi.fn(async () => undefined)
