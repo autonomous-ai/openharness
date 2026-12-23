@@ -1278,11 +1278,14 @@ class TerminalSession extends ChangeNotifier {
     if (!acceptsInput) return false;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
+    // Taken now: what lands while this is on its way out goes with the next one.
+    final attached = _attached;
+    _attached = false;
     final messageId = sent?.begin(
       machineId,
       agentId,
       content,
-      attached: _attached,
+      attached: attached,
     );
     var left = false;
     try {
@@ -1294,10 +1297,9 @@ class TerminalSession extends ChangeNotifier {
         if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
       });
     } finally {
-      if (left) {
-        _attached = false;
-      } else if (messageId != null) {
-        sent?.notSent(messageId);
+      if (!left) {
+        _attached |= attached;
+        if (messageId != null) sent?.notSent(messageId);
       }
     }
     return left;

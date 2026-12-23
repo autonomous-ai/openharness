@@ -384,9 +384,8 @@ class MachineState {
   /// went nowhere while it was down. What Find asks before asking again (`_listStillCurrent`).
   DateTime? agentsListedAt;
 
-  /// Back since it last listed its agents: what no word came of is looked for once it has
-  /// ([AppNotifier._lookForSentMessages]).
-  bool _sentMessagesDue = false;
+  /// When it came back; null once its list of agents was read since ([AppNotifier._lookForSentMessages]).
+  DateTime? _backAt;
 
   AgentLoadStatus agentLoadStatus = AgentLoadStatus.idle;
   bool agentsRefreshing = false;
@@ -6329,9 +6328,10 @@ class AppNotifier extends ChangeNotifier {
   /// [machine] has listed its agents: each conversation is read under the session the list names. Before the list
   /// an agent may have none, and a message that could not be looked for reads as one that is not there.
   void _lookForSentMessages(MachineState machine) {
-    if (!machine._sentMessagesDue) return;
-    machine._sentMessagesDue = false;
-    sentMessages.reconnected(machine.machine.machineId);
+    final backAt = machine._backAt;
+    if (backAt == null) return;
+    machine._backAt = null;
+    sentMessages.reconnected(machine.machine.machineId, backAt);
   }
 
   void _replaceAgents(MachineState machine, List<Agent> agents) {
@@ -10340,7 +10340,7 @@ class AppNotifier extends ChangeNotifier {
       _pool?[machineId]?.wake('reported online');
       if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
         _accounts?.machineConnected(machineId);
-        machine._sentMessagesDue = true;
+        machine._backAt = syncClock();
       }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {

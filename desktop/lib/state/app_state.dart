@@ -597,8 +597,8 @@ class MachineState {
   /// (`AppNotifier._openStartedChild`), never on a restore.
   bool agentsListedOnce = false;
 
-  /// It came back, and its list of agents has not been read since ([AppNotifier._lookForSentMessages]).
-  bool _sentMessagesDue = false;
+  /// When it came back; null once its list of agents was read since ([AppNotifier._lookForSentMessages]).
+  DateTime? _backAt;
   AgentLoadStatus agentLoadStatus = AgentLoadStatus.idle;
   bool agentsRefreshing = false;
   String? agentsLoadError;
@@ -5162,9 +5162,10 @@ class AppNotifier extends ChangeNotifier {
   /// [machine]'s agents were just listed. Before that a new agent has no conversation here, and what it was sent would
   /// read as never sent.
   void _lookForSentMessages(MachineState machine) {
-    if (!machine._sentMessagesDue || machine.nodeOnline != true) return;
-    machine._sentMessagesDue = false;
-    sentMessages.reconnected(machine.machine.machineId);
+    final backAt = machine._backAt;
+    if (backAt == null || machine.nodeOnline != true) return;
+    machine._backAt = null;
+    sentMessages.reconnected(machine.machine.machineId, backAt);
   }
 
   void _openMessageBoxes(String machineId, String agentId) {
@@ -5362,7 +5363,7 @@ class AppNotifier extends ChangeNotifier {
         readUsage: false,
       ),
     );
-    machine._sentMessagesDue = true;
+    machine._backAt = clock.now();
     unawaited(_loadMachineData(machine, force: true));
     // An install this socket was carrying when it dropped went on without it
     // (the daemon never heard the socket go); its outcome is in the list, so
@@ -19124,7 +19125,7 @@ class AppNotifier extends ChangeNotifier {
       if (!machine.isLocalMachine) _connectionOf(machineId)?.wake('online');
       if (wasOnline == false) {
         // A connection stays up through its computer's restart, and the list can say it is back before `node_status`.
-        machine._sentMessagesDue = true;
+        machine._backAt = clock.now();
         _markSessionsUnreachable(
           machine,
           'Harness reconnected; restoring terminal…',

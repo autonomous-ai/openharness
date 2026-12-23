@@ -294,7 +294,7 @@ void main() {
       for (final text in ['one', 'two', 'three']) box.send(text),
     ];
     box.type('next');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([]);
     expect(box.text, 'one\n\ntwo\n\nthree\n\nnext');
     expect(app.line, (text: kMayNotHaveBeenSent, error: true));
@@ -317,7 +317,7 @@ void main() {
     String lost(String text) {
       box.replace('');
       final id = box.send(text);
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       app.read([]);
       expect(box.text, text);
       return id;
@@ -348,7 +348,7 @@ void main() {
       app.after(1000);
       box.send('yes');
       app.after(1000);
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       app.read([app.asked('yes')]);
       expect(box.text, 'yes');
       box.replace('');
@@ -487,7 +487,7 @@ void main() {
     final [sent, refused, waiting, unknown] = [
       for (final text in ['one', 'two', 'three', 'four']) box.send(text),
     ];
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.hear(sent, 'sent');
     app.hear(refused, 'refused', _words);
     app.hear(waiting, 'waiting', 'It waits for the turn to end.');
@@ -505,7 +505,7 @@ void main() {
 
   _run("a refusal wins over a line that was another app's", (app) {
     final id = app.send('yes');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([app.asked('yes')]);
     expect(app.sent.returned('m', 'a'), isNull);
     app.hear(id, 'refused', _words);
@@ -514,14 +514,14 @@ void main() {
   });
 
   _run('one read per agent after a lost connection', (app) {
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     expect(app.reads, isEmpty);
     app.send('one');
     app.send('two');
     app.send('three', agent: 'b');
     app.sent.begin('n', 'c', 'four');
     app.hear(app.send('five', agent: 'd'), 'sent');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     expect(app.reads, ['m/a', 'm/b']);
     app.read([app.asked('one')]);
     app.read([]);
@@ -533,16 +533,16 @@ void main() {
 
   _run('a failed read gives it back', (app) {
     final box = _Box(app)..send('one');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read(null);
     expect(box.text, 'one');
     expect(app.line, (text: kMayNotHaveBeenSent, error: true));
 
     // Nobody answered for it yet: the next connection's read may find it.
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([]);
     expect(box.text, 'one');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([app.asked('one')]);
     expect(box.text, '');
     expect(app.line, isNull);
@@ -558,7 +558,7 @@ void main() {
     String lost(String text) {
       box.replace('');
       final id = box.send(text);
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       app.read([]);
       expect(box.text, text);
       return id;
@@ -571,7 +571,7 @@ void main() {
     // It waits anew, and its first copy's line is its line too.
     app.after(1900);
     expect(app.line, isNull);
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([app.asked('one', const Duration(seconds: 6))]);
     expect(box.text, '');
 
@@ -683,7 +683,7 @@ void main() {
     // Sent again after no answer, it keeps its id through a send that fails.
     box.replace('');
     final id = box.send('two');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([]);
     app.sent.notSent(box.send());
     expect(box.text, 'two');
@@ -738,7 +738,7 @@ void main() {
     app.hear(box.send('one'), 'refused', _words);
     final id = box.send('two');
     app.hear(app.send('three', agent: 'b'), 'refused', _words);
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.sent.agentGone('m', 'a');
     expect(box.text, '');
     expect(app.line, isNull);
@@ -768,7 +768,7 @@ void main() {
 
   _run('an answer that comes after the app let it go does nothing', (app) {
     final box = _Box(app)..send('one');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.sent.dispose();
     app.read([]);
     expect(app._time.pendingTimers, isEmpty);
@@ -798,7 +798,7 @@ void main() {
     final box = _Box(app)..type('one');
     box.send();
     expect(box.text, '');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.after(3000);
     expect(app.reads, isEmpty);
     expect(app.line, isNull);
@@ -985,7 +985,7 @@ void main() {
     const waits = 'It waits for the turn to end.';
     final box = _Box(app);
     final first = box.send('one'), second = box.send('two');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([]);
     box.type('\n\nnext');
     expect(box.text, 'one\n\ntwo\n\nnext');
@@ -1008,7 +1008,7 @@ void main() {
     // What the person changed is theirs, and stays.
     box.replace('');
     final changed = box.send('three');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([]);
     box.type(' more');
     app.hear(changed, 'waiting', waits);
@@ -1032,9 +1032,9 @@ void main() {
     expect(app.line, isNull);
 
     final found = box.send('two');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([app.asked('two')]);
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.hear(found, 'unknown', _words);
     expect(app.reads, hasLength(1));
     expect(box.text, '');
@@ -1044,7 +1044,7 @@ void main() {
   _run('changed while it is looked for, and found: its line goes', (app) {
     final box = _Box(app);
     final id = box.send('one');
-    app.sent.reconnected('m');
+    app.sent.reconnected('m', app.now);
     app.read([]);
     app.hear(id, 'unknown', _words);
     box.type(' more');
@@ -1060,7 +1060,7 @@ void main() {
     final box = _Box(app);
     String deleted(String text) {
       final id = box.send(text);
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       app.read([]);
       expect(box.text, text);
       box.replace('');
@@ -1171,22 +1171,22 @@ void main() {
 
       // Nor one that was found, its outcome never heard.
       app.send('go on');
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       reply('go on');
       expect(app.sent.returned('m', 'a'), isNull);
       app.after(60000);
       app.send('go on');
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       reply('go on');
       expect(app.sent.returned('m', 'a'), 'go on');
       app.hear(app.send('go on'), 'sent');
 
       // It stays its own: Harness has it after all, and nobody hears it go.
       final found = app.send('ok');
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       reply('ok');
       app.hear(found, 'waiting');
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       reply('ok');
       expect(app.sent.returned('m', 'a'), isNull);
     },
@@ -1198,7 +1198,7 @@ void main() {
     app.hear(app.send('one'), 'refused', _words);
     for (var i = 0; i < SentMessages.maxPerAgent; i++) {
       app.send('$i');
-      app.sent.reconnected('m');
+      app.sent.reconnected('m', app.now);
       app.read([app.asked('$i')]);
     }
     expect(app.sent.returned('m', 'a'), 'one');

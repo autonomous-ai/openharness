@@ -1767,20 +1767,18 @@ class TerminalSession extends ChangeNotifier {
   /// Put in the agent's own prompt since the last line went: the next message goes with it.
   Attached? _attached;
 
-  void _lineSent() {
-    _attached = null;
-    onLineSent?.call();
-  }
-
   Future<bool> sendComposerText(String text) async {
     if (!acceptsInput) return false;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
+    // Taken now: what lands while this is on its way out goes with the next one.
+    final attached = _attached;
+    _attached = null;
     final messageId = sent?.begin(
       machineId,
       agentId,
       content,
-      attached: _attached,
+      attached: attached,
     );
     var left = false;
     try {
@@ -1792,9 +1790,10 @@ class TerminalSession extends ChangeNotifier {
       });
     } finally {
       if (left) {
-        _lineSent();
-      } else if (messageId != null) {
-        sent?.notSent(messageId);
+        onLineSent?.call();
+      } else {
+        _attached ??= attached;
+        if (messageId != null) sent?.notSent(messageId);
       }
     }
     return left;
@@ -2095,7 +2094,10 @@ class TerminalSession extends ChangeNotifier {
       );
     }
     if (!acceptsInput || data.isEmpty) return;
-    if (data.contains('\r')) _lineSent();
+    if (data.contains('\r')) {
+      _attached = null;
+      onLineSent?.call();
+    }
     data = _spendArmedControl(data);
     final bytes = utf8.encode(data);
     final isBoundary =

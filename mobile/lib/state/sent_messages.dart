@@ -307,12 +307,15 @@ class SentMessages extends ChangeNotifier {
     _changed(agent);
   }
 
-  /// The computer is back: what nobody answered for is looked for once.
-  void reconnected(String machineId) {
+  /// The computer came back at [backAt]: what was sent before and nobody answered for is looked for once. One sent since
+  /// may still wait for a turn to end, with no line yet.
+  void reconnected(String machineId, DateTime backAt) {
     for (final agent in _agents.values.toList()) {
       if (agent.key.machineId != machineId) continue;
       for (final message in agent.messages) {
-        if (!message.heard && !message.gone) message.look = _Look.next;
+        if (!message.heard && !message.gone && !message.at.isAfter(backAt)) {
+          message.look = _Look.next;
+        }
       }
       unawaited(_read(agent));
     }
