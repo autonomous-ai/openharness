@@ -322,11 +322,16 @@ export function sessionInputDeps(
     inject: (id, text, delivery) => deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold)),
     injectCommand: (id, line) => deviceInput().legacyWrite(id, () => writeMessage(id, line, commandHold)),
     // An Agent Messages turn waits for a ready composer, and for its mailbox to still want it written.
-    injectTeam: (id, text, deliveryId) => deviceInput().legacyWrite(id, async () => {
-      if (!resolve(id)) return terminalActionNotStarted('team_waiting_unavailable')
-      return writeMessage(id, text, (_session, screen) => paneHold(screen)
-        ?? (deliveries.canWrite(deliveryId) ? null : 'team_waiting_control'))
-    }),
+    injectTeam: (id, text, deliveryId) => {
+      // A Stop since it was asked for, nothing typed yet, sends it back to its mailbox. Asked last in the hold, right after
+      // which the writer takes its own: nothing is awaited between the two.
+      const going = left.going(id)
+      return deviceInput().legacyWrite(id, async () => {
+        if (!resolve(id)) return terminalActionNotStarted('team_waiting_unavailable')
+        return writeMessage(id, text, (_session, screen) => paneHold(screen)
+          ?? (deliveries.canWrite(deliveryId) && going() ? null : 'team_waiting_control'))
+      })
+    },
     sendKey: (id, key, allowed) => deviceInput().legacyWrite(id, () => keyTerminalAction(id, key, allowed)),
     left: {
       look: (agentId) => deviceInput().legacyWrite(agentId, () => left.look(agentId)),
