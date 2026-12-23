@@ -17,12 +17,13 @@ class _App {
   _App(this._time);
 
   final FakeAsync _time;
-  bool answers = true;
+  bool answers = true, asking = false;
   final reads = <String>[];
   final _pending = <Completer<ConversationEnd?>>[];
 
   late final sent = SentMessages(
     answers: (_) => answers,
+    asking: (machineId, agentId) => asking && '$machineId/$agentId' == 'm/a',
     readEnd: (machineId, agentId) {
       reads.add('$machineId/$agentId');
       final read = Completer<ConversationEnd?>();
@@ -733,6 +734,104 @@ void main() {
     expect(app.line, isNull);
   });
 
+  _run("Enter in the agent's terminal takes the line of what was left there", (
+    app,
+  ) {
+    final box = _Box(app);
+    final first = box.send('one'), second = box.send('two');
+    app.hear(first, 'in_prompt', _words);
+    app.hear(second, 'in_prompt', _words);
+    app.sent.entered('m', 'b');
+    expect(app.line, (text: _words, error: true));
+    // It answers the open question.
+    app.asking = true;
+    app.sent.entered('m', 'a');
+    expect(app.line, (text: _words, error: true));
+    app.asking = false;
+    app.sent.entered('m', 'a');
+    expect(app.line, isNull);
+    expect(box.text, '');
+
+    // What was refused is in the box, changed by the person or not.
+    app.hear(box.send('three'), 'refused', _words);
+    app.sent.entered('m', 'a');
+    expect(app.line, (text: _words, error: true));
+    box.type(' more');
+    app.sent.entered('m', 'a');
+    expect(app.line, (text: _words, error: true));
+    expect(box.text, 'three more');
+    expect(app.reads, isEmpty);
+  });
+
+  _run("a turn's end looks for what was left in the agent's prompt", (app) {
+    final box = _Box(app);
+    void ends(ConversationEnd? end) {
+      app.after(1000);
+      app.reads.clear();
+      app.sent.turnEnded('m', 'a');
+      expect(app.reads, ['m/a']);
+      app.read(end);
+      expect(app.reads, ['m/a'], reason: 'once');
+    }
+
+    final first = box.send('one'), second = box.send('two');
+    app.hear(first, 'in_prompt', _words);
+    app.hear(second, 'in_prompt', 'The second.');
+    ends(null);
+    expect(app.line, (text: 'The second.', error: true));
+    ends([app.asked('one', const Duration(minutes: 1)), app.asked('other')]);
+    expect(app.line, (text: 'The second.', error: true));
+    ends([app.asked('two')]);
+    expect(app.line, (text: _words, error: true));
+    expect(box.text, '');
+    ends([(ask: 'one', at: app.now, dated: false)]);
+    expect(app.line, isNull);
+    expect(box.text, '');
+  });
+
+  _run("a turn's end reads nothing where nothing was left in the prompt", (
+    app,
+  ) {
+    final box = _Box(app);
+    app.sent.turnEnded('m', 'a');
+    box.send('one');
+    app.sent.turnEnded('m', 'a');
+    app.hear(box.send('two'), 'refused', _words);
+    app.sent.turnEnded('m', 'a');
+    box.type(' more');
+    app.sent.turnEnded('m', 'a');
+    expect(app.line, (text: _words, error: true));
+    app.hear(app.send('three', agent: 'b'), 'in_prompt', _words);
+    app.sent.turnEnded('m', 'a');
+    expect(app.reads, isEmpty);
+  });
+
+  _run("the line of the same words sent before is not what was left's", (app) {
+    final box = _Box(app);
+    void ends(ConversationEnd end) {
+      app.after(1000);
+      app.sent.turnEnded('m', 'a');
+      app.read(end);
+    }
+
+    // One with no time of its own.
+    app.hear(box.send('yes'), 'sent');
+    app.after(1000);
+    app.hear(box.send('yes'), 'in_prompt', _words);
+    ends([(ask: 'yes', at: app.now, dated: false)]);
+    expect(app.line, (text: _words, error: true));
+    app.sent.turnStarted('m', 'a');
+
+    // One typed after the second was sent.
+    final first = box.send('go on'), second = box.send('go on');
+    app.hear(first, 'sent');
+    app.hear(second, 'in_prompt', _words);
+    ends([app.asked('go on')]);
+    expect(app.line, (text: _words, error: true));
+    ends([app.asked('go on'), app.asked('go on')]);
+    expect(app.line, isNull);
+  });
+
   _run('a gone agent takes its messages and its text', (app) {
     final box = _Box(app);
     app.hear(box.send('one'), 'refused', _words);
@@ -816,14 +915,15 @@ void main() {
     (app) {
       app.hear(app.send('one', attached: Attached.picture), 'refused', _words);
       expect(app.line, (
-        text: "$_words The picture didn't come back. Check the agent's prompt.",
+        text:
+            "$_words The picture may still be in the agent's prompt. Check before adding it again.",
         error: true,
       ));
       app.hear(app.send('two', attached: Attached.file), 'unknown');
       app.read([]);
       expect(
         app.line?.text,
-        "$kMayNotHaveBeenSent The file didn't come back. Check the agent's prompt.",
+        "$kMayNotHaveBeenSent The file may still be in the agent's prompt. Check before adding it again.",
       );
       // It is in the agent's prompt, with the text.
       app.hear(

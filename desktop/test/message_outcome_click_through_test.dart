@@ -31,15 +31,22 @@ typedef _Json = Map<String, dynamic>;
 const _text = 'also update the changelog';
 
 /// Harness's words, as `cli/src/lib/messageHolds.ts` says them: `messageHoldText`, `messageWaitsText` and
-/// `messageWithheldText`, its longest.
+/// `messageWithheldText`.
 const _refusal =
     'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.';
 const _waits =
     'Claude Code asked for permission just as your message was typed. Answer it, and your message is sent.';
 const _inPrompt =
-    "Claude Code asked you a question just as your message was typed, so it was not sent; it waits in Claude Code's "
-    'prompt. Answer the question in the app or in its terminal, then press Enter in its terminal to send the message, '
+    'Not sent: Claude Code asked you a question first. Answer it, then press Enter in its terminal to send your message, '
     'or clear it there.';
+
+/// The longest each of the two says: the first is the longest a person gets.
+const _longestRefusal =
+    'Claude Code is searching its prompt history (ctrl+r), where Enter would send an earlier prompt. Close it with '
+    'ctrl+c in its terminal, then send the message again.';
+const _longestInPrompt =
+    'Not sent: Claude Code opened another screen first. Finish it in its terminal, then press Enter there to send your '
+    'message, or clear it.';
 
 /// And for one it can't confirm (`cli/src/lib/sessionInput.ts`).
 const _unsure =
@@ -212,6 +219,9 @@ class _Desk {
   /// Every `message` the computer was sent, in order.
   final sent = <_Json>[];
 
+  /// What was typed in the terminals, a string for each time keys went.
+  final keys = <String>[];
+
   /// While set, a message is still on its way out.
   Completer<bool>? leaving;
 
@@ -298,6 +308,9 @@ class _Desk {
         return true;
       },
       sendBinary: (frame) async {
+        if (frame.kind == TerminalBinaryKind.input) {
+          keys.add(utf8.decode(frame.bytes));
+        }
         final pasted = switch (frame.kind) {
           TerminalBinaryKind.pasteFile => 'terminal_paste_file_result',
           TerminalBinaryKind.imagePaste => 'terminal_paste_image_result',
@@ -371,6 +384,39 @@ class _Desk {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await settle();
   }
+
+  /// Enter in the terminal: [key], with ⌥ held for a new line.
+  Future<void> enterInTerminal({
+    LogicalKeyboardKey key = LogicalKeyboardKey.enter,
+    bool newLine = false,
+  }) async {
+    await tester.tapAt(
+      tester.getTopLeft(find.byType(TerminalView)) + const Offset(40, 40),
+    );
+    await wait(400);
+    expect(keyboardInTerminal, isTrue);
+    keys.clear();
+    if (newLine) await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(key);
+    if (newLine) await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await settle();
+    expect(keys, [newLine ? '\x1b\r' : '\r']);
+  }
+
+  /// `a1` asks the person something, in the middle of its turn.
+  Future<void> asks() => event('commander_question', 'a1', {
+    'requestId': 'q1',
+    'questions': [
+      {
+        'key': 'k',
+        'q': 'Which changelog?',
+        'options': ['The app', 'The CLI'],
+      },
+    ],
+  });
+
+  Future<void> answered() =>
+      event('commander_question_close', 'a1', {'requestId': 'q1'});
 
   /// Types [text] and sends it: the message the computer got.
   Future<_Json> send(String text) async {
@@ -726,6 +772,80 @@ void main() {
     await desk.event('turn_started', 'a1', const {});
     desk.expectNoLine();
     expect(desk.box, 'next');
+    await desk.close();
+  });
+
+  for (final (name, key) in [
+    ('Enter', LogicalKeyboardKey.enter),
+    ("the number keys' Enter", LogicalKeyboardKey.numpadEnter),
+  ]) {
+    testWidgets(
+      "left in the agent's prompt by a question mid-turn: $name in its terminal takes the line, not the one that answers",
+      (tester) async {
+        final desk = _Desk(tester);
+        await desk.open();
+        await desk.event('turn_started', 'a1', const {});
+        final message = await desk.send(_text);
+        await desk.asks();
+        await desk.outcome(message, 'in_prompt', _inPrompt);
+        desk.expectLine(_inPrompt);
+
+        await desk.enterInTerminal(key: key);
+        desk.expectLine(_inPrompt);
+        await desk.answered();
+        desk.expectLine(_inPrompt);
+        await desk.enterInTerminal(newLine: true);
+        desk.expectLine(_inPrompt);
+
+        // It joins the turn that runs: none starts, and the computer says nothing more.
+        await desk.enterInTerminal(key: key);
+        desk.expectNoLine();
+        expect(desk.box, '');
+        expect(desk.computer.tails, isEmpty);
+        await desk.close();
+      },
+    );
+  }
+
+  testWidgets(
+    "left in the agent's prompt, and Enter pressed at another computer: the turn's end looks for it once",
+    (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.event('turn_started', 'a1', const {});
+      final message = await desk.send(_text);
+      await desk.asks();
+      await desk.outcome(message, 'in_prompt', _inPrompt);
+      await desk.answered();
+
+      await desk.event('turn_ended', 'a1', const {});
+      expect(desk.computer.tails, ['s-a1']);
+      desk.expectLine(_inPrompt);
+      expect(desk.box, '');
+
+      desk.computer.conversation.add((ask: _text, ago: Duration.zero));
+      await desk.event('turn_ended', 'a1', const {});
+      expect(desk.computer.tails, ['s-a1', 's-a1']);
+      desk.expectNoLine();
+      expect(desk.box, '');
+
+      await desk.event('turn_ended', 'a1', const {});
+      expect(desk.computer.tails, hasLength(2));
+      await desk.close();
+    },
+  );
+
+  testWidgets("a refused message's line stays through Enter and a turn's end", (
+    tester,
+  ) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    await desk.outcome(await desk.send(_text), 'refused', _refusal);
+    await desk.enterInTerminal();
+    await desk.event('turn_ended', 'a1', const {});
+    desk.expectLine(_refusal);
+    expect(desk.box, _text);
+    expect(desk.computer.tails, isEmpty);
     await desk.close();
   });
 
@@ -1331,8 +1451,10 @@ void main() {
   testWidgets('the longest words are not cut', (tester) async {
     final desk = _Desk(tester);
     await desk.open(width: 320);
-    await desk.outcome(await desk.send(_text), 'in_prompt', _inPrompt);
-    await desk.expectInReach(_inPrompt);
+    await desk.outcome(await desk.send('one'), 'in_prompt', _longestInPrompt);
+    await desk.expectInReach(_longestInPrompt);
+    await desk.outcome(await desk.send(_text), 'refused', _longestRefusal);
+    await desk.expectInReach(_longestRefusal);
     await desk.close();
   });
 
@@ -1346,13 +1468,13 @@ void main() {
         await desk.open(width: width, height: height, compact: true);
         final message = await desk.send(_text);
         await desk.type(text);
-        await desk.outcome(message, 'in_prompt', _inPrompt);
-        await desk.expectInReach(_inPrompt);
-        expect(desk.box, text);
+        await desk.outcome(message, 'refused', _longestRefusal);
+        await desk.expectInReach(_longestRefusal);
+        expect(desk.box, '$_text\n\n$text');
 
         // Sent from there, a long one has its lines again.
         await desk.enter();
-        expect(desk.sent.last['content'], text);
+        expect(desk.sent.last['content'], '$_text\n\n$text');
         desk.expectNoLine();
         await desk.type(text);
         expect(

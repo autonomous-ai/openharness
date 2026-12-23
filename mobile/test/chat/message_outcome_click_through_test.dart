@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -15,9 +16,11 @@ import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 
 import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
@@ -36,15 +39,22 @@ const _waits =
 const _notConfirmed =
     'The message delivery could not be confirmed. Check the agent before trying again.';
 
-/// `messageWithheldText`'s longest, for Claude Code.
 const _inPrompt =
-    'Claude Code asked you a question just as your message was typed, so it was not sent; it waits in '
-    "Claude Code's prompt. Answer the question in the app or in its terminal, then press Enter in its "
-    'terminal to send the message, or clear it there.';
+    'Not sent: Claude Code asked you a question first. Answer it, then press Enter in its terminal to '
+    'send your message, or clear it there.';
+
+/// The longest refusal of a message from here, for Claude Code.
+const _longestRefusal =
+    'Claude Code is searching its prompt history (ctrl+r), where Enter would send an earlier prompt. '
+    'Close it with ctrl+c in its terminal, then send the message again.';
 
 /// The app's own.
 const _waiting = 'Waiting to send';
 const _mayNotBeSent = 'This may not have been sent. Check the agent first.';
+const _pictureLeft =
+    "The picture may still be in the agent's prompt. Check before adding it again.";
+const _fileLeft =
+    "The file may still be in the agent's prompt. Check before adding it again.";
 
 /// Ids this phone gave no message.
 const _anotherId = '0b9d6a52-3f0e-4c1b-9a55-6c2f1d7e8a01';
@@ -150,6 +160,9 @@ class _Phone {
   })
   _voice = edgeVoice();
 
+  /// What was typed in the terminals, a string for each time keys went.
+  final List<String> keys = [];
+
   /// What the conversation's end holds when it is read, and how long before that it was asked.
   final List<({String ask, Duration ago})> conversation = [];
 
@@ -213,7 +226,12 @@ class _Phone {
         conn.frames.add((type, payload));
         return type != 'message' || (await leaving?.future ?? true);
       },
-      sendBinary: (_) async => true,
+      sendBinary: (frame) async {
+        if (frame.kind == TerminalBinaryKind.input) {
+          keys.add(utf8.decode(frame.bytes));
+        }
+        return true;
+      },
     );
     app.adoptSessionForTest(session);
     await goLive(session);
@@ -299,6 +317,60 @@ class _Phone {
 
   Future<void> turnStarts() =>
       _event('a', 'turn_started', {'userMessage': _text});
+
+  Future<void> turnEnds() => _event('a', 'turn_ended', const {});
+
+  /// The agent asks the person something, in the middle of its turn.
+  Future<void> asks() => _event('a', 'commander_question', {
+    'requestId': 'q1',
+    'questions': [
+      {
+        'key': 'k',
+        'q': 'Which changelog?',
+        'options': ['The app', 'The CLI'],
+      },
+    ],
+  });
+
+  Future<void> answered() =>
+      _event('a', 'commander_question_close', {'requestId': 'q1'});
+
+  Future<void> showsChat(bool chat) async {
+    await chatViewStore.setShowsChat('m', 'a', chat);
+    await frames(tester);
+  }
+
+  /// The keyboard comes up over the terminal, [press] is Enter there, and it goes down: over the mic, which it hides, is
+  /// the line. [bytes] went.
+  Future<void> inTerminal(
+    Future<void> Function() press, [
+    String bytes = '\r',
+  ]) async {
+    await tester.tapAt(
+      tester.getTopLeft(find.byType(TerminalView)) + const Offset(40, 60),
+    );
+    await frames(tester);
+    raiseKeyboard(tester);
+    await frames(tester);
+    keys.clear();
+    await press();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(keys, [bytes]);
+    await barKey('▾');
+    lowerKeyboard(tester);
+    await frames(tester);
+  }
+
+  /// The keyboard's own Return.
+  Future<void> keyboardReturn() =>
+      tester.testTextInput.receiveAction(TextInputAction.newline);
+
+  /// [label] on the bar over the keyboard.
+  Future<void> barKey(String label) async {
+    await tester.ensureVisible(find.text(label));
+    await tester.pump();
+    await tester.tap(find.text(label));
+  }
 
   /// The phone's line to the computer goes, and comes back with its terminal.
   Future<void> dropAndReconnect() async {
@@ -549,6 +621,84 @@ void main() {
       await phone.close();
     });
 
+    for (final (name, press) in [
+      ("the keyboard's Return", (_Phone phone) => phone.keyboardReturn()),
+      ("the bar's Enter", (_Phone phone) => phone.barKey('⏎')),
+    ]) {
+      testWidgets(
+        "left in the agent's prompt by a question mid-turn: $name in its terminal takes the line, not the one that answers",
+        (tester) async {
+          final phone = await open(tester);
+          await phone.turnStarts();
+          await phone.send(_text);
+          await phone.asks();
+          await phone.outcome('in_prompt', words: _inPrompt);
+          expect(phone.said, [_inPrompt]);
+
+          await phone.showsChat(false);
+          await phone.inTerminal(() => press(phone));
+          expect(find.text(_inPrompt), findsOneWidget);
+          await phone.answered();
+          await phone.inTerminal(() => phone.barKey('↵'), '\x1b\r');
+          expect(find.text(_inPrompt), findsOneWidget);
+
+          // It joins the turn that runs: none starts, and the computer says nothing more.
+          await phone.inTerminal(() => press(phone));
+          expect(find.text(_inPrompt), findsNothing);
+          await phone.showsChat(true);
+          expect(phone.said, isEmpty);
+          expect(phone.boxText, isEmpty);
+          expect(phone.reads, 0);
+          await phone.close();
+        },
+      );
+    }
+
+    testWidgets(
+      "left in the agent's prompt, and Enter pressed at another computer: the turn's end looks for it once",
+      (tester) async {
+        final phone = await open(tester);
+        await phone.turnStarts();
+        await phone.send(_text);
+        await phone.asks();
+        await phone.outcome('in_prompt', words: _inPrompt);
+        await phone.answered();
+        final before = phone.reads;
+
+        await phone.turnEnds();
+        expect(phone.reads - before, 1);
+        expect(phone.said, [_inPrompt]);
+        expect(phone.boxText, isEmpty);
+
+        phone.conversation.add((ask: _text, ago: Duration.zero));
+        await phone.turnEnds();
+        expect(phone.reads - before, 2);
+        expect(phone.said, isEmpty);
+        expect(phone.boxText, isEmpty);
+
+        await phone.turnEnds();
+        expect(phone.reads - before, 2);
+        await phone.close();
+      },
+    );
+
+    testWidgets(
+      "a refused message's line stays through Enter and a turn's end",
+      (tester) async {
+        final phone = await open(tester);
+        await phone.send(_text);
+        await phone.outcome('refused', words: _refused);
+        await phone.showsChat(false);
+        await phone.inTerminal(phone.keyboardReturn);
+        await phone.turnEnds();
+        await phone.showsChat(true);
+        expect(phone.said, [_refused]);
+        expect(phone.boxText, _text);
+        expect(phone.reads, 0);
+        await phone.close();
+      },
+    );
+
     testWidgets('stopped by the person: nothing', (tester) async {
       final phone = await open(tester);
       await phone.send(_text);
@@ -716,17 +866,19 @@ void main() {
       testWidgets(
         'the longest words are not cut, and Send stays in reach: $name',
         (tester) async {
+          const words = '$_longestRefusal $_pictureLeft';
           final phone = await open(tester, size: size, textScale: textScale);
+          await phone.attach();
           await phone.send(_text);
           await phone.type('one\ntwo\nthree\nfour\nfive\nsix\nseven');
           if (keyboard) {
             raiseKeyboard(tester);
             await frames(tester);
           }
-          await phone.outcome('in_prompt', words: _inPrompt);
-          expect(phone.said, [_inPrompt]);
+          await phone.outcome('refused', words: _longestRefusal);
+          expect(phone.said, [words]);
 
-          final line = find.text(_inPrompt);
+          final line = find.text(words);
           final screen =
               size.size.height - (keyboard ? size.keyboard : size.bottom);
           expect(
@@ -776,10 +928,7 @@ void main() {
       await phone.attach();
       await phone.send(_text);
       await phone.outcome('refused', words: _refused);
-      expect(
-        phone.said.join(' '),
-        "$_refused The picture didn't come back. Check the agent's prompt.",
-      );
+      expect(phone.said.join(' '), '$_refused $_pictureLeft');
       expect(phone.boxText, _text);
 
       // Said once: the next message left nothing behind.
@@ -790,10 +939,7 @@ void main() {
       await phone.attach(name: 'notes.md');
       await phone.send('two');
       await phone.outcome('refused', message: 2, words: _refused);
-      expect(
-        phone.said.join(' '),
-        "$_refused The file didn't come back. Check the agent's prompt.",
-      );
+      expect(phone.said.join(' '), '$_refused $_fileLeft');
 
       // In the prompt beside its text, it is where it should be.
       await phone.attach();
@@ -807,8 +953,7 @@ void main() {
       tester,
     ) async {
       final phone = await open(tester);
-      const left =
-          "$_refused The picture didn't come back. Check the agent's prompt.";
+      const left = '$_refused $_pictureLeft';
 
       // It lands while another message is on its way out.
       var leaving = phone.leaving = Completer();

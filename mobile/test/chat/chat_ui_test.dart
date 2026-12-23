@@ -36,6 +36,12 @@ const _refused =
     'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send '
     'the message again.';
 
+/// The longest line over the mic: a refusal's words (`messageHoldText`, cli/src/lib/messageHolds.ts), then the picture's.
+const _longest =
+    'Claude Code is searching its prompt history (ctrl+r), where Enter would send an earlier prompt. '
+    'Close it with ctrl+c in its terminal, then send the message again. '
+    "The picture may still be in the agent's prompt. Check before adding it again.";
+
 /// A computer whose line stays up while its Harness stops and starts.
 class _Conn extends EdgeConn {
   _Conn()
@@ -538,7 +544,7 @@ void main() {
         expect(find.text('Waiting to send'), findsOneWidget);
         expect(sending.micFace, VoiceMicFace.talk);
 
-        const words = '$_refused $_refused';
+        const words = _longest;
         await sending.refuse(words);
         expect(find.text('Waiting to send'), findsNothing);
         final said = tester.renderObject<RenderParagraph>(
@@ -570,7 +576,7 @@ void main() {
       final terminalWas = terminal();
       final lineWas = line('tap an answer · or say it');
 
-      const words = '$_refused $_refused';
+      const words = _longest;
       await sending.refuse(words);
       expect(line(words), lessThan(lineWas - 40));
       expect(
