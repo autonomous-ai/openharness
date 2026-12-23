@@ -685,6 +685,19 @@ describe('a harness on a home that is no longer listed', () => {
     expect(log()).toEqual([])
   })
 
+  it('one on System default\'s own home through a link: with no conversation yet, or with one written by the folder\'s real path, by the shell\'s own text', async () => {
+    const cx = home('codex', 'codex-work'), cl = home('claude', 'claude-work')
+    fixture.environment = { ...fixture.environment, CODEX_HOME: cx, CLAUDE_CONFIG_DIR: cl }
+    const codex = { ...row('codex', link(cx, 'codex-link')), transcriptPath: null }
+    const claude = { ...row('claude', link(cl, 'claude-link')), transcriptPath: null }
+    expect(await inItsHome(codex, 'restart')).toEqual({ ...codex, codexHome: cx })
+    expect(await inItsHome(claude, 'restart')).toEqual({ ...claude, claudeHome: cl })
+    // Codex writes its home's real path, whatever the link it was given: that path is right as it is.
+    const written = { ...codex, transcriptPath: join(cx, PLACE.codex) }
+    expect(await inItsHome(written, 'restart')).toEqual({ ...written, codexHome: cx })
+    expect(log()).toEqual([])
+  })
+
   it('one on a listed home, of either engine, is as it is, and nothing is logged', async () => {
     standard('claude'); standard('codex')
     const claude = row('claude', await listed(home('claude', 'a'))), cx = home('codex', 'cx')
