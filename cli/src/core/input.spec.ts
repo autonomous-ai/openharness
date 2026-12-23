@@ -187,6 +187,15 @@ describe('the session input controller\'s dependencies', () => {
     expect(two.calls).toEqual(['delivery settled d2'])
   })
 
+  it('tells the caller of a delivery though the device\'s listener throws, and logs no more than the kind', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const one = deps()
+    const { deps: given } = deps({ device: () => ({ ...one.deps.device()!, delivery: () => { throw new TypeError('words nobody may log') } }), deliveries: one.deps.deliveries })
+    sessionInputDeps(given, () => lock([])).onDelivery!({ ...delivery('d1'), sessionId: 'a1' })
+    expect(one.calls).toEqual(['delivery settled d1'])
+    expect(warn.mock.calls).toEqual([[expect.stringMatching(/^\[inject\] \S+ delivery not told to the device · TypeError$/)]])
+  })
+
   it('writes and keys through the device\'s pane lock', async () => {
     const { deps: given, calls } = deps()
     const wired = sessionInputDeps(given, () => lock(calls))

@@ -1,5 +1,12 @@
 /** What became of every message at a stop or an update, said once, before the controller goes (#6058). */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PaneInbox } from '../messages/inbox.js'
+import { Mailbox } from '../messages/mailbox.js'
+import { deliveryLine, type Message } from '../messages/model.js'
+import { MessageStore } from '../messages/store.js'
 import { appMessage } from '../testing/appMessage.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
@@ -151,7 +158,7 @@ describe('what waits when Harness stops (#6058)', () => {
   })
 })
 
-describe('a teammate\'s delivery gets nothing, wherever it is: its mailbox takes it back', () => {
+describe('a teammate\'s delivery that waits gets nothing: its mailbox takes it back', () => {
   it.each(DELIVERY_WAITS)('waiting %s', async (_how, engine, over, wait) => {
     const t = setup(engine, over())
     wait(t, () => { t.controller.submit('a1', 'from a teammate', 'team:1') })
@@ -183,47 +190,211 @@ describe('a teammate\'s delivery gets nothing, wherever it is: its mailbox takes
   })
 
   it.each([
-    ['taken', false, (paste: ReturnType<typeof pasting>) => paste.end(ok), ['keep a1 from a teammate']],
-    ['taken into a running turn', true, (paste: ReturnType<typeof pasting>) => paste.end(ok), []],
-    ['failed', false, (paste: ReturnType<typeof pasting>) => paste.fail(), ['keep a1 from a teammate']],
-  ] as const)('being pasted, then %s', async (_how, turnOpen, end, leftCalls) => {
+    ['taken', false, (paste: ReturnType<typeof pasting>) => paste.end(ok), { state: 'delivered' }, ['keep a1 from a teammate']],
+    ['taken into a running turn', true, (paste: ReturnType<typeof pasting>) => paste.end(ok), { state: 'delivered' }, []],
+    ['failed', false, (paste: ReturnType<typeof pasting>) => paste.fail(), { state: 'unknown', reason: 'dispatch_ambiguous' }, ['keep a1 from a teammate']],
+    ['withheld', false, (paste: ReturnType<typeof pasting>) => paste.end(withheld), { state: 'queued', reason: 'enter_withheld' }, ['stop a1']],
+    ['not over within ANSWER_WITHIN_MS', false, () => {}, { state: 'unknown', reason: 'dispatch_ambiguous' }, ['keep a1 from a teammate']],
+  ] as const)('being pasted, then %s: its mailbox is told so, and nobody else', async (_how, turnOpen, end, told, leftCalls) => {
     const t = setup(), paste = pasting(t)
     t.controller.setTurnOpen('a1', turnOpen)
     t.controller.submit('a1', 'from a teammate', 'team:1')
     await pass(0)
     const answered = t.controller.answerWaiting()
     end(paste)
+    await pass(ANSWER_WITHIN_MS)
     await answered
-    expect([t.ends(), t.errors, t.leftCalls]).toEqual([[], [], leftCalls])
+    expect(t.deliveries).toEqual([{ deliveryId: 'team:1', state: 'queued' }, { deliveryId: 'team:1', ...told }])
+    expect([t.errors, t.leftCalls, logged()]).toEqual([[], leftCalls, []])
     await after(t)
   })
 })
 
-describe('an agent\'s first task gets nothing: its row keeps it', () => {
+describe('a teammate\'s message over a restart, with its real mailbox', () => {
+  let root: string
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'restart-')) })
+  afterEach(() => { rmSync(root, { recursive: true, force: true }) })
+
+  /** One message in the mailbox, which goes on over the core's restart, as it does at an update. */
+  function posted(before: (t: Rig) => void) {
+    const store = new MessageStore(join(root, 'state')), inbox = new PaneInbox(join(root, 'inbox'))
+    let core: Rig
+    const mailbox = new Mailbox({
+      store, inbox, agent: () => ({ pane: '%1', session: 'a1', available: true, engine: 'codex' }),
+      deliver: (agentId, text, id) => { core.controller.submit(agentId, text, id) },
+      refused: () => null, ready: () => true, text: (_delivery, message) => message.text, changed: () => {},
+    })
+    const start = (): Rig => core = setup('codex', { onDelivery: (event) => { mailbox.observe(event) } })
+    const old = start()
+    before(old)
+    const message: Message = { id: 'm0000001', tabId: 'app', text: 'from a teammate', at: 1, from: { machineId: 'm1', agentId: 'lead', name: 'lead', engine: 'codex', machine: 'studio' }, to: [{ machineId: 'm1', agentId: 'a1', name: 'api' }] }
+    store.record(message)
+    const delivery = mailbox.accept(message, 'a1')
+    /** The new core is up, and the mailbox has met it: what it types. */
+    const restarted = async () => {
+      const fresh = start()
+      mailbox.takeBackAttempts()
+      mailbox.pump()
+      await pass(0)
+      return fresh.typed
+    }
+    return { old, delivery, inbox, restarted }
+  }
+
   it.each([
-    ['queued', (t: Rig) => { t.controller.setTurnOpen('a1', true) }, []],
+    ['pasted as the stop comes', ok, 'delivered', undefined],
+    ['pasted, its answer in doubt', terminalActionPossiblyExecuted('no answer'), 'delivered', undefined],
+    ['its Enter held back as the stop comes', withheld, 'failed', deliveryLine('ENTER_WITHHELD')],
+    ['its paste not over in time', null, 'delivered', deliveryLine('PANE_UNCONFIRMED')],
+  ] as const)('%s: typed once', async (_how, result, state, reason) => {
+    let paste!: ReturnType<typeof pasting>
+    const t = posted((old) => { paste = pasting(old) })
+    await pass(0)
+    const answered = t.old.controller.answerWaiting()
+    if (result) paste.end(result)
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    paste.end(ok)
+    await pass(0)
+    expect(t.old.typed).toEqual(['from a teammate'])
+    expect(await t.restarted()).toEqual([])
+    expect(t.delivery).toMatchObject({ state, ...(reason ? { reason } : {}) })
+    expect(t.inbox.waiting('%1', t.delivery.key)).toBe(false)
+  })
+
+  it('its Enter held back before the stop: typed once', async () => {
+    const t = posted((old) => { old.left.add('a1'); old.paste.mockImplementationOnce(async () => withheld) })
+    await pass(0)
+    await t.old.controller.answerWaiting()
+    expect(await t.restarted()).toEqual([])
+    expect(t.delivery).toMatchObject({ state: 'failed', reason: deliveryLine('ENTER_WITHHELD') })
+  })
+
+  it.each([
+    ['waiting', (old: Rig) => { old.paste.mockImplementation(async () => terminalActionNotStarted(LEFT_IN_BOX)) }],
+    ['its paste typing nothing as the stop comes', (old: Rig) => {
+      old.paste.mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, ANSWER_WITHIN_MS / 2, terminalActionNotStarted(LEFT_IN_BOX))))
+    }],
+  ] as const)('%s: typed after the restart, once', async (_how, before) => {
+    const t = posted(before)
+    await pass(0)
+    const answered = t.old.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect(t.old.typed).toEqual([])
+    expect(await t.restarted()).toEqual(['from a teammate'])
+  })
+})
+
+describe('an agent\'s first task, off its row to be typed', () => {
+  /** The row, which said typed as the task was handed over: each task it was given back. */
+  const row = (saved: () => Promise<boolean> = async () => true) => {
+    const back: string[][] = []
+    return { back, over: { untypeFirstTask: (id: string, text: string) => { back.push([id, text]); return saved() } } }
+  }
+  const task = '/loop the first task'
+
+  it.each([
+    ['queued', (t: Rig) => { t.controller.setTurnOpen('a1', true) }],
     ['behind another write', (t: Rig) => {
       t.paste.mockImplementation(async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED))
       t.controller.submit('a1', 'from a teammate', 'team:1')
-    }, []],
-    ['waiting for its pane', (t: Rig) => { t.paste.mockImplementation(async () => terminalActionNotStarted(OPENCLAW_NOT_READY)) }, []],
-    ['sent, its turn not seen', () => {}, ['keep a1 the first task']],
-  ] as const)('%s', async (_how, before, leftCalls) => {
-    const t = setup('openclaw')
+    }],
+    ['waiting for its pane', (t: Rig) => { t.paste.mockImplementation(async () => terminalActionNotStarted(OPENCLAW_NOT_READY)) }],
+    ['its paste typing nothing as the stop comes', (t: Rig) => {
+      t.paste.mockImplementationOnce(() => new Promise((resolve) => setTimeout(resolve, ANSWER_WITHIN_MS / 2, terminalActionNotStarted(OPENCLAW_NOT_READY))))
+    }],
+  ] as const)('%s: given back to its row, saved before the step is over', async (_how, before) => {
+    let saved = false
+    const { back, over } = row(() => new Promise((resolve) => setTimeout(() => { saved = true; resolve(true) }, 100)))
+    const t = setup('openclaw', over)
     before(t)
-    t.controller.submitFirstTask('a1', 'the first task')
+    t.controller.submitFirstTask('a1', task)
     await pass(0)
-    await t.controller.answerWaiting()
-    expect([t.ends(), t.errors, t.leftCalls, logged()]).toEqual([[], [], leftCalls, []])
+    const answered = t.controller.answerWaiting().then(() => saved)
+    await pass(ANSWER_WITHIN_MS)
+    expect(await answered).toBe(true)
+    expect(back).toEqual([['a1', task]])
+    expect([t.ends(), t.errors, t.leftCalls, logged()]).toEqual([[], [], [], []])
     await after(t)
+    expect(t.typed).toEqual([])
   })
 
-  it('handed over after the stop began: never typed', async () => {
-    const t = setup('openclaw')
+  it('waiting for its engine to be checked: given back', async () => {
+    const { back, over } = row(), t = setup('openclaw', { ...over, validateRuntime: () => never() })
+    t.controller.submitFirstTask('a1', task)
+    await pass(0)
     await t.controller.answerWaiting()
-    t.controller.submitFirstTask('a1', 'the first task')
+    expect(back).toEqual([['a1', task]])
+  })
+
+  it.each([
+    ['sent, its turn not seen', async () => ok, ['keep']],
+    ['being pasted, then taken', () => new Promise<Paste>((resolve) => setTimeout(resolve, 100, ok)), ['keep']],
+    ['being pasted, not over within ANSWER_WITHIN_MS', () => never<Paste>(), ['keep']],
+    ['being pasted, then its Enter held back', () => new Promise<Paste>((resolve) => setTimeout(resolve, 100, withheld)), ['stop']],
+  ] as const)('%s: never given back, as some of it may have been typed', async (_how, paste, leftCalls) => {
+    const { back, over } = row(), t = setup('openclaw', over)
+    t.paste.mockImplementationOnce(paste)
+    t.controller.submitFirstTask('a1', task)
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect(back).toEqual([])
+    expect([t.ends(), t.errors, t.leftCalls.map((call) => call.split(' ')[0]), logged()]).toEqual([[], [], leftCalls, []])
+  })
+
+  it.each([false, true])('typed and given up, with a message waiting after it: the task is not given back (its engine starting: %s)', async (starting) => {
+    let up = true
+    const { back, over } = row(), t = setup('openclaw', { ...over, engineStarting: () => up ? null : never<boolean>() })
+    t.paste.mockImplementationOnce(async () => withheld)
+    t.controller.submitFirstTask('a1', task)
+    await pass(0)
+    t.paste.mockImplementation(async () => terminalActionNotStarted(OPENCLAW_NOT_READY))
+    up = !starting
+    const receipts = t.send('and then')
+    await pass(0)
+    await t.controller.answerWaiting()
+    expect([back, receipts]).toEqual([[], [['held', REFUSED]]])
+  })
+
+  it.each([
+    ['as it waited for its pane', (t: Rig) => { t.paste.mockImplementation(async () => terminalActionNotStarted(OPENCLAW_NOT_READY)) }, () => ({})],
+    ['as its engine started', () => {}, () => ({ engineStarting: () => never<boolean>() })],
+  ] as const)('stopped by the person %s: not given back', async (_how, before, waits) => {
+    const { back, over } = row(), t = setup('openclaw', { ...over, ...waits() })
+    before(t)
+    t.controller.submitFirstTask('a1', task)
+    await pass(0)
+    await t.controller.cancelConfirmed('a1')
+    await t.controller.answerWaiting()
+    expect(back).toEqual([])
+  })
+
+  it('expected, and not handed over yet: its row has it still', async () => {
+    const { back, over } = row(), t = setup('openclaw', over)
+    t.controller.expectFirstTask('a1')
+    await t.controller.answerWaiting()
+    expect(back).toEqual([])
+  })
+
+  it('handed over after the stop began: given back, and never typed', async () => {
+    const { back, over } = row(), t = setup('openclaw', over)
+    await t.controller.answerWaiting()
+    t.controller.submitFirstTask('a1', task)
     await pass(1_000)
-    expect([t.typed, t.errors]).toEqual([[], []])
+    expect([back, t.typed, t.errors]).toEqual([[['a1', task]], [], []])
+  })
+
+  it('a row that never answers holds the step no longer than ANSWER_WITHIN_MS', async () => {
+    const { over } = row(() => never()), t = setup('openclaw', over)
+    t.controller.setTurnOpen('a1', true)
+    t.controller.submitFirstTask('a1', task)
+    let done = false
+    void t.controller.answerWaiting().then(() => { done = true })
+    await pass(ANSWER_WITHIN_MS)
+    expect(done).toBe(true)
   })
 })
 
@@ -343,10 +514,10 @@ describe('what is being pasted when Harness stops', () => {
   })
 
   it.each([
-    ['taken', false, ok, { state: 'unknown', reason: 'dispatch_ambiguous' }, [NOT_CONFIRMED]],
-    ['taken into a running turn', true, ok, { state: 'unknown', reason: TYPED_MID_TURN }, []],
-    ['withheld', false, withheld, { state: 'unknown', reason: 'enter_withheld' }, [messageStillWaitsText('codex')]],
-    ['not started', false, terminalActionNotStarted(TERMINAL_LEASE_REFUSED), { state: 'rejected', reason: 'restarting' }, [REFUSED]],
+    ['taken', false, ok, [{ state: 'delivered' }, { state: 'unknown', reason: 'dispatch_ambiguous' }], [NOT_CONFIRMED]],
+    ['taken into a running turn', true, ok, [{ state: 'delivered' }, { state: 'unknown', reason: TYPED_MID_TURN }], []],
+    ['withheld', false, withheld, [{ state: 'unknown', reason: 'enter_withheld' }], [messageStillWaitsText('codex')]],
+    ['not started', false, terminalActionNotStarted(TERMINAL_LEASE_REFUSED), [{ state: 'rejected', reason: 'restarting' }], [REFUSED]],
   ] as const)('the dial\'s words: %s', async (_how, turnOpen, result, end, told) => {
     const t = setup(), paste = pasting(t)
     t.controller.setTurnOpen('a1', turnOpen)
@@ -356,11 +527,22 @@ describe('what is being pasted when Harness stops', () => {
     t.left.add('a1')
     paste.end(result)
     await answered
-    expect(t.ends()).toEqual([{ deliveryId: 'dial:1', ...end }])
+    expect(t.ends()).toEqual(end.map((event) => ({ deliveryId: 'dial:1', ...event })))
     // Said to be on its way as it was taken, and never again: its answer is its last word.
     expect(t.deliveries.filter((event) => (event as { state: string }).state === 'queued')).toHaveLength(1)
     expect(t.errors).toEqual(told)
     await after(t)
+  })
+
+  it('the dial\'s words, not over within ANSWER_WITHIN_MS: unknown, said once', async () => {
+    const t = setup()
+    t.paste.mockImplementationOnce(() => never())
+    t.controller.submit('a1', 'go on', 'dial:1')
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect(t.ends()).toEqual([{ deliveryId: 'dial:1', state: 'unknown', reason: 'dispatch_ambiguous' }])
   })
 
   it.each([undefined, 'dial:1'])('a paste that fails: unknown, said once (%s)', async (deliveryId) => {
@@ -447,6 +629,20 @@ describe('the step itself', () => {
     await t.controller.answerWaiting()
     t.controller.submit('a1', 'go on', undefined, copy.receipt)
     expect(copy.told).toEqual([['sent']])
+  })
+
+  it('nobody else takes the pane once it began, a paste under way or not', async () => {
+    const injectCommand = vi.fn(async () => ok), t = setup('openclaw', { injectCommand })
+    t.paste.mockImplementationOnce(() => never())
+    t.send('being pasted')
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    expect([t.controller.acquireControl('a1'), t.controller.acquireControl('a2', { forAnswer: true })]).toEqual([null, null])
+    expect(await t.controller.typeCommand('a1', '/session main')).toBe('refused')
+    expect(injectCommand).not.toHaveBeenCalled()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect(t.controller.acquireControl('a1', { forAnswer: true })).toBeNull()
   })
 
   it('nothing waiting: no timer, no delivery, no left call, no log line', async () => {
