@@ -3590,7 +3590,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const keys: string[] = [], onError = vi.fn()
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
         getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
-        sendKey: async (_id, key) => { keys.push(key); return true },
+        // As the terminal does: a key whose [allowed] says no is not pressed.
+        sendKey: async (_id, key, allowed) => { if (allowed && !allowed()) return false; keys.push(key); return true },
         capture: async () => screens[Math.min(keys.length, screens.length - 1)], onError })
       return { controller, keys, onError }
     }
@@ -3614,6 +3615,30 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.keys).toEqual(['Escape', 'Escape'])
     })
 
+    // Ctrl-C there only clears the person's words and the turn goes on (Tester02, 22 of 22 on 0.180.0); Esc ends it, the
+    // words kept in the box, where nothing types them.
+    it('presses Esc once with the person\'s words in the box, which stay there', async () => {
+      const t = stopping([screen('words-in-box-working'), screen('words-in-box-interrupted')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    // Esc sends a message waiting under the working line at once, as a new turn; Ctrl-C ends the turn and puts it back.
+    it('presses Ctrl-C, not Esc, while a message waits under the working line', async () => {
+      const t = stopping([screen('message-waiting'), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+    })
+
+    // Ctrl-C there only clears the person's words, and the turn goes on; Esc would send the waiting message.
+    it('presses nothing with a message waiting and words in the box, and says how to stop it', async () => {
+      const t = stopping([screen('message-waiting-words-in-box')])
+      t.controller.cancel('s1')
+      await vi.waitFor(() => expect(t.onError).toHaveBeenCalledWith('s1',
+        "Codex didn't stop: its prompt has unsent text. Clear it in Codex's terminal, then press Stop again."))
+      expect(t.keys).toEqual([])
+    })
+
     it('presses Esc once for a Stop pressed twice', async () => {
       const t = stopping([screen('working-command'), screen('interrupted-command-left')])
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
@@ -3626,7 +3651,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const keys: string[] = [], onError = vi.fn(), begun = Date.now()
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
         getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
-        sendKey: async (_id, key) => { keys.push(key); return true },
+        // As the terminal does: a key whose [allowed] says no is not pressed.
+        sendKey: async (_id, key, allowed) => { if (allowed && !allowed()) return false; keys.push(key); return true },
         capture: async () => shown(Date.now() - begun), onError })
       return { controller, keys, onError }
     }

@@ -26,9 +26,13 @@ export interface SubmissionPolicy {
 /**
  * The app's Stop as a key pressed only while the screen reads a turn going on (`busy`), or one of [over] open, which the
  * key ends with the turn. A hold in [closes] takes the key for itself: pressed once for it, then the screen is read again.
+ * While messages wait for the turn's next step (`waiting`), [waitingKey] in its place, which gives them back to the box;
+ * with words in the box as well, where it would only clear them, nothing, and the person reads [unsentText].
  */
 export interface StopPolicy {
   readonly key: 'Escape'
+  readonly waitingKey: 'C-c'
+  readonly unsentText: string
   readonly over: readonly MessageHold[]
   readonly closes: readonly MessageHold[]
 }

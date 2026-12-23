@@ -7,16 +7,24 @@ import { launchBound } from '../core/engines/sessionBinding.js'
 import { adaptSlashCommand } from './goalCommand.js'
 import type { RegisteredSession } from './registry.js'
 import type { StopPolicy } from '../engines/facets/submission.js'
+import type { ScreenReading } from '../engines/facets/screen.js'
 import { errorKind, sid } from './log.js'
 import { isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
 import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
-import { enterWithheldReason, TERMINAL_LEASE_REFUSED, type TerminalActionResult } from './terminalTypes.js'
+import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type TerminalActionResult } from './terminalTypes.js'
 
 const MAX_QUEUE_ITEMS = 8
 const MAX_QUEUE_BYTES = 24 * 1024
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
-/** How often, and how far apart, a declared Stop reads the screen again after its key closed a list over the box. */
+/** A declared Stop that cannot read the engine's screen, or reads one no key stops: it pressed nothing, and settles nothing
+ *  (#6069). */
+class StopUnsure extends Error {
+  /** [told]: the engine's own words for why, which the person reads in place of the general line. */
+  constructor(readonly told?: string) { super('no key stops this turn as its screen stands'); this.name = 'StopUnsure' }
+}
+/** How often, and how far apart, a declared Stop reads the screen again: after its key closed a list over the box, and
+ *  while a turn just sent may not show yet. */
 const STOP_REDRAW_READS = 5
 const STOP_REDRAW_MS = 100
 const ITEM_TTL_MS = 5 * 60_000
@@ -1180,7 +1188,7 @@ export class SessionInputController {
   cancel(sessionId: string): void {
     void this.interrupt(sessionId, true).catch((error) => {
       console.warn(`[inject] ${sid(sessionId)} cancel failed · ${errorKind(error)}`)
-      this.deps.onError(sessionId, 'Stop did not reach this agent.')
+      this.deps.onError(sessionId, (error instanceof StopUnsure && error.told) || 'Stop did not reach this agent.')
     })
   }
 
@@ -1228,30 +1236,40 @@ export class SessionInputController {
         if (reportGone) this.deps.onError(sessionId, 'This agent process is no longer running.')
         return false
       }
-      const stop = this.deps.submission.policy(session.engine)?.stop
-      const key = stop ? await this.stopKey(session, stop) : 'C-c'
-      if (key === undefined) {
-        console.warn(`[inject] ${sid(sessionId)} cancel pressed nothing · screen unreadable`)
-        if (reportGone) this.deps.onError(sessionId, 'Stop did not reach this agent.')
-      }
-      // Null: nothing goes on on the screen, the turn ended meanwhile, and a key would reach the engine's box (#6069). What was
-      // typed is settled as a key that did not go in settles it.
-      const result = key ? await this.deps.sendKey(session.agentId, key) : key === null
+      const result = await this.pressStop(session, state)
       this.interrupted(sessionId, state)
       return typeof result === 'boolean' ? result : result.dispatch === 'executed'
     } finally { release() }
   }
 
   /**
-   * The key an engine's declared Stop presses now, by its screen: null when nothing on it goes on, undefined when the screen
-   * cannot be read or the key closing a list over the box did not go in.
+   * The Stop's key: Ctrl-C, or the engine's declared one, read from its screen first (#6069). Nothing is pressed where the
+   * screen shows nothing going on, as the turn ended meanwhile and a key would reach the engine's box: that reads as not
+   * pressed. A screen that cannot be read throws, and nothing is settled, as nothing was stopped.
    */
-  private async stopKey(session: RegisteredSession, stop: StopPolicy): Promise<string | null | undefined> {
+  private async pressStop(session: RegisteredSession, state: InputState): Promise<boolean | TerminalActionResult> {
+    const policy = this.deps.submission.policy(session.engine)
+    if (!policy?.stop) return this.deps.sendKey(session.agentId, 'C-c')
+    const key = await this.stopKey(session, policy.stop, state.awaitingFingerprint !== null || state.turnOpen ? policy.verifyMs : 0)
+    if (key === undefined) throw new StopUnsure()
+    return key === null ? terminalActionNotStarted('nothing goes on') : this.deps.sendKey(session.agentId, key)
+  }
+
+  /**
+   * The key an engine's declared Stop presses now, by its screen: null when nothing on it goes on; undefined when the screen
+   * cannot be read or the key closing a list over the box did not go in. It throws when no key stops the turn as the screen
+   * stands, with the engine's words for it. [startMs]: how long a turn just sent, or open by
+   * this record, may take to show, which the screen is read again for before nothing going on is believed.
+   */
+  private async stopKey(session: RegisteredSession, stop: StopPolicy, startMs: number): Promise<string | null | undefined> {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    const now = this.deps.now ?? Date.now
     const read = async () => {
       const capture = await this.deps.capture?.(session.agentId).catch(() => null) ?? null
       return capture === null ? null : this.deps.readScreen(this.readingSession(session), capture).catch(() => null)
     }
+    const goesOn = (screen: ScreenReading) => screen.busy || (!!screen.messageHold && stop.over.includes(screen.messageHold))
+    const until = now() + startMs
     let screen = await read()
     if (screen?.messageHold && stop.closes.includes(screen.messageHold)) {
       const closed = await this.deps.sendKey(session.agentId, stop.key)
@@ -1263,8 +1281,15 @@ export class SessionInputController {
       }
       if (screen?.messageHold && stop.closes.includes(screen.messageHold)) return undefined
     }
+    while (screen && !goesOn(screen) && now() < until) {
+      await sleep(STOP_REDRAW_MS)
+      screen = await read()
+    }
     if (!screen) return undefined
-    return screen.busy || (screen.messageHold && stop.over.includes(screen.messageHold)) ? stop.key : null
+    if (!goesOn(screen)) return null
+    if (!screen.waiting) return stop.key
+    if (screen.pane.draft) throw new StopUnsure(stop.unsentText)
+    return stop.waitingKey
   }
 
   /** Hold one message for the cancel pressing now, cancellable as queued ones are: one sent now counted against the

@@ -1,5 +1,5 @@
 import { stoppedGoal } from './stoppedGoal.js'
-import { activity } from './activity.js'
+import { activity, messagesWaiting } from './activity.js'
 import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
@@ -38,6 +38,7 @@ export const screen: EngineScreen = {
       ...assembleScreen('codex', capture, pane, personDialogOf(modal) ? null : questionPane(capture), modal,
         composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
       ...(queued && { queued }),
+      ...(messagesWaiting(capture) && { waiting: true as const }),
     }
   },
 }

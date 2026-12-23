@@ -8,6 +8,16 @@ export const SUBMITTED_HEADER = /^• Messages to be submitted after next tool c
  *  edge anywhere, `)…` one column wider than the line (#5520). The queued block (asyncQuestions.ts) reads it too. */
 export const WORKING_LINE = /^\s*[•◦⠁-⣿]\s+(.{1,60}?)\s+\([^\n]*\besc to interrupt\b[^\n]*\)(?: ?[·…][^\n]*)?\s*$/i
 
+/**
+ * Messages Codex holds under its working line, to send at the turn's next step (its `Messages to be submitted after next tool
+ * call` block): Esc would send them at once as a new turn ("Model interrupted to submit steer instructions"), measured on
+ * 0.175.0 and 0.180.0 (#6069). Read from the current footer, as the working line is.
+ */
+export function messagesWaiting(screen: string): boolean {
+  const lines = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/)
+  return lines.slice(-16).some((line) => SUBMITTED_HEADER.test(line.trim()))
+}
+
 /** Native live indicator, read only from the current footer. */
 export function activity(screen: string): { label: string; indicator: string } | null {
   const lines = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')

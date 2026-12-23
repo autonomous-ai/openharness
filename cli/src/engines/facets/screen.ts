@@ -131,6 +131,9 @@ export interface ScreenReading {
   beforeConversation?: boolean
   /** A queued question's part of the pane; absent when none of it shows, and for an engine that queues none (#5520). */
   queued?: QueuedReading
+  /** Present, and `true`, while messages wait under the working line for the turn's next step (Codex's `Messages to be
+   *  submitted after next tool call`): a Stop presses its [StopPolicy.waitingKey] then (#6069). Absent otherwise. */
+  waiting?: true
 }
 /** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
  *  a question queued while the turn goes on (#5520). */
