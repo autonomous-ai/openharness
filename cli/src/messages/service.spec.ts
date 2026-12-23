@@ -2542,6 +2542,21 @@ describe('a reason this computer writes on a status it sends back, by its code (
     t.service.stop()
   })
 
+  it('an idle engine with no messages hook: arrives when it reads its messages, and says why once expired (#6050)', async () => {
+    vi.useFakeTimers()
+    const t = setup({ activity: { api: 'idle' } })
+    t.agents[1] = session('api', '%2', 'agy')
+    t.service.start()
+    await deliver(t, handed('m00000d1'))
+    t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
+    await vi.advanceTimersByTimeAsync(0)
+    await roundTrip(t, await told(t, 'm00000d1'), 'queued', 'PROMPT_UNREAD', "idle, but its prompt can't be read: arrives when it reads its messages")
+    t.tick(LIMITS.expiry)
+    await vi.advanceTimersByTimeAsync(PUMP_MS)
+    expect(await told(t, 'm00000d1')).toMatchObject({ state: 'failed', code: 'EXPIRED', reason: "Not delivered in 7 days: idle, but its prompt can't be read." })
+    t.service.stop()
+  })
+
   it('the tabs\' reasons: no tab, Agent Messages off, held and ended, each with its code, read by the sender in the same words', async () => {
     vi.useFakeTimers()
     const t = setup()
