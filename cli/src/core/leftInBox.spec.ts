@@ -581,7 +581,8 @@ describe('the two routes into one box', () => {
 // Told it was typed into the running turn, nobody remembered a teammate's message that a Stop put back in the box: the person's
 // next one was typed behind it, and sent joined to it (a real agy, a Stop 0.8 s after the send, #6050).
 describe('a teammate\'s words a Stop leaves in the box', () => {
-  type From = 'app' | 'teammate' | 'dial'
+  /** `reply`: a program's `harness reply` for the person, which Agent Messages types too (messages/mailbox.ts). */
+  type From = 'app' | 'teammate' | 'dial' | 'reply'
   /** An agent in a turn, whose engine queues what it is sent meanwhile. Its Ctrl-C, unless [stopped] says otherwise, puts the
    *  queue back in the box, as agy and Codex do. */
   const atWork = (engine: 'claude' | 'codex' | 'agy', stopped?: (r: ReturnType<typeof build>) => void) => {
@@ -590,7 +591,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     const turn = (text: string): void => { r.input.onTurnStarted('a1', text); r.deviceInput.onTurnStarted('a1', text) }
     const send = async (text: string, from: From = 'teammate') => {
       if (from === 'dial') r.deviceInput.submit('a1', text, `d${++sent}`)
-      else r.input.submit('a1', text, from === 'teammate' ? `team:${++sent}` : undefined)
+      else r.input.submit('a1', text, from === 'app' ? undefined : `team:${from === 'reply' ? 'reply' : 'msg'}:${++sent}`)
       await pass(1_000)
     }
     Object.assign(r.t, { working: true, began: (text: string) => { r.t.working = true; setTimeout(turn, 50, text) },
@@ -672,7 +673,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it.each(['app', 'dial'] as const)('the person\'s own from the %s is never sent for them', async (from) => {
+    it.each(['app', 'dial', 'reply'] as const)('the person\'s own from the %s is never sent for them', async (from) => {
       const r = atWork(engine)
       await r.send('from the person', from)
       await r.stop()
@@ -755,11 +756,12 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it.each(held)('the person\'s own whose Enter a Stop held back, which %s, still waits for them, a teammate\'s before it or not', async (_what, hold) => {
+    it.each(held.flatMap(([what, hold]) => (['app', 'reply'] as const).map((from) => [from, what, hold] as const)))(
+      'the person\'s own from the %s whose Enter a Stop held back, which %s, still waits for them, a teammate\'s before it or not', async (from, _what, hold) => {
       const r = atWork(engine)
       await r.send('review 3f2a9c1')
       r.t.queue = []
-      await hold(r, 'from the person', 'app')
+      await hold(r, 'from the person', from)
       await r.send('go on', 'app')
       await pass(60_000)
       expect(r.t).toMatchObject({ box: 'from the person', sent: [], keys: ['C-c'] })
@@ -849,7 +851,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     await r.send(Array.from({ length: 32 }, (_, row) => `row ${row}`).join('\n'))
     r.whileTyping()
     await r.send('the build is red')
-    expect(r.events.slice(-2)).toEqual(['team:2 queued', 'team:2 rejected'])
+    expect(r.events.slice(-2)).toEqual(['team:msg:2 queued', 'team:msg:2 rejected'])
     await r.send('go on', 'app')
     await pass(1_000)
     expect(r.said).toEqual([messageBehindText('agy')])
@@ -867,7 +869,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     await r.stop()
     vi.spyOn(r.deps.submission, 'read').mockResolvedValue(null as never)
     await r.send('the build is red')
-    expect(r.events.slice(-2)).toEqual(['team:2 queued', 'team:2 rejected'])
+    expect(r.events.slice(-2)).toEqual(['team:msg:2 queued', 'team:msg:2 rejected'])
     expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
     r.done()
   })

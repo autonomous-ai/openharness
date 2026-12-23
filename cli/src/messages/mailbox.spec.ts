@@ -13,6 +13,7 @@ import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { PaneInbox } from './inbox.js'
 import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOLD_LOG_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, TURN_FRESH_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
 import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
+import { REPLIED_TAB } from './replyLocal.js'
 import { MessageStore, type LocalDelivery } from './store.js'
 import { LEFT_UNREADABLE } from '../lib/sessionInput.js'
 
@@ -76,6 +77,14 @@ function setup(over: Partial<MailboxDeps> = {}) {
 }
 
 describe('Agent Messages\' mailbox', () => {
+  // The core sends a teammate's words by itself after a Stop, never the person's (lib/sessionInput.ts `teamUnread`).
+  it('types a program\'s reply for the person under an id that says whose words they are', () => {
+    const t = setup()
+    const delivery = t.accept({ ...message(), tabId: REPLIED_TAB })
+    expect(t.delivered.map(([, , id]) => id)).toEqual([`team:reply:${delivery.key}:1`])
+    expect(t.mailbox.canWrite(`team:reply:${delivery.key}:1`)).toBe(true)
+  })
+
   it('types a message at once into an idle agent, taken back from the hook while it is typed', () => {
     const t = setup()
     const delivery = t.accept()
