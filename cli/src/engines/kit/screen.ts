@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { ComposerState, MessageHold, PaneInspection, PaneModal, PaneView, PersonDialog, ScreenReading } from '../facets/screen.js'
-import { claudeWindowsComposer, inspectPane } from './pane.js'
+import { claudeWindowsComposer, inspectPane, promptRow } from './pane.js'
 import { isApprovalDialog, parseQuestionPane } from './questionPane.js'
 const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   rewind: 'rewind_picker_open', transcript: 'transcript_open', search: 'search_open', trust: 'trust_open',
@@ -44,19 +44,42 @@ const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 const LIMIT_WAIT = /continuing\s+automatically\s+at\b[^·]{0,40}·\s*esc\s+to\s+cancel/i
 const LIMIT_WAITS = new RegExp(LIMIT_WAIT.source, 'gi')
 const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIMIT_WAITS, ''))
+/** The words for work that goes on while no turn runs: Claude Code's background tasks and agents and its `/goal active`,
+ *  Codex's `Pursuing goal` (0.160) and older `goal active`. */
+const WORK_GOES_ON = /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i
+/** The head of a row that starts something said: an answer's or a tool's bullet, a person's prompt, a spinner or the
+ *  line a turn ends with. */
+const SAID = /^\s*[⏺●•❯›>✢✳✶✻✽·*]/u
+const SPINNER = /^\s*[✢✳✶✻✽·*]/u
+/**
+ * Whether the agent shows work that goes on while no turn runs, read where it draws its own state now (#6045): its prompt
+ * and the rows under it, and above the prompt a wait line with nothing said after it (Claude Code's `✻ Waiting for 1
+ * background agent to finish`). Words in the conversation never count: a wait line left above a later answer kept a
+ * finished agent busy, and its account switch waited out its 30 minutes. With no prompt found the screen can't be told,
+ * so the words count anywhere in its last rows, as before: a wrong idle could close or move someone's work.
+ */
+function workGoesOn(engine: AgentEngine, rows: string[]): boolean {
+  const text = (from: number, to?: number) => stripVTControlCharacters(rows.slice(from, to).join('\n'))
+  const prompt = promptRow(rows, engine)
+  if (prompt < 0) return WORK_GOES_ON.test(text(0))
+  if (WORK_GOES_ON.test(text(prompt))) return true
+  const said = rows.findLastIndex((row, index) => index < prompt && SAID.test(stripVTControlCharacters(row)))
+  return said >= 0 && SPINNER.test(stripVTControlCharacters(rows[said])) && WORK_GOES_ON.test(text(said, prompt))
+}
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
   modal: PaneModal = null, composer?: ComposerState, activity: ScreenReading['activity'] = null, stoppedGoal = false,
   typesWhileBusy = false): ScreenReading {
   const messageHold = question ? question.kind === 'question' && isApprovalDialog(question) ? 'permission_open' : 'question_open'
     : modal ? HOLDS[modal] : composer === undefined || composer === 'ready' ? null : composer === 'popup' ? 'popup_open' : 'prompt_hidden'
-  const footer = stripVTControlCharacters(capture).split('\n').slice(-16).join('\n')
+  const rows = capture.split('\n').slice(-16)
+  const footer = stripVTControlCharacters(rows.join('\n'))
   // An engine whose submission policy says it takes typing while its turn runs (Claude Code, Codex) is typed into at
   // work, as a person types (#4836): a delivery waited for the turn's end, or the hook's next tool call, up to the
   // mailbox's 30 s retry. Its dialog, draft and missing composer still hold one. Its `esc to interrupt` over an empty
   // prompt, which the team hold no longer reads, is read as work here: the close and purge checks read `busy`, and a
   // spinner the engine's reader does not know (pushed up by a long todo list, say) left a working pane idle to them. A
   // dialog's `Esc to cancel` stays the person's to answer.
-  const busy = !!activity || /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i.test(footer)
+  const busy = !!activity || workGoesOn(engine, rows)
     || (typesWhileBusy && pane.idle && !question && atWork(footer))
   const dialog = question ? null : personDialogOf(modal)
   return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog,

@@ -91,9 +91,12 @@ describe('every other engine, and a terminal', () => {
   const readers = [...OTHER_ENGINES.map((engine) => [engine, (capture: string) => legacyScreen(engine, capture)] as const),
     ['terminal', terminalScreen] as const]
 
-  it.each(readers)('%s: words above its prompt are no work', (_, read) => {
+  // Each engine's own prompt marker (kit/pane.ts `promptMarker`).
+  const mark = (engine: string) => engine === 'cursor' ? '→' : engine === 'opencode' ? '┃' : '❯'
+
+  it.each(readers)('%s: words above its prompt are no work', (engine, read) => {
     for (const words of ['I ended the 2 background tasks.', 'The goal active flag is off.', 'I stopped pursuing goal one.']) {
-      expect(read(`${words}\n\n❯ \n`).busy, words).toBe(false)
+      expect(read(`${words}\n\n${mark(engine)} \n`).busy, words).toBe(false)
     }
   })
   it.each(readers)('%s: with no prompt on the screen, the words still make it busy', (_, read) => {
