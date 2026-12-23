@@ -192,17 +192,17 @@ describe('what waits in agy\'s queue', () => {
     expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^▸ /), 0, row) })).toEqual([{ text, key: null }, OURS])
   })
 
-  // agy's spinner or tip is over every queue captured, so with neither, what is over ours can't be told from a message.
-  it('with no spinner and no tip over it, every row down from the blank one counts', () => {
-    const over = (...instead: string[]) => queueOf('working-queued-110x32', (rows, at) => {
-      const ran = at(/^● Ran /)
-      rows.splice(ran, at(/^▸ /) - ran, ...instead)
+  // agy's spinner or tip is right over every queue captured. Where neither is, the queue's first rows may be off the screen: a
+  // pane too short for all agy draws shows the end of it (`idle-short`), under a blank row or what scrolled off before.
+  it.each<[string, string[]]>([['nothing', []], ['a blank row', ['']], ['an answer\'s last row', ['', '  All done.']]])(
+    'what waits can\'t be told with no spinner and no tip over it, but %s', (_what, over) => {
+      const cut = (name: string) => agyBox(redrawn(fixture(name), (rows) => {
+        rows.splice(0, rows.findLastIndex((row) => plain(row).startsWith('▸ ')), ...over)
+      }))
+      expect(cut('working-queued-110x32')).toEqual({ text: '', queue: null })
+      expect(cut('working-two-queued-110x40')).toEqual({ text: '', queue: null })
+      expect(cut('working-sent-now-42x21')).toEqual({ text: '', queue: null })
     })
-    expect(over('▹ something')).toEqual([{ text: '▹ something', key: null }, OURS])
-    expect(over()).toEqual([OURS])
-    // The tool's rows, which stand over the spinner.
-    expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^⣻ /), 2) }).map(({ key }) => key)).toEqual([null, null, 'alt+m'])
-  })
 
   it('a message sent already is left out beside one that waits', () => {
     const sent = ['▸ the first of two', '  ⎿  Sending to agent...']

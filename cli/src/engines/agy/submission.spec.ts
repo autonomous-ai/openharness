@@ -99,6 +99,8 @@ describe('the key after a message\'s Enter', () => {
     ['the person\'s message first', screen('working-two-queued-110x40', { queue: ['▸ mine', `▸ ${SHORT} ${KEY}`] }), SHORT],
     ['two rows both as ours', fixture('working-two-queued-110x40'), 'one small note about the work at hand and.\nmore of it'],
     ['a row of a shape not known behind ours', screen('working-queued-110x32', { queue: [`▸ ${SHORT} ${KEY}`, '  more'] }), SHORT],
+    // A pane too short for all agy draws shows the end of it alone.
+    ['the row over ours off the pane\'s top', fixture('working-two-queued-110x40').replace(/^[^]*\n(?=.*▸ )/, ''), 'one small note about the work at hand and.\nmore of it'],
     // Nothing of ours waits.
     ['sent already, its row still there', fixture('working-sent-now-42x21'), 'then run the whole suite again and tell me what fails'],
     ['read already', fixture('working-sent-now-110x40'), 'Note now first\nsecond line'],
