@@ -148,7 +148,7 @@ export function createTurnHooks({
     if (firedAt <= (turns.get(sessionId)?.promptAt ?? 0)) return
     const turn = record(sessionId)
     turn.promptAt = firedAt
-    turn.subagents.prompt()
+    turn.subagents.prompt(firedAt)
     // Its hooks run, so an engine whose Stop closes its turns sends one for this turn: its end waits for it, the first
     // turn's too, whose StopFailure (a 401 on the first prompt) found it gone on as a finished turn (R0, #5620).
     if (hooksFor(resolve(sessionId)?.engine)?.onStop) turn.endsByHook = true
