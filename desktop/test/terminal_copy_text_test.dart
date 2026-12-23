@@ -78,6 +78,15 @@ void main() {
     expect(copy('\x1b[2Ca\r\n\x1b[2Cb'), 'a\nb');
   });
 
+  test('a choice that starts on a wrapped row starts mid-row', () {
+    // Width 10: `  abcdefgh` | `ijkl`, wrapped | `  next`. A drag begun at
+    // the wrapped row's first column is a drag begun mid-row.
+    expect(
+      copy('  abcdefghijkl\r\n  next', from: const CellOffset(0, 1), width: 10),
+      'ijkl\nnext',
+    );
+  });
+
   test('a soft-wrapped row is not a row of its own', () {
     // Width 10: `  abcdefghijkl` fills row 0 and wraps `kl` onto row 1 at
     // column 0, which must not count as a row with no indent.
