@@ -141,8 +141,11 @@ export class LeftInBox {
     const screen = capture === null ? null : await this.deps.readScreen(now, capture)
     const hold = screen ? screen.messageHold : 'screen_unreadable'
     // A list of suggestions the words opened themselves is no reason, as before their first Enter (input.ts).
-    if (hold && passingHold(hold)) return this.unread(agentId, entry, now)
-    if (hold && hold !== 'popup_open') return this.waits(agentId, entry, LEFT_IN_BOX, hold)
+    if (hold && hold !== 'popup_open') {
+      // Nobody waits for a teammate's: the message that would follow them is told what holds it, as with nothing left there.
+      if (entry.back) return this.waits(agentId, entry, hold, hold)
+      return passingHold(hold) ? this.unread(agentId, entry, now) : this.waits(agentId, entry, LEFT_IN_BOX, hold)
+    }
     const box = (await this.deps.submission.read(now, capture!, entry.text).catch(() => null))?.box ?? 'unreadable'
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
     if (box === 'empty') {

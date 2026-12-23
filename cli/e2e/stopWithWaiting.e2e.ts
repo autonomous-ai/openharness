@@ -165,8 +165,8 @@ describe('a stop while a message waits in the engine\'s queue', () => {
     t.stop()
     await t.shown('the menu', 'Task is still running')
     t.say('the next ask')
-    // Behind the teammate's words, which may be in the box the menu hides. The person hears of it only once it has waited three
-    // minutes (lib/sessionInput.ts PANE_WAIT_MAX_MS), which this does not wait out.
+    // Behind the teammate's words, which may be in the box the menu hides. Not answered in 15 s, the menu has the message refused
+    // (lib/sessionInput.ts LEASE_WAIT_MS), which this does not wait out.
     await until('the next ask to wait behind them', () => t.waits() || null, 60_000, 50)
     expect(t.read()).toEqual([[HOLD]])
     expect(t.sent()).toEqual([HOLD, ...theirs])
