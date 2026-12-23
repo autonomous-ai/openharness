@@ -1683,6 +1683,27 @@ describe('at its start, what an earlier release left (#5896)', () => {
     await vi.waitFor(() => expect(logged).toContain('[accounts] codex old removals finished · 1 · kept 0'), { timeout: 10_000 })
     expect([LINKED_FILE, CODEX_LINKED].map((file) => JSON.parse(readFileSync(file, 'utf8')))).toEqual([[fresh.claude], [fresh.codex]])
   })
+
+  it('a removed folder Harness made, linked again by hand as the start is about to walk it, is a new account, its files whole', async () => {
+    const before = createAccountStore(join(root, 'data'), { now: () => now, home, env: async () => ({}) })
+    const at = (engine: 'claude' | 'codex') => join(harnessPath(`${engine}-profiles`, home), '1')
+    for (const engine of ['claude', 'codex'] as const) {
+      mkdirSync(at(engine), { recursive: true })
+      await (engine === 'claude' ? linkClaudeProfile : linkCodexProfile)(at(engine))
+      await before.remove((await before.add(engine, at(engine))).id)
+    }
+    writeFileSync(join(at('claude'), 'notes.md'), 'Mine.')
+    // Codex's has nothing left but its record: finished last, its line says that the walk is over.
+    rmSync(at('codex'), { recursive: true })
+    let asked = false, go = (): void => {}
+    const gate = new Promise<void>((resolve) => { go = resolve })
+    const service = started({ rows: async () => { asked = true; await gate; return [] } })
+    await vi.waitFor(() => expect(asked).toBe(true), { timeout: 10_000 })
+    expect(await service.ask('claude_profile_link', { path: at('claude') })).toHaveProperty('profile')
+    go()
+    await vi.waitFor(() => expect(logged).toContain('[accounts] codex old removals finished · 1 · kept 0'), { timeout: 10_000 })
+    expect([readFileSync(join(at('claude'), 'notes.md'), 'utf8'), JSON.parse(readFileSync(LINKED_FILE, 'utf8'))]).toEqual(['Mine.', [at('claude')]])
+  })
 })
 
 /** A turn Claude Code refused at the 5-hour limit, as it wrote it, [at] that time and with three hours to its reset. */

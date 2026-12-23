@@ -34,7 +34,7 @@ afterEach(() => {
 const folder = (name: string): string => { const path = join(root, name); mkdirSync(path, { recursive: true }); return path }
 /** [homes]: the paths the account records hold, by engine. */
 const lists = (lib: Partial<ProfileListFunctions> = {}, homes: Partial<Record<AccountEngine, string[]>> = {}): ProfileLists =>
-  createProfileLists({ lib, own: OWN, accountHomes: (engine) => new Set(homes[engine] ?? []) })
+  createProfileLists({ lib, own: OWN, accountHomes: (engine) => new Set(homes[engine] ?? []), dropRemoval: async () => null })
 const ask = async (on: ProfileLists, type: string, payload: Record<string, unknown> = {}, asker = OWNER) =>
   await on.requests[type]!(payload, asker)
 
@@ -194,5 +194,36 @@ describe('the requests the models service answered, here (#5896)', () => {
       'codex_profiles_list', 'codex_profile_link', 'codex_profile_unlink'])
     for (const type of Object.keys(service.requests)) expect(await ask(service, type, { path: folder('work') }, GUEST), type).toEqual({ error: 'OWNER_REQUIRED' })
     expect([linkedFolders('claude').size, linkedFolders('codex').size]).toEqual([0, 0])
+  })
+})
+
+// What a person links by hand they want: folders.ts drops the folder's unfinished removal first (#5896).
+describe.each(ENGINES)("%s: a link by hand and the folder's removal", (engine) => {
+  const withDrop = (dropRemoval: Parameters<typeof createProfileLists>[0]['dropRemoval']): ProfileLists =>
+    createProfileLists({ own: OWN, accountHomes: () => new Set(), dropRemoval })
+  const type = `${engine}_profile_link`
+
+  it('the removal is dropped before the list is written', async () => {
+    const work = folder('work'), seen: unknown[] = []
+    const service = withDrop(async (...asked) => { seen.push(...asked, linkedFolders(engine).has(work)); return null })
+    expect(await ask(service, type, { path: work })).toMatchObject({ profile: { path: work } })
+    expect([seen, linkedFolders(engine).has(work)]).toEqual([[engine, work, false], true])
+  })
+
+  it.each<[string, () => Promise<{ error: 'NOT_FOUND' }>, string]>([
+    ['refused', async () => ({ error: 'NOT_FOUND' }), 'NOT_FOUND'],
+    ['not saved', async () => { throw new Error('full') }, 'INTERNAL'],
+  ])('one %s: the link says so, and the list is not written', async (_, drop, error) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const work = folder('work')
+    expect(await ask(withDrop(drop), type, { path: work })).toEqual({ error })
+    expect(linkedFolders(engine).has(work)).toBe(false)
+  })
+
+  it("Harness's own link, of a folder it makes, and a link no person of this computer asks drop nothing", async () => {
+    const work = folder('work'), drop = vi.fn(async () => null)
+    expect(await withDrop(drop).link(engine, work)).toEqual({ path: work })
+    expect(await ask(withDrop(drop), type, { path: work }, GUEST)).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(drop).not.toHaveBeenCalled()
   })
 })

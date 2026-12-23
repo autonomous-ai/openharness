@@ -282,6 +282,28 @@ describe('removeFolder', () => {
     expect(readdirSync(profiles)).toEqual(['1'])
   })
 
+  // Put there during the walk, it is the person's: a rename goes over an empty folder on a Mac or Linux.
+  it.each<[string, Record<string, string>, boolean]>([
+    ['an empty one, after a walk that keeps something', {}, false], ['one with a file, after the same', { 'new.md': 'New.' }, false],
+    ['an empty one, after a walk that stops', {}, true],
+  ])('a folder put at the path meanwhile is left as it is: %s', async (_, put_, stops) => {
+    put(join(home, 'projects', '-work-app', 'own.jsonl'), '{"own":1}\n')
+    put(join(home, '.claude.json'), '{}\n')
+    let there = false
+    const meanwhile: RemovalIo = { ...io, unlink: async (path) => {
+      if (!there) {
+        there = true
+        mkdirSync(home)
+        for (const [name, text] of Object.entries(put_)) put(join(home, name), text)
+      }
+      if (stops) throw Object.assign(new Error('EIO'), { code: 'EIO' })
+      await unlink(path)
+    } }
+    await expect(removeFolder('claude', home, sd, meanwhile)).rejects.toMatchObject({ code: stops ? 'EIO' : 'EEXIST' })
+    const [aside] = readdirSync(profiles).filter((name) => name !== '1')
+    expect([tree(home), tree(join(profiles, aside!))['projects/-work-app/own.jsonl']]).toEqual([put_, '{"own":1}\n'])
+  })
+
   it('the entry bound stops the walk, and a second walk goes on', async () => {
     // 4 in each folder: only a bound on the whole walk is reached.
     for (const folder of ['a', 'b']) for (let n = 0; n < 4; n++) put(join(home, folder, `${n}.json`), '{}\n')
