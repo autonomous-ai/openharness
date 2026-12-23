@@ -6,6 +6,7 @@ import { LINKED_FILE } from '../../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { LaunchOverridesResult } from '../../lib/launchOverrides.js'
+import type { RestartAnswer } from '../../engines/worker/restartProtocol.js'
 import { createRestoreLaunch } from './restoreLaunch.js'
 import { WindowsBatchLaunchRefused } from '../../lib/windows/launch.js'
 import { createLaunchHelpers } from './launch.js'
@@ -32,6 +33,7 @@ const setup = () => {
     relaunchOverrides: vi.fn(async (): Promise<LaunchOverridesResult> => built),
     downgradedPermission: vi.fn(async () => ({ bypassPermission: false })),
     prepareSessionResume: vi.fn(async (_entry: RegisteredSession, _current: () => boolean) => {}), refreshGridWebSearch: vi.fn(),
+    askRunning: vi.fn(async (_entry: RegisteredSession, _launch: object): Promise<RestartAnswer | null> => null),
     launch: vi.fn((_entry: RegisteredSession, _opts: object, ..._rest: unknown[]): { argv: string[] } => ({ argv: ['engine'] })),
     receipts: { firstLaunchTask: vi.fn((_id: string, _agentId: string, _kind: 'create' | 'fork'): { task: string | null } | null => ({ task: 'fix it' })) },
   }
@@ -130,6 +132,80 @@ describe('a launch built without preparation', () => {
     deps.prepareSessionResume.mockImplementationOnce(async () => { current = false })
     await launch.deferred.prepare()
     expect(deps.refreshGridWebSearch).not.toHaveBeenCalled()
+  })
+})
+
+// The restore after a reboot is a restart (#6038): once its conversation is prepared, the engine's worker is asked what
+// that conversation ran, and the launch passes it in place of the launch model's words.
+describe('the restore after a reboot keeps what each agent ran', () => {
+  const claude = { ...entry, engine: 'claude', transcriptPath: '/fixture/conversation.jsonl' } as RegisteredSession
+  const launchModel = { ...built.overrides, extraArgs: ['--model', 'claude-opus-4-1', '--effort', 'high', '--add-dir', '/fixture/notes'] }
+
+  it('a restore asks after the conversation is prepared, and launches with the answer', async () => {
+    const answers: Array<[RestartAnswer, string[]]> = [
+      [{ args: ['--effort', 'xhigh'], rule: 'command' }, ['--add-dir', '/fixture/notes', '--effort', 'xhigh']],
+      // `/effort auto` with no reply since: the launch model's words go, and none come in their place.
+      [{ args: [], rule: 'auto' }, ['--add-dir', '/fixture/notes']],
+    ]
+    for (const [answer, extraArgs] of answers) {
+      const { deps, build } = setup()
+      const order: string[] = []
+      deps.relaunchOverrides.mockResolvedValue({ ok: true, overrides: launchModel })
+      deps.prepareSessionResume.mockImplementation(async () => { order.push('prepared') })
+      deps.askRunning.mockImplementation(async () => { order.push('asked'); return answer })
+      expect(await build(claude, { resumeSessionId: 'conversation', current: () => true })).toEqual({ argv: ['engine'], grid: null })
+      expect(order).toEqual(['prepared', 'asked'])
+      expect(deps.askRunning).toHaveBeenCalledWith(claude, launchModel)
+      expect(deps.launch).toHaveBeenCalledWith(claude, { resumeSessionId: 'conversation', agentId: 'agent' }, { ...launchModel, extraArgs }, { bypassPermission: false })
+    }
+    // Codex's remembered -m and effort pair go the same way.
+    const { deps, build } = setup()
+    const codex = { ...claude, engine: 'codex', transcriptPath: '/fixture/rollout-1-conversation.jsonl' } as RegisteredSession
+    deps.relaunchOverrides.mockResolvedValue({ ok: true, overrides: { ...built.overrides, extraArgs: ['-m', 'gpt-5.4-mini', '-c', 'model_reasoning_effort="low"'] } })
+    deps.askRunning.mockResolvedValue({ args: ['-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'], rule: 'thread' })
+    await build(codex, { resumeSessionId: 'conversation', current: () => true })
+    expect(deps.launch.mock.lastCall![2]).toMatchObject({ extraArgs: ['-m', 'gpt-5.5', '-c', 'model_reasoning_effort="xhigh"'] })
+  })
+
+  it('no answer: the launch as built', async () => {
+    const { deps, build } = setup()
+    deps.relaunchOverrides.mockResolvedValue({ ok: true, overrides: launchModel })
+    await build(claude, { resumeSessionId: 'conversation', current: () => true })
+    expect(deps.askRunning).toHaveBeenCalledTimes(1)
+    expect(deps.launch).toHaveBeenCalledWith(claude, { resumeSessionId: 'conversation', agentId: 'agent' }, launchModel, { bypassPermission: false })
+    // A launch that resumes no conversation has none to ask of.
+    await build(claude, { current: () => true })
+    expect(deps.askRunning).toHaveBeenCalledTimes(1)
+    expect(deps.launch.mock.lastCall![2]).toEqual(launchModel)
+  })
+
+  it('a host move\'s launch (prepare: false) asks nothing', async () => {
+    const { deps, build } = setup()
+    deps.askRunning.mockResolvedValue({ args: ['--effort', 'xhigh'], rule: 'command' })
+    deps.relaunchOverrides.mockResolvedValue({ ok: true, overrides: launchModel })
+    const launch = await build(claude, { resumeSessionId: 'conversation', current: () => true, prepare: false })
+    if (!('argv' in launch) || !launch.deferred) throw new Error('expected a deferred launch')
+    await launch.deferred.prepare()
+    expect(deps.askRunning).not.toHaveBeenCalled()
+    expect(deps.launch.mock.lastCall![2]).toEqual(launchModel)
+    expect(launch.deferred.overrides).toBe(launchModel)
+  })
+
+  it('a restore cancelled while it asks launches nothing', async () => {
+    const { deps, build } = setup()
+    let current = true
+    deps.askRunning.mockImplementation(async () => { current = false; return { args: ['--effort', 'xhigh'], rule: 'command' } })
+    expect(await build(claude, { resumeSessionId: 'conversation', current: () => current })).toEqual({ cancelled: true })
+    expect(deps.refreshGridWebSearch).not.toHaveBeenCalled()
+    expect(deps.launch).not.toHaveBeenCalled()
+  })
+
+  it('a restore cancelled while its conversation is prepared asks nothing', async () => {
+    const { deps, build } = setup()
+    let current = true
+    deps.prepareSessionResume.mockImplementationOnce(async () => { current = false })
+    expect(await build(claude, { resumeSessionId: 'conversation', current: () => current })).toEqual({ cancelled: true })
+    expect(deps.askRunning).not.toHaveBeenCalled()
   })
 })
 
