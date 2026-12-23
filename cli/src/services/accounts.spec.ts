@@ -6,12 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createCoreDoor, type CoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
+import { createIdentities } from '../accounts/identity.js'
 import { createAccountStore } from '../accounts/store.js'
 import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { ADDING, isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
+import type { EngineAccountDeps } from '../lib/engineAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -45,7 +47,12 @@ vi.mock('../accounts/answered.js', async (original) => {
 })
 vi.mock('../lib/engineAccount.js', async (original) => ({
   ...await original<typeof import('../lib/engineAccount.js')>(),
-  claudeStatus: async () => { real.status++; return { loggedIn: false } },
+  // A case that gives its own run has that one's answer read.
+  claudeStatus: async (env: NodeJS.ProcessEnv, deps?: EngineAccountDeps) => {
+    if (deps?.run) return (await original<typeof import('../lib/engineAccount.js')>()).claudeStatus(env, deps)
+    real.status++
+    return { loggedIn: false }
+  },
   codexSignedIn: async (_env: NodeJS.ProcessEnv, deps?: { statusEndedByHarness?: () => void }) => {
     if (!real.codex) throw new Error('no Codex is asked here')
     return real.codex(deps)
@@ -1179,6 +1186,43 @@ describe('an account', () => {
         asked = []
         expect(await isRefused(folder)).toBe(true)
         expect(asked).toEqual([['1', true], ['work', true]])
+      })
+
+      it('is refused also when the other was signed out as it was last read, and is signed in again', async () => {
+        const service = started()
+        await list(service)
+        people.work = { state: 'out' }
+        await list(service)
+        const { folder } = await twin(service)
+        people.work = signedIn(X)
+        asked = []
+        expect(await isRefused(folder)).toBe(true)
+        expect(asked).toEqual([['1', true], ['work', true]])
+      })
+
+      // Off a Mac, Claude Code's sign-in goes with its folder, and the next one is made at the same place.
+      it('is refused again, and is in no list before its sign-in, when it is added again at once', async () => {
+        const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+        Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+        onTestFinished(() => { Object.defineProperty(process, 'platform', platform) })
+        /** The folders somebody is signed in to, all by one login. */
+        const logins = new Set(['work'])
+        const service = started({ identities: createIdentities({ env: async () => ({}), readText: async () => null, run: async (_engine, _args, env) => ({
+          code: 0, stdout: JSON.stringify(logins.has(basename(env.CLAUDE_CONFIG_DIR ?? ''))
+            ? { loggedIn: true, authMethod: 'claude.ai', email: 'ada@example.invalid', orgId: 'org-1' } : { loggedIn: false }),
+        }), codex: async () => { throw new Error('no Codex is asked here') } }) })
+        await list(service)
+        const first = await adds(service)
+        logins.add('1')
+        stands = 'ended'
+        expect(await isRefused(first.home!)).toBe(true)
+        await vi.waitFor(() => expect(made()).toEqual(['work']))
+        logins.delete('1')
+        const second = await adds(service, 'c2')
+        expect(second.home).toBe(first.home)
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        logins.add('1')
+        expect(await isRefused(second.home!)).toBe(true)
       })
 
       it("is refused by the login the other is known by, though it can't be read now: its engine is not asked", async () => {
