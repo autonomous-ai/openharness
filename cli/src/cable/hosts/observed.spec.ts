@@ -1948,6 +1948,121 @@ describe('ObservedSource and a turn\'s end by hook', () => {
     expect(src.list()[0].state).toBe('done')
   })
 
+  // #6054, as the core's pane turns (core/turns/turnHooks.spec.ts): which run, by id, and each Stop's list.
+  describe('subagents by id', () => {
+    const lead = (over: Partial<ObservedDeps> = {}) => {
+      const s = setup(over)
+      const T = s.clock.t - 100_000
+      const hook = (event: ObservedHookEvent['event'], at: number, said: Partial<ObservedHookEvent> = {}) =>
+        s.src.ingest(s.ev(event, { transcriptPath: '/p/s1.jsonl', firedAt: T + at, ...said }))
+      hook('turn-start', 0)
+      return { ...s, hook,
+        state: () => s.src.list()[0].state,
+        start: (subagentId: string, at: number) => hook('subagent-start', at, { subagentId }),
+        stopped: (subagentId: string, at: number) => hook('subagent-stop', at, { subagentId }),
+        stop: async (at: number, ids?: string[], unnamed?: true) => {
+          hook('turn-stop', at, ids ? { running: { ids, ...(unnamed ? { unnamed } : {}) } } : {})
+          await graced()
+          return s.src.list()[0].state
+        } }
+    }
+
+    it('a prompt while a subagent runs, then its Stop: working until the Stop that lists none', async () => {
+      const s = lead()
+      s.start('a', 1); expect(await s.stop(2, ['a'])).toBe('working')
+      s.hook('turn-start', 3); expect(await s.stop(4, ['a'])).toBe('working')
+      s.stopped('a', 5); s.hook('turn-start', 6); expect(await s.stop(7, [])).toBe('done')
+    })
+
+    it('two subagents, the first one\'s notice, then the Stop: working while the second works', async () => {
+      const s = lead()
+      s.start('a', 1); s.start('b', 2); expect(await s.stop(3, ['a', 'b'])).toBe('working')
+      s.stopped('a', 4); s.hook('turn-start', 5); expect(await s.stop(6, ['b'])).toBe('working')
+      s.stopped('b', 7); s.hook('turn-start', 8); expect(await s.stop(9, [])).toBe('done')
+    })
+
+    it('one that was killed sends no stop: the Stop with an empty list is done', async () => {
+      const s = lead()
+      s.start('a', 1); expect(await s.stop(2, ['a'])).toBe('working')
+      expect(await s.stop(3, [])).toBe('done')
+    })
+
+    it('a stop taken before its start, and a Stop\'s list taken before a later start', async () => {
+      const s = lead()
+      s.stopped('a', 2); s.start('a', 1); s.start('b', 5)
+      expect(await s.stop(4, [])).toBe('working')
+      s.stopped('b', 6); expect(await s.stop(7, [])).toBe('done')
+    })
+
+    it('a workflow, listed alone: working past a prompt, and between two of its agents', async () => {
+      const s = lead()
+      s.start('of-it', 1); s.hook('turn-start', 2); expect(await s.stop(3, ['flow'], true)).toBe('working')
+      s.stopped('of-it', 4); expect(await s.stop(5, ['flow'], true)).toBe('working')
+      expect(await s.stop(6, [])).toBe('done')
+    })
+
+    it('an entry of a type it does not know, an agent started: working until that agent stops', async () => {
+      const s = lead()
+      s.start('a', 1); await s.stop(2, [], true); s.hook('turn-start', 3); expect(await s.stop(4, [], true)).toBe('working')
+      s.stopped('a', 5); expect(await s.stop(6, [], true)).toBe('done')
+    })
+
+    it('only a monitor or a command runs: done', async () => {
+      expect(await lead().stop(1, [])).toBe('done')
+    })
+
+    it('no list, from an older version: a prompt clears them', async () => {
+      const s = lead()
+      s.start('a', 1); expect(await s.stop(2)).toBe('working')
+      s.hook('turn-start', 3); expect(await s.stop(4)).toBe('done')
+    })
+
+    it('an error while a subagent runs reads as the error, and stays', async () => {
+      const s = lead()
+      s.start('a', 1); await s.stop(2, ['a'])
+      s.hook('turn-error', 3); await graced()
+      expect(s.state()).toBe('error')
+      await s.src.checkWorking()
+      expect(s.state()).toBe('error')
+    })
+
+    it('10 minutes silent, its transcript growing: working, and the limit counts from that write; still, it ends', async () => {
+      const subagentsWroteAt = vi.fn(async (): Promise<number | undefined> => undefined)
+      const s = lead({ subagentsWroteAt })
+      s.start('a', 1); await s.stop(2, ['a'])
+      const reset = () => s.logs.filter((line) => line.includes('subagent'))
+      s.clock.t += 599_999
+      await s.src.checkWorking()
+      expect(subagentsWroteAt).not.toHaveBeenCalled()
+      s.clock.t += 1
+      subagentsWroteAt.mockResolvedValueOnce(s.clock.t - 60_000)
+      await s.src.checkWorking(); await vi.advanceTimersByTimeAsync(0)
+      expect(subagentsWroteAt).toHaveBeenCalledExactlyOnceWith('/p/s1.jsonl', ['a'])
+      s.clock.t += 539_999
+      await s.src.checkWorking()
+      expect(subagentsWroteAt).toHaveBeenCalledOnce()
+      expect(reset()).toEqual([])
+      s.clock.t += 1
+      await s.src.checkWorking(); await vi.advanceTimersByTimeAsync(0)
+      expect(subagentsWroteAt).toHaveBeenCalledTimes(2)
+      expect(reset()).toEqual(['[observed] subagent count reset · no event in 10 min'])
+      expect(await s.stop(3)).toBe('done')
+    })
+
+    it('an event during the read: its answer is dropped', async () => {
+      let answer!: (at?: number) => void
+      const s = lead({ subagentsWroteAt: () => new Promise((resolve) => { answer = resolve }) })
+      s.start('a', 1); await s.stop(2, ['a'])
+      s.clock.t += 600_000
+      await s.src.checkWorking()
+      s.clock.t += 1_000
+      s.start('b', 3); answer()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(s.logs.filter((line) => line.includes('subagent'))).toEqual([])
+      expect(await s.stop(4)).toBe('working')
+    })
+  })
+
   // A SubagentStop that was lost would keep the lead working for good.
   it('10 minutes with no event for the session count none, and the next Stop is done', async () => {
     const { src, clock, ev, logs } = setup()

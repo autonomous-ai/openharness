@@ -4,7 +4,8 @@ import type { TurnState } from '../../lib/normalize.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createSessionNormalizers } from '../transcripts/normalizers.js'
 import { noOtherStreams } from '../../testing/otherStreams.js'
-import { createTurnHooks, FIRST_STOP_MS, HOOK_SILENCE_MS, HOOKS_KEPT, STOP_HOOK_GRACE_MS, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX, type TurnHookDeps } from './turnHooks.js'
+import { createTurnHooks, FIRST_STOP_MS, HOOK_SILENCE_MS, HOOKS_KEPT, STOP_HOOK_GRACE_MS, type TurnHookDeps } from './turnHooks.js'
+import { SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX } from '../../engines/kit/runningSubagents.js'
 import { engineHooks } from '../../engines/hooks.js'
 import { live as codexLive } from '../../engines/codex/live.js'
 import type { HookTurnContext } from '../../engines/facets/hooks.js'
@@ -489,8 +490,8 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
   const stopRule = it.runIf(engine === 'claude')
 
   /** A session whose engine has sent one Stop in this daemon run, with nothing emitted since. */
-  const hookDriven = async () => {
-    const run = setup(engine)
+  const hookDriven = async (over: Partial<TurnHookDeps> = {}) => {
+    const run = setup(engine, over)
     run.hooks.onTurnStop({ sessionId: 's1' })
     await vi.advanceTimersByTimeAsync(0)
     vi.mocked(run.deps.emit).mockClear()
@@ -1374,6 +1375,177 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
       expect(run.hooks.atWork('s1')).toBe(true)
       subagent(run, false)
       expect(run.hooks.atWork('s1')).toBe(false)
+    })
+  })
+
+  // Claude Code names its subagents, and at each Stop what runs (#6054). A subagent's end comes to its lead as a prompt,
+  // which counted none: a lead was told finished while the others worked on.
+  describe.runIf(engine === 'claude')('subagents by id', () => {
+    const lines = (log: { mock: { calls: unknown[][] } }) => log.mock.calls.map(call => String(call[0]))
+    const T = 1_000_000
+    /** A lead whose hooks say ids and times, [at] milliseconds after its first. */
+    const leading = async () => {
+      vi.setSystemTime(T + 100_000)
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      const run = await hookDriven({ resolve: (id) => id === 's1'
+        ? ({ agentId: 'a1', sessionId: 's1', engine, transcriptPath: '/p/s1.jsonl' } as RegisteredSession) : undefined })
+      return { ...run, log,
+        start: (subagentId: string, at: number) => run.hooks.onSubagent({ sessionId: 's1', started: true, subagentId, firedAt: T + at }),
+        stopped: (subagentId: string, at: number) => run.hooks.onSubagent({ sessionId: 's1', started: false, subagentId, firedAt: T + at }),
+        prompt: (at: number) => run.hooks.onPromptHook('s1', T + at),
+        /** The lead's turn ends in its transcript, and its Stop comes, naming [ids]. */
+        stop: async (at: number, ids?: string[], unnamed?: true) => {
+          run.hooks.transcript('s1', END, { turn: turnOf(`t${at}`) })
+          run.hooks.onTurnStop({ sessionId: 's1', firedAt: T + at, ...(ids ? { running: { ids, ...(unnamed ? { unnamed } : {}) } } : {}) })
+          await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+        } }
+    }
+    const open = (run: Awaited<ReturnType<typeof leading>>) => {
+      expect(run.deps.emit).not.toHaveBeenCalled()
+      expect(run.hooks.held('s1')).toBe(true)
+      expect(run.hooks.atWork('s1')).toBe(true)
+    }
+    const ended = (run: Awaited<ReturnType<typeof leading>>) => {
+      expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      expect(run.hooks.atWork('s1')).toBe(false)
+    }
+
+    it('a prompt while a subagent runs, then its Stop: open until the Stop that lists none', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2, ['a']); open(run)
+      run.prompt(3)
+      expect(run.hooks.atWork('s1')).toBe(true)
+      // The end held for the first answer goes on with the next turn's start right behind it, as before.
+      run.hooks.transcript('s1', START, { turn: turnOf('t3') })
+      expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', [...END, ...START])
+      vi.mocked(run.deps.emit).mockClear()
+      await run.stop(4, ['a']); open(run)
+      run.stopped('a', 5); run.prompt(6); await run.stop(7, []); ended(run)
+    })
+
+    it('two subagents, the first one\'s notice, then the Stop: open while the second works', async () => {
+      const run = await leading()
+      run.start('a', 1); run.start('b', 2); await run.stop(3, ['a', 'b'])
+      run.stopped('a', 4); run.prompt(5); await run.stop(6, ['b']); open(run)
+      run.stopped('b', 7); run.prompt(8); await run.stop(9, []); ended(run)
+    })
+
+    it('a subagent that was killed sends no stop: the Stop with an empty list ends the turn', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2, ['a']); open(run)
+      await run.stop(3, []); ended(run)
+    })
+
+    it('a stop taken before its start, and a Stop\'s list taken before a later start', async () => {
+      const run = await leading()
+      run.stopped('a', 2); run.start('a', 1)
+      expect(run.hooks.atWork('s1')).toBe(false)
+      run.start('b', 5); await run.stop(4, []); open(run)
+      run.stopped('b', 6); await run.stop(7, []); ended(run)
+    })
+
+    it('a workflow, listed alone: open past a prompt, and between two of its agents', async () => {
+      const run = await leading()
+      run.start('of-it', 1); await run.stop(2, ['flow'], true); open(run)
+      run.prompt(3); await run.stop(4, ['flow'], true); open(run)
+      run.stopped('of-it', 5); await run.stop(6, ['flow'], true); open(run)
+      await run.stop(7, []); ended(run)
+    })
+
+    it('an entry of a type it does not know, an agent started: open until that agent stops', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2, [], true); open(run)
+      run.prompt(3); await run.stop(4, [], true); open(run)
+      run.stopped('a', 5); await run.stop(6, [], true); ended(run)
+    })
+
+    it('only a monitor or a command runs: the Stop ends the turn', async () => {
+      const run = await leading()
+      await run.stop(1, []); ended(run)
+    })
+
+    it('no list, from an older version: a prompt clears them, and the Stop ends the turn', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2); open(run)
+      run.prompt(3); await run.stop(4); ended(run)
+    })
+
+    // The person and the switch must see the failure, though its subagent runs on.
+    it('a limit or an error while a subagent runs: told once, at once, and the agent reads no work', async () => {
+      const run = await leading()
+      run.start('a', 1); await run.stop(2, ['a']); open(run)
+      run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'rate_limit', firedAt: T + 3 })
+      await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS * 2)
+      expect(run.deps.emit).toHaveBeenCalledExactlyOnceWith('s1', END)
+      // Withheld wins over at work (core/turns/activity.ts).
+      expect(run.hooks.withheld('s1')).toBe(true)
+      expect(run.hooks.atWork('s1')).toBe(true)
+      // Its end opens a new turn, which reads working and ends by its own Stop.
+      run.stopped('a', 4); run.prompt(5)
+      vi.mocked(run.deps.emit).mockClear()
+      const turn = parse(run, 't5')
+      expect(run.hooks.withheld('s1')).toBe(false)
+      turn.turnOpen = false
+      await run.stop(6, []); ended(run)
+    })
+
+    describe('at the 10-minute limit', () => {
+      const reads = () => vi.spyOn(engineHooks.claude, 'subagentsWroteAt')
+      /** A lead open with one subagent, 10 minutes silent. */
+      const silent = async () => {
+        const run = await leading()
+        run.start('a', 1); await run.stop(2, ['a']); run.log.mockClear()
+        vi.advanceTimersByTime(SUBAGENT_TIMEOUT_MS)
+        return run
+      }
+
+      it('its transcript grows: open, and the limit counts from that write', async () => {
+        const read = reads(), run = await silent()
+        const wrote = Date.now() - 60_000
+        read.mockResolvedValueOnce(wrote)
+        run.hooks.beat('s1'); run.hooks.beat('s1')
+        expect(read).toHaveBeenCalledExactlyOnceWith('/p/s1.jsonl', ['a'])
+        await vi.advanceTimersByTimeAsync(0); open(run)
+        vi.advanceTimersByTime(SUBAGENT_TIMEOUT_MS - 60_000 - 1); run.hooks.beat('s1')
+        expect(read).toHaveBeenCalledOnce()
+        read.mockResolvedValueOnce(wrote)
+        vi.advanceTimersByTime(1); run.hooks.beat('s1'); await vi.advanceTimersByTimeAsync(0)
+        expect(read).toHaveBeenCalledTimes(2)
+        ended(run)
+      })
+
+      it('its transcript still, or none: ends, with one line', async () => {
+        const read = reads(), run = await silent()
+        read.mockResolvedValueOnce(undefined)
+        run.hooks.beat('s1')
+        expect(run.deps.emit).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(0); ended(run)
+        expect(lines(run.log)).toEqual(['[turn] s1 subagent count reset · no hook or progress in 10 min'])
+      })
+
+      it.each<[string, (run: Awaited<ReturnType<typeof leading>>) => void]>([
+        ['a hook', (run) => run.start('b', 10)],
+        ['a prompt', (run) => run.prompt(10)],
+        ['progress', (run) => run.hooks.transcript('s1', TEXT)],
+      ])('%s during the read: its answer is dropped', async (_, moves) => {
+        const read = reads(), run = await silent()
+        let answer!: (at?: number) => void
+        read.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+        run.hooks.beat('s1'); moves(run); answer()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(run.hooks.atWork('s1')).toBe(true)
+        expect(run.hooks.held('s1')).toBe(true)
+      })
+
+      it('its session forgotten during the read: nothing more', async () => {
+        const read = reads(), run = await silent()
+        let answer!: (at?: number) => void
+        read.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+        run.hooks.beat('s1'); run.hooks.forget('s1'); answer()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(run.deps.emit).not.toHaveBeenCalled()
+        expect(run.log).not.toHaveBeenCalled()
+      })
     })
   })
 

@@ -815,6 +815,41 @@ function countsSubagent(event, input) {
   return event !== 'SubagentStop' || !!input.agent_type
 }
 
+/** As the daemon takes them (src/engines/kit/runningSubagents.ts): a subagent's id names a file of its own. */
+const SUBAGENT_ID = /^[\w.@-]{1,64}$/
+const SUBAGENTS_MAX = 64
+const isSubagentId = (value) => typeof value === 'string' && SUBAGENT_ID.test(value)
+
+/** The background tasks a Stop's list names whole. A workflow's agents, a teammate and a type not known here run with no
+ *  entry of their own (2.1.357). */
+const NAMED_TASKS = ['subagent', 'shell', 'monitor', 'MCP task']
+
+/**
+ * Which of a Claude Code session's subagents this event is about: a subagent event's own, or, of a Stop's
+ * `background_tasks`, the subagents and workflows that run, and whether there is work the list does not name. Ids alone:
+ * a task's description, command and name never leave the hook. Nothing for a version that sends no list.
+ */
+function subagentFacts(event, input) {
+  if (event !== 'Stop') return isSubagentId(input.agent_id) ? { subagentId: input.agent_id } : {}
+  if (!Array.isArray(input.background_tasks)) return {}
+  const running = { ids: [] }
+  for (const task of input.background_tasks) {
+    if (!NAMED_TASKS.includes(task?.type)) running.unnamed = true
+    if ((task?.type !== 'subagent' && task?.type !== 'workflow') || task.status !== 'running') continue
+    if (isSubagentId(task.id) && running.ids.length < SUBAGENTS_MAX) running.ids.push(task.id)
+    // One left out is work not named.
+    else running.unnamed = true
+  }
+  return { running }
+}
+
+/** Those facts for a pane's hook, as headers (post): JSON of plain ids, at most 64 of 64 characters. */
+function subagentHeaders(event, input) {
+  const { subagentId, running } = subagentFacts(event, input)
+  return { ...(subagentId ? { 'X-Harness-Hook-Subagent': subagentId } : {}),
+    ...(running ? { 'X-Harness-Hook-Running': JSON.stringify(running) } : {}) }
+}
+
 /** A paneless hook's event in the devices' words (core/observedHook.ts); null for one that says none of them. */
 function observedEvent(engine, event, input) {
   const name = engine === 'copilot' ? argCopilotEvent() : engine === 'agy' ? argAgyEvent() : engine === 'grok' ? grokHookEvent(event) : event
@@ -1075,9 +1110,16 @@ async function observedBody(engine, event, input) {
   if (relayedPrompt(engine, event, input)) body.relayed = true
   const title = kind === 'session-start' || kind === 'turn-start' ? observedTitle(input.session_title) : undefined
   if (title) body.title = title
+  if (engine === 'claude' && (kind === 'turn-stop' || kind === 'subagent-start' || kind === 'subagent-stop')) {
+    const facts = subagentFacts(event, input)
+    // With when the engine ran this hook, which puts them in order.
+    if (facts.subagentId || facts.running) Object.assign(body, facts, { firedAt: FIRED_AT })
+  }
   const fits = () => Buffer.byteLength(JSON.stringify(body)) <= 4096
   if (!fits()) delete body.transcriptPath
   if (!fits()) delete body.cwd
+  // The Stop itself is worth more than its list.
+  if (!fits()) { delete body.running; delete body.firedAt }
   return body
 }
 
@@ -3100,7 +3142,9 @@ async function main() {
     // (facts-codex §2).
     if (engine === 'claude' && (event === 'SubagentStart' || event === 'SubagentStop')) {
       // A subagent's events carry its lead's session_id (facts-claude §2).
-      if (countsSubagent(event, input)) await post(port, '/api/hook/subagent', { sessionId, hookEvent: event, ...mutationFields })
+      if (countsSubagent(event, input)) {
+        await post(port, '/api/hook/subagent', { sessionId, hookEvent: event, ...mutationFields }, undefined, subagentHeaders(event, input))
+      }
       return
     }
     if (engine === 'codex' && (event === 'Stop' || event === 'Interrupt')) {
@@ -3148,7 +3192,7 @@ async function main() {
       status: event === 'StopFailure' ? 'error' : undefined,
       reason: failed ? (CLAUDE_STOP_FAILURE_KINDS.includes(input.error) ? input.error : 'unknown') : undefined,
       ...mutationFields,
-    })
+    }, undefined, engine === 'claude' && event === 'Stop' ? subagentHeaders(event, input) : {})
     return
   }
 

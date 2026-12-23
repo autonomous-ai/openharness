@@ -15,6 +15,7 @@ import { MAX_HINTS, MAX_TITLE, parseObservedHook } from './core/observedHook.js'
 import { createHomeAdopter } from './engines/kit/homeAdoption.js'
 import { ENGINES } from './engines/types.js'
 import { CLAUDE_STOP_FAILURE_KINDS } from './hookServer.js'
+import { SUBAGENT_ID, SUBAGENTS_MAX } from './engines/kit/runningSubagents.js'
 import { HARNESS_OWNER_OPTION, HARNESS_SESSION_PREFIX, harnessPaneOwner, ownerCommand, paneOwnerFormat } from './lib/harnessSessionLabel.js'
 import { engineName } from './lib/agentNames.js'
 import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
@@ -5222,6 +5223,71 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
     ])
     expect(JSON.stringify(requests)).not.toContain('text-secret')
   }, hookCase(2))
+
+  // #6054: which subagents run, by id. Nothing else of a background task leaves the hook.
+  const task = (type: unknown, id: unknown, status: unknown = 'running') =>
+    ({ id, type, status, description: 'words-secret', command: 'words-secret', name: 'words-secret', agent_type: 'words-secret' })
+  const many = (count: number) => Array.from({ length: count }, (_, i) => `a${i}`)
+  /** What a Stop with these background tasks says of them, from a pane and outside one. */
+  const RUNNING: Array<[string, unknown, unknown]> = [
+    ['no field, from an older version', undefined, undefined],
+    ['a field that is no list', 'words-secret', undefined],
+    ['none', [], { ids: [] }],
+    ['subagents, one of them over', [task('subagent', 'a1'), task('subagent', 'a2', 'completed')], { ids: ['a1'] }],
+    ['a command, a monitor and an MCP task', [task('shell', 'b1'), task('monitor', 'm1'), task('MCP task', 'x1')], { ids: [] }],
+    ['a workflow', [task('workflow', 'wf'), task('subagent', 'a1')], { ids: ['wf', 'a1'], unnamed: true }],
+    ['a type it does not know, and what is no entry', [task('teammate', 't1'), null], { ids: [], unnamed: true }],
+    ['an id that is none', [task('subagent', 'words/secret'), task('subagent', 7)], { ids: [], unnamed: true }],
+    ['64', many(64).map((id) => task('subagent', id)), { ids: many(64) }],
+    ['65', many(65).map((id) => task('subagent', id)), { ids: many(64), unnamed: true }],
+  ]
+  it.each(RUNNING)('claude Stop says what runs: %s', async (_, tasks, said) => {
+    const { port, requests, headers } = await collect()
+    const input = { hook_event_name: 'Stop', session_id: 'lead-1', cwd: '/w', background_tasks: tasks }
+    await runHook({ port, tmuxPane: '%4', input })
+    await runHook({ port, input })
+    await received(requests, 2)
+    expect(urls(requests)).toEqual(['/api/hook/turn-stop', '/api/hook/observed'])
+    const header = headers[0]['x-harness-hook-running']
+    expect(header === undefined ? undefined : JSON.parse(String(header))).toEqual(said)
+    expect(requests[0].body).not.toHaveProperty('running')
+    expect(requests[1].body.running).toEqual(said)
+    expect(requests[1].body.firedAt).toEqual(said ? expect.any(Number) : undefined)
+    expect(JSON.stringify([requests, headers])).not.toContain('secret')
+  }, hookCase(2))
+
+  it('claude SubagentStart and SubagentStop name their subagent, from a pane and outside one; an id that is none is left out', async () => {
+    const { port, requests, headers } = await collect()
+    for (const [index, event] of (['SubagentStart', 'SubagentStop'] as const).entries()) {
+      await runHook({ port, tmuxPane: '%4', input: subagent(event) })
+      await runHook({ port, input: subagent(event, { cwd: '/w' }) })
+      await received(requests, 2 * index + 2)
+    }
+    expect(headers.map((sent) => sent['x-harness-hook-subagent'])).toEqual(['agent-7', undefined, 'agent-7', undefined])
+    expect(requests.map(({ body }) => body.subagentId)).toEqual([undefined, 'agent-7', undefined, 'agent-7'])
+    expect(requests[1].body.firedAt).toEqual(expect.any(Number))
+    await runHook({ port, tmuxPane: '%4', input: subagent('SubagentStart', { agent_id: '../words secret' }) })
+    await runHook({ port, input: subagent('SubagentStart', { agent_id: '../words secret', cwd: '/w' }) })
+    await received(requests, 6)
+    expect(urls(requests.slice(4))).toEqual(['/api/hook/subagent', '/api/hook/observed'])
+    expect(JSON.stringify([requests, headers])).not.toContain('secret')
+  }, hookCase(6))
+
+  // The core reads 4096 bytes of a body outside a pane: a list too long for them goes, never the Stop.
+  it('outside a pane a list too long for the body is left out', async () => {
+    const { port, requests } = await collect()
+    const ids = Array.from({ length: 64 }, (_, i) => `${i}`.padStart(64, 'x'))
+    await runHook({ port, input: { hook_event_name: 'Stop', session_id: 'lead-1', cwd: '/w', background_tasks: ids.map((id) => task('subagent', id)) } })
+    await received(requests)
+    expect(requests[0].body).toMatchObject({ sessionId: 'lead-1', event: 'turn-stop' })
+    expect(requests[0].body.running).toBeUndefined()
+  })
+
+  it('knows an id and how many are named as the daemon does', () => {
+    const source = readFileSync(HOOK, 'utf8')
+    expect(source.match(/^const SUBAGENT_ID = (.*)$/m)?.[1]).toBe(String(SUBAGENT_ID))
+    expect(source.match(/^const SUBAGENTS_MAX = (.*)$/m)?.[1]).toBe(String(SUBAGENTS_MAX))
+  })
 
   // Claude Code's own helpers (prompt suggestions, /btw) end with a SubagentStop of no type, after no SubagentStart.
   it.each([[''], [undefined]])('claude SubagentStop with agent_type %j posts nothing', async (agentType) => {
