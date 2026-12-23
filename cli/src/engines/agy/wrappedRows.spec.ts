@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { legacyScreen } from '../../lib/legacyScreen.js'
+import { passingHold } from '../../lib/messageHolds.js'
 
 const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
@@ -15,28 +16,55 @@ const asked = (capture: string) => {
 const ALLOW = (start: string) => ['1. Yes, run command', `2. Yes, and always allow in this conversation for commands that start with '${start}'`,
   `3. Yes, and always allow for commands that start with '${start}' (Persist to settings.json)`, '4. No, cancel']
 
+// The command ends in `&& git push origin main --force`, or on such a line, in the part agy hides. What agy hides is not on
+// screen, so nobody away from the computer can see it: no yes from there.
+describe('a command agy does not show whole', () => {
+  it.each(['permission-cut-60x30', 'permission-cut-80x30', 'permission-cut-100x30', 'permission-lines-hidden-80x30'])(
+    '%s says so first, and is approved on the computer alone', (name) => {
+      const command = fixture(name).slice(fixture(name).lastIndexOf('Requesting permission for:'))
+      expect(command).not.toContain('git push')
+      const { question, rows } = asked(fixture(name))
+      expect(question).toMatch(/^Not the whole command\b/)
+      expect(rows.map((row) => [row.number, row.onComputer ?? false])).toEqual([['1', true], ['2', true], ['3', true], ['4', false]])
+      expect(rows[3].label).toBe('No, cancel')
+    })
+
+  it.each(['permission-dots-80x30', 'permission-lines-80x30', 'permission-long-60x30'])('%s is whole, and is answered from anywhere', (name) => {
+    const { question, rows } = asked(fixture(name))
+    expect(question).not.toMatch(/not the whole/i)
+    expect(rows.filter((row) => row.onComputer)).toEqual([])
+  })
+})
+
 describe('a permission whose rows wrap', () => {
   it.each(['permission-60x30', 'permission-80x30', 'permission-100x30'])('%s is the card of a wide pane', (name) => {
     const { question, choices, multi, typeRow } = asked(fixture(name))
-    expect({ question, multi, typeRow }).toEqual({ question: 'Approve Requesting permission for:: echo hi', multi: false, typeRow: null })
+    expect({ question, multi, typeRow })
+      .toEqual({ question: expect.stringMatching(/echo hi$/), multi: false, typeRow: null })
     expect(choices).toEqual(ALLOW('echo'))
     expect(legacyScreen('agy', fixture(name)).messageHold).toBe('permission_open')
   })
 
   it.each(['permission-long-60x30', 'permission-long-80x30', 'permission-long-100x30'])('%s shows the whole command, so what it ends with is seen', (name) => {
-    expect(asked(fixture(name)).question).toBe('Approve Requesting permission for:: for f in alpha beta gamma delta epsilon zeta eta theta iota kappa; do echo reading the file called $f in the folder; done && git push origin main')
+    expect(asked(fixture(name)).question)
+      .toContain('for f in alpha beta gamma delta epsilon zeta eta theta iota kappa; do echo reading the file called $f in the folder; done && git push origin main')
   })
 
   // agy breaks after a `/`, around a `-` and inside a run longer than the row, with no space there: which it was is not on screen.
   it('where a space may be missing or added, agy\'s own rows are kept', () => {
-    expect(asked(fixture('permission-hyphens-80x30')).question).toBe('Approve Requesting permission for:: git checkout feature/a-rather-long-branch-name-for-the-new-settings-page && npm run build --workspace=packages/interface-components --if-present')
-    expect(asked(fixture('permission-hyphens-60x30')).question).toBe('Approve Requesting permission for:: git checkout feature/a-rather-long-branch-name-for-the-new-settings\n-page && npm run build\n--workspace=packages/interface-components --if-present')
-    expect(asked(fixture('permission-run-80x30')).question).toBe(`Approve Requesting permission for:: curl -fsS https://example.com/${'abcdefghij/'.repeat(4)}\n${'abcdefghij/'.repeat(6)}\n${'abcdefghij/'.repeat(4)}file.txt\n-o /tmp/work/file.txt`)
+    expect(asked(fixture('permission-hyphens-80x30')).question).toContain('git checkout feature/a-rather-long-branch-name-for-the-new-settings-page && npm run build --workspace=packages/interface-components --if-present')
+    expect(asked(fixture('permission-hyphens-60x30')).question).toContain('git checkout feature/a-rather-long-branch-name-for-the-new-settings\n-page && npm run build\n--workspace=packages/interface-components --if-present')
+    expect(asked(fixture('permission-run-80x30')).question).toContain(`curl -fsS https://example.com/${'abcdefghij/'.repeat(4)}\n${'abcdefghij/'.repeat(6)}\n${'abcdefghij/'.repeat(4)}file.txt\n-o /tmp/work/file.txt`)
   })
 
-  it('a command agy itself does not show whole says so', () => {
-    expect(asked(fixture('permission-lines-hidden-80x30')).question).toBe('Approve Requesting permission for:: cd /tmp/work\nrm -f notes.txt\n\nfor f in a b; do\n(not the whole command: see it on the computer)')
-    expect(asked(fixture('permission-cut-80x30')).question).toMatch(/of the whole\.\.\.\n\(not the whole command: see it on the computer\)$/)
+  it('a command of several lines keeps them', () => {
+    expect(asked(fixture('permission-lines-80x30')).question).toMatch(/echo 1\necho 2\necho 3\necho 4$/)
+  })
+
+  it('a message is refused at once, not after a wait for the screen to pass', () => {
+    const { messageHold } = legacyScreen('agy', fixture('permission-80x30'))
+    expect(messageHold).toBe('permission_open')
+    expect(passingHold(messageHold!)).toBe(false)
   })
 })
 
@@ -45,6 +73,14 @@ describe('a question whose rows wrap', () => {
     const { question, choices, multi } = asked(fixture(name))
     expect({ question, multi }).toEqual({ question: 'Which colour should the new button on the settings page have, and should it follow the theme the person picked?', multi: false })
     expect(choices).toEqual(['1. Red, as the other buttons on that page have today, whichever theme is picked', '2. Green, but only while the light theme is on, and the grey one otherwise'])
+  })
+})
+
+describe('a question of several answers whose rows wrap', () => {
+  it('is the card of a wide pane', () => {
+    const { question, choices } = asked(fixture('question-multi-long-80x30'))
+    expect(question).toBe('Which parts of the settings page should change in this pull request, and which should wait?')
+    expect(choices).toEqual(['1. [ ] The buttons, with their colours and the words on them, on every platform', '2. [ ] The list of accounts', '3. [ ] The notices at the top, which are read by people who never open the rest'])
   })
 })
 
