@@ -208,6 +208,9 @@ class TerminalViewState extends State<TerminalView> {
   RenderTerminal get renderTerminal =>
       _viewportKey.currentContext!.findRenderObject() as RenderTerminal;
 
+  /// The view's own scrolling, through the scrollback.
+  ScrollableState? get scrollable => _scrollableKey.currentState;
+
   @override
   void initState() {
     _focusNode = widget.focusNode ?? FocusNode();

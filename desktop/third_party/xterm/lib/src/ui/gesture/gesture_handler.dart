@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -68,6 +70,13 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   /// Where the pointer is in the drag, local to the view.
   Offset? _dragPointer;
 
+  /// Scrolls the view while a drag is held past its top or bottom edge.
+  EdgeDraggingAutoScroller? _edgeScroller;
+
+  /// The scrolling a drag follows: when the edge or the wheel moves the text
+  /// under a pointer that holds still, the choice goes on to that text.
+  ScrollPosition? _dragScroll;
+
   bool _hostHandlesTap = false;
 
   /// The pointer whose press the program was sent, until it comes up, and the
@@ -81,6 +90,7 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
 
   @override
   void dispose() {
+    _endDragScroll();
     _dragStart?.dispose();
     super.dispose();
   }
@@ -113,6 +123,8 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       // onLongPressUp: onLongPressUp,
       onDragStart: onDragStart,
       onDragUpdate: onDragUpdate,
+      onDragEnd: onDragEnd,
+      onDragCancel: onDragCancel,
       onDoubleTapDown: onDoubleTapDown,
     );
   }
@@ -308,20 +320,83 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     details.kind == PointerDeviceKind.mouse
         ? renderTerminal.selectCharacters(details.localPosition)
         : renderTerminal.selectWord(details.localPosition);
+    _beginDragScroll();
   }
 
   void onDragUpdate(DragUpdateDetails details) {
     if (_isPrograms) return;
     _dragPointer = details.localPosition;
     _selectToPointer();
+    _scrollPastEdge();
   }
 
-  /// Selects from the drag's start to the cell under the pointer.
+  void onDragEnd(DragEndDetails details) => _endDragScroll();
+
+  void onDragCancel() => _endDragScroll();
+
+  /// Selects from the drag's start to the cell under the pointer. Past the
+  /// top or bottom edge that is the edge row: the rows out of sight join the
+  /// choice as the view scrolls them in, never before (#6035).
   void _selectToPointer() {
     final start = _dragStartOnBuffer;
     final pointer = _dragPointer;
     if (start == null || pointer == null) return;
-    renderTerminal.selectCells(start, renderTerminal.getCellOffset(pointer));
+    final bottom = math.max(0.0, renderTerminal.size.height - 1);
+    final inside = Offset(pointer.dx, pointer.dy.clamp(0.0, bottom));
+    renderTerminal.selectCells(start, renderTerminal.getCellOffset(inside));
+  }
+
+  void _beginDragScroll() {
+    _endDragScroll();
+    final scrollable = terminalView.scrollable;
+    if (scrollable == null) return;
+    // SelectableRegion's rate: a step of at most 20 pixels each 33 ms, and
+    // no step, so no frame, once the view is at the end of its scrollback or
+    // takes no scrolling (the alternate screen's physics).
+    _edgeScroller = EdgeDraggingAutoScroller(
+      scrollable,
+      velocityScalar: 30,
+      // It measures the pointer against the text, which its step moved.
+      onScrollViewScrolled: _scrollPastEdge,
+    );
+    _dragScroll = scrollable.position..addListener(_selectToPointer);
+  }
+
+  /// Scrolls on while the pointer is past the top or bottom edge.
+  void _scrollPastEdge() {
+    final scroller = _edgeScroller;
+    final pointer = _dragPointer;
+    if (scroller == null || pointer == null) return;
+    final past = pointer.dy < 0 || pointer.dy > renderTerminal.size.height;
+    // Inside the view with no step under way there is nothing to start or
+    // stop: a move skips the scroller's measuring, a walk up the whole tree.
+    if (!past && !scroller.scrolling) return;
+    // A drag whose start left the buffer chooses nothing more: it would
+    // scroll text it cannot take.
+    if (_dragStartOnBuffer == null) {
+      scroller.stopAutoScroll();
+      return;
+    }
+    scroller.startAutoScrollIfNecessary(
+      Rect.fromCenter(
+        center: renderTerminal.localToGlobal(pointer),
+        width: 0,
+        height: 0,
+      ),
+    );
+  }
+
+  void _endDragScroll() {
+    _dragScroll?.removeListener(_selectToPointer);
+    _dragScroll = null;
+    final scroller = _edgeScroller;
+    _edgeScroller = null;
+    if (scroller == null || !scroller.scrolling) return;
+    scroller.stopAutoScroll();
+    // The step under way stops where it is, not up to 20 pixels on. Gone
+    // with the view, its scrolling stopped with it.
+    final position = terminalView.scrollable?.position;
+    position?.jumpTo(position.pixels);
   }
 
   /// Keeps the cell at [local] as the start of a drag or long press.

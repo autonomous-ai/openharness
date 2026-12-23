@@ -1350,14 +1350,32 @@ and one alert, gone with the line or once a switch begins. The next turn that th
 limit refuses has both again and no second alert, until one has ended well
 and the next has begun.
 
-**Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
-a terminal pane (a drag, a double-click word, a triple-click line with its
-wrapped rows) goes to the clipboard as the button comes up, and stays selected.
-A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's surface, shows
-8 points above the pointer, kept inside the pane, for 1 second; no motion. One
-click, even one that slips inside a letter, a selection the app makes (Find,
-select all, a restored selection) and touch copy nothing; a failed copy shows
-no chip. ⌘C and the platform's copy keys work as before.
+**Selecting and copying** (`CopiedChip`; gallery `copied-chip`) — a mouse
+selection in a terminal pane (a drag, a double-click word, a triple-click line
+with its wrapped rows) goes to the clipboard as the button comes up, and stays
+selected. A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's
+surface, shows 8 points above the pointer, kept inside the pane, for 1 second;
+no motion. One click, even one that slips inside a letter, a selection the app
+makes (Find, select all, a restored selection) and touch copy nothing; a failed
+copy shows no chip.
+
+- A double-click takes a whole path, link or `file:line`. Spaces, brackets,
+  quotes, backticks and box-drawing lines part words. A full stop, comma or
+  colon at the end is left out. A word is one across rows only where the pane
+  wrapped it: a path wrapped before the pane opened or reconnected is taken in
+  pieces.
+- A drag takes both end letters, whichever way it goes. Its start stays on its
+  text while output scrolls.
+- A drag past the top or bottom edge, or the wheel during a drag, scrolls and
+  goes on choosing.
+- A Shift-click extends the choice from its far end, also after scrolling away,
+  and copies.
+- In an agent's pane a copy drops the margin all chosen rows share; a plain
+  terminal copies exactly as shown.
+- Every way to copy gives the same text. ⌘C and Ctrl-Shift-C keep the
+  selection. A right-click, Windows Ctrl-C and Edit ▸ Copy clear it once the
+  text is on the clipboard. A failed copy keeps it.
+- A right-click copies a selection, else pastes. No menu.
 
 **A program's own mouse** — a pane whose program asked for drags (Claude
 Code's fullscreen view, vim or tmux with the mouse on) gives it the press, each

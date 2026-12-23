@@ -396,17 +396,61 @@ it if one is dropped.
   `test/terminal_sgr_and_limits_test.dart`, a table of each sequence with the
   style or screen tmux gave, also written one character at a time.
 
-19. **A program that asked for drags gets them** (`lib/src/core/mouse/`,
-    `lib/src/ui/gesture/gesture_handler.dart`). Upstream reports presses and
-    releases only, from its tap gestures, and always chooses text itself on a
-    drag. A mouse report now carries a motion with a button down and Shift,
-    Alt and Ctrl, in each encoding (`mouseInput`'s named arguments). Who gets a
-    press is decided as the button goes down, before any gesture hears of it:
-    the program when it turned on 1002 or 1003, the view takes input and the
-    host's key is not held (Option on a Mac, Shift elsewhere). It is then sent
-    the press, one motion for each cell entered and the release, also when the
-    pointer is lost, and the view chooses nothing
-    (`TerminalController.pressIsPrograms`). Without 1006 the row was reported
-    one too high; it is the cell's own. Regression:
-    `test/terminal_mouse_reports_test.dart`,
-    `test/terminal_program_drag_test.dart` (#6037).
+- **A double-click takes a whole path, link or `file:line`**
+  (`lib/src/core/buffer/buffer.dart`). Upstream parted words at `.`, `:`, `-`,
+  `/`, `*` and `+`, so a double-click on `lib/src/app.dart:42` took `app` and
+  copied nothing useful (#6035). `defaultWordSeparators` is now a blank cell,
+  spaces, brackets, quotes, backticks and box-drawing lines (U+2500–U+257F). A
+  full stop, comma or colon at a word's end is left out, unless the word is
+  nothing else. A word goes on across a row the terminal wrapped
+  (`BufferLine.isWrapped`), and a wide character's second half belongs to its
+  word. Regressions: `test/terminal_word_boundary_test.dart`,
+  `test/terminal_select_word_test.dart`.
+
+- **A drag takes both end letters** (`lib/src/ui/render.dart`). Upstream added
+  one to the end only when its column was right of the start's, so a drag that
+  went down and left, or up, lost a letter at one end (#6035).
+  `RenderTerminal.selectCells` orders the two cells in reading order and takes
+  both, a wide character whole. Regression:
+  `test/terminal_drag_ends_test.dart`.
+
+- **A drag's start stays on its text while output scrolls**
+  (`lib/src/ui/gesture/gesture_handler.dart`, `lib/src/ui/render.dart`).
+  Upstream kept a drag's and a long press's start as a pixel, so output that
+  scrolled the view, or dropped rows from a full scrollback, moved the start
+  onto other text (#6035). The start is now a `CellAnchor` on the buffer, and
+  `RenderTerminal.selectWordCells` takes cells. A start whose row left the
+  buffer (a full scrollback, a replaced terminal, the alternate screen) selects
+  nothing more. Regression: `test/terminal_drag_anchor_test.dart`.
+
+- **A drag past the edge, or the wheel during a drag, scrolls and goes on
+  choosing** (`lib/src/ui/gesture/gesture_handler.dart`,
+  `lib/src/ui/gesture/gesture_detector.dart`, `lib/src/terminal_view.dart`).
+  Upstream stopped at the rows in sight (#6035). An `EdgeDraggingAutoScroller`
+  on the view's own `Scrollable` (`TerminalViewState.scrollable`) scrolls while
+  the pointer is past the top or bottom edge, at `SelectableRegion`'s rate, and
+  the selection follows every scroll, the wheel's too. Past the edge the end is
+  the edge row. The detector now passes the drag's end and cancel, which stop
+  the scrolling; the alternate screen, which takes no scrolling, does not
+  scroll. Regression: `test/terminal_drag_autoscroll_test.dart`.
+
+- **A Shift-click extends the selection** (`lib/src/ui/render.dart`). Upstream
+  has no extension, so Desktop's Shift-click cleared the choice (#6035).
+  `RenderTerminal.extendSelection` keeps the end farther from the clicked cell
+  and moves the nearer one onto it, both ends included; the pane calls it from
+  its `onTapDown`. Regression: `test/terminal_shift_click_test.dart`.
+
+- **A program that asked for drags gets them** (`lib/src/core/mouse/`,
+  `lib/src/ui/gesture/gesture_handler.dart`). Upstream reports presses and
+  releases only, from its tap gestures, and always chooses text itself on a
+  drag. A mouse report now carries a motion with a button down and Shift,
+  Alt and Ctrl, in each encoding (`mouseInput`'s named arguments). Who gets a
+  press is decided as the button goes down, before any gesture hears of it:
+  the program when it turned on 1002 or 1003, the view takes input and the
+  host's key is not held (Option on a Mac, Shift elsewhere). It is then sent
+  the press, one motion for each cell entered and the release, also when the
+  pointer is lost, and the view chooses nothing
+  (`TerminalController.pressIsPrograms`). Without 1006 the row was reported
+  one too high; it is the cell's own. Regression:
+  `test/terminal_mouse_reports_test.dart`,
+  `test/terminal_program_drag_test.dart` (#6037).
