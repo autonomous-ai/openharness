@@ -21,9 +21,7 @@ const screens = {
 /** What Codex draws over its box in a turn: its working line, its words dim, and what it holds for the turn's next step
  *  (engines/codex/__fixtures__/stop-message-waiting-*): its Stop reads both (#6069). */
 const codexAtWork = (waiting: string[]) => ['• \u001b[2mWorking\u001b[0m (2s • esc to interrupt) · 1 background terminal running · /ps to view…', '', ...waiting.length
-  ? ['• Messages to be submitted after next tool call (press esc to interrupt and send', '  immediately)', ...waiting.map((text) => `  ↳ ${text.replaceAll('\n', '\n    ')}`), ''] : []].join('\n')
-/** [screen] with [block] drawn where Codex draws it: under the conversation, right over the box. */
-const overBox = (screen: string, block: string) => { const rows = screen.split('\n'); return [...rows.slice(0, 2), block, ...rows.slice(2)].join('\n') }
+  ? ['• Messages to be submitted after next tool call (press esc to interrupt and send', '  immediately)', ...waiting.map((text) => `  ↳ ${text.replaceAll('\n', '\n    ')}`), ''] : [], ''].join('\n')
 const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n')
 
 /** An agent whose box is what is typed into it: an Enter sends it, as an engine's does, or queues it behind the turn it works on. */
@@ -41,11 +39,16 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
     if (box && t.working) t.queue.push(box)
     else if (box) { t.sent.push(box); t.began?.(box) }
   }
+  const drawn = (): string => {
+    const screen = screens[engine](...t.box.split('\n'))
+    // Between what it said and its box: its Stop reads up from the box, and a row of the conversation ends that read.
+    return engine === 'codex' && t.working ? screen.replace('• Done.\n\n', (said) => said + codexAtWork(t.queue)) : screen
+  }
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
     terminal: {
       validateTerminal: async () => { t.at?.('checked'); return true },
-      captureTerminal: async () => { t.at?.('read'); return !t.readable ? null : t.dialog ?? (engine === 'codex' && t.working ? overBox(screens.codex(...t.box.split('\n')), codexAtWork(t.queue)) : screens[engine](...t.box.split('\n'))) },
+      captureTerminal: async () => { t.at?.('read'); return !t.readable ? null : t.dialog ?? drawn() },
       keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
         // The pane's lease is waited for, then [allowed] is asked, as terminals/control.ts does.
         if (key === 'Enter') t.leased?.()
@@ -1158,6 +1161,24 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(r.said).toEqual([])
       r.done()
     })
+  })
+
+  // Three messages of 200 letters take 11 rows at 80x24, and its working line was looked for in the last 16 rows alone: no turn was
+  // seen going on, and the Stop pressed nothing (#6069).
+  it('codex, long messages waiting on its real screen: Ctrl-C puts them back, and they go first with the next one', async () => {
+    const captured = (name: string) => readFileSync(new URL(`../engines/codex/__fixtures__/stop-message-waiting-${name}-0.180.0-80x24.txt`, import.meta.url), 'utf8')
+    const words = [1, 2, 3].map((n) => `later ${n} ${Array.from({ length: 40 }, (_, at) => `word${at + 1}`).join(' ')}`.slice(0, 200))
+    const r = atWork('codex', (r, key) => { codex(r, key); r.t.dialog = captured('long-3-stopped') })
+    for (const text of words) await r.send(text)
+    r.t.dialog = captured('long-3')
+    await r.stop()
+    expect(r.t).toMatchObject({ working: false, box: words.join('\n'), sent: [], queue: [], keys: ['C-c'] })
+    r.t.leased = () => { r.t.dialog = null }
+    await r.send('go on', 'app')
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: '', sent: [words.join('\n')], queue: ['go on'], keys: ['C-c', 'Enter'] })
+    expect(r.said).toEqual([])
+    r.done()
   })
 
   // A Stop that presses nothing stops nothing. It left the Enter of a teammate's held back for good all the same, or that of those

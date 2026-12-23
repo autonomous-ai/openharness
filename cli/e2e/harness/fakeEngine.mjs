@@ -162,9 +162,9 @@
 //
 // What was sent while the stopped turn ran then goes on by itself, each a turn of its own, which neither real one does. With
 // `realStop` in the config it goes as theirs does (fakeEngineStop.mjs): Claude Code reads it all at once in one turn, as Codex
-// does at an Esc, and Codex puts it back in its box at a Ctrl-C. Codex draws its working line while a turn is open, with what
-// waits under it, which Harness picks its key by (#6069). Each request's texts are noted in `read-prompts` under the test's
-// root as its turn begins, a JSON array a line: what the model was given, whoever sent it and however often.
+// does at an Esc, and Codex puts it back in its box at a Ctrl-C. Codex then lists what waits under its working line too, which
+// Harness picks its key by. Each request's texts are noted in `read-prompts` under the test's root as its turn begins, a
+// JSON array a line: what the model was given, whoever sent it and however often.
 //
 // Codex runs as npm installs it: a Node wrapper, the command the pane starts, with the engine as its
 // child in the same process group and terminal (`codexWrapper`).
@@ -1289,9 +1289,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       return [rule, input, ...rest, rule, ...(popup ? popupRows(popup) : [bottom?.footer ?? (text ? '' : '  \x1b[2m? for shortcuts\x1b[0m')])]
     }
     // `!queued`: the working line and the queued block over the composer, or, with its view open, in the composer's place.
-    // Any other turn open: its working line over the composer, and what waits under it, as Codex draws them while its turn
-    // goes on (0.175.0 and 0.180.0, engines/codex/__fixtures__/stop-*), which the app's Stop reads before its key (#6069).
-    const block = queuedAsk ? queuedLines() : open ? atWork(waiting.listed()) : []
+    // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
+    // 0.180.0, engines/codex/__fixtures__/stop-working-*), which the app's Stop reads before its key (#6069); under it, with
+    // `realStop`, the messages waiting.
+    const block = queuedAsk ? queuedLines() : open ? atWork(config.realStop ? waiting.listed() : []) : []
     if (queuedAsk?.view || hidden) return block
     const input = bottom?.dim ? '\x1b[2m› Ask Codex to do anything\x1b[0m'
       : text ? `\x1b[1m›\x1b[0m ${first}` : '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m'
@@ -2333,8 +2334,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     turn++
     open = `turn-${turn}`
-    // Codex draws its working line as the turn starts: it is on screen by the time the test knows of the turn.
-    if (engine === 'codex' || config.realStop) draw()
+    // Codex draws its working line as the turn starts: on screen by the time the test knows of the turn.
+    if (engine === 'codex') draw()
     if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
     sayStatus('busy')
     const limit = /^!limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
