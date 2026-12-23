@@ -184,7 +184,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
           const read = launchBound(typed, resolve(id))
           const open = capture === null ? undefined : (await readScreen(read, capture))?.messageHold
           // Undefined, no answer: the pane was not read, or something is open that would take the key.
-          const key = open === null || open === 'popup_open' ? await submission.nextKey(read, capture!, text) : undefined
+          const key = open === null ? await submission.nextKey(read, capture!, text) : undefined
           if (key) {
             // The lease's check asks a probe that fails again for seconds. By then the person may have typed there, and the
             // key would send that too.
