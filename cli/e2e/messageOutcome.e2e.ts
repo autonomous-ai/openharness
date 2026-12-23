@@ -125,7 +125,7 @@ describe('what became of a message, told to the app that sent it', () => {
 
     // On the wire: the outcome is ciphertext. The `error` older apps hear carries the same words in the clear, as before.
     const relayed = backend.webReceived.get(mobile.connId!) ?? []
-    const wire = relayed.filter(of('message_outcome', agent.id))
+    const wire = relayed.filter((frame) => frame.type === 'message_outcome' && frame.agentId === agent.id)
     expect(wire).toHaveLength(1)
     expect(wire[0].payload).toHaveProperty('__e2e')
     expect(JSON.stringify(wire)).not.toContain(ASKING)
