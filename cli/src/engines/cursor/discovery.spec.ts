@@ -24,6 +24,8 @@ const SESSION_B = 'bbbbbbbb-1111-4222-8333-444444444444'
 // Fast enough that a test waiting on a sweep finishes in milliseconds, slow enough that a sweep
 // never overlaps the one before it on a loaded CI box.
 const POLL_MS = 20
+// Red (#6071): a sweep that lands 2.1 s late, as on a loaded machine. Nothing about the discovery is wrong.
+const LOADED_POLL_MS = 2_100
 
 let cursorHome = ''
 
@@ -77,7 +79,7 @@ describe('CursorTranscriptDiscovery', () => {
   it('polls only while a session is pending and reports the transcript once it appears', async () => {
     const { CursorTranscriptDiscovery } = await loadDiscovery()
     const onFound = vi.fn()
-    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
+    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, LOADED_POLL_MS)
     await discovery.start()
 
     await discovery.add(SESSION_A)
@@ -97,7 +99,7 @@ describe('CursorTranscriptDiscovery', () => {
   it('finds transcripts added before start() once polling begins', async () => {
     const { CursorTranscriptDiscovery } = await loadDiscovery()
     const onFound = vi.fn()
-    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
+    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, LOADED_POLL_MS)
 
     await discovery.add(SESSION_A)
     expect(discovery.isPolling).toBe(false)
@@ -111,7 +113,7 @@ describe('CursorTranscriptDiscovery', () => {
   it('stops looking for a session that was removed', async () => {
     const { CursorTranscriptDiscovery } = await loadDiscovery()
     const onFound = vi.fn()
-    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
+    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, LOADED_POLL_MS)
     await discovery.start()
     await discovery.add(SESSION_A)
     await discovery.add(SESSION_B)
