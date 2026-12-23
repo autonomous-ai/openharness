@@ -37,21 +37,21 @@ describe('permissionCard: the command itself, whole, or said not to be', () => {
     { number: '3', label: 'No', checked: false },
   ]
 
-  it('is the heading and the command whole, its line breaks kept, its rows as they are', () => {
+  it('is Approve, the heading and the command whole, its line breaks kept, its rows as they are', () => {
     const command = 'set -e\nmkdir -p out\nfor name in alpha beta gamma; do\n  printf %s "$name" > "out/$name.txt"\ndone\nls out'
     expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }))
-      .toEqual({ question: `Bash command: ${command}`, rows })
+      .toEqual({ question: `Approve Bash command: ${command}`, rows })
   })
 
   it('is never cut at 160 letters', () => {
     const command = `printf '%s\\n' ${Array.from({ length: 14 }, (_, i) => `segment-${i + 1}-of-the-long-command`).join(' ')} > long.txt`
     expect(command.length).toBeGreaterThan(400)
-    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).question).toBe(`Bash command: ${command}`)
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).question).toBe(`Approve Bash command: ${command}`)
   })
 
   it('not whole: says so first, and every row that approves, "always allow" too, is answered on the computer', () => {
     const card = permissionCard({ header: 'Bash command', command: 'touch a.txt', whole: false, rows, declineRow: '3' })
-    expect(card.question).toBe('Not the whole command: Bash command: touch a.txt')
+    expect(card.question).toBe('Not the whole command: Approve Bash command: touch a.txt')
     expect(card.rows).toEqual([
       { number: '1', label: 'Yes', checked: false, onComputer: true },
       { number: '2', label: 'Yes, and always allow access to /work from this project', checked: false, onComputer: true },
@@ -72,11 +72,11 @@ describe('permissionCard: the command itself, whole, or said not to be', () => {
     ['a carriage return, which redraws a line over itself', 'echo ok\rrm -rf ~', 'echo ok<U+000D>rm -rf ~'],
     ['an isolate and a mark', 'x\u2066y\u200Fz', 'x<U+2066>y<U+200F>z'],
   ])('shows %s as an escape, never drops it', (_, command, shown) => {
-    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).question).toBe(`Bash command: ${shown}`)
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).question).toBe(`Approve Bash command: ${shown}`)
   })
 
   it('escapes the heading too, and keeps every other letter as drawn', () => {
     expect(permissionCard({ header: 'Bash\u200B command', command: 'echo "héllo 世界 🙂"', whole: true, rows, declineRow: '3' }).question)
-      .toBe('Bash<U+200B> command: echo "héllo 世界 🙂"')
+      .toBe('Approve Bash<U+200B> command: echo "héllo 世界 🙂"')
   })
 })

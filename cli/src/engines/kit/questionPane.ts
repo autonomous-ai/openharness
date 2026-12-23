@@ -240,12 +240,13 @@ const shownWhole = (text: string): string =>
   text.replace(UNSEEN, (letter) => `<U+${letter.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
 
 /**
- * A command's permission card: the heading and the command itself, whole, with no cut. When the reader is not sure it
+ * A command's permission card: `Approve <heading>: <command>`, the command itself whole, with no cut. When the reader is not sure it
  * has the whole command it says so first, and every row that approves (an "always allow" too) is answered on the
  * computer, where the person sees what runs; the declining row stays free.
  */
 export function permissionCard({ header, command, whole, rows, declineRow }: PermissionCardInput): { question: string; rows: QuestionRow[] } {
-  const line = `${shownWhole(header)}: ${shownWhole(command)}`
+  // `Approve <heading>: <subject>`, as every engine's approval reads on a card (permissionTitle, amp's and Devin's).
+  const line = `Approve ${shownWhole(header)}: ${shownWhole(command)}`
   if (whole) return { question: line, rows }
   return {
     question: `Not the whole command: ${line}`,
