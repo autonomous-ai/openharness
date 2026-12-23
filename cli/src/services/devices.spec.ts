@@ -116,7 +116,7 @@ import {
   WROTE_MAX_BYTES, WROTE_PER_SECOND, type DevicesListener, type ListenerHandler, type ListenerStreamHandler,
 } from './devicesListener.js'
 import { toastText } from '../cable/toastLine.js'
-import { PANE_TOLD_MS, PANE_WAIT_MS } from '../cable/paneDelivery.js'
+import { PANE_TOLD_MS, PANE_WAIT_MS, SETTLE_WITHIN_MS } from '../cable/paneDelivery.js'
 
 /** A failed open's toast as the device reads it: its typed line's words (#5364). */
 const openedLine = (opened: unknown): unknown =>
@@ -15189,10 +15189,38 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(ends()).toEqual([])
         })
 
+        // `harness stop` signals the devices beside the core, which refuses what still waits before it goes (#6058).
+        it('stop: the dial is told of words refused as it stops, before its port closes', async () => {
+          const { port, listener, core } = paneRig({ transcribe: async () => WORDS })
+          await plugged([NEEDS], async ([dial]) => {
+            // Words answered at once, told by a toast, and a card's Reply, answered by the core's own word.
+            dial.say({ t: 'turn.send', agentId: 'h1', text: 'run the tests' })
+            await eventually(() => expect(core.turns.deliver).toHaveBeenCalledTimes(1))
+            const id = ring(listener, ASK, 's-h1')
+            await eventually(() => expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id })]))
+            dial.voice({ agentId: 'h1', replyId: id })
+            await eventually(() => expect(core.turns.deliver).toHaveBeenCalledTimes(2))
+            let atClose: Array<Record<string, unknown>> | undefined
+            ;(seen.cable as unknown as { stop: () => Promise<void> }).stop = async () => { atClose = [...dial.heard] }
+
+            const stopping = port.stop()
+            await vi.advanceTimersByTimeAsync(500)
+            expect(atClose).toBeUndefined()
+            const [hear] = vi.mocked(core.turns.onDelivery).mock.calls[0]
+            for (const [, , deliveryId] of vi.mocked(core.turns.deliver).mock.calls) hear({ deliveryId, sessionId: 's-h1', state: 'rejected', reason: 'restarting' })
+            await vi.advanceTimersByTimeAsync(0)
+            await stopping
+            expect(atClose!.filter(({ t }) => t === 'toast').map(({ text }) => text)).toEqual(['Not sent: Harness refused it.'])
+            expect(atClose!.filter(({ t }) => t === 'voice.error').map(({ message }) => message)).toEqual(['Not sent. Try again.'])
+          })
+        })
+
         it('a press under way as the devices stop is told its agent did not answer', async () => {
           const { port, listener } = paneRig()
           const sent = speak(ring(listener, ASK, 's-h1'), 'h1')
-          await port.stop()
+          const stopping = port.stop()
+          await vi.advanceTimersByTimeAsync(SETTLE_WITHIN_MS)
+          await stopping
           expect(await sent).toEqual({ ok: false, message: 'web did not answer.' })
           expect(logs).toContain('[device] pane words · unknown')
         })

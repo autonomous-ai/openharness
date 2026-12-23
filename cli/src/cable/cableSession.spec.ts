@@ -213,6 +213,104 @@ const NEXT_TICKS = { timeout: 5_000 }
 /** The dial each send names, told later what came of words held for a busy agent outside a pane (#5177). */
 const TELL = expect.objectContaining({ device: expect.stringMatching(/^dial-\d+$/), say: expect.any(Function) })
 
+/** A port that takes each write only when told to, and closes over one it has not taken, as the serial link does
+ *  (serial.ts: `close` destroys the stream, and what was not written yet goes with it). */
+class HeldPort extends LoopbackPort {
+  held = false
+  /** The writes taken and the close, in order. */
+  readonly events: string[] = []
+  private readonly waiting: Array<{ take: () => void; drop: () => void }> = []
+
+  override async write(bytes: Uint8Array): Promise<void> {
+    if (this.held) await new Promise<void>((resolve, reject) => {
+      this.waiting.push({ take: resolve, drop: () => reject(new Error('port closed')) })
+    })
+    await super.write(bytes)
+    this.events.push('written')
+  }
+
+  override async close(why?: string): Promise<void> {
+    this.events.push('closed')
+    for (const { drop } of this.waiting.splice(0)) drop()
+    // The serial link's order: each write fails before the close is told.
+    await new Promise((resolve) => setImmediate(resolve))
+    await super.close(why)
+  }
+
+  /** The dial takes the oldest write waiting. */
+  take(): void { this.waiting.shift()!.take() }
+}
+
+// What the core said of the dial's last words is written as the devices stop (#6058), and the serial link drops a write
+// it has not finished when it closes.
+describe('cable session stopping', () => {
+  /** A session on a HeldPort, open and idle, on a clock the spec moves. */
+  const idle = async () => {
+    let port: HeldPort | undefined
+    const session = new CableSession(makeHost(), tmpLog(), async (onData, onClosed) => (port = new HeldPort(onData, onClosed)))
+    session.start()
+    await vi.waitFor(() => expect(port).toBeDefined())
+    await settle()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    port!.events.length = 0
+    return { session, port: port! }
+  }
+  const due = () => new Promise((resolve) => setImmediate(resolve))
+
+  it('stop: a line being written goes out before the port closes', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    // Two at once: the port takes them in order, so the last one's end is both of theirs.
+    const lines = [session.toast({ kind: 'answer_here' }), session.toast({ kind: 'fork_gone' })]
+    const stopping = session.stop()
+    await due()
+    expect(port.events).toEqual([])
+    port.take()
+    await due()
+    expect(port.events).toEqual(['written'])
+    port.take()
+    await Promise.all([stopping, ...lines])
+    expect(port.events).toEqual(['written', 'written', 'closed'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stop: a port that takes nothing is closed after LAST_WRITE_MS', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    const line = session.toast({ kind: 'answer_here' })
+    const stopping = session.stop()
+    await vi.advanceTimersByTimeAsync(249)
+    expect(port.events).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await Promise.all([stopping, line])
+    expect(port.events[0]).toBe('closed')
+    expect(port.events).not.toContain('written')
+  })
+
+  it('stop: a write that fails meanwhile ends the wait', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    const line = session.toast({ kind: 'answer_here' })
+    const stopping = session.stop()
+    await due()
+    expect(port.events).toEqual([])
+    // Pulled out: the write fails with the port.
+    await port.close('unplugged')
+    await Promise.all([stopping, line])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stop: closes at once with nothing being written', async () => {
+    const { session, port } = await idle()
+    await session.toast({ kind: 'answer_here' })
+    const stopping = session.stop()
+    expect(vi.getTimerCount()).toBe(0)
+    expect(port.events).toEqual(['written', 'closed'])
+    await stopping
+  })
+})
+
 describe('cable session', () => {
   const companionSettings = {
     brightness: 40, character: 2, face: 466, muted: true, quiet: false,
