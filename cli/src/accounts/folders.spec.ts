@@ -1945,6 +1945,21 @@ describe('a folder made whose login is another added account\'s, taken away', ()
     expect(logged).toEqual(expect.arrayContaining([`[accounts] claude folder not marked again · ${why}`, '[accounts] claude folder not taken away · EEXIST']))
   })
 
+  it('a link put in its place as it is asked for again stays, and is not asked for once more', async () => {
+    const other = await kept('claude'), account = await adding('claude')
+    // Its path is looked at before the shell is asked.
+    const service = folders({ env: async () => {
+      if (!lstatSync(account.home).isSymbolicLink()) {
+        renameSync(account.home, join(root, 'was'))
+        symlinkSync(other.home, account.home)
+      }
+      return {}
+    } })
+    expect(await service.takeTwin(account.id, [])).toBe('stays')
+    expect(logged).toContain('[accounts] claude folder not taken away · another folder')
+    expect(signedIn(other.home)).toBe(true)
+  })
+
   it('its record goes also when who is in its place can not be read', async () => {
     const other = await kept('claude'), account = await adding('claude')
     signIn(account.home)

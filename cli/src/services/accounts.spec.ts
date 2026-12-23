@@ -1411,9 +1411,12 @@ describe('an account', () => {
           await vi.waitFor(() => expect(made()).toEqual(['work']))
         })
 
-        it('stays in no list also when it can not be signed out once more, as while the shell says nothing', async () => {
+        it.each<[string, (isAnswering: () => boolean) => Partial<AccountsDeps>]>([
+          ['the shell says nothing', (isAnswering) => ({ shellAnswers: async () => isAnswering() })],
+          ['a sign-in can not be ended', (isAnswering) => ({ door: notSignedOut(async () => { if (!isAnswering()) throw new Error('EIO') }).door! })],
+        ])('stays in no list also when it can not be signed out once more, as %s', async (_, over) => {
           let isAnswering = true
-          const here = withLogins('linux', { shellAnswers: async () => isAnswering }), { folder } = await held(here)
+          const here = withLogins('linux', over(() => isAnswering)), { folder } = await held(here)
           isAnswering = false
           const lines = logged.length
           again(folder)
