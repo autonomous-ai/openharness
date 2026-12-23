@@ -9,7 +9,7 @@ import type { RegisteredSession } from './registry.js'
 import { errorKind, sid } from './log.js'
 import { isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
 import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
-import { enterWithheldReason, TERMINAL_LEASE_REFUSED, type TerminalActionResult } from './terminalTypes.js'
+import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type TerminalActionResult } from './terminalTypes.js'
 
 const MAX_QUEUE_ITEMS = 8
 const MAX_QUEUE_BYTES = 24 * 1024
@@ -187,8 +187,8 @@ interface InputState {
   cancelled?: boolean
   /** The prompt of a turn that began while a message was being written: it may be that message's own, and is read once it is. */
   observedStart?: string
-  /** The last write asked for. `stopped`: a Stop that began since has pressed its key, and [interrupted] settled the message,
-   *  so nothing awaits it. A write that began after the Stop did is another one, however late the key goes in. */
+  /** The last write asked for, a delivery's checks before its first included. `stopped`: a Stop that began since has pressed its
+   *  key, so nothing awaits what it typed. A write that began after the Stop did is another one, however late the key goes in. */
   attempt?: { stopped?: true }
   turnOpen: boolean
   awaitingFingerprint: string | null
@@ -1246,10 +1246,13 @@ export class SessionInputController {
     })
   }
 
-  /** What a Ctrl-C the person asked for ends: the message typed last, the turn, and a first task not typed yet. */
+  /** What a Ctrl-C the person asked for ends: the message typed last, the turn, and a first task not typed yet. A teammate's
+   *  still being written is settled by what its write did ([inject]): told here that it was typed, its mailbox refused the write
+   *  of one that was not yet, and it was lost. */
   private interrupted(sessionId: string, state: InputState): void {
+    const writing = state.dispatching && !state.typedHeld && state.deliveryId?.startsWith('team:')
     state.typedHeld = undefined
-    this.finishDelivery(sessionId, state, 'unknown', 'cancelled_after_paste')
+    if (!writing) this.finishDelivery(sessionId, state, 'unknown', 'cancelled_after_paste')
     this.settle(state, 'cancelled')
     if (state.firstTaskAhead) state.firstTaskDropped = true
     this.firstTaskEnded(sessionId, state)
@@ -1460,6 +1463,7 @@ export class SessionInputController {
     state.deliveryFingerprint = undefined
     state.dispatching = true
     state.cancelled = false
+    state.attempt = {}
     try {
       if (!(await this.deps.validateRuntime(session))) {
         console.warn(`[inject] ${sid(sessionId)} abort · engine=${session.engine} · process not running`)
@@ -1485,7 +1489,7 @@ export class SessionInputController {
       if (deliveryId.startsWith('team:')) {
         const held = this.deps.beforeTeamWrite ? await this.deps.beforeTeamWrite(session, deliveryId) : 'team_waiting_unavailable'
         if (state.cancelled || this.states.get(sessionId) !== state) return
-        if (held) { this.finishDelivery(sessionId, state, 'rejected', held); return }
+        if (held) { this.notTyped(sessionId, session, state, held); return }
       }
       if (session.engine === 'cursor' && !deliveryId.startsWith('team:')) {
         if (this.deps.moveGate?.refused(session.agentId)) { this.finishDelivery(sessionId, state, 'rejected', 'held'); receipt?.('held'); return }
@@ -1501,7 +1505,9 @@ export class SessionInputController {
       state.writing = true
       const written = await this.injectWhenLeased(state, !deliveryId.startsWith('team:')
         ? () => this.deps.inject(session.agentId, content, true)
-        : () => this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content),
+        // Never ahead of a Stop's key on its way, which could clear it from the box unread.
+        : async () => state.cancelling ? terminalActionNotStarted('team_waiting_control')
+          : this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content),
       () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste,
       !this.typesWhileBusy(session.engine), () => { if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageBehindText(session.engine)) })
       // One that waited for its Enter is typed into the turn running by then, not the one it was pasted in.
@@ -1517,11 +1523,12 @@ export class SessionInputController {
         this.putBack(state, { content, deliveryId, receipt, firstPaste })
         return
       }
-      if (typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.dispatch === 'not_started' && delivery.reason === 'held') {
-        this.finishDelivery(sessionId, state, 'rejected', 'held'); receipt?.('held'); return
-      }
-      if (typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.dispatch === 'not_started' && delivery.reason.startsWith('team_waiting_')) {
-        this.finishDelivery(sessionId, state, 'rejected', delivery.reason)
+      const refused = typeof delivery !== 'boolean' && delivery.dispatch === 'not_started' ? delivery.reason : null
+      // Typed, or perhaps, as a Stop's key went in: over, as any other's is at the Stop itself ([interrupted]).
+      if (refused === null && state.attempt?.stopped) this.finishDelivery(sessionId, state, 'unknown', 'cancelled_after_paste')
+      if (refused === 'held') { this.finishDelivery(sessionId, state, 'rejected', 'held'); receipt?.('held'); return }
+      if (refused?.startsWith('team_waiting_') || (refused === TERMINAL_LEASE_REFUSED && deliveryId.startsWith('team:'))) {
+        this.notTyped(sessionId, session, state, refused)
         return
       }
       const withheld = enterWithheldReason(delivery)
@@ -1612,6 +1619,13 @@ export class SessionInputController {
       // while the turn runs, whether this one was typed, refused or given up.
       this.drainOne(sessionId, state)
     }
+  }
+
+  /** A teammate's message was refused, nothing of it typed: its mailbox tries it again. The mailbox logs what the pane holds it
+   *  for, not that a Stop came first. */
+  private notTyped(sessionId: string, session: RegisteredSession, state: InputState, reason: string): void {
+    if (state.cancelling || state.attempt?.stopped) console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · a Stop came first · ${reason}`)
+    this.finishDelivery(sessionId, state, 'rejected', reason)
   }
 
   private armSubmitCheck(sessionId: string, session: RegisteredSession, state: InputState): void {
