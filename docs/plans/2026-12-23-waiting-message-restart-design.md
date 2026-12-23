@@ -62,7 +62,8 @@ One optional field on the agent's registry row: which engine process it was type
 - at the first read that finds the box empty. The box is read when a message comes and when a turn begins, never on a
   timer. A person who presses Enter begins a turn; one who clears the box leaves it empty;
 - when the row's engine process is another one, or the row goes;
-- 24 hours after it was set, whatever the box shows. The ways out above take one act of the person's, who was told
+- 24 hours after it was set, whatever the box shows. Words this daemon typed itself and can still send are sent, however
+  old, as today. The ways out above take one act of the person's, who was told
   which. A day later a mark still standing is more likely wrong than right, and a wrong one blocks every message to that
   agent. The cost: if Harness's words really are still there after a day, the next message is joined to them.
 
@@ -106,7 +107,8 @@ decides. An app closed at that moment, or at a stop, loses its text, as today.
    once. A row write that fails is logged by name and tried again by the registry; the message is not held for it.
 3. **Read cost.** One look at the box when a turn begins, only while a mark stands. Nothing else is read.
 4. **Scale.** The registry is written for a mark only when an Enter is held back, was never seen taken, or at a stop with
-   such a message. An ordinary message writes nothing more than today.
+   such a message. An ordinary message writes nothing more than today. An
+   app's `/clear` does twice, set and taken away, as its turn is never seen.
 5. **Compatibility.** The apps read #6057's frames only. Each reader of a registry row is listed in the plan; the mark is
    never on the agent's frame.
 6. **Migration and rollback.** None needed. An older release ignores the field and may drop it at its next write of the row: the

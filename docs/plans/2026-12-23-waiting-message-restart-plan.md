@@ -205,7 +205,8 @@ describe('glance, as a turn begins', () => {
     go through it.
   - `look` reads the box of an unknown entry with `''`. Only `empty` and `unreadable` keep their meaning; any other answer
     is `waits(LEFT_UNSURE)`, never `theirs`.
-  - The 24 hours are checked where `look` would otherwise answer `waits` or `unreadable`.
+  - The 24 hours are checked where `look` would otherwise answer `waits` or `unreadable`, for an entry read off the row, or
+    with `LEFT_UNSURE`. A wait that passes by itself (a dialog, a lease) never ends words this daemon can still send.
   - Processes are compared with `sameProcessIdentity`, two absent ones counting as the same, as now.
   - `typed` sets the mark; `ended` removes it. `forget` leaves it: `retainExitedSession` forgets an agent whose engine may still run, and
     the process check or the row's own end takes the mark otherwise.
