@@ -16,8 +16,7 @@ const MAX_QUEUE_BYTES = 24 * 1024
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
 const ITEM_TTL_MS = 5 * 60_000
-// The window for an engine that declares none of its own (engines/submissionPolicies.ts declares Claude
-// Code's and Codex's, with the reasons).
+// The window for an engine with none here and none in its submission policy (engines/submissionPolicies.ts).
 const SUBMIT_VERIFY_MS = 1_500
 // OpenCode's accept signal is the reader's DB poll (~1s) surfacing a new user row → turn_started, so
 // give it a slightly longer window than the file-based engines before a retry-Enter.
@@ -52,12 +51,8 @@ const AMP_SUBMIT_VERIFY_MS = 6_000
 // user_message_chunk. The isolated real run took ~4.4s from paste to watcher-visible turn start; 2.5s
 // pressed Enter a second time on every fresh agent even though the first submission was accepted.
 const GROK_SUBMIT_VERIFY_MS = 6_000
-// agy's first `PreInvocation` is what clears the fingerprint, and it only fires once the model call
-// starts. Measured 3-5s from Enter to the first hook on a warm session; 8s leaves headroom without
-// making a genuinely dropped message wait too long for its error.
-const AGY_SUBMIT_VERIFY_MS = 8_000
-// Copilot's first hook of a turn is `userPromptSubmitted`, which fires as soon as Enter is accepted —
-// faster than agy's, which waits for the model call. 6s is the same headroom grok gets.
+// Copilot's first hook of a turn is `userPromptSubmitted`, which fires as soon as Enter is accepted, with
+// no wait for the model call. 6s is the same headroom grok gets.
 const COPILOT_SUBMIT_VERIFY_MS = 6_000
 // OpenClaw's TUI draws no composer glyph Harness reads, so only the run's user row confirms a message, and the Gateway
 // writes it as the run starts. A Gateway short of memory stalled 18 s at a time before writing it (lamp, 2026-11-11):
@@ -255,7 +250,7 @@ interface InputState {
 
 export interface SessionInputDeps {
   readScreen: ScreenReader
-  /** The reading of a typed prompt by the engines whose worker reads it (Claude Code, Codex): the pane after
+  /** The reading of a typed prompt by the engines whose own code reads it (engines/submissionPolicies.ts): the pane after
    *  the paste, and a turn's prompt as recorded. Every verdict and every Enter stays here. */
   submission: SubmissionReader
   /** A team-only preflight at the actual write boundary. A reason proves no paste occurred. */
@@ -412,7 +407,7 @@ export class SessionInputController {
 
   /**
    * An engine whose own TUI queues a message typed while a turn is running, and runs it when the turn ends,
-   * says so in its submission policy (`typesWhileBusy`: Claude Code and Codex). For those the daemon types
+   * says so in its submission policy (`typesWhileBusy`). For those the daemon types
    * immediately — the follow-up appears in the pane the moment it is spoken, and the TUI's queue is the one
    * the user can see and edit. A delivery (`harness send`) goes at once too, waiting only for another delivery
    * on its way ([deliveryOnItsWay]): held for the turn, builders' messages sat queued for many minutes (#4836).
@@ -892,7 +887,7 @@ export class SessionInputController {
     }
     this.delivery(sessionId, deliveryId, 'queued')
     if (state.writes && this.refusedFull(sessionId, state, Buffer.byteLength(content, 'utf8'), deliveryId, said)) return Promise.resolve()
-    // One write at a time per agent, in the order the messages arrived. Claude Code and Codex take
+    // One write at a time per agent, in the order the messages arrived. An engine whose policy says so takes
     // typing while a turn runs, so a message is not held for the turn — but two pastes into one pane at
     // once interleave: one message's text lands between another's paste and its Enter, and the engine
     // receives a single prompt made of both. Found end to end: five messages sent within 30 ms became
@@ -1054,7 +1049,7 @@ export class SessionInputController {
   onTurnStarted(sessionId: string, userMessage: string): void {
     const state = this.state(sessionId)
     const session = this.controlSession(sessionId)
-    // An exact echo of the typed prompt needs no reading. Anything else is, for an engine whose worker
+    // An exact echo of the typed prompt needs no reading. Anything else is, for an engine whose own code
     // reads its submissions, that engine's to unwrap (Claude Code 2.1.283 records a bracketed paste inside
     // an envelope of its own), and is settled once it has; every other engine's record is compared whole.
     const observedFingerprint = fingerprint(userMessage)
@@ -1626,12 +1621,10 @@ export class SessionInputController {
                       ? KILO_SUBMIT_VERIFY_MS
                       : session.engine === 'grok'
                         ? GROK_SUBMIT_VERIFY_MS
-                        : session.engine === 'agy'
-                          ? AGY_SUBMIT_VERIFY_MS
-                          : session.engine === 'copilot'
-                            ? COPILOT_SUBMIT_VERIFY_MS
-                            : session.engine === 'openclaw'
-                              ? OPENCLAW_SUBMIT_VERIFY_MS
+                        : session.engine === 'copilot'
+                          ? COPILOT_SUBMIT_VERIFY_MS
+                          : session.engine === 'openclaw'
+                            ? OPENCLAW_SUBMIT_VERIFY_MS
                       : SUBMIT_VERIFY_MS))
   }
 
@@ -1677,7 +1670,7 @@ export class SessionInputController {
       await this.retryOpenclaw(sessionId, session, state)
       return
     } else if (session.engine === 'opencode' || session.engine === 'kilo' || session.engine === 'pi' || session.engine === 'hermes' || session.engine === 'muse'
-      || session.engine === 'amp' || session.engine === 'grok' || session.engine === 'agy' || session.engine === 'copilot') {
+      || session.engine === 'amp' || session.engine === 'grok' || session.engine === 'copilot') {
       // OpenCode has no composer glyph, and the submitted text stays visible in the message area, so a
       // pane scrape can't tell "still in the composer" from "already sent". Rely purely on the reader-
       // derived turn_started (a new user row in opencode.db) to clear awaitingFingerprint; if it hasn't
@@ -1688,7 +1681,7 @@ export class SessionInputController {
         return
       }
     } else {
-      // Claude Code and Codex (their worker reads the pane) and Command Code: verify against the terminal
+      // An engine whose policy says its own code reads the pane, and Command Code: verify against the terminal
       // before pressing Enter again or declaring failure.
       const capture = await this.deps.capture?.(session.agentId)
       if (!state.awaitingFingerprint || state.turnOpen) return
@@ -1710,13 +1703,13 @@ export class SessionInputController {
         return
       }
       if (capture) {
-        // The engine's own reading for Claude Code and Codex, from their worker; the core's for the others.
+        // The engine's own reading for one with a policy; the core's for the others.
         const prompt = state.awaitingContent ?? ''
         const reading = this.deps.submission.policy(session.engine)
           ? await this.deps.submission.read(this.readingSession(session), capture, prompt).catch(() => null)
           : { draft: composerHolds(capture, prompt), composer: composerShown(capture) }
         if (this.states.get(sessionId) !== state || !state.awaitingFingerprint || state.turnOpen) return
-        // No reading is no evidence (the engine's worker down, or the agent rebound while it read): never
+        // No reading is no evidence (the engine's reader unavailable, or the agent rebound while it read): never
         // an Enter on it, and never a claim the message was or was not taken, as for an unreadable screen.
         if (!reading) {
           this.failAmbiguousSubmission(sessionId, state)

@@ -72,7 +72,7 @@ export interface DeviceInputDeps {
   /** The words Harness left in an agent's box (core/leftInBox.ts). */
   left?: { look: (agentId: string) => Promise<LeftEnd>; keep: (agentId: string, text: string) => void; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
     going: (agentId: string) => () => boolean }
-  /** The engine's reading of its composer after a paste, from its worker; core decides on it. */
+  /** The engine's reading of its composer after a paste, from its own code; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
   isAwaitingUser?: (session: RegisteredSession) => Promise<boolean>
   acquireControl: (id: string) => (() => void) | null
@@ -107,8 +107,8 @@ export class AutonomousDeviceInput {
   private states = new Map<string, State>()
   private writers = new Map<string, Writer>()
   constructor(private readonly deps: DeviceInputDeps) {}
-  /** The engines whose TUI takes a message typed mid-turn, which this route queues and verifies itself
-   *  (Claude Code and Codex, as their submission policies declare); every other engine's goes the legacy way. */
+  /** The engines whose TUI takes a message typed mid-turn, as their submission policies declare, which this route queues
+   *  and verifies itself; every other engine's goes the legacy way. */
   private native(engine: string): boolean {
     return this.deps.submission.policy(engine)?.typesWhileBusy === true
   }
@@ -397,7 +397,7 @@ export class AutonomousDeviceInput {
     left?.keep(id, item.content)
     if (left?.has(id)) this.finishWrite(id, state, item)
   }
-  /** Whether the prompt is still in the engine's composer, as its worker reads it; no reading is unreadable. */
+  /** Whether the prompt is still in the engine's composer, as its own code reads it; no reading is unreadable. */
   private async draft(id: string, pane: string, content: string): Promise<'pending' | 'clear' | 'unreadable'> {
     const session = this.deps.getSession(id)
     const reading = session ? await this.deps.submission.read(session, pane, content).catch(() => null) : null

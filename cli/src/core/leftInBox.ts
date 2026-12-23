@@ -1,8 +1,8 @@
 /**
  * The words Harness typed into an agent's box without their Enter, or whose Enter was never seen taken (#5716): kept here, one
- * message per agent and in memory only, so they are finished or let go, never joined with the next message. Claude Code's and
- * Codex's alone, whose worker reads what the box holds. Every look runs under the pane's write lock, its caller's, and the only
- * key ever pressed is Enter, on a box read to hold exactly those words: a person's draft is never cleared or sent.
+ * message per agent and in memory only, so they are finished or let go, never joined with the next message. Only for an engine
+ * whose policy says so: its own code reads what the box holds. Every look runs under the pane's write lock, its caller's, and the
+ * only key ever pressed is Enter, on a box read to hold exactly those words: a person's draft is never cleared or sent.
  */
 import type { RegisteredSession } from '../lib/registry.js'
 import { sid } from '../lib/log.js'
