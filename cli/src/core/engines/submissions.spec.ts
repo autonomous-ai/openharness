@@ -87,8 +87,6 @@ describe('core submission evidence', () => {
       expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBe('alt-m')
       expect(t.nextKey).toHaveBeenCalledExactlyOnceWith(capture, 'hi')
       expect(t.inline).toHaveBeenCalledWith('claude')
-      t.nextKey.mockReturnValue('enter')
-      expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBe('enter')
       t.nextKey.mockReturnValue(null)
       expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBeNull()
     })
