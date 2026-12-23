@@ -128,6 +128,35 @@ void main() {
       expect(changes, 0);
     });
 
+    testWidgets('a finished drag or long press keeps nothing of its text', (
+      tester,
+    ) async {
+      await open(tester, rows('row', 100));
+      // A start kept past its gesture holds its row, and the row holds its
+      // whole buffer: a terminal a keyframe replaced stays in memory.
+      bool held() =>
+          terminal.buffer.lines.toList().any((line) => line.anchors.isNotEmpty);
+      expect(held(), isFalse);
+
+      final drag = await startDrag(tester, cell(0, 97));
+      await drag.moveTo(cell(4, 98));
+      await drag.up();
+      await tester.pump(kDoubleTapTimeout);
+      controller.clearSelection();
+      expect(held(), isFalse);
+
+      final press = await tester.startGesture(
+        cell(0, 97),
+        kind: PointerDeviceKind.touch,
+      );
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await press.moveTo(cell(4, 98));
+      await press.up();
+      await tester.pump(kDoubleTapTimeout);
+      controller.clearSelection();
+      expect(held(), isFalse);
+    });
+
     testWidgets('a drag whose start left a full scrollback selects nothing '
         'more', (tester) async {
       await open(tester, rows('row', 80), maxLines: 50);
