@@ -18,7 +18,7 @@ import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { MoveGate } from '../lib/hostMove/gate.js'
-import { BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { behindLeft, BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
 import { passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -332,8 +332,12 @@ export function sessionInputDeps(
       const going = left.going(id)
       return deviceInput().legacyWrite(id, async () => {
         if (!resolve(id)) return terminalActionNotStarted('team_waiting_unavailable')
-        return writeMessage(id, text, (_session, screen) => paneHold(screen)
+        const written = await writeMessage(id, text, (_session, screen) => paneHold(screen)
           ?? (deliveries.canWrite(deliveryId) && going() ? null : 'team_waiting_control'))
+        // Behind words that only the person can send or clear, or that nothing reads, it goes back too: waited for here, it
+        // would hold up the person's own next message, and nobody would be told.
+        const behind = behindLeft(written)
+        return behind && behind !== LEFT_IN_BOX ? terminalActionNotStarted('team_waiting_draft') : written
       })
     },
     sendKey: (id, key, allowed) => deviceInput().legacyWrite(id, () => keyTerminalAction(id, key, allowed)),
