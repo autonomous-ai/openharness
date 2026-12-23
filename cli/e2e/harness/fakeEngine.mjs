@@ -157,6 +157,11 @@
 // the first may be the one that stopped the turn): Claude Code runs SessionEnd (`prompt_input_exit`) first, as `!exit`
 // does; Codex runs none.
 //
+// What was sent while the stopped turn ran then goes on by itself, each a turn of its own, which neither real one does. With
+// `realStop` in the config it goes as theirs does (fakeEngineStop.mjs): Claude Code reads it all at once in one turn, and Codex
+// first asks what to do with the task, then puts it back in its box. Each request's texts are then noted in `read-prompts`
+// under the test's root as its turn begins, a JSON array a line: what the model was given, whoever sent it and however often.
+//
 // Codex runs as npm installs it: a Node wrapper, the command the pane starts, with the engine as its
 // child in the same process group and terminal (`codexWrapper`).
 import { execFileSync, spawn } from 'node:child_process'
@@ -169,6 +174,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
 import { definitionOf, keepSubagent, lastRun, runLines, settingsRun } from './fakeEngineModels.mjs'
+import { CODEX_STOP_MENU, messagesWaiting, STOPPED_LINE, stopMenuPick } from './fakeEngineStop.mjs'
 
 /**
  * The events each CLI fires that the daemon installs hooks for (engines/<engine>/hookContract.ts), or will: Claude
@@ -1390,7 +1396,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     sayStatus('idle')
     // Its queued questions go with the turn, unanswered (async-question-interrupted-0.175.0-100x30.txt).
     queuedAsk = null
-    say('(interrupted)\r\n')
+    say(`${config.realStop ? STOPPED_LINE[engine] : '(interrupted)'}\r\n`)
     interruptSlow?.()
   }
   /** Leaving, as `!exit` and Ctrl-C twice do: the CLI reads no more input, and says so to its hooks first (Claude Code's
@@ -1569,7 +1575,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
       : dialog.kind === 'account' ? accountScreen(ACCOUNT_EMAIL, ACCOUNT_EMAIL)
-      : dialog.kind === 'bypass' || dialog.kind === 'ratelimit' || dialog.kind === 'safety' ? dialog.lines
+      : dialog.kind === 'bypass' || dialog.kind === 'ratelimit' || dialog.kind === 'safety' || dialog.kind === 'stop' ? dialog.lines
       : dialog.kind === 'limit' ? dialog.menu(dialog.cursor)
       : dialog.kind === 'elicit'
       ? [rule, ` MCP server "${ELICIT_SERVER}" requests your input`, '', ` ${ELICIT_MESSAGE}`, '',
@@ -1692,6 +1698,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // `esc back` says.
       if (['account', 'bypass', 'ratelimit', 'safety'].includes(dialog.kind)) {
         if (key === '\x1b') settle(null)
+        continue
+      }
+      if (dialog.kind === 'stop') {
+        const pick = stopMenuPick(key)
+        if (pick) settle(pick)
         continue
       }
       if (dialog.typed !== undefined) {
@@ -2166,7 +2177,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (limit && !limit.waits) await askLimit()
   }
 
-  const handle = async (raw) => {
+  /** One request: [raw] is what was sent, and [texts] its messages when a stop sent several together. */
+  const handle = async (raw, texts = [raw]) => {
     // A stopped Codex turn is written aborted before the next prompt is taken.
     await aborting
     const prompt = raw.trim()
@@ -2174,7 +2186,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (!prompt) return
     history.push(prompt)
     // The prompt the CLI took, in the conversation, where both CLIs show what was sent.
-    say(`> ${prompt.replace(/\n/g, '\r\n  ')}\r\n`)
+    for (const text of texts) say(`${config.realStop && engine === 'claude' ? '❯' : '>'} ${text.trim().replace(/\n/g, '\r\n  ')}\r\n`)
     if (prompt === '!exit') await quit()
     if (engine === 'claude' && /^\/(?:model|effort) \S+$/.test(prompt)) {
       await modelGate(prompt)
@@ -2288,6 +2300,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     turn++
     open = `turn-${turn}`
+    if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
     sayStatus('busy')
     const limit = /^!limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
     if (limit || broughtHere && refusesTurns) {
@@ -2297,7 +2310,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     if (engine === 'claude') {
       if (/^!lagwrite(?:\s|$)/.test(prompt.replace(START_HEADER, ''))) lagging = []
-      claude({ type: 'user', message: { role: 'user', content: prompt } })
+      claude({ type: 'user', message: { role: 'user', content: texts.length > 1 ? texts.map((text) => ({ type: 'text', text })) : prompt } })
       claude({ type: 'assistant', message: { id: `msg_${turn}_t`, role: 'assistant', model: claudeModel, content: [{ type: 'thinking', thinking: `considering: ${prompt}` }], stop_reason: null } })
       if (late) {
         await released(join(config.root, 'late-stop.release'))
@@ -2870,6 +2883,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // Raw input: bracketed paste brackets the text, Enter (\r) submits, Ctrl-C interrupts, Ctrl+Z suspends.
   process.stdin.setEncoding('utf8')
   let queue = Promise.resolve()
+  const waiting = messagesWaiting()
   // Inside a bracketed paste a carriage return or newline is a newline in the prompt, as Ink and
   // ratatui read it; only one typed outside a paste submits. The paste's markers say which.
   let pasting = false
@@ -3030,6 +3044,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
         // Noted after the stop is in the transcript (Claude Code's interrupt line; Codex's `turn_aborted` when it runs no
         // Interrupt hook, which otherwise comes once they end): a test that kills the engine after the note kills a
         // stopped turn.
+        if (config.realStop) waiting.sendAll(engine)
         interrupt()
         noteInterrupt('Escape')
         continue
@@ -3070,6 +3085,18 @@ export async function run(engine, config = {}, { native = false } = {}) {
         buffer = ''
         noteInterrupt('C-c')
         if (twice) { void quit(); return }
+        if (open && config.realStop && engine === 'codex') {
+          eraseComposer()
+          dialog = { kind: 'stop', lines: CODEX_STOP_MENU, cursor: 0, drawn: 0, resolve: (pick) => {
+            if (pick !== 'cancel') return
+            buffer = waiting.giveBack()
+            interrupt()
+          } }
+          drawDialog()
+          dialogKeys(parts.slice(index + 1).join(''))
+          return
+        }
+        if (open && config.realStop) waiting.sendAll(engine)
         if (open) interrupt()
         else draw()
       } else if (part === '\r' || part === '\n') {
@@ -3090,7 +3117,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
         }
         // What the test counts: every Enter that sent the composer's text, an empty one included.
         if (config.submissionGate) appendFileSync(join(config.root, 'submitted-prompts'), `${JSON.stringify(line)}\n`)
-        queue = queue.then(() => handle(line))
+        const sent = waiting.add(line)
+        queue = queue.then(() => {
+          const texts = waiting.take(sent)
+          return texts && handle(texts.join('\n'), texts)
+        })
       } else if (part) {
         buffer += part
         draw()
