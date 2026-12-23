@@ -1,0 +1,30 @@
+[90m─────────────────────────────────────────────────────────
+[1m[34m> CALL run_command {"CommandLine": "git checkout
+  feature/a-rather-long-branch-name-for-the-new-settings-pa
+  ge[0m[39m[49m
+[1m[34m  && npm run build[0m[39m[49m
+[1m[34m  --workspace=packages/interface-components --if-present",
+  "toolSummary": "Run it", "WaitMsBeforeAsync": 5000}
+
+[0m[33m[49m●[39m [1m[33mRan[0m[39m[49m [37m(git checkout feature/a-rath...)[39m [37m(ctrl+o to expand)
+
+[1m[33mCommand[0m[39m[49m
+[90m────────────────────────────────────────────────────────────
+
+[1m[37mRequesting permission for:[0m[39m[49m
+[37m   git checkout
+feature/a-rather-long-branch-name-for-the-new-settings[39m
+[37m-page[39m
+[37m&& npm run build[39m
+[37m--workspace=packages/interface-components --if-present[39m
+
+[1mRun this command?[0m[39m[49m
+[94m> 1. Yes, run command
+[39m  2. Yes, and always allow in this conversation for commands
+that start with 'git checkout'
+  3. Yes, and always allow for commands that start with 'git
+checkout' (Persist to settings.json)
+  4. No, cancel
+
+  [1m[94m↑/↓[0m[90m[49m Navigate · [1m[94mtab[0m[90m[49m Amend · [1m[94mctrl+g[0m[90m[49m edit/expand command
+esc to cancel[39m                   [33m⚑ 1 needs you[2m[39m · alt+[ agents

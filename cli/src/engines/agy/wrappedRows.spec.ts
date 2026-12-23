@@ -1,0 +1,68 @@
+/** agy's permission and question whose rows wrap (#6060), read off real screens of 1.6.3 (`__fixtures__/`). */
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { legacyScreen } from '../../lib/legacyScreen.js'
+
+const fixture = (name: string): string => {
+  const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
+  return readFileSync(new URL(`./__fixtures__/${what}-1.6.3-${size}.txt`, import.meta.url), 'utf8')
+}
+const asked = (capture: string) => {
+  const { question } = legacyScreen('agy', capture)
+  if (question?.kind !== 'question') throw new Error('no question read')
+  return { ...question, choices: question.rows.map((row) => `${row.number}. ${row.label}`) }
+}
+const ALLOW = (start: string) => ['1. Yes, run command', `2. Yes, and always allow in this conversation for commands that start with '${start}'`,
+  `3. Yes, and always allow for commands that start with '${start}' (Persist to settings.json)`, '4. No, cancel']
+
+describe('a permission whose rows wrap', () => {
+  it.each(['permission-60x30', 'permission-80x30', 'permission-100x30'])('%s is the card of a wide pane', (name) => {
+    const { question, choices, multi, typeRow } = asked(fixture(name))
+    expect({ question, multi, typeRow }).toEqual({ question: 'Approve Requesting permission for:: echo hi', multi: false, typeRow: null })
+    expect(choices).toEqual(ALLOW('echo'))
+    expect(legacyScreen('agy', fixture(name)).messageHold).toBe('permission_open')
+  })
+
+  it.each(['permission-long-60x30', 'permission-long-80x30', 'permission-long-100x30'])('%s shows the whole command, so what it ends with is seen', (name) => {
+    expect(asked(fixture(name)).question).toBe('Approve Requesting permission for:: for f in alpha beta gamma delta epsilon zeta eta theta iota kappa; do echo reading the file called $f in the folder; done && git push origin main')
+  })
+
+  // agy breaks after a `/`, around a `-` and inside a run longer than the row, with no space there: which it was is not on screen.
+  it('where a space may be missing or added, agy\'s own rows are kept', () => {
+    expect(asked(fixture('permission-hyphens-80x30')).question).toBe('Approve Requesting permission for:: git checkout feature/a-rather-long-branch-name-for-the-new-settings-page && npm run build --workspace=packages/interface-components --if-present')
+    expect(asked(fixture('permission-hyphens-60x30')).question).toBe('Approve Requesting permission for:: git checkout feature/a-rather-long-branch-name-for-the-new-settings\n-page && npm run build\n--workspace=packages/interface-components --if-present')
+    expect(asked(fixture('permission-run-80x30')).question).toBe(`Approve Requesting permission for:: curl -fsS https://example.com/${'abcdefghij/'.repeat(4)}\n${'abcdefghij/'.repeat(6)}\n${'abcdefghij/'.repeat(4)}file.txt\n-o /tmp/work/file.txt`)
+  })
+
+  it('a command agy itself does not show whole says so', () => {
+    expect(asked(fixture('permission-lines-hidden-80x30')).question).toBe('Approve Requesting permission for:: cd /tmp/work\nrm -f notes.txt\n\nfor f in a b; do\n(not the whole command: see it on the computer)')
+    expect(asked(fixture('permission-cut-80x30')).question).toMatch(/of the whole\.\.\.\n\(not the whole command: see it on the computer\)$/)
+  })
+})
+
+describe('a question whose rows wrap', () => {
+  it.each(['question-long-60x30', 'question-long-80x30', 'question-long-100x30'])('%s is the card of a wide pane', (name) => {
+    const { question, choices, multi } = asked(fixture(name))
+    expect({ question, multi }).toEqual({ question: 'Which colour should the new button on the settings page have, and should it follow the theme the person picked?', multi: false })
+    expect(choices).toEqual(['1. Red, as the other buttons on that page have today, whichever theme is picked', '2. Green, but only while the light theme is on, and the grey one otherwise'])
+  })
+})
+
+describe('a screen that is not read for sure', () => {
+  const without = (name: string, row: RegExp) => {
+    const rows = fixture(name).split('\n'), plain = rows.map((line) => line.replace(/\u001b\[[0-9;:]*m/g, ''))
+    const at = plain.findLastIndex((line) => row.test(line))
+    expect(at, String(row)).toBeGreaterThanOrEqual(0)
+    return rows.toSpliced(at, 1).join('\n')
+  }
+  it.each([
+    ['a choice missing between two', 'permission-80x30', /^ {2}3\. /],
+    ['the first choice gone', 'permission-80x30', /^> 1\. /],
+    ['no keys under the choices', 'permission-80x30', /^ {2}↑\/↓ Navigate/],
+    ['a question without its heading', 'question-long-80x30', /^Question 1\/1/],
+  ])('%s: no card, and nothing typed', (_what, name, row) => {
+    const { question, messageHold } = legacyScreen('agy', without(name, row))
+    expect(question).toBeNull()
+    expect(messageHold).not.toBeNull()
+  })
+})
