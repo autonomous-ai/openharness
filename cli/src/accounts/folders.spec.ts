@@ -1173,6 +1173,28 @@ describe('a folder made whose login is another added account\'s, taken away', ()
     expect([existsSync(account.home), existsSync(setupRecord(account)), signedIn(other.home)]).toEqual([false, false, true])
     await store.look()
     expect(added(engine).map(({ id }) => id)).toEqual([other.id])
+    // Taken away as a removal is (#5896): off the lists, and its number is never given again.
+    const next = await folders().make(engine, 'made-3')
+    if ('error' in next) throw new Error(next.error)
+    expect([listed(engine, account.home), next.account.home]).toEqual([false, join(places(engine), '3')])
+  }, SLOW)
+
+  it('while a Remove of it is under way: it is left to that Remove', async () => {
+    await kept('claude')
+    const account = await adding('claude'), signingOut = held()
+    signIn(account.home)
+    let calls = 0
+    const service = folders({ door: { signInStands, endSignIn: async (id) => {
+      if (calls++ === 0) await signingOut.promise
+      return endSignIn(id)
+    } } })
+    const asked = service.remove(account.id, NONE, STAYS)
+    await vi.waitFor(() => { expect(calls).toBe(1) }, WAIT)
+    expect(await service.takeTwin(account.id)).toBe(false)
+    expect(existsSync(account.home)).toBe(true)
+    signingOut.settle()
+    expect(await asked).toEqual({ ok: true, stays: [] })
+    expect([existsSync(account.home), listed('claude', account.home)]).toEqual([false, false])
   }, SLOW)
 
   it('claude: no file behind its history links goes, each counted before and after', async () => {
