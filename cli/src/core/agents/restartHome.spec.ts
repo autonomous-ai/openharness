@@ -668,6 +668,22 @@ describe('a harness on a home that is no longer listed', () => {
     expect(await inItsHome(session, 'resume')).toBe(session)
   })
 
+  // The person's own home, moved by CODEX_HOME or CLAUDE_CONFIG_DIR in the login shell, is System default: no account's,
+  // so never on the list, and never taken off it. Moved there all the same, a restart lost its home and was refused.
+  it('one on System default\'s own home, moved by the login shell, of either engine: as it is, and nothing is logged', async () => {
+    const cx = home('codex', 'codex-work'), cl = home('claude', 'claude-work')
+    fixture.environment = { ...fixture.environment, CODEX_HOME: cx, CLAUDE_CONFIG_DIR: cl }
+    const codex = row('codex', cx), claude = row('claude', cl)
+    for (const what of ['resume', 'restart', 'restore'] as const) {
+      expect(await inItsHome(codex, what)).toBe(codex)
+      expect(await inItsHome(claude, what)).toBe(claude)
+    }
+    // Spelled through a link, it is the same folder.
+    const linked = row('codex', link(cx, 'codex-link'))
+    expect(await inItsHome(linked, 'restart')).toBe(linked)
+    expect(log()).toEqual([])
+  })
+
   it('one on a listed home, of either engine, is as it is, and nothing is logged', async () => {
     standard('claude'); standard('codex')
     const claude = row('claude', listed(home('claude', 'a'))), cx = home('codex', 'cx')

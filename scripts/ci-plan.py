@@ -716,6 +716,8 @@ PR_READS = {
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
                 # sign_in_page_test.dart holds Desktop's sign-in pins to the daemon's (#5661).
                 "cli/src/lib/engineSignIn.ts",
+                # agent_account_state_test.dart holds its switch reasons to the daemon's one list (#5993).
+                "cli/src/lib/productUsageContract.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",
                 # The Windows pipe's shared proof vectors.
                 "cli/src/lib/windows/__fixtures__/pipe-auth-vectors.json", "cli/src/messages/wire.ts",
@@ -752,6 +754,8 @@ PR_READS = {
                # sign_in_page_test.dart the check to the daemon's pins (#5897).
                "cli/src/lib/engineSignIn.ts", "desktop/lib/accounts/redirect_catcher.dart",
                "desktop/lib/accounts/sign_in_page.dart",
+               # agent_account_state_test.dart holds its switch reasons to the daemon's one list (#5993).
+               "cli/src/lib/productUsageContract.ts",
                "cli/src/lib/productUsageSignals.ts", "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts",
                "cli/src/lib/viewerFrames.ts", "cli/src/messages/wire.ts", "cli/src/sharing/protocol.ts",
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",
