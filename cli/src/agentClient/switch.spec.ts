@@ -91,7 +91,7 @@ describe('what a switch comes to', () => {
     expect([text.code, text.out, text.err]).toEqual([EXIT.ok, line, ''])
     expect([json.code, json.err]).toEqual([EXIT.ok, ''])
     expect(json.json()).toEqual({
-      agent: 'reviewer', result, from: answer.from ?? null, account: 'Work', ...(waits ? { next: [{ run: WAIT, when: 'to hear how it ended' }] } : {}),
+      agent: 'reviewer', result, from: answer.from ?? null, account: 'Work', ...(answer.asks ? { asks: true } : {}), ...(waits ? { next: [{ run: WAIT, when: 'to hear how it ended' }] } : {}),
     })
   })
 
