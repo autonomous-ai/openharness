@@ -108,7 +108,9 @@ class Moving {
     const bytes = await this.copy()
     const start = holdStart(this.d, this.pane)
     const answer = this.ask(to, bytes, more)
-    await start.waiting()
+    // A restart answered before its new shell reached the gate never comes to it: the test ends on that answer, at once.
+    const early = await Promise.race([start.waiting().then(() => null), answer])
+    expect(early, `answered before its new shell was held: ${JSON.stringify(early)}`).toBeNull()
     expect(enginesOf(this.d, this.sessionId)).toEqual([])
     return { answer, release: start.release }
   }
