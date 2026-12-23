@@ -44,6 +44,8 @@ const QUEUE_KEY = / \((\S+) to send immediately\)$/
 const SENDING = /^ {2}⎿ {2}Sending to agent\.\.\.$/
 /** What agy draws over its queue: the spinner's row, and a tip under it. */
 const OVER_QUEUE = /^(?:[\u2800-\u28ff]|└) /
+/** agy's own first row in a box too short for its text: the count of the rows over those it shows. */
+const ROWS_ABOVE = /^> ↑ (\d+) more lines$/
 /** The most rows read as a footer: agy's own, and a status line of the person's. */
 const FOOTER_ROWS = 5
 
@@ -51,9 +53,11 @@ const FOOTER_ROWS = 5
 export interface AgyQueued { text: string; key: string | null }
 /** agy's box: its own text, trimmed, '' when it is empty or shows agy's placeholder, and the messages that wait over it, null
  *  when what waits can't be told. */
-export interface AgyBox { text: string; queue: AgyQueued[] | null }
+export interface AgyBox { text: string; queue: AgyQueued[] | null; tall?: AgyTall }
+/** A box too short for its text: how many rows are over the last ones it shows, as agy counts them, and how wide the box is. */
+export interface AgyTall { above: number; rows: string[]; columns: number }
 /** `top`: the row of its top rule. `text`: '' for agy's placeholder. */
-interface Box { top: number; shell: boolean; text: string; tray: string[]; footer: string; list: boolean }
+interface Box { top: number; shell: boolean; text: string; tall?: AgyTall; tray: string[]; footer: string; list: boolean }
 
 export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity']; working: boolean } {
   const { lines, raw } = screenLines(capture)
@@ -73,7 +77,7 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
 export function agyBox(capture: string): AgyBox | null {
   const { lines, raw } = screenLines(capture)
   const box = liveBox(lines, raw)
-  return box && !box.shell ? { text: box.text, queue: queued(lines.slice(0, box.top)) } : null
+  return box && !box.shell ? { text: box.text, queue: queued(lines.slice(0, box.top)), tall: box.tall } : null
 }
 
 /** The messages that wait at the end of [above], the rows over the box: down from what agy draws over them. A queue taken for one
@@ -116,7 +120,10 @@ function liveBox(lines: string[], raw: string[]): Box | null {
     const footer = list ? under.slice(keys + 1) : under
     if (!isFooter(footer)) return null
     const text = HINT.test(footer[0] ?? '') && allColoured(raw.slice(top + 1, bottom)) ? '' : typed
-    return { top, shell: lines[top + 1].startsWith('!'), text, tray, footer: footer[0] ?? '', list }
+    // A person can write that row too, but agy alone draws it in a colour.
+    const above = allColoured([raw[top + 1]]) ? ROWS_ABOVE.exec(lines[top + 1]) : null
+    const tall = above ? { above: Number(above[1]), rows: lines.slice(top + 2, bottom).map((row) => row.slice(2)), columns: lines[top].length } : undefined
+    return { top, shell: lines[top + 1].startsWith('!'), text, tall, tray, footer: footer[0] ?? '', list }
   }
   return null
 }

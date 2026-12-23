@@ -3,7 +3,7 @@ import { submitContent } from '../../lib/submitTiming.js'
 import type { EngineSubmission, SubmissionReading } from '../facets/submission.js'
 import { screenLines } from '../kit/composer.js'
 import { AGY_SUBMISSION } from './contract.js'
-import { agyBox, type AgyQueued } from './pane.js'
+import { agyBox, type AgyBox, type AgyQueued, type AgyTall } from './pane.js'
 
 /**
  * agy's reading of a message Harness typed, and the key that comes after its Enter (1.6.3, `__fixtures__/`). In a turn agy
@@ -40,9 +40,62 @@ function isOurs({ text, key }: AgyQueued, message: string, width: number): boole
   return cut && columns(shown) >= FEWEST_SHOWN && bare(lines[0]).startsWith(bare(shown))
 }
 
-/** What agy's box, holding [text], holds of [message]. */
-function boxHolds(text: string, message: string): SubmissionReading['box'] {
+/** The columns of [text] with [each] for a letter outside ASCII: how agy measures one was not seen, but it is none to two. */
+const spread = (text: string, each: number): number => [...text].reduce((sum, char) => sum + (char > '~' ? each : 1), 0)
+/** The shortest start of a word that a wrap might part from the rest, behind a sign or a letter outside ASCII. agy was seen to
+ *  break at spaces alone, but never with room left for such a start. */
+const PART = /^.*?(?:\w\W|[-/]|[^\x00-\x7f])(?=.)/u
+
+/** Behind a line's last word stand the cursor and the space typed after a message whose end opens the list: whether they take a
+ *  row more at the edge was not seen. */
+const EDGE = 2
+
+/** The rows agy wraps [line] into, [room] columns each, or null where its screens don't say for sure. It breaks at a space, and
+ *  a row takes every word that fits. */
+function wrapped(line: string, room: number): string[] | null {
+  // Drawn as something else: a tab, a space of another kind.
+  if (/[^\S ]|\p{Cc}/u.test(line)) return null
+  if (spread(line, 2) + EDGE <= room) return [line.trimEnd()]
+  const words = line.split(' ')
+  // Laid as narrow and as wide as it can be, a line that breaks alike breaks so at any width between.
+  const lay = (each: number, over: number): string[] | null => {
+    const rows: string[] = []
+    let left = -1
+    for (const [index, word] of words.entries()) {
+      const wide = spread(word, each) + (index === words.length - 1 ? over : 0)
+      if (!word || wide > room) return null
+      if (wide < left) {
+        rows[rows.length - 1] += ` ${word}`
+        left -= wide + 1
+        continue
+      }
+      const part = PART.exec(word)
+      if (part && spread(part[0], each) < left) return null
+      rows.push(word)
+      left = room - wide
+    }
+    return rows
+  }
+  const narrow = lay(0, -1), widest = lay(2, EDGE)
+  return narrow && widest && narrow.join('\n') === widest.join('\n') ? narrow : null
+}
+
+/** What a box too short for its text holds of [message]: its own only when the rows shown are the last ones of ours, and those
+ *  over them as many as ours has. */
+function tallHolds({ above, rows, columns }: AgyTall, message: string): SubmissionReading['box'] {
+  const shown = rows.join('\n')
+  if (!bare(shown) || !bare(message).endsWith(bare(shown))) return 'other'
+  // Its text is set in by two columns, and as many stay free at its right.
+  const ours = message.split('\n').map((line) => wrapped(line, columns - 4))
+  if (ours.includes(null)) return 'maybe'
+  const whole = ours.flat()
+  return whole.length === above + rows.length && whole.slice(above).join('\n') === shown ? 'own' : 'other'
+}
+
+/** What agy's box holds of [message]. */
+function boxHolds({ text, tall }: AgyBox, message: string): SubmissionReading['box'] {
   if (!text) return 'empty'
+  if (tall) return tallHolds(tall, message)
   const shown = bare(text), ours = bare(message)
   if (shown === ours) return 'own'
   const folded = FOLDED.exec(text)
@@ -63,7 +116,7 @@ export function agySubmission({ platform = process.platform }: { platform?: Node
     policy: AGY_SUBMISSION,
     read(capture, prompt) {
       const shown = agyBox(capture)
-      const box = shown ? boxHolds(shown.text, submitContent(prompt)) : 'unreadable'
+      const box = shown ? boxHolds(shown, submitContent(prompt)) : 'unreadable'
       return { draft: box === 'own', composer: shown !== null, nativeDraft: NATIVE_DRAFT[box], box }
     },
     /** agy records the message as it was typed. */
