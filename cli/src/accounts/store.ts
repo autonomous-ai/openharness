@@ -136,6 +136,8 @@ export interface AccountStore {
   /** The folders marked removed whose record is kept, for what a removal left to finish. [linked]: whether the last look
    *  found its path on its engine's list. */
   removedFolders(): readonly { id: string; engine: AccountEngine; home: string; made: boolean; linked: boolean }[]
+  /** Every folder record of [engine] but System default's, in any state. [real]: what its path really was, as last looked at. */
+  foldersOf(engine: AccountEngine): readonly { id: string; home: string; real: string; made: boolean; removed: boolean }[]
   /** The texts the folder [id] is listed by, as the last look found them: its own, another with a separator at its end, a
    *  link to it. Of one that was gone, those that name its path. A Remove takes each off its list (folders.ts). */
   listedAs(id: string): readonly string[]
@@ -292,7 +294,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       const kept = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path))
       // A removed one never comes back. Added again at its path, it is a new one, else it would have the removed one's
       // sign-in, name and number (#5896). Its id is the same, so that record goes. Harness makes none there (folders.ts
-      // `newFolder`): this holds all the same.
+      // `newFolder`): it is one a person links again by hand (folders.ts `dropRemoval`).
       const again = kept?.removed === true && adding !== undefined && ways.some((each) => each.home === adding)
       if (again) draft.folders = draft.folders.filter((each) => each !== kept)
       const folder = kept && !again ? kept : newFolder(engine, '')
@@ -501,6 +503,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     has: (id) => accounts.kept().folders.some((folder) => folder.id === id && folder.home !== null),
     removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, removed }) =>
       removed && home !== null ? [{ id, engine, home, made, linked }] : []),
+    foldersOf: (engine) => accounts.kept().folders.flatMap((folder) => folder.engine === engine && folder.home !== null
+      ? [{ id: folder.id, home: folder.home, real: folder.real, made: folder.made, removed: folder.removed === true }] : []),
     homes: (engine) => new Set(accounts.kept().folders.flatMap((folder) =>
       folder.engine === engine && folder.home !== null ? [folder.home, folder.real] : [])),
     lastNumber: (engine) => accounts.kept().lastNumbers[engine],

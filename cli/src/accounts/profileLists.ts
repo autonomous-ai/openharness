@@ -9,7 +9,7 @@
  * theirs alone, at this computer or at another of theirs, as accounts_list and accounts_remove are. A guest, and another
  * account this computer is shared with, is refused. An unlink never takes an account's path: that one leaves its list only
  * by Remove or the start's walk (folders.ts), which sign it out or take Harness's links in it out first. An unlink is for a
- * folder linked by hand that is no account.
+ * folder linked by hand that is no account. A link by hand drops the folder's unfinished removal first: the person wants it.
  */
 import { join } from 'node:path'
 import type { Asker, ServiceRequest, ServiceRequests } from '../core/api.js'
@@ -54,11 +54,14 @@ export interface ProfileListsDeps {
   own: (asker: Asker) => boolean
   /** Every path an account record of [engine] holds, made or the person's, in any state (store.ts `homes`). */
   accountHomes: (engine: AccountEngine) => ReadonlySet<string>
+  /** Before a person's link of [path] is written: its folder's unfinished removal is dropped, and that is saved, or why the
+   *  link is refused (folders.ts `dropRemoval`). Never asked for a folder Harness makes. */
+  dropRemoval: (engine: AccountEngine, path: string) => Promise<{ error: 'INVALID_PATH' | 'NOT_FOUND' } | null>
   /** lib/'s own, but those a test gives. */
   lib?: Partial<ProfileListFunctions>
 }
 
-export function createProfileLists({ own, accountHomes, lib: given = {} }: ProfileListsDeps): ProfileLists {
+export function createProfileLists({ own, accountHomes, dropRemoval, lib: given = {} }: ProfileListsDeps): ProfileLists {
   const lib = { ...LIB, ...given }
   let last: Promise<unknown> = Promise.resolve()
   /** One change of a list at a time: each reads what the one before it wrote. */
@@ -84,6 +87,12 @@ export function createProfileLists({ own, accountHomes, lib: given = {} }: Profi
     return { ok: true }
   })
 
+  /** [link] of what the person asked for, once nothing is left of a removal of it. */
+  async function byHand<T>(engine: AccountEngine, asked: unknown, link: (path: string) => Promise<T>): Promise<T | { error: string }> {
+    const path = typeof asked === 'string' ? asked : ''
+    return await dropRemoval(engine, path) ?? link(path)
+  }
+
   return {
     async link(engine, path) {
       if (engine === 'codex') {
@@ -103,7 +112,7 @@ export function createProfileLists({ own, accountHomes, lib: given = {} }: Profi
           return { error: 'CLAUDE_PROFILES_FAILED' }
         }
       }),
-      ...owned('claude_profile_link', ({ path }) => linkClaude(typeof path === 'string' ? path : '')),
+      ...owned('claude_profile_link', ({ path }) => byHand('claude', path, linkClaude)),
       ...unlinked('claude'),
       // CODEX_HOME folders, each with its account's one id, as the accounts and the apps name it; the default is marked,
       // as Claude's is.
@@ -119,7 +128,7 @@ export function createProfileLists({ own, accountHomes, lib: given = {} }: Profi
         }
       }),
       ...owned('codex_profile_link', async ({ path }) => {
-        const linked = await linkCodex(typeof path === 'string' ? path : '')
+        const linked = await byHand('codex', path, linkCodex)
         return 'error' in linked ? { error: linked.error } : { profile: linked }
       }),
       ...unlinked('codex'),

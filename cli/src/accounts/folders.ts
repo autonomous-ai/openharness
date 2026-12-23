@@ -15,6 +15,7 @@ import { harnessPath } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { ADDING } from '../lib/addingAccount.js'
+import { realFolder } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV, claudeStatus, codexSignedIn } from '../lib/engineAccount.js'
 import { engineBin } from '../lib/engineBin.js'
 import { engineRunner, notOver, type StartEngine } from '../lib/engineCommand.js'
@@ -45,11 +46,12 @@ export interface FoldersDeps {
   env(): Promise<NodeJS.ProcessEnv>
   /** Whether the login shell said its part of that. */
   shellAnswers(): Promise<boolean>
-  /** Injected, as the three below, so that a spec is in no real home, sees what starts and waits for no 25 s. */
+  /** Injected, as the four below, so that a spec is in no real home, sees what starts and waits for no 25 s. */
   home?: string
   start?: StartEngine
   logoutMs?: number
   signOutMs?: number
+  turnMs?: number
   /** Where Claude Code keeps a sign-in: a Mac's keychain, or a file in its folder. */
   platform?: NodeJS.Platform
   /** The walks that delete a folder Harness made and take Harness's links out of one of the person's: a spec's own fails or
@@ -91,12 +93,18 @@ export interface Folders {
   takeTwin(id: string): Promise<boolean>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
+  /** Before the person's own link of [path] is written (profileLists.ts): what they link they want, so an unfinished removal
+   *  of that folder, by whatever path its record has it, is dropped, and nothing in it goes for it, now or at a later start.
+   *  It is a new account then (store.ts `look`). Saved once this answers; rejects when it can't be, or when the turn it waits
+   *  for doesn't come in its time. Null: the link may be written. `NOT_FOUND` also while it is being taken off: it goes. */
+  dropRemoval(engine: AccountEngine, path: string): Promise<{ error: 'INVALID_PATH' | 'NOT_FOUND' } | null>
   /** Once a start, once the core has said where its agents are: what an earlier release left, and a Remove left for a
    *  start (#5896). First each folder a walk left under its private name as the service went (folderRemoval.ts
    *  `removeLeftovers`): back at its path while a record or an agent of [rows] names it, for the steps below, else
    *  walked. Then a folder of the person's that was on the list as the service started is removed as [remove] does it,
-   *  its agents given to [leave] first; then each folder marked removed whose path was listed then too, or whose record is
-   *  kept while its folder is gone, is finished as Remove finishes one, but for the sign-out, done as it was removed.
+   *  its agents given to [leave] first; then each folder marked removed whose path is still listed, or whose record is
+   *  kept while its folder is gone, is finished as Remove finishes one, but for the sign-out, done as it was removed. One
+   *  linked by hand meanwhile ([dropRemoval]) is marked no more, and is left whole.
    *  [leave] moves the stopped agents on a folder to System default before anything of it goes, and never moves a
    *  running one: a folder an agent runs in, one with agents to move `later`, and one of the person's that any agent
    *  stays on are left as they are for the next start. Never rejects. */
@@ -112,6 +120,8 @@ const LOGOUT_MS = 20_000
 /** Of a whole sign-out: the sign-ins' end, the logout's turn, the logout and the look after it. The core waits 30 s for a
  *  service's answer (core/serviceLinks.ts). */
 const SIGN_OUT_MS = 25_000
+/** How long a person's link waits for its turn behind a walk or a sign-out, inside those same 30 s with its looks. */
+const TURN_MS = 15_000
 /** Of a logout's output, which nobody reads. */
 const OUTPUT_MAX = 64 * 1024
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
@@ -132,7 +142,7 @@ type NotRemoved = { error: 'SIGN_OUT_FAILED' | 'FOLDER_NOT_REMOVED' }
 
 export function createFolders({
   store, door, lists, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
-  signOutMs = SIGN_OUT_MS, platform = process.platform, removeFolder: walk = removeFolder,
+  signOutMs = SIGN_OUT_MS, turnMs = TURN_MS, platform = process.platform, removeFolder: walk = removeFolder,
   unlinkHarnessLinks: unlinkLinks = unlinkHarnessLinks, isShared: historyShared = isShared, addEnded = () => {},
   removeEnded = () => {}, statusEndedByHarness,
 }: FoldersDeps): Folders {
@@ -147,7 +157,8 @@ export function createFolders({
   /** The setups on their way, by account. */
   const settingUp = new Map<string, Promise<void>>()
   /** The texts on each list as this service starts, read before it answers any request: a folder by none of them was linked
-   *  since, also during the first look, and is not an earlier run's to finish ([finishRemovals]). */
+   *  since, also during the first look, and is not an earlier run's to finish ([finishRemovals]). Nor is one whose removal
+   *  a link by hand dropped: its texts leave these ([dropRemoval]). */
   const listedBefore = { claude: textsOf('claude'), codex: textsOf('codex') }
   /** Whether [place] is listed by one of those texts. By any it is listed by: its record may name it by one linked since. */
   const wasListed = ({ id, engine, home: own }: Place): boolean => [own, ...store.listedAs(id)].some((text) => listedBefore[engine].has(text))
@@ -159,6 +170,20 @@ export function createFolders({
     last = done.catch(() => {})
     return done
   }
+
+  /** [step] in turn, when that comes within [turnMs]. Else this rejects, and [step] never runs. */
+  const inTurnSoon = <T>(step: () => Promise<T>): Promise<T> => new Promise((resolve, reject) => {
+    let late = false
+    const timer = setTimeout(() => {
+      late = true
+      reject(Object.assign(new Error('its turn did not come'), { code: 'TIMEOUT' }))
+    }, turnMs)
+    void inTurn(async () => {
+      if (late) return
+      clearTimeout(timer)
+      await step().then(resolve, reject)
+    })
+  })
 
   const profilesOf = (engine: AccountEngine): string => harnessPath(`${engine}-profiles`, home)
   const added = (engine: AccountEngine): Added[] => store.list(engine).filter((account): account is Added => account.home !== null)
@@ -376,14 +401,17 @@ export function createFolders({
   /** Deletes [place]'s own folder, [at], but for the files of [stays], then takes it off the list. Another folder in its place
    *  only leaves the list. In turn with those made: the next one made is given the first free folder, which is this one once
    *  it is gone. */
-  const deleteMade = (place: Place, at: Where, stays: readonly Stays[]): Promise<Removal> => inTurn(async () => {
+  const deleteMade = (place: Place, at: Where, stays: readonly Stays[]): Promise<Removal> => inTurn(async () =>
     // Taken away in the turn before this one ([takeUnused]), as the Remove of one being added signed it out: nothing is left.
-    if (!store.has(place.id)) return { unlinked: 0, kept: 0 }
+    store.has(place.id) ? deleteNow(place, at, stays) : { unlinked: 0, kept: 0 })
+
+  /** [deleteMade], by who has the turn. */
+  async function deleteNow(place: Place, at: Where, stays: readonly Stays[]): Promise<Removal> {
     const listed = store.listedAs(place.id)
     const removal = at.real ? await walk(place.engine, at.real, at.systemDefault, undefined, stays.flatMap(({ files }) => files)) : { unlinked: 0, kept: 0 }
     await offTheList(place, at.real ? removal.kept > 0 : at.there, listed)
     return removal
-  })
+  }
 
   /** Takes [place], a folder of the person's, off the list: Harness's links in it go, and nothing else of it. It is not
    *  signed out. Throws when that stops part way; each caller says its own line. */
@@ -482,29 +510,81 @@ export function createFolders({
   }
 
   /** Finishes the removal of [place], marked removed while its path stayed listed, by an earlier release or by a Remove with
-   *  agents still to move. Null: nothing was left to do, that agent is still to move, or the person linked it again since
-   *  the service started. Throws when it stops part way. */
+   *  agents still to move. Null: nothing was left to do, that agent is still to move, or the person linked it again by hand.
+   *  Throws when it stops part way. */
   async function finishOne(place: Place & { linked: boolean }, rows: () => Promise<readonly AgentView[]>,
     leave: Leave<Place, never>): Promise<Removal | null> {
     // Off the list, it was finished: one Harness made holds only what stays, or is another folder now, and one of the
     // person's is theirs alone. One Harness made whose folder is gone still has its record to drop.
-    if (place.linked ? !wasListed(place) : !place.made || await isThere(place.home)) return null
+    const gone = !await isThere(place.home)
+    if (!place.linked && !(place.made && gone)) return null
     const off = await agentsOff(place, rows, leave)
     if (!('stays' in off)) throw Object.assign(new Error('in use'), { code: off.error })
     if (staysAtStart(place, off.stays)) return null
-    return unlessLater(place, off.stays, async () => {
+    // Signed out as its Remove was asked, but an agent left on it for a start may have signed it in since: it is signed out
+    // again, as Remove does, before anything of it goes. In a turn of its own, held until that is really over: a link by
+    // hand that comes meanwhile has the next one, and the folder is then left. Not while an agent is still to move.
+    if (place.made && !gone && !off.stays.some(({ why }) => why === 'later')) await whileMarked(place, async () => {
+      const { real } = await whereMade(place)
+      if (real && (await identities.read(place, true)).state !== 'out' && !await signOut(place.id, place.engine, real, false)) {
+        throw Object.assign(new Error('still signed in'), { code: 'SIGN_OUT_FAILED' })
+      }
+    })
+    return whileMarked(place, () => unlessLater(place, off.stays, async () => {
       if (!place.made) {
         await leaveLists(place)
         return { unlinked: 0, kept: 0 }
       }
       const at = await whereMade(place)
-      // Signed out as its Remove was asked, but an agent left on it for a start may have signed it in since: it is signed out
-      // again, as Remove does, before anything of it goes.
-      if (at.real && (await identities.read(place, true)).state !== 'out' && !await signedOut(place.id, place.engine, at.real, false)) {
-        throw Object.assign(new Error('still signed in'), { code: 'SIGN_OUT_FAILED' })
+      // Gone as this began, with its record and its path alone to drop: what is there now was put there since.
+      return gone && at.there ? null : deleteNow(place, at, off.stays)
+    }))
+  }
+
+  /** [step] in turn, while [place] is marked removed still. Null: it isn't, as the person linked it again by hand
+   *  ([dropRemoval]). That one has the same id, so the mark is asked for, in the turn that touches anything of the folder. */
+  const whileMarked = <T>(place: Place, step: () => Promise<T>): Promise<T | null> =>
+    inTurn(async () => store.removedFolders().some(({ id }) => id === place.id) ? step() : null)
+
+  async function dropRemoval(engine: AccountEngine, path: string): Promise<{ error: 'INVALID_PATH' | 'NOT_FOUND' } | null> {
+    // Not read, what is marked removed isn't known.
+    store.requireRead()
+    const real = await realFolder(path)
+    if (typeof real !== 'string') return real
+    const marked = await markedAt(engine, path)
+    if (!marked) return { error: 'NOT_FOUND' }
+    // With none to drop, a link waits for no turn.
+    if (!marked.length) return null
+    return inTurnSoon(async () => {
+      // Again, in the turn no walk has: that may have finished it, or a Remove may have been asked since.
+      const left = await markedAt(engine, path)
+      if (!left) return { error: 'NOT_FOUND' }
+      for (const each of left) {
+        // Else it would be one being added, which goes when nobody signs in to it ([takeUnused]).
+        if (each.made) await rm(join(path, ADDING), { force: true })
+        const { id } = await store.add(engine, each.path)
+        await forgetSetup({ id: each.id, engine })
+        for (const text of store.listedAs(id)) listedBefore[engine].delete(text)
       }
-      return deleteMade(place, at, off.stays)
+      return null
     })
+  }
+
+  /** The records marked removed of the folder [path] leads to, by the folder itself, each with a `path` the store finds it by.
+   *  Null: a Remove takes that folder off now, or it is not there. */
+  async function markedAt(engine: AccountEngine, path: string): Promise<{ id: string; made: boolean; path: string }[] | null> {
+    const at = await see(path).catch(() => null)
+    if (!at) return null
+    const same = new Map<string, string>()
+    await Promise.all(store.foldersOf(engine).map(async ({ id, home: own, real }) => {
+      if (real === at.real) return same.set(id, path)
+      // Two real paths of one folder, as a Mac's data volume gives (store.ts `isOne`).
+      const there = await see(own).catch(() => null)
+      if (there && isOne(at, there)) same.set(id, own)
+    }))
+    // Asked once the looks are over: a Remove may have begun, or ended, meanwhile.
+    if ([...same.keys()].some((id) => removing.has(id))) return null
+    return store.foldersOf(engine).flatMap(({ id, made, removed }) => removed && same.has(id) ? [{ id, made, path: same.get(id)! }] : [])
   }
 
   /** The record of its setup is kept with the account, not with the folder. */
@@ -604,6 +684,7 @@ export function createFolders({
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
     takeTwin: (id) => inTurn(() => takeTwinOne(id)),
     isLeaving: (id) => removing.has(id),
+    dropRemoval,
     finishRemovals,
     setUpAll,
   }
@@ -662,7 +743,7 @@ async function newFolder(folders: string, taken: ReadonlySet<string>, last: numb
 }
 
 /** The texts on [engine]'s list. None while it can't be read: what is on it then waits for the next start. */
-function textsOf(engine: AccountEngine): ReadonlySet<string> {
+function textsOf(engine: AccountEngine): Set<string> {
   try { return linkedFolders(engine) } catch { return new Set() }
 }
 

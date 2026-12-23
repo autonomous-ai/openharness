@@ -101,7 +101,7 @@ export async function ownFolder(account: { engine: AccountEngine; home: string; 
  *  at [folder] after. [systemDefault]: the engine's System default folder, whose `history.jsonl` an account's may be a hard
  *  link to (Windows). [files]: files that stay too, with the folders that hold them, each by its real path: one that is not
  *  in [folder] by its real path, as one behind a link, is none of it, and the link goes. Rejects with code `MOVED`,
- *  `TOO_MANY_ENTRIES` or the system's (a move the system refuses, `EXDEV` or Windows' `EPERM`, before anything goes), having
+ *  `TOO_MANY_ENTRIES`, `EEXIST` (something was put at [folder] meanwhile: what stays is left aside) or the system's (a move the system refuses, `EXDEV` or Windows' `EPERM`, before anything goes), having
  *  removed what it removed, the folder back at [folder]: a second walk goes on from there. */
 export async function removeFolder(engine: AccountEngine, folder: string, systemDefault: string | null,
   io: RemovalIo = FILES, files: readonly string[] = []): Promise<Removal> {
@@ -116,10 +116,10 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
     removal = await walk(engine, aside, found, systemDefault, io, rebased(left, folder, aside))
   } catch (error) {
     // Where a second Remove finds it. With something in its place meanwhile, it stays aside, for a start to finish.
-    await move(aside, folder, io).catch(() => {})
+    await moveBack(aside, folder, io).catch(() => {})
     throw error
   }
-  if (removal.kept) await move(aside, folder, io)
+  if (removal.kept) await moveBack(aside, folder, io)
   return removal
 }
 
@@ -185,6 +185,12 @@ async function leftovers(profiles: string, io: RemovalIo): Promise<{ name: strin
 /** [from] renamed [to], in its own folder. Windows may hold a folder a moment after a file in it closed. */
 const move = (from: string, to: string, io: RemovalIo): Promise<void> =>
   onceFree(io.platform, () => answeredAt(from, () => io.rename(from, to)))
+
+/** [aside] back at [folder], never over what somebody put there meanwhile: a rename takes an empty folder's place. */
+async function moveBack(aside: string, folder: string, io: RemovalIo): Promise<void> {
+  if (await isAt(folder, io)) throw failure('EEXIST')
+  await move(aside, folder, io)
+}
 
 /** [paths] in [from] named as they are once it is [to]; any other as it is. */
 const rebased = (paths: ReadonlySet<string>, from: string, to: string): Set<string> =>
