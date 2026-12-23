@@ -38,6 +38,8 @@ const DECLINES = /^No\b/
  *  shown in dots alone. A command's own last dots look the same, so they count as agy's. */
 const HIDDEN = /^\s*⋯ \(\d+ lines? hidden\)$|\.\.\.$/
 
+const CUT_WORD = /(?<!\S)\S{16,}\.\.\.$/
+
 /**
  * Rows that open a free-text editor.
  *
@@ -117,7 +119,8 @@ function command(drawn: string[]): { text: string; cut: boolean } {
   const shown = broken < 0 ? drawn : drawn.slice(0, drawn.indexOf(filled[broken]) + 1)
   const text = shown.map((line, k) => k === 0 ? line.trim() : line.startsWith('   ') || !line ? `\n${line.slice(3)}`
     : `${mayBeOneWord(shown[k - 1], line) ? '\n' : ' '}${line}`).join('')
-  return broken < 0 ? { text, cut: false } : { text: beforeKey(text), cut: true }
+  // A long word agy cut can be a key too, whose start alone no shape matches.
+  return broken < 0 && !CUT_WORD.test(text) ? { text, cut: false } : { text: beforeKey(text), cut: true }
 }
 
 /** Whether agy may have broken a word between two rows: it does so in one longer than a row, which it gives rows of its

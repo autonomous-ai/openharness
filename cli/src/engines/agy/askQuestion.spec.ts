@@ -21,7 +21,7 @@ describe('agy ask-the-user dialog', () => {
 
   it('reads the permission prompt of this version too, as a permission', () => {
     expect(parseAgyQuestionPane(read('permission-agy.txt'))).toMatchObject({ kind: 'question', permission: true,
-      question: 'Requesting permission for: echo hello-from-agy', rows: [{ label: 'Yes' }, {}, {}, { number: '4', label: 'No' }] })
+      question: 'Approve Requesting permission for: echo hello-from-agy', rows: [{ label: 'Yes' }, {}, {}, { number: '4', label: 'No' }] })
   })
 
   it('ignores an idle pane', () => {

@@ -152,8 +152,13 @@ describe('a key agy broke over two rows', () => {
 
   it('is not shown in part in the command, which then is not whole', () => {
     const { question, rows } = asked(withRows(/^ {3}echo hi$/, ['   curl -H', KEY.slice(0, 74), KEY.slice(74), '&& git push']))
-    expect(question).toBe('Not the whole command: Requesting permission for: curl …')
+    expect(question).toBe('Not the whole command: Approve Requesting permission for: curl …')
     expect(rows.map((row) => row.onComputer ?? false)).toEqual([true, true, true, false])
+  })
+
+  it('is not shown in part where agy cuts the command inside it', () => {
+    const { question } = asked(withRows(COMMAND, [`   curl -H ${KEY.slice(0, 24)}...`]))
+    expect(question).toBe('Not the whole command: Approve Requesting permission for: curl -H …')
   })
 
   it('is not shown in part in a choice', () => {
