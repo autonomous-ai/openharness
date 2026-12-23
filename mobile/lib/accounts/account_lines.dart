@@ -329,6 +329,10 @@ String? agentAccountLine(
       reset: reset,
       commands: state.commands,
     );
+    // Codex refused it there, and it is where it was (#5900).
+    if (state.back && said != null) {
+      return '$said. Still on ${from ?? 'this account'}.';
+    }
     // Also where more commands run than it had said: that one asks again.
     return state.show == AgentAccountShow.choice ||
             why == SwitchWhy.commands && state.stop != null

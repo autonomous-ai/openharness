@@ -178,6 +178,8 @@ class _AccountNoteState extends State<AccountNote> {
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],
       AgentAccountShow.refused => switch (state.why) {
+        // Back where it was already, it has nothing to go back to (#5900).
+        SwitchWhy.labRefused when state.back => [leave],
         SwitchWhy.labRefused => [tap(goBackLabel(choice.from), SwitchTap.back)],
         // Each would only be refused again, or isn't known to be one.
         SwitchWhy.noRoom ||

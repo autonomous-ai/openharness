@@ -1338,7 +1338,8 @@ disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch
 (something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
 `Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
 can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered the switch as Claude Code is, with the same
-lines and buttons in its own name (`Codex can't continue this conversation on Work`). `Switch to Work`
+lines and buttons in its own name (`Codex can't continue this conversation on Work`). Where Harness took it back
+after that, the line goes on `. Still on Personal.` and has `Not now` alone: it is where it was. `Switch to Work`
 comes once the account's name was read, not before. A tap dims the buttons until the
 agent's next frame, and one that was not taken says why in the line's place. An
 account is named as on the Accounts page, never by an email. On someone else's

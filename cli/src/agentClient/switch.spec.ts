@@ -126,6 +126,7 @@ describe('what a switch comes to', () => {
     ['the lab refused', stays('LAB_REFUSED'), "Claude Code can't continue this conversation on Work. Go back: harness switch reviewer --account Personal", 1],
     ['the lab refused, with a label to be quoted', stays('LAB_REFUSED', { from: 'System default' }), 'Claude Code can\'t continue this conversation on Work. Go back: harness switch reviewer --account "System default"', 1],
     ['the lab refused, with a label a shell would run', stays('LAB_REFUSED', { from: '$(x) "`' }), 'Claude Code can\'t continue this conversation on Work. Go back: harness switch reviewer --account "\\$(x) \\"\\`"', 1],
+    ['the lab refused, and it is back where it was', stays('LAB_REFUSED', { back: true }), "Claude Code can't continue this conversation on Work. reviewer is still on Personal, same conversation.", 1],
     ['the lab refused, and nobody can tell where it was', { error: 'LAB_REFUSED', account: 'Work' }, "Claude Code can't continue this conversation on Work. Go back: harness switch reviewer --account <label>", 1],
     ['still working', stays('BUSY'), 'reviewer did not switch: still working. Try again.', 1],
     ['nobody could look in time', { error: 'BUSY' }, 'reviewer did not switch: still working. Try again.', 1],

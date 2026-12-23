@@ -128,10 +128,10 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     return waits && !hurried ? { state: 'waiting', ...both } : null
   }
 
-  function refusal(its: Going, why: SwitchWhy, { resetsAt, commands }: { resetsAt?: number; commands?: number }): Answer {
+  function refusal(its: Going, why: SwitchWhy, { resetsAt, commands, back }: { resetsAt?: number; commands?: number; back?: true }): Answer {
     return {
       error: why.toUpperCase(), ...labelled(its),
-      ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}),
+      ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}), ...(back ? { back } : {}),
     }
   }
 
@@ -215,6 +215,8 @@ const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
   history_apart: (to) => `${to} keeps its history on another disk`,
   not_ready: (to) => `the switch to ${to} couldn't be made just now`,
   paused: (to) => `${to} is paused`,
+  // Said only of one back where it was, which Codex alone is (switcher.ts `refusedThere`, #5900).
+  lab_refused: (to) => `Codex can't continue this conversation on ${to}`,
 }
 
 /** What an agent that ended its turn to be switched is told when it stays on [from]. Null: nothing. */

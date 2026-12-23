@@ -739,10 +739,12 @@ export function createSwitcher(deps: SwitchDeps): {
   async function refusedThere(job: Job, row: AgentView, way: Way, reason: CodexRefusal, path: string): Promise<Over> {
     wentBack(job, reason)
     const { on, gone } = await sendBack(job, row, way, path)
-    const ends = (why: SwitchWhy): Over => new Over('went_back', shown(job, 'refused', { why }))
+    const ends = (why: SwitchWhy, more: Partial<AccountState> = {}): Over => new Over('went_back', shown(job, 'refused', { why, ...more }))
     if (on === way.from) {
       const { look } = await started(job.record.agentId)
-      return ends(look && CODEX_REFUSALS.get(look.dialog as 'open_elsewhere') === 'active_writer' ? 'two_panes' : 'went_back')
+      if (look && CODEX_REFUSALS.get(look.dialog as 'open_elsewhere') === 'active_writer') return ends('two_panes')
+      // Another account's conversation is the lab's refusal, not a start that failed: it is back where it was (#5982's review).
+      return reason === 'account_check' ? ends('lab_refused', { back: true }) : ends('went_back')
     }
     if (on === way.to) return ends(reason === 'active_writer' ? 'two_panes' : 'lab_refused')
     return on || gone ? ends(on ? 'unsure' : 'stopped') : unknown(job)
@@ -800,6 +802,8 @@ export function createSwitcher(deps: SwitchDeps): {
     const { agentId, engine, from, to, inputId, step, at } = job.record, accounts = store.list(engine)
     const on = accounts.find(({ id }) => id === from)
     if (state?.show !== 'refused' || !on || job.spoke || now() - at >= WAIT_MS) return
+    // Refused by its lab there, it stays there unless it was sent back (#5900).
+    if (state.why === 'lab_refused' && !state.back) return
     const text = deps.stays(on, accounts.find(({ id }) => id === to), state.why!)
     if (text === null) return
     const { row, look: first } = await started(agentId)

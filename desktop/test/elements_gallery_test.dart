@@ -1799,6 +1799,8 @@ final _accountStates = () {
       'home_unknown',
     ])
       why: state('refused', why: why),
+    // Codex refused it there, and it is back where it was (#5900).
+    'refused-back': {...state('refused', why: 'lab_refused'), 'back': true},
     'refused-commands': state('refused', why: 'commands', commands: 1),
     'refused-at-no-limit': state(
       'refused',

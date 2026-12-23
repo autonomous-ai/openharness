@@ -111,7 +111,8 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   NOT_YOURS: ({ name }) => CANT_MOVE.NOT_YOURS(name),
   NOT_RUNNING: ({ name }) => CANT_MOVE.NOT_RUNNING(name),
   WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
-  LAB_REFUSED: ({ engine, to, back }) => to && `${engine} can't continue this conversation on ${to}. Go back: ${back}`,
+  LAB_REFUSED: ({ name, engine, to, from, back, answer }) => to && `${engine} can't continue this conversation on ${to}. ${answer.back === true
+    ? `${name} is still on ${from ?? 'the account it was on'}, same conversation.` : `Go back: ${back}`}`,
   BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
   WAITED: ({ name }) => notSwitched(name, "its turn didn't end in 30 minutes. Try again."),
   DISK: ({ name }) => notSwitched(name, 'not enough disk space to switch.'),

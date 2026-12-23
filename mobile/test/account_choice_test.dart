@@ -444,6 +444,28 @@ void main() {
     await page.close();
   });
 
+  // Codex refused the conversation there (#5900): on that account it goes back, and back already, it goes nowhere.
+  testWidgets('a Codex refusal offers Go back, and none once it is back', (
+    tester,
+  ) async {
+    final refused = {...choiceState, 'show': 'refused', 'why': 'lab_refused'};
+    for (final (state, shown) in <(Json, String)>[
+      (
+        refused,
+        "Codex can't continue this conversation on Work | Go back to Personal",
+      ),
+      (
+        {...refused, 'back': true},
+        "Codex can't continue this conversation on Work. Still on Personal. | Not now",
+      ),
+    ]) {
+      final page = _Page(tester, engine: 'codex');
+      await page.open(state);
+      expect(page.shown, shown);
+      await page.close();
+    }
+  });
+
   testWidgets('a Codex agent at its limit switches as a Claude Code one does', (
     tester,
   ) async {

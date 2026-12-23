@@ -23,6 +23,7 @@ void main() {
     bool stoppedTurn = false,
     int survivors = 0,
     bool paused = false,
+    bool back = false,
     AccountEngine engine = AccountEngine.claude,
     bool h24 = false,
   }) => agentAccountLine(
@@ -36,6 +37,7 @@ void main() {
       stoppedTurn: stoppedTurn,
       survivors: survivors,
       paused: paused,
+      back: back,
     ),
     engine: engine,
     computer: 'Mac Studio',
@@ -249,6 +251,16 @@ void main() {
     expect(
       refused(SwitchWhy.labRefused, engine: AccountEngine.codex),
       "Codex can't continue this conversation on Work",
+    );
+    // Codex refused it there, and Harness took it back where it was (#5900).
+    expect(
+      line(
+        AgentAccountShow.refused,
+        why: SwitchWhy.labRefused,
+        back: true,
+        engine: AccountEngine.codex,
+      ),
+      "Codex can't continue this conversation on Work. Still on Personal.",
     );
     expect(line(AgentAccountShow.refused), isNull);
   });

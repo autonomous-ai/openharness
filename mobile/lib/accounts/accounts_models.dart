@@ -72,6 +72,7 @@ class AgentAccountState {
     this.stoppedTurn = false,
     this.survivors = 0,
     this.paused = false,
+    this.back = false,
   });
 
   final AgentAccountShow show;
@@ -98,6 +99,9 @@ class AgentAccountState {
 
   /// Of [AgentAccountShow.none]: an account the person paused would have been offered.
   final bool paused;
+
+  /// Of [SwitchWhy.labRefused]: it is on [from] again, as Codex refused the conversation on [to] (#5900). Nothing to go back to.
+  final bool back;
 
   /// Null also for a state that only a newer Harness knows: nothing is said then, and nothing is offered. A reason it
   /// knows only is [SwitchWhy.newer].
@@ -136,6 +140,7 @@ class AgentAccountState {
       stoppedTurn: value['stoppedTurn'] == true,
       survivors: survivors > 0 ? survivors : 0,
       paused: value['paused'] == true,
+      back: value['back'] == true,
     );
   }
 
@@ -183,6 +188,7 @@ class AgentAccountState {
     stoppedTurn: stoppedTurn,
     survivors: survivors,
     paused: paused,
+    back: back,
   );
 
   Object get _all => (
@@ -197,6 +203,7 @@ class AgentAccountState {
     stoppedTurn,
     survivors,
     paused,
+    back,
   );
 
   @override

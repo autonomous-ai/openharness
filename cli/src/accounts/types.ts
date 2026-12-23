@@ -102,7 +102,8 @@ export type SwitchWaits = 'turn' | 'queue'
  *  `moved`, those it stopped. `uncounted`: of `waiting`, its background commands can't be counted here (Windows), and a Now
  *  stops any it runs. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after.
  *  `paused`: of `none`, only a Pause kept an account from being offered, so not every account is at its limit (#5904); its
- *  `resetsAt` is then the agent's own, and it has no `to`. */
+ *  `resetsAt` is then the agent's own, and it has no `to`. `back`: of `refused` `lab_refused`, it is on `from` again, as Codex
+ *  refused the conversation on `to` (#5900): nothing to go back to. */
 export interface AccountState {
   show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
   stop?: string
@@ -115,6 +116,7 @@ export interface AccountState {
   stoppedTurn?: true
   survivors?: number
   paused?: true
+  back?: true
 }
 
 /** A switch under way, saved before each step. */

@@ -839,6 +839,12 @@ void main() {
         "Claude Code can't continue this conversation on Work",
         ['Go back to System default'],
       ),
+      // Back where it was already: nothing to go back to (#5900).
+      (
+        {..._refused('lab_refused', stop: 'stop-1'), 'back': true},
+        "Claude Code can't continue this conversation on Work. Still on System default.",
+        ['Not now'],
+      ),
       (
         _refused('signed_out', stop: 'stop-1'),
         'Sign in to Work on Mac Studio',

@@ -369,7 +369,7 @@ async function open(): Promise<void> {
       const count = commands.get(agentId)
       return count === null ? null : { count: count ?? 0, left: async () => surviving }
     },
-    stays: (from, to, why) => ['draft', 'unsure', 'lab_refused'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
+    stays: (from, to, why) => ['draft', 'unsure'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
   switcher = createSwitcher(deps)
 }
@@ -1377,15 +1377,19 @@ describe('the copy and the restart', () => {
     /** A core that brings back an agent from Codex's own screen: nothing is held there, and nothing typed. */
     const leaves = (then?: Look): typeof instead[0] => async (_, as) => { does(IDLE); const ran = await as(); if (then) does(then); return ran }
 
-    it.each([['open_elsewhere', 'active_writer'], ['other_account', 'account_check']] as const)(
-      'at its %s screen it goes back to its own account, in the same conversation: nothing is pressed, nothing said', async (dialog, reason) => {
+    // Another account's conversation is the lab's refusal, back where it was (#5982's review): nothing to go back to.
+    it.each([
+      ['open_elsewhere', 'active_writer', { why: 'went_back' }],
+      ['other_account', 'account_check', { why: 'lab_refused', back: true }],
+    ] as const)(
+      'at its %s screen it goes back to its own account, in the same conversation: nothing is pressed, nothing said', async (dialog, reason, row) => {
         await codex()
         instead = [shows(refuses(dialog)), leaves()]
         expect(await switched({ stop: codexStop() })).toBe('went_back')
         expect([restarts.length, pressed, said]).toEqual([2, [], []])
         expect(restarts[1]).toMatchObject({ home: null, sessionId: CODEX_ID })
         expect(rowOf()).toMatchObject({ codexHome: folder('default', 'codex'), sessionId: CODEX_ID })
-        expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
+        expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: codexStop().id, from: id('default', 'codex'), to: id('b', 'codex'), ...row })
         expect(logged).toContain(`[accounts] codex switch · tap · went back · ${reason}`)
         expect([ends, wentBack]).toEqual([[['codex', 'tap', 'went_back']], [reason]])
       })
@@ -1407,6 +1411,28 @@ describe('the copy and the restart', () => {
         expect([restarts.length, pressed, said]).toEqual([2, [], []])
         expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
       })
+
+    it('one that asked for itself and is back where it was, as Codex refused it there, is told once that it stays', async () => {
+      await codex()
+      writeFileSync(rowOf().transcriptPath!, codexTurn(NOW - MINUTE))
+      instead = [shows(refuses('other_account')), leaves()]
+      const asked = ask({ to: account('b', 'codex'), named: true, stop: null, by: 'agent', self: true })
+      if ('error' in asked) throw new Error(asked.error)
+      switcher.turnEnded(rowOf(), false)
+      expect(await asked.ended).toBe('went_back')
+      expect(said.map(({ text }) => text)).toEqual(['Still on default: b lab_refused'])
+    })
+
+    it('one Codex refused on the account it went to, and that stays there, is told nothing: it is not where it was', async () => {
+      await codex()
+      writeFileSync(rowOf().transcriptPath!, codexTurn(NOW - MINUTE))
+      instead = [shows(refuses('other_account'))]
+      const asked = ask({ to: account('b', 'codex'), named: true, stop: null, by: 'agent', self: true })
+      if ('error' in asked) throw new Error(asked.error)
+      switcher.turnEnded(rowOf(), false)
+      expect(await asked.ended).toBe('went_back')
+      expect([switcher.state('agent-1')?.why, said]).toEqual(['lab_refused', []])
+    })
 
     it('a launch that ends is sent back by the core, and counted so', async () => {
       await codex()
