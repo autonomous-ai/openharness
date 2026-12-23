@@ -225,7 +225,7 @@ const ENTER_CHECK_RETRY_MS = 250
 /** How often, and how long, the pane is looked at for the key after a message's Enter: its row was measured 10 to 60 ms after. */
 const NEXT_KEY_LOOK_MS = 100
 const NEXT_KEY_MS = 300
-/** The oldest screen that key goes to: a look and its key took 0.15 to 0.35 s on a real agent. */
+/** The oldest screen that key goes to: a look and its key took 0.15 to 0.25 s on a real agent. */
 const NEXT_KEY_FRESH_MS = 1_000
 
 /**
