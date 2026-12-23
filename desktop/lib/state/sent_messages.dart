@@ -125,6 +125,9 @@ class _Agent {
   /// Something came back into [box], so it outlives the field that shows it.
   bool kept = false;
 
+  /// When something last came back into [box].
+  DateTime? backAt;
+
   /// In the order they were sent. The ones back are those that stand in [box] unedited.
   final messages = <_Message>[];
 
@@ -195,6 +198,9 @@ class SentMessages extends ChangeNotifier {
 
   static const maxPerAgent = 20;
   static const waitShownAfter = Duration(seconds: 2);
+
+  /// Longer than the two halves of a double tap or a double press are apart, shorter than it takes to read why.
+  static const _samePress = Duration(milliseconds: 500);
 
   /// How much of what was asked the computer keeps (`ASK_MAX`, cli/src/lib/sessionSearch/turns.ts).
   static const _askKept = 8000;
@@ -380,6 +386,17 @@ class SentMessages extends ChangeNotifier {
   String? returned(String machineId, String agentId) =>
       _agents[(machineId: machineId, agentId: agentId)]?.returned;
 
+  /// Something came back only now. Send then is the second half of the press that sent it, not a choice to send it
+  /// again: an agent that has ended left a terminal, which would run it.
+  bool justBack(String machineId, String agentId) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    final backAt = agent?.backAt;
+    return backAt != null &&
+        agent!.back.isNotEmpty &&
+        // Either way: a clock set back must not hold Send.
+        _now().difference(backAt).abs() < _samePress;
+  }
+
   bool needsBox(String machineId, String agentId) =>
       returned(machineId, agentId) != null ||
       line(machineId, agentId)?.error == true;
@@ -559,7 +576,9 @@ class SentMessages extends ChangeNotifier {
     message
       ..place = _Place.back
       ..given = true;
-    agent.kept = true;
+    agent
+      ..kept = true
+      ..backAt = _now();
     _splice(agent, at, at, message.text);
   }
 

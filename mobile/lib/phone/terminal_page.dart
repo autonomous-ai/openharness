@@ -1843,6 +1843,12 @@ class _TerminalPageState extends State<TerminalPage>
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session == null || !session.acceptsInput) return;
+    if (widget.notifier.sentMessages.justBack(
+      widget.machineId,
+      widget.agentId,
+    )) {
+      return;
+    }
     if (returnedTo(session) case final text?) unawaited(_deliverVoice(text));
   }
 

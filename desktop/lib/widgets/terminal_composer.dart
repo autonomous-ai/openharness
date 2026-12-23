@@ -124,6 +124,9 @@ class _TerminalComposerState extends State<TerminalComposer> {
     final text = _controller.text;
     if (text.isEmpty) return;
     final TerminalComposer(:session, :onSubmitted) = widget;
+    if (session.sent?.justBack(session.machineId, session.agentId) ?? false) {
+      return;
+    }
     _sending = true;
     try {
       if (!await session.sendComposerText(text)) {
@@ -241,7 +244,8 @@ class _TerminalComposerState extends State<TerminalComposer> {
       return KeyEventResult.handled;
     }
     if (HardwareKeyboard.instance.isShiftPressed) return KeyEventResult.ignored;
-    unawaited(_submit());
+    // Held down, it would send what came back meanwhile.
+    if (event is KeyDownEvent) unawaited(_submit());
     return KeyEventResult.handled;
   }
 

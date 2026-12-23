@@ -126,6 +126,9 @@ class _Agent {
   /// Something came back into [box], so it outlives the field that shows it.
   bool kept = false;
 
+  /// When something last came back into [box].
+  DateTime? backAt;
+
   /// What is being sent from the box and still in it, and which of that had come back: the terminal may have to be taken
   /// back first ([SentBox.send]).
   ({String text, List<_Message> back})? sending;
@@ -199,6 +202,9 @@ class SentMessages extends ChangeNotifier {
 
   static const maxPerAgent = 20;
   static const waitShownAfter = Duration(seconds: 2);
+
+  /// Longer than the two halves of a double tap or a double press are apart, shorter than it takes to read why.
+  static const _samePress = Duration(milliseconds: 500);
 
   /// How much of what was asked the computer keeps (`ASK_MAX`, cli/src/lib/sessionSearch/turns.ts).
   static const _askKept = 8000;
@@ -400,6 +406,17 @@ class SentMessages extends ChangeNotifier {
   String? returned(String machineId, String agentId) =>
       _agents[(machineId: machineId, agentId: agentId)]?.returned;
 
+  /// Something came back only now. Send then is the second half of the press that sent it, not a choice to send it
+  /// again: an agent that has ended left a terminal, which would run it.
+  bool justBack(String machineId, String agentId) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    final backAt = agent?.backAt;
+    return backAt != null &&
+        agent!.back.isNotEmpty &&
+        // Either way: a clock set back must not hold Send.
+        _now().difference(backAt).abs() < _samePress;
+  }
+
   /// The person deletes what came back. What they typed beside it stays.
   void dropReturned(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
@@ -593,7 +610,9 @@ class SentMessages extends ChangeNotifier {
     message
       ..place = _Place.back
       ..given = true;
-    agent.kept = true;
+    agent
+      ..kept = true
+      ..backAt = _now();
     _splice(agent, at, at, message.text);
   }
 
@@ -666,10 +685,13 @@ class SentBox {
   }
 
   /// Sends the field's text through [send]. It stays in the box until it goes ([SentMessages.begin]), whatever becomes of
-  /// the field. False when it did not go, or another is still to go.
+  /// the field. False when it did not go, another is still to go, or it holds what came back only now.
   Future<bool> send(Future<bool> Function(String text) send) async {
     final agent = _sent._agent(_key!), text = _field.text;
-    if (agent.sending != null) return false;
+    if (agent.sending != null ||
+        _sent.justBack(agent.key.machineId, agent.key.agentId)) {
+      return false;
+    }
     final sending = (text: text.trimRight(), back: agent.back);
     agent.sending = sending;
     try {
