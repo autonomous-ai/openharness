@@ -223,6 +223,7 @@ String stayedWhy(SwitchWhy? why, String to) => switch (why) {
   SwitchWhy.twoPanes => 'Open in two places',
   SwitchWhy.signedOut => '$to is signed out',
   SwitchWhy.busy || SwitchWhy.waited => 'Still working',
+  SwitchWhy.asks => 'Waits on a choice',
   SwitchWhy.disk => 'Not enough disk space',
   SwitchWhy.wentBack => "$to didn't start",
   SwitchWhy.labRefused => "Can't continue on $to",
@@ -297,7 +298,8 @@ String limitNoticeLine(
 );
 
 /// What the row and the page of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's
-/// two accounts are called, or null for one nobody can name. Null: nothing.
+/// two accounts are called, or null for one nobody can name. [asks]: a question is open in its terminal now, which a switch that
+/// waits waits for (#6023). Null: nothing.
 String? agentAccountLine(
   AgentAccountState state, {
   required AccountEngine engine,
@@ -306,6 +308,7 @@ String? agentAccountLine(
   required String? to,
   required DateTime now,
   required bool h24,
+  required bool asks,
 }) {
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
@@ -349,7 +352,7 @@ String? agentAccountLine(
     AgentAccountShow.waiting => [
       'Switches',
       if (to != null) 'to $to',
-      'when this turn ends',
+      asks ? "once its terminal's choice is answered" : 'when this turn ends',
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
@@ -363,6 +366,10 @@ String? agentAccountLine(
     AgentAccountShow.moved || AgentAccountShow.refused => null,
   };
 }
+
+/// Of an agent that waits on the person: trying again won't help before they answer it.
+String _waitsOnChoice(String subject) =>
+    '$subject waits on a choice in its terminal. Answer it first.';
 
 /// Why an agent on [computer] was not switched to [to]. [reset]: when that one's limit ends, as [resetTime] says it.
 String? switchWhyLine(
@@ -384,6 +391,7 @@ String? switchWhyLine(
       'This conversation is open somewhere else. Close it first.',
     SwitchWhy.signedOut => 'Sign in to $name on $computer',
     SwitchWhy.busy => 'The agent is still working. Try again.',
+    SwitchWhy.asks => _waitsOnChoice('The agent'),
     SwitchWhy.waited => "Its turn didn't end in 30 minutes. Try again.",
     SwitchWhy.disk => 'Not enough disk space to switch',
     SwitchWhy.wentBack =>
@@ -537,6 +545,7 @@ String heldLine(
         );
   return switch (held['why']) {
     'working' => "$agent is working. Try when it's done.",
+    'asks' => _waitsOnChoice(agent),
     'signed_out' => '$kSystemDefault is signed out.',
     'commands' => '$agent has $commands background ${_noun(commands)} running.',
     _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
