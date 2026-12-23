@@ -242,7 +242,7 @@ String stayedWhy(SwitchWhy? why, String to) => switch (why) {
   SwitchWhy.twoPanes => 'Open in two places',
   SwitchWhy.signedOut => '$to is signed out',
   SwitchWhy.busy || SwitchWhy.waited => 'Still working',
-  SwitchWhy.asks => 'Waits on a choice',
+  SwitchWhy.asks => 'Asking you',
   SwitchWhy.disk => 'Not enough disk space',
   SwitchWhy.wentBack => "$to didn't start",
   SwitchWhy.labRefused => "Can't continue on $to",
@@ -363,7 +363,7 @@ String heldLine(
         );
   return switch (held['why']) {
     'working' => "$agent is working. Try when it's done.",
-    'asks' => _waitsOnChoice(agent),
+    'asks' => _asksYou(agent),
     'signed_out' => 'System default is signed out.',
     'commands' => '$agent has $commands background ${_noun(commands)} running.',
     _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
@@ -483,7 +483,7 @@ String? agentAccountLine(
     AgentAccountShow.waiting => [
       'Switches',
       if (to != null) 'to $to',
-      asks ? "once its terminal's choice is answered" : 'when this turn ends',
+      asks ? 'once you answer' : 'when this turn ends',
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
@@ -499,8 +499,8 @@ String? agentAccountLine(
 }
 
 /// Of an agent that waits on the person: trying again won't help before they answer it.
-String _waitsOnChoice(String subject) =>
-    '$subject waits on a choice in its terminal. Answer it first.';
+String _asksYou(String subject) =>
+    '$subject is asking you something. Answer it first.';
 
 /// Why an agent on [computer] was not switched to [to]. [reset]: when that one's limit ends, as [resetTime] says it.
 String? switchWhyLine(
@@ -522,7 +522,7 @@ String? switchWhyLine(
       'This conversation is open somewhere else. Close it first.',
     SwitchWhy.signedOut => _signInTo(name, computer),
     SwitchWhy.busy => 'The agent is still working. Try again.',
-    SwitchWhy.asks => _waitsOnChoice('The agent'),
+    SwitchWhy.asks => _asksYou('The agent'),
     SwitchWhy.waited => "Its turn didn't end in 30 minutes. Try again.",
     SwitchWhy.disk => 'Not enough disk space to switch',
     SwitchWhy.wentBack =>
