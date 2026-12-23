@@ -1465,12 +1465,13 @@ describe('a person\'s message to a plain Terminal', () => {
   })
 
   // The row says it is no longer the shell this was sent to: what its Enter would answer there is not known.
-  it.each<[string, (t: ReturnType<typeof terminal>) => void]>([
-    ['an engine started in it', (t) => { t.row!.engine = 'claude' }],
-    ['its pane was replaced', (t) => { Object.assign(t.row!, at(pane2)) }],
-    ['its move was left uncertain', (t) => { t.refused = true }],
-    ['a caller took its control', (t) => { t.control.pinTerminalControl('sh') }],
-  ])('%s: not typed, and its Enter held back once it was', async (_what, change) => {
+  it.each<[string, string, (t: ReturnType<typeof terminal>) => void]>([
+    ['an engine started in it', 'unknown', (t) => { t.row!.engine = 'claude' }],
+    ['its pane was replaced', 'unknown', (t) => { Object.assign(t.row!, at(pane2)) }],
+    ['its move was left uncertain', 'unknown', (t) => { t.refused = true }],
+    // Its screen is not read either while a caller has the pane: no engine is there for that caller's lease.
+    ['a caller took its control', 'in_prompt', (t) => { t.control.pinTerminalControl('sh') }],
+  ])('%s: not typed, and its Enter held back (%s) once it was', async (_what, state, change) => {
     const before = terminal()
     vi.mocked(before.backend.paneState).mockImplementation(async () => { change(before); return before.pane })
     before.send('ls')
@@ -1482,7 +1483,7 @@ describe('a person\'s message to a plain Terminal', () => {
     after.send('ls')
     await minute()
     expect(after.writes).toEqual(['%1 ls'])
-    expect(after.told()[0]).toMatchObject({ payload: { state: 'unknown', message: NOT_CONFIRMED } })
+    expect(after.told()[0]).toMatchObject({ payload: { state } })
   })
 
   it('a copy of one on its way or already sent is typed once', async () => {

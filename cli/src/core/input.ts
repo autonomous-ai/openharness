@@ -487,9 +487,11 @@ function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
   const line = paneLine()
   const write = async (agentId: string, text: string): Promise<[MessageOutcome, string?]> => {
     const type = await deps.terminal.terminalShell(agentId)
-    const result = typeof type === 'string' ? terminalActionNotStarted(type) : await messageWriter({ ...deps, terminal: {
-      ...deps.terminal, validateTerminal: async () => true, submitTerminalAction: (_id, words, options) => type(words, options),
-    } })(agentId, text)
+    const result = typeof type === 'string' ? terminalActionNotStarted(type) : await messageWriter({ ...deps,
+      // A shell's screen reads as no dialog when it was not read at all: nothing says the Enter would not answer one.
+      readScreen: async (session, capture) => capture === null ? null : deps.readScreen(session, capture),
+      terminal: { ...deps.terminal, validateTerminal: async () => true, submitTerminalAction: (_id, words, options) => type(words, options) },
+    })(agentId, text)
     if (result.state === 'succeeded') return ['taken']
     const typed = result.dispatch === 'possibly_executed', engine = deps.resolve(agentId)?.engine
     if (!engine) return [typed ? 'ambiguous' : 'agent_gone', GONE]

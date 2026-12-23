@@ -2,7 +2,7 @@ import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import { errorKind } from './log.js'
 import type { RegisteredSession } from './registry.js'
 import { TERMINAL_UNAVAILABLE_CODE, type TerminalBackend, type TerminalBackendPrepared } from './terminalBackend.js'
-import { primaryRuntime, processIdentityKey, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
+import { processIdentityKey, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import {
   TERMINAL_LEASE_REFUSED,
   terminalActionNotStarted,
@@ -221,12 +221,13 @@ export class TerminalBackendCoordinator {
   /**
    * The shell of a plain Terminal, leased for a person's message to it and nothing else (terminals/control.ts
    * `terminalShell`): no engine runs there, so `validate`, and every write that asks for it, finds it gone. Never an
-   * agent's. `ended` is known; `unknown`, a pane that could not be asked for, is no reason to write.
+   * agent's, nor a dormant row's, whose pane id may be another's by now. `ended` is known; `unknown`, a pane that could not
+   * be asked for, is no reason to write.
    */
   async leaseShell(session: RegisteredSession): Promise<TerminalControlLease | 'ended' | 'unknown'> {
-    if (!isTerminalEngine(session.engine)) return 'unknown'
-    const runtime = primaryRuntime(session)
-    const pane = await this.backendFor(runtime)?.paneState(runtime) ?? 'unknown'
+    const [runtime] = session.active && isTerminalEngine(session.engine) ? this.orderedRuntimes(session) : []
+    if (!runtime) return 'unknown'
+    const pane = await this.backendFor(runtime)!.paneState(runtime)
     if (pane === 'unknown') return pane
     return pane === 'gone' || pane.dead ? 'ended' : leaseOf(session, runtime)
   }
