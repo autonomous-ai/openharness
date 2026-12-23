@@ -215,7 +215,10 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)`
 describe('a Codex app server a pid file in the root names', () => {
   const IDLE = 'setInterval(() => {}, 1 << 30)'
   let made: string[] = []
-  afterEach(() => { for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true }) })
+  /** The limit of the 2,000-folder bound's case and of this group's removal of what it made: proving the bound takes
+   *  2,001 folders created and removed, so on a busy disk it is work, not a wait (#6071). */
+  const BOUND_TIMEOUT = 120_000
+  afterEach(() => { for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true }) }, BOUND_TIMEOUT)
   const folder = (prefix = 'codex-pid-files-') => {
     const path = realpathSync(mkdtempSync(join(tmpdir(), prefix)))
     made.push(path)
@@ -291,7 +294,7 @@ describe('a Codex app server a pid file in the root names', () => {
         [`[e2e sweep] read 2000 folders of ${wide} for Codex app server pid files: looked no further`],
       ])
     } finally { said.mockRestore() }
-  })
+  }, BOUND_TIMEOUT)
 
   describe.skipIf(process.platform === 'win32')('in a real root', () => {
     let standIns: Array<{ pid: number; started: string }> = []
