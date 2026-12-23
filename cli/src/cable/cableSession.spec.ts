@@ -4794,6 +4794,15 @@ describe("Claude Code's usage-limit menu answered as a question on a dial (#6018
     await vi.waitFor(() => expect(host.answer).toHaveBeenCalledWith('a1', 'm1', { [Q]: WAIT }))
   })
 
+  // The core reads an answer under a key it was not asked with by its place, and one in other case or spacing by its words
+  // (lib/questionController.ts pickAnswer): either is the menu's answer.
+  it.each(['Which one?', 'what do you want to do?'])('as an answer under the key %j: its third row is refused', async (key) => {
+    const { port, host } = await asked(MENU)
+    port.say({ t: 'answer', agentId: 'a1', requestId: 'm1', answers: { [key]: 'Switch to usage credits' } })
+    await vi.waitFor(() => expect(port.types()).toContain('toast'))
+    expect(host.answer).not.toHaveBeenCalled()
+  })
+
   it("an agent's own question in the same words is answered on any row", async () => {
     const { send, answerReviewed } = await reviewed(OWN)
     expect(await send([4])).toMatchObject({ ok: true })
