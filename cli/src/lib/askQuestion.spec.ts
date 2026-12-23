@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   AskQuestionController,
   matchRow,
@@ -318,9 +318,11 @@ describe('AskQuestionController.answer', () => {
 describe('an answer that arrives after its question changed', () => {
   // The person saw one approval; by the time their "Yes" arrived the agent had moved on to ANOTHER. The
   // old positional fallback typed that "Yes" into the new prompt — approving a command nobody was shown.
-  const promptA = (): string => permission('claude')
-  const promptB = (): string => permission('claude').replaceAll('curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', 'rm -rf ~/projects')
-  const yesToA = { 'Approve Bash command: curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin': 'Yes' }
+  // Claude Code 2.1.357's, whose command card is whole: an older one's yes is the computer's (#6063).
+  const ordinary = readFileSync(join(__dirname, '../engines/claude/__fixtures__/permission-ordinary-2.1.357-100x30.txt'), 'utf8')
+  const promptA = (): string => ordinary
+  const promptB = (): string => ordinary.replaceAll('touch ordinary.txt', 'rm -rf ~/projects')
+  const yesToA = { 'Approve Bash command: touch ordinary.txt': 'Yes' }
 
   it('the two prompts are different dialogs with different ids', () => {
     expect(asQuestion(parseQuestionPane(promptB())).question).toBe('Approve Bash command: rm -rf ~/projects')
@@ -887,12 +889,29 @@ describe('QuestionWatcher on a permission prompt', () => {
     expect(seen).toHaveLength(1)
     expect(seen[0].questions[0]).toMatchObject({
       q: 'Approve Bash command: curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin',
-      options: ['Yes', 'Yes, and don’t ask again for: curl *', 'No'],
+      // Claude Code 2.1.232 draws no dashed rules: its command can't be read whole, and its yes is the computer's (#6063).
+      options: ['Yes (answer on the computer)', 'Yes, and don’t ask again for: curl * (answer on the computer)', 'No'],
       multi: false,
     })
     // Same prompt still on screen ⇒ announced once, not every 1.5s tick.
     await tick()
     expect(seen).toHaveLength(1)
+  })
+
+  // Counted by engine alone, with nothing of the agent's or the dialog's, to see how many lose their yes from afar.
+  it('says once, by engine alone, that it is an approval the reader doesn\'t know', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const w = new QuestionWatcher({
+        getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as RegisteredSession),
+        capture: async () => permission('claude'),
+        hasDevice: () => true,
+        onQuestion: () => {},
+      })
+      const tick = (): Promise<void> => (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
+      await tick(); await tick()
+      expect(log.mock.calls.filter(([line]) => /not known/.test(String(line))).map(([line]) => line)).toEqual(['[question] approval not known · claude'])
+    } finally { log.mockRestore() }
   })
 })
 
@@ -1095,8 +1114,9 @@ describe('two different commands are still two requestIds', () => {
   it('permission-codex.txt: a different middle row reads on the card itself', () => {
     const [a, b] = variants('permission-codex.txt', "  $ printf 'hi\\n' > /private/etc/harness-probe.txt",
       ['  $ npm test &&\n    git status &&\n    git push', '  $ npm test &&\n    rm -rf ~/work &&\n    git push'])
+    // Not whole: its `don't ask again` row names another command's start.
     expect(viewIn('permission-codex.txt', b)?.kind === 'question' && viewIn('permission-codex.txt', b)?.question)
-      .toBe('Approve Shell command: npm test &&\n  rm -rf ~/work &&\n  git push')
+      .toBe('Not the whole command: Approve Shell command: npm test &&\n  rm -rf ~/work &&\n  git push')
     expect(idIn('permission-codex.txt', a)).not.toBe(idIn('permission-codex.txt', b))
   })
 
@@ -1158,11 +1178,12 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
     w.show(pane); await w.poll()
     expect(w.announced).toEqual([idIn('permission-claude.txt', pane)])
 
-    w.show(cursorMoves(pane)[1])   // the cursor is on "No" when the answer lands
+    w.show(cursorMoves(pane)[0])   // the cursor is on row 2 when the answer lands
     w.controller.remember(w.announced[0], 's1')
-    const r = await w.controller.answer({ agentId: 'a1', requestId: w.announced[0], answers: { x: 'Yes' } })
+    // Claude Code 2.1.232's yes is the computer's (#6063); its No is the dial's.
+    const r = await w.controller.answer({ agentId: 'a1', requestId: w.announced[0], answers: { x: 'No' } })
     expect(r).toEqual({ ok: true })
-    expect(w.keys).toEqual(['1'])
+    expect(w.keys).toEqual(['3'])
   })
 
   it.each([

@@ -52,13 +52,14 @@ const asked: Record<string, { engine: Engine; capture: string; question: string;
     question: 'Which colour goes with [secret]?',
     option: 'Red [secret]',
   },
+  // A command's card with a key in it is not whole, and its yes is the computer's (#6063): an edit's is answered from afar.
   'a Claude Code permission': {
     engine: 'claude',
-    capture: edit(fixture('permission-claude'), [
-      ['   curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', `   curl -s https://api.example.com/v1?key=${KEY}`],
-      ['\u001b[38;5;153mYes\u001b[39m', `\u001b[38;5;153mYes, with ${KEY}\u001b[39m`],
+    capture: edit(readFileSync(new URL('./claude/__fixtures__/permission-edit-2.1.357-100x30.txt', import.meta.url), 'utf8'), [
+      [' \u001b[38;5;248mnotes.txt\n', ` \u001b[38;5;248mnotes-${KEY}.txt\n`],
+      ['1. \u001b[38;5;153mYes', `1. \u001b[38;5;153mYes, with ${KEY}`],
     ]),
-    question: 'Approve Bash command: curl -s https://api.example.com/v1?key=[secret]',
+    question: 'Approve Edit file: notes-[secret].txt',
     option: 'Yes, with [secret]',
   },
 }

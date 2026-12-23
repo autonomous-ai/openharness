@@ -193,7 +193,12 @@ function maskQuestion(view: QuestionView, capture: string, place: number | null)
     const broken = rows.map((row, k) => k + 1 < rows.length && row !== '' && ((endsBroken(row) && !/^\s/.test(rows[k + 1]))
       || maskSecrets(`${lastRun(row)}${/\S*/.exec(rows[k + 1].trimStart())![0]}`).count > 0))
     const command = rows.map((row, k) => maskBroken(row, k > 0 && broken[k - 1], broken[k])).join('\n')
-    return recardCommand({ ...view, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true))
+    // What a mask hides is not seen, and may be more than a key (`rm -rf basic ~/Documents/x` shows `rm -rf basic
+    // [secret]`): a card whose command or rows lost anything to it, a row at a time or as one text as the dial masks it,
+    // is not whole (#6063).
+    const hid = command !== view.command || maskSecrets(view.command).count > 0
+      || view.rows.some((row, i) => masked[i] !== row.label || maskSecrets(row.label).count > 0)
+    return recardCommand({ ...view, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true) && !hid)
   }
   return {
     ...view,

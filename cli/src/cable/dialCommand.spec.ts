@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coreAnswer, coreReviewed, dialCommandCard, IN_APP, saysYesInApp } from './dialCommand.js'
+import { answersYesInApp, coreAnswer, coreReviewed, dialCommandCard, IN_APP, saysYesInApp } from './dialCommand.js'
 
 // #6063: a dial's yes to a command too long for it is the app's, picked or spoken; its No is the dial's.
 describe('saysYesInApp', () => {
@@ -8,8 +8,19 @@ describe('saysYesInApp', () => {
     ['a picked yes', { k: ['Yes (in the app)'] }, undefined, true],
     ['spoken words', { k: [] }, ['k'], true],
     ['its No', { k: ['No'] }, undefined, false],
+    // Its firmware sends none of these; a dial that does is not answering the card it was shown.
+    ['a yes in no row\'s words', { k: ['Yes'] }, undefined, true],
+    ['an always in no row\'s words', { k: ['Yes, and always'] }, undefined, true],
   ])('%s', (_, selections, freeTextKeys, refused) => {
     expect(saysYesInApp({ questions, selections, freeTextKeys })).toBe(refused)
+  })
+  it.each<[string, string, boolean]>([
+    ['a picked yes', 'Yes (in the app)', true],
+    ['a yes in no row\'s words', 'Yes', true],
+    ['an always in no row\'s words', 'Yes, and always', true],
+    ['its No', 'No', false],
+  ])('the dial\'s quick answer: %s', (_, label, refused) => {
+    expect(answersYesInApp(questions, { k: label })).toBe(refused)
   })
   it('spoken words to any other question are its own', () => {
     expect(saysYesInApp({ questions: [{ key: 'k', q: 'Which?', options: ['a', 'b'], multi: false }], selections: { k: [] }, freeTextKeys: ['k'] })).toBe(false)
@@ -62,6 +73,22 @@ describe('dialCommandCard and the answer back', () => {
     expect(Object.values(coreAnswer(agentId, requestId, { [asked.key]: asked.options[0] }))).toEqual([`Yes${IN_APP}`])
     const reviewed = coreReviewed({ agentId, requestId, questions: [asked], answers: { [asked.key]: asked.options[0] }, selections: { [asked.key]: [asked.options[0]] } })
     expect(Object.values(reviewed.selections)).toEqual([[`Yes${IN_APP}`]])
+  })
+
+  // A command that fits with rows that don't: a row cut on the dial is not seen whole either, and two cut alike would read
+  // as one.
+  it('a cut approving row is the app\'s though the command fits, and two cut alike go back as neither', () => {
+    const { agentId, requestId } = ids()
+    const long = `Yes, and don't ask again for commands that start with \`${'x'.repeat(300)}`
+    const rows = [`${long} one\` (p)`, `${long} two\` (p)`, 'No']
+    const [asked] = dialCommandCard(agentId, requestId, core('ls', rows), permission('ls')) as ReturnType<typeof core>
+    expect(asked.q).toBe('Allow: ls')
+    expect(asked.options.map((label) => label.endsWith(IN_APP))).toEqual([true, true, false])
+    for (const label of asked.options) expect(Buffer.byteLength(label)).toBeLessThanOrEqual(255)
+    expect(asked.options[0]).toBe(asked.options[1])
+    const reviewed = coreReviewed({ agentId, requestId, questions: [asked], answers: { [asked.key]: asked.options[1] }, selections: { [asked.key]: [asked.options[1]] } })
+    expect(Object.values(reviewed.selections)).toEqual([[asked.options[1]]])
+    expect(Object.values(coreAnswer(agentId, requestId, { [asked.key]: 'No' }))).toEqual(['No'])
   })
 
   it('an answer to anything else goes as it came', () => {

@@ -72,10 +72,22 @@ describe('permissionCard: the command itself, whole, or said not to be', () => {
     ['a carriage return, which redraws a line over itself', 'echo ok\rrm -rf ~', 'echo ok<U+000D>rm -rf ~'],
     ['an isolate and a mark', 'x\u2066y\u200Fz', 'x<U+2066>y<U+200F>z'],
     ['a no-break space, no word break to a shell', 'rm\u00a0-rf ~', 'rm<U+00A0>-rf ~'],
+    ['letters drawn as nothing', 'ls\u3164x\u2800y\u034Fz\uFE0F', 'ls<U+3164>x<U+2800>y<U+034F>z<U+FE0F>'],
   ])('shows %s as an escape, never drops it, and the card is not whole (it could read as another)', (_, command, shown) => {
     const card = permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' })
     expect(card).toMatchObject({ question: `Not the whole command: Approve Bash command: ${shown}`, command: shown, whole: false })
     expect(card.rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
+  })
+
+  // Room on a card pushes the rest of a command out of sight: a long run of spaces, an indent too, or empty rows.
+  it.each([
+    ['24 spaces inside a line', false, `echo safe${' '.repeat(24)}; rm -rf ~`],
+    ['23 spaces inside a line', true, `echo safe${' '.repeat(23)}# aligned`],
+    ['24 spaces of indent', false, `cat <<EOF\n${' '.repeat(24)}; rm -rf ~\nEOF`],
+    ['three empty rows', false, 'ls\n\n \n\nrm -rf ~'],
+    ['two empty rows', true, 'ls\n\n\nrm x'],
+  ])('room of %s: whole is %s', (_, whole, command) => {
+    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).whole).toBe(whole)
   })
 
   it('escapes the heading too, and keeps every other letter as drawn', () => {
@@ -106,10 +118,18 @@ describe('a command card read from its pane', () => {
     ['Claude Code, rows behind their gutter', claudePane(['List'], gutter(['touch REAL', 'ls'])), 'touch REAL\nls', ['Yes', 'No']],
     ['Claude Code, a one-row command that starts as a gutter', claudePane(['List'], [' \u2502 touch REAL']), '\u2502 touch REAL', ['Yes', 'No']],
     ['Codex, one row', codexPane(codexAbove, ['touch REAL']), 'touch REAL', ['Yes, proceed (y)', 'No, and tell Codex what to do differently (esc)']],
+    ['Claude Code, a frame row and a line in the words, a one-row command', claudePane(['List', frame, 'x'], [' ls; touch REAL']), 'ls; touch REAL', ['Yes', 'No']],
+    ['Claude Code, a frame row and a line in the words, the command of many rows', claudePane(['List', frame, 'x'], gutter(['ls', 'touch REAL'])), 'ls\ntouch REAL', ['Yes', 'No']],
     ['Codex, a reason on two rows', codexPane(['Environment: local', '', 'Reason: List', 'the files'], ['touch REAL', 'ls']), 'touch REAL\nls',
       ['Yes, proceed (y)', 'No, and tell Codex what to do differently (esc)']],
   ])('%s: whole', (_, pane, command, free) => {
     expect(card(pane)).toEqual({ command, whole: true, free })
+  })
+
+  // Its heading is the one under its own frame, never one in the words.
+  it('Claude Code: a frame row and a heading in the words leave the heading its own', () => {
+    expect(parseQuestionPane(claudePane(['List', frame, 'Bash command (read only)'], [' touch REAL']))).toMatchObject({
+      question: 'Approve Bash command: touch REAL', whole: true })
   })
 
   it.each([
@@ -122,6 +142,14 @@ describe('a command card read from its pane', () => {
     ['Codex, a dialog\'s end, a title and a `$ ` in the command',
       codexPane(codexAbove, ['touch REAL', 'Press enter to confirm or esc to cancel', 'Would you like to run the following command?', '$ ls'])],
     ['Codex, a row it doesn\'t draw above the command', codexPane(['Environment: local', '', 'Reason: List', '', 'ls'], ['touch REAL'])],
+    ['Codex, rows and its footer in the command with no blank row between', codexPane(codexAbove,
+      ['touch REAL', '\u203a 1. Yes, proceed (y)', '  Press enter to confirm or esc to cancel', 'ls'])],
+    ['Claude Code, a dashed box and `Do you want to proceed?` under a heading that is no command\'s', claudePane(['List'], [' ls']).replace(' Bash command', ' Some tool')],
+    ['Codex, its title out of the pane', codexPane(codexAbove, ['ls', 'touch REAL']).split('\n').slice(4).join('\n')],
+    ['Codex, its title out of the pane and one in the command', codexPane(codexAbove,
+      ['cat <<EOF', 'Would you like to run the following command?', '', 'Environment: local', '', '$ ls'])
+      .replace('Yes, proceed (y)', 'Yes, proceed (y)\n  2. Yes, and don\'t ask again for commands that start with `cat <<EOF` (p)')
+      .replace('  2. No, and tell', '  3. No, and tell').split('\n').slice(4).join('\n')],
   ])('%s: not whole, its yes the computer\'s', (_, pane) => {
     expect(card(pane)).toMatchObject({ whole: false })
     expect(card(pane)!.free).toHaveLength(1)

@@ -361,6 +361,11 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | permission-long-2.1.357-{100x30,80x24}.txt | the same | one line of 459 letters wrapped by the pane, every row behind the gutter |
 | permission-{rows,long}-cut-2.1.357-{100x12,80x10}.txt | 100 × 12, 80 × 10 | the same two after the window shrank: the heading and the box's start out of the pane |
 | permission-breaks-2.1.357-100x30.txt | 100 × 30 | `touch real.txt` under a description of four rows, two of them dashed: words of many rows go behind the gutter too |
+| permission-{edit,create,notebook}-2.1.357-100x30.txt | 100 × 30 | the other dialogs a card knows: an edit to `notes.txt`, a new `new.txt`, a notebook cell |
+| permission-read-2.1.357-100x30.txt | the same | a read outside the folder, `Read file` |
+| permission-fetch-2.1.357-100x30.txt | the same | a web fetch of `example.invalid` |
+| permission-{search,mcp}-2.1.357-100x30.txt | the same | `Tool use`: a web search, and a stand-in MCP server's tool `fake — Publish Tool: (MCP)` |
+| permission-exit-plan-2.1.357-100x30.txt | the same | `Exit plan mode?` under its own `▔` frame |
 
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.

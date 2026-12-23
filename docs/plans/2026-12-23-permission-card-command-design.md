@@ -12,7 +12,8 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
 4. On the dial, which holds 255 bytes (the round dial's `prompt[256]`), the command follows `Allow: `, with no "Approve Bash command: " in front. A command longer than that is sent cut, and the dial offers its approving rows as "Yes (in the app)": the dial can't show it, but the phone and the Desktop can. The daemon refuses that dial's yes to such a card, a spoken yes too; the phone's and the Desktop's yes still work.
 5. Two reasons, two words: "answer on the computer" when Harness can't be sure it has the whole command; "Yes (in the app)" when only the dial is too small.
 6. The model's description never stands where the command should, and is left out everywhere.
-7. Edits, plans and other tools' prompts read as today.
+7. An approval of Claude Code or Codex keeps its yes from afar only where Harness knows the dialog: a command read
+   whole, or a dialog it knows by heading (below). Any other is approved on the computer, its No still free from afar.
 
 ## Approaches
 
@@ -36,6 +37,42 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   - Claude Code: the frame, the heading on the next row, the words, a `╌` rule, the command, a `╌` rule, the notes, and `Do you want to proceed?` last. Exactly two rules: the command one row behind a space, or every row behind a `│ ` gutter. A dialog headed `<X> command` that doesn't read so is a command card that isn't whole. Words of many rows go behind the gutter too, so a dashed row there is never a rule (measured, 2.1.357).
   - Codex: one `Would you like to run the following command?` in the whole pane, one `$ ` row, and above it only what Codex draws: blank rows, `Environment:`, `Reason:` and its own rows. Codex draws the reason on one row (measured, 0.180.0). The command runs from `$ ` to the first numbered row.
   - Either way, a row the engine cut with `…` makes it not whole.
+  - Its own rows are anchored where no word of the model's can be: Claude Code's frame and dashed rules from the pane's
+    first column, Codex's title in its own column. A frame or a title drawn in the words or the command is the words.
+  - Codex's `don't ask again for commands that start with` row names the command's start: one it doesn't start with
+    makes the card not whole.
+- **Rows:** a row's label may repeat a command's own words, and its wrap can read as a row (`1. No, stop`), whose digit
+  presses another. A numbered line at or right of the label it hangs under is that label; rows run 1, 2, 3, or the
+  dialog isn't read. A footer's words inside a row (a folder named `enter to confirm`) are no footer. Read as Claude
+  Code's or Codex's, a pane is read by its engine's own marks alone, and a dialog with numbered rows under its footer
+  isn't read.
+- **Known dialogs** (the rule turned round, Builder09's review, Leader01's decision): a yes from afar is free only where
+  the reader knows the dialog. Any other approval of Claude Code or Codex is the computer's to approve, its No free; the
+  daemon logs `approval not known · <engine>` once per question, with nothing else, so we see what people lose.
+
+  | Engine | Dialog | Read by | Card |
+  |---|---|---|---|
+  | Claude Code 2.1.357 | Command (`Bash command`, `PowerShell command`, a teammate's) | its command read whole | `Approve Bash command: <command>` |
+  | | Edit file, Create file, Edit notebook | heading, two dashed rules, `Do you want to make this edit to …?` / `Do you want to create …?` | `Approve Edit file: <file>` |
+  | | Read file (outside the folder) | heading, `Do you want to proceed?` | `Approve Read file: Read(<path>)` |
+  | | Fetch | heading, `Do you want to allow Claude to fetch this content?` | the question, the host in it |
+  | | Tool use: an MCP server's tool, a web search | heading and its row naming `<server> — <tool> (MCP)` or the search | `Approve Tool use: <server> — <tool> (MCP)` |
+  | | Plan: `Exit plan mode?`, `Ready to code?` | its frame and title | its question |
+  | Codex 0.178.0 / 0.180.0 | Command | its command read whole | `Approve Shell command: <command>` |
+  | | Edits (`Would you like to make the following edits?`) | the only title in the pane, and its three rows to the letter | the destination |
+  | | Plan (`Implement this plan?`) | its title and its rows | its question |
+
+  Left out, so approved on the computer: Claude Code's network request outside the sandbox and any other heading or
+  older layout (before 2.1.347, no dashed rules); a tool use naming no server and tool; Codex's network access, its
+  input sent to a terminal (a command too, not shown whole), its permissions request, and its credit-limit question.
+  An MCP server's tool in Codex is a question, not an approval, and reads as before. The model's own questions (Claude
+  Code's with a row to type in, Codex's with Enter to submit) are no approvals.
+- **What a mask hides is not seen:** a card whose command or rows lost anything to masking, a row at a time or as one
+  text (as the dial masks it), is not whole. So is a command with room that pushes the rest out of sight on a small card
+  (24 spaces in a row, an indent too, or three empty rows), or a letter drawn as nothing (a filler, a blank braille cell,
+  a variation selector).
+- **An answer counts only for its exact command** (Builder08): with no request id, an approval takes an answer only
+  under its own text to the letter; with one, two that read alike once masked carry marks of their exact words.
 - **Masking:** the command goes through the same secret masking as a question's text.
   - From the hook, it is masked on the whole string, so a key can't break over rows.
   - From the screen, rows are masked as `maskPaneView` masks a wrapped label: a key broken at the edge shows no part (#6056's tests).
@@ -50,7 +87,9 @@ card. Whoever shows less than the whole command offers no yes, only No. Each pla
 
 - **The dial** (`cable/dialCommand.ts`): every field is 255 bytes at most (the firmware's key, prompt and options
   `[256]`; one longer turns the question off, its No too). Its card's key, words and rows are cut on a whole letter,
-  ending `…`, and a row's `(in the app)` or `(answer on the computer)` is kept. The dial's answer, by key or reviewed,
+  ending `…`, and a row's `(in the app)` or `(answer on the computer)` is kept. An approving row cut to fit is the
+  app's too, and on a card with a row that is the app's the dial answers No alone: a `Yes` in no row's words, which its
+  firmware never sends, is refused. The dial's answer, by key or reviewed,
   goes back in the core's key, words and rows, which a reviewed answer is checked against. A yes that is the app's goes
   back as the dial read it: the core takes it for no row of its own. Its ring is in the core's words, as the Desktop's
   drawer row is, so a question read on the dial stays read.
@@ -80,6 +119,15 @@ After the fix, a real run in a throwaway home: Claude Code and Codex, the card r
 ## Platforms
 
 The daemon and hook script on macOS, Linux and Windows. The cards on the Desktop and the phone, and on the dial.
+
+## Known limits until the hook's command
+
+The screen alone can't tell these apart; the hook's command (part 2) can. None is worse than before this change.
+
+- A letter tmux drops from a capture (`ls` + a filler + `x` can read `lsx`).
+- A row the pane wrapped and a real line break look the same.
+- Right-to-left letters show in another order.
+- Codex under 46 columns wraps its title: no command is read, and its yes is the computer's.
 
 ## Left to the builder
 

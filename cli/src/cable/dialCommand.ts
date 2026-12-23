@@ -41,7 +41,8 @@ const givenKey = (agentId: string, requestId: string) => `${agentId}\u0000${requ
 /**
  * A command's card as the dial asks it (#6063, the PO): `Allow: ` and the command alone, never the card's heading. One
  * past the dial's field is cut on a whole letter, ending `…`, and each row that approves, not answered on the computer
- * already, reads `(in the app)`. Its key and each row past the field are cut too. Any other question as asked.
+ * already, reads `(in the app)`; so does an approving row cut to fit, whose words the dial can't show whole. Its key is
+ * cut too. On such a card the dial answers No alone (answersYesInApp). Any other question as asked.
  */
 export function dialCommandCard(agentId: string, requestId: string, questions: unknown[], permission: unknown): unknown[] {
   const command = permission && typeof permission === 'object' ? (permission as { command?: unknown }).command : undefined
@@ -51,8 +52,9 @@ export function dialCommandCard(agentId: string, requestId: string, questions: u
     || !asked.options.every((label): label is string => typeof label === 'string')) return questions
   const whole = `Allow: ${command}`
   const fits = Buffer.byteLength(whole) <= DIAL_FIELD_BYTES
-  const options = asked.options.map((label) =>
-    optionWithin(fits || /^No\b/.test(label) || label.endsWith(ON_COMPUTER) ? label : `${label}${IN_APP}`))
+  // A row cut is not seen whole either: one that approves is the app's, as for a command cut.
+  const options = asked.options.map((label) => optionWithin(/^No\b/.test(label) || label.endsWith(ON_COMPUTER)
+    || fits && Buffer.byteLength(label) <= DIAL_FIELD_BYTES ? label : `${label}${IN_APP}`))
   const dial = { key: within(asked.key, DIAL_FIELD_BYTES), q: within(whole, DIAL_FIELD_BYTES), options }
   const at = givenKey(agentId, requestId)
   given.delete(at)
@@ -64,7 +66,8 @@ export function dialCommandCard(agentId: string, requestId: string, questions: u
 /** An option the dial picked, in the core's words; one that is the app's stays as the dial read it, no row of the core's. */
 function coreOption(asked: { dial: Asked; core: Asked }, label: string): string {
   const at = asked.dial.options.indexOf(label)
-  return at < 0 || label.endsWith(IN_APP) && !asked.core.options[at].endsWith(IN_APP) ? label : asked.core.options[at]
+  // Two cut alike are neither: the dial can't say which it picked.
+  return at < 0 || asked.dial.options.lastIndexOf(label) !== at || label.endsWith(IN_APP) && !asked.core.options[at].endsWith(IN_APP) ? label : asked.core.options[at]
 }
 
 /** A question's words as the core asked them, where the dial was given its own: its ring and its drawer row read alike. */
@@ -98,9 +101,25 @@ export function coreReviewed<T extends Pick<ReviewedAnswer, 'agentId' | 'request
   }
 }
 
+/** The keys of the questions a row of which is the app's to answer. */
+const inAppKeys = (questions: unknown): Set<string> => new Set((Array.isArray(questions) ? questions : [])
+  .filter((q) => Array.isArray(q?.options) && q.options.some((label: unknown) => typeof label === 'string' && label.endsWith(IN_APP)))
+  .map((q) => q.key))
+
+/** Whether a dial's answer to a question a row of which is the app's says anything but its No: a yes in no row's words
+ *  too, which its firmware never sends, and the core would read as yes by its start (Builder09's review). */
+const yesInApp = (inApp: Set<string>, key: string, label: string): boolean =>
+  label.endsWith(IN_APP) || (inApp.has(key) && !/^No\b/.test(label))
+
 /** Whether a reviewed answer from a dial picks, or speaks to, a card whose yes is the app's: refused, the No still taken. */
 export function saysYesInApp(answer: Pick<ReviewedAnswer, 'questions' | 'selections' | 'freeTextKeys'>): boolean {
-  const inApp = new Set(answer.questions.filter((q) => q.options.some((label) => label.endsWith(IN_APP))).map((q) => q.key))
-  return Object.values(answer.selections).some((picked) => picked.some((label) => label.endsWith(IN_APP)))
+  const inApp = inAppKeys(answer.questions)
+  return Object.entries(answer.selections).some(([key, picked]) => picked.some((label) => yesInApp(inApp, key, label)))
     || (answer.freeTextKeys ?? []).some((key) => inApp.has(key))
+}
+
+/** saysYesInApp for the dial's quick answer, each question's key to the row picked. */
+export function answersYesInApp(questions: unknown, asked: Record<string, string>): boolean {
+  const inApp = inAppKeys(questions)
+  return Object.entries(asked).some(([key, label]) => yesInApp(inApp, key, label))
 }

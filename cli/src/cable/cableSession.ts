@@ -490,7 +490,7 @@ import { withSelectedPassage, type SelectionCommand, type SelectionResult } from
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import { deriveLongRecap, extendShortRecap } from '../lib/deviceRecap.js'
-import { coreWords, IN_APP, saysYesInApp } from './dialCommand.js'
+import { answersYesInApp, coreWords, saysYesInApp } from './dialCommand.js'
 import { maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Tier } from '../lib/notifyTier.js'
@@ -2546,7 +2546,7 @@ export class CableSession {
           const questions = this.questionInbox.asked(agentId, requestId), asked = asAsked(questions, flat)
           if (!asked || picksPastLimitMenu(questions, asked)) { await this.toast({ kind: 'answer_here' }); return }
           // A command too long for this dial is said yes to in the app, which shows it whole (#6063).
-          if (Object.values(asked).some((label) => label.endsWith(IN_APP))) {
+          if (answersYesInApp(questions, asked)) {
             this.log('cable: answer refused · command past the dial')
             await this.toast({ kind: 'answer_in_app', app: this.hostId(agentId) }); return
           }

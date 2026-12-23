@@ -610,6 +610,7 @@ lib/engineSignIn.real.spec.ts
 lib/engineSignIn.windows.real.spec.ts
 lib/engineSignIn.windows.spec.ts
 lib/engineStop.real.spec.ts
+lib/exactCommand.spec.ts
 lib/externalOwnerControl.spec.ts
 lib/externalProcessGeneration.spec.ts
 lib/externalResume.spec.ts

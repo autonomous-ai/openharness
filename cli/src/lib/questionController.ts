@@ -2009,6 +2009,8 @@ export class QuestionWatcher {
     else this.lastWords.delete(sessionId)
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
+    // Counted by engine alone, to see how many approvals lose their yes from afar to a dialog the reader doesn't know.
+    if (view.unplaced) console.log(`[question] approval not known · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'}`)
     this.deps.onQuestion(sessionId, requestId, [{
       key: view.question,
       q: view.question,
