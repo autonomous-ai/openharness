@@ -828,6 +828,7 @@ lib/sessionGitContext.spec.ts
 lib/sessionGitPullRequest.spec.ts
 lib/sessionInput.spec.ts
 lib/sessionInputLeft.spec.ts
+lib/sessionInputRestart.spec.ts
 lib/sessionRepair.bounds.spec.ts
 lib/sessionRepair.eager.spec.ts
 lib/sessionRepair.metadata.spec.ts
