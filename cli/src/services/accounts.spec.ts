@@ -23,6 +23,7 @@ import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { RENAME_TRIES, RENAME_WAIT_MS } from '../lib/secureState.js'
 import { createSavedHomeRequest } from '../core/agents/lifecycle.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
@@ -1208,12 +1209,9 @@ describe('an account', () => {
 
       // Off a Mac, Claude Code's sign-in goes with its folder, and the next one is made at the same place.
       it('is refused again, and is in no list before its sign-in, when it is added again at once', async () => {
-        const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
-        Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
-        onTestFinished(() => { Object.defineProperty(process, 'platform', platform) })
         /** The folders somebody is signed in to, all by one login. */
         const logins = new Set(['work'])
-        const service = started({ identities: createIdentities({ env: async () => ({}), readText: async () => null, run: async (_engine, _args, env) => ({
+        const service = startedOn('linux', { identities: createIdentities({ env: async () => ({}), readText: async () => null, run: async (_engine, _args, env) => ({
           code: 0, stdout: JSON.stringify(logins.has(basename(env.CLAUDE_CONFIG_DIR ?? ''))
             ? { loggedIn: true, authMethod: 'claude.ai', email: 'ada@example.invalid', orgId: 'org-1' } : { loggedIn: false }),
         }), codex: async () => { throw new Error('no Codex is asked here') } }) })
@@ -1441,7 +1439,10 @@ describe('an account', () => {
         const file = join(root, 'data', 'accounts.json')
         rmSync(file)
         mkdirSync(join(file, 'in-its-place'), { recursive: true })
-        await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] a login added already not taken away · '))).toHaveLength(1))
+        // On Windows the writer tries a refused rename again (lib/secureState.ts), here for all its tries, which is about all of
+        // `waitFor`'s own second. The rest is for a busy computer.
+        await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] a login added already not taken away · '))).toHaveLength(1),
+          { timeout: 5 * RENAME_TRIES * RENAME_WAIT_MS })
       })
 
       it('is in no list that is not told how its sign-in stands', async () => {
