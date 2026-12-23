@@ -5,6 +5,7 @@
  * holds the thread holds every agent's terminal.
  * - at a limit, one tap: the same agent and conversation on the next account, told to go on once, with no console window; the
  *   old account's files are as they were, but Claude Code's conversation, which is one file under every account (#5844);
+ * - the same at Claude Code's limit menu of usage credits, closed by its first row and never by a later one (#6018);
  * - the same while the old engine's transcript is held open by a program that lets nobody rename or remove it;
  * - Claude Code's agent in a folder with spaces and Vietnamese letters, where the conversation's path is longer than Windows'
  *   old 260;
@@ -123,9 +124,10 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
   }
 
   /** The agent of [name] meets its limit and is offered [account]; a tap moves it there. [during]: makes the
-   *  tap, with what goes on from before it until the agent has moved. */
-  async function switched(engine: Engine, name: string, account: Account, { cwd, before, during = (tap) => tap() }:
-    { cwd?: string; before?: (agent: Json, transcript: string) => void | Promise<void>; during?: (tap: () => Promise<void>, transcript: string) => Promise<void> } = {}) {
+   *  tap, with what goes on from before it until the agent has moved. [menu]: the form of Claude Code's limit menu
+   *  (fakeEngine.mjs `!limit`). */
+  async function switched(engine: Engine, name: string, account: Account, { cwd, before, during = (tap) => tap(), menu = 'upgrade' }:
+    { cwd?: string; before?: (agent: Json, transcript: string) => void | Promise<void>; during?: (tap: () => Promise<void>, transcript: string) => Promise<void>; menu?: string } = {}) {
     const home = defaultHome(engine)
     // System default, the first, has no place in it.
     await answered('accounts_update', { engine, action: 'order', ids: [account.id, ...(await listed(engine)).slice(1).filter((id) => id !== account.id)] })
@@ -133,7 +135,7 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
     const agent = await agentOf(engine, name, cwd), from = transcriptOf(engine, home, agent), there = transcriptOf(engine, account.home, agent)
     expect(existsSync(from)).toBe(true)
     await before?.(agent, from)
-    client.send('message', { agentId: agent.id, content: '!limit weekly' })
+    client.send('message', { agentId: agent.id, content: `!limit weekly ${menu}` })
     const choice: Json = await until('the choice', async () =>
       (await answered('accounts_choices', {})).choices.find(({ agentId, state }: Json) => agentId === agent.id && state.show === 'choice'), 60_000, 200)
     expect([choice.from, choice.state.to]).toEqual(['System default', account.id])
@@ -176,6 +178,16 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
       const [ours, theirs] = [defaultHome(engine), accounts[engine].made.home].map((home) => beside(agent, home).map((path) => readFileSync(path, 'utf8')))
       expect(theirs).toEqual(ours)
     })).toBe('')
+  })
+
+  // #6018: Claude Code 2.1.357's menu for an account out of usage credits, whose third row Harness did not know: the switch
+  // could not close it and was refused. Its third row spends money, and is never picked.
+  it('claude at its limit with the menu of usage credits: the same, the menu closed by its first row and never by a later one', async () => {
+    showLog()
+    const picks = join(d.root, 'limit-menu-picks')
+    rmSync(picks, { force: true })
+    await switched('claude', 'credits-claude', accounts.claude.made, { menu: 'funds' })
+    expect(readFileSync(picks, 'utf8')).toBe('1\n')
   })
 
   it.each(ENGINES)('%s, its transcript still held open by a program that lets nobody rename or remove it: the same', async (engine) => {

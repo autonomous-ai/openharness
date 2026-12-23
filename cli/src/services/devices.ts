@@ -2884,11 +2884,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needsChanged()
     return true
   }
-  /** Send on Claude Code's usage-limit menu's row (#5326), from a dial here or a dial host's (#5683). Upgrade is done on the
-   *  computer: nothing reaches the agent. Stop and wait go through the core's reviewed answer, which reads the pane again
-   *  under its lock and types the row only when the menu is still there as it was read: one pick a row (needs.pick), so it
-   *  types once. Its log line holds fixed words. The pick, none when it was not taken: it is counted where the person
-   *  pressed (Decision 8). */
+  /** Send on Claude Code's usage-limit menu's row (#5326), from a dial here or a dial host's (#5683). Upgrade, the card's
+   *  last choice, is done on the computer: nothing reaches the agent, and nothing is spent from the dial (#6018). Stop and
+   *  wait go through the core's reviewed answer, which reads the pane again under its lock and types the row only when the
+   *  menu is still there as it was read: one pick a row (needs.pick), so it types once. Its log line holds fixed words.
+   *  The pick, none when it was not taken: it is counted where the person pressed (Decision 8). */
   const menuPicked = (id: string, key: MenuKey): MenuPick | ChoicePick | undefined => {
     const pick = needs.pick(id, key)
     if (!pick) return undefined
@@ -5264,9 +5264,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  its words, which a pick answers in, and the menu as read. */
   const limitMenuAsked = (questions: unknown, queued: boolean): { question: ReviewQuestion; read: LimitMenu } | undefined => {
     if (queued || (questions as unknown[]).length !== 1) return undefined
-    const { key, q, options, multi } = ((questions as unknown[])[0] ?? {}) as Record<string, unknown>
+    const { key, q, options, multi, canText } = ((questions as unknown[])[0] ?? {}) as Record<string, unknown>
     if (typeof key !== 'string' || typeof q !== 'string' || !Array.isArray(options) || !options.every((o) => typeof o === 'string')) return undefined
-    const read = limitMenu({ q, options }, Date.now())
+    const read = limitMenu({ q, options, multi, canText }, Date.now())
     return read ? { question: { key, q, options: [...options], multi: multi === true }, read } : undefined
   }
   /** The agents whose turn the core told failed before its start was told (#5343), at most FAILED_KEPT. The core tells a
