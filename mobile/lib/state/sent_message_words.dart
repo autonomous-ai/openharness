@@ -12,6 +12,6 @@ const kMayNotHaveBeenSent =
 enum Attached { picture, file }
 
 String attachedLeft(Attached what) => switch (what) {
-  Attached.picture => "The picture didn't come back. Check the agent's prompt.",
-  Attached.file => "The file didn't come back. Check the agent's prompt.",
+  Attached.picture => "The picture may still be in the agent's prompt. Check before adding it again.",
+  Attached.file => "The file may still be in the agent's prompt. Check before adding it again.",
 };

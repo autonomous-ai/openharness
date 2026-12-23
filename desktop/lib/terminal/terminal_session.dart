@@ -1602,7 +1602,10 @@ class TerminalSession extends ChangeNotifier {
 
   void _onTerminalOutput(String data) {
     if (!acceptsInput || data.isEmpty) return;
-    if (data == '\r') _attached = false;
+    if (data == '\r') {
+      _attached = false;
+      sent?.entered(machineId, agentId);
+    }
     final bytes = utf8.encode(data);
     final pasted = data.contains('\x1b[200~');
     final isBoundary =

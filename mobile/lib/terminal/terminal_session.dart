@@ -2096,6 +2096,8 @@ class TerminalSession extends ChangeNotifier {
     if (!acceptsInput || data.isEmpty) return;
     if (data.contains('\r')) {
       _attached = null;
+      // Enter alone: ⌥⏎ breaks the line, and a paste has its own.
+      if (data == '\r') sent?.entered(machineId, agentId);
       onLineSent?.call();
     }
     data = _spendArmedControl(data);

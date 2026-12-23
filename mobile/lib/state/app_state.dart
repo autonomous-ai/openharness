@@ -629,6 +629,7 @@ class AppNotifier extends ChangeNotifier {
   late final sentMessages = SentMessages(
     answers: (machineId) =>
         stateOf(machineId)?.messageOutcomeAvailable ?? false,
+    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
     readEnd: _readConversationEnd,
     now: () => syncClock(),
   );
@@ -12605,6 +12606,7 @@ class AppNotifier extends ChangeNotifier {
         onTurnEnded?.call(machine.machine.machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
+          sentMessages.turnEnded(machineId, agentId);
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
           _cancelTurnActivity(

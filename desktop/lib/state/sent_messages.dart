@@ -131,8 +131,13 @@ class _Agent {
   /// The error lines that stand, the newest last.
   final errors = <_Message>[];
 
-  /// The last one known to have gone: an ask with no time of its own that reads the same is its.
-  _Message? last;
+  /// Those left in the agent's own prompt: with no text back, their error lines stand.
+  Iterable<_Message> get left =>
+      errors.where((message) => message.gone && !message.given);
+
+  /// The last one known to have gone: an ask with no time of its own that reads the same is its. And the one before
+  /// it, when it was only left in the agent's prompt.
+  _Message? last, beforeLeft;
 
   bool reading = false;
   Timer? timer;
@@ -167,6 +172,7 @@ class _Agent {
 class SentMessages extends ChangeNotifier {
   SentMessages({
     required this.answers,
+    required this.asking,
     required this.readEnd,
     this.onNeedsBox,
     DateTime Function()? now,
@@ -174,6 +180,9 @@ class SentMessages extends ChangeNotifier {
 
   /// Whether the computer says what became of a message.
   final bool Function(String machineId) answers;
+
+  /// Whether the agent has a question open.
+  final bool Function(String machineId, String agentId) asking;
 
   /// Reads the end of the agent's conversation; null when it can't.
   final Future<ConversationEnd?> Function(String machineId, String agentId)
@@ -274,6 +283,7 @@ class SentMessages extends ChangeNotifier {
       case 'sent' || 'cancelled' || 'in_prompt':
         message.heard = true;
         _gone(agent, message);
+        if (state == 'in_prompt') agent.beforeLeft = agent.last;
         agent.last = message;
         if (state != 'sent') agent.messages.remove(message);
         if (state == 'in_prompt') _fail(agent, message, words);
@@ -311,6 +321,27 @@ class SentMessages extends ChangeNotifier {
     if (agent == null || agent.errors.isEmpty) return;
     agent.errors.removeWhere((message) => message.place != _Place.back);
     _changed(agent);
+  }
+
+  /// The person pressed Enter in the agent's terminal: it takes what was left in the prompt, unless it answers a question.
+  /// What joins a running turn starts none, and the computer says no more of it.
+  void entered(String machineId, String agentId) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null || asking(machineId, agentId)) return;
+    final left = agent.left.toList();
+    if (left.isEmpty) return;
+    agent.errors.removeWhere(left.contains);
+    _changed(agent);
+  }
+
+  /// The person may have pressed that Enter at another computer: what was left is looked for once.
+  void turnEnded(String machineId, String agentId) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null) return;
+    for (final message in agent.left) {
+      message.look = _Look.next;
+    }
+    unawaited(_read(agent));
   }
 
   void agentGone(String machineId, String agentId) {
@@ -403,7 +434,9 @@ class SentMessages extends ChangeNotifier {
 
   void _changed(_Agent agent) {
     // One that went is kept while its line could be taken for another's, or a refusal could still come.
-    final open = agent.messages.where((message) => message.unanswered);
+    final open = agent.messages
+        .where((message) => message.unanswered)
+        .followedBy(agent.left);
     for (final message in agent.messages.where((message) => message.gone)) {
       if (!open.any((other) => other.isLine(message.text))) {
         message.settled = true;
@@ -433,8 +466,9 @@ class SentMessages extends ChangeNotifier {
   Future<void> _read(_Agent agent) async {
     if (agent.reading) return;
     agent.reading = true;
-    while (agent.messages.any((message) => message.look == _Look.next)) {
-      for (final message in agent.messages) {
+    Iterable<_Message> asked() => agent.messages.followedBy(agent.left);
+    while (asked().any((message) => message.look == _Look.next)) {
+      for (final message in asked()) {
         if (message.look == _Look.next) message.look = _Look.now;
       }
       ConversationEnd? end;
@@ -454,10 +488,15 @@ class SentMessages extends ChangeNotifier {
   void _compare(_Agent agent, ConversationEnd end) {
     final went = agent.messages.where((message) => message.gone);
     final others = agent.messages.where((message) => !message.gone);
-    for (final message in [...went, ...others]) {
+    for (final message in [...went, ...agent.left, ...others]) {
       final asked = message.look == _Look.now;
       if (!asked && (message.given || message.settled)) continue;
-      final last = identical(agent.last, message) ? null : agent.last;
+      final left = agent.left.contains(message);
+      final last = !identical(agent.last, message)
+          ? agent.last
+          : left
+          ? agent.beforeLeft
+          : null;
       final line = end.indexWhere(
         (row) =>
             !row.at.isBefore(message.since) &&
@@ -470,7 +509,7 @@ class SentMessages extends ChangeNotifier {
       if (line >= 0) {
         _gone(agent, message);
         agent.last = message;
-      } else if (message.place != _Place.back || message.heard) {
+      } else if (!left && (message.place != _Place.back || message.heard)) {
         // Why it waited is not why it may not have gone.
         _giveBack(agent, message, message.heard ? message.words : null);
       }

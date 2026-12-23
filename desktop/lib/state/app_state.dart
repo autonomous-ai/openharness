@@ -5136,6 +5136,7 @@ class AppNotifier extends ChangeNotifier {
   late final sentMessages = SentMessages(
     answers: (machineId) =>
         machineStates[machineId]?.messageOutcomeAvailable == true,
+    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
     readEnd: _readConversationEnd,
     onNeedsBox: _openMessageBoxes,
     now: () => clock.now(),
@@ -23820,6 +23821,7 @@ class AppNotifier extends ChangeNotifier {
         _modelsMenu?.turnEnded(machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
+          sentMessages.turnEnded(machineId, agentId);
           final live = machine.liveTurnAgents.remove(agentId);
           // A SUB-AGENT'S turn end is not news — an Orchestrator specialist, or
           // its Director while specialists are still out. The dial has always
