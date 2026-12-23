@@ -23,9 +23,10 @@ export const RESTART_REPLY_BYTES = 1024
 export interface RestartAsk { sessionId: string; transcriptPath: string; cliVersion: string | null; launchMode: boolean }
 /** Finished launch words for the restart, and which rule found them, for its log line: never content. An answer wins
  *  whole: the restart drops the launch's own model and effort words, also when [args] holds no effort, as for a Claude
- *  Code `/effort auto` with no reply since (rule `auto`, which runs the model's default). Null is no answer: the launch
- *  stays as built. */
-export interface RestartAnswer { args: string[]; rule: 'command' | 'auto' | 'replies' | 'thread' }
+ *  Code `/effort auto` with no reply since (rule `auto`, which runs the model's default). But [keepModel]: the last reply
+ *  ran a model of no Claude Code shape, a proxy's own id, which Claude Code would resume on, so the launch's own model
+ *  stays unless [args] names one. Null is no answer: the launch stays as built. */
+export interface RestartAnswer { args: string[]; rule: 'command' | 'auto' | 'replies' | 'thread'; keepModel?: true }
 /** How far back from the end a restart read walks the conversation's file, on both engines. A file over the bound is
  *  decided by its newest part rather than passing nothing (leader, #6038: 64 MiB). So a Claude Code `/effort` record, or
  *  an ultracode set, further back than 64 MiB is not seen, and the level comes from the replies rule. Claude Code's walk
@@ -56,8 +57,9 @@ interface EngineWords {
   required?: string
   /** Whether a launch's [flag] [value] pair sets the model or the effort, which an answer replaces. */
   replaced(flag: string, value: string): boolean
-  /** Whether such a pair stays unless the answer names its flag: a model setting no reply can record. */
-  kept?(flag: string, value: string): boolean
+  /** Whether such a pair stays unless the answer names its flag: a model setting no reply can record, or with [keepModel]
+   *  any model. */
+  kept?(flag: string, value: string, keepModel?: boolean): boolean
 }
 /** Claude Code 2.1.357's model settings that run another model in plan mode (its binary lists these three), so no reply
  *  records them: under `opusplan` a reply names Opus or Sonnet, and resumed with no `--model` the session ran Sonnet 5.6
@@ -69,7 +71,7 @@ const ENGINES: ReadonlyMap<string, EngineWords> = new Map([
     own: (name, sessionId) => name === `${sessionId}.jsonl`,
     flags: new Map([['--effort', level(CLAUDE_EFFORTS)], ['--model', modelShaped]]),
     replaced: (flag) => flag === '--effort' || flag === '--model',
-    kept: (flag, value) => flag === '--model' && CLAUDE_MODES.has(value),
+    kept: (flag, value, keepModel) => flag === '--model' && (keepModel || CLAUDE_MODES.has(value)),
   }],
   ['codex', {
     own: (name, sessionId) => name.endsWith(`-${sessionId}.jsonl`),
@@ -100,7 +102,7 @@ export function restartAsk(engine: string, v: unknown): v is RestartAsk {
 export function restartAnswer(engine: string, v: unknown): v is RestartAnswer | null {
   if (v === null) return true
   const words = ENGINES.get(engine)
-  if (!words || !record(v) || Object.keys(v).length !== 2 || !RULES.includes(v.rule) || !Array.isArray(v.args)) return false
+  if (!words || !record(v) || Object.keys(v).length !== (v.keepModel === true ? 3 : 2) || !RULES.includes(v.rule) || !Array.isArray(v.args)) return false
   const args: unknown[] = v.args
   if (args.length % 2 !== 0 || args.length > 2 * words.flags.size || (!args.length && v.rule !== 'auto')) return false
   const seen = new Set<string>()
@@ -120,14 +122,14 @@ export function launchMode(engine: string, extraArgs: readonly string[]): boolea
   return !!kept && extraArgs.some((word, at) => at + 1 < extraArgs.length && kept(word, extraArgs[at + 1]!))
 }
 
-/** A relaunch's [extraArgs] with [answer] in place of their model and effort pairs, but a mode's pair when the answer names
- *  no model. Only whole pairs go: `--model=x`, which only a Store harness could carry, stays (a stated limit). With no
- *  answer, the words as they are. */
+/** A relaunch's [extraArgs] with [answer] in place of their model and effort pairs, but a mode's pair, or with keepModel
+ *  the model's, when the answer names no model. Only whole pairs go: `--model=x`, which only a Store harness could carry,
+ *  stays (a stated limit). With no answer, the words as they are. */
 export function keptArgs(engine: string, extraArgs: readonly string[], answer: RestartAnswer | null): string[] {
   const words = ENGINES.get(engine)
   if (!answer || !words) return [...extraArgs]
   const named = new Set(answer.args.filter((_, at) => at % 2 === 0))
-  const replaced = (flag: string, value: string) => words.replaced(flag, value) && (named.has(flag) || !words.kept?.(flag, value))
+  const replaced = (flag: string, value: string) => words.replaced(flag, value) && (named.has(flag) || !words.kept?.(flag, value, answer.keepModel))
   const kept: string[] = []
   for (let i = 0; i < extraArgs.length; i++) {
     if (i + 1 < extraArgs.length && replaced(extraArgs[i]!, extraArgs[i + 1]!)) i++

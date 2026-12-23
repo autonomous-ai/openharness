@@ -40,9 +40,9 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
 | `/effort ultracode` (`Ultracode on …`), not ended since (no `ultra_effort_exit`, no later `/effort`) | `--effort ultracode` where the session's Claude Code is at Harness's ultracode version or later; else `--effort xhigh` (the PR says so) |
 | `/effort auto` (`Effort level set to auto`) | the level most replies since it ran at; with no reply since, nothing (a limit) |
 | `/model` record naming an effort (`… with \`high\` effort`) | `--effort high` |
-| `/model` record newer than the last own reply; on a launch on a mode (note 7), the newest, older too | `--model <alias>` from its args, or from the picker's model name only on an exact match with a known model; else none |
+| `/model` record newer than the last own reply; on a launch on a mode (note 7), the newest, older too | `--model <alias>` from its args, or from the picker's model name only on an exact match with a known model, either only Claude Code's own (note 8); else none |
 | no effort record | the level most of the last 5 own replies ran at (a one-turn ultrathink or skill doesn't count; a tie goes to the newer); with no reply yet, nothing |
-| the model, otherwise | none: Claude Code keeps the last reply's model. An older saved picker choice is dropped, but a launch's `opusplan`, `opusplan[1m]` or `haiku` (note 7). |
+| the model, otherwise | none: Claude Code keeps the last reply's model. An older saved picker choice is dropped, but a launch's `opusplan`, `opusplan[1m]` or `haiku` (note 7), and any launch's `--model` when the last reply's model is not Claude Code's own (note 8). |
 
 **Codex**
 
@@ -60,7 +60,7 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
 - Unknown words count as no record, and the reader looks further back.
 - The file is read backwards with the core's own `scanRecordsBackward`, its newest 256 MiB at most (a larger file is decided by them). Worst case, measured warm on the Mac Studio: 120-180 ms for 100 MB, about 430 ms for 256 MiB.
 - The read runs after the old engine has stopped. No record, a file over the bound, or no answer within 2 s: nothing is passed, and the restart goes on. After a reboot, the reads run beside each other, bounded, and a slow one holds no other back.
-- Values come from the engine's known lists only, and a model only in the shape `launch.ts` accepts.
+- Values come from the engine's known lists only, and a model only in the shape `launch.ts` accepts (Claude Code's: note 8).
 
 **Notes**
 1. Two sessions on one home: `/effort` in one leaves the other at its own level (its next 2 turns: unchanged). So the home's setting is used only when there is no reply.
@@ -77,6 +77,21 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
    of 1-2 ms. Limits: `opusplan` from a typed `/model` with turns since, or from the account's own setting, is the reply's
    model on another account, as before #6038; a typed `/model default`, a pick whose name maps to no model, or one before a
    `/clear` or past the read's 64 MiB, does not end a launch's mode, which then comes back as before #6038.
+8. A Claude Code model counts only as its own: an id whole of the shape `^claude-[a-z0-9.-]+(\[1m\])?$`, or, for a pick,
+   one of 2.1.357's aliases (`best`, `fable`, `opus`, `sonnet`, `haiku`, `opusplan`, their `[1m]` forms its strings hold;
+   `default` names none). Decided by the leader, for this reason: an account on its own key through a proxy (a base URL in
+   its `settings.json`) records the proxy's own id on each reply, Bedrock's `us.anthropic.claude-opus-4-6-v1:0` or
+   Vertex's `claude-opus-4-6@20250805`, and `loginOf` lets such an agent be switched onto a subscription, which cannot run
+   that id. So a pick of such a name gives no model, and when the last reply ran one, the one Claude Code resumes on, the
+   answer says `keepModel` and the launch's own `--model` stays, as before #6038; the effort is still the file's. Every
+   first-party id in 2.1.357's binary fits the shape (48, the spec's fixture); its 32 Bedrock and Vertex forms do not.
+   A shape, not a list, so a new model works with no change; a proxy that names its models in Claude Code's own shape is
+   taken at its word.
+
+**Known limits**
+- The return from a grid to the agent's own login asks nothing, as every swap onto or off a grid (`askRunning`: a
+  retarget always has a grid on one side). It comes back on the model remembered from before the grid and the launch's
+  own effort, as before #6038.
 
 **Where it lives.** The engine reads its own file in its worker, beside its runtime profile reader
 (`engines/<engine>/`), and answers through the existing worker transport, with finished launch arguments where that

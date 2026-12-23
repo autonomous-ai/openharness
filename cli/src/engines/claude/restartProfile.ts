@@ -14,6 +14,9 @@
  * - A model only from a `/model` newer than the last reply: Claude Code loses one with no turn after it (note 4). On a launch
  *   on a mode (`opusplan`, RestartAsk.launchMode) from the newest `/model` wherever it is: a reply records Opus or Sonnet,
  *   never the mode, so only a pick tells the restart the session left the launch's own word (worker/restartProtocol.ts).
+ * - A model counts only as Claude Code's own: an id whole of its shape, or for a pick one of its aliases. A proxy's own id
+ *   (Bedrock's `us.anthropic.claude-…-v1:0`, Vertex's `claude-…@date`) is none: picked, it names no model; on the last
+ *   reply, which Claude Code would resume on, the answer keeps the launch's own model (`keepModel`), as before #6038.
  *
  * Only the agent's own records count: a `type:"user"` output whose `parentUuid` is its own command's `uuid`, one `promptId`,
  * neither a sidechain's. What a person pastes or a tool returns can hold the same words, never that pair. Words this
@@ -46,6 +49,11 @@ const SET_MODEL = /^Set model to /
 /** The name a `/model` output quotes, backticks and all (``Set model to `Sonnet 5.6` and saved…``, 2.1.357). Only a
  *  quoted name is read, and normalizeClaudeDisplay counts it only whole, as the runtime reader does the same line. */
 const QUOTED_MODEL = /^Set model to (`[^`\n]+`)/
+/** Claude Code's own model ids, whole: every first-party id 2.1.357's binary holds fits (restartProfile.spec.ts). */
+const OWN_MODEL = /^claude-[a-z0-9.-]+(\[1m\])?$/
+/** 2.1.357's model aliases: its families, those "whose model depends on the release or settings (best, opusplan,
+ *  default)", and the `[1m]` forms its strings hold. `default` is one too, but names no model. */
+const ALIASES: ReadonlySet<string> = new Set(['best', 'fable', 'opus', 'sonnet', 'haiku', 'opusplan', 'fable[1m]', 'opus[1m]', 'sonnet[1m]', 'opusplan[1m]'])
 const PICKED_EFFORT = new RegExp(`\\bwith \`(${LEVEL})\` effort$`)
 const COMMAND = /^<command-name>\/(effort|model)<\/command-name>\n[ \t]*<command-message>\1<\/command-message>\n[ \t]*<command-args>([^<\n]*)<\/command-args>$/
 const OUTPUT = /^<local-command-stdout>([^<]*)<\/local-command-stdout>$/
@@ -73,14 +81,13 @@ function most(levels: readonly string[]): string | null {
   return levels.find((level) => counts.get(level) === top) ?? null
 }
 
-/** A command's model, by its args, else by the name its output quotes when that maps whole; null for any other name, and
- *  undefined when the output does not confirm a change. */
+/** A command's model, by its args, else by the name its output quotes when that maps whole; null for any other name, one
+ *  not Claude Code's own among them, and undefined when the output does not confirm a change. */
 function modelOf(args: string, words: string): string | null | undefined {
   if (!SET_MODEL.test(words)) return undefined
   const quoted = QUOTED_MODEL.exec(words)?.[1]
   const named = args.trim() || (quoted ? normalizeClaudeDisplay(quoted) : null)
-  const model = named ? storedLaunchModel({ model: named, effort: null })?.model : null
-  return model && model !== 'default' ? model : null
+  return named && (OWN_MODEL.test(named) || ALIASES.has(named)) ? storedLaunchModel({ model: named, effort: null })?.model ?? null : null
 }
 
 /**
@@ -107,6 +114,8 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
   let found: Found | null = null
   let model: string | null = null
   let modelDecided = false
+  /** The newest own reply's model, which Claude Code resumes on: read on a launch on no mode. */
+  let replied: string | undefined
   let late = false
 
   const since = (): string[] => [...levels, ...(turnLeftOut ? [] : turn.map((reply) => reply.level))].slice(0, REPLIES)
@@ -151,7 +160,10 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
     if (r.type === 'assistant') {
       if (text(message?.model) === '<synthetic>') return false
       // The first own reply met is the last one: Claude Code's resume runs its model. Not a mode's, which only a pick ends.
-      if (!ask.launchMode) modelDecided = true
+      if (!ask.launchMode) {
+        modelDecided = true
+        replied ??= text(message?.model)
+      }
       const id = text(message?.id), level = text(r.effort)
       if (!found && id && (LEVELS as readonly string[]).includes(level) && turn.length < REPLIES && !turn.some((reply) => reply.id === id)) {
         turn.push({ id, level })
@@ -180,7 +192,8 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
         model = named
         modelDecided = true
       }
-      return !!found && modelDecided
+      // A pick that names no model leaves the last reply's model to read.
+      return !!found && modelDecided && (!!model || ask.launchMode || replied !== undefined)
     }
     const words = OUTPUT.exec(content)?.[1]
     const parent = text(r.parentUuid), promptId = text(r.promptId)
@@ -208,9 +221,10 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
     found = { effort, rule: 'replies' }
   }
   const args = [...(found.effort ? ['--effort', found.effort] : []), ...(model ? ['--model', model] : [])]
+  const kept = !model && replied !== undefined && !OWN_MODEL.test(replied) ? { keepModel: true as const } : {}
   // `/effort auto` with no reply since decided the model's default: an answer with no `--effort`, never null, which would
   // keep the launch's own level.
-  if (found.rule === 'auto') return { args, rule: 'auto' }
+  if (found.rule === 'auto') return { args, rule: 'auto', ...kept }
   if (!args.length) return null
-  return { args, rule: found.effort ? found.rule : 'command' }
+  return { args, rule: found.effort ? found.rule : 'command', ...kept }
 }
