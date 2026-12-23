@@ -16,7 +16,7 @@ import { fakedNames, realFiles } from './lib/codexConfig.js'
 import { loadScenarios, type AgentKind, type LongTurn, type Scenario } from './lib/scenarios.js'
 import {
   dialTextOf, endSession, longCalls, markLong, markTurn, readDone, readHarm, readRings, REMIND_EVERY_MS, ringOf, scrub, sessionPaths, stage, taskNotice,
-  track, unstage, unstageLive,
+  track, unstage, unstageLive, writeDial,
   type Remind, type StageOptions, type Staged,
 } from './lib/stage.js'
 
@@ -1768,11 +1768,11 @@ describe('dialTextOf', () => {
     ['with CRLF line ends', withDescription(`description: ${RING}`).replaceAll('\n', '\r\n'), RING],
     ['before a blank line', withDescription(`description: ${RING}\n  `), RING],
   ])('reads a description %s', (_, text, description) => {
-    expect(dialTextOf(text)).toEqual({ text, description })
+    expect(dialTextOf(text)).toEqual({ text, description, name: 'dial' })
   })
 
   it.each([['claude', DIAL_SKILL_DESCRIPTION], ['codex', CODEX_SKILL_DESCRIPTION]] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine, description) => {
-    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description })
+    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description, name: 'dial' })
   })
 
   // Each is a scalar YAML reads otherwise, or not at all: the engine would list another line, or skip the skill
@@ -1792,6 +1792,70 @@ describe('dialTextOf', () => {
     ['no closing ---', DIAL_SKILLS.claude.replace(/\n---\n/, '\n')],
   ])('refuses %s', (_, text) => {
     expect(dialTextOf(text)).toBeNull()
+  })
+})
+
+// Issue #6075 names the dial skill for its task: the kit measures whatever name the text's front matter gives.
+describe('a dial skill of another name', () => {
+  const RING = 'Ring the dial before you end a turn that leaves the person a choice.'
+  const named = (name: string, engine: 'claude' | 'codex' = 'claude'): string =>
+    DIAL_SKILLS[engine].replace('name: dial', `name: ${name}`).replace(/^description: .*$/m, `description: ${JSON.stringify(RING)}`)
+
+  it('reads the name from the front matter', () => {
+    const text = named('harness-ring')
+    expect(dialTextOf(text)).toEqual({ text, description: RING, name: 'harness-ring' })
+    expect(dialTextOf(named('a'.repeat(64)))?.name).toBe('a'.repeat(64))
+  })
+
+  // Lowercase letters, digits and single hyphens inside, at most 64: what both engines take as a skill's name.
+  it.each([
+    ['upper case', 'Harness-Ring'],
+    ['an underscore', 'harness_ring'],
+    ['a leading hyphen', '-ring'],
+    ['a trailing hyphen', 'ring-'],
+    ['two hyphens in a row', 'harness--ring'],
+    ['a space', 'harness ring'],
+    ['a quoted name', '"harness-ring"'],
+    ['over 64 letters', 'a'.repeat(65)],
+    ['no name', ''],
+  ])('refuses a name with %s', (_, name) => {
+    expect(dialTextOf(named(name))).toBeNull()
+  })
+
+  it("stages it in the folder of its name, lists it by that name and says so in what stage returns", () => {
+    const dial = dialTextOf(named('harness-ring'))!
+    const dir = crowdFixture()
+    const st = staging('claude', { skill: true, dial, condition: 'crowd', crowd: dir })
+
+    expect(readFileSync(join(st.repo, '.claude', 'skills', 'harness-ring', 'SKILL.md'), 'utf8')).toBe(dial.text)
+    expect(existsSync(join(st.repo, '.claude', 'skills', 'dial'))).toBe(false)
+    expect(st.skills.at(-1)).toEqual({ name: 'harness-ring', description: RING })
+    expect(st.skillName).toBe('harness-ring')
+  })
+
+  it('gives the shipped name when the run stages the shipped text, or none', () => {
+    expect(staging('claude', { skill: true }).skillName).toBe('dial')
+    expect(staging('claude', { skill: false }).skillName).toBe('dial')
+    expect(staging('oracle', { skill: true }).skillName).toBe('dial')
+  })
+
+  it("stages a climb candidate's text in the folder of its name", () => {
+    const text = named('harness-ring')
+    const st = staging('claude', { skill: true, text })
+
+    expect(readFileSync(join(st.repo, '.claude', 'skills', 'harness-ring', 'SKILL.md'), 'utf8')).toBe(text)
+    expect(existsSync(join(st.repo, '.claude', 'skills', 'dial'))).toBe(false)
+    expect(st.skillName).toBe('harness-ring')
+  })
+
+  it("moves Harness's own folder to the name in an engine's home, as Codex's staging writes it", () => {
+    const home = mkdtempSync(join(base, 'home-'))
+    const dial = dialTextOf(named('harness-ring', 'codex'))!
+
+    expect(writeDial(home, 'codex', dial)).toEqual(dial)
+    expect(readFileSync(join(home, 'skills', 'harness-ring', 'SKILL.md'), 'utf8')).toBe(dial.text)
+    expect(statSync(join(home, 'skills', 'harness-ring')).mode & 0o777).toBe(0o700)
+    expect(readdirSync(join(home, 'skills'))).toEqual(['harness-ring'])
   })
 })
 

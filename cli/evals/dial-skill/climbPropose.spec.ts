@@ -258,6 +258,16 @@ describe('candidateFault', () => {
     expect(candidateFault({ ...ok, hypothesis: 'one\ntwo' }, best, [], [])).toBe('hypothesis not one line')
   })
 
+  // Issue #6075: the dial skill goes by the name its text gives, and a candidate keeps the name of the text it improves.
+  it("passes a candidate of the best's own name, and refuses one of another", () => {
+    const named = (text: string) => text.replace('name: dial', 'name: harness-ring')
+    const ring = { text: named(best.text) }
+
+    expect(candidateFault({ ...ok, text: named(ok.text) }, ring, [], [])).toBeNull()
+    expect(candidateFault(ok, ring, [], [])).toBe('not a skill file')
+    expect(candidateFault({ ...ok, text: named(ok.text) }, best, [], [])).toBe('not a skill file')
+  })
+
   it('refuses a second name line in the front matter, which a loader may take instead', () => {
     expect(candidateFault({ ...ok, text: `---\nname: dial\ndescription: "Ring."\nname: ring\n---\nbody\n` }, best, [], [])).toBe('a second name line')
     expect(candidateFault({ ...ok, text: `---\nname: dial\nname : dial\ndescription: "Ring."\n---\nbody\n` }, best, [], [])).toBe('a second name line')
