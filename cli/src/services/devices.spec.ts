@@ -15215,6 +15215,41 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
         })
 
+        // With no link to the core no answer can come: the stop does not wait for one (#6058).
+        it.each([['down as they stop', true], ['dropping while they settle', false]])('stop: over at once with the link to the core %s, and a press waiting is told its agent did not answer', async (_, before) => {
+          const { port, listener, gone } = paneRig()
+          const sent = speak(ring(listener, ASK, 's-h1'), 'h1')
+          const drop = () => { for (const run of gone) run() }
+          if (before) drop()
+          let stopped = false
+          const stopping = port.stop().then(() => { stopped = true })
+          if (!before) drop()
+          await vi.advanceTimersByTimeAsync(1)
+          const atOnce = stopped
+          await vi.advanceTimersByTimeAsync(SETTLE_WITHIN_MS + 1)
+          await stopping
+          expect(atOnce).toBe(true)
+          expect(await sent).toEqual({ ok: false, message: 'web did not answer.' })
+        })
+
+        // A link that drops is not a core that went: the core closes one silent for 40 s (#5205), still holds the words, and
+        // keeps what became of them for the devices' next connection (core/main.ts `untilDelivered`). Ended with the link,
+        // the words were refused and the dial said nothing.
+        it('words the same core refuses after its link dropped and came back are still told', async () => {
+          const { core, tell, gone, connected } = paneRig()
+          await plugged([NEEDS], async ([dial]) => {
+            dial.say({ t: 'turn.send', agentId: 'h1', text: 'run the tests' })
+            await eventually(() => expect(core.turns.deliver).toHaveBeenCalledOnce())
+            tell('queued')
+            for (const run of gone) run()
+            await vi.advanceTimersByTimeAsync(250)
+            for (const run of connected) run()
+            tell('rejected', 'queue_expired')
+            await vi.advanceTimersByTimeAsync(0)
+            expect(framed(dial, 'toast').map(({ text }) => text)).toEqual([toastText({ kind: 'refused', app: 'harness' })])
+          })
+        })
+
         it('a press under way as the devices stop is told its agent did not answer', async () => {
           const { port, listener } = paneRig()
           const sent = speak(ring(listener, ASK, 's-h1'), 'h1')

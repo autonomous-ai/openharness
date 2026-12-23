@@ -511,6 +511,63 @@ describe('PaneDelivery.settle', () => {
     expect(r.logs).toStrictEqual(['[device] pane words · reached'])
   })
 
+  // No answer comes over a link that is down (#6058): the wait is only for a core that is there to give one.
+  it('settle: over at once, with no timer, when the link to the core is down', async () => {
+    const r = rig()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.queue(r.id(1))
+    const before = r.timers.size
+    r.pane.coreLinked(false)
+    const turned = vi.fn()
+    setImmediate(turned)
+    await r.pane.settle()
+    expect(r.timers.size).toBe(before)
+    expect(turned).not.toHaveBeenCalled()
+    r.pane.stop()
+    expect(t.lines).toStrictEqual([])
+    expect(r.logs).toStrictEqual(['[device] pane words · unknown'])
+  })
+
+  it('settle: over when the link to the core drops while it settles', async () => {
+    const r = rig()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.queue(r.id(1))
+    const before = r.timers.size
+    const settling = r.pane.settle()
+    expect(await over(settling)).toBe(false)
+    r.pane.coreLinked(false)
+    expect(await over(settling)).toBe(true)
+    expect(r.timers.size).toBe(before)
+    r.pane.stop()
+    expect(t.lines).toStrictEqual([])
+  })
+
+  it('words refused, and then the link drops, are told "Not sent"', async () => {
+    const r = rig()
+    const t = told()
+    r.pane.sendTold('h', 'hello', 'docs', t.tell)
+    r.pane.sendTold('h', 'and this', 'docs', t.tell)
+    const settling = r.pane.settle()
+    r.tell(r.id(1), 'rejected', 'restarting')
+    r.pane.coreLinked(false)
+    expect(await over(settling)).toBe(true)
+    r.pane.stop()
+    expect(t.lines.map(toastText)).toStrictEqual([expect.stringMatching(/^Not sent/)])
+  })
+
+  it('settle: waits again once the link to the core is back', async () => {
+    const r = rig()
+    r.pane.sendTold('h', 'hello', 'docs', undefined)
+    r.pane.coreLinked(false)
+    r.pane.coreLinked(true)
+    const settling = r.pane.settle()
+    expect(await over(settling)).toBe(false)
+    r.tell(r.id(1), 'delivered')
+    expect(await over(settling)).toBe(true)
+  })
+
   it('words rejected as restarting are told "Not sent"', async () => {
     const r = rig()
     const t = told()
