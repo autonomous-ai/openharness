@@ -598,7 +598,6 @@ String? _agentAccount(AppNotifier app, String machineId, Agent? agent) {
             .firstOrNull
             ?.accounts ??
         const [],
-    machineId,
     engine,
     engine == AccountEngine.claude ? agent.claudeHome : agent.codexHome,
   );
