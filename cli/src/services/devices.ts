@@ -2884,8 +2884,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needsChanged()
     return true
   }
-  /** Send on Claude Code's usage-limit menu's row (#5326), from a dial here or a dial host's (#5683). Upgrade is done on the
-   *  computer: nothing reaches the agent. Stop and wait go through the core's reviewed answer, which reads the pane again
+  /** Send on Claude Code's usage-limit menu's row (#5326), from a dial here or a dial host's (#5683). Upgrade, the card's
+   *  last choice, is done on the computer: nothing reaches the agent, and nothing is spent from the dial (#6018). Stop and wait go through the core's reviewed answer, which reads the pane again
    *  under its lock and types the row only when the menu is still there as it was read: one pick a row (needs.pick), so it
    *  types once. Its log line holds fixed words. The pick, none when it was not taken: it is counted where the person
    *  pressed (Decision 8). */
