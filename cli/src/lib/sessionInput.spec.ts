@@ -4941,7 +4941,7 @@ describe('a message the app gave an id', () => {
       await pass(PANE_WAIT_MAX_MS + 2_000)
       const waited = [
         ['waits', 'Claude Code asked for permission just as your message was typed. Answer it, and your message is sent.'],
-        ['waits', 'Your message still waits in Claude Code\'s prompt. Finish what\'s on its screen in its terminal first.'],
+        ['waits', 'Your message still waits in Claude Code\'s prompt. Finish what\'s on its screen in its terminal, then press Enter there to send it, or clear it.'],
       ]
       expect(t.said).toEqual(waited)
       look.mockResolvedValueOnce({ end: 'sent', result: { state: 'succeeded', dispatch: 'executed' } })

@@ -10,7 +10,7 @@ const ok = { state: 'succeeded', dispatch: 'executed', value: undefined } as unk
 const waiting: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
 const waits = 'Codex\'s screen could not be read, so your message waits in its prompt. It is sent once the screen can be read.'
 const still = 'Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.'
-const stillOpen = 'Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal first.'
+const stillOpen = 'Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal, then press Enter there to send it, or clear it.'
 
 /** The first message typed has its Enter held back; `look` says what becomes of it. */
 function setup(over: Partial<SessionInputDeps> = {}) {

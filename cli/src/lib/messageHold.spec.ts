@@ -420,8 +420,8 @@ describe('what the person is told when their message was typed and its Enter wit
     expect(messageStillWaitsText('codex')).toBe('Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.')
     expect(messageBehindText('codex')).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.')
     // Over an open dialog, an Enter would answer it.
-    expect(messageStillWaitsText('codex', true)).toBe('Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal first.')
-    expect(messageBehindText('codex', true)).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Finish what\'s on its screen in its terminal first.')
+    expect(messageStillWaitsText('codex', true)).toBe('Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal, then press Enter there to send it, or clear it.')
+    expect(messageBehindText('codex', true)).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Finish what\'s on its screen in its terminal, then press Enter there to send that one, or clear it.')
     expect(messageChangedText('claude')).toBe('Your message was changed in Claude Code\'s prompt, so it was not sent. Press Enter in its terminal to send it.')
   })
 })

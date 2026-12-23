@@ -46,9 +46,11 @@ export function messageWaitsText(engine: string, hold: string): string {
 }
 
 /** What lets words left in the prompt go, once told: the person's hand there. Something [open] over it would take their Enter
- *  as its answer, so that comes first. */
-const byHand = (sent: string, open: boolean): string =>
-  open ? 'Finish what\'s on its screen in its terminal first.' : `Press Enter in its terminal to send ${sent}, or clear it there.`
+ *  as its answer, so that comes first. Their Enter is asked for all the same: by then Harness looks at the box again only when
+ *  something happens to the agent, which closing a menu is not. */
+const byHand = (sent: string, open: boolean): string => open
+  ? `Finish what's on its screen in its terminal, then press Enter there to send ${sent}, or clear it.`
+  : `Press Enter in its terminal to send ${sent}, or clear it there.`
 
 /** The same, once only the person can send it, or it has waited long behind something [open]. */
 export function messageStillWaitsText(engine: string, open = false): string {
