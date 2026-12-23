@@ -2,8 +2,8 @@
  * What the accounts service keeps, in two files of this computer, and the one writer of both:
  * - `accounts.json`: the account folders, whose each was when last read, the one in use, the removed; by key, the names,
  *   places, numbers and Pauses (shared.ts), also of accounts only other computers have; the limits set aside here, and
- *   when one was last picked; and what each linked computer last said. An account is its key there: no email,
- *   organization, plan or login.
+ *   when one was last picked; what each linked computer last said; and of each engine the highest number a folder
+ *   Harness made has had. An account is its key there: no email, organization, plan or login.
  * - `accounts-state.json`: the cooldowns, of each agent the stops that were answered, its switch under way and when the
  *   person picked an account for it, and the last of what happened to the agents (events.ts).
  *
@@ -12,7 +12,7 @@
  */
 import { realpath as realpathAsGiven } from 'node:fs'
 import { realpath, rm, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { harnessRoot } from '../config/harnessHome.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
@@ -54,6 +54,11 @@ const EVENTS_MS = 24 * 60 * 60_000
 /** Of one linked computer: accounts an engine, and readings of each. */
 const HEARD_ACCOUNTS_MAX = 32
 const HEARD_WINDOWS_MAX = 8
+/** The highest folder number taken as one Harness gave (`lastNumber`). Harness counts up by one an account made, so it gives
+ *  none past this; a folder named past it by hand, or a file written wrong, would have the count go on from there, to
+ *  where numbers are no longer told apart (Number.MAX_SAFE_INTEGER), and folders.ts `newFolder` would look for a free
+ *  number for ever, every make and Remove waiting behind it. */
+const NUMBER_MAX = 1_000_000_000
 /** For what this computer wrote itself: its clock may have been set back since, and no name goes for that. */
 const ANY_TIME = Number.MAX_SAFE_INTEGER
 
@@ -117,14 +122,33 @@ export interface AccountStore {
   hear(entries: readonly SharedAccount[], now: number): Promise<SharedAccount[]>
   /** Whose the folder is. Null: nobody's. Its row then still shows the account it was. */
   setKey(id: string, key: string | null): Promise<SharedAccount[]>
-  /** A folder that is linked already. One that was removed is back with its name, place and number. */
+  /** A folder that is linked already, at no removed one's path: that one never comes back. */
   add(engine: AccountEngine, home: string): Promise<Account>
-  /** A mark here: the lists of linked folders are the models service's to write. */
-  remove(id: string): Promise<void>
+  /** A mark here: the lists of linked folders are accounts/profileLists.ts's to write. It keeps which folder it is, from the
+   *  first time it is made; [there] is false once that folder has gone, whatever is at its path. */
+  remove(id: string, there?: boolean): Promise<void>
   /** Somebody is signed in to an account that was being added: it is one now. */
   added(id: string): Promise<void>
-  /** Nothing is known any more of an account that was being added, once its folder is gone. */
+  /** Nothing is known any more of the folder [id], whatever its state, once it is gone or off its list. The account
+   *  that was signed in there keeps its row: its name and number, by its login. */
   forget(id: string): Promise<void>
+  /** Whether a record of the folder [id] is kept, in any state: removed, gone or off its list too. */
+  has(id: string): boolean
+  /** The folders marked removed whose record is kept, for what a removal left to finish. [linked]: whether the last look
+   *  found its path on its engine's list. */
+  removedFolders(): readonly (Pick<Folder, 'id' | 'engine' | 'made' | 'linked' | 'keySince' | 'removedFolder'> & { home: string })[]
+  /** Every folder record but System default's, in any state. [real]: what its path really was, as last looked at. */
+  folders(): readonly (Pick<Folder, 'id' | 'engine' | 'real' | 'made' | 'removed'> & { home: string })[]
+  /** The texts the folder [id] is listed by, as the last look found them: its own, another with a separator at its end, a
+   *  link to it. Of one that was gone, those that name its path. A Remove takes each off its list (folders.ts). */
+  listedAs(id: string): readonly string[]
+  /** Every path a folder record of [engine] holds, as it was linked and as it really is: removed or not, there or not. A new
+   *  folder is never made at one (folders.ts), which would be given that record and its sign-in (`look`). */
+  homes(engine: AccountEngine): ReadonlySet<string>
+  /** The highest number a folder Harness made for [engine] has had, as its records said, kept once they go: a new folder is
+   *  given a higher one (folders.ts). A number given again would give the new account the removed one's id, which is of
+   *  its path, and on macOS Claude Code's login kept by that path. 0: none yet. */
+  lastNumber(engine: AccountEngine): number
   /** What is chosen by: none ended, none set aside here. */
   cooldowns(now: number): Cooldown[]
   /** What is shown: none ended. */
@@ -188,15 +212,18 @@ interface Folder {
   there: boolean
   inUse?: true
   removed?: true
+  /** Of a removed one: which folder it was ([folderIn]), as its path may be another's later. Null: its disk can't say. Empty:
+   *  it was gone. None: an earlier release removed it. */
+  removedFolder?: string | null
   /** System default's: whose it was as the person dismissed that it is an added account too. */
   dismissed?: string
 }
 
 type Limit = Pick<Cooldown, 'engine' | 'key' | 'window' | 'model' | 'until'>
 
-/** `aside`: the limits the person picked an account in spite of. */
+/** `aside`: the limits the person picked an account in spite of. `lastNumbers`: store.lastNumber's. */
 interface Accounts {
-  folders: Folder[]; accounts: SharedAccount[]; aside: Limit[]; heard: Heard[]
+  folders: Folder[]; accounts: SharedAccount[]; aside: Limit[]; heard: Heard[]; lastNumbers: Record<AccountEngine, number>
 }
 interface PickedFor { agentId: string; at: number }
 /** An answered stop, until it would count no more. */
@@ -228,6 +255,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
   }
   /** The linked paths that lead to System default's own folder, as last looked at. */
   const defaults: Record<AccountEngine, Set<string>> = { claude: new Set(), codex: new Set() }
+  /** The linked paths of each folder, by its id, as last looked at (`listedAs`). */
+  const listed: Record<AccountEngine, Map<string, string[]>> = { claude: new Map(), codex: new Map() }
   const held = (now: number) => state.kept().cooldowns.filter((each) => each.until > now)
   const limits = (now: number) => held(now).filter((each) => each.ended === undefined)
 
@@ -263,6 +292,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const reals = [...new Set(seen.filter((each) => !isDefault(each)).map((each) => each.real))]
     // First by the folder itself, so that a path that now leads elsewhere takes no other folder's name with it.
     const known = reals.map((real) => take((folder) => folder.real === real))
+    const listedNow = new Map<string, string[]>()
     reals.forEach((real, i) => {
       const ways = seen.filter((each) => each.real === real)
       const folder = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path)) ?? newFolder(engine, '')
@@ -275,7 +305,6 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
         made: harness !== null && isInside(harness.real, real),
       })
       const isAsked = adding !== undefined && ways.some((each) => each.home === adding)
-      if (isAsked) delete folder.removed
       const said = marks.filter((_, at) => seen[at].real === real)
       // One that can't be told is as it was known, and one just made is being added: taken for an account by that, a login
       // another one has would be kept in it (#6013).
@@ -283,11 +312,18 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       // Only one that Harness made says so, and that nobody was ever signed in to.
       if (folder.made && isMarked && folder.key === null && folder.account === undefined) folder.adding = true
       else delete folder.adding
+      // In the write that keeps its record, so that its number outlives it.
+      raiseLastNumber(draft, folder)
       if (!folder.removed) stand(draft, folder, deps.now())
+      listedNow.set(folder.id, ways.map((each) => each.home))
     })
     // A path that leads to another account's folder, or to System default's, is no account of its own.
     for (const { home: path } of seen) paths.delete(path)
-    for (const folder of left) Object.assign(folder, { linked: paths.has(folder.home!), there: folder.there && silent.has(folder.home!) })
+    for (const folder of left) {
+      Object.assign(folder, { linked: paths.has(folder.home!), there: folder.there && silent.has(folder.home!) })
+      listedNow.set(folder.id, [...paths].filter((path) => resolve(path) === resolve(folder.home!)))
+    }
+    listed[engine] = listedNow
     rekey(standard(draft, engine), profileId(engine, 'default'), moves)
     const added = seen.find((each) => each.home === adding)
     return added && (draft.folders.find((folder) => folder.engine === engine && folder.there && folder.real === added.real)
@@ -450,9 +486,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       })
       return shown(accounts.kept().folders.find((folder) => folder.id === id)!)
     },
-    remove: (id) => change(accounts, (draft) => {
+    remove: (id, there = true) => change(accounts, async (draft) => {
       const folder = draft.folders.find((each) => each.id === id && each.home !== null)
       if (!folder) return
+      if (!folder.removed) folder.removedFolder = there ? await folderIn(folder.home!) : ''
       // Nobody looks at who is signed in there any more, so nothing is said of it.
       if (folder.key !== null) becomes(folder, null, deps.now())
       folder.removed = true
@@ -461,12 +498,22 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     added: (id) => change(accounts, async (draft) => {
       const folder = draft.folders.find((each) => each.id === id)
       if (!folder?.adding) return
-      await rm(join(folder.home!, ADDING), { force: true })
+      await answered(folder.home!, () => rm(join(folder.home!, ADDING), { force: true }))
       delete folder.adding
     }),
     forget: (id) => change(accounts, (draft) => {
-      draft.folders = draft.folders.filter((each) => each.id !== id || !each.adding)
+      // System default's stays: every list starts with it.
+      draft.folders = draft.folders.filter((each) => each.id !== id || each.home === null)
     }),
+    has: (id) => accounts.kept().folders.some((folder) => folder.id === id && folder.home !== null),
+    removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, keySince, removed, removedFolder }) =>
+      removed && home !== null ? [{ id, engine, home, made, linked, keySince, removedFolder }] : []),
+    folders: () => accounts.kept().folders.flatMap(({ id, engine, home, real, made, removed }) =>
+      home !== null ? [{ id, engine, home, real, made, removed }] : []),
+    homes: (engine) => new Set(accounts.kept().folders.flatMap((folder) =>
+      folder.engine === engine && folder.home !== null ? [folder.home, folder.real] : [])),
+    lastNumber: (engine) => accounts.kept().lastNumbers[engine],
+    listedAs: (id) => listed.claude.get(id) ?? listed.codex.get(id) ?? [],
     cooldowns: (now) => {
       const aside = accounts.kept().aside.filter((each) => each.until > now)
       return limits(now).filter((each) => !aside.some((one) => isSameLimit(one, each)))
@@ -608,7 +655,7 @@ function stateFile<T>(file: string, from: (value: Record<string, unknown>) => T)
 /** [home]: as it was linked. [path]: its real path, in the letter case it was given, which `profileId` is of everywhere.
  *  [real]: the same in the folder's own case, one for all the links to it. [disk]: the folder on its disk, null where that
  *  has no number for it. */
-interface Seen { home: string; path: string; real: string; disk: string | null }
+export interface Seen { home: string; path: string; real: string; disk: string | null }
 
 /** Whether both are one folder, which can have two real paths: a Mac's data volume, a Windows computer's own share, a bind
  *  mount. */
@@ -634,6 +681,11 @@ async function seenAt(home: string): Promise<Seen | null> {
     return null
   }
 }
+
+/** Which folder is at [home], one deleted and made again told apart: its inode, which a new folder may be given again, and
+ *  its birth. No device: its number may change as the computer starts. Null: nothing there, or its disk can't say. */
+export const folderIn = (home: string): Promise<string | null> => answered(home, () => stat(home, { bigint: true }))
+  .then(({ ino, birthtimeNs }) => ino && birthtimeNs ? `${ino}:${birthtimeNs}` : null, () => null)
 
 /** Whether the folder [home] has the mark of one that is being added. Null: it can't be told, as its disk doesn't answer, or
  *  the folder itself went since it was seen. */
@@ -683,6 +735,14 @@ function rekey(folder: Folder, id: string, moves: Map<string, string>): void {
 const newFolder = (engine: AccountEngine, home: string | null): Folder =>
   ({ id: '', engine, home, real: '', made: false, key: null, linked: true, there: true })
 
+/** [folder]'s number, when Harness made it: its folder's name (folders.ts `newFolder`). */
+function raiseLastNumber(from: Accounts, { engine, made, real }: Folder): void {
+  const name = basename(real)
+  if (made && /^\d+$/.test(name) && isNumber(Number(name))) from.lastNumbers[engine] = Math.max(from.lastNumbers[engine], Number(name))
+}
+
+const isNumber = (value: unknown): value is number => isCount(value) && value <= NUMBER_MAX
+
 /** Somebody else is signed in to [folder] from [now] on, or nobody. */
 function becomes(folder: Folder, key: string | null, now: number): void {
   if (folder.key !== null || folder.keySince !== undefined) folder.keySince = now
@@ -714,7 +774,7 @@ function rowOf(from: Accounts, folder: Folder): SharedAccount | undefined {
 }
 
 /** All that has a place and a number in [engine]'s order: the accounts, and the folders nobody has signed in to, the
- *  removed among them, for their return. */
+ *  removed among them while their record is kept, so that no other folder is given their number meanwhile. */
 function records(from: Accounts, engine: AccountEngine): SharedAccount[] {
   return [
     ...from.accounts.filter((each) => each.engine === engine),
@@ -805,8 +865,13 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
     accounts: sharedFrom(value.accounts, ANY_TIME),
     aside: items(value.aside).flatMap((entry) => limitFrom(entry, ANY_TIME) ?? []),
     heard: items(value.heard).flatMap((entry) => heardFrom(entry, ANY_TIME) ?? []),
+    lastNumbers: lastNumbersFrom(value.lastNumbers),
   }
-  for (const folder of from.folders) if (folder.home !== null && !folder.removed) stand(from, folder, deps.now())
+  for (const folder of from.folders) {
+    if (folder.home !== null && !folder.removed) stand(from, folder, deps.now())
+    // A file an older release wrote has none: the highest of its records is it.
+    if (folder.home !== null) raiseLastNumber(from, folder)
+  }
   return from
 }
 
@@ -874,7 +939,7 @@ function eventFrom(entry: unknown): KeptEvent | null {
 }
 
 function folderFrom(entry: unknown): Folder | null {
-  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, dismissed } = fields(entry)
+  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, removedFolder, dismissed } = fields(entry)
   if (!isEngine(engine) || typeof id !== 'string' || typeof real !== 'string') return null
   if (home !== null && typeof home !== 'string') return null
   const [row] = sharedFrom([{ ...fields(own), engine, key: id }], ANY_TIME)
@@ -884,11 +949,17 @@ function folderFrom(entry: unknown): Folder | null {
     ...(isKey(account) ? { account } : row ? { own: rowIn(row) } : {}),
     linked: linked === true, there: there === true,
     ...(inUse === true ? { inUse } : {}), ...(removed === true ? { removed } : {}),
+    ...(removed === true && removedFolder !== undefined ? { removedFolder: typeof removedFolder === 'string' ? removedFolder : null } : {}),
     ...(isKey(dismissed) ? { dismissed } : {}),
   }
 }
 
 const rowIn = ({ name, place, number }: SharedAccount): Row => ({ ...(name ? { name } : {}), place, number })
+
+function lastNumbersFrom(value: unknown): Record<AccountEngine, number> {
+  const kept = fields(value)
+  return Object.fromEntries(ENGINES.map((engine) => [engine, isNumber(kept[engine]) ? kept[engine] : 0])) as Record<AccountEngine, number>
+}
 
 function limitFrom(entry: unknown, latest: number): Limit | null {
   const { engine, key, window, model, until } = fields(entry)

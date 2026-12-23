@@ -8,7 +8,7 @@
  * (core/serviceHost.ts).
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, type Frame } from './harness/client.js'
@@ -169,7 +169,7 @@ describe('a failing service never takes the core down', () => {
       expect(await client.request(type, { id: 'acme/thing' }), type).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'store', retryable: false })
     }
     for (const type of ['grid_models_list', 'models_list', 'grid_fleet_models_list', 'grid_fleet_model_download', 'grid_fleet_model_start', 'grid_fleet_model_stop',
-      'grid_fleet_run', 'grid_fleet_cancel', 'api_connections', 'codex_profiles_list', 'codex_profile_link']) {
+      'grid_fleet_run', 'grid_fleet_cancel', 'api_connections']) {
       expect(await client.request(type, { modelId: 'org/Model-GGUF' }), type).toMatchObject({ error: 'SERVICE_UNAVAILABLE', service: 'models', retryable: false })
     }
     // The services that came out of the socket's switch (docs/design/2026-10-06-core-boundary-next.md, step 4).
@@ -343,6 +343,26 @@ describe('a failing service never takes the core down', () => {
     expect(await client.request('grid_fleet_capabilities', {})).toMatchObject({ protocol: 1 })
     expect((await client.request('agents_list', {})).agents).toEqual([])
     expect(daemon.coresStarted()).toBe(1)
+    client.close()
+  })
+
+  it('with models failing, an old Desktop\'s claude_profile_link still links: the lists are the accounts service\'s (#5896)', async () => {
+    daemon = await IsolatedDaemon.create({ env: { HARNESSD_TEST_FAULTS: 'models' } })
+    const d = daemon
+    onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-80).join('\n')}`) })
+    await d.start()
+    await until('the accounts to connect', () => d.log().includes('[services] accounts connected') || null, 30_000, 200)
+    const client = await LocalClient.connect(d)
+    const folder = join(d.root, 'linked-by-hand')
+    mkdirSync(folder)
+    expect(await client.request('claude_profile_link', { path: folder })).toMatchObject({ profile: { path: folder, label: 'linked-by-hand' } })
+    expect(JSON.parse(readFileSync(join(d.dataDir, 'claude-profiles.json'), 'utf8'))).toEqual([folder])
+    expect((await client.request('claude_profiles_list', {})).profiles).toContainEqual(expect.objectContaining({ path: folder }))
+    expect(await client.request('claude_profile_unlink', { path: folder })).toMatchObject({ ok: true })
+    expect(JSON.parse(readFileSync(join(d.dataDir, 'claude-profiles.json'), 'utf8'))).toEqual([])
+    // Nothing of it asked for models, which would fail as it starts.
+    expect(d.log()).not.toContain('[harnessd] service models started')
+    expect(d.coresStarted()).toBe(1)
     client.close()
   })
 

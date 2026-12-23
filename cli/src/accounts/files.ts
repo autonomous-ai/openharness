@@ -78,11 +78,13 @@ function startNext(): void {
   }
 }
 
-/** [work], tried again on Windows while another process holds what it touches. */
-export async function onceFree(platform: NodeJS.Platform, work: () => Promise<void>): Promise<void> {
+/** [work], tried again on Windows while another process holds what it touches. [also]: codes that say so of this [work]
+ *  alone, as a folder's ENOTEMPTY while a file deleted in it is still open elsewhere. */
+export async function onceFree(platform: NodeJS.Platform, work: () => Promise<void>, also: readonly string[] = []): Promise<void> {
   for (let tried = 1; ; tried++) {
     try { return await work() } catch (error) {
-      if (platform !== 'win32' || tried >= RENAME_TRIES || !HELD.has(codeOf(error))) throw error
+      const code = codeOf(error)
+      if (platform !== 'win32' || tried >= RENAME_TRIES || !(HELD.has(code) || also.includes(code))) throw error
     }
     await sleep(RENAME_WAIT_MS)
   }
