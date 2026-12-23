@@ -16,7 +16,8 @@ import { askedSince, endedInError, isLoginExpired, lastAsked, modelIs, stopIn, t
  * `claude-2.1.357-login-*.jsonl`: what Claude Code 2.1.357 for Linux wrote on 2026-12-23 in the same kind of container, signed
  * in with a made-up login, against a stand-in for the API and its token endpoint that refused every request with 401 (#6030).
  * In `login-expired` the stand-in refused the renewal itself (`invalid_grant`); in `login-401` it answered the renewal with a
- * 500, as a good login meets for a moment.
+ * 500, as a good login meets for a moment. From `claude -p` both, and `login-expired-pane` the same refusal in a Harness pane,
+ * whose words differ: the check reads the line's fields, never its words.
  *
  * `codex-five-hour.jsonl`: the last turn Codex 0.178.0 wrote on 2026-12-18 against a loopback stand-in that answered 429
  * `usage_limit_reached`, under a made-up login.
@@ -241,8 +242,10 @@ describe('a login that can no longer be renewed (#6030)', () => {
   /** The refused renewal's last line, changed by [change]. */
   const expired = (change: (row: Json) => void): string[] => edited(EXPIRED, ends, change)
 
-  it('is the refused renewal as Claude Code 2.1.357 writes it', () => {
-    expect(isLoginExpired(EXPIRED)).toBe(true)
+  it('is the refused renewal as Claude Code 2.1.357 writes it, in a pane and with -p, whatever its words', () => {
+    const pane = fixture('claude-2.1.357-login-expired-pane')
+    expect(JSON.parse(pane.at(-1)!).message.content[0].text).not.toBe(JSON.parse(EXPIRED.at(-1)!).message.content[0].text)
+    expect([isLoginExpired(EXPIRED), isLoginExpired(pane)]).toEqual([true, true])
   })
 
   it('is not the 401 the server passed on, as after a renewal that met a 500: the login may be good', () => {

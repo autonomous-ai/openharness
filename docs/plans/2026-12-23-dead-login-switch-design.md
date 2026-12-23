@@ -16,8 +16,9 @@ fake login (#6030, the stub comment):
 
 - Claude Code renews the login itself, and tries again, before it says `authentication_failed`. A refusal that passes
   never reached it (0 of 45 agents: refused once, a renewal landing mid-turn, three agents renewing at once).
-- A **refused renewal** (`invalid_grant`) ends at once. The transcript's error entry has no `apiErrorStatus`,
-  `apiErrorParams: {login_expired: true}`, and the words "OAuth session expired and could not be refreshed".
+- A **refused renewal** (`invalid_grant`) ends at once. The transcript's error entry has no `apiErrorStatus`, and
+  `apiErrorParams: {login_expired: true}`. Its words differ by mode: in a Harness pane "Login expired · Please run
+  /login", with `-p` "OAuth session expired and could not be refreshed". The check reads that structure, never the words.
 - A renewal that meets a **500, a 429, a timeout or no connection** ends in `authentication_failed` too, with a good
   login. Its entry has `apiErrorStatus: 401` and the server's words. So does a renewed token that is refused again.
 - The StopFailure hook says `authentication_failed` for both, and `claude auth status --json` says `loggedIn: true`
