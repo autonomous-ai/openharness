@@ -155,6 +155,17 @@ void main() {
       await tester.pump(kDoubleTapTimeout);
       controller.clearSelection();
       expect(held(), isFalse);
+
+      // The system can take a touch away mid-press.
+      final cancelled = await tester.startGesture(
+        cell(0, 97),
+        kind: PointerDeviceKind.touch,
+      );
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      await cancelled.cancel();
+      await tester.pump(kDoubleTapTimeout);
+      controller.clearSelection();
+      expect(held(), isFalse);
     });
 
     testWidgets('a drag whose start left a full scrollback selects nothing '
