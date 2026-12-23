@@ -18,7 +18,7 @@ import { gridUnavailable, type GridLaunchAnswer, type GridLaunchRequest } from '
 import { buildLaunchOverrides, type LaunchOverrides, type LaunchOverridesDeps, type LaunchOverridesResult, type LaunchSource } from '../../lib/launchOverrides.js'
 import type { ModelsPort } from '../api.js'
 import { EngineReadError, readerEngine } from '../../engines/worker/protocol.js'
-import { keptArgs, restartAnswer, type RestartAnswer, type RestartAsk } from '../../engines/worker/restartProtocol.js'
+import { askedVersion, keptArgs, restartAnswer, type RestartAnswer, type RestartAsk } from '../../engines/worker/restartProtocol.js'
 import { errorKind, hashOf, sid } from '../../lib/log.js'
 import { prepareInstructionWrites } from '../../scm/launch.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
@@ -182,7 +182,7 @@ export function createLaunchHelpers({ authority, prepareApiTools, launchOverride
     const started = performance.now()
     const took = () => `${Math.round(performance.now() - started)} ms`
     try {
-      const answer = await readRunning(engine, { sessionId, transcriptPath, cliVersion: session.cliVersion ?? null })
+      const answer = await readRunning(engine, { sessionId, transcriptPath, cliVersion: askedVersion(session.cliVersion) })
       // Its words become argv: checked here, where they are put in, whatever read them (cli/AGENTS.md, rule 5).
       if (!restartAnswer(engine, answer)) throw new EngineReadError('ENGINE_INVALID_REPLY')
       console.log(answer ? `[restart] ${sid(session.agentId)} keeps ${answer.rule} · ${effortOf(answer.args)} · ${took()}` : `[restart] ${sid(session.agentId)} keeps nothing · ${took()}`)

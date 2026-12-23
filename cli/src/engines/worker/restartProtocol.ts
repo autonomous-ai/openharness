@@ -36,6 +36,10 @@ export const RECORD_BYTES = 1024 * 1024
 
 const RULES: readonly unknown[] = ['command', 'auto', 'replies', 'thread'] satisfies Array<RestartAnswer['rule']>
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/
+/** An engine's version may carry a suffix (`0.181.0-alpha.2`, kit/runtime.ts parseVersion): the ask sends its leading
+ *  x.y.z, which the worker's VERSION takes, or null. */
+const LEADING = /^\d{1,4}\.\d{1,4}\.\d{1,6}(?!\d)/
+export const askedVersion = (version: string | null | undefined): string | null => LEADING.exec(version ?? '')?.[0] ?? null
 const modelShaped = (value: string): boolean => storedLaunchModel({ model: value, effort: null }) !== undefined
 const level = (efforts: ReadonlySet<string>) => (value: string): boolean => value !== 'auto' && efforts.has(value)
 const codexLevel = level(CODEX_EFFORTS)
