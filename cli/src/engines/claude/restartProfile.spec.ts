@@ -130,17 +130,27 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     expect(await read(on, null)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
   })
 
+  it('/effort ultracode off is a record of the level it stays at', async () => {
+    // 2.1.357's words, beside `Ultracode on (this session only):` in its binary. No ultra_effort_exit came after the on.
+    const off = again(through(EFFORT, 'Ultracode on').slice(-3), (r) => {
+      if (textOf(r).startsWith('<command-name>')) r.message.content = r.message.content.replace(/<command-args>[^<]*/, '<command-args>ultracode off')
+      if (textOf(r).startsWith('<local-command-stdout>')) r.message.content = '<local-command-stdout>Ultracode off. Effort stays high.</local-command-stdout>'
+    })
+    expect(await read(linked(through(EFFORT, 'Ultracode on'), off))).toEqual({ args: ['--effort', 'high'], rule: 'command' })
+  })
+
   it('an ultracode ended by ultra_effort_exit passes max', async () => {
     const ended = linked(through(EFFORT, 'Ultracode on'), [{ ...EXIT, uuid: fresh() }])
     expect(await read(ended)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
     expect(await read(linked(ended, turn('low')))).toEqual({ args: ['--effort', 'max'], rule: 'command' })
   })
 
-  it('auto with replies since: their most common level; with none: no effort', async () => {
+  it('auto with replies since: their most common level; with none: an answer with no --effort, not null', async () => {
     expect(await read(AUTO)).toEqual({ args: ['--effort', 'medium'], rule: 'auto' })
     expect(await read(linked(AUTO, turn('high'), turn('low'), turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'auto' })
-    // The xhigh reply before it is not looked for: auto removed that level.
-    expect(await read(through(AUTO, 'Effort level set to auto'))).toBeNull()
+    // The xhigh reply before it is not looked for: auto removed that level. The file decided the model's default, so the
+    // answer passes no --effort and the restart drops the launch's own level.
+    expect(await read(through(AUTO, 'Effort level set to auto'))).toEqual({ args: [], rule: 'auto' })
   })
 
   it('a /model newer than the last reply names the model, by its args or the picker\'s exact name; another name, none', async () => {
@@ -161,6 +171,21 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     expect(await read(typed)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
   })
 
+  it('a typed /model whose output does not confirm it is no record: it reads further back', async () => {
+    // S1's `/model sonnet`, answered with a refusal (its tail as 2.1.357's binary holds it) or with the picker's "Kept".
+    const refused = (words: string) => edited(through(S1, 'Set model to `Sonnet 5.6`'), (r) => textOf(r).includes('Set model to `Sonnet 5.6`'), (r) => {
+      r.message.content = `<local-command-stdout>${words}</local-command-stdout>`
+    })
+    expect(await read(refused('"sonnet" is not a recognized model id.'))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    expect(await read(refused('Kept model as `Sonnet 5.6`'))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    // An older confirmed /model, still newer than the last reply, names the model.
+    const older = linked(through(S1, 'Set model to `Sonnet 5.6`'), again(through(S1, 'Set model to `Sonnet 5.6`').slice(-3), (r) => {
+      if (textOf(r).startsWith('<command-name>')) r.message.content = r.message.content.replace('<command-args>sonnet', '<command-args>haiku')
+      if (textOf(r).startsWith('<local-command-stdout>')) r.message.content = '<local-command-stdout>"haiku" is not a recognized model id.</local-command-stdout>'
+    }))
+    expect(await read(older)).toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
+  })
+
   it('a /model older than the last reply names none', async () => {
     expect(await read(S1)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
     // `/model haiku`, then a reply on haiku: Claude Code keeps the reply's model.
@@ -176,6 +201,16 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     expect(await read(linked(turn('medium'), turn('medium'), turn('xhigh', { ultrathink: true }), turn('xhigh', { ultrathink: true }),
       turn('max', { skill: true }), turn('max', { skill: true }), turn('max', { skill: true }), turn('high'))))
       .toEqual({ args: ['--effort', 'medium'], rule: 'replies' })
+  })
+
+  it('a skill the model calls mid-turn leaves its turn in; only a typed skill command or an ultrathink leaves it out', async () => {
+    // Harness's own agents call a skill (dial, superpowers) in most turns: 2.1.357 writes the same isMeta record for it.
+    const midSkill = (level: string): Rec[] => {
+      const [prompt, ...replies] = turn(level)
+      const meta = SKILL.find((r) => r.isMeta === true)!
+      return [prompt, { ...structuredClone(meta), uuid: fresh(), promptId: prompt.promptId }, ...replies]
+    }
+    expect(await read(linked(turn('high'), ...Array.from({ length: 5 }, () => midSkill('xhigh'))))).toEqual({ args: ['--effort', 'xhigh'], rule: 'replies' })
   })
 
   it('a reply\'s records count once', async () => {
