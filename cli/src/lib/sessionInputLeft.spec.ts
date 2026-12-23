@@ -9,6 +9,7 @@ const ok = { state: 'succeeded', dispatch: 'executed', value: undefined } as unk
 const waiting: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
 const waits = 'Codex\'s screen could not be read, so your message waits in its prompt. It is sent once the screen can be read.'
 const still = 'Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.'
+const stillOpen = 'Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal first.'
 
 /** The first message typed has its Enter held back; `look` says what becomes of it. */
 function setup(over: Partial<SessionInputDeps> = {}) {
@@ -74,7 +75,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     const t = setup()
     t.controller.submit('s1', 'first')
     await pass(PANE_WAIT_MAX_MS + 2_000)
-    expect(t.told()).toEqual([waits, still])
+    expect(t.told()).toEqual([waits, stillOpen])
     const looks = t.look.mock.calls.length
     expect(looks).toBe(PANE_WAIT_MAX_MS / 1_000)
     await pass(30 * 60_000)
@@ -89,7 +90,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.submit('s1', 'second')
     await pass(0)
     expect(t.typed()).toEqual(['first', 'second'])
-    expect(t.told()).toEqual([waits, still])
+    expect(t.told()).toEqual([waits, stillOpen])
     expect(vi.getTimerCount()).toBeLessThanOrEqual(1)
     t.controller.forget('s1')
   })

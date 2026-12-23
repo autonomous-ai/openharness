@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
-import { messageBehindText, messageHoldText } from '../lib/messageHolds.js'
+import { messageBehindText, messageHoldText, messageStillWaitsText, messageWaitsText } from '../lib/messageHolds.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -561,6 +561,26 @@ describe('the two routes into one box', () => {
       expect(r.t.sent).toEqual(['the first ask', 'one more'])
       r.input.forget('a1'); r.deviceInput.forget('a1')
     })
+  })
+
+  // Told to press Enter there after three minutes, the person would have allowed the command.
+  it('behind an open dialog, nobody is told to press Enter; past it, words only the person can send say so', async () => {
+    const r = build('claude')
+    r.whileTyping(() => { r.t.dialog = permission })
+    r.input.submit('a1', 'the first ask')
+    r.input.submit('a1', 'by delivery', 'd1')
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    r.whileTyping()
+    expect(r.said).toEqual([messageWaitsText('claude', 'permission_open'), messageStillWaitsText('claude', true)])
+    r.input.cancel('a1')
+    await pass(PANE_WAIT_MAX_MS + 5_000)
+    expect(r.said.slice(2)).toEqual([messageBehindText('claude', true)])
+    r.t.dialog = null
+    r.input.onTurnEnded('a1')
+    await pass(1_000)
+    expect(r.said.slice(3)).toEqual([messageBehindText('claude')])
+    expect(r.t).toMatchObject({ box: 'the first ask', sent: [], keys: ['C-c'] })
+    r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 
   it('one the engine never took is kept, and its Enter goes before the next message', async () => {
