@@ -88,7 +88,7 @@ class AgentAccountState {
   /// Its background commands can't be counted on its computer (Windows), so a Now says it stops them, with no count.
   final bool uncounted;
 
-  /// A switch was made at once: the agent's turn was stopped for it, and it rests at its prompt.
+  /// A switch was made at once: the agent's turn was stopped for it, and it is told to go on (#5926).
   final bool stoppedTurn;
 
   /// The background commands still running after a switch made at once.
@@ -118,7 +118,7 @@ class AgentAccountState {
     if (show == null || said != null && why == null) return null;
     // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
     // release's daemon sends none; an older one's is none here too, wherever it runs.
-    // One a Now made stays: the agent rests at its prompt, as its turn was stopped (#5869).
+    // One a Now made stays: its turn was stopped (#5869).
     if (show == AgentAccountShow.moved &&
         why == null &&
         value['stoppedTurn'] != true)
@@ -376,6 +376,7 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.unknownLine,
     this.sameAs,
     this.made = true,
     this.agents,
@@ -425,6 +426,10 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// Why its computer couldn't check the sign-in, in that computer's words, while [state] is unknown (#6006). Null: it has
+  /// no reason to give, or a CLI too old to say one.
+  final String? unknownLine;
+
   /// The first account in the list that is the same one.
   final String? sameAs;
 
@@ -462,6 +467,7 @@ class EngineAccount {
     limitedUntil: limitedUntil,
     usage: usage,
     usageUnavailable: usageUnavailable,
+    unknownLine: unknownLine,
     sameAs: sameAs,
     made: made,
     agents: agents,
@@ -497,6 +503,7 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage.listFrom(value['usage']),
       usageUnavailable: value['usageUnavailable'] == true,
+      unknownLine: _text(value['unknownLine']),
       sameAs: _text(value['sameAs']),
       made: value['made'] != false,
       agents: value['agents'] is List

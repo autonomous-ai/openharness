@@ -119,10 +119,11 @@ describe('the automatic setting', () => {
   describe('at a stop that has a destination', () => {
     beforeEach(() => { automatic.on(true) })
 
-    it('switches that agent with its stop, to the next account, and never ends its background commands', async () => {
+    // Its background commands are the switch's to end (switcher.ts, #5926): none is agreed to here.
+    it('switches that agent with its stop, to the next account', async () => {
       const stop = stopOf('a')
       automatic.stop(row('a'), stop)
-      expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop, to: null, by: 'auto', mayEnd: 0 }])
+      expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop, to: null, by: 'auto' }])
       expect(automatic.left('claude')).toBe(1)
       expect(automatic.left('codex')).toBe(0)
       await done()
@@ -171,7 +172,7 @@ describe('the automatic setting', () => {
       agents = [on('a'), on('b'), on('c', L), on('d', K, { engine: 'codex' })]
       cools()
       await settle()
-      expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop: null, to: null, by: 'auto', mayEnd: 0 }])
+      expect(asked.map(({ want }) => want)).toEqual([{ row: row('a'), stop: null, to: null, by: 'auto' }])
       expect(automatic.left('claude')).toBe(2)
       await done()
       expect(open().map(({ want }) => want.row.agentId)).toEqual(['b'])
@@ -324,7 +325,7 @@ describe('the automatic setting', () => {
       agents = [on('x', K, { engine: 'codex' }), on('y', K, { engine: 'codex' })]
       const stop = stopOf('x', { engine: 'codex' })
       automatic.stop(row('x', { engine: 'codex' }), stop)
-      expect(asked.map(({ want }) => want)).toEqual([{ row: row('x', { engine: 'codex' }), stop, to: null, by: 'auto', mayEnd: 0 }])
+      expect(asked.map(({ want }) => want)).toEqual([{ row: row('x', { engine: 'codex' }), stop, to: null, by: 'auto' }])
       await done()
       cools(limit({ engine: 'codex' }))
       await settle()

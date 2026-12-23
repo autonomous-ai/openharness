@@ -7,6 +7,7 @@ import type { AgentLaunch } from '../lib/registry.js'
 import type { EngineLiveness } from '../lib/paneEngineProcess.js'
 import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
 import { isOpenclawLocalStopped, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
+import { cutText, shownOneLine } from '../lib/cleanText.js'
 import { engineName } from '../messages/model.js'
 import type { AgentAccount } from './agentAccounts.js'
 import type { Ledger, LedgerMember } from './ledger.js'
@@ -338,4 +339,10 @@ export function cloudTurn(messages: ReadonlyArray<{ from?: unknown; text?: unkno
   return { ask: text(messages[start].text) || null, answer, tools: 0, answered: !!answer }
 }
 
-export const clip = (value: string, max: number): string => (value.length > max ? `${value.slice(0, max - 1)}…` : value)
+/** A harness's name as text output shows it, on one line (`shownOneLine`); its id's start where nothing is left of it,
+ *  as for one with no name. Only for what is read: a name is matched and addressed as it was sent. */
+export const shownName = (name: string | null | undefined, id: string): string => shownOneLine(name ?? '') || id.slice(0, 8)
+
+/** [value] at most [max] long, its end an ellipsis when cut. The cut never splits a surrogate pair (`cutText`): half of
+ *  one is no text. */
+export const clip = (value: string, max: number): string => (value.length > max ? `${cutText(value, max - 1)}…` : value)

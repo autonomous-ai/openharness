@@ -40,13 +40,13 @@ function writeLinkedPaths(paths: Set<string>): void {
 }
 
 /** Link a folder as a Claude profile, persisted on this machine so it survives future requests. */
-export async function linkClaudeProfile(path: string, machineId: string): Promise<{ profile: ClaudeProfile } | ClaudeProfileError> {
+export async function linkClaudeProfile(path: string): Promise<{ profile: ClaudeProfile } | ClaudeProfileError> {
   const resolved = await realFolder(path)
   if (typeof resolved !== 'string') return resolved
   const linked = linkedPathsToChange()
   linked.add(path)
   writeLinkedPaths(linked)
-  return { profile: profileFor(machineId, path, resolved, accountHome()) }
+  return { profile: profileFor(path, resolved, accountHome()) }
 }
 
 /** Take a folder off the list, by the text it is listed as (the path as it was linked). With none, the list is not written. */
@@ -92,7 +92,7 @@ async function found(home: string, environment: NodeJS.ProcessEnv): Promise<stri
  */
 export async function listClaudeProfiles(
   observedPaths: readonly string[] = [],
-  options: { home?: string; environment?: NodeJS.ProcessEnv; machineId: string },
+  options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
 ): Promise<ClaudeProfile[]> {
   const home = options.home ?? accountHome()
   const linked = [...readLinkedPaths()], named = await found(home, options.environment ?? process.env)
@@ -105,11 +105,11 @@ export async function listClaudeProfiles(
     const resolved = await realFolder(candidate)
     // De-duplicated by the real folder; the path kept is the first one given.
     if (typeof resolved === 'string' && resolved !== defaultReal && !profiles.has(resolved)) {
-      profiles.set(resolved, profileFor(options.machineId, candidate, resolved, home))
+      profiles.set(resolved, profileFor(candidate, resolved, home))
     }
   }
   const others = [...profiles.values()].sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()) || a.path.localeCompare(b.path))
-  return [profileFor(options.machineId, home, defaultReal, home, true), ...others]
+  return [profileFor(home, defaultReal, home, true), ...others]
 }
 
 /**
@@ -117,10 +117,10 @@ export async function listClaudeProfiles(
  * reported id, or for Codex the id of the default home's path, which a native Codex launch once reported.
  */
 function namesDefaultAccount(
-  engine: 'claude' | 'codex', id: string, machineId: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
+  engine: 'claude' | 'codex', id: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
 ): boolean {
-  return id === 'default' || id === profileId(machineId, engine, 'default')
-    || (engine === 'codex' && id === profileId(machineId, engine, defaultCodexHome(options.home, options.environment)))
+  return id === 'default' || id === profileId(engine, 'default')
+    || (engine === 'codex' && id === profileId(engine, defaultCodexHome(options.home, options.environment)))
 }
 
 /**
@@ -128,12 +128,12 @@ function namesDefaultAccount(
  * older backend sends, or its reported id), a path for a profile this machine still has, null for an unknown or gone one.
  */
 export async function profileHome(
-  engine: string, id: string, machineId: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
+  engine: string, id: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
 ): Promise<string | 'default' | null> {
   if (engine !== 'claude' && engine !== 'codex') return null
-  if (namesDefaultAccount(engine, id, machineId, options)) return 'default'
-  if (engine === 'claude') return (await listClaudeProfiles([], { ...options, machineId })).find((p) => p.id === id)?.path ?? null
+  if (namesDefaultAccount(engine, id, options)) return 'default'
+  if (engine === 'claude') return (await listClaudeProfiles([], options)).find((p) => p.id === id)?.path ?? null
   const discovery = options.home ? { home: options.home, environment: (options.environment ?? {}) as Record<string, string> } : undefined
-  return (await listCodexProfiles([], discovery)).profiles.find((p) => profileId(machineId, 'codex', p.path) === id)?.path ?? null
+  return (await listCodexProfiles([], discovery)).profiles.find((p) => profileId('codex', p.path) === id)?.path ?? null
 }
 

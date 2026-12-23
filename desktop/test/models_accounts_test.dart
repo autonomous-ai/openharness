@@ -36,12 +36,11 @@ String _folder(String name) => '/made/up/$name';
 /// Codex's own folder, which the row of every Codex agent names, also on System default.
 const _codexHome = '/made/up/.codex';
 
-String _id(String name, {String on = 'studio', String engine = 'claude'}) =>
-    swarmProfileId(on, engine, name == 'default' ? name : _folder(name));
+String _id(String name, {String engine = 'claude'}) =>
+    accountId(engine, name == 'default' ? name : _folder(name));
 
 _Json _account(
   String folder, {
-  String on = 'studio',
   String engine = 'claude',
   int? number,
   String? name,
@@ -54,7 +53,7 @@ _Json _account(
   final now = DateTime.now();
   int at(Duration from) => now.add(from).millisecondsSinceEpoch;
   return {
-    'id': _id(folder, on: on, engine: engine),
+    'id': _id(folder, engine: engine),
     'key': key ?? '$engine-$folder',
     'number': number,
     'name': name,
@@ -370,7 +369,7 @@ class _Window {
     String? session,
     _Json? says,
   }) async {
-    final its = _id(account, on: on.machineId, engine: engine);
+    final its = _id(account, engine: engine);
     on.openedOn[id] =
         [...on.claude, ...on.codex].any((each) => each['id'] == its)
         ? its
@@ -413,24 +412,15 @@ class _Window {
       .evaluate()
       .isNotEmpty;
 
-  String idOf(
-    String account, {
-    String on = 'studio',
-    String engine = 'claude',
-  }) => 'model:account:$engine:${_id(account, on: on, engine: engine)}';
+  String idOf(String account, {String engine = 'claude'}) =>
+      'model:account:$engine:${_id(account, engine: engine)}';
 
-  Finder row(
-    String account, {
-    String on = 'studio',
-    String engine = 'claude',
-  }) => find.byKey(ValueKey(idOf(account, on: on, engine: engine)));
+  Finder row(String account, {String engine = 'claude'}) =>
+      find.byKey(ValueKey(idOf(account, engine: engine)));
 
   /// The words of a row, from left to right.
-  List<String> said(
-    String account, {
-    String on = 'studio',
-    String engine = 'claude',
-  }) => words(row(account, on: on, engine: engine));
+  List<String> said(String account, {String engine = 'claude'}) =>
+      words(row(account, engine: engine));
 
   List<String> words(Finder within) => [
     for (final text in tester.widgetList<RichText>(
@@ -540,9 +530,7 @@ void main() {
       'Models alone lists this computer\'s, and marks the ones new agents start on',
       (tester) async {
         final studio = _studio();
-        final book = _Computer('book', [
-          _account('default', on: 'book', used: 40),
-        ]);
+        final book = _Computer('book', [_account('default', used: 40)]);
         final window = _Window(tester, [studio, book]);
         await window.openAgent(book, account: 'work');
         await window.show();
@@ -713,14 +701,41 @@ void main() {
     });
 
     testWidgets(
+      'a Codex account its computer couldn\'t check says why, as its computer does',
+      (tester) async {
+        const why =
+            "Codex may be waiting for keychain access. Allow it, then refresh.";
+        final studio = _studio()
+          ..codex.addAll([
+            {
+              ..._account(
+                'stuck',
+                engine: 'codex',
+                number: 5,
+                state: 'unknown',
+              ),
+              'unknownLine': why,
+            },
+            _account('plain', engine: 'codex', number: 6, state: 'unknown'),
+          ]);
+        final window = _Window(tester, [studio]);
+        await window.show();
+        await window.openModels();
+        expect(window.said('stuck', engine: 'codex').last, why);
+        expect(
+          window.said('plain', engine: 'codex').last,
+          "Couldn't check the sign-in",
+        );
+      },
+    );
+
+    testWidgets(
       'an account\'s newest reading counts, whichever computer took it',
       (tester) async {
         final studio = _Computer('studio', [
           _account('default', used: 20, read: const Duration(hours: 1)),
         ]);
-        final book = _Computer('book', [
-          _account('default', on: 'book', used: 61),
-        ]);
+        final book = _Computer('book', [_account('default', used: 61)]);
         final window = _Window(tester, [studio, book]);
         await window.openAgent(studio);
         await window.show();
@@ -734,25 +749,22 @@ void main() {
     ) async {
       final studio = _studio();
       final book = _Computer('book', [
-        _account('default', on: 'book', used: 40, key: 'another'),
-        _account('lab', on: 'book', number: 2, name: 'Lab', used: 12),
+        _account('default', used: 40, key: 'another'),
+        _account('lab', number: 2, name: 'Lab', used: 12),
       ]);
       final window = _Window(tester, [studio, book]);
       await window.openAgent(book, account: 'lab');
       await window.show();
       await window.openChip(on: 'book');
-      expect(
-        window.said('default', on: 'book').last,
-        '40% used · resets in 3h 0m',
-      );
-      expect(window.said('lab', on: 'book').first, '●');
+      expect(window.said('default').last, '40% used · resets in 3h 0m');
+      expect(window.said('lab').first, '●');
       expect(window.accountRows, 2);
     });
 
     testWidgets('someone else\'s pane lists no accounts', (tester) async {
       final studio = _studio();
       final grace = _Computer('book', [
-        _account('default', on: 'book', used: 40),
+        _account('default', used: 40),
       ], owner: 'Grace');
       final window = _Window(tester, [studio, grace]);
       await window.openAgent(grace);
@@ -1023,20 +1035,20 @@ void main() {
     testWidgets('a pane on another computer is switched there', (tester) async {
       final studio = _studio();
       final book = _Computer('book', [
-        _account('default', on: 'book', used: 40),
-        _account('lab', on: 'book', number: 2, name: 'Lab', used: 12),
+        _account('default', used: 40),
+        _account('lab', number: 2, name: 'Lab', used: 12),
       ]);
       final window = _Window(tester, [studio, book]);
       await window.openAgent(book);
       await window.show();
       await window.openChip(on: 'book');
-      await window.tap(window.row('lab', on: 'book'));
+      await window.tap(window.row('lab'));
       await window.tap(window.button('Switch this pane'));
       expect(studio.asked, isEmpty);
       expect(book.asked, [
         [
           'accounts_switch',
-          {'agentId': 'a1', 'to': _id('lab', on: 'book')},
+          {'agentId': 'a1', 'to': _id('lab')},
         ],
       ]);
     });

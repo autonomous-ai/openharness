@@ -13,7 +13,7 @@ import type { AccountState, SwitchRecord } from '../../src/accounts/types.js'
 import { harnessPath } from '../../src/config/harnessHome.js'
 import { LocalClient } from './client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './daemon.js'
-import { defaultHome, enginesOf, resumesOf, timesSaid, transcriptOf, type Home, type HomeEngine } from './movedHomes.js'
+import { defaultHome, enginesOf, resumesOf, saidIn, timesSaid, transcriptOf, type Home, type HomeEngine } from './movedHomes.js'
 
 export type Json = Record<string, any>
 export const ENGINES: readonly HomeEngine[] = ['claude', 'codex']
@@ -264,8 +264,11 @@ export class Switching {
   /** That account by its name, whatever the agent does: the answer, at once. */
   pick(to: 'a' | 'b' = 'b'): Promise<Json> { return this.on.window.request('accounts_switch', { agentId: this.id, to: this.on.ids[to] }) }
 
-  /** How many times the conversation in that folder has the switch's own message. */
-  told(at: Home): number { return timesSaid(this.on.engine, at, this.sessionId, MESSAGE) }
+  /** How many times the conversation in that folder has the switch's own message, with what it may add of the background
+   *  commands (#5926): after a process that ended meanwhile, that they may have stopped. */
+  told(at: Home): number {
+    return saidIn(this.on.engine, at, this.sessionId).filter((text) => text === MESSAGE || text.startsWith(`${MESSAGE} `)).length
+  }
 
   /** The switch is over, and the agent goes on in folder [at] alone: one engine, in its pane and its conversation, with
    *  [messages] of the switch's own in all, and one more turn of the person's there. No copy is left half made, and the account

@@ -1056,17 +1056,21 @@ void main() {
       String state = 'in',
       DateTime? limitedUntil,
       bool usageUnavailable = false,
+      String? unknownLine,
     }) {
       final account = EngineAccounts.listFrom(
         FakeAccounts({
           'claude': [
-            accountJson(
-              'a',
-              state: state,
-              limitedUntil: limitedUntil,
-              usage: usage,
-              usageUnavailable: usageUnavailable,
-            ),
+            {
+              ...accountJson(
+                'a',
+                state: state,
+                limitedUntil: limitedUntil,
+                usage: usage,
+                usageUnavailable: usageUnavailable,
+              ),
+              'unknownLine': ?unknownLine,
+            },
           ],
         }).list,
         _now,
@@ -1140,6 +1144,17 @@ void main() {
       expect(line(const [], state: 'missing'), 'Folder not found');
       expect(line(const [], state: 'apiKey'), 'Uses an API key');
       expect(line(const [], state: 'unknown'), "Couldn't check the sign-in");
+    });
+
+    test('says why its computer couldn\'t check it, in its computer\'s words (#6006)', () {
+      const why =
+          "Codex may be waiting for keychain access. Allow it, then refresh.";
+      expect(line(const [], state: 'unknown', unknownLine: why), why);
+      expect(
+        line([windowJson(61, at: _ago(minute))], unknownLine: why),
+        '61% used',
+        reason: 'it is signed in',
+      );
     });
   });
 

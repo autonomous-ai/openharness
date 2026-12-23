@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
@@ -41,7 +42,6 @@ const { fakeEngineShim } = await import('../../e2e/harness/daemon.js' as string)
 }
 
 const ENGINES = ['claude', 'codex'] as const
-const MACHINE = 'machine-1'
 const EMAIL = 'someone@example.invalid'
 const VARIABLE = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' } as const
 const SYSTEM_PATH = process.platform === 'win32' ? [dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')] : ['/usr/bin', '/bin']
@@ -105,11 +105,11 @@ function install(engine: AccountEngine, script: string): void {
   writeFileSync(join(root, 'bin', `${engine}.cmd`), shim.replace('node_modules\\@openai\\codex\\bin\\codex.js', `${engine}.js`))
 }
 
-const newStore = (): AccountStore => createAccountStore(data, { machineId: MACHINE, now: Date.now, home, env: async () => ({}) })
+const newStore = (): AccountStore => createAccountStore(data, { now: Date.now, home, env: async () => ({}) })
 
 /** The lists' answer to a link, by the code they link with. */
 async function link(engine: AccountEngine, path: string) {
-  const linked = engine === 'claude' ? await linkClaudeProfile(path, MACHINE) : await linkCodexProfile(path)
+  const linked = engine === 'claude' ? await linkClaudeProfile(path) : await linkCodexProfile(path)
   return 'error' in linked ? linked : { path: 'profile' in linked ? linked.profile.path : linked.path }
 }
 /** And to an unlink. */
@@ -356,7 +356,7 @@ describe('a folder made', () => {
 it('the 33rd account of an engine is too many: nothing is made and nothing is linked', async () => {
   for (let i = 1; i <= 31; i++) {
     mkdirSync(join(root, `linked-${i}`))
-    await linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
+    await linkClaudeProfile(join(root, `linked-${i}`))
   }
   const service = folders()
   const answers = await Promise.all([service.make('claude', 'one'), service.make('claude', 'two')])
@@ -673,6 +673,40 @@ describe('at a start, what an earlier release left (#5896)', () => {
     expect([listed('claude', account.home), store.removedFolders()]).toEqual([false, []])
     expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 0'])
   }, SLOW)
+
+  // An earlier release in the core's process, as on Windows, stored each id with the core's machine id (#5962): the look
+  // before a start's removals gives each folder it finds its id now, a removed one's too, and one it doesn't find keeps
+  // the stored id, by which its record goes all the same. A setup record goes by whichever id the account had.
+  describe.each<[string, (folder: string) => void, string[]]>([
+    ['its folder there', () => {}, ['[accounts] account ids moved · 3', '[accounts] claude old removals finished · 1 · kept 0']],
+    ['its folder left under its private name', (folder) => renameSync(folder, join(dirname(folder), '.removing-1-0123456789abcdef')),
+      ['[accounts] claude old removals back at their path · 1', '[accounts] account ids moved · 3', '[accounts] claude old removals finished · 1 · kept 0']],
+    ['its folder gone', (folder) => rmSync(folder, { recursive: true }),
+      ['[accounts] account ids moved · 2', '[accounts] claude old removals finished · 1 · kept 0']],
+  ])('a removed record stored under an id with a machine id, %s', (_, leave, said) => {
+    it('is finished whole, and its number is not given again', async () => {
+      const account = await made()
+      rmSync(join(account.home, 'fake-account.json'))
+      const record = setupRecord(account)
+      mkdirSync(dirname(record))
+      writeFileSync(record, '{"files":{},"merged":{}}')
+      await store.remove(account.id)
+      leave(account.home)
+      // As that release wrote them: every id with the machine id, and no number of its own.
+      const old = (engine: AccountEngine, path: string) => createHash('sha256').update(`machine-1:${engine}:${path}`).digest('hex').slice(0, 16)
+      const file = join(data, 'accounts.json'), { lastNumbers: _numbers, ...kept } = JSON.parse(readFileSync(file, 'utf8'))
+      for (const folder of kept.folders) folder.id = old(folder.engine, folder.home ?? 'default')
+      writeFileSync(file, JSON.stringify(kept), { mode: 0o600 })
+      renameSync(record, setupRecord({ ...account, id: old('claude', account.home) }))
+      store = newStore()
+      logged = []
+      await folders().finishRemovals(NONE, STAYS)
+      expect(logged).toEqual(said)
+      expect([there('claude'), listed('claude', account.home), store.removedFolders(), readdirSync(dirname(record))]).toEqual([[], false, [], []])
+      const next = await folders().make('claude', 'next')
+      expect(next).toMatchObject({ account: { home: join(places('claude'), '2') } })
+    }, SLOW)
+  })
 
   // A link put in its place: beside it, still in Harness's folder, it is one Harness made; elsewhere, it is the person's now.
   it.each<[string, () => string]>([['beside it', () => join(places('claude'), 'moved')], ['elsewhere', () => join(root, 'moved')]])(
@@ -1909,7 +1943,7 @@ describe('is counted as it ends (#5944)', () => {
   it('an add with 32 already: too_many', async () => {
     for (let i = 1; i <= 32; i++) {
       mkdirSync(join(root, `linked-${i}`))
-      await linkClaudeProfile(join(root, `linked-${i}`), MACHINE)
+      await linkClaudeProfile(join(root, `linked-${i}`))
     }
     expect(await counting().make('claude', 'c1')).toEqual({ error: 'TOO_MANY' })
     expect(counts).toEqual(['claude too_many'])

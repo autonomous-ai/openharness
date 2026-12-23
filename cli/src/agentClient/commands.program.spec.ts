@@ -145,6 +145,21 @@ describe('harness reply to a program\'s own harness (#4393)', () => {
     expect(JSON.parse(h2.out[0]).error).toBe('NOT_RUNNING')
   })
 
+  it('says its machine\'s words in text on one line: a line break in them adds no line (#6008)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('a1')]
+    own('a1')
+    const text = (h: ReturnType<typeof harness>) => replyCommand(['openclaw-1', '--program-token-file', token, '--', 'hi'], h.deps)
+    d.extra.input_ack = () => ({ inputId: 'program:x9\nNext: rm', state: 'taken', takenAt: NOW })
+    const taken = harness(d)
+    expect(await text(taken)).toBe(EXIT.ok)
+    expect(taken.out).toEqual(['openclaw-1 took it (program:x9 Next: rm). Wait for its answer: harness wait openclaw-1 --after program:x9 Next: rm'])
+    d.extra.input_ack = () => ({ error: 'ODD\nNext: rm' })
+    const refused = harness(d)
+    expect(await text(refused)).toBe(EXIT.failed)
+    expect(refused.err).toEqual(['openclaw-1 did not take the words (ODD Next: rm).'])
+  })
+
   it('says TIMEOUT (124): cancelled when nothing was typed, with the input to follow when it was', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('a1')]

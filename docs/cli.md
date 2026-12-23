@@ -321,13 +321,15 @@ for a harness that stands at a limit. `--next <claude|codex>` gives the one acco
 limit (below), for you, for the harness `--for` names, or for a new one. It moves nothing and keeps no place; with none
 that has room it says the first reset and exits 1. An account the person paused says `paused` first on its line, and
 `--next` never gives one: where only paused ones are left, it says so, with the first reset if there is one, and exits 1.
+An account whose sign-in is unknown says the machine's own reason when it has one (`unknownLine`): on a Mac, a Codex
+check that Harness ended says it may be waiting for keychain access.
 `harness accounts --help` ends with the guide for agents: heavy work, a limit, every account spent, a paused account,
 several agents. The skill has the same.
 
 ```
 {"you", "machines": [{"machine", "current", "state": "ok" | "unreachable" | "unsupported" | "refused" | "failed" | "not_asked",
   "detail"?, "engines"?: [{"engine", "accounts": [{"label", "state", "fiveHour", "week", "readAt", "limited", "limitedModels",
-  "agents", "moreAgents", "newAgents", "yours", "paused"?: true}]}]}], "otherMachines"?, "next"}
+  "agents", "moreAgents", "newAgents", "yours", "paused"?: true, "unknownLine"?}]}]}], "otherMachines"?, "next"}
 {"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM", "paused"?: true}     with --next
 ```
 
@@ -344,8 +346,8 @@ unless that one is at its limit. The person always may, and their switch goes fi
 
 `--now` (`now: true`) stops another agent's turn, as Esc does, with the background commands it runs as it is asked, and
 switches it at once, as the Now on its row does: `reviewer: stopped its turn, now on Work · same conversation · stopped 2
-commands`. The stopped turn and its partial answer stay in the conversation, and nothing is typed for it after: it waits for
-a message. A command that didn't stop is said by its count. A switch of it already waiting for its turn stops that turn, and
+commands`. The stopped turn and its partial answer stay in the conversation, and it is told to go on, as at a limit, with the
+background commands that stopped named (#5926). A command that didn't stop is said by its count. A switch of it already waiting for its turn stops that turn, and
 a Now pressed meanwhile is the same one. One that started more commands since, or whose pane didn't take the Esc, goes on
 waiting. It is never for the agent that asks: its own switch happens when its turn ends.
 
@@ -586,9 +588,9 @@ engine's normal login. Each has a folder of its own, which the engine is given a
 one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
 `accounts_remove`, to the computer's owner alone; the Desktop shows them in Settings ▸ Accounts. Removing an account
 signs a folder Harness made out with the engine's own logout, then deletes it. Each link in it goes, never what it leads
-to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions` and
-`archived_sessions`, and the conversations of agents that could not move to System default. A folder the person linked is
-never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
+to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions`,
+`archived_sessions` and `harness-kept`, and the conversations of agents that could not move to System default. A folder the
+person linked is never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
 Each row of `accounts_list` says which it is (`made`), so the Desktop's Remove says what goes. Every text the folder is
 listed by leaves the list, and the number of a folder Harness made is never given to another: the next account made has
 a new folder and a new id, and a request naming the removed one's id answers `NOT_FOUND`.

@@ -365,6 +365,14 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     ])
   })
 
+  it('in watch, its account lines say its name as it is: no bidi override or zero-width mark (#6008)', async () => {
+    const p = place(where)
+    p.bob.frames = p.bob.frames.map((f) => ({ ...f, name: 'b\u202Eob\u200B' }))
+    const text = await watch(p, moved(p))
+    expect(text.out.map((line) => line.replace(/:\d\dZ /, ' '))).toContain('14:00 bob: switched: Personal to Work, automatically')
+    for (const line of [...text.out, ...text.err]) expect(line).not.toMatch(/[\u200B\u202E]/)
+  })
+
   /** The same once its switch has stood behind others from [from] until 4 minutes in. */
   const queuedThen = (p: Place, by: SwitchBy, from: number): Record<number, () => void> => ({
     [from]: () => { p.bob.service.tell('bob', null, { ...p.bob.service.agents.get('bob'), switching: { to: 'Work', by, waits: 'queue' } }) },

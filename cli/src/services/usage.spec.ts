@@ -202,7 +202,7 @@ describe('the usage service', () => {
 
   describe('usage_read: each window of the last report, for the accounts', () => {
     const W = 'a'.repeat(16), X = 'b'.repeat(16)
-    const defaultOf = (engine: 'claude' | 'codex') => profileId('machine-1', engine, 'default')
+    const defaultOf = (engine: 'claude' | 'codex') => profileId(engine, 'default')
     /** What the accounts keep (accounts/store.ts) of who each folder is signed in as. */
     const keys = (folders: Array<{ id: string; key: string; keySince?: number }>) =>
       writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ folders }))
@@ -232,8 +232,8 @@ describe('the usage service', () => {
       it('an added account in its own folder', async () => {
         const work = join(realpathSync(dataDir), 'work')
         mkdirSync(work)
-        await linkClaudeProfile(work, 'machine-1')
-        const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
+        await linkClaudeProfile(work)
+        const store = createAccountStore(dataDir, { now: () => NOW, home: emptyHome, env: async () => ({}) })
         const { id } = await store.add('claude', work)
         const { requests, deps } = usage({ claude: said() })
         expect(await requests.usage_read!({ profile: { engine: 'claude', id } }, ASKER)).toEqual({ providers: [expect.objectContaining({ outcome: 'answered' })] })
@@ -569,10 +569,26 @@ describe('the usage service', () => {
       ((await requests.usage_read!({ profile: { engine, id } }, ASKER)) as { providers: Array<{ provider: string }> }).providers.map(p => p.provider)
     expect(await providers('claude', 'default')).toEqual(['claude'])
     expect(await providers('codex', 'default')).toEqual(['codex'])
-    expect(await providers('claude', profileId(core.daemon.machineId(), 'claude', 'default'))).toEqual(['claude'])
-    expect(await providers('codex', profileId(core.daemon.machineId(), 'codex', 'default'))).toEqual(['codex'])
+    expect(await providers('claude', profileId('claude', 'default'))).toEqual(['claude'])
+    expect(await providers('codex', profileId('codex', 'default'))).toEqual(['codex'])
     expect(codex.mock.calls).toEqual([[{ codexHome: env.CODEX_HOME }]])
   })
+
+  // The services in the core's process have the core's machine id, and the apps never do: their ids must meet (#5962).
+  it.each([['signed in, in the core\'s process', 'machine-1'], ['in a process of its own', '']])(
+    'usage_read answers the app\'s System default id, whatever machine id the core has (%s)', async (_where, machineId) => {
+      const work = join(realpathSync(dataDir), 'work')
+      mkdirSync(work)
+      expect(await linkClaudeProfile(work)).toHaveProperty('profile')
+      report({ five_hour: { used_percentage: 64, resets_at: null } }, work)
+      const requests = startUsage(fakeCore({ dataDir, daemon: { machineId: () => machineId } }), { codex: vi.fn(async () => CODEX),
+        claude: async () => ({ ok: false, reason: 'unreadable' }), now: () => NOW, env: async () => ({}), profiles: { home: emptyHome, environment: { PATH: '' } } })
+      const read = async (engine: 'claude' | 'codex', id: string) =>
+        await requests.usage_read!({ profile: { engine, id } }, ASKER) as { providers?: Array<{ provider: string; outcome: string }> }
+      expect((await read('claude', '94f419e212902b56')).providers?.map((p) => p.provider)).toEqual(['claude'])
+      expect((await read('codex', '23e25eed06d3e1ee')).providers?.map((p) => p.provider)).toEqual(['codex'])
+      expect((await read('claude', profileId('claude', work))).providers).toEqual([expect.objectContaining({ provider: 'claude', outcome: 'answered' })])
+    })
 
   it('usage_read finds a Claude and a Codex profile by id, and reads each under its own folder', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'usage-profile-'))
@@ -582,14 +598,14 @@ describe('the usage service', () => {
       mkdirSync(claude)
       mkdirSync(codexHome)
       const real = realpathSync(dir)
-      expect(await linkClaudeProfile(claude, 'machine-1')).toHaveProperty('profile')
+      expect(await linkClaudeProfile(claude)).toHaveProperty('profile')
       await linkCodexProfile(codexHome)
       report({ five_hour: { used_percentage: 64, resets_at: null } }, claude)
       const codex = vi.fn(async () => CODEX)
       const { requests } = usage({ codex })
-      expect(await requests.usage_read!({ profile: { engine: 'claude', id: profileId('machine-1', 'claude', join(real, 'claude')) } }, ASKER))
+      expect(await requests.usage_read!({ profile: { engine: 'claude', id: profileId('claude', join(real, 'claude')) } }, ASKER))
         .toEqual({ providers: [expect.objectContaining({ provider: 'claude', outcome: 'answered', body: { five_hour: { utilization: 64, resets_at: null } } })] })
-      expect(await requests.usage_read!({ profile: { engine: 'codex', id: profileId('machine-1', 'codex', join(real, 'codex')) } }, ASKER))
+      expect(await requests.usage_read!({ profile: { engine: 'codex', id: profileId('codex', join(real, 'codex')) } }, ASKER))
         .toEqual({ providers: [expect.objectContaining({ provider: 'codex', outcome: 'answered' })] })
       expect(codex.mock.calls).toEqual([[{ codexHome: join(real, 'codex') }]])
     } finally {
@@ -602,9 +618,9 @@ describe('the usage service', () => {
   it('usage_read for an account looks at its folder alone, and one whose folder is gone is unknown as fast', async () => {
     const real = realpathSync(dataDir), folders = { claude: join(real, 'work'), codex: join(real, 'codex-work') }
     for (const folder of Object.values(folders)) mkdirSync(folder)
-    expect(await linkClaudeProfile(folders.claude, 'machine-1')).toHaveProperty('profile')
+    expect(await linkClaudeProfile(folders.claude)).toHaveProperty('profile')
     await linkCodexProfile(folders.codex)
-    const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
+    const store = createAccountStore(dataDir, { now: () => NOW, home: emptyHome, env: async () => ({}) })
     const ids = { claude: (await store.add('claude', folders.claude)).id, codex: (await store.add('codex', folders.codex)).id }
     report({ five_hour: { used_percentage: 64, resets_at: null } }, folders.claude)
     const codex = vi.fn(async () => CODEX)
@@ -629,8 +645,8 @@ describe('the usage service', () => {
   it('usage_read for an account that was removed finds its folder as any other', async () => {
     const work = join(dataDir, 'work')
     mkdirSync(work)
-    await linkClaudeProfile(work, 'machine-1')
-    const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
+    await linkClaudeProfile(work)
+    const store = createAccountStore(dataDir, { now: () => NOW, home: emptyHome, env: async () => ({}) })
     const { id } = await store.add('claude', work)
     await store.remove(id)
     report({ five_hour: { used_percentage: 64, resets_at: null } }, work)

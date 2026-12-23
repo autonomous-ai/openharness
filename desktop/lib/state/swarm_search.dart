@@ -374,9 +374,7 @@ class SwarmSearchController extends ChangeNotifier {
     // With no home it isn't System default's for sure: one started by hand in another account's folder has none either,
     // until its conversation is found.
     final home = place.home;
-    return home != null &&
-        account.id ==
-            swarmProfileId(modelsPane!.machineId, account.engine.name, home);
+    return home != null && account.id == accountId(account.engine.name, home);
   }
 
   /// Whether [row] is left out: the way back to the pane's own account, which is that account's row where it can be told.
@@ -2155,22 +2153,10 @@ class SwarmSearchController extends ChangeNotifier {
               : a.label.compareTo(b.label),
         );
       final current = agentSelection;
-      // The agent's account id: its folder's, or the engine's default.
-      final currentHome = current?.engine == 'claude'
-          ? current?.claudeHome
-          : current?.codexHome;
-      final currentId = current == null
-          ? null
-          : swarmProfileId(
-              agentSelectionMachineId!,
-              current.engine ?? '',
-              currentHome ?? 'default',
-            );
-      // [profile]: the one of the engine's several accounts the row is for.
+      // [profile]: the one of the engine's several accounts the row is for. The agent's own engine has one row: its
+      // accounts are its model chip's ([_chipEngine]), which marks its own.
       SwarmDestination row(EngineIdentity engine, [AgentProfile? profile]) {
-        final isCurrent =
-            current?.engine == engine.id &&
-            (profile == null || profile.id == currentId);
+        final isCurrent = current?.engine == engine.id && profile == null;
         final base = engine.id == 'claude' ? 'Claude Code' : engine.label;
         return SwarmDestination(
           id: 'engine:${engine.id}${profile == null ? '' : ':${profile.key}'}',
