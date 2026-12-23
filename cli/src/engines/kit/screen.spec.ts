@@ -106,6 +106,12 @@ describe('Claude Code', () => {
   it('a count under the prompt is work with a row selected in a list below it', () => {
     expect(claude.inspect([said('I wait for it.'), ...selected('', '  ⏸ manual mode on · 2 background tasks')].join('\n')).busy).toBe(true)
   })
+  it('with no row of the agent\'s in the last rows and two rows like a prompt, it can\'t be told: the words make it busy', () => {
+    // A long answer pushed its bullet out of the last 16 rows, with no turn's end line, and a row is selected in the list
+    // under the prompt (Builder07's case).
+    const answer = [said('A long answer:'), ...Array.from({ length: 12 }, (_, i) => `  line ${i + 1} of the answer`)]
+    expect(claude.inspect([...answer, ...selected('', '  ⏸ manual mode on · 2 background tasks')].join('\n')).busy).toBe(true)
+  })
   // PM's point 4: where no prompt can be found, the screen can't be told, so the words still make it busy.
   it('with no prompt on the screen, the words still make it busy', () => {
     expect(claude.inspect([said('I ended the 2 background tasks.'), '', DONE].join('\n')).busy).toBe(true)
