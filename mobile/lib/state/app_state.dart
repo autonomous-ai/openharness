@@ -8456,11 +8456,6 @@ class AppNotifier extends ChangeNotifier {
   static const agentModelBusy =
       'The agent is working, or its prompt holds unsent text.';
 
-  /// What [setAgentModel] says when Harness lost the agent's engine worker, before the change or under it: the
-  /// change may still have been made, so the Model sheet goes back to the agent's row.
-  static const agentModelRestarting =
-      'Harness is reconnecting to the agent. Try again in a moment.';
-
   /// Moves [agentId] onto [model] at [effort] (`agent_update` with a runtime-v1 profile): the machine
   /// types the engine's own `/model` and `/effort` into it and waits to see them take. Null once it
   /// has; else the sentence to show.
@@ -8492,7 +8487,8 @@ class AppNotifier extends ChangeNotifier {
       // The machine changes a model only at an empty, idle prompt: never over words typed and not sent, and never
       // mid-turn. Seen on a Claude Code whose prompt still held a word typed from the phone.
       'BUSY' => agentModelBusy,
-      'ENGINE_RESTARTING' => agentModelRestarting,
+      'ENGINE_RESTARTING' =>
+        'Harness is reconnecting to the agent. Try again in a moment.',
       'MODEL_UNAVAILABLE' => "That model isn't available here.",
       'EFFORT_UNSUPPORTED' => "That model doesn't take this effort.",
       'UNSUPPORTED_CLI_VERSION' => 'Update the agent to change its model here.',
