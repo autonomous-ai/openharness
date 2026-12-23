@@ -271,7 +271,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
 
   // Its words are typed already: told as refused, with its text back in the app, it would be sent twice (#6057).
   it.each<[string, (t: ReturnType<typeof setup>) => void, string, string, string]>([
-    ['its agent is refused by a move', (t) => { t.refuse() }, 'in_prompt', `This harness is held until the daemon restarts. ${still}`, 'held'],
+    ['its agent is refused by a move, something still open over it', (t) => { t.refuse() }, 'in_prompt', `This harness is held until the daemon restarts. ${stillOpen}`, 'held'],
     ['its process is gone', (t) => { t.look.mockResolvedValue({ end: 'lost' }) }, 'unknown', 'The message delivery could not be confirmed. Check the agent before trying again.', 'not_submitted'],
     ['its agent is closed', (t) => { t.controller.forget('s1') }, 'unknown', 'This harness is no longer available.', 'agent_gone'],
   ])('ended while its Enter waits, it is not told as refused: %s', async (_, end, state, words, count) => {
@@ -282,6 +282,17 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(1_000)
     expect(told).toEqual([['waiting', waits], [state, words]])
     expect(counted).toEqual([count])
+    t.controller.forget('s1')
+  })
+
+  it('refused by a move with nothing open over it, it is told that Enter sends it', async () => {
+    const t = setup(), { told, receipt } = appMessage()
+    t.look.mockResolvedValue({ end: 'waits', reason: LEFT_UNSURE })
+    t.controller.submit('s1', 'first', undefined, receipt)
+    await pass(1_500)
+    t.refuse()
+    await pass(1_000)
+    expect(told.at(-1)).toEqual(['in_prompt', `This harness is held until the daemon restarts. ${still}`])
     t.controller.forget('s1')
   })
 
