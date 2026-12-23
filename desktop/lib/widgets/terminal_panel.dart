@@ -39,6 +39,7 @@ import '../terminal/terminal_passage.dart';
 import 'terminal_text_action.dart';
 import '../terminal/terminal_snapshot.dart';
 import '../terminal/terminal_binary.dart';
+import '../terminal/terminal_copy_text.dart';
 import '../terminal/terminal_text.dart';
 import '../terminal/terminal_link_opener.dart';
 import '../terminal/remote_media_download.dart';
@@ -1941,15 +1942,37 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
   }
 
-  Future<void> _copySelection() async {
-    final terminal = widget.session.terminal;
+  /// Every copy but copy on select: the copy keys, a right-click and Edit ▸
+  /// Copy. A right-click, Windows Ctrl-C and Edit ▸ Copy clear the selection
+  /// once the text is on the clipboard; ⌘C and Ctrl-Shift-C leave it
+  /// ([keepSelection]). A failed write keeps it, so the person can try again.
+  Future<void> _copySelection({bool keepSelection = false}) async {
     final selection = _controller.selection;
-    if (selection != null) {
-      final text = terminal.buffer.getText(selection);
-      _controller.clearSelection();
-      await Clipboard.setData(ClipboardData(text: text));
+    if (selection == null) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: _selectedText(selection)));
+    } catch (error) {
+      appLog.warn('terminal', 'copy failed', error: error);
       return;
     }
+    // The person may have chosen again while the write was under way.
+    if (!keepSelection && mounted && _controller.selection == selection) {
+      _controller.clearSelection();
+    }
+  }
+
+  /// What a copy of [selection] gives, the same for every way to copy.
+  String _selectedText(BufferRange selection) => terminalCopyText(
+    widget.session.terminal.buffer,
+    selection,
+    dropMargin: _dropsMargin,
+  );
+
+  /// An agent draws its answer inside a margin; a plain terminal copies
+  /// exactly as shown.
+  bool get _dropsMargin {
+    final engine = widget.session.engineId;
+    return engine != null && engine.isNotEmpty && !isTerminalEngine(engine);
   }
 
   void _noteSelectionChange() {
@@ -1997,6 +2020,20 @@ class _TerminalPanelState extends State<TerminalPanel>
         _lastClick = null;
       }
     }
+    // A drag that ends on the letter it began on selects just that letter: a
+    // click that slipped, not a selection. Told on the text, not by pixels:
+    // output may have scrolled the pane under the drag (#6035).
+    bool oneLetter(BufferRange? selection) {
+      if (selection == null) return true;
+      final range = selection.normalized;
+      final (begin, end) = (range.begin, range.end);
+      if (begin.y != end.y) return false;
+      final cells = end.x - begin.x;
+      if (cells <= 1) return true;
+      return cells == 2 &&
+          widget.session.terminal.buffer.lines[begin.y].getWidth(begin.x) == 2;
+    }
+
     // xterm's tap and drag recognizers settle in the gesture arena, after this
     // listener has seen the release: read the selection once they have.
     scheduleMicrotask(() {
@@ -2006,11 +2043,8 @@ class _TerminalPanelState extends State<TerminalPanel>
         _selectLine(event.position);
       } else if (!_selectionChanged ||
           // One click selects nothing in xterm, so what changed was not the
-          // person's; a drag that ends in the cell it began in selects just
-          // that cell: a click that slipped, not a selection.
-          (click
-              ? _clicks == 1
-              : _gestureCell(press.position) == _gestureCell(event.position))) {
+          // person's.
+          (click ? _clicks == 1 : oneLetter(_controller.selection))) {
         return;
       }
       // The listener fills the pane's stack, so its local point is the stack's.
@@ -2050,7 +2084,7 @@ class _TerminalPanelState extends State<TerminalPanel>
   Future<void> _copyOnSelect(Offset at) async {
     final selection = _controller.selection;
     if (selection == null) return;
-    final text = widget.session.terminal.buffer.getText(selection);
+    final text = _selectedText(selection);
     if (text.isEmpty) return;
     try {
       await Clipboard.setData(ClipboardData(text: text));
@@ -2287,12 +2321,28 @@ class _TerminalPanelState extends State<TerminalPanel>
       unawaited(_copySelection());
       return KeyEventResult.handled;
     }
-    if (event.logicalKey != LogicalKeyboardKey.keyV || keyboard.isAltPressed) {
-      return KeyEventResult.ignored;
-    }
+    // The platform's copy chord takes the pane's copy, not xterm's, so it
+    // gives the text every other copy gives.
     final apple =
         defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.iOS;
+    if (event.logicalKey == LogicalKeyboardKey.keyC &&
+        !keyboard.isAltPressed &&
+        (apple
+            ? keyboard.isMetaPressed &&
+                  !keyboard.isControlPressed &&
+                  !keyboard.isShiftPressed
+            : keyboard.isControlPressed &&
+                  keyboard.isShiftPressed &&
+                  !keyboard.isMetaPressed) &&
+        _controller.selection != null) {
+      _clipboardKeys.add(event.physicalKey);
+      unawaited(_copySelection(keepSelection: true));
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.keyV || keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
     final pasting = apple
         ? keyboard.isMetaPressed &&
               !keyboard.isControlPressed &&

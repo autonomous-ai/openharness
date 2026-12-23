@@ -70,6 +70,10 @@ void main() {
     expect(copy('⏺ Plan:\r\n  - one'), '⏺ Plan:\n  - one');
   });
 
+  test('a row in column 0 after indented rows leaves every row as shown', () {
+    expect(copy('  a\r\n\r\nb\r\n    c'), '  a\n\nb\n    c');
+  });
+
   test('cursor-positioned indent counts', () {
     expect(copy('\x1b[2Ca\r\n\x1b[2Cb'), 'a\nb');
   });
