@@ -187,13 +187,14 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
     return false
   }
 
+  /** Whether the walk ends at the record starting at [offset]: its time is up, or the record starts past the bound and so
+   *  does every older one. Asked of a record over RECORD_BYTES too, which the walk passes over unread. */
+  const stop = (offset: number): boolean => {
+    if (performance.now() >= until) { late = true; return true }
+    return offset < floor
+  }
   try {
-    const whole = await walk(ask.transcriptPath, size, (line, offset) => {
-      if (performance.now() >= until) { late = true; return true }
-      // A record that starts past the bound is not read, nor any older one.
-      if (offset < floor) return true
-      return visitRecord(line)
-    }, RECORD_BYTES, undefined, file)
+    const whole = await walk(ask.transcriptPath, size, (line, offset) => stop(offset) || visitRecord(line), RECORD_BYTES, stop, file)
     if (!whole || late) return null
   } catch {
     return null

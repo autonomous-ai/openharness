@@ -64,14 +64,18 @@ export async function codexRestartArgs(ask: RestartAsk, until: number, walk = sc
   const floor = Math.max(0, size - READ_BYTES)
   let found: string[] | undefined
   let late = false
+  /** Whether the walk ends at the record starting at [offset]: its time is up, or the record starts past the bound and so
+   *  does every older one. Asked of a record over RECORD_BYTES too, which the walk passes over unread. */
+  const stop = (offset: number): boolean => {
+    if (performance.now() >= until) { late = true; return true }
+    return offset < floor
+  }
   try {
     const whole = await walk(ask.transcriptPath, size, (line, offset) => {
-      if (performance.now() >= until) { late = true; return true }
-      // A record that starts past the bound is not read, nor any older one.
-      if (offset < floor) return true
+      if (stop(offset)) return true
       found = wordsOf(line, ask.sessionId)
       return !!found
-    }, RECORD_BYTES, undefined, file)
+    }, RECORD_BYTES, stop, file)
     if (!whole || late) return null
   } catch {
     return null
