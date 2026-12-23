@@ -11,7 +11,7 @@ import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccou
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
-import { isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
+import { ADDING, isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -32,6 +32,17 @@ const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] 
   /** Codex's own status read, which a case may stand in for. */
   codex: undefined as ((deps?: { statusEndedByHarness?: () => void }) => Promise<boolean | null>) | undefined }))
 vi.mock('node:fs/promises', async (original) => (await import('../testing/silentDisk.js')).withSilentDisk(await original()))
+/** What the services ask of a disk and have no answer to yet. */
+const questions = vi.hoisted(() => new Set<Promise<unknown>>())
+vi.mock('../accounts/answered.js', async (original) => {
+  const actual = await original<typeof import('../accounts/answered.js')>()
+  return { ...actual, answered: (path: string, ask: () => Promise<unknown>) => {
+    const question = actual.answered(path, ask), over = (): void => { questions.delete(question) }
+    questions.add(question)
+    question.then(over, over)
+    return question
+  } }
+})
 vi.mock('../lib/engineAccount.js', async (original) => ({
   ...await original<typeof import('../lib/engineAccount.js')>(),
   claudeStatus: async () => { real.status++; return { loggedIn: false } },
@@ -116,9 +127,13 @@ beforeEach(() => {
   other = { sent: [], answer: null }
   for (const level of LEVELS) vi.spyOn(console, level).mockImplementation((...line) => { if (!isLate()) logged.push(line.map(String).join(' ')) })
 })
-afterEach(() => {
+afterEach(async () => {
   own.over = true
   vi.useRealTimers()
+  // Its service is never stopped, and the removal below holds the loop: what it asks a disk by then would be taken for a
+  // disk that doesn't answer, and the next case's list and add refused (accounts/answered.ts, #6013).
+  await answers()
+  while (questions.size) await Promise.allSettled(questions)
   vi.restoreAllMocks()
   // A choice still being made as its case ends may write once more.
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })
@@ -309,6 +324,7 @@ const rows = (engine: Json, ...fields: string[]) => engine.accounts.map((row: Js
 /** Once it has started: a change waits for the look it starts with, and takes longer than what follows that. */
 const isUp = (service: Service) => service.ask('accounts_update', { engine: 'claude', action: 'dismiss' })
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20))
+const loopTurn = () => new Promise((resolve) => { setImmediate(resolve) })
 
 describe('the list', () => {
   it('has System default and each added account with who is signed in there, its usage and whether it is in use', async () => {
@@ -1023,14 +1039,23 @@ describe('an account', () => {
   })
 
   describe('being added', () => {
-    const adds = async (service: Service): Promise<Account> => (await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })).account
+    const adds = async (service: Service, creationId = 'c1'): Promise<Account> => (await service.ask('accounts_add', { engine: 'claude', creationId })).account
     const made = () => existsSync(harnessPath('claude-profiles', home)) ? readdirSync(harnessPath('claude-profiles', home)) : []
+    /** As a store read afresh says. */
+    const isKnown = async (id: string): Promise<boolean> => {
+      const fresh = createAccountStore(join(root, 'data'), { now: Date.now, home, env: async () => ({}) })
+      await fresh.look()
+      return fresh.list('claude').some((each) => each.id === id)
+    }
 
-    it('is in no list until somebody is signed in to it', async () => {
+    it('is in no list until its sign-in ended well', async () => {
       const service = started(), { id } = await adds(service)
       stands = 'running'
       expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')]])
+      // Its login is there before the end of its sign-in has said whether it is kept (#6013).
       people['1'] = signedIn(W)
+      expect(rows(await list(service, { refresh: id }), 'id')).toEqual([[idOf('claude default')]])
+      stands = 'done'
       expect(rows(await list(service, { refresh: id }), 'id', 'number', 'state')).toContainEqual([id, 1, 'in'])
       // Signed out later, it is an account to sign in to again.
       people['1'] = { state: 'out' }
@@ -1068,13 +1093,116 @@ describe('an account', () => {
       // Its sign-out is folders.spec's: here its folder is gone, which wants none.
       rmSync(folder!, { recursive: true })
       expect(await isAnothers()!(folder!)).toBe(refused)
-      // Forgotten, as a store read afresh says.
-      const known = async (): Promise<boolean> => {
-        const fresh = createAccountStore(join(root, 'data'), { now: Date.now, home, env: async () => ({}) })
-        await fresh.look()
-        return fresh.list('claude').some((each) => each.id === id)
+      await vi.waitFor(async () => expect(await isKnown(id)).toBe(!refused))
+    })
+
+    // Whatever was read before it: a second account of one login is never kept (#6013).
+    describe('whose login another added account has', () => {
+      /** One being added beside `work`, both signed in as X, its folder gone, as above. */
+      async function twin(service: Service): Promise<{ id: string; folder: string }> {
+        const { id, home: folder } = await adds(service)
+        people['1'] = signedIn(X)
+        rmSync(folder!, { recursive: true })
+        return { id, folder: folder! }
       }
-      await vi.waitFor(async () => expect(await known()).toBe(!refused))
+      beforeEach(() => { link('work'); people = { work: signedIn(X) } })
+
+      it('is refused also when a list read it as its sign-in ran', async () => {
+        const service = started()
+        await list(service)
+        const { folder } = await twin(service)
+        stands = 'running'
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        expect(await isAnothers()!(folder)).toBe(true)
+      })
+
+      // As when Harness was closed in the middle of it: no end of a sign-in asks.
+      it.each<SignInStands>(['none', 'ended', 'left'])('is taken away by the list that finds it, its last sign-in %s', async (how) => {
+        const service = started()
+        await list(service)
+        const { id } = await twin(service)
+        stands = how
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        await vi.waitFor(async () => expect(await isKnown(id)).toBe(false))
+      })
+
+      it('is refused also when nobody had read the other', async () => {
+        const { folder } = await twin(started())
+        expect(await isAnothers()!(folder)).toBe(true)
+      })
+
+      it('is refused also when the other could not be read before: it is asked afresh', async () => {
+        people.work = { state: 'unknown' }
+        const service = started()
+        await list(service)
+        const { folder } = await twin(service)
+        people.work = signedIn(X)
+        asked = []
+        expect(await isAnothers()!(folder)).toBe(true)
+        expect(asked).toEqual([['1', true], ['work', true]])
+      })
+
+      it('is refused when two are signed in at once: the second one', async () => {
+        people = {}
+        const service = started(), first = await adds(service), second = await adds(service, 'c2')
+        people = { 1: signedIn(X), 2: signedIn(X) }
+        rmSync(second.home!, { recursive: true })
+        expect(await Promise.all([first, second].map((each) => isAnothers()!(each.home!)))).toEqual([false, true])
+      })
+
+      it('waits 20 s in all for the others not read yet, then goes by those that answered; a later answer takes nothing away', async () => {
+        for (const name of ['silent-1', 'silent-2']) link(name)
+        const late: ((identity: Identity) => void)[] = []
+        const service = started({ identities: { read: (account) => nameOf(account).startsWith('silent')
+          ? new Promise((resolve) => { late.push(resolve) }) : Promise.resolve(people[nameOf(account)] ?? { state: 'out' }) } })
+        const { id, home: folder } = await adds(service), other = await adds(service, 'c2')
+        people = { ...people, 1: signedIn(Y), 2: signedIn(X) }
+        rmSync(other.home!, { recursive: true })
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        for (const [each, refused] of [[folder!, false], [other.home!, true]] as const) {
+          const before = late.length, answers: boolean[] = []
+          void isAnothers()!(each).then((answer) => { answers.push(answer) })
+          // Not by `waitFor`, which moves a fake clock on.
+          while (late.length < before + 2 && !answers.length) await loopTurn()
+          await vi.advanceTimersByTimeAsync(19_999)
+          expect(answers).toEqual([])
+          await vi.advanceTimersByTimeAsync(1)
+          while (!answers.length) await loopTurn()
+          expect(answers).toEqual([refused])
+        }
+        vi.useRealTimers()
+        for (const answer of late) answer(signedIn(Y))
+        stands = 'done'
+        expect(rows(await list(service), 'id')).toContainEqual([id])
+      })
+
+      it('is kept by no list while it is taken away, though the other is signed out by then', async () => {
+        let ends!: () => void
+        const ending = new Promise<void>((resolve) => { ends = resolve })
+        const service = started({ shellAnswers: async () => false, door: {
+          ...CORE, link: async (_engine, path) => { linkClaudeProfile(path); return { path } }, usage: async () => null, signInStands: async () => 'ended', endSignIn: () => ending,
+        } })
+        await list(service)
+        const { home: folder } = await adds(service)
+        people['1'] = signedIn(X)
+        expect(await isAnothers()!(folder!)).toBe(true)
+        people.work = { state: 'out' }
+        expect(rows(await list(service, { refresh: idOf('work') }), 'id', 'state')).toEqual([[idOf('claude default'), 'out'], [idOf('work'), 'out']])
+        // Its sign-out fails here, before any engine is asked: it stays as it was, still none of the accounts.
+        ends()
+        await vi.waitFor(() => expect(logged).toContain('[accounts] claude folder not taken away · already added, not signed out'))
+        expect(readdirSync(folder!)).toContain(ADDING)
+      })
+    })
+
+    it.each<SignInStands>(['none', 'ended', 'left'])("whose login no other added account has is kept by the list that finds it, its last sign-in %s", async (how) => {
+      link('work')
+      people = { 'claude default': signedIn(X), work: signedIn(Y) }
+      const service = started(), { id, home: folder } = await adds(service)
+      people['1'] = signedIn(X)
+      stands = how
+      expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'in'])
+      expect(readdirSync(folder!)).not.toContain(ADDING)
     })
 
     it('a sign-in in a folder no account being added has is never refused', async () => {
@@ -3999,7 +4127,7 @@ describe('a new agent on an account by its label', () => {
     return service
   }
 
-  it('that is being added is in no tool\'s list, is none to start on or to go to, and is never the next, until somebody is signed in to it', async () => {
+  it('that is being added is in no tool\'s list, is none to start on or to go to, and is never the next, until its sign-in ended well', async () => {
     const service = await named(), { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
     stands = 'running'
     const labels = async () => claude(await service.ask('accounts_list', { labels: true })).accounts.map(({ label }: Json) => label)
@@ -4008,6 +4136,8 @@ describe('a new agent on an account by its label', () => {
     expect(await ask(service, { start: label })).toEqual({ error: 'UNKNOWN_ACCOUNT' })
     expect(await service.ask('accounts_list', { labels: true, next: 'claude' })).toMatchObject({ next: { label: expect.not.stringContaining(label) } })
     people[basename(account.home)] = signedIn('key-new')
+    expect(await labels()).toEqual(['System default', 'Work', 'Spare'])
+    stands = 'done'
     expect(await labels()).toEqual(['System default', 'Work', 'Spare', label])
     expect(await ask(service, { start: label })).toEqual({ labels: true, account: label, claudeHome: account.home })
   })
