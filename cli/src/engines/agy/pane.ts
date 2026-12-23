@@ -75,15 +75,15 @@ export function agyBox(capture: string): AgyBox | null {
   return box && !box.shell ? { text: box.text, queue: queued(lines.slice(0, box.top)) } : null
 }
 
-/** The messages that wait at the end of [above], the rows over the box: from what agy draws over them, with no blank row
- *  between. A row of any other shape counts as one more, with no key: a queue taken for one message alone, when another
- *  waits in it, would have the key send the person's own words early. */
+/** The messages that wait at the end of [above], the rows over the box: down from what agy draws over them, or from the last
+ *  blank row where neither its spinner nor its tip is there. A row of any other shape counts as one more, with no key: a
+ *  queue taken for one message alone, when another waits in it, would have the key send the person's own words early. */
 function queued(above: string[]): AgyQueued[] {
   const block = above.slice(above.lastIndexOf('') + 1)
   const first = block.findIndex((row) => QUEUED.test(row))
   if (first < 0) return []
   const over = block.slice(0, first).findLastIndex((row) => OVER_QUEUE.test(row))
-  const rows = block.slice(over < 0 ? first : over + 1)
+  const rows = block.slice(over + 1)
   const sent = (index: number) => QUEUED.test(rows[index] ?? '') && SENDING.test(rows[index + 1] ?? '')
   return rows.flatMap((row, index) => {
     if (sent(index) || sent(index - 1)) return []
