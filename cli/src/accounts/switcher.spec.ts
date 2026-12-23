@@ -55,7 +55,6 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const NOW = 1_790_000_000_000
-const MACHINE = 'machine-1'
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
 const OPUS = 'claude-opus-5-5'
 /** An account's key, by its folder's name. */
@@ -118,7 +117,7 @@ const nameOf = (account: Account): string => account.home === null ? 'default' :
 const account = (name: string, engine: AccountEngine = 'claude'): Account =>
   store.list(engine).find((each) => nameOf(each) === name)!
 const id = (name: string, engine: AccountEngine = 'claude'): string =>
-  name === 'default' ? profileId(MACHINE, engine, 'default') : account(name, engine).id
+  name === 'default' ? profileId(engine, 'default') : account(name, engine).id
 const named = (accountId: string): string =>
   (['claude', 'codex'] as const).flatMap((engine) => store.list(engine)).find((each) => each.id === accountId)!.home?.split('/').at(-1) ?? 'default'
 
@@ -298,7 +297,7 @@ async function start(...names: string[]): Promise<void> {
       mkdirSync(join(folder('default'), part), { recursive: true })
       symlinkSync(join(folder('default'), part), join(folder(name), part), 'junction')
     }
-    linkClaudeProfile(folder(name), MACHINE)
+    linkClaudeProfile(folder(name))
   }
   await open()
   for (const [i, name] of ['default', ...names].entries()) {
@@ -308,7 +307,7 @@ async function start(...names: string[]): Promise<void> {
 }
 /** The service as it starts, over what is on the disk. */
 async function open(): Promise<void> {
-  store = createAccountStore(data, { machineId: MACHINE, now: () => now, home, env })
+  store = createAccountStore(data, { now: () => now, home, env })
   await store.look().catch(() => {})
   const real = store
   const deps: SwitchDeps = {
@@ -1148,7 +1147,7 @@ describe('the copy and the restart', () => {
     await start('b')
     const made = join(harnessRoot('data', home), 'claude-profiles', 'm')
     mkdirSync(made, { recursive: true })
-    linkClaudeProfile(made, MACHINE)
+    linkClaudeProfile(made)
     await open()
     signedIn.set('m', { state: 'in', key: keyOf('m'), email: 'person9@example.invalid', organization: null, plan: null })
     await store.setKey(id('m'), keyOf('m'))

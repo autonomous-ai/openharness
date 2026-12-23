@@ -1,5 +1,8 @@
 // The key a remote machine names its account by has to come out of this app
 // byte for byte the same, or the strip prints one subscription twice.
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/usage/usage_account_key.dart';
 import 'package:harness/usage/usage_window.dart';
@@ -25,14 +28,20 @@ void main() {
     );
   });
 
-  test(
-    'a Swarm profile id is the first 16 hex of sha256(machine:engine:path)',
-    () {
-      expect(swarmProfileId('m', 'claude', 'default'), '71dc90339553114c');
+  test('an account id is the CLI\'s: the shared vector', () {
+    final vectors =
+        jsonDecode(
+              File('../cli/src/engines/__fixtures__/account-id-vectors.json')
+                  .readAsStringSync(),
+            )['vectors']
+            as List;
+    expect(vectors, isNotEmpty);
+    for (final v in vectors.cast<Map<String, dynamic>>()) {
       expect(
-        swarmProfileId('m', 'codex', '/home/me/.codex-b'),
-        '77103ab28be2ebd0',
+        accountId(v['engine'] as String, v['pathOrDefault'] as String),
+        v['id'],
+        reason: '${v['engine']} ${v['pathOrDefault']}',
       );
-    },
-  );
+    }
+  });
 }

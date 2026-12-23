@@ -64,7 +64,7 @@ beforeEach(async () => {
   people = {}; readings = {}; running = 0; hold = null
   changed = []; cooled = []; allLimited = []; logged = []
   vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
-  store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+  store = createAccountStore(data, { now: () => now, home, env: async () => ({}) })
   await store.look()
   opened()
 })
@@ -86,7 +86,7 @@ async function signIn(name: string, key: string | null): Promise<void> {
   if (!name.endsWith('default') && !account(name)) {
     const path = join(home, name)
     mkdirSync(path, { recursive: true })
-    if (engineOf(name) === 'codex') linkCodexProfile(path); else linkClaudeProfile(path, 'machine-1')
+    if (engineOf(name) === 'codex') linkCodexProfile(path); else linkClaudeProfile(path)
     // Each later than the one before, so they are in the order they are added in.
     now++
     await store.look()
@@ -834,7 +834,7 @@ describe('a choice is gone', () => {
     await stopped('one')
     expect(choices.at('one')).toBeNull()
     await vi.waitFor(() => expect(store.handled(id)).toBe(true))
-    store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+    store = createAccountStore(data, { now: () => now, home, env: async () => ({}) })
     choices.close()
     opened()
     await stopped('one')
@@ -929,7 +929,7 @@ describe('a choice is gone', () => {
     await stopped('one')
     const before = choices.at('one')
     choices.close()
-    store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+    store = createAccountStore(data, { now: () => now, home, env: async () => ({}) })
     opened()
     await choices.stopped(found('one'), row('one'))
     expect(choices.at('one')).toEqual(before)

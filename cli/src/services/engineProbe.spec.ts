@@ -145,9 +145,9 @@ describe('an added account signed in, named by its id', () => {
     for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, root)
     for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME']) vi.stubEnv(name, undefined)
     symlinkSync(folder('really'), join(root, 'a link'), 'junction')
-    for (const home of [folder('work'), join(root, 'a link')]) linkClaudeProfile(home, 'machine-1')
+    for (const home of [folder('work'), join(root, 'a link')]) linkClaudeProfile(home)
     linkCodexProfile(folder('team'))
-    store = createAccountStore(data, { machineId: 'machine-1', now: Date.now })
+    store = createAccountStore(data, { now: Date.now })
     await store.look()
     read = vi.fn<EngineSignIns['read']>(async () => ({ ok: true, state: 'starting' }))
     vi.mocked(readAccountFolder).mockClear()
@@ -191,7 +191,7 @@ describe('an added account signed in, named by its id', () => {
   // The shell may set that very folder as System default's, and the login there would take the place of the person's own.
   it("doesn't start in a folder the person linked while their shell says nothing, and starts in one Harness made", async () => {
     const made = folder('.harness/claude-profiles/new')
-    linkClaudeProfile(made, 'machine-1')
+    linkClaudeProfile(made)
     await store.look()
     shell.answers = false
     for (const name of ['work', 'team']) {
