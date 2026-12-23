@@ -40,7 +40,9 @@ fake login (#6030, the stub comment):
 6. **A switch by tap doesn't go on**: its row says "Sign in to <account>".
 7. **Counted as refused**, by a name of its own: `account_switch_refused_login_expired`, and the switch ends `refused`
    instead of `done`.
-8. **A daemon restart** in the middle neither repeats a try nor loses the mark.
+8. **A daemon restart** in the middle neither repeats a try nor loses the mark. After it, an agent that stands at that
+   refusal on a marked account has its "Sign in to <account>" row back, with no count and no ring again, and the sign-in
+   tells it to continue.
 
 ## Non-goals
 
@@ -68,20 +70,34 @@ fake login (#6030, the stub comment):
 
 ## How it works
 
-- **Seeing it.** `stops.ts` gains `isLoginExpired(lines)`, read at the same end entry `isOrganizations` reads. `firstTurn`
-  checks it for a Claude Code agent, before it clears the row.
-- **The mark** is kept in `accounts-state.json`, this computer's own file, as `signIns: {engine, key, at}[]`. It is
-  written in the same `change` as the follow-up switch record, so a restart has both or neither.
+- **Seeing it.** `stops.ts` gains `isLoginExpired(lines, since?)`, read at the same end entry `isOrganizations` reads.
+  `tell` checks it after the message to go on, and `firstTurn` for a Claude Code agent before it clears the row. Each
+  counts only a refusal written since the switch's restart (its `timestamp` against the restart's time, or the record's
+  `at` after a restart of the service): the conversation taken along still ends in the refusal it stood at, which is not
+  the next account's. A restart of the service between the message and its refusal is read the same way.
+- **The mark** is kept in `accounts-state.json`, this computer's own file, as `signIns: {engine, id, at}[]`: by account,
+  not by login. Two accounts may share one login, each in its own folder with its own renewal (#5899), so one refused
+  there leaves the other `in`. It is written in the same `change` as the follow-up switch record, so a restart has both or
+  neither.
 - **Going on.** With the automatic setting on, for a switch that wasn't a tap, `firstTurn` asks the switch again for the same stop, `by: 'auto'`, with
-  `tried`: the accounts the stop has been on (`from`, each `to`). `choose()` leaves the tried keys out. `tried` is kept in
-  the `SwitchRecord`, so a resumed switch knows them. With `tried` holding 3 accounts after the first (the stop's own and
+  `tried`: the accounts the stop has been on (`from`, each `to`). `choose()` leaves the tried accounts out, and takes the
+  agent as at no limit of the refused login, so another account of that login may take it. `tried` is kept in the
+  `SwitchRecord`, so a resumed switch knows them. With `tried` holding 3 accounts after the first (the stop's own and
   2 more), none is tried.
-- **None left, or a tap.** The row is `refused` with `why: 'login_expired'` and the stop. Its line is
+- **None left, or a tap.** The same when the switch it goes on with is refused for any other reason (unsent text, a folder
+  that doesn't answer, nobody signed in there…) and the agent stays on the dead login: that switch is counted as it ends,
+  and the row says to sign in. The row is `refused` with `why: 'login_expired'` and the stop. Its line is
   "Sign in to <account>", and its button is Sign in, as `signed_out`'s are. The row goes to `refusedShown` with its stop,
   so the devices process rings once for it, as for `lab_refused`.
-- **The mark goes** on `signInOver` for that account's folder (a sign-in through Harness), on a fresh identity read that
-  shows another key there, or on a turn of an agent on that account that ends with no error. When it goes, an agent whose
-  row says `login_expired` for that account is told to continue, and its row clears.
+- **The mark goes** on `signInOver` for that account's folder (a sign-in through Harness; System default's, which has no
+  folder of Harness's, comes with no folder and its engine), on a fresh identity read that
+  shows another login in that folder, or on a turn that ends with no error of any agent on that account, one Harness
+  never switched too, also after a restart (as after a `/login` in its pane). When it goes, the rows that say
+  `login_expired` for that account clear, and each running agent on it whose conversation still ends at that refusal is
+  told to continue, once: only the call that drops the mark tells.
+- **After a restart** nothing more is stored: the mark is kept, and the conversation says the rest. `resume` gives each
+  running agent on a marked account whose conversation ends at that refusal its `login_expired` row back, with no stop,
+  no count and no ring.
 - **Counts.** The switch ends `refused`, and the row's why is counted once, as each refused why is (#5993):
   `account_switch_refused_login_expired`. `login_expired` joins `ACCOUNT_SWITCH_WHYS` in the CLI's and the backend's
   copies (held equal by their test) and in the Desktop's and the phone's lists. The pull request names it, and the backend
@@ -89,7 +105,7 @@ fake login (#6030, the stub comment):
 
 ## Design (docs/feature-design-rules.md)
 
-- **What is stored:** for each marked account, its engine, its key (the account key the store already keeps) and the time
+- **What is stored:** for each marked account, its engine, its id (the account id the store already keeps) and the time
   of the mark. No email, organization, path or token.
 - **Where:** `accounts-state.json` in the daemon's data folder, on this computer only. It isn't synced: the other computers
   have their own sign-ins, which may work.
@@ -103,7 +119,6 @@ fake login (#6030, the stub comment):
 
 ## Left to the builder
 
-- Where the turn-that-works check hangs: switcher's `turnEnded` sees the agents it switched; one on that account the
-  switch never touched is covered by the sign-in and the key change.
+- Where the turn-that-works check hangs: switcher's `turnEnded`, for every agent, by the account its home is on.
 - The end-to-end run: the PR's container runs Harness with three fake accounts against the stub. One account's renewal is
   refused; the agent moves to it, then to the next account, and finishes its task.

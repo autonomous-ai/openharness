@@ -570,13 +570,14 @@ export class EngineSignIns {
     job.result = { ok: true, state: 'done' }
   }
 
-  /** Keeps how [job], a sign-in into an account's folder, ended, and tells that it did. */
-  private stoodAs({ home }: Job, how: SignInStands): void {
-    if (home === undefined) return
-    this.stood.delete(home)
-    this.stood.set(home, how)
-    if (this.stood.size > STOOD_MAX) this.stood.delete(this.stood.keys().next().value!)
-    signInOver(home, how === 'done')
+  /** Keeps how [job], a sign-in into an account's folder, ended, and tells that it did, System default's too. */
+  private stoodAs({ home, engine }: Job, how: SignInStands): void {
+    if (home !== undefined) {
+      this.stood.delete(home)
+      this.stood.set(home, how)
+      if (this.stood.size > STOOD_MAX) this.stood.delete(this.stood.keys().next().value!)
+    }
+    signInOver(home ?? null, how === 'done', engine)
   }
 
   /** Ends every sign-in into [home] at once, a Claude Code in its 60 s or being taken too: that folder is signed out next,

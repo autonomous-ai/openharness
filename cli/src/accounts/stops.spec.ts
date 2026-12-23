@@ -242,6 +242,13 @@ describe('a login that can no longer be renewed (#6030)', () => {
   /** The refused renewal's last line, changed by [change]. */
   const expired = (change: (row: Json) => void): string[] => edited(EXPIRED, ends, change)
 
+  // A conversation taken along to another account still ends in the refusal it stood at: that one is not the next account's.
+  it('is one written from a time on, where one is given', () => {
+    const last = JSON.parse(EXPIRED.at(-1)!), at = Date.parse(last.timestamp)
+    const untimed = [...EXPIRED.slice(0, -1), JSON.stringify({ ...last, timestamp: undefined })]
+    expect([isLoginExpired(EXPIRED, at), isLoginExpired(EXPIRED, at + 1), isLoginExpired(untimed), isLoginExpired(untimed, 0)]).toEqual([true, false, true, false])
+  })
+
   it('is the refused renewal as Claude Code 2.1.357 writes it, in a pane and with -p, whatever its words', () => {
     const pane = fixture('claude-2.1.357-login-expired-pane')
     expect(JSON.parse(pane.at(-1)!).message.content[0].text).not.toBe(JSON.parse(EXPIRED.at(-1)!).message.content[0].text)

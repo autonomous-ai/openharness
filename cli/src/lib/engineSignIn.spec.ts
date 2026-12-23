@@ -261,6 +261,24 @@ describe('Claude Code signed in from Chat UI', () => {
     expect(f.done).toHaveBeenCalled()
   })
 
+  // System default's own: its account's mark goes on the sign-in too, though it has no folder of Harness's (#6030).
+  it('tells that System default was signed in to, by its engine, as it ends, and when it ends otherwise', async () => {
+    const over: [string | null, boolean, string][] = []
+    const stop = onSignInOver((home, done, engine) => { over.push([home, done, engine]) })
+    try {
+      for (const status of [0, 1]) {
+        const f = fakeLogin()
+        const signIns = signInsOf(() => f.login, vi.fn(async () => 200))
+        await signIns.read({ operationId: 'op1', engine: 'claude' })
+        f.child.stdout.write(OUTPUT)
+        await tick()
+        f.close(status)
+        await signIns.read({ operationId: 'op1', engine: 'claude' })
+      }
+    } finally { stop() }
+    expect(over).toEqual([[null, true, 'claude'], [null, false, 'claude']])
+  })
+
   // Review of #3149: a token exchange slower than the replay's 20 s wait still signs in.
   it('lets the login\'s own exit decide when the replay of its redirect fails, and says not delivered only when it failed', async () => {
     for (const [status, after] of [[0, { ok: true, state: 'done' }], [1, { error: 'NOT_DELIVERED' }]] as const) {
@@ -1598,7 +1616,7 @@ describe("a sign-in into an account's folder", () => {
     /** As it comes over a connection, with the request's own fields beside it. */
     const standing = (account: { engine: SignInEngine; home: string } = WORK) => signIns.read({ type: 'engine_sign_in', requestId: 'r1', account: 'a1' }, account)
     /** The folders whose sign-in was told to be over, and whether each ended signed in. */
-    let over: string[], done: boolean[], stop: () => void
+    let over: (string | null)[], done: boolean[], stop: () => void
     beforeEach(() => { over = []; done = []; stop = onSignInOver((home, signedIn) => { over.push(home); done.push(signedIn) }) })
     afterEach(() => { stop() })
     /** One whose process is there. */

@@ -1381,7 +1381,8 @@ describe('what the switch keeps', () => {
 })
 
 describe('the accounts whose login no longer works here (#6030)', () => {
-  const K = 'a'.repeat(16), L = 'b'.repeat(16)
+  // Accounts, not logins: two accounts may share one login, each with its own renewal (#5899).
+  const K = 'account-k', L = 'account-l'
   const DAY = 24 * HOUR
   const switching = (over: Partial<SwitchRecord> = {}): SwitchRecord => ({
     agentId: 'agent-1', engine: 'claude', stop: 'stop-1', from: 'from', to: 'to', by: 'auto', named: false, self: false,
@@ -1389,11 +1390,11 @@ describe('the accounts whose login no longer works here (#6030)', () => {
   })
   const kept = () => JSON.parse(readFileSync(file('accounts-state.json'), 'utf8'))
 
-  it('are marked by engine and key, over a restart too, until a sign-in there', async () => {
+  it('are marked by engine and account, over a restart too, until a sign-in there', async () => {
     const store = await started()
     await store.loginExpired('claude', K, 'agent-1', null)
     for (const each of [store, opened()]) expect([[...each.needsSignIn('claude')], [...each.needsSignIn('codex')]]).toEqual([[K], []])
-    expect(kept().signIns).toEqual([{ engine: 'claude', key: K, at: NOW }])
+    expect(kept().signIns).toEqual([{ engine: 'claude', id: K, at: NOW }])
     expect(await store.signedIn('claude', K)).toBe(true)
     expect(await store.signedIn('claude', K)).toBe(false)
     for (const each of [store, opened()]) expect([...each.needsSignIn('claude')]).toEqual([])
@@ -1408,7 +1409,7 @@ describe('the accounts whose login no longer works here (#6030)', () => {
     await store.loginExpired('claude', K, 'agent-1', next)
     const after = kept()
     expect(written('accounts-state.json')).not.toBe(before)
-    expect([after.signIns.map((each: { key: string }) => each.key), after.switches]).toEqual([[K], [switching({ agentId: 'agent-2' }), next]])
+    expect([after.signIns.map((each: { id: string }) => each.id), after.switches]).toEqual([[K], [switching({ agentId: 'agent-2' }), next]])
     expect(opened().switches(now)).toEqual([switching({ agentId: 'agent-2' }), next])
     // None to go on with: the agent's switch is over.
     await store.loginExpired('claude', L, 'agent-2', null)
@@ -1426,14 +1427,14 @@ describe('the accounts whose login no longer works here (#6030)', () => {
 
   it('32 at most, the newest; one marked again is newer', async () => {
     const store = await started()
-    const key = (i: number): string => i.toString(16).padStart(16, '0')
+    const account = (i: number): string => `account-${i}`
     for (let i = 0; i < 33; i++) {
       now = NOW + i
-      await store.loginExpired('claude', key(i), 'agent-1', null)
+      await store.loginExpired('claude', account(i), 'agent-1', null)
     }
     now = NOW + 40
-    await store.loginExpired('claude', key(1), 'agent-1', null)
-    expect([...opened().needsSignIn('claude')]).toEqual([...Array.from({ length: 31 }, (_, i) => key(i + 2)), key(1)])
+    await store.loginExpired('claude', account(1), 'agent-1', null)
+    expect([...opened().needsSignIn('claude')]).toEqual([...Array.from({ length: 31 }, (_, i) => account(i + 2)), account(1)])
     expect(kept().signIns).toHaveLength(32)
   })
 
@@ -1447,11 +1448,11 @@ describe('the accounts whose login no longer works here (#6030)', () => {
   })
 
   it.each<[string, object]>([
-    ['another engine', { engine: 'gemini' }], ['a key that is none', { key: 'me@example.invalid' }], ['no time', { at: 'noon' }],
+    ['another engine', { engine: 'gemini' }], ['an account that is none', { id: '' }], ['a login key in place of its account', { id: undefined, key: K }], ['no time', { at: 'noon' }],
     ['a time far ahead', { at: NOW + 40 * DAY }],
   ])('a mark in the file with %s is dropped, its neighbors stay', async (_, over) => {
-    const mark = { engine: 'claude', key: K, at: NOW }
-    writeFileSync(file('accounts-state.json'), JSON.stringify({ signIns: [{ ...mark, ...over }, { ...mark, key: L }, 'nonsense'] }), { mode: 0o600 })
+    const mark = { engine: 'claude', id: K, at: NOW }
+    writeFileSync(file('accounts-state.json'), JSON.stringify({ signIns: [{ ...mark, ...over }, { ...mark, id: L }, 'nonsense'] }), { mode: 0o600 })
     expect([...(await started()).needsSignIn('claude')]).toEqual([L])
   })
 

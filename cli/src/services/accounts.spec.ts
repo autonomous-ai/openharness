@@ -1750,7 +1750,7 @@ describe('an account', () => {
       const service = started()
       const { home: folder } = (await service.ask('accounts_add', { engine: 'codex', creationId: 'c1' })).account
       stands = 'left'
-      signInOver(folder!, false)
+      signInOver(folder!, false, 'claude')
       await vi.waitFor(() => { expect(counted).toContain('account_status_codex_ended_by_harness') })
       expect(counted.filter((metric) => metric.startsWith('account_status_'))).toEqual(['account_status_codex_ended_by_harness'])
     })
@@ -1758,7 +1758,7 @@ describe('an account', () => {
     it('and cancelled: its folder goes as the sign-in is over', async () => {
       const service = started(), { home: folder } = await adds(service)
       stands = 'left'
-      signInOver(folder!, false)
+      signInOver(folder!, false, 'claude')
       await vi.waitFor(() => { expect(made()).toEqual([]) })
       expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')]])
     })
@@ -1875,28 +1875,50 @@ describe('an account whose login no longer works here (#6030)', () => {
     (await list(service, payload)).accounts.find((row: Json) => row.id === idOf('spare'))
 
   it('reads signed out, its key kept, though its engine says signed in', async () => {
-    await kept().loginExpired('claude', Y, 'agent-1', null)
+    await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
     const service = started()
     expect(await spare(service)).toMatchObject({ key: Y, state: 'out', email: null, organization: null })
     expect((await list(service)).accounts.find((row: Json) => row.id === idOf('work'))).toMatchObject({ key: X, state: 'in' })
   })
 
   it('reads signed in again once it is signed in to through Harness', async () => {
-    await kept().loginExpired('claude', Y, 'agent-1', null)
+    await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
     const service = started()
     expect((await spare(service)).state).toBe('out')
     // A sign-in that did not end well changes nothing.
-    signInOver(join(places(), 'spare'), false)
-    signInOver(join(places(), 'nowhere'), true)
+    signInOver(join(places(), 'spare'), false, 'claude')
+    signInOver(join(places(), 'nowhere'), true, 'claude')
     await settled()
-    expect([(await spare(service)).state, [...kept().needsSignIn('claude')]]).toEqual(['out', [Y]])
-    signInOver(join(places(), 'spare'), true)
+    expect([(await spare(service)).state, [...kept().needsSignIn('claude')]]).toEqual(['out', [idOf('spare')]])
+    signInOver(join(places(), 'spare'), true, 'claude')
     await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
     expect(await spare(service)).toMatchObject({ key: Y, state: 'in', email: 'ada@example.invalid' })
   })
 
+  it('System default\'s mark goes on its own sign-in through Harness, and not on another engine\'s', async () => {
+    people['claude default'] = signedIn(W)
+    await kept().loginExpired('claude', idOf('claude default'), 'agent-1', null)
+    started()
+    signInOver(null, true, 'codex')
+    signInOver(null, false, 'claude')
+    await settled()
+    expect([...kept().needsSignIn('claude')]).toEqual([idOf('claude default')])
+    signInOver(null, true, 'claude')
+    await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
+  })
+
+  it('goes on a sign-in into its folder after a read there said signed out', async () => {
+    await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
+    people.spare = { state: 'out' }
+    const service = started()
+    expect((await spare(service, { refresh: idOf('spare') })).state).toBe('out')
+    people.spare = signedIn(Y)
+    signInOver(join(places(), 'spare'), true, 'claude')
+    await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
+  })
+
   it('reads signed in once another login is there, and that one\'s mark goes too', async () => {
-    await kept().loginExpired('claude', Y, 'agent-1', null)
+    await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
     const service = started()
     await list(service)
     people.spare = signedIn(W)
@@ -1906,8 +1928,17 @@ describe('an account whose login no longer works here (#6030)', () => {
     expect(await spare(service, { refresh: idOf('spare') })).toMatchObject({ key: Y, state: 'in' })
   })
 
+  // Two accounts may share one login, each in its own folder with its own renewal (#5899).
+  it('marks that account alone: System default on the same login reads signed in', async () => {
+    people['claude default'] = signedIn(Y)
+    await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
+    const service = started()
+    const rows = (await list(service)).accounts
+    expect([idOf('claude default'), idOf('spare')].map((id) => rows.find((row: Json) => row.id === id)?.state)).toEqual(['in', 'out'])
+  })
+
   it('goes with its Remove', async () => {
-    await kept().loginExpired('claude', Y, 'agent-1', null)
+    await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
     const service = started()
     await list(service)
     // Its sign-out is folders.spec's: here its folder is gone, which wants none.
@@ -3403,16 +3434,32 @@ describe('an agent that stops at its limit', () => {
         }])
         expect(counted.filter((metric) => metric.startsWith('account_switch_'))).toEqual(['account_switch_claude_tap_refused', 'account_switch_refused_login_expired'])
         for (const metric of counted) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
-        expect([(await spare()).state, marks()]).toEqual(['out', [Y]])
+        expect([(await spare()).state, marks()]).toEqual(['out', [idOf('spare')]])
         expect(logged.join('\n')).not.toMatch(new RegExp(`example|${Y}|accounts-service-`))
       })
 
       it('goes on once that account is signed in to again, and its row clears', async () => {
         await refusedThere()
-        signInOver(join(places(), 'spare'), true)
+        signInOver(join(places(), 'spare'), true, 'claude')
         await soon(() => expect(said).toEqual([said1, said1]))
         await soon(() => expect(last()).toBeUndefined())
         expect([(await spare()).state, marks(), (await service.ask('accounts_choices')).refused]).toEqual(['in', [], []])
+      })
+
+      it('after a restart its row is back, with no count or dial again, and the sign-in tells it to go on once', async () => {
+        await refusedThere()
+        const counts = counted.length, again: string[] = []
+        // The service as it starts again. The one before it goes on in this test, and hears of the sign-in too: what it says is
+        // none of this one's.
+        begin({ door: door({ look: async () => doing, say: async (_id, text) => { again.push(text); return 'taken' } }) })
+        service.tell({ kind: 'running', session: agent })
+        await soon(() => expect(last()).toEqual({ show: 'refused', why: 'login_expired', to: idOf('spare') }))
+        expect(counted.slice(counts).filter((metric) => metric.startsWith('account_switch_'))).toEqual([])
+        signInOver(join(places(), 'spare'), true, 'claude')
+        await soon(() => expect(last()).toBeUndefined())
+        await soon(() => expect(again).toEqual([said1]))
+        await settled()
+        expect([again, marks()]).toEqual([[said1], []])
       })
 
       it('works again once a turn there works', async () => {

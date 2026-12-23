@@ -5,7 +5,7 @@
  *   when one was last picked; what each linked computer last said; and of each engine the highest number a folder
  *   Harness made has had. An account is its key there: no email, organization, plan or login.
  * - `accounts-state.json`: the cooldowns, of each agent the stops that were answered, its switch under way and when the
- *   person picked an account for it, the last of what happened to the agents (events.ts), and by key the accounts whose
+ *   person picked an account for it, the last of what happened to the agents (events.ts), and the accounts whose
  *   login no longer works here (#6030). This computer's alone: another has its own sign-ins, which may work.
  *
  * Read once at the start, then answered from memory. Each change is written in turn, and its promise ends once it is on
@@ -176,13 +176,14 @@ export interface AccountStore {
   endSwitch(agentId: string, events?: readonly NewEvent[]): Promise<void>
   /** What no other write takes along. */
   happened(events: readonly NewEvent[]): Promise<void>
-  /** The keys of [engine]'s accounts whose login no longer works here, until a sign-in there (#6030). */
+  /** The ids of [engine]'s accounts whose login no longer works here, until a sign-in there (#6030). An account, not a login:
+   *  two accounts may share one, each in its own folder with its own renewal (#5899). */
   needsSignIn(engine: AccountEngine): ReadonlySet<string>
-  /** Marks [key]'s login as no longer working here, and puts [next] in place of that agent's switch in the same write, so a
-   *  restart has both or neither. [next] null: the agent's switch is over. */
-  loginExpired(engine: AccountEngine, key: string, agentId: string, next: SwitchRecord | null): Promise<void>
-  /** [key]'s login works here again. False: it was not marked. */
-  signedIn(engine: AccountEngine, key: string): Promise<boolean>
+  /** Marks the account [id] as its login no longer works here, and puts [next] in place of that agent's switch in the same
+   *  write, so a restart has both or neither. [next] null: the agent's switch is over. */
+  loginExpired(engine: AccountEngine, id: string, agentId: string, next: SwitchRecord | null): Promise<void>
+  /** The account [id]'s login works here again. False: it was not marked. */
+  signedIn(engine: AccountEngine, id: string): Promise<boolean>
   /** The last of what happened to the agents, in the order it was kept, each told once: a stop is read again after a restart, and in the
    *  copy that a switch makes. */
   events(now: number): KeptEvent[]
@@ -241,8 +242,8 @@ interface Accounts {
 interface PickedFor { agentId: string; at: number }
 /** An answered stop, until it would count no more. */
 interface Handled { id: string; agentId: string; until: number }
-/** An account whose login no longer works here, by its key, and when that was found. */
-interface SignIn { engine: AccountEngine; key: string; at: number }
+/** An account whose login no longer works here, by its id, and when that was found. */
+interface SignIn { engine: AccountEngine; id: string; at: number }
 interface State {
   cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[]; moves: Batch[]; events: KeptEvent[]; seq: number
   signIns: SignIn[]
@@ -573,14 +574,14 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       addEvents(draft, events, deps.now())
     }),
     happened: (events) => change(state, (draft) => { addEvents(draft, events, deps.now()) }),
-    needsSignIn: (engine) => new Set(signInsOf(state.kept().signIns, deps.now()).flatMap((each) => each.engine === engine ? [each.key] : [])),
-    loginExpired: (engine, key, agentId, next) => change(state, (draft) => {
-      draft.signIns = signInsOf([...draft.signIns.filter((each) => each.engine !== engine || each.key !== key), { engine, key, at: deps.now() }], deps.now())
+    needsSignIn: (engine) => new Set(signInsOf(state.kept().signIns, deps.now()).flatMap((each) => each.engine === engine ? [each.id] : [])),
+    loginExpired: (engine, id, agentId, next) => change(state, (draft) => {
+      draft.signIns = signInsOf([...draft.signIns.filter((each) => each.engine !== engine || each.id !== id), { engine, id, at: deps.now() }], deps.now())
       draft.switches = newestAgents([...draft.switches.filter((each) => each.agentId !== agentId), ...next ? [next] : []])
     }),
-    signedIn: (engine, key) => change(state, (draft) => {
+    signedIn: (engine, id) => change(state, (draft) => {
       const before = draft.signIns.length
-      draft.signIns = draft.signIns.filter((each) => each.engine !== engine || each.key !== key)
+      draft.signIns = draft.signIns.filter((each) => each.engine !== engine || each.id !== id)
       return draft.signIns.length < before
     }),
     events: (now) => recent(state.kept().events, now),
@@ -916,8 +917,8 @@ const stateFrom = (value: Record<string, unknown>, now: number): State => ({
   }),
   switches: items(value.switches).flatMap((entry) => switchFrom(entry) ?? []),
   signIns: signInsOf(items(value.signIns).flatMap((entry) => {
-    const { engine, key, at } = fields(entry)
-    return isEngine(engine) && isKey(key) && isTime(at, now + AHEAD_MAX_MS) ? [{ engine, key, at }] : []
+    const { engine, id, at } = fields(entry)
+    return isEngine(engine) && isId(id) && isTime(at, now + AHEAD_MAX_MS) ? [{ engine, id, at }] : []
   }), now),
   moves: ENGINES.flatMap((engine) => items(value.moves).flatMap((entry) => moveFrom(entry) ?? []).filter((each) => each.engine === engine).slice(0, 1)),
 })
@@ -940,7 +941,7 @@ function moveFrom(entry: unknown): Batch | null {
 
 /** The newest of each account, within their bounds, oldest first. */
 const signInsOf = (marks: readonly SignIn[], now: number): SignIn[] => marks
-  .filter((each, i) => now - each.at < SIGN_INS_MS && !marks.slice(i + 1).some((later) => later.engine === each.engine && later.key === each.key))
+  .filter((each, i) => now - each.at < SIGN_INS_MS && !marks.slice(i + 1).some((later) => later.engine === each.engine && later.id === each.id))
   .slice(-SIGN_INS_MAX)
 
 function switchFrom(entry: unknown): SwitchRecord | null {

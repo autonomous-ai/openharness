@@ -147,10 +147,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     keep: store.added,
   })
-  // A sign-in through Harness into an account's folder: the login there works again (#6030).
-  onSignInOver((folder, done) => {
-    const account = all().find((each) => each.home === folder), key = account && whose(account)
-    if (done && key && store.needsSignIn(account.engine).has(key)) void switcher.signedIn(account.engine, key)
+  // A sign-in through Harness into an account's folder, System default's too: the login there works again (#6030). Apart from
+  // the sign-in's own end, which waits for no account.
+  onSignInOver((folder, done, engine) => {
+    if (!done) return
+    void (async () => {
+      const account = store.list(engine).find((each) => each.home === folder)
+      if (account && store.needsSignIn(engine).has(account.id)) await switcher.signedIn(engine, account.id)
+    })().catch((error: unknown) => { log(`mark not looked at · ${errorKind(error)}`) })
   })
   // One at a time: of two signed in to one login at once, the second finds the first.
   let checked: Promise<unknown> = Promise.resolve()
@@ -281,13 +285,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** Who is signed in to the account [id]. What its engine said stands for a minute, an unknown up to half an hour
    *  (accounts/identity.ts), and its folder can go in that time: then the look says so, here as for a new agent's start
    *  ([newAgents]). */
-  const identityOf = (id: string): Identity => here(all().find((account) => account.id === id)?.engine, seenOf(id))
+  const identityOf = (id: string): Identity => here(all().find((account) => account.id === id), seenOf(id))
   /** The same as its engine said it. */
   const seenOf = (id: string): Identity => store.isThere(id) ? seen.get(id)?.identity ?? { state: 'unknown' } : { state: 'missing' }
-  /** A login that no longer works here is signed out, wherever this computer asks who is signed in: no switch goes to it, and
-   *  its row offers a sign-in (#6030). What its engine said stays in [seen], so that another login there is noticed. */
-  const here = (engine: AccountEngine | undefined, identity: Identity): Identity =>
-    engine && identity.state === 'in' && store.needsSignIn(engine).has(identity.key) ? { state: 'out' } : identity
+  /** An account whose login no longer works here is signed out, wherever this computer asks who is signed in: no switch goes
+   *  to it, and its row offers a sign-in (#6030). That account alone: another of the same login has its own folder and renewal
+   *  (#5899). What its engine said stays in [seen], so that another login there is noticed. */
+  const here = (account: Account | undefined, identity: Identity): Identity =>
+    account && identity.state === 'in' && store.needsSignIn(account.engine).has(account.id) ? { state: 'out' } : identity
 
   /** Whose [account]'s folder is now. One not read yet, or that can't be, is whose it was. Null: nobody's. A login that no
    *  longer works is still whose it is: the other computers have their own sign-ins. */
@@ -364,7 +369,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { key } = identity
     seen.set(id, before === key ? { identity, windows: kept, read: seen.get(id)?.read } : { identity, windows: [] })
     // Another login there: the one whose login no longer worked has left (#6030).
-    if (before !== null && before !== key && store.needsSignIn(account.engine).has(before)) void switcher.signedIn(account.engine, before)
+    if (before !== null && before !== key && store.needsSignIn(account.engine).has(id)) void switcher.signedIn(account.engine, id)
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
 
@@ -374,7 +379,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { identity, changed } = await whoIs(account, fresh, failures)
     failures.log()
     exchange.send({ shared: changed })
-    return store.isThere(account.id) ? here(account.engine, identity) : { state: 'missing' }
+    return store.isThere(account.id) ? here(account, identity) : { state: 'missing' }
   }
 
   /** The newest reading of an account, wherever it was taken. Null: none. */
@@ -837,11 +842,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       if (engine) core.count?.(`account_remove_${engine}_in_use`)
       return { error: 'IN_USE', agents }
     }
-    const key = all().find((account) => account.id === id)?.key ?? null
     const answer = await folders.remove(id, async () => eachOnce(await rows()), leave)
     if (!('ok' in answer)) return answer
-    // Its mark goes with it (#6030): added again, it is signed in to again.
-    if (engine && key !== null) await store.signedIn(engine, key).catch((error: unknown) => { log(`mark not dropped · ${errorKind(error)}`) })
+    // Its mark goes with it (#6030).
+    if (engine) await store.signedIn(engine, id).catch((error: unknown) => { log(`mark not dropped · ${errorKind(error)}`) })
     // Added again, it is read again.
     seen.delete(id)
     choices.again()

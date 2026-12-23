@@ -351,8 +351,8 @@ async function open(): Promise<void> {
       if (fresh) did.calls.push(`identity ${nameOf(account)}`)
       const who = signedIn.get(nameOf(account)) ?? { state: 'out' as const }
       if (who instanceof Error) throw who
-      // As the service reads it: a login that no longer works here is signed out (services/accounts.ts, #6030).
-      return who.state === 'in' && real.needsSignIn(account.engine).has(who.key) ? { state: 'out' } : who
+      // As the service reads it: an account whose login no longer works here is signed out (services/accounts.ts, #6030).
+      return who.state === 'in' && real.needsSignIn(account.engine).has(account.id) ? { state: 'out' } : who
     } },
     rows: async () => {
       if (broken === 'rows') throw failure('DISCONNECTED')
@@ -2406,6 +2406,8 @@ describe('a login that no longer works (#6030)', () => {
   /** The message to go on was taken there, and its turn ended in [refusal]. */
   const refuses = (refusal = expired) => async (agentId: string): Promise<'unsure'> => {
     write(`${asked(MESSAGE, now)}${refusal(now + 1)}`, agentId)
+    // The time goes on: what comes after it is later.
+    now += 2
     return 'unsure'
   }
   const on = (agentId = 'agent-1'): string => basename(rowOf(agentId).claudeHome ?? 'default')
@@ -2422,7 +2424,7 @@ describe('a login that no longer works (#6030)', () => {
     expect([on(), restartedInto(), said.map(({ text }) => text)]).toEqual(['c', ['b', 'c'], [MESSAGE, MESSAGE]])
     expect(ends).toEqual([['claude', 'auto', 'refused'], ['claude', 'auto', 'done']])
     expect(whys).toEqual(['login_expired'])
-    expect(marked()).toEqual([keyOf('b')])
+    expect(marked()).toEqual([id('b')])
     expect(switcher.state('agent-1')).toEqual({ show: 'moved', stop: STOP, from: id('b'), to: id('c') })
     expect(store.switches(now)).toEqual([])
     expect(remade).toBe(1)
@@ -2450,7 +2452,7 @@ describe('a login that no longer works (#6030)', () => {
     expect(await switched({ by: 'auto' })).toBe('refused')
     expect([on(), restartedInto(), said.length]).toEqual(['b', ['b'], 1])
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'login_expired', stop: STOP, from: id('default'), to: id('b') })
-    expect([ends, whys, marked()]).toEqual([[['claude', 'auto', 'refused']], ['login_expired'], [keyOf('b')]])
+    expect([ends, whys, marked()]).toEqual([[['claude', 'auto', 'refused']], ['login_expired'], [id('b')]])
     expect(store.switches(now)).toEqual([])
   })
 
@@ -2462,7 +2464,7 @@ describe('a login that no longer works (#6030)', () => {
     expect(await switched()).toBe('refused')
     expect([on(), restartedInto()]).toEqual(['b', ['b']])
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'login_expired', stop: STOP, from: id('default'), to: id('b') })
-    expect([ends, whys, marked()]).toEqual([[['claude', 'tap', 'refused']], ['login_expired'], [keyOf('b')]])
+    expect([ends, whys, marked()]).toEqual([[['claude', 'tap', 'refused']], ['login_expired'], [id('b')]])
   })
 
   it('with the automatic setting off, it doesn\'t go on either', async () => {
@@ -2470,7 +2472,7 @@ describe('a login that no longer works (#6030)', () => {
     agent()
     saying = [refuses()]
     expect(await switched({ by: 'agent' })).toBe('refused')
-    expect([restartedInto(), switcher.state('agent-1')?.why, marked()]).toEqual([['b'], 'login_expired', [keyOf('b')]])
+    expect([restartedInto(), switcher.state('agent-1')?.why, marked()]).toEqual([['b'], 'login_expired', [id('b')]])
   })
 
   it('goes to two more accounts at most, and never to one that stop has been on', async () => {
@@ -2483,7 +2485,7 @@ describe('a login that no longer works (#6030)', () => {
     await until(() => switcher.state('agent-1')?.show === 'refused')
     expect(restartedInto()).toEqual(['b', 'c', 'd'])
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'login_expired', stop: STOP, from: id('c'), to: id('d') })
-    expect([ends.map(([, , end]) => end), whys, marked()]).toEqual([['refused', 'refused', 'refused'], ['login_expired', 'login_expired', 'login_expired'], [keyOf('b'), keyOf('c'), keyOf('d')]])
+    expect([ends.map(([, , end]) => end), whys, marked()]).toEqual([['refused', 'refused', 'refused'], ['login_expired', 'login_expired', 'login_expired'], [id('b'), id('c'), id('d')]])
   })
 
   it('goes to none that stop has been on, though it is signed in and has room', async () => {
@@ -2500,6 +2502,82 @@ describe('a login that no longer works (#6030)', () => {
     expect(restartedInto()).toEqual(['b', 'c'])
   })
 
+  // The refusal it stands at is in the conversation it takes along: only one written after its restart there is that account's.
+  it.each([['takes none of it', 'rejected'], ['may have taken it', 'unsure']] as const)(
+    'the next account, where the message to go on %s, is not marked for the refusal before it', async (_, answer) => {
+      await start('b', 'c', 'd')
+      agent()
+      automaticOn = true
+      saying = [refuses(), async () => answer]
+      await switched({ by: 'auto' })
+      await until(() => ends.length === 2)
+      expect([marked(), restartedInto(), ends.map(([, , end]) => end)]).toEqual([[id('b')], ['b', 'c'], ['refused', 'done']])
+    })
+
+  it('a Now from an account whose login no longer works is not marked for that refusal where it goes', async () => {
+    await start('b', 'c')
+    agent('agent-1', { on: 'b', lines: `${asked('go on', NOW - MINUTE)}${expired(NOW - MINUTE + 1)}` })
+    saying = [async () => 'rejected']
+    expect(await switched({ to: account('c'), named: true, stop: null, now: true })).toBe('done')
+    expect([marked(), restartedInto(), whys]).toEqual([[], ['c'], []])
+  })
+
+  it('a service that starts again between the message to go on and its refusal: marked all the same', async () => {
+    await start('b')
+    agent()
+    // The message went in, and was refused, as the service ended.
+    const ending = new Promise<void>((resolve) => {
+      dying = async (step) => {
+        if (step !== 'said') return
+        write(`${asked(MESSAGE, now + 1)}${expired(now + 2)}`)
+        resolve()
+        await new Promise(() => {})
+      }
+    })
+    void switched()
+    await ending
+    dying = async () => {}
+    await open()
+    await switcher.resume([rowOf()])
+    await until(() => switcher.state('agent-1')?.why === 'login_expired')
+    expect([marked(), restartedInto(), said, whys]).toEqual([[id('b')], ['b'], [], ['login_expired']])
+  })
+
+  // It can't go on as it is there: it waits for the sign-in as where none is left.
+  it.each<[string, () => void]>([
+    ['as it has unsent text', () => { does({ state: 'draft', dialog: null, commands: 0 }) }],
+    ['as a folder doesn\'t answer', () => { elsewhereFails = failure('ETIMEDOUT') }],
+  ])('the switch it goes on with, refused %s, leaves its row saying to sign in there, and it goes on after the sign-in', async (_, meanwhile) => {
+    await start('b', 'c')
+    agent()
+    automaticOn = true
+    saying = [async (agentId) => { const answer = await refuses()(agentId); meanwhile(); return answer }]
+    await switched({ by: 'auto' })
+    // Unsent text is waited for.
+    await passing(until(() => ends.length === 2))
+    expect([on(), restartedInto(), marked()]).toEqual(['b', ['b'], [id('b')]])
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'login_expired', stop: STOP, from: id('default'), to: id('b') })
+    does(IDLE)
+    elsewhereFails = null
+    said = []
+    await switcher.signedIn('claude', id('b'))
+    expect([said.map(({ text }) => text), switcher.state('agent-1')]).toEqual([[MESSAGE], null])
+  })
+
+  // Two accounts may share one login, each in its own folder with its own renewal (#5899): the one refused there is marked.
+  it('marks the account it was refused on, not its login: System default on the same login is still chosen', async () => {
+    await start('b', 'c')
+    agent('agent-1', { on: 'c' })
+    automaticOn = true
+    signedIn.set('b', signedIn.get('default')!)
+    await store.setKey(id('b'), keyOf('default'))
+    saying = [refuses()]
+    expect(await switched({ by: 'agent', to: account('b'), named: true })).toBe('refused')
+    await until(() => ends.length === 2)
+    expect([on(), restartedInto(), marked(), ends.at(-1)]).toEqual(['default', ['b', 'default'], [id('b')], ['claude', 'auto', 'done']])
+    expect(await switcher.next('claude', { key: keyOf('c'), model: OPUS })).toMatchObject({ to: { id: id('default') } })
+  })
+
   it('the first turn that ends in it after the switch has ended: marked, and it goes on', async () => {
     await start('b', 'c')
     agent()
@@ -2510,7 +2588,7 @@ describe('a login that no longer works (#6030)', () => {
     switcher.turnEnded(rowOf(), true)
     await until(() => ends.length === 3)
     held = false
-    expect([on(), restartedInto(), marked()]).toEqual(['c', ['b', 'c'], [keyOf('b')]])
+    expect([on(), restartedInto(), marked()]).toEqual(['c', ['b', 'c'], [id('b')]])
     expect([ends, whys]).toEqual([[['claude', 'auto', 'done'], ['claude', 'auto', 'refused'], ['claude', 'auto', 'done']], ['login_expired']])
   })
 
@@ -2527,12 +2605,12 @@ describe('a login that no longer works (#6030)', () => {
     expect(store.switches(now)).toMatchObject([{ agentId: 'agent-1', step: 'copying', from: id('b'), to: id('c'), tried: [id('default'), id('b')], by: 'auto' }])
     dying = async () => {}
     await open()
-    expect(marked()).toEqual([keyOf('b')])
+    expect(marked()).toEqual([id('b')])
     await switcher.resume([rowOf()])
     await until(() => on() === 'c' && !store.switches(now).length)
     expect(restartedInto()).toEqual(['b', 'c'])
     expect(said.map(({ text }) => text)).toEqual([MESSAGE, MESSAGE])
-    expect(marked()).toEqual([keyOf('b')])
+    expect(marked()).toEqual([id('b')])
   })
 
   it.each<[string, (at: number) => string, string]>([
@@ -2575,7 +2653,7 @@ describe('a login that no longer works (#6030)', () => {
 
     it('as that account is signed in to again: the agent is told to go on, and its row clears', async () => {
       await stands()
-      await switcher.signedIn('claude', keyOf('b'))
+      await switcher.signedIn('claude', id('b'))
       expect([said[0].text, switcher.state('agent-1'), marked()]).toEqual([MESSAGE, null, []])
       expect(said[0].inputId).toMatch(/^program:[0-9a-f-]{36}$/)
     })
@@ -2583,29 +2661,30 @@ describe('a login that no longer works (#6030)', () => {
     it('with no word to an agent that went on by itself meanwhile', async () => {
       await stands()
       write(asked('go on', now + 5))
-      await switcher.signedIn('claude', keyOf('b'))
+      await switcher.signedIn('claude', id('b'))
       expect([said, switcher.state('agent-1')]).toEqual([[], null])
     })
 
     it('nor to one at work', async () => {
       await stands()
       does(WORKING)
-      await switcher.signedIn('claude', keyOf('b'))
+      await switcher.signedIn('claude', id('b'))
       expect([said, switcher.state('agent-1')]).toEqual([[], null])
     })
 
     it('as a turn of the agent there works: its row clears', async () => {
       await stands()
       write(asked('go on', now + 5))
+      const rings = remade
       switcher.turnEnded(rowOf(), false)
-      await until(() => marked().length === 0)
-      expect([switcher.state('agent-1'), said]).toEqual([null, []])
+      await until(() => remade > rings)
+      expect([switcher.state('agent-1'), said, marked()]).toEqual([null, [], []])
     })
 
     it('not as a turn there fails again', async () => {
       await stands()
       switcher.turnEnded(rowOf(), true)
-      expect([switcher.state('agent-1')?.why, marked()]).toEqual(['login_expired', [keyOf('b')]])
+      expect([switcher.state('agent-1')?.why, marked()]).toEqual(['login_expired', [id('b')]])
     })
 
     it('as a turn works of an agent moved there', async () => {
@@ -2613,9 +2692,64 @@ describe('a login that no longer works (#6030)', () => {
       agent()
       await switched()
       // Another agent's turn there failed meanwhile.
-      await store.loginExpired('claude', keyOf('b'), 'agent-9', null)
+      await store.loginExpired('claude', id('b'), 'agent-9', null)
       switcher.turnEnded(rowOf(), false)
-      await until(() => marked().length === 0)
+      await until(() => remade === 1)
+      expect(marked()).toEqual([])
+    })
+
+    // As after a /login in its pane: the account works again, whoever was on it and whatever Harness remembers (#6030).
+    it.each([['as it runs', false], ['after the service started again', true]])(
+      'as a turn works of any agent on that account, one never switched too, %s; that account\'s mark alone', async (_, again) => {
+        await start('b', 'c')
+        agent('agent-1', { on: 'b' })
+        agent('agent-2', { on: 'default', n: 2 })
+        await store.loginExpired('claude', id('b'), 'agent-9', null)
+        await store.loginExpired('claude', id('c'), 'agent-9', null)
+        if (again) await open()
+        switcher.turnEnded(rowOf('agent-2'), false)
+        switcher.turnEnded(rowOf(), true)
+        switcher.turnEnded(rowOf(), false)
+        await until(() => remade === 1)
+        expect([marked(), said]).toEqual([[id('c')], []])
+      })
+
+    it('after the service started again: the row comes back, and the sign-in tells the agent to go on once', async () => {
+      await stands()
+      const rings = remade
+      await open()
+      expect(switcher.state('agent-1')).toBeNull()
+      await switcher.resume([rowOf()])
+      // The dial rang as it was refused: none again.
+      expect([switcher.state('agent-1'), remade, ends.length]).toEqual([{ show: 'refused', why: 'login_expired', to: id('b') }, rings, 1])
+      await switcher.resume([rowOf()])
+      await switcher.signedIn('claude', id('b'))
+      await switcher.signedIn('claude', id('b'))
+      expect([said.map(({ text }) => text), switcher.state('agent-1'), marked()]).toEqual([[MESSAGE], null, []])
+    })
+
+    it('tells each agent on that account that stands at that refusal, one Harness never switched too, once', async () => {
+      await stands()
+      agent('agent-2', { on: 'b', n: 2, lines: `${asked('go on', now)}${expired(now + 1)}` })
+      agent('agent-3', { on: 'default', n: 3, lines: `${asked('go on', now)}${expired(now + 1)}` })
+      await switcher.signedIn('claude', id('b'))
+      expect(said.map(({ agentId, text }) => [agentId, text]).sort()).toEqual([['agent-1', MESSAGE], ['agent-2', MESSAGE]])
+      expect(switcher.state('agent-1')).toBeNull()
+    })
+
+    it('not where it wasn\'t marked: nobody is told', async () => {
+      await stands()
+      await switcher.signedIn('claude', id('default'))
+      expect([said, switcher.state('agent-1')?.why]).toEqual([[], 'login_expired'])
+    })
+
+    it('a resume gives no row to an agent that went on by itself, nor to one on an account that isn\'t marked', async () => {
+      await stands()
+      agent('agent-2', { on: 'default', n: 2, lines: `${asked('go on', now)}${expired(now + 1)}` })
+      write(asked('go on', now + 5))
+      await open()
+      await switcher.resume([rowOf(), rowOf('agent-2')])
+      expect([switcher.state('agent-1'), switcher.state('agent-2')]).toEqual([null, null])
     })
   })
 })
