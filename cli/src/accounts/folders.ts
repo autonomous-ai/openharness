@@ -31,7 +31,7 @@ import type { ProfileLists } from './profileLists.js'
 import type { Stays } from './stoppedToDefault.js'
 import { prepareSetup } from './setup.js'
 import { setupRecordFile } from './setupRecords.js'
-import { isOne, see, type AccountStore } from './store.js'
+import { isOne, linkedFolders, see, type AccountStore } from './store.js'
 import type { Account, AccountEngine, Identity } from './types.js'
 
 export interface FoldersDeps {
@@ -91,15 +91,15 @@ export interface Folders {
   takeTwin(id: string): Promise<boolean>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
-  /** Once a start, once the core has said where its agents are: what an earlier release left, and a Remove left for a start
-   *  (#5896). First each folder a walk left under its private name as the service went (folderRemoval.ts
-   *  `removeLeftovers`): back at its path while a record or an agent of [rows] names it, for the steps below, else walked.
-   *  Then a folder of the person's on the list is removed as [remove] does it, its agents given to [leave] first; then
-   *  each folder marked removed whose path is still listed, or whose record is kept while its folder is gone, is finished
-   *  as Remove finishes one, but for the sign-out, done as it was removed. [leave] moves the stopped agents on a folder to
-   *  System default before anything of it goes, and never moves a running one: a folder an agent runs in, one with agents
-   *  to move `later`, and one of the person's that any agent stays on are left as they are for the next start. Never
-   *  rejects. */
+  /** Once a start, once the core has said where its agents are: what an earlier release left, and a Remove left for a
+   *  start (#5896). First each folder a walk left under its private name as the service went (folderRemoval.ts
+   *  `removeLeftovers`): back at its path while a record or an agent of [rows] names it, for the steps below, else
+   *  walked. Then a folder of the person's that was on the list as the service started is removed as [remove] does it,
+   *  its agents given to [leave] first; then each folder marked removed whose path is still listed, or whose record is
+   *  kept while its folder is gone, is finished as Remove finishes one, but for the sign-out, done as it was removed.
+   *  [leave] moves the stopped agents on a folder to System default before anything of it goes, and never moves a
+   *  running one: a folder an agent runs in, one with agents to move `later`, and one of the person's that any agent
+   *  stays on are left as they are for the next start. Never rejects. */
   finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string }, never>): Promise<void>
   /** Once a start: each Claude Code account Harness made gets the person's setup and history, as before a switch, so an
    *  agent moved before that has its history again (#5832). Never rejects. */
@@ -146,6 +146,9 @@ export function createFolders({
   const leaving = new Set<string>()
   /** The setups on their way, by account. */
   const settingUp = new Map<string, Promise<void>>()
+  /** The texts on each list as this service starts, read before it answers any request: a folder by none of them was linked
+   *  since, also during the first look, and is not an earlier run's to finish ([finishRemovals]). */
+  const listedBefore = { claude: textsOf('claude'), codex: textsOf('codex') }
   let last: Promise<unknown> = Promise.resolve()
 
   /** One account added at a time, so that two at once are counted as two. */
@@ -433,7 +436,10 @@ export function createFolders({
     // Taken first: a folder of the person's that leaves the lists below is finished already.
     const removed = store.removedFolders()
     for (const engine of ENGINES) {
-      for (const account of added(engine).filter(({ made }) => !made)) {
+      // One linked since the service started stays until the next start. By any text it is listed by: its record may name it
+      // by one linked since.
+      for (const account of added(engine).filter(({ id, home: own, made }) =>
+        !made && [own, ...store.listedAs(id)].some((text) => listedBefore[engine].has(text)))) {
         const answer = await removeAs(account.id, rows, leave, true).catch((error: unknown) => notRemoved(account, errorKind(error)))
         if ('error' in answer && answer.error === 'IN_USE') notRemoved(account, answer.error)
       }
@@ -653,6 +659,11 @@ async function newFolder(folders: string, taken: ReadonlySet<string>, last: numb
       return folder
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
   }
+}
+
+/** The texts on [engine]'s list. None while it can't be read: what is on it then waits for the next start. */
+function textsOf(engine: AccountEngine): ReadonlySet<string> {
+  try { return linkedFolders(engine) } catch { return new Set() }
 }
 
 async function takeBack(folder: string, mark: string): Promise<void> {

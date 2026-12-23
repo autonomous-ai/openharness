@@ -227,7 +227,8 @@ agent uses is left for the next start.
   `[accounts] <engine> folder of the person's · off the list`. While any agent stays on it (#5895's `stays`, for any
   reason), it stays listed and its record as it is, logged `still on the list · agents stay N`, and is tried again at
   the next start: else that agent would resume on System default without its conversation. The person's own Remove
-  never waits for this. `setUpAll` keeps the setups, and brings none to a folder
+  never waits for this. Only a folder on the list as the service starts is taken: one linked since, also during the first
+  look, stays until the next start. `setUpAll` keeps the setups, and brings none to a folder
   Harness didn't make, nor to an account a Remove takes off or took off since.
 - **A record marked `removed`:**
   - a made folder that is still there and its own: the Remove walk from step 1 on, under the same checks (the sign-out
