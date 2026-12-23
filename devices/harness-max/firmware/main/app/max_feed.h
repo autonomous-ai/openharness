@@ -257,7 +257,8 @@ bool max_feed_turn_page(max_feed_t *f, int delta);          // +1 next, -1 previ
 // cards first. A linked screen carries the notice while it lasts.
 void max_feed_screen(max_feed_t *f, max_screen_t *out);
 // The screen's name for the alive line (#5906): a fixed word, never content. The agent page of a done agent is
-// "recap" (its Done recap, max_view.c page_settled), a Needs you card "need", as the Pro's frames line names them.
+// "recap", every other agent page "agent" (a resting or failed one's too, though it draws the same recap box,
+// max_view.c page_settled), a Needs you card "need", as the Pro's frames line names them.
 const char *max_screen_name(const max_screen_t *s);
 
 // The Apps page (frame 09): pod_apps_cards' cards, six a page. Back (max_feed_back) closes it onto the Overview's page
@@ -298,11 +299,11 @@ const char *max_feed_step(max_feed_t *f, int dir);         // +1 next (finger le
 // Overview's turns its page (max_feed_turn_page). True when it moved: the page to f->page_agent, or the Overview to
 // f->page.
 bool max_feed_swipe(max_feed_t *f, bool page_drawn, int dir);
-// A drag on a Done recap's text box (frame 07): the scroll is recap_from + travel / MAX_RECAP_PITCH (px, a finger
+// A drag on a settled page's recap box (frame 07): the scroll is recap_from + travel / MAX_RECAP_PITCH (px, a finger
 // moving up is positive), in whole rows, held to 0..max(rows - MAX_RECAP_ROWS, 0); `rows` is the recap's rows as last
 // drawn, and `first` records recap_from. False (no change) when `agent` is not the open page's or the scroll stays.
 bool max_feed_recap_drag(max_feed_t *f, const char *agent, bool first, int travel, int rows);
-#define MAX_RECAP_PITCH 54   // the Done recap's rows, as max_view draws them: 54 px apart, five in the box (#5975)
+#define MAX_RECAP_PITCH 54   // the recap's rows, as max_view draws them: 54 px apart, five in the box (#5975)
 #define MAX_RECAP_ROWS 5
 const char *max_feed_why_not_talk(const max_feed_t *f, const pod_agent_t *a);   // a literal, or NULL
 

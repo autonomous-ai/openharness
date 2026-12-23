@@ -2,8 +2,9 @@
 # Golden hashes of Harness Max's screens on the 1920 x 480 glass: unlinked (Not connected), empty (No agents yet with
 # the Orca row), the Overview's two pages (page1, page2) of six agents, an agent's page working with three steps
 # (page-working) and before its first (page-working-start), done (page-done), asking (page-needs, Answer its question first.), failed (page-failed) and resting
-# (page-resting), the Done recap of frame 07
-# (recap) and a longer one after a 2-row drag (recap-scrolled), and Talk 8 s in (a whole wave), listening
+# (page-resting), a done agent's recap of frame 07
+# (recap), a longer one after a 2-row drag (recap-scrolled) and a resting agent's that fills the box
+# (recap-resting), and Talk 8 s in (a whole wave), listening
 # (talk-listening) and after the send tap (talk-sending). Needs you: the card with Reply and Clarify (card), Reply alone
 # (card-reply-alone), Answer in Orca (card-answer-in), page 2 of 3 (card-kn), Clarify on its way (card-sending), Again
 # after a Reply heard nothing (card-again), Not sent. Try again. after a Clarify (card-not-sent), a Reply's Talk 8 s in
@@ -56,7 +57,7 @@ cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -DHT_WIDTH=1920 -DHT_
    "$pro/main/pod/pets_codex.c" "$pro/main/pod/pets_xmas.c" "$pro/main/pod/engine_logos.c" "$pro/main/pod/pod_shared.c" \
    "$pro/main/pod/pod_time.c" "$pro/main/pod/pod_model.c" "$pro/main/pod/needs.c" "$pro/main/audio/voice_buffer.c"
 
-for s in unlinked empty page1 page2 page-working page-working-start page-done page-needs page-failed page-resting recap recap-scrolled \
+for s in unlinked empty page1 page2 page-working page-working-start page-done page-needs page-failed page-resting recap recap-scrolled recap-resting \
          talk-listening talk-sending \
          card card-reply-alone card-answer-in card-kn card-sending card-again card-not-sent card-reply-talk card-viet toast \
          card-menu card-menu-picked card-menu-sending card-menu-upgrade card-menu-closed \
