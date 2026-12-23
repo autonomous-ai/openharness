@@ -158,7 +158,14 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     if (widget.terminalController.selection != null) {
       widget.terminalController.clearSelection();
     }
+    // A field that has the keyboard, as the host's Find bar, gives it up at
+    // this press, after the request: so once more right after it. Never at
+    // the release, when something may have opened over the view and taken
+    // the keyboard since.
     terminalView.focusForProgramPress();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) terminalView.focusForProgramPress();
+    });
     _programCell = _cellAt(event.position);
     _tellProgram(TerminalMouseButtonState.down, event.position);
   }
@@ -181,10 +188,6 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       renderTerminal.getOffset(_programCell!),
     );
     _tellProgram(TerminalMouseButtonState.up, at ?? last);
-    // Again as the button comes up: a field that had the keyboard, as the
-    // host's Find bar, gave it up at the press, after the request above. Not
-    // for a pointer that was lost: nobody let go there.
-    if (at != null) terminalView.focusForProgramPress();
   }
 
   CellOffset _cellAt(Offset global) =>

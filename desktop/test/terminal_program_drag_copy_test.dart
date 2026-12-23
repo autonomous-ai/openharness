@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -95,6 +96,47 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 2));
       }
+    },
+    variant: desktops,
+  );
+
+  // Models and New Harness are overlay entries with a field of their own: one
+  // that opens while the button is held keeps the keyboard at the release.
+  testWidgets(
+    'a field that opens over the pane while the button is held keeps the '
+    'keyboard at the release: the program\'s copy is not written',
+    (tester) async {
+      final session = await pane(tester, 'alpha beta\r\nsecond row\r\n');
+      final gesture = await tester.startGesture(
+        cellCenter(tester, 0, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveTo(cellCenter(tester, 4, 0));
+      await tester.pump();
+      final field = FocusNode();
+      addTearDown(field.dispose);
+      final entry = OverlayEntry(
+        builder: (_) => Align(
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(
+            width: 200,
+            child: Material(child: TextField(focusNode: field)),
+          ),
+        ),
+      );
+      addTearDown(() {
+        entry.remove();
+        entry.dispose();
+      });
+      Overlay.of(tester.element(find.byType(TerminalPanel))).insert(entry);
+      await tester.pump();
+      field.requestFocus();
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(field.hasFocus, isTrue);
+      await says(tester, session, 'swapped');
+      expect(clipboard.text, 'before');
     },
     variant: desktops,
   );
