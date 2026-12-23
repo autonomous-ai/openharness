@@ -75,6 +75,7 @@ max_talk_do_t max_talk_tap(max_talk_t *t, bool on_close, bool start_pending, uin
     } else if (!on_close && !start_pending) {
         t->clock_s = max_talk_clock_s(t, now_ms);
         t->phase = MAX_TALK_SENDING;
+        t->sent_ms = now_ms;
         t->sent++;
         return MAX_TALK_DO_SEND;
     }
@@ -155,6 +156,7 @@ max_talk_do_t max_talk_tick(max_talk_t *t, const max_voice_t *v, uint32_t now_ms
     if (v->waiting) {   // pro_voice_tick's 600 s cap sent the clip
         t->clock_s = max_talk_clock_s(t, now_ms);
         t->phase = MAX_TALK_SENDING;
+        t->sent_ms = now_ms;
         t->sent++;
         return MAX_TALK_DO_NOTHING;
     }

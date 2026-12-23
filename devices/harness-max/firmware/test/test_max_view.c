@@ -2500,8 +2500,10 @@ static int check_talk_pet(const char *engine, pod_scene_t scene)
         }
     // The player places a scene by its whole loop, not one frame, so only Claude's frames are held to the middle and
     // near the floor: its loop's lowest frame stands on it, and at 1.75x another stands up to 12 px over it (6 at the
-    // 1.125x before #5975). Every pet stays on the stage.
-    const bool placed = strcmp(engine, "claude") || (abs((x0 + x1) / 2 - 448) <= 6 && y1 <= 432 && y1 >= 430 - 12);
+    // 1.125x before #5975). Posting, its arm and the letter on its way move the ink's middle, 26 px at most. Every pet
+    // stays on the stage.
+    const int off = scene == POD_SCENE_SEND ? 26 : 6;
+    const bool placed = strcmp(engine, "claude") || (abs((x0 + x1) / 2 - 448) <= off && y1 <= 432 && y1 >= 430 - 12);
     if (!placed || y0 < 127 || y1 > 474 || x0 < 60 || x1 > 880)
         fprintf(stderr, "%s's pet ink at x %d..%d, y %d..%d\n", engine, x0, x1, y0, y1);
     CHECK(placed && y0 >= 127 && y1 <= 474 && x0 >= 60 && x1 <= 880);
