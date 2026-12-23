@@ -388,8 +388,16 @@ async function withSubagents(agent: AccountAgent): Promise<void> {
 
 /** What [agent] says it runs once it runs on [at] with one engine, as its switch, of whichever kind, left it. */
 const ranOn = (agent: AccountAgent, at: TestAccount): Promise<string[]> => until(`${agent.id} on the other account`, async () => {
-  if ((await agent.row()).claudeHome !== at.home || agent.engines().length !== 1) return null
+  if ((await agent.row())[agent.engine === 'claude' ? 'claudeHome' : 'codexHome'] !== at.home || agent.engines().length !== 1) return null
   const said = runsIn(await agent.screen())
+  return said.length ? said : null
+}, 120_000, 50)
+
+/** What [agent] says it runs once it is back on its conversation, in the pane its row names now: after a resume or a reboot. */
+const backOn = (agent: AccountAgent): Promise<string[]> => until(`${agent.id} back`, async () => {
+  const row = await agent.row()
+  if (row?.status !== 'active' || row.sessionId !== agent.sessionId || !row.tmuxPane) return null
+  const said = runsIn(await on!.d.capture(row.tmuxPane))
   return said.length ? said : null
 }, 120_000, 50)
 
@@ -444,11 +452,8 @@ const SWITCHES: Record<string, (agent: AccountAgent, b: TestAccount) => Promise<
   },
 }
 
-// #6038: what each restart passes is what the agent's own conversation runs now, read off its file, explicitly. Until the
-// fix, a resume runs the level its new home saved for the model, else medium (Task 1), so these fail on the effort or the
-// model it then runs. Those that say nothing is passed are as today, and guard the fix.
-describe('claude: a restart keeps what the agent runs (#6038)', () => {
-  // E2E_LAUNCHES_OUT=<file>: each test's launches, one JSON line each, for the run of the real CLIs on the stubs (Task 11).
+/** E2E_LAUNCHES_OUT=<file>: each test's launches, one JSON line each, for the run of the real CLIs on the stubs (Task 11). */
+function launchesKept(): void {
   let launchesFrom = 0
   beforeEach(() => { launchesFrom = launchesOf(on!.d).length })
   afterEach(({ task }) => {
@@ -456,6 +461,13 @@ describe('claude: a restart keeps what the agent runs (#6038)', () => {
     if (!out || !on) return
     for (const { engine, args } of launchesOf(on.d).slice(launchesFrom)) appendFileSync(out, `${JSON.stringify({ test: task.name, engine, args })}\n`)
   })
+}
+
+// #6038: what each restart passes is what the agent's own conversation runs now, read off its file, explicitly. Until the
+// fix, a resume runs the level its new home saved for the model, else medium (Task 1), so these fail on the effort or the
+// model it then runs. Those that say nothing is passed are as today, and guard the fix.
+describe('claude: a restart keeps what the agent runs (#6038)', () => {
+  launchesKept()
 
   it('there and back by tap: the agent and its subagents run what they ran, whatever each account saves', async () => {
     const { a, b } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
@@ -520,13 +532,7 @@ describe('claude: a restart keeps what the agent runs (#6038)', () => {
     await d.start()
     on!.client = await LocalClient.connect(d)
     await until('the accounts service', () => on!.list(), 60_000)
-    const back = (agent: AccountAgent): Promise<string[]> => until(`${agent.id} back`, async () => {
-      const row = await agent.row()
-      if (row?.status !== 'active' || row.sessionId !== agent.sessionId || !row.tmuxPane) return null
-      const said = runsIn(await d.capture(row.tmuxPane))
-      return said.length ? said : null
-    }, 120_000, 50)
-    expect([await back(first), await back(second)]).toEqual([[`runs ${OPUS} · xhigh`], [`runs ${OPUS} · max`]])
+    expect([await backOn(first), await backOn(second)]).toEqual([[`runs ${OPUS} · xhigh`], [`runs ${OPUS} · max`]])
   })
 
   it('the newest choice wins, at this restart and the next', async () => {
@@ -643,6 +649,147 @@ describe('claude: a restart keeps what the agent runs (#6038)', () => {
     await typed(agent, '/effort xhigh')
     await agent.turn('at xhigh')
     const bytes = (): Buffer[] => [a, b].map(({ settings }) => readFileSync(join(settings, 'settings.json')))
+    const before = bytes()
+    await tapped(agent, b)
+    await tapped(agent, a)
+    expect(bytes()).toEqual(before)
+  })
+})
+
+const GPT_CODEX = 'gpt-5.5-codex', GPT_MINI = 'gpt-5.5-mini', GPT_NANO = 'gpt-5.5-nano', LUNA = 'gpt-6-luna'
+
+/** Codex accounts A and B as #6038's proofs have them, on Codex 0.180.0: A runs GPT-5.5-Codex at high, B GPT-5.5-mini at low.
+ *  A keeps the catalog its `/model` lists. */
+async function twoCodexAccounts(): Promise<{ a: TestAccount; b: TestAccount }> {
+  codexAt('0.180.0')
+  const a = await on!.account('codex'), b = await on!.account('codex')
+  on!.prefers(a, GPT_CODEX, 'high')
+  on!.prefers(b, GPT_MINI, 'low')
+  catalogIn(a)
+  return { a, b }
+}
+
+/** [agent]'s thread on GPT-6-Luna at xhigh, which no account names: picked for this session alone (`s`), after its first
+ *  turn, and a turn on it. */
+async function onLuna(agent: AccountAgent): Promise<void> {
+  await picked(agent, 4, ['Down', 'Down'], 's')
+  await agent.turn('on luna')
+}
+
+/** The window's own restart of [agent], once its launch is in: that launch's argv. For a thread with no turn, whose resume
+ *  says nothing it runs. */
+async function restartLaunched(agent: AccountAgent): Promise<string[]> {
+  const before = launchesOf(on!.d).length, answer = await on!.client.request('agent_restart', { agentId: agent.id }, 90_000)
+  expect(answer.error, JSON.stringify(answer)).toBeUndefined()
+  await until('the restart\'s launch', () => launchesOf(on!.d).length > before, 60_000, 50)
+  return lastLaunch()
+}
+
+/** What [args] names of Codex's model and effort: `-m`/`--model`, and a `model_reasoning_effort` setting. */
+const codexWordsIn = (args: string[]): string[] => [...valuesOf(args, '-m'), ...valuesOf(args, '--model'), ...args.filter((arg) => arg.startsWith('model_reasoning_effort='))]
+
+// #6038 on Codex 0.180.0: Harness's resume names the provider, so until the fix a resumed thread runs its new home's
+// config.toml (Task 2), and these fail on the model or the effort it then runs. Those that say nothing is passed are as
+// today, and guard the fix. Automatic switching, an agent's ask and Move all move no Codex agent yet (accounts/shared.ts
+// `switchesAgents`), so the other way here is a limit's Switch.
+describe('codex: a restart keeps what the agent runs (#6038)', () => {
+  launchesKept()
+
+  it('there and back by tap: the agent and its subagents run what they ran, whatever each config.toml names', async () => {
+    const { a, b } = await twoCodexAccounts(), agent = await AccountAgent.begin(on!, a)
+    await onLuna(agent)
+    await agent.turn(`!spawn scout model=${GPT_NANO}`)
+    await agent.turn('!spawn mate')
+    const ran = [`runs ${LUNA} · xhigh`, `subagent scout runs ${GPT_NANO} · xhigh`, `subagent mate runs ${LUNA} · xhigh`]
+    expect(await tapped(agent, b)).toEqual(ran)
+    expect(await tapped(agent, a)).toEqual(ran)
+  })
+
+  it('each other way of switching passes it too: at its limit, Switch', async () => {
+    const { a, b } = await twoCodexAccounts(), agent = await AccountAgent.begin(on!, a)
+    await onLuna(agent)
+    const { stop } = await agent.limit()
+    expect(await agent.switched(stop)).toBeUndefined()
+    expect(await ranOn(agent, b)).toEqual([`runs ${LUNA} · xhigh`])
+  })
+
+  it('a plain restart: the thread\'s model and effort, not the home\'s', async () => {
+    const { a } = await twoCodexAccounts(), agent = await AccountAgent.begin(on!, a)
+    renamed(a, GPT_MINI, 'low')
+    expect(await restartedCodex(agent)).toEqual([`runs ${GPT_CODEX} · high`])
+  })
+
+  it('a resume of a stopped agent: the thread\'s', async () => {
+    const { a } = await twoCodexAccounts(), agent = await AccountAgent.begin(on!, a), { client } = on!
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await until('the agent to stop', async () => (await agent.row())?.status === 'stopped', 60_000, 50)
+    renamed(a, GPT_MINI, 'low')
+    const resumed = await client.request('agent_resume', { agentId: agent.id }, 90_000)
+    expect(resumed.error, JSON.stringify(resumed)).toBeUndefined()
+    expect(await backOn(agent)).toEqual([`runs ${GPT_CODEX} · high`])
+  })
+
+  it('a reboot: each agent comes back at its thread\'s model and effort', async () => {
+    const { a } = await twoCodexAccounts(), { d } = on!
+    const first = await AccountAgent.begin(on!, a), second = await AccountAgent.begin(on!, a)
+    await onLuna(second)
+    renamed(a, GPT_MINI, 'low')
+    on!.client.close()
+    await d.stop()
+    await d.tmux.run('kill-server')
+    await d.start()
+    on!.client = await LocalClient.connect(d)
+    await until('the accounts service', () => on!.list(), 60_000)
+    expect([await backOn(first), await backOn(second)]).toEqual([[`runs ${GPT_CODEX} · high`], [`runs ${LUNA} · xhigh`]])
+  })
+
+  it('a pick with no turn since: the newest wins', async () => {
+    const { a } = await twoCodexAccounts(), agent = await AccountAgent.begin(on!, a)
+    await picked(agent, 4, ['Down', 'Down'], 's')
+    expect(codexSettingsIn(agent, a).map(({ type, payload }) => [type, payload.type])).toEqual([['turn_context', undefined], ['event_msg', 'thread_settings_applied']])
+    expect(await restartedCodex(agent)).toEqual([`runs ${LUNA} · xhigh`])
+  })
+
+  it('a subagent at another effort is never the agent\'s', async () => {
+    const { a, b } = await twoCodexAccounts(), agent = await AccountAgent.begin(on!, a)
+    await agent.turn(`!spawn scout model=${GPT_NANO} effort=xhigh`)
+    expect(await tapped(agent, b)).toEqual([`runs ${GPT_CODEX} · high`, `subagent scout runs ${GPT_NANO} · xhigh`])
+  })
+
+  // A pick before the first turn is lost, as today (a stated limit). A turn after it, as the end of the test deletes the agent,
+  // which reads its conversation for that.
+  it('no rollout yet: nothing is passed', async () => {
+    const { a } = await twoCodexAccounts(), agent = await untouched(a)
+    expect(codexWordsIn(await restartLaunched(agent))).toEqual([])
+    await agent.turn('after it')
+  })
+
+  // A level Harness's list doesn't hold, as a later Codex could write: the line is written as its turn's context would be, since
+  // the fake runs no such level.
+  it('an unknown effort in the rollout: not passed, and the one before it is', async () => {
+    const { a } = await twoCodexAccounts(), agent = await AccountAgent.begin(on!, a)
+    const later = { timestamp: new Date().toISOString(), type: 'turn_context', payload: { turn_id: 'later-1', model: GPT_CODEX, effort: 'turbo', collaboration_mode: { mode: 'default' } } }
+    appendFileSync(agent.transcript(a)!, `${JSON.stringify(later)}\n`)
+    renamed(a, GPT_MINI, 'low')
+    expect(await restartedCodex(agent)).toEqual([`runs ${GPT_CODEX} · high`])
+    expect(lastLaunch().filter((arg) => arg.includes('turbo'))).toEqual([])
+  })
+
+  // Decision 1 (leader, 7990968898): Codex's model and effort words are a restart's alone.
+  it('a create passes no model or effort words, as today', async () => {
+    const { a } = await twoCodexAccounts(), from = launchesOf(on!.d).length
+    await AccountAgent.begin(on!, a)
+    const made = launchesOf(on!.d).slice(from).filter(({ engine }) => engine === 'codex')
+    expect(made).toHaveLength(1)
+    expect(codexWordsIn(made[0].args)).toEqual([])
+  })
+
+  // Harness sets up its own trust and hooks in a home at its first launch there, so B has had one before.
+  it('no account\'s config.toml changes, byte for byte, across a switch there and back', async () => {
+    const { a, b } = await twoCodexAccounts(), agent = await AccountAgent.begin(on!, a)
+    await AccountAgent.begin(on!, b)
+    await onLuna(agent)
+    const bytes = (): Buffer[] => [a, b].map(({ settings }) => readFileSync(join(settings, 'config.toml')))
     const before = bytes()
     await tapped(agent, b)
     await tapped(agent, a)
