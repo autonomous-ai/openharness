@@ -22,7 +22,10 @@ export function questionPane(capture: string): PaneView {
   const view = withCodexLabels(found.view)
   return maskPaneView(view, capture, questionCounter(capture, view))
 }
-export const inspectRuntimePane = (capture: string) => inspectPane('codex', capture, takeover, /\bplan mode\b/i)
+export function inspectRuntimePane(capture: string) {
+  const pane = inspectPane('codex', capture, takeover, /\bplan mode\b/i)
+  return pane.idle && startingUp(paneLines(capture)) ? { ...pane, idle: false } : pane
+}
 export const paneModal = (capture: string) => readModal('codex', capture, takeover)
 export const screen: EngineScreen = {
   inspect(capture) {
@@ -59,6 +62,20 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
 
 /** A capture's lines, plain. */
 const paneLines = (capture: string) => stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+/** Codex 0.175's startup draft while its server resumes or forks a conversation (tui/src/startup_draft.rs): its header,
+ *  `Resuming session…` or `Forking session…`, and its composer, which takes a draft already. Neither the conversation
+ *  nor its refusal is drawn yet, so it is not idle: a switch that read it so called the agent landed a second before
+ *  Codex refused the conversation there (a real run, 2026-12-22, #5900). Only as the whole screen, on the alternate
+ *  screen Codex draws: its header the first row drawn and its composer right under the loading line, as a reply may end in
+ *  those words or in the screen itself, quoted, and an agent read as starting holds every message and is refused as busy
+ *  (#5982's review). */
+function startingUp(lines: string[]): boolean {
+  const drawn = lines.filter(line => line.trim())
+  return STARTUP_HEADER.test(drawn[0] ?? '') && STARTUP_LOADING.test(drawn[2] ?? '')
+    && drawn.findLastIndex(line => /^\s*›/.test(line)) === 3
+}
+const STARTUP_HEADER = /^\s*>_ OpenAI Codex\b/
+const STARTUP_LOADING = /^\s*(?:Resuming|Forking) session…\s*$/
 /** The lines below the last composer row, none blank: Codex draws each screen that waits in its composer's place, or
  *  under the composer it draws while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's
  *  words above it are the conversation's. Its blank rows dropped once: a pane under a short screen is mostly blank
@@ -111,7 +128,9 @@ function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   if (anyTwo(TRUST_LINES)) return 'trust'
   if (anyTwo(UPDATE_LINES)) return 'update'
   if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
+  if (anyTwo(ACCOUNT_CHECK_LINES)) return 'other_account'
   if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
+  if (anyTwo(EXTERNAL_WRITER_LINES)) return 'open_elsewhere'
   if (anyTwo(DAEMON_LINES) || rows(RECONNECT_ROWS)) return 'daemon'
   if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
   const recourse = below.some((_, at) => recourseTitleEnd(below, at) > 0)
@@ -230,6 +249,21 @@ const SIGN_IN_LINES = [
   /^\s*Usage included with Plus, Pro\b/,
   /^\s*Sign in from another device with a one-time code\s*$/,
   /^\s*Use an API key or another provider\s*$/,
+]
+/** A resume another ChatGPT account's conversation refused, with `cli_resume_account_check` on (off by default at
+ *  rust-v0.175.0): app-server's request_processors/thread_resume_account.rs, by its start and its end, as a pane wraps its
+ *  two sentences anywhere between. Read as sign-in, which is what it asks: the original account's (#5900). */
+const ACCOUNT_CHECK_LINES = [
+  /\bThis thread was created with a different\b/,
+  /\bto resume it\.\s*$/,
+]
+/** The conversation another process writes, in the composer's place (chatwidget/read_only.rs at rust-v0.175.0): its title
+ *  and `r to retry`, which a pane under 60 columns keeps on one line, its message and its footer. Codex holds it there until R:
+ *  a switch reads it as a resume to make, and goes back, never pressing R (#5900). */
+const EXTERNAL_WRITER_LINES = [
+  /^\s*(?:🔒\s*)?This conversation is open in another app\b/,
+  /^\s*Close it there and press R to continue here\.\s*$/,
+  /^\s*r retry\s+f fork\b/,
 ]
 /** User verification, a plugin's request (bottom_pane/user_verification.rs, rust-v0.178.0), its title and body the
  *  plugin's: its two rows, numbered, their keys as the keymap names them; and once Verify starts the computer's Touch

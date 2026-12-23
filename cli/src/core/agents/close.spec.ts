@@ -143,6 +143,11 @@ describe('closing agents no window shows', () => {
       // A dialog inside an open turn: the turn waits on the person, not on the engine.
       expect(await at({ readScreen: vi.fn(async () => ({ ...reading, dialog: 'trust' as const })), sessionTurnState: vi.fn(() => true) }))
         .toEqual({ activity: 'needs_input', dialog: 'trust' })
+      // A refusal of the conversation says so, for a restart into another home to go ahead at it (#5900); the flag alone.
+      expect(await at({ readScreen: vi.fn(async () => ({ ...reading, dialog: 'open_elsewhere' as const, refusesConversation: true })) }))
+        .toEqual({ activity: 'needs_input', dialog: 'open_elsewhere', refusesConversation: true })
+      expect(await at({ readScreen: vi.fn(async () => ({ ...reading, dialog: 'open_elsewhere' as const })) }))
+        .toEqual({ activity: 'needs_input', dialog: 'open_elsewhere' })
       // A question waits on the person too, and is answered as one: no dialog. Nor with no screen read at all.
       expect(await at({ openQuestions: { has: vi.fn(() => true) } })).toEqual({ activity: 'needs_input', dialog: null })
       expect(await at({ readScreen: vi.fn(async () => null), openQuestions: { has: vi.fn(() => true) } }))
@@ -235,6 +240,15 @@ describe('closing agents no window shows', () => {
       expect(closing.idle.current(row())).toBe(true)
       turnOpen = true
       expect(closing.idle.current(row())).toBe(false)
+    })
+
+    it('is not current once a question opens, but for the refusal of a conversation its look read, whose dialog it is (#5900)', () => {
+      let turnOpen = false
+      const { closing } = setup({ openQuestions: { has: vi.fn(() => true) }, sessionTurnState: vi.fn(() => turnOpen) })
+      expect(closing.idle.current(row())).toBe(false)
+      expect(closing.idle.current(row(), true)).toBe(true)
+      turnOpen = true
+      expect(closing.idle.current(row(), true)).toBe(false)
     })
 
     it('counts the background commands, and says null when they cannot be known', async () => {

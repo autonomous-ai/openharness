@@ -64,7 +64,7 @@
     },
     {
       "name": "harness_switch",
-      "description": "Move a Claude Code agent to another of the person's accounts on its machine, in the same conversation. Codex agents can't be switched yet."
+      "description": "Move a Claude Code or Codex agent to another of the person's accounts on its machine, in the same conversation."
     },
     {
       "name": "harness_settings",

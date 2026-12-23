@@ -3,7 +3,7 @@ import type { PaneView, PersonDialog, QuestionRow, QueuedReading, ScreenReading 
 import type { QueuedKey } from '../facets/questionControl.js'
 import { record } from './protocol.js'
 import { QUEUED_KEYS } from './questionControlProtocol.js'
-import { BEFORE_CONVERSATION } from '../kit/screen.js'
+import { BEFORE_CONVERSATION, REFUSES_CONVERSATION } from '../kit/screen.js'
 
 export const SCREEN_VERSION = 1
 export const SCREEN_READ = 'engine_screen_read'
@@ -20,13 +20,17 @@ const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_o
   // Codex's own screens that wait on the person (#5623).
   'daemon_open', 'sandbox_open', 'verify_open',
   // Codex's safety stops (#5653).
-  'safety_open']
+  'safety_open',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  'open_elsewhere_open', 'other_account_open']
 const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'api_key', 'org_settings', 'held_message',
   'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer',
   // Codex's own screens that wait on the person (#5623).
   'daemon', 'sandbox', 'verify',
   // Codex's safety stops (#5653).
-  'safety']
+  'safety',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  'open_elsewhere', 'other_account']
 const TEAM_HOLDS = ['team_waiting_unavailable', 'team_waiting_user', 'team_waiting_draft', 'team_waiting_idle', 'team_waiting_limit']
 const fields = (value: Record<string, unknown>, names: string[]) => Object.keys(value).every(key => names.includes(key))
 const text = (value: unknown, max = SCREEN_CAPTURE_BYTES): value is string => typeof value === 'string' && value.length <= max
@@ -90,7 +94,7 @@ function queuedReading(value: unknown): value is QueuedReading | undefined {
 
 /** Malformed or oversized evidence cannot make a screen writable. */
 export function screenReading(value: unknown): value is ScreenReading {
-  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'queued']) && record(value.pane)
+  return record(value) && fields(value, ['pane', 'question', 'messageHold', 'teamHold', 'activity', 'busy', 'stoppedGoal', 'dialog', 'beforeConversation', 'refusesConversation', 'queued']) && record(value.pane)
     && fields(value.pane, ['idle', 'plan', 'dialog', 'draft'])
     && ['idle', 'plan', 'dialog', 'draft'].every(key => typeof (value.pane as Record<string, unknown>)[key] === 'boolean')
     && typeof value.busy === 'boolean' && typeof value.stoppedGoal === 'boolean'
@@ -106,6 +110,10 @@ export function screenReading(value: unknown): value is ScreenReading {
     // deletes an unused chat on this flag alone (#5640).
     && (value.beforeConversation === undefined
       || (value.beforeConversation === true && BEFORE_CONVERSATION.has(value.dialog as PersonDialog)))
+    // A refusal of the conversation only beside a dialog of that set: a restart into another home stops an engine that
+    // waits on the person on this flag alone (#5900).
+    && (value.refusesConversation === undefined
+      || (value.refusesConversation === true && REFUSES_CONVERSATION.has(value.dialog as PersonDialog)))
     && queuedReading(value.queued)
     // The queued question's opened view waits on no one: never a stopping question beside it (#5520).
     && !(value.question && (value.queued as QueuedReading | undefined)?.view)

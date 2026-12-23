@@ -29,10 +29,36 @@ export async function backgroundOf(row: Pick<AgentView, 'engine' | 'processIdent
   })
   return {
     count: commands.length,
+    lines: commands.map(([shell]) => lineOf(shell!.args)),
     async left() {
       const now = await rows()
       if (!now) throw new Error('process table not read')
-      return commands.filter((tree) => tree.some((member) => now.some((each) => sameProcessIdentity(each, member)))).length
+      return commands.map((tree) => tree.some((member) => now.some((each) => sameProcessIdentity(each, member))))
     },
   }
+}
+
+/** The most characters of a command the switch's message names. */
+const LINE_MAX = 60
+const EVAL = " eval '"
+
+/** The command a Bash tool's shell runs, as the agent wrote it, on one short line (#5926): its first line, blanks squeezed.
+ *  Null: its argv has no `eval '…'`. It goes only into that agent's own message, never a log. */
+function lineOf(args: string): string | null {
+  const from = args.indexOf(EVAL)
+  if (from < 0) return null
+  // The shell's single quotes undone: a quote inside is written '\'' or '"'"'.
+  let text = '', at = from + EVAL.length
+  for (;;) {
+    const close = args.indexOf("'", at)
+    if (close < 0) return null
+    text += args.slice(at, close)
+    const escaped = args.startsWith("\\''", close + 1) ? 3 : args.startsWith(`"'"'`, close + 1) ? 4 : 0
+    if (!escaped) break
+    text += "'"
+    at = close + 1 + escaped
+  }
+  const [first = '', ...rest] = text.trim().split('\n')
+  const line = first.replace(/\s+/g, ' ').trim() + (rest.some((each) => each.trim()) ? ' …' : '')
+  return line.length > LINE_MAX ? `${line.slice(0, LINE_MAX)}…` : line
 }
