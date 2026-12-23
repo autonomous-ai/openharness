@@ -297,6 +297,9 @@ export function createFolders({
         return false
       }
       await takeAway(account.home)
+      // The next one is made at this place, and who was read here a moment ago is not who is in that one (#6013). Not waited
+      // for: whoever reads it from now on gets this answer or a later one.
+      void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
       await store.forget(id)
       await forgetSetup(account)
       log(`[accounts] ${account.engine} folder taken away · already added`)

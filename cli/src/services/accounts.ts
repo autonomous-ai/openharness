@@ -299,8 +299,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { id, engine } = account, identity = await identities.read(account, true)
     if (identity.state !== 'in') return false
     const others = (): Account[] => store.list(engine).filter((other) => other.id !== id && other.home !== null && !other.adding)
-    // Whatever was read of one whose login isn't known: somebody may have signed in there since (#6013).
-    const unread = others().filter((other) => other.key === null && store.isThere(other.id))
+    // One in which nobody is known to be signed in: somebody may have since it was read (#6013).
+    const unread = others().filter((other) => whose(other) === null && store.isThere(other.id))
     await within(OTHERS_WAIT_MS, Promise.all(unread.map((other) => readNow(other, true))))
     const twin = others().some((other) => whose(other) === identity.key)
     if (!twin) await store.added(id)
