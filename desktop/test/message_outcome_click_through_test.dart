@@ -412,6 +412,17 @@ class _Desk {
     expect(_panes['a1']!.session!.acceptsInput, isTrue);
   }
 
+  /// The same, but its list of agents doesn't come.
+  Future<void> reconnectUnlisted() async {
+    final listing = computer.listing = Completer();
+    app.connectionStatusForTest('m1', ConnectionStatus.connected);
+    await wait(100);
+    computer.listing = null;
+    listing.completeError(StateError('fixture'));
+    await settle();
+    expect(_panes['a1']!.session!.acceptsInput, isTrue);
+  }
+
   /// The computer goes or is back while the app's connection stays up, as a browser's does.
   Future<void> nodeStatus({required bool online}) async {
     await app.handleMachineEventForTest('m1', {
@@ -798,6 +809,48 @@ void main() {
   );
 
   testWidgets(
+    'sent once the computer is back, before its agents are listed: only the one from before is looked for',
+    (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.send('first');
+      await desk.loseConnection();
+      await desk.reconnectUnlisted();
+      final second = await desk.send('second');
+      await desk.app.syncAgentsIfChangedForTest('m1');
+      await desk.settle();
+      expect(desk.computer.tails, ['s-a1']);
+      desk.expectLine(_notKnown);
+      expect(desk.box, 'first');
+
+      // It still waits, for the turn to end say.
+      await desk.type('');
+      await desk.wait(2000);
+      desk.expectLine(_waiting);
+      await desk.outcome(second, 'sent');
+      desk.expectNoLine();
+      expect(desk.box, '');
+      await desk.close();
+    },
+  );
+
+  testWidgets('one sent on a connection that is lost too is looked for', (
+    tester,
+  ) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    await desk.loseConnection();
+    await desk.reconnectUnlisted();
+    await desk.send(_text);
+    await desk.loseConnection();
+    await desk.reconnect();
+    expect(desk.computer.tails, ['s-a1']);
+    desk.expectLine(_notKnown);
+    expect(desk.box, _text);
+    await desk.close();
+  });
+
+  testWidgets(
     'a computer back is asked once its agents are listed: until then a new agent has no conversation here',
     (tester) async {
       final desk = _Desk(tester);
@@ -1164,6 +1217,44 @@ void main() {
     desk.session.terminal.keyInput(TerminalKey.enter);
     await lost('/tmp/notes.md $_text');
     expect(desk.box, _text);
+    await desk.close();
+  });
+
+  testWidgets('a picture goes with the message that takes it', (tester) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    Future<void> isFound(_Json message) async {
+      desk.computer.conversation.add((
+        ask: '[Image #1] $_text',
+        ago: Duration.zero,
+      ));
+      await desk.outcome(message, 'unknown', _unsure);
+      desk.expectNoLine();
+      expect(desk.box, '');
+      desk.computer.conversation.clear();
+    }
+
+    // It lands while another message is on its way out.
+    var leaving = desk.leaving = Completer();
+    final other = await desk.send('one');
+    expect(await desk.session.pasteImage(bytes), isTrue);
+    desk.leaving = null;
+    leaving.complete(true);
+    await desk.settle();
+    await desk.outcome(other, 'sent');
+    await isFound(await desk.send(_text));
+
+    // The message that took it didn't go.
+    expect(await desk.session.pasteImage(bytes), isTrue);
+    leaving = desk.leaving = Completer();
+    await desk.send(_text);
+    desk.leaving = null;
+    leaving.complete(false);
+    await desk.settle();
+    expect(desk.box, _text);
+    await desk.enter();
+    await isFound(desk.sent.last);
     await desk.close();
   });
 

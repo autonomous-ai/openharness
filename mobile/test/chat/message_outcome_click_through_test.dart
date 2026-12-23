@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -69,6 +70,23 @@ final _box = find.descendant(
 );
 final _mic = find.byType(VoiceMicButton);
 
+class _Conn extends EdgeConn {
+  _Conn(super.answers, super.respond);
+
+  /// While set, the list of agents is still on its way.
+  Completer<void>? listing;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type == 'agents_list') await listing?.future;
+    return super.request(type, payload: payload, timeout: timeout);
+  }
+}
+
 /// The phone's agent page over agents `a` and `b` of the computer `m`, every message it sends
 /// recorded, and what the computer then says of one.
 class _Phone {
@@ -78,7 +96,7 @@ class _Phone {
     this.firstTask = false,
     this.textScale = 1,
   }) {
-    conn = EdgeConn({
+    conn = _Conn({
       'agents_list': {
         'agents': [
           for (final id in ['a', 'b']) agentJson(id, sessionId: 'session-$id'),
@@ -119,7 +137,11 @@ class _Phone {
   /// `a` is the onboarding's first session, its task not sent yet.
   final bool firstTask;
   final double textScale;
-  late final EdgeConn conn;
+  late final _Conn conn;
+
+  /// While set, a message is still on its way out.
+  Completer<bool>? leaving;
+
   late final AppNotifier app;
   final ({
     VoiceInputController voice,
@@ -180,6 +202,23 @@ class _Phone {
             .evaluate())
       (element.widget as RichText).text.toPlainText(),
   ];
+
+  Future<void> openTerminal(String agentId) async {
+    final session = TerminalSession(
+      machineId: 'm',
+      agentId: agentId,
+      agentName: agentId,
+      engineId: 'claude',
+      send: (type, payload) async {
+        conn.frames.add((type, payload));
+        return type != 'message' || (await leaving?.future ?? true);
+      },
+      sendBinary: (_) async => true,
+    );
+    app.adoptSessionForTest(session);
+    await goLive(session);
+    session.status = TerminalSessionStatus.controlling;
+  }
 
   Future<void> show(String agentId) async {
     await tester.pumpWidget(
@@ -263,8 +302,16 @@ class _Phone {
 
   /// The phone's line to the computer goes, and comes back with its terminal.
   Future<void> dropAndReconnect() async {
+    await drop();
+    await reconnect();
+  }
+
+  Future<void> drop() async {
     app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
     await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  Future<void> reconnect() async {
     app.connectionStatusForTest('m', ConnectionStatus.connected);
     await frames(tester);
     await goLive(session);
@@ -325,7 +372,7 @@ void main() {
       textScale: textScale,
     );
     for (final id in ['b', 'a']) {
-      await liveTerminal(phone.app, id, sent: phone.conn.frames);
+      await phone.openTerminal(id);
     }
     await phone.show('a');
     if (chat) {
@@ -568,6 +615,53 @@ void main() {
     );
 
     testWidgets(
+      'sent once the computer is back, before its agents are listed: only the one from before is looked for',
+      (tester) async {
+        final phone = await open(tester);
+        await phone.send('first');
+        await phone.drop();
+        final listing = phone.conn.listing = Completer();
+        await phone.reconnect();
+        await phone.send('second');
+        phone.conn.listing = null;
+        listing.complete();
+        await frames(tester);
+        expect(phone.reads, 1);
+        expect(phone.said, [_mayNotBeSent]);
+        expect(phone.boxText, 'first');
+
+        // It still waits, for the turn to end say.
+        await phone.type('');
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(phone.said, [_waiting]);
+        await phone.outcome('sent', message: 1);
+        expect(phone.said, isEmpty);
+        expect(phone.boxText, isEmpty);
+        await phone.close();
+      },
+    );
+
+    testWidgets('one sent on a connection that is lost too is looked for', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      await phone.drop();
+      final listing = phone.conn.listing = Completer();
+      await phone.reconnect();
+      await phone.send(_text);
+      await phone.drop();
+      phone.conn.listing = null;
+      listing.completeError(StateError('closed'));
+      await tester.pump();
+      await phone.reconnect();
+      expect(phone.reads, 1);
+      expect(phone.said, [_mayNotBeSent]);
+      expect(phone.boxText, _text);
+      await phone.close();
+    });
+
+    testWidgets(
       'sent again unedited keeps its id; edited, or once its outcome was heard, it gets a new one',
       (tester) async {
         final phone = await open(tester);
@@ -706,6 +800,39 @@ void main() {
       await phone.send('three');
       await phone.outcome('in_prompt', message: 3, words: _inPrompt);
       expect(phone.said, [_inPrompt]);
+      await phone.close();
+    });
+
+    testWidgets('a picture goes with the message that takes it', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      const left =
+          "$_refused The picture didn't come back. Check the agent's prompt.";
+
+      // It lands while another message is on its way out.
+      var leaving = phone.leaving = Completer();
+      await phone.send('one');
+      await phone.attach();
+      phone.leaving = null;
+      leaving.complete(true);
+      await frames(tester);
+      await phone.outcome('sent');
+      await phone.send(_text);
+      await phone.outcome('refused', message: 1, words: _refused);
+      expect(phone.said.join(' '), left);
+
+      // The message that took it didn't go.
+      await phone.attach();
+      leaving = phone.leaving = Completer();
+      await phone.send('two');
+      phone.leaving = null;
+      leaving.complete(false);
+      await frames(tester);
+      expect(phone.boxText, 'two');
+      await phone.tapSend();
+      await phone.outcome('refused', message: 3, words: _refused);
+      expect(phone.said.join(' '), left);
       await phone.close();
     });
   });
