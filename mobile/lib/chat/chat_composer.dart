@@ -26,6 +26,7 @@ class ChatComposer extends StatefulWidget {
     this.onStop,
     required this.working,
     this.enabled = true,
+    this.maxLines = 6,
     this.onAttach,
     this.model,
     this.onModel,
@@ -44,6 +45,9 @@ class ChatComposer extends StatefulWidget {
 
   final bool working;
   final bool enabled;
+
+  /// How many lines of the text show; the rest scrolls.
+  final int maxLines;
 
   /// A picture or a file for the agent; null leaves the `+` out.
   final VoidCallback? onAttach;
@@ -217,7 +221,7 @@ class _ChatComposerState extends State<ChatComposer> {
             controller: _text,
             enabled: widget.enabled,
             minLines: 1,
-            maxLines: 6,
+            maxLines: widget.maxLines,
             textCapitalization: TextCapitalization.sentences,
             style: AppType.body(color: AppPalette.textPrimary),
             decoration: InputDecoration(

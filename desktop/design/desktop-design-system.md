@@ -641,8 +641,10 @@ while it records drops the take with no line.
 
 **Phone message line** (`ChatFlash`, #6057): the Desktop's Message line, in the
 meta size, red for one that didn't go and faint for one that waits, never cut.
-In Chat it is right above the composer, under the voice line, and the text is
-back in the composer. Where a picture or a file added with `+` did not come
+In Chat it is at the transcript's foot, over the voice line, and the text is
+back in the composer. With the keyboard up the composer shows two lines of that
+text while the line stands, and a line taller than the room under the title
+scrolls, its end in sight. Where a picture or a file added with `+` did not come
 back too, it ends `The picture didn't come back. Check the agent's prompt.` (or
 `The file …`). The terminal view has no composer: the line is above the mic,
 after the voice's own line and before a question's. While text is back there,

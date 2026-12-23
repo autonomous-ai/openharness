@@ -656,12 +656,16 @@ void main() {
             tester.getRect(line).bottom,
             lessThanOrEqualTo(tester.getRect(_box).top),
           );
-          await tester.drag(line, const Offset(0, 400));
+          await tester.dragFrom(
+            tester.getRect(line).bottomCenter - const Offset(0, 8),
+            const Offset(0, 400),
+          );
           await frames(tester);
+          // The title ends in a fade 12 px high.
           expect(
             tester.getRect(line).top,
             greaterThanOrEqualTo(
-              tester.getRect(find.byType(TerminalTitle)).bottom,
+              tester.getRect(find.byType(TerminalTitle)).bottom - 12,
             ),
           );
           await phone.close();
