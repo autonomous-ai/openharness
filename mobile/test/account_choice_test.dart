@@ -363,6 +363,58 @@ void main() {
     await page.close();
   });
 
+  // It waits on the person, not on the turn, for as long as the question is open (#6023).
+  testWidgets(
+    'a switch that waits says it waits for an answer while the agent asks',
+    (tester) async {
+      final page = _Page(tester);
+      const onTurn = 'Switches to Work when this turn ends | Now | Cancel';
+      const onChoice = 'Switches to Work once you answer | Now | Cancel';
+      await page.open(choiceState);
+      await page.frame({...choiceState, 'show': 'waiting'});
+      expect(page.shown, onTurn);
+      await page.app.question(
+        'menu',
+        options: const [
+          'Stop and wait for limit to reset',
+          "Don't continue automatically",
+          'Switch to usage credits',
+        ],
+      );
+      await frames(tester);
+      expect(page.shown, onChoice);
+      await page.app.questionClosed('menu');
+      await frames(tester);
+      expect(page.shown, onTurn);
+      // An engine's own dialog, which has no rows.
+      await page.app.frameOf('commander_question', const {
+        'requestId': 'dialog',
+        'questions': <Object>[],
+        'dialog': 'trust',
+        'line': 'Do you trust this folder?',
+      }, 'b');
+      await frames(tester);
+      expect(page.shown, onChoice);
+      await page.close();
+    },
+  );
+
+  // Trying again never helped an agent that waits on the person (#6023).
+  testWidgets('a switch refused as the agent asks says to answer it first', (
+    tester,
+  ) async {
+    final page = _Page(tester);
+    await page.open(choiceState);
+    await page.frame({...choiceState, 'show': 'refused', 'why': 'asks'});
+    expect(
+      page.shown,
+      'The agent is asking you something. Answer it first. | Switch to Work | Not now',
+    );
+    await page.tap('Switch to Work');
+    expect(page.sent.single['action'], 'switch');
+    await page.close();
+  });
+
   testWidgets("Not now, or Wait with Claude Code's own menu open", (
     tester,
   ) async {

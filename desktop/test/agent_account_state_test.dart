@@ -58,6 +58,7 @@ void main() {
       ('two_panes', SwitchWhy.twoPanes),
       ('signed_out', SwitchWhy.signedOut),
       ('busy', SwitchWhy.busy),
+      ('asks', SwitchWhy.asks),
       ('waited', SwitchWhy.waited),
       ('disk', SwitchWhy.disk),
       ('went_back', SwitchWhy.wentBack),

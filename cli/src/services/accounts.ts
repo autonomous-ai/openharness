@@ -236,6 +236,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       core.count?.(`account_switch_${engine}_${by}_${end}`)
       if (refused) core.count?.(`account_switch_refused_${refused}`)
     },
+    unknownMenu: () => { core.count?.('account_limit_menu_unknown') },
     background,
     stays: stillOn,
   })
@@ -825,7 +826,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const row of running) {
       if (kept.length === HELD_MOST) break
       const { state, commands } = await door.look(row)
-      if (state === 'working' || state === 'asks') { kept.push(held(row, 'working')); continue }
+      if (state === 'working' || state === 'asks') { kept.push(held(row, state)); continue }
       going.push([row, commands])
       const may = await mayPick(row, standard.id, commands)
       if ('error' in may && may.error === 'UNSUPPORTED') return { error: 'UNSUPPORTED' }
@@ -835,14 +836,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const asked: [AgentView, Promise<SwitchEnd>][] = []
     for (const [row, mayEnd] of going) {
       const taken = switcher.ask({ row, stop: null, to: standard, by: 'tap', mayEnd, named: true })
-      if ('error' in taken) return cancelled(asked, row, 'busy')
+      if ('error' in taken) {
+        cancelAll(asked)
+        return stays([held(row, 'busy')])
+      }
       asked.push([row, taken.ended])
     }
     const until = now() + MOVES_MS
     for (const [i, [row, ended]] of asked.entries()) {
       if (await inTime(Math.max(0, until - now()), () => ended) === 'done') continue
       const was = switcher.state(row.agentId)
-      return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'), { ...was })
+      cancelAll(asked.slice(i))
+      return stays([held(row, was?.why ?? (was?.show === 'waiting' ? await waitsOn(row) : 'unsure'), { ...was })])
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
     return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }
@@ -853,12 +858,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
     { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
-  /** Ends the switches [asked] that are still under way, as the removal stops for [row], with what its switch said of it. */
-  function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working',
-    { resetsAt, commands }: Pick<AccountState, 'resetsAt' | 'commands'> = {}): { error: string } {
-    for (const [each] of asked) switcher.cancel(each.agentId)
-    return stays([held(row, why, { resetsAt, commands })])
+  /** Ends the switches [asked] that are still under way, as the removal stops. */
+  function cancelAll(asked: readonly [AgentView, unknown][]): void {
+    for (const [{ agentId }] of asked) switcher.cancel(agentId)
   }
+
+  /** What the agent of [row], whose switch waited, does now: it may have begun to ask the person since (#6023). */
+  const waitsOn = (row: AgentView): Promise<'asks' | 'working'> => door.look(row).then(({ state }) => state === 'asks' ? 'asks' : 'working', (error: unknown) => {
+    log(`agent not looked at · ${errorKind(error)}`)
+    return 'working'
+  })
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
   const canMove = (): Promise<boolean> => door.moves().catch(() => true)

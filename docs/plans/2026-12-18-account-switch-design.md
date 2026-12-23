@@ -613,7 +613,8 @@ From any of their computers the person sees, sets and does the same with any age
 
 By kind only, with no account and no id: switches by engine and by tap, agent or automatic, by outcome (`done`,
 `went_back`, `refused`, `server_refused`, `no_account`), each one refused once more by why
-(`account_switch_refused_<why>`, #5993), and "every account at its limit" by engine. The backend takes the names first.
+(`account_switch_refused_<why>`, #5993), "every account at its limit" by engine, and a limit menu Harness doesn't know,
+once a stop (`account_limit_menu_unknown`, #6023). The backend takes the names first.
 
 ## Parts
 
