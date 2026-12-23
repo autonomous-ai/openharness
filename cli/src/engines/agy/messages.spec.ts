@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSubmissions } from '../../core/engines/submissions.js'
 import { createInput, type InputDeps } from '../../core/input.js'
-import { messageBehindText, messageHoldText, type MessageHold } from '../../lib/messageHolds.js'
+import { messageBehindText, messageHoldText, messageWaitsText, type MessageHold } from '../../lib/messageHolds.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { terminalActionNotStarted, terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../../lib/terminalTypes.js'
 import { readInlineScreen } from '../../testing/inlineScreen.js'
@@ -28,7 +28,7 @@ const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
 /** An agy in a turn, showing [screen], then what [next] names after each key that goes in. */
 function agy(screen: string, ...next: string[]) {
   const t = {
-    screen: fixture(screen), next, running: true,
+    screen: fixture(screen) as string | null, next, running: true,
     /** What went into the pane, in order: each text and each key. */
     pane: [] as string[],
     /** What the person was told, and what became of their messages. */
@@ -175,6 +175,31 @@ describe('a message to a working agy', () => {
     app('the app\'s')
     await pass(LONG)
     expect(t).toMatchObject({ pane: ['the app\'s', 'Enter'], told: [] })
+  })
+
+  // Read as a pane with nothing open, it had the Enter pressed unseen: at a permission prompt that runs the command.
+  it('its Enter waits while the pane cannot be read, and is not pressed on the permission that shows then', async () => {
+    const { t, app } = agy(WORKING)
+    t.onPaste = () => { t.screen = null }
+    app('half a thought')
+    await pass(10_000)
+    expect(t).toMatchObject({ pane: ['half a thought'], told: [messageWaitsText('agy', 'screen_unreadable')] })
+    t.screen = fixture('permission-110x32')
+    await pass(10_000)
+    expect(t.pane).toEqual(['half a thought'])
+    t.screen = fixture('draft-42x18')
+    await pass(1_000)
+    expect(t.pane).toEqual(['half a thought', 'Enter'])
+  })
+
+  it('is not typed into a pane that cannot be read: the app is told why, a teammate\'s is asked for again', async () => {
+    const { t, team, app, heard } = agy(WORKING)
+    t.screen = null
+    team(HEADED)
+    app(SHORT)
+    await pass(LONG)
+    expect(t).toMatchObject({ pane: [], said: ['held'], told: [messageHoldText('agy', 'screen_unreadable')] })
+    expect(heard()).toEqual(['queued', 'rejected team_waiting_unavailable'])
   })
 
   it('is not typed into the box an agy left as it ended', async () => {

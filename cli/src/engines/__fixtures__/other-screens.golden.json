@@ -679,6 +679,21 @@
    "stoppedGoal": false,
    "dialog": null
   },
+  "52cce330a969be9f": {
+   "pane": {
+    "idle": false,
+    "plan": false,
+    "dialog": false,
+    "draft": false
+   },
+   "question": null,
+   "messageHold": "screen_unreadable",
+   "teamHold": "team_waiting_unavailable",
+   "activity": null,
+   "busy": false,
+   "stoppedGoal": false,
+   "dialog": null
+  },
   "e138b62f71db3b66": {
    "pane": {
     "idle": false,
@@ -3898,7 +3913,7 @@
    "devin": "67684a7f7e08f3eb",
    "hermes": "67684a7f7e08f3eb",
    "amp": "67684a7f7e08f3eb",
-   "agy": "67684a7f7e08f3eb",
+   "agy": "52cce330a969be9f",
    "grok": "67684a7f7e08f3eb",
    "copilot": "67684a7f7e08f3eb",
    "commandcode": "67684a7f7e08f3eb",

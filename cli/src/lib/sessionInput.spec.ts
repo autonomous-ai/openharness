@@ -4303,6 +4303,19 @@ describe('what became of a person\'s message, for its measurement', () => {
     controller.forget('s1')
   })
 
+  // What the pane shows then may be a permission, which an Enter answers.
+  it('no turn of agy\'s seen, and its pane not read: no Enter, and the person is told (#6050)', async () => {
+    vi.useFakeTimers()
+    const sendKey = vi.fn(async () => true)
+    const { controller, onError, said, receipt } = setup({ getSession: () => session('agy'), capture: async () => null, sendKey })
+    controller.submit('s1', 'from the app', undefined, receipt)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sendKey).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledExactlyOnceWith('s1', 'The message delivery could not be confirmed. Check the agent before trying again.')
+    expect(said).toEqual(['ambiguous'])
+    controller.forget('s1')
+  })
+
   it('no turn of agy\'s seen, and the message still in its box: two Enters, 8 s apart, then the person is told (#6050)', async () => {
     vi.useFakeTimers()
     const { controller, sendKey, onError, said, receipt } = agy('draft-1.6.3-42x18')

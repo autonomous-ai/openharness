@@ -119,3 +119,9 @@ describe('two agy questions that mask to the same words', () => {
     expect(readAgy(asking(`Question 1/1: Which colour goes with ${KEY}?`))).toMatchObject({ question: 'Which colour goes with [secret]?' })
   })
 })
+
+it('a pane not captured holds a message to agy, as Claude Code\'s and Codex\'s does, and reads as nothing open for the rest', () => {
+  for (const engine of ['opencode', 'cursor', 'openclaw', 'agy'] as const) {
+    expect(legacyScreen(engine, null), engine).toEqual({ ...legacyScreen('opencode', null), messageHold: engine === 'agy' ? 'screen_unreadable' : null })
+  }
+})
