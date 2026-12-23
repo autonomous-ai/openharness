@@ -3724,6 +3724,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', left.unsent)
     })
 
+    // A Stop that left nothing of its turn's running says nothing: a server from an earlier turn runs on as it did.
+    it('says nothing of a command from before when its turn waited on none', async () => {
+      const t = reads([screen('working-answer'), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.commands).toEqual([])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
     // A message put back in the box is the person's: no /stop types behind it (#6057 says what waits there).
     it('sends no /stop after the Ctrl-C that put a waiting message back in the box', async () => {
       const t = reads([screen('message-waiting'), screen('words-in-box-interrupted')])
@@ -3924,6 +3932,19 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         await vi.advanceTimersByTimeAsync(4_000)
         expect(u.restop).not.toHaveBeenCalled()
         t.controller.forget('s1'); u.controller.forget('s1')
+      })
+
+      // Their message left in the box and sent with their own Enter in the terminal is a turn of the same words, and theirs.
+      it('is let run once the person types into the terminal after the Stop', async () => {
+        const t = late(codex)
+        await stoppedEarly(t)
+        t.controller.personTyped('h1')
+        turn = 'shown'
+        t.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
+        expect(t.restop).not.toHaveBeenCalled()
+        expect(t.keys).toEqual([])
+        t.controller.forget('s1')
       })
 
       it('presses nothing, touches nothing and says nothing once the person\'s words are in the box', async () => {

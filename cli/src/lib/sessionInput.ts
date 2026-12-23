@@ -1237,6 +1237,12 @@ export class SessionInputController {
     })
   }
 
+  /** The person typed into [agentId]'s terminal: what they do from now is theirs, which no Stop of the app's ends. Typing
+   *  from outside Harness's windows is not seen. */
+  personTyped(agentId: string): void {
+    for (const [, state] of this.statesOf(agentId)) { state.lateStop = undefined; state.sends = (state.sends ?? 0) + 1 }
+  }
+
   /** Whether [sessionId]'s Stop reads its screen before and after its key, so a turn is over only once it says so (#6069). */
   stopReadsScreen(sessionId: string): boolean {
     const session = this.controlSession(sessionId)
@@ -1419,7 +1425,8 @@ export class SessionInputController {
    * Anything else, from before the turn or behind the person's words, is theirs to end, and they are told how.
    */
   private async leftRunning(id: string, session: RegisteredSession, stop: StopPolicy, before: ScreenReading, after: ScreenReading, holdEnd: number): Promise<void> {
-    if (!after.background) return
+    // A turn that waited on no command left nothing of its own running: what runs from before runs on as it did, unsaid.
+    if (!after.background || before.commandRunning !== true) return
     // One running after the key, and the turn's own command live before it (its count may be cut off on a narrow pane).
     const own = (screen: ScreenReading) => before.commandRunning === true && (before.background ?? 1) === 1 && screen.background === 1
     const clear = (screen: ScreenReading) => !screen.busy && !screen.pane.draft && !screen.messageHold
