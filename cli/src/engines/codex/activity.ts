@@ -11,11 +11,13 @@ export const WORKING_LINE = /^\s*[•◦⠁-⣿]\s+(.{1,60}?)\s+\([^\n]*\besc to
 /**
  * Messages Codex holds under its working line, to send at the turn's next step (its `Messages to be submitted after next tool
  * call` block): Esc would send them at once as a new turn ("Model interrupted to submit steer instructions"), measured on
- * 0.175.0 and 0.180.0 (#6069). Read from the current footer, as the working line is.
+ * 0.175.0 and 0.180.0 (#6069). Read below the live working line only: the header quoted in an answer above it, or on an
+ * idle screen, is no message waiting.
  */
 export function messagesWaiting(screen: string): boolean {
-  const lines = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/)
-  return lines.slice(-16).some((line) => SUBMITTED_HEADER.test(line.trim()))
+  const lines = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/).slice(-16)
+  const working = lines.findLastIndex((line) => !SUBMITTED_HEADER.test(line.trim()) && WORKING_LINE.test(line))
+  return working >= 0 && lines.slice(working + 1).some((line) => SUBMITTED_HEADER.test(line.trim()))
 }
 
 /** Native live indicator, read only from the current footer. */
