@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { LiveEvent } from '../normalize.js'
 import { maskSecrets } from '../secretMask.js'
 import { maskFullText } from '../recapMask.js'
+import { picksPastLimitMenu } from '../../cable/limitMenu.js'
 import { AgentStreams, STREAM_KINDS, STREAM_TTL_DEFAULT_SEC, STREAM_TTL_MAX_SEC, StreamRequestError, type StreamKind } from './stream.js'
 
 export type AutonomousDeviceFrame = Record<string, unknown> & { type: string }
@@ -665,6 +666,9 @@ export class AutonomousDeviceService {
         return response({ machineId: this.options.machineId, agentId, turns: await this.options.recent(agentId, Number(n)) })
       }
       if (type === 'question.answer' && this.questions.get(agentId)?.requestId !== req.questionRequestId) fail('QUESTION_STALE', 'Question is no longer open')
+      // A device answers any row of any question: Claude Code's limit menu's rows after its first two spend or ask for
+      // money, so they are chosen on the computer alone (#6018). Refused before a reservation: Stop and Wait still go.
+      if (type === 'question.answer' && picksPastLimitMenu(this.questions.get(agentId)?.questions, req.answers as Record<string, string>)) fail('INVALID_REQUEST', 'Answer it on your computer.')
       this.reserveCapacity()
       const entry: Entry = { deviceId, digest, ...(type === 'turn.send' && ['claude', 'codex'].includes(agent.engine) ? { promptHash: inputHash(String(req.text)), reservedAt: this.now(), evidenceManaged: true } : {}), receipt: { idempotencyKey: String(req.idempotencyKey), deliveryId: randomUUID(), operation: type,
         machineId: this.options.machineId, agentId, state: 'queued', turnId: null, serverInstanceId: this.serverInstanceId, error: null, at: this.now() } }
