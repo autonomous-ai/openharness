@@ -185,7 +185,8 @@ describe('hook-driven agent status', () => {
     expect(client.frames.indexOf(done)).toBeGreaterThan(client.frames.indexOf(next))
   })
 
-  it.each(engines)('%s: a cancel from the app types one Ctrl-C, and the next message is a fresh turn', async (engine) => {
+  // Codex's Stop is Esc, read from its screen, as Ctrl-C quits an idle Codex (#6069); Claude Code's is Ctrl-C.
+  it.each(engines)('%s: a cancel from the app types one key, and the next message is a fresh turn', async (engine) => {
     const { d, client, agent, isWorking } = await setUp(engine, `cancel-${engine}`)
     const started = client.next(isTurn('turn_started', agent.id), TURN_MS, 'turn_started')
     client.send('message', { agentId: agent.id, content: '!hold' })
@@ -194,7 +195,7 @@ describe('hook-driven agent status', () => {
     client.send('cancel', { agentId: agent.id })
     await client.turn(agent.id, 'after the cancel', TURN_MS)
     const interrupts = readFileSync(join(d.engineConfig.root, 'interrupts'), 'utf8').split('\n').filter(Boolean)
-    expect(interrupts.map((line) => line.split(' ')[0])).toEqual(['C-c'])
+    expect(interrupts.map((line) => line.split(' ')[0])).toEqual([engine === 'codex' ? 'Escape' : 'C-c'])
   })
 
   it.each(engines)('%s: a permission asked: the agent stops reading as working at the hook, the question is shown at the next poll, and an answer sets it working again', async (engine) => {
