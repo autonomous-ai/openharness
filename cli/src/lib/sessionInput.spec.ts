@@ -3595,7 +3595,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       return { controller, keys, onError }
     }
 
-    it.each(['working-command', 'working-answer', 'approval'])('presses Esc once, never Ctrl-C, on %s', async (name) => {
+    it.each(['working-command', 'working-answer', 'approval', 'question'])('presses Esc once, never Ctrl-C, on %s', async (name) => {
       const t = stopping([screen(name), screen('interrupted-command-left')])
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
       expect(t.keys).toEqual(['Escape'])
@@ -3603,7 +3603,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     it.each(['idle', 'interrupted-command-left'])('presses nothing on %s: its turn is over, and Ctrl-C would quit Codex', async (name) => {
       const t = stopping([screen(name)])
-      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
       expect(t.keys).toEqual([])
       expect(t.onError).not.toHaveBeenCalled()
     })
@@ -3617,15 +3617,58 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     it('presses Esc once for a Stop pressed twice', async () => {
       const t = stopping([screen('working-command'), screen('interrupted-command-left')])
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
-      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
       expect(t.keys).toEqual(['Escape'])
     })
 
-    it('presses nothing on a screen it cannot read, and says the Stop did not reach the agent', async () => {
-      const t = stopping([null])
+    // A pane read as the app reads it now: [shown] gives the screen for the time since the test began.
+    const reading = (shown: (ms: number) => string | null) => {
+      const keys: string[] = [], onError = vi.fn(), begun = Date.now()
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return true },
+        capture: async () => shown(Date.now() - begun), onError })
+      return { controller, keys, onError }
+    }
+
+    it('presses nothing on a screen it cannot read, says the Stop did not reach the agent, and settles nothing', async () => {
+      let readable = true
+      const t = reading(() => readable ? screen('idle') : null)
+      t.controller.submit('s1', 'hello')
+      await vi.waitFor(() => expect(t.controller.awaitingConfirmation('s1')).toBe(true))
+      readable = false
       t.controller.cancel('s1')
       await vi.waitFor(() => expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.'))
       expect(t.keys).toEqual([])
+      expect(t.controller.awaitingConfirmation('s1')).toBe(true)
+      await expect(t.controller.cancelConfirmed('s1')).rejects.toThrow()
+      expect(t.controller.awaitingConfirmation('s1')).toBe(true)
+      t.controller.forget('s1')
+    })
+
+    // Just sent, Codex has not drawn its turn yet: idle then means not started, not over.
+    it('reads again a moment when a message awaits its turn, and presses Esc once the turn shows', async () => {
+      const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'))
+      t.controller.submit('s1', 'hello')
+      await vi.waitFor(() => expect(t.controller.awaitingConfirmation('s1')).toBe(true))
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      t.controller.forget('s1')
+    })
+
+    it('presses nothing when no turn shows within its start time, nor reads again with none awaited', async () => {
+      const t = reading(() => screen('idle'))
+      t.controller.submit('s1', 'hello')
+      await vi.waitFor(() => expect(t.controller.awaitingConfirmation('s1')).toBe(true))
+      const asked = Date.now()
+      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(Date.now() - asked).toBeGreaterThanOrEqual(1_400)
+      expect(t.keys).toEqual([])
+      const idle = reading(() => screen('idle')), at = Date.now()
+      expect(await idle.controller.cancelConfirmed('s1')).toBe(false)
+      expect(Date.now() - at).toBeLessThan(500)
+      expect(idle.keys).toEqual([])
+      t.controller.forget('s1')
     })
   })
 
