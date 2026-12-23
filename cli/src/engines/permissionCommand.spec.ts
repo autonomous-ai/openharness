@@ -111,3 +111,29 @@ describe('a command card\'s words are masked as a dialog\'s are', () => {
     expect(view.question).toBe(`Approve Bash command: ${view.command}`)
   })
 })
+
+// Builder09's review: a command holding a letter the card shows as its code can read as another one.
+describe('a command card with a letter the card can\'t show as itself', () => {
+  it('shows it as its code, in the question and the command, and is not whole', () => {
+    const pane = fixture('claude', 'permission-ordinary-2.1.357-100x30.txt').replaceAll('touch ordinary.txt', 'echo safe\u202e; rm -rf ~')
+    const view = claude.inspect(pane).question
+    if (view?.kind !== 'question') throw new Error('no question')
+    expect(view).toMatchObject({ question: 'Not the whole command: Approve Bash command: echo safe<U+202E>; rm -rf ~',
+      command: 'echo safe<U+202E>; rm -rf ~', whole: false })
+    expect(view.rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
+  })
+})
+
+// Builder09's review: the screen readers make a no-break space a plain one; in a command it is no word break to a shell.
+describe('a command with a no-break space, as drawn', () => {
+  it.each([
+    ['claude', 'permission-ordinary-2.1.357-100x30.txt', 'touch ordinary.txt', 'Approve Bash command'],
+    // Codex colours each word of the command: the swap is of the line as drawn.
+    ['codex', 'approval-command-ordinary-0.180.0-100x30.txt', '\u001b[38;2;137;180;250mtouch\u001b[38;2;205;214;244m ordinary.txt', 'Approve Shell command'],
+  ] as const)('%s: shows it as its code and is not whole', (engine, name, command, heading) => {
+    const pane = fixture(engine, name).replaceAll(command, 'rm\u00a0-rf ~/work')
+    const view = (engine === 'claude' ? claude : codex).inspect(pane).question
+    if (view?.kind !== 'question') throw new Error('no question')
+    expect(view).toMatchObject({ question: `Not the whole command: ${heading}: rm<U+00A0>-rf ~/work`, command: 'rm<U+00A0>-rf ~/work', whole: false })
+  })
+})

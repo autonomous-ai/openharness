@@ -15,6 +15,7 @@
 // port across the service link. It keeps a router of its own for this computer alone, and uses it
 // whenever the fleet cannot answer — off, or its call failed — as the dial did before the fleet was a
 // service. Its tests give it a bare fleet to route over by itself.
+import { dialCommandCard } from './dialCommand.js'
 import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
@@ -2225,7 +2226,7 @@ export function cableEventFor(
  * question screen was complete, wired and unreachable: nothing on this side ever produced the message.
  */
 export function cableQuestionFor(
-  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown } },
+  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown; permission?: unknown } },
 ): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
@@ -2235,7 +2236,8 @@ export function cableQuestionFor(
   // with none to ask, so it is dropped whole rather than shown as an empty one.
   const dialog = frame.payload?.dialog
   // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
-  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions, ...(frame.payload?.queued === true && { queued: true as const }) }
+  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions: dialCommandCard(questions, frame.payload?.permission),
+    ...(frame.payload?.queued === true && { queued: true as const }) }
   return isPersonDialog(dialog) && dialTakes(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 

@@ -490,6 +490,7 @@ import { withSelectedPassage, type SelectionCommand, type SelectionResult } from
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import { deriveLongRecap, extendShortRecap } from '../lib/deviceRecap.js'
+import { IN_APP, saysYesInApp } from './dialCommand.js'
 import { maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Tier } from '../lib/notifyTier.js'
@@ -2513,6 +2514,10 @@ export class CableSession {
             // Unsent, so the person may still pick its first or second row.
             answer => picksPastLimitMenu(answer.questions, answer.answers)
               ? Promise.resolve({ ok: false, error: MENU_LINES.upgrade, unsent: true })
+              // A command too long for this dial: its yes, picked or spoken, is the app's, which shows it whole (#6063).
+              : saysYesInApp(answer)
+              ? (this.log('cable: answer refused · command past the dial'),
+                Promise.resolve({ ok: false, error: `Allow it in ${this.hostName(agentId)}.`, unsent: true }))
               : this.host.answerReviewed?.(answer) ?? Promise.resolve({ ok: false,
                 error: 'Update Harness to answer this question.' }), msg.drafts)
         if (this.link === link) await this.send({ t: 'answer.receipt', agentId, token, requestId, ...receipt })
@@ -2540,6 +2545,11 @@ export class CableSession {
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const questions = this.questionInbox.asked(agentId, requestId), asked = asAsked(questions, flat)
           if (!asked || picksPastLimitMenu(questions, asked)) { await this.toast({ kind: 'answer_here' }); return }
+          // A command too long for this dial is said yes to in the app, which shows it whole (#6063).
+          if (Object.values(asked).some((label) => label.endsWith(IN_APP))) {
+            this.log('cable: answer refused · command past the dial')
+            await this.toast({ kind: 'answer_in_app', app: this.hostId(agentId) }); return
+          }
           if (!await this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
         }
         return

@@ -40,7 +40,7 @@ describe('permissionCard: the command itself, whole, or said not to be', () => {
   it('is Approve, the heading and the command whole, its line breaks kept, its rows as they are', () => {
     const command = 'set -e\nmkdir -p out\nfor name in alpha beta gamma; do\n  printf %s "$name" > "out/$name.txt"\ndone\nls out'
     expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }))
-      .toEqual({ question: `Approve Bash command: ${command}`, rows })
+      .toEqual({ question: `Approve Bash command: ${command}`, rows, command, whole: true })
   })
 
   it('is never cut at 160 letters', () => {
@@ -71,8 +71,11 @@ describe('permissionCard: the command itself, whole, or said not to be', () => {
     ['a control letter and a tab', 'echo\u0007 hi\tthere', 'echo<U+0007> hi<U+0009>there'],
     ['a carriage return, which redraws a line over itself', 'echo ok\rrm -rf ~', 'echo ok<U+000D>rm -rf ~'],
     ['an isolate and a mark', 'x\u2066y\u200Fz', 'x<U+2066>y<U+200F>z'],
-  ])('shows %s as an escape, never drops it', (_, command, shown) => {
-    expect(permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' }).question).toBe(`Approve Bash command: ${shown}`)
+    ['a no-break space, no word break to a shell', 'rm\u00a0-rf ~', 'rm<U+00A0>-rf ~'],
+  ])('shows %s as an escape, never drops it, and the card is not whole (it could read as another)', (_, command, shown) => {
+    const card = permissionCard({ header: 'Bash command', command, whole: true, rows, declineRow: '3' })
+    expect(card).toMatchObject({ question: `Not the whole command: Approve Bash command: ${shown}`, command: shown, whole: false })
+    expect(card.rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
   })
 
   it('escapes the heading too, and keeps every other letter as drawn', () => {

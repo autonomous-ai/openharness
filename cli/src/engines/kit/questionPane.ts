@@ -232,38 +232,48 @@ export interface PermissionCardInput {
   declineRow: string | null
 }
 
-// Letters a person cannot see on a card: control letters but the line break, and format letters (bidi overrides and
-// isolates, marks, zero-width spaces and joiners, the byte order mark), and the line and paragraph separators. Each is
-// shown as its code: dropped, `echo safe<RLO>; rm -rf ~` reads as another command than the one that runs.
-const UNSEEN = /(?!\n)[\p{Cc}\p{Cf}\u2028\u2029]/gu
-const shownWhole = (text: string): string =>
-  text.replace(UNSEEN, (letter) => `<U+${letter.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
+// Letters a person cannot see on a card, or sees as another: control letters but the line break, format letters (bidi
+// overrides and isolates, marks, zero-width spaces and joiners, the byte order mark), the line and paragraph separators,
+// and every space but the plain one (a no-break space is no word break to a shell). Each is shown as its code: dropped,
+// `echo safe<RLO>; rm -rf ~` reads as another command than the one that runs.
+const UNSEEN = /(?!\n)[\p{Cc}\p{Cf}\u2028\u2029\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/u
+const UNSEEN_ALL = new RegExp(UNSEEN.source, 'gu')
+/** [text] with each letter a card can't show as itself written as its code, `<U+202E>`. */
+const shownLetters = (text: string): string =>
+  text.replace(UNSEEN_ALL, (letter) => `<U+${letter.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
 
 /**
- * A command's permission card: `Approve <heading>: <command>`, the command itself whole, with no cut. When the reader is not sure it
- * has the whole command it says so first, and every row that approves (an "always allow" too) is answered on the
- * computer, where the person sees what runs; the declining row stays free.
+ * A command's permission card: `Approve <heading>: <command>`, the command itself whole, with no cut, and the command as
+ * the card shows it, which every client shows alone (the dial). When the reader is not sure it has the whole command, or
+ * it holds a letter the card shows as its code (Builder09's review: such a command can read as another), it says so
+ * first, and every row that approves (an "always allow" too) is answered on the computer, where the person sees what
+ * runs; the declining row stays free.
  */
-export function permissionCard({ header, command, whole, rows, declineRow }: PermissionCardInput): { question: string; rows: QuestionRow[] } {
+export function permissionCard({ header, command, whole, rows, declineRow }: PermissionCardInput):
+  { question: string; rows: QuestionRow[]; command: string; whole: boolean } {
+  const shown = shownLetters(command)
   // `Approve <heading>: <subject>`, as every engine's approval reads on a card (permissionTitle, amp's and Devin's).
-  const line = `Approve ${shownWhole(header)}: ${shownWhole(command)}`
-  if (whole) return { question: line, rows }
+  const line = `Approve ${shownLetters(header)}: ${shown}`
+  if (whole && !UNSEEN.test(command)) return { question: line, rows, command: shown, whole: true }
   return {
     question: `Not the whole command: ${line}`,
     rows: rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }),
+    command: shown,
+    whole: false,
   }
 }
 
 /**
- * [view]'s command card made again around [command], the same command masked (lib/paneQuestionMask.ts), and [whole],
- * which a key broken at the pane's edge makes false: the question and `command` always say the same.
+ * [view]'s command card made again around [command] and [whole]: the same command masked (lib/paneQuestionMask.ts). The question and `command` always say the same. A
+ * command card's rows are answered on the computer only by permissionCard's word, so they are made from bare rows.
  */
 export function recardCommand(view: QuestionView, command: string, whole: boolean): QuestionView {
   if (view.command === undefined) return view
   const line = view.question.replace(/^Not the whole command: /, '')
-  const header = line.slice('Approve '.length, line.length - ': '.length - shownWhole(view.command).length)
-  return { ...view, ...permissionCard({ header, command, whole: whole && view.whole === true, rows: view.rows,
-    declineRow: view.rows.find((row) => /^No\b/.test(row.label))?.number ?? null }), command, whole: whole && view.whole === true }
+  const header = line.slice('Approve '.length, line.length - ': '.length - shownLetters(view.command).length)
+  const rows = view.rows.map(({ onComputer: _, ...row }) => row)
+  return { ...view, ...permissionCard({ header, command, whole, rows,
+    declineRow: rows.find((row) => /^No\b/.test(row.label))?.number ?? null }) }
 }
 
 interface ReadCommand { header: string; command: string; whole: boolean }
@@ -272,7 +282,7 @@ interface ReadCommand { header: string; command: string; whole: boolean }
 function commandCard(read: ReadCommand | null, rows: QuestionRow[], question: string): Pick<QuestionView, 'question' | 'rows' | 'command' | 'whole'> {
   if (!read) return { question, rows }
   const declineRow = rows.find((row) => /^No\b/.test(row.label))?.number ?? null
-  return { ...permissionCard({ ...read, rows, declineRow }), command: read.command, whole: read.whole }
+  return permissionCard({ ...read, rows, declineRow })
 }
 
 // Claude Code draws a command's box under its heading and the model's words: the command between two dashed rules,
@@ -292,7 +302,7 @@ const trimmedRows = (rows: string[]): string[] => {
 }
 
 /** The command of a Claude Code command dialog whose first row is at `start`, or null for any other dialog. */
-function claudeCommand(lines: string[], start: number): ReadCommand | null {
+function claudeCommand(lines: string[], start: number, raw: string[]): ReadCommand | null {
   const floor = earlierDialogEnd(lines, start, 25)
   const rules: number[] = []
   for (let i = floor + 1; i < start; i++) if (DASHED_RULE_RE.test(lines[i])) rules.push(i)
@@ -301,7 +311,7 @@ function claudeCommand(lines: string[], start: number): ReadCommand | null {
   if (top >= 0) {
     const header = lines.slice(top + 1, rules[0]).map((line) => line.trim()).find(Boolean) ?? ''
     if (!COMMAND_HEADER_RE.test(header) || rules.length < 2) return null
-    const rows = trimmedRows(boxRows(lines, rules[0] + 1, rules[1]))
+    const rows = trimmedRows(boxRows(raw, rules[0] + 1, rules[1]))
     return { header, command: rows.join('\n'), whole: rows.length > 0 && !rows.at(-1)!.endsWith('\u2026') }
   }
   // The heading is out of the pane, and with it the command's start: what shows is its tail, never the command. A
@@ -309,7 +319,7 @@ function claudeCommand(lines: string[], start: number): ReadCommand | null {
   const closing = rules.at(-1)!
   if (!lines.slice(closing + 1, start).some((line) => PROCEED_RE.test(line))) return null
   const opening = rules.length > 1 ? rules.at(-2)! + 1 : floor + 1
-  return { header: 'Bash command', command: trimmedRows(boxRows(lines, opening, closing)).join('\n'), whole: false }
+  return { header: 'Bash command', command: trimmedRows(boxRows(raw, opening, closing)).join('\n'), whole: false }
 }
 
 // Codex asks `Would you like to run the following command?` over the reason and `$ <command>`, its rows indented two;
@@ -320,7 +330,7 @@ const CODEX_HIDDEN_RE = /^\s*\[\u2026 \d+ lines?\]/
 const CODEX_HEADER = 'Shell command'
 
 /** The command of a Codex command approval whose first row is at `start`, or null for any other dialog. */
-function codexCommand(lines: string[], start: number): ReadCommand | null {
+function codexCommand(lines: string[], start: number, raw: string[]): ReadCommand | null {
   const floor = earlierDialogEnd(lines, start, 25)
   let title = -1
   for (let i = start - 1; i > floor && start - i <= 25; i--) if (CODEX_RUN_RE.test(lines[i])) { title = i; break }
@@ -328,7 +338,7 @@ function codexCommand(lines: string[], start: number): ReadCommand | null {
   const dollar = lines.findIndex((line, i) => i > title && i < start && /^\s*\$ /.test(line))
   if (dollar < 0) return { header: CODEX_HEADER, command: '\u2026', whole: false }
   let whole = true
-  const rows = trimmedRows(lines.slice(dollar, start).map((line, i) => {
+  const rows = trimmedRows(raw.slice(dollar, start).map((line, i) => {
     if (CODEX_HIDDEN_RE.test(line)) { whole = false; return '\u2026' }
     return (i === 0 ? line.replace(/^\s*\$ /, '') : line.replace(/^ {2}/, '')).trimEnd()
   }))
@@ -383,7 +393,7 @@ function permissionTitle(lines: string[], start: number): string {
  * approval. Digging further up would find an answered prompt in the scrollback and re-announce it \u2014 the
  * live dialog is always the bottom-most thing on screen, so there is nothing below it to miss.
  */
-export function parsePermissionPane(lines: string[]): { view: QuestionView; index: number } | null {
+export function parsePermissionPane(lines: string[], raw: string[] = lines): { view: QuestionView; index: number } | null {
   let end = -1
   for (let i = lines.length - 1; i >= 0; i--) {
     if (parseRow(lines[i])) { end = i; break }
@@ -428,7 +438,7 @@ export function parsePermissionPane(lines: string[]): { view: QuestionView; inde
   // Single-select, and no free-text row: every option here is a choice to be TAPPED. Verified on live
   // panes for claude, codex, devin and grok \u2014 one digit selects and submits, exactly as `rowKeys` assumes.
   return {
-    view: { kind: 'question', permission: true, ...commandCard(claudeCommand(lines, start), rows, permissionTitle(lines, start)), multi: false, typeRow: null, dialog: permissionDialog(lines, start, end) },
+    view: { kind: 'question', permission: true, ...commandCard(claudeCommand(lines, start, raw), rows, permissionTitle(lines, start)), multi: false, typeRow: null, dialog: permissionDialog(lines, start, end) },
     index: start,
   }
 }
@@ -448,7 +458,10 @@ export function parseQuestionPane(capture: string): PaneView {
 
 /** `parseQuestionPane`, with the line its dialog was anchored on. */
 export function locateQuestionPane(capture: string): FoundDialog | null {
-  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  // A no-break space reads as a plain one to every rule below, as engines draw one in their chrome; a command's rows are
+  // read as drawn (`raw`), where one is no word break to a shell, so the card shows it and is not whole (#6063).
+  const raw = stripAnsi(capture).split('\n')
+  const lines = raw.map((line) => line.replace(/\u00a0/g, ' '))
   // Each CLI words its own footer, and OpenCode rewords it PER SCREEN — `enter submit` on a single
   // question, `enter toggle` on a multi-select, `enter confirm` on a step of a multi-question. They all
   // mark the same thing: the bottom of a live dialog.
@@ -476,7 +489,7 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
   // matches, and there the footer is BELOW the rows, so the question path (which reads a better title off
   // the same block) still wins. And a footer-less dialog under an answered one is the live one: anchored
   // on the answered one's footer instead, Command Code's question was announced as the OLD question.
-  const permission = parsePermissionPane(lines)
+  const permission = parsePermissionPane(lines, raw)
   if (permission && permission.index > Math.max(footer, review, submit?.index ?? -1, tabBar)) {
     return { view: permission.view, at: permission.index }
   }
@@ -544,7 +557,7 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
     view: {
       kind: 'question',
       ...(enterSubmits ? { enterSubmits } : {}),
-      ...commandCard(codexCommand(lines, start), answerable, question),
+      ...commandCard(codexCommand(lines, start, raw), answerable, question),
       multi: checkbox,
       typeRow,
       dialog: dialogAbove(lines, start, footer),

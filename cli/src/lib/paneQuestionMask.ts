@@ -185,7 +185,7 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
     const broken = rows.map((row, k) => k + 1 < rows.length && row !== '' && ((endsBroken(row) && !/^\s/.test(rows[k + 1]))
       || maskSecrets(`${lastRun(row)}${/\S*/.exec(rows[k + 1].trimStart())![0]}`).count > 0))
     const command = rows.map((row, k) => maskBroken(row, k > 0 && broken[k - 1], broken[k])).join('\n')
-    return recardCommand({ ...view, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, !broken.includes(true))
+    return recardCommand({ ...view, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true))
   }
   return {
     ...view,

@@ -824,7 +824,7 @@ export interface QuestionWatcherDeps {
   hasDevice: (sessionId: string) => boolean
   /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). `queued`: one asked while
    *  the turn goes on, which holds no message behind it (#5520). */
-  onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true }) => void
+  onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true; command?: string; whole?: boolean }) => void
   /** A dialog only the person can answer, in the terminal, is on screen (#5479): said once while it stays, by its kind,
    *  and closed as a question is (`onQuestionGone`). */
   onDialog?: (sessionId: string, requestId: string, dialog: PersonDialog) => void
@@ -2013,7 +2013,9 @@ export class QuestionWatcher {
       options: view.rows.map(offeredLabel),
       multi: view.multi,
       ...(view.typeRow && !view.multi && !view.permission ? { canText: true } : {}),
-    }], { permission: isApprovalDialog(view), dialog: view.dialog ?? view.question })
+    }], { permission: isApprovalDialog(view), dialog: view.dialog ?? view.question,
+      // A command's card says its command apart, for a client that shows it alone, the dial (#6063).
+      ...(view.command !== undefined ? { command: view.command, whole: view.whole === true } : {}) })
   }
 }
 
