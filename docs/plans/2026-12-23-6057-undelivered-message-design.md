@@ -35,14 +35,18 @@ does today when a message did not go (`ChatFlash`, and the words stay in the com
 | Still waiting after 2 s | `Waiting to send`, or Harness's words for why it waits; `3 messages waiting` for more than one | stays empty |
 | Refused | Harness's words, in the error ink | the text is back |
 | Not known if it was sent, and not in the conversation | Harness's words, or `This may not have been sent. Check the agent first.` | the text is back |
-| Left in the agent's own prompt: typed, its Enter not pressed, or changed there | Harness's words, which say how to send or clear it there | stays as it is: the text back here would be sent twice |
+| Left in the agent's own prompt: typed, its Enter not pressed, or changed there | Harness's words, which say how to send or clear it there: `Not sent: Claude Code asked you a question first. Answer it, then press Enter in its terminal to send your message, or clear it there.` | stays as it is: the text back here would be sent twice |
 | Stopped by the person | nothing | stays empty |
 
 - **Text comes back above anything typed since**, with a blank line between, and the caret stays where the person is
   typing. Nothing is lost and nothing asks them to choose. Several come back in the order they were sent.
-- The error line stays until the person sends or empties the box; over a box it gave nothing back to, until the next send
-  or the agent's next turn. It takes the lines it needs and is
-  never cut: the longest is about 230 letters, and what to do comes last.
+- The error line stays until the person sends or empties the box. It takes the lines it needs and is
+  never cut: the longest is about 160 letters, 240 with a picture's words on the phone, and what to do comes last.
+- **The line of a message left in the agent's prompt** gave the box nothing back. It goes at the next send, at the
+  agent's next turn, and at the person's Enter in that agent's terminal here, unless a question of the agent's is open:
+  that Enter answers it. A message that joins the turn that runs starts none, and the computer says no more of it. For an
+  Enter pressed at another computer, the end of a turn reads the conversation once: there since it was sent, the line
+  goes; not there, or no answer, it stays. Neither touches a refused message's line.
 - 2 s is how long the app waits before it says `Waiting to send`, so an ordinary send does not flicker. It decides nothing.
 - What came back belongs to the agent, not to the widget: a person who was looking at another agent finds it when they
   return. The line shows with the message box hidden too, so one that
@@ -51,7 +55,8 @@ does today when a message did not go (`ChatFlash`, and the words stay in the com
   the line above the mic, and a tap sends it again, as a kept voice take does today.
 - A message that starts with `/` never reads `Waiting to send`: a slash command starts no turn, so Harness is sure of it late.
 - A message Claude Code or Codex takes while it works counts as sent: it never reads `Waiting to send` until the turn ends.
-- A picture or a file added with the phone's `+`: if it doesn't come back with the text, the line says so.
+- A picture or a file added with the phone's `+` doesn't come back with the text. The line then ends `The picture may
+  still be in the agent's prompt. Check before adding it again.`, or `The file …`.
 - A screen reader hears the line (a live region).
 
 ## The frames
@@ -108,7 +113,7 @@ If the person closes the app before the outcome, the text is gone, as today.
 - **Concurrency.** The core's ids are read and written in one step as the message comes in. The first copy's outcome
   answers for both.
 - **Read cost.** One read of the conversation's end per agent with an unanswered message, after a reconnect or
-  an `unknown`. No poll.
+  an `unknown`, and one at a turn's end while the line of a message left in the prompt stands. No poll.
 - **Scale.** One small frame per message sent.
 - **Compatibility.** Old app, new core: sends no id, hears `error` as today. New app, old core: no capability, as today.
   The backend forwards the frame as it does `error`; the plan checks this with a test.
@@ -129,6 +134,8 @@ If the person closes the app before the outcome, the text is gone, as today.
 
 - **Red first, a click-through in each app:** type, send, the refusal comes; the words show and the text is back.
   Then: another agent's outcome, and a turn's `error`, show nothing; waiting, not known, left in the agent's prompt, several at once, an old computer.
+- Left in the prompt by a question mid-turn: the Enter that answers it leaves the line, the next one takes it with no new
+  turn; a turn's end finds the message, doesn't, or has no such line and reads nothing.
 - A message taken by Claude Code or Codex mid-turn never shows as waiting; a message with a picture or a file says so when
   that doesn't come back.
 - **Core:** each ending gives one outcome; the same id twice is typed once.

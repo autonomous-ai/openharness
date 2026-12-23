@@ -1736,8 +1736,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'message-line',
-            'What became of a message, over the message box: it waits, three wait, it was refused; then the longest '
-                'words, also 320 wide',
+            'What became of a message, over the message box: it waits, three wait, it was refused; then left in the '
+                'agent\'s prompt, also 320 wide',
             [
               for (final (line, width) in const [
                 ((text: kWaitingToSend, error: false), 720.0),
@@ -1751,8 +1751,8 @@ class _Gallery extends StatelessWidget {
                   ),
                   720.0,
                 ),
-                (_longestMessageLine, 720.0),
-                (_longestMessageLine, 320.0),
+                (_leftInPrompt, 720.0),
+                (_leftInPrompt, 320.0),
               ])
                 SizedBox(width: width, child: SentMessageLine(line)),
             ],
@@ -1764,10 +1764,9 @@ class _Gallery extends StatelessWidget {
 }
 
 /// A message left in the agent's prompt (`messageWithheldText`, cli/src/lib/messageHolds.ts).
-const _longestMessageLine = (
+const _leftInPrompt = (
   text:
-      "Claude Code asked you a question just as your message was typed, so it was not sent; it waits in Claude Code's "
-      'prompt. Answer the question in the app or in its terminal, then press Enter in its terminal to send the '
+      'Not sent: Claude Code asked you a question first. Answer it, then press Enter in its terminal to send your '
       'message, or clear it there.',
   error: true,
 );

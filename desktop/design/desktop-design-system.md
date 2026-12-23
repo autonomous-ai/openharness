@@ -645,8 +645,8 @@ In Chat it is at the transcript's foot, over the voice line, and the text is
 back in the composer. With the keyboard up the composer shows two lines of that
 text while the line stands, and a line taller than the room under the title
 scrolls, its end in sight. Where a picture or a file added with `+` did not come
-back too, it ends `The picture didn't come back. Check the agent's prompt.` (or
-`The file …`). The terminal view has no composer: the line is above the mic,
+back too, it ends `The picture may still be in the agent's prompt. Check before
+adding it again.` (or `The file …`). The terminal view has no composer: the line is above the mic,
 after the voice's own line and before a question's. While text is back there,
 the mic has its retry face; a tap sends it again, a swipe down deletes it.
 
@@ -1383,7 +1383,9 @@ agent's own prompt says how to send or clear it there, and the box stays as it i
 An error outranks a wait, and the newest error shows. While the text that came
 back stands in the box its line stays, and goes as that text is sent or the box
 is emptied; where nothing came back, or the person changed it, at the next send
-or the agent's next turn. A send that fails brings the text back with its line.
+or the agent's next turn. One left in the agent's prompt goes too at the
+person's Enter in that terminal, unless it answers an open question, and at a
+turn's end that finds the message in the conversation. A send that fails brings the text back with its line.
 A hidden box opens for text that came back or is left in the agent's prompt,
 never for a message that waits; it takes neither the keyboard nor the reader's
 place in the terminal. A pane on this computer, which has no box, shows one then,
