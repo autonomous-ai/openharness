@@ -296,10 +296,12 @@ export function createFolders({
         log(`[accounts] ${account.engine} folder not taken away · already added, not signed out`)
         return false
       }
-      await takeAway(account.home)
-      // The next one is made at this place, and who was read here a moment ago is not who is in that one (#6013). Not waited
-      // for: whoever reads it from now on gets this answer or a later one.
-      void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
+      try { await takeAway(account.home) } finally {
+        // The next one is made at this place, and who was read here a moment ago is not who is in that one (#6013), nor in
+        // this one when only a part of it went (#6033). Not waited for: whoever reads it from now on gets this answer or a
+        // later one.
+        void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
+      }
       await store.forget(id)
       await forgetSetup(account)
       log(`[accounts] ${account.engine} folder taken away · already added`)
@@ -384,13 +386,20 @@ async function takeBack(folder: string, mark: string): Promise<void> {
   } catch { /* something is in it already: it stays */ }
 }
 
-/** Deletes [folder], the mark in it last: cut short, it is still one that is being added. A link in it goes, and what it
- *  leads to stays. On Windows a file that was just closed can be held a moment more. */
+/** Deletes [folder], the mark in it last: cut short, it is still one that is being added. One thing that can't go keeps no
+ *  other there, as its login may be next (#6033). A link in it goes, and what it leads to stays. On Windows a file that was
+ *  just closed can be held a moment more. */
 async function takeAway(folder: string): Promise<void> {
   const how = { recursive: true, force: true, maxRetries: 5 }
   const inside = await readdir(folder).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return []; throw error })
-  for (const name of inside) if (name !== ADDING) await rm(join(folder, name), how)
-  await rm(folder, how)
+  let failed: unknown
+  for (const name of inside) if (name !== ADDING) await rm(join(folder, name), how).catch((error) => { failed ??= error })
+  if (failed) throw failed
+  await rm(folder, how).catch(async (error) => {
+    // Held itself, it is there with nothing in it, the mark gone too.
+    await writeFile(join(folder, ADDING), '', { mode: 0o600 }).catch(() => {})
+    throw error
+  })
 }
 
 /** System default's folder for an engine launched with [launch]. */
