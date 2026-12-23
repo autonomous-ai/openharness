@@ -3369,7 +3369,7 @@ describe('an agent that stops at its limit', () => {
       /** Tapped to `spare`, or with the automatic setting on switched there by itself, where the message to go on is refused as
        *  Claude Code's renewal was. */
       async function refusedThere(): Promise<string> {
-        const id = await offeredOne({ door: door({
+        const over: Partial<AccountsDeps> = { door: door({
           look: async () => doing, settled: async () => doing,
           restart: async (ask) => { restarts.push(ask); moves(ask.home); return { ran: 'new', sessionId: ask.sessionId } },
           say: async (_id, text) => {
@@ -3377,10 +3377,14 @@ describe('an agent that stops at its limit', () => {
             if (said.length === 1) appendFileSync(agent.transcriptPath!, expired(Date.now()))
             return 'taken'
           },
-        }) })
-        if (!switchOn) await tap(id)
+        }) }
+        // With the setting on, the switch goes at once: its row may be past the offer by the time it is looked at.
+        if (switchOn) {
+          begin(over)
+          stop(service)
+        } else await tap(await offeredOne(over))
         await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'login_expired' }))
-        return id
+        return service.published[0][1].accountState.stop
       }
 
       it('with the automatic setting on and no other account to go on to, stays there all the same', async () => {
