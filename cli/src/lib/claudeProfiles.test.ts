@@ -8,7 +8,6 @@ import type * as ClaudeProfilesModule from './claudeProfiles.js'
 
 let dataDir = ''
 let home = ''
-const machineId = 'machine-1'
 // A read of this path fails, as EMFILE (too many open files) does for a moment.
 const failing = vi.hoisted(() => ({ read: '' }))
 /** Each path looked at. */
@@ -59,13 +58,12 @@ describe('claudeProfiles', () => {
     delete process.env.ADAPTER_DATA_DIR
   })
 
-  it('names the default account by its hex id, marked default, and pins the id vector', async () => {
-    const { listClaudeProfiles, profileId } = await loadModule()
-    expect(profileId('m', 'claude', 'default')).toBe('71dc90339553114c')
+  it('names the default account by its hex id, marked default', async () => {
+    const { listClaudeProfiles } = await loadModule()
     account(home, { displayName: 'Me' })
     account(join(home, '.claude-work'), { displayName: 'Work' })
-    const profiles = listClaudeProfiles([], { home, environment: {}, machineId })
-    expect(profiles.map((p) => p.id)).toEqual([profileId(machineId, 'claude', 'default'), expect.stringMatching(/^[0-9a-f]{16}$/)])
+    const profiles = listClaudeProfiles([], { home, environment: {} })
+    expect(profiles.map((p) => p.id)).toEqual(['94f419e212902b56', expect.stringMatching(/^[0-9a-f]{16}$/)])
     expect(profiles[0]).toMatchObject({ path: home, label: basename(home), default: true })
     expect(profiles[1]).not.toHaveProperty('default')
     expect(profiles[1]).toMatchObject({ path: join(home, '.claude-work'), label: '.claude-work' })
@@ -74,8 +72,8 @@ describe('claudeProfiles', () => {
   it('lists the default account even with no .claude.json, and folders without Claude files are not listed', async () => {
     const { listClaudeProfiles, profileId } = await loadModule()
     mkdirSync(join(home, '.claude-empty'))
-    const profiles = listClaudeProfiles([], { home, environment: {}, machineId })
-    expect(profiles).toEqual([{ id: profileId(machineId, 'claude', 'default'), default: true, path: home, label: expect.any(String) }])
+    const profiles = listClaudeProfiles([], { home, environment: {} })
+    expect(profiles).toEqual([{ id: profileId('claude', 'default'), default: true, path: home, label: expect.any(String) }])
   })
 
   it('finds the inherited CLAUDE_CONFIG_DIR and a folder holding only settings.json', async () => {
@@ -83,7 +81,7 @@ describe('claudeProfiles', () => {
     const inherited = join(home, 'elsewhere')
     mkdirSync(inherited)
     writeFileSync(join(inherited, 'settings.json'), '{}')
-    const profiles = listClaudeProfiles([], { home, environment: { CLAUDE_CONFIG_DIR: inherited }, machineId })
+    const profiles = listClaudeProfiles([], { home, environment: { CLAUDE_CONFIG_DIR: inherited } })
     expect(profiles.map((p) => p.path)).toEqual([home, inherited])
   })
 
@@ -91,21 +89,21 @@ describe('claudeProfiles', () => {
     const { listClaudeProfiles } = await loadModule()
     const folder = join(home, 'Library/Application Support/orca/claude-profiles/ab12cd34-0000-4000-8000-000000000000/home')
     account(folder, { emailAddress: 'a@b.c' })
-    const orca = listClaudeProfiles([], { home, environment: {}, machineId })[1]
+    const orca = listClaudeProfiles([], { home, environment: {} })[1]
     expect(orca).toMatchObject({ label: 'Orca ab12' })
   })
 
   it('names a profile by its folder, never by the account signed in to it', async () => {
     const { listClaudeProfiles } = await loadModule()
     account(join(home, '.claude-w'), { displayName: 'Work', emailAddress: 'w@x.y' })
-    expect(listClaudeProfiles([], { home, environment: {}, machineId })[1]).toMatchObject({ label: '.claude-w' })
+    expect(listClaudeProfiles([], { home, environment: {} })[1]).toMatchObject({ label: '.claude-w' })
   })
 
   it('never names a person: the label is the folder, Orca by its id, Harness-made as Claude <n>', async () => {
     const { listClaudeProfiles } = await loadModule()
     account(join(home, '.claude-w'), { displayName: 'Jane Doe', emailAddress: 'jane@x.y' })
     account(join(home, '.harness/claude-profiles/acct1'), { displayName: 'Jane Doe' })
-    const rows = listClaudeProfiles([], { home, environment: {}, machineId })
+    const rows = listClaudeProfiles([], { home, environment: {} })
     expect(rows.map((p) => p.label)).toEqual(expect.arrayContaining(['.claude-w', 'Claude acct1']))
     expect(JSON.stringify(rows.map((p) => p.label))).not.toContain('Jane')
   })
@@ -114,18 +112,18 @@ describe('claudeProfiles', () => {
     const { listClaudeProfiles } = await loadModule()
     mkdirSync(join(home, '.claude-bad'))
     writeFileSync(join(home, '.claude-bad', '.claude.json'), 'not json')
-    expect(listClaudeProfiles([], { home, environment: {}, machineId })[1]).toMatchObject({ label: '.claude-bad' })
+    expect(listClaudeProfiles([], { home, environment: {} })[1]).toMatchObject({ label: '.claude-bad' })
   })
 
   it('links a folder and keeps it across reads', async () => {
     const { linkClaudeProfile, listClaudeProfiles } = await loadModule()
     const folder = join(home, 'custom')
     mkdirSync(folder)
-    const linked = linkClaudeProfile(folder, machineId)
+    const linked = linkClaudeProfile(folder)
     expect(linked).toEqual({ profile: expect.objectContaining({ path: folder, label: 'custom' }) })
     const again = await loadModule()
-    expect(again.listClaudeProfiles([], { home, environment: {}, machineId }).map((p) => p.path)).toEqual([home, folder])
-    expect(listClaudeProfiles([folder, join(home, 'gone'), 'relative'], { home, environment: {}, machineId })).toHaveLength(2)
+    expect(again.listClaudeProfiles([], { home, environment: {} }).map((p) => p.path)).toEqual([home, folder])
+    expect(listClaudeProfiles([folder, join(home, 'gone'), 'relative'], { home, environment: {} })).toHaveLength(2)
   })
 
   it('a torn profile list is set aside, not written over', async () => {
@@ -137,7 +135,7 @@ describe('claudeProfiles', () => {
     const folder = join(home, 'custom')
     mkdirSync(folder)
 
-    expect(linkClaudeProfile(folder, machineId)).toEqual({ profile: expect.objectContaining({ path: folder }) })
+    expect(linkClaudeProfile(folder)).toEqual({ profile: expect.objectContaining({ path: folder }) })
 
     expect(readFileSync(`${file}.unreadable`, 'utf8')).toBe('["/a')
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([folder])
@@ -157,7 +155,7 @@ describe('claudeProfiles', () => {
     const busy = () => { throw Object.assign(new Error('EBUSY: fixture'), { code: 'EBUSY' }) }
     vi.spyOn(fs, 'rmSync').mockImplementation(busy)
     vi.spyOn(fs, 'unlinkSync').mockImplementation(busy)
-    expect(() => linkClaudeProfile(folder, machineId)).toThrow(denied)
+    expect(() => linkClaudeProfile(folder)).toThrow(denied)
   })
 
   it('a profile list that cannot be read for a moment is not written over', async () => {
@@ -170,7 +168,7 @@ describe('claudeProfiles', () => {
     writeFileSync(file, JSON.stringify([kept]), { mode: 0o600 })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     failing.read = file
-    expect(() => linkClaudeProfile(folder, machineId)).toThrow('claude-profiles.json could not be read (EMFILE)')
+    expect(() => linkClaudeProfile(folder)).toThrow('claude-profiles.json could not be read (EMFILE)')
     failing.read = ''
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([kept])
     expect(existsSync(`${file}.unreadable`)).toBe(false)
@@ -189,17 +187,17 @@ describe('claudeProfiles', () => {
     writeFileSync(file, '["/a')
     expect(readLinkedPaths()).toEqual(new Set())
     expect(existsSync(`${file}.unreadable`)).toBe(false)
-    expect(() => linkClaudeProfile(folder, machineId)).toThrow('state file is group/world writable')
+    expect(() => linkClaudeProfile(folder)).toThrow('state file is group/world writable')
     expect(readFileSync(file, 'utf8')).toBe('["/a')
   })
 
   it('refuses a relative path with INVALID_PATH, a missing folder or file with NOT_FOUND', async () => {
     const { linkClaudeProfile } = await loadModule()
-    expect(linkClaudeProfile('relative/x', machineId)).toEqual({ error: 'INVALID_PATH' })
-    expect(linkClaudeProfile('/tmp/a\nb', machineId)).toEqual({ error: 'INVALID_PATH' })
-    expect(linkClaudeProfile(join(home, 'nope'), machineId)).toEqual({ error: 'NOT_FOUND' })
+    expect(linkClaudeProfile('relative/x')).toEqual({ error: 'INVALID_PATH' })
+    expect(linkClaudeProfile('/tmp/a\nb')).toEqual({ error: 'INVALID_PATH' })
+    expect(linkClaudeProfile(join(home, 'nope'))).toEqual({ error: 'NOT_FOUND' })
     writeFileSync(join(home, 'file'), '')
-    expect(linkClaudeProfile(join(home, 'file'), machineId)).toEqual({ error: 'NOT_FOUND' })
+    expect(linkClaudeProfile(join(home, 'file'))).toEqual({ error: 'NOT_FOUND' })
   })
 
   // #4183: on Windows a profile folder is `C:\\…`, and the check that wanted a leading '/' refused every one.
@@ -207,19 +205,27 @@ describe('claudeProfiles', () => {
     host.win32 = true
     try {
       const { linkClaudeProfile } = await loadModule()
-      expect(linkClaudeProfile('Z:\\no\\such\\.claude-work', machineId)).toEqual({ error: 'NOT_FOUND' })
-      expect(linkClaudeProfile('/Users/u/.claude-work', machineId)).toEqual({ error: 'INVALID_PATH' })
+      expect(linkClaudeProfile('Z:\\no\\such\\.claude-work')).toEqual({ error: 'NOT_FOUND' })
+      expect(linkClaudeProfile('/Users/u/.claude-work')).toEqual({ error: 'INVALID_PATH' })
     } finally {
       host.win32 = false
     }
   })
 
-  it('profileId is stable, 16 hex and depends on machine, engine and path', async () => {
+  it('profileId is stable, 16 hex and depends on engine and path', async () => {
     const { profileId } = await loadModule()
-    const id = profileId('m', 'claude', '/a')
+    const id = profileId('claude', '/a')
     expect(id).toMatch(/^[0-9a-f]{16}$/)
-    expect(profileId('m', 'claude', '/a')).toBe(id)
-    expect(new Set([id, profileId('n', 'claude', '/a'), profileId('m', 'codex', '/a'), profileId('m', 'claude', '/b')]).size).toBe(4)
+    expect(profileId('claude', '/a')).toBe(id)
+    expect(new Set([profileId('claude', '/a'), profileId('codex', '/a'), profileId('claude', '/b')]).size).toBe(3)
+  })
+
+  it('profileId is the shared vector\'s: an engine and a folder or default, with no machine id', async () => {
+    const { profileId } = await loadModule()
+    const { vectors } = JSON.parse(readFileSync(new URL('../engines/__fixtures__/account-id-vectors.json', import.meta.url), 'utf8')) as
+      { vectors: { engine: 'claude' | 'codex'; pathOrDefault: string; id: string }[] }
+    expect(vectors.length).toBeGreaterThan(0)
+    for (const { engine, pathOrDefault, id } of vectors) expect(profileId(engine, pathOrDefault)).toBe(id)
   })
 })
 
@@ -231,7 +237,7 @@ describe('Desktop-added accounts', () => {
     const base = join(home, '.harness', 'claude-profiles')
     account(join(base, 'acct1'), { displayName: 'Desk' })
     mkdirSync(join(base, 'empty'), { recursive: true })
-    const labels = listClaudeProfiles([], { home, environment: {}, machineId }).map((p) => p.label)
+    const labels = listClaudeProfiles([], { home, environment: {} }).map((p) => p.label)
     expect(labels).toContain('Claude acct1')
     expect(labels).not.toContain('Desk')
     expect(labels).not.toContain('empty')
@@ -255,14 +261,14 @@ describe('profileHome', () => {
     const { listClaudeProfiles, profileHome, profileId } = await loadModule()
     account(join(home, '.claude-work'), { displayName: 'Work' })
     const options = { home, environment: {} }
-    const work = listClaudeProfiles([], { ...options, machineId })[1]
-    expect(await profileHome('claude', work.id, machineId, options)).toBe(work.path)
-    expect(await profileHome('claude', 'default', machineId, options)).toBe('default')
-    expect(await profileHome('claude', profileId(machineId, 'claude', 'default'), machineId, options)).toBe('default')
-    expect(await profileHome('codex', profileId(machineId, 'codex', 'default'), machineId, options)).toBe('default')
-    expect(await profileHome('claude', 'f'.repeat(16), machineId, options)).toBeNull()
-    expect(await profileHome('codex', 'f'.repeat(16), machineId, options)).toBeNull()
-    expect(await profileHome('gemini', 'default', machineId, options)).toBeNull()
+    const work = listClaudeProfiles([], { ...options })[1]
+    expect(await profileHome('claude', work.id, options)).toBe(work.path)
+    expect(await profileHome('claude', 'default', options)).toBe('default')
+    expect(await profileHome('claude', profileId('claude', 'default'), options)).toBe('default')
+    expect(await profileHome('codex', profileId('codex', 'default'), options)).toBe('default')
+    expect(await profileHome('claude', 'f'.repeat(16), options)).toBeNull()
+    expect(await profileHome('codex', 'f'.repeat(16), options)).toBeNull()
+    expect(await profileHome('gemini', 'default', options)).toBeNull()
   })
 
   it('finds a Codex folder by its id', async () => {
@@ -270,7 +276,7 @@ describe('profileHome', () => {
     const codex = join(home, '.codex-two')
     mkdirSync(codex)
     writeFileSync(join(codex, 'config.toml'), '')
-    const found = await profileHome('codex', profileId(machineId, 'codex', codex), machineId, { home, environment: {} })
+    const found = await profileHome('codex', profileId('codex', codex), { home, environment: {} })
     expect(found).toBe(codex)
   })
 
@@ -280,11 +286,11 @@ describe('profileHome', () => {
     mkdirSync(real)
     const given = join(home, '.claude-link')
     symlinkSync(real, given)
-    const linked = linkClaudeProfile(given, machineId)
-    expect(linked).toMatchObject({ profile: { path: given, id: profileId(machineId, 'claude', real) } })
-    const listed = listClaudeProfiles([], { home, environment: {}, machineId })
+    const linked = linkClaudeProfile(given)
+    expect(linked).toMatchObject({ profile: { path: given, id: profileId('claude', real) } })
+    const listed = listClaudeProfiles([], { home, environment: {} })
     expect(listed.filter((p) => p.path === given)).toHaveLength(1)
-    expect(await profileHome('claude', profileId(machineId, 'claude', real), machineId, { home, environment: {} })).toBe(given)
+    expect(await profileHome('claude', profileId('claude', real), { home, environment: {} })).toBe(given)
   })
 
   it('the default Codex home answers as the default account, by the id of its path too', async () => {
@@ -292,7 +298,7 @@ describe('profileHome', () => {
     const codex = join(home, '.codex')
     mkdirSync(codex)
     writeFileSync(join(codex, 'config.toml'), '')
-    expect(await profileHome('codex', profileId(machineId, 'codex', codex), machineId, { home, environment: {} })).toBe('default')
+    expect(await profileHome('codex', profileId('codex', codex), { home, environment: {} })).toBe('default')
   })
 
   // Harness's claude-profiles folder is ~/.harness's on macOS and the XDG data root's on a fresh Linux home like this one.
@@ -322,7 +328,7 @@ describe('profileHome', () => {
     const { claudeHomeListed, linkClaudeProfile } = await loadModule()
     const linked = join(home, 'linked'), other = join(home, 'other'), found = join(home, '.claude-found'), inherited = join(home, 'inherited')
     for (const folder of [linked, other, found, inherited]) account(folder, {})
-    for (const folder of [linked, other]) linkClaudeProfile(folder, machineId)
+    for (const folder of [linked, other]) linkClaudeProfile(folder)
     const options = { home, environment: { CLAUDE_CONFIG_DIR: inherited } }
     for (const [asked, listed] of [[linked, true], [found, true], [inherited, true], [join(home, 'not-listed'), false]] as const) {
       looked.at = []
@@ -334,10 +340,10 @@ describe('profileHome', () => {
   it('takes no linked or found claudeHome that is gone, holds no Claude files or is the machine\'s own home, nor a link to a listed one', async () => {
     const { claudeHomeListed, linkClaudeProfile } = await loadModule()
     const work = join(home, 'work'), gone = join(home, 'gone'), bare = join(home, '.claude-bare'), self = join(home, 'self'), alias = join(home, 'alias')
-    for (const folder of [work, gone]) { account(folder, {}); linkClaudeProfile(folder, machineId) }
+    for (const folder of [work, gone]) { account(folder, {}); linkClaudeProfile(folder) }
     rmSync(gone, { recursive: true, force: true })
     mkdirSync(bare)
-    symlinkSync(home, self, 'junction'); linkClaudeProfile(self, machineId)
+    symlinkSync(home, self, 'junction'); linkClaudeProfile(self)
     symlinkSync(work, alias, 'junction')
     for (const refused of [gone, bare, self, alias]) expect(claudeHomeListed(refused, { home, environment: {} }), refused).toBe(false)
     expect(claudeHomeListed(work, { home, environment: {} })).toBe(true)
@@ -345,7 +351,7 @@ describe('profileHome', () => {
 })
 
 // The id hashes the folder's real path, so a profile moved with Harness's folder takes its new folder's id; nothing stores
-// one (the move rewrites the folders), and Desktop's swarmProfileId computes the same from the folder the daemon reports.
+// one (the move rewrites the folders), and Desktop's accountId computes the same from the folder the daemon reports.
 describe('profile ids after Harness\'s folder moves', () => {
   const moved = { env: {}, exists: (path: string) => path === '/h/.local/share/harness', isFile: (path: string) => path === '/h/.local/share/harness/.harness-root' }
 
@@ -353,20 +359,20 @@ describe('profile ids after Harness\'s folder moves', () => {
     const { profileFor, profileId } = await loadModule()
     const folder = join(harnessPath('claude-profiles', '/h', 'linux', moved), '2')
     expect(folder).toBe('/h/.local/share/harness/claude-profiles/2')
-    expect(profileFor('m', folder, folder, '/h').id).toBe(profileId('m', 'claude', folder))
-    // swarmProfileId('m', 'claude', '/h/.local/share/harness/claude-profiles/2') in Desktop.
-    expect(profileId('m', 'claude', folder)).toBe('872709902d494c68')
+    expect(profileFor(folder, folder, '/h').id).toBe(profileId('claude', folder))
+    // accountId('claude', '/h/.local/share/harness/claude-profiles/2') in Desktop.
+    expect(profileId('claude', folder)).toBe('50958e1da30f942f')
   })
 
   it('the default profile\'s id does not change', async () => {
     const { profileFor } = await loadModule()
-    expect(profileFor('m', '/h', '/h', '/h', true).id).toBe('71dc90339553114c')
+    expect(profileFor('/h', '/h', '/h', true).id).toBe('94f419e212902b56')
   })
 
   it('macOS hashes the real path as before', async () => {
     const { profileFor } = await loadModule()
     const folder = join(harnessPath('claude-profiles', '/Users/h', 'darwin', moved), '2')
     expect(folder).toBe('/Users/h/.harness/claude-profiles/2')
-    expect(profileFor('m', folder, folder, '/Users/h').id).toBe('9a02c3def3094fc3')
+    expect(profileFor(folder, folder, '/Users/h').id).toBe('1e6693e1248ead58')
   })
 })

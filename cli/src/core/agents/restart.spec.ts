@@ -1149,7 +1149,7 @@ describe('a Claude Code started by hand on an account of its own (#5751)', () =>
 
   it('comes back in the home the person added that holds its conversation, and its row says so', async () => {
     const a = join(root, 'a'), row = byHand(a)
-    linkClaudeProfile(a, 'machine-1')
+    linkClaudeProfile(a)
     const run = setup(row)
     expect(await run.restart('a1')).toMatchObject({ ok: true })
     expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(row, expect.objectContaining({ claudeHome: a }), expect.any(Function), undefined, 'a1', { learnsMode: true })

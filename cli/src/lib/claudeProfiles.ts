@@ -36,13 +36,13 @@ function writeLinkedPaths(paths: Set<string>): void {
 }
 
 /** Link a folder as a Claude profile, persisted on this machine so it survives future requests. */
-export function linkClaudeProfile(path: string, machineId: string): { profile: ClaudeProfile } | ClaudeProfileError {
+export function linkClaudeProfile(path: string): { profile: ClaudeProfile } | ClaudeProfileError {
   const resolved = resolveFolder(path)
   if (typeof resolved !== 'string') return resolved
   const linked = linkedPathsToChange()
   linked.add(path)
   writeLinkedPaths(linked)
-  return { profile: profileFor(machineId, path, resolved, accountHome()) }
+  return { profile: profileFor(path, resolved, accountHome()) }
 }
 
 /**
@@ -50,10 +50,10 @@ export function linkClaudeProfile(path: string, machineId: string): { profile: C
  * reported id, or for Codex the id of the default home's path, which a native Codex launch once reported.
  */
 function namesDefaultAccount(
-  engine: 'claude' | 'codex', id: string, machineId: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
+  engine: 'claude' | 'codex', id: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
 ): boolean {
-  return id === 'default' || id === profileId(machineId, engine, 'default')
-    || (engine === 'codex' && id === profileId(machineId, engine, defaultCodexHome(options.home, options.environment)))
+  return id === 'default' || id === profileId(engine, 'default')
+    || (engine === 'codex' && id === profileId(engine, defaultCodexHome(options.home, options.environment)))
 }
 
 /**
@@ -61,12 +61,12 @@ function namesDefaultAccount(
  * older backend sends, or its reported id), a path for a profile this machine still has, null for an unknown or gone one.
  */
 export async function profileHome(
-  engine: string, id: string, machineId: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
+  engine: string, id: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
 ): Promise<string | 'default' | null> {
   if (engine !== 'claude' && engine !== 'codex') return null
-  if (namesDefaultAccount(engine, id, machineId, options)) return 'default'
-  if (engine === 'claude') return listClaudeProfiles([], { ...options, machineId }).find((p) => p.id === id)?.path ?? null
+  if (namesDefaultAccount(engine, id, options)) return 'default'
+  if (engine === 'claude') return listClaudeProfiles([], options).find((p) => p.id === id)?.path ?? null
   const discovery = options.home ? { home: options.home, environment: (options.environment ?? {}) as Record<string, string> } : undefined
-  return (await listCodexProfiles([], discovery)).profiles.find((p) => profileId(machineId, 'codex', p.path) === id)?.path ?? null
+  return (await listCodexProfiles([], discovery)).profiles.find((p) => profileId('codex', p.path) === id)?.path ?? null
 }
 

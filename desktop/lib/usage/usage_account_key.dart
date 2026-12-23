@@ -22,12 +22,13 @@ import 'usage_window.dart';
 String usageAccountKey(UsageProvider provider, String accountId) =>
     _sha16('${provider.name}:$accountId');
 
-/// A profile (an engine account of a machine), as the CLI, the backend and
-/// this app all name it: the first 16 hex characters of
-/// sha256(`<machineId>:<engine>:<realpath>`), or `...:default` for the engine's
-/// default account. Same contract as the CLI's `profileId`.
-String swarmProfileId(String machineId, String engine, String pathOrDefault) =>
-    _sha16('$machineId:$engine:$pathOrDefault');
+/// An engine account, as the CLI, the phone and this app all name it: the first
+/// 16 hex characters of sha256(`:<engine>:<path>`), or `:<engine>:default` for
+/// System default. No computer's id is in it, so an account has one id on every
+/// computer. Same contract as the CLI's `profileId` (`claudeHomes.ts`); all
+/// three suites pin the shared vector (`account-id-vectors.json`).
+String accountId(String engine, String pathOrDefault) =>
+    _sha16(':$engine:$pathOrDefault');
 
 String _sha16(String text) {
   final digest = const DartSha256().hashSync(utf8.encode(text));

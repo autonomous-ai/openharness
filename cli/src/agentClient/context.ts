@@ -5,7 +5,8 @@
 import { PERSON_SAID_YES } from '../lib/agentSettings.js'
 import type { NewMachine } from '../lib/newCommand.js'
 import { engineName } from '../messages/model.js'
-import type { Caller } from './model.js'
+import { clip, type Caller } from './model.js'
+import { shownOneLine } from '../lib/cleanText.js'
 
 /** Which limit refuses a start (commands.ts `spawnCheck`). */
 export type SpawnReason = 'DEPTH' | 'START_RATE'
@@ -48,10 +49,7 @@ const TURN_ON = 'harness settings agents-start-agents on'
 const TURN_ON_ONCE_ASKED = `${TURN_ON} ${PERSON_SAID_YES}`
 /** Other machines named on line 3; the rest are counted. */
 const MACHINES_SHOWN = 4
-const oneLine = (text: string, max = 40): string => {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
-}
+const oneLine = (text: string, max = 40): string => clip(shownOneLine(text), max)
 
 export function buildContext(i: ContextInput): Context {
   const agent = !!i.caller || i.orphan
@@ -93,7 +91,7 @@ export function formatContext(c: Context): string {
     : !c.caller.agent ? `You: an agent in a Harness pane whose harness is gone, on ${c.caller.machine}.`
     : c.caller.inside ? `You: ${c.caller.agent} "${oneLine(c.caller.name ?? '')}" (${(c.caller.id ?? '').slice(0, 8)}), inside Harness, on ${c.caller.machine}.`
     : `You: ${c.caller.agent}, outside Harness, on ${c.caller.machine}. Nothing can message you here.`
-  if (!c.canStart) return who
+  if (!c.canStart) return shownOneLine(who)
   const s = c.canStart
   // The switch is the person's yes: the agent asks them with its own tool for it, and runs the command only after it
   // (settings.ts). Signing in is theirs alone: a code on their phone.
@@ -103,9 +101,10 @@ export function formatContext(c: Context): string {
     : s.reason === 'START_RATE' && c.quota?.nextStartAt ? `Can start harnesses: not until ${hhmm(c.quota.nextStartAt)} (${s.message.replace(/\.$/, '')}).`
     : s.reason === 'TAB_FULL' ? `Can start harnesses: only in another tab. ${s.message} Close one in it, or: ${s.fix}`
     : `Can start harnesses: no. ${s.message}${s.fix ? ` ${asking}: ${s.fix}` : ''}`
-  if (!c.quota) return [who, can].join('\n')
+  if (!c.quota) return [who, can].map(shownOneLine).join('\n')
   const shown = c.machines.slice(0, MACHINES_SHOWN).map((m) => `${oneLine(m.name, 24)} (${m.state})`)
   const more = c.machines.length > MACHINES_SHOWN ? [`+${c.machines.length - MACHINES_SHOWN} more`] : []
   const others = shown.length ? ` · other machines: ${[...shown, ...more].join(', ')}` : ''
-  return [who, can, `Yours: ${c.quota.open} open · ${c.quota.starts} of ${c.quota.maxStarts} starts in the last ${c.quota.windowMinutes} minutes${others}`].join('\n')
+  // Each line one line: the machines' names and the tab's are outside words (`shownOneLine`).
+  return [who, can, `Yours: ${c.quota.open} open · ${c.quota.starts} of ${c.quota.maxStarts} starts in the last ${c.quota.windowMinutes} minutes${others}`].map(shownOneLine).join('\n')
 }

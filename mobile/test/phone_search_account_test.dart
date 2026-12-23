@@ -17,11 +17,12 @@ import 'package:harness_mobile/state/app_state.dart';
 import 'accounts_list_fixture.dart';
 import 'viewer_app_fixture.dart';
 
-// Account ids are the CLI's profile ids: the first 16 hex of sha256("<machine>:<engine>:<folder>"), or ":default".
-const _mDefault = '71dc90339553114c'; // m:claude:default
-const _work = '/home/me/.claude-work', _workId = '5629f1d572da7cc4';
-const _mail = '/home/me/.claude-mail', _mailId = '7c578500c3c6cf8b';
-const _nDefault = 'b8d4aa0900c02854'; // n:claude:default
+// Account ids as the daemon makes them: the first 16 hex of sha256(":<engine>:<folder>"), or ":<engine>:default" for
+// System default. No computer's id is in it, so both computers' System default have one id.
+const _mDefault = '94f419e212902b56'; // :claude:default
+const _work = '/home/me/.claude-work', _workId = '05835171fd043574';
+const _mail = '/home/me/.claude-mail', _mailId = 'c2b98d2373209e57';
+const _nDefault = '94f419e212902b56'; // :claude:default
 
 Agent _claude(String name, {String? home, String? gridModel}) => Agent(
   id: name,
