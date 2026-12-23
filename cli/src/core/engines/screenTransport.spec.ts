@@ -86,7 +86,7 @@ describe('screen transport', () => {
     const t = setup(); t.call.mockImplementation(async (_s, method) => method === SCREEN_CAPABILITIES ? capability : { version: 1, answer: read })
     expect(await t.read()).toEqual(read)
     const asked = read.question as unknown as Record<string, unknown>
-    for (const question of [{ ...asked, whole: undefined }, { ...asked, command: undefined }, { ...asked, command: 7 }, { ...asked, whole: 'yes' }]) {
+    for (const question of [{ ...asked, whole: undefined }, { ...asked, command: undefined }, { ...asked, command: 7 }, { ...asked, whole: 'yes' }, { ...asked, mark: 'rm -r Docs' }]) {
       const bad = setup(); bad.call.mockImplementation(async (_s, method) => method === SCREEN_CAPABILITIES ? capability
         : { version: 1, answer: { ...read, question: JSON.parse(JSON.stringify(question)) } })
       await expect(bad.read()).rejects.toThrow('ENGINE_INVALID_REPLY')

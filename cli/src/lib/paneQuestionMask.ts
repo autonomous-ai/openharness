@@ -4,8 +4,9 @@
  * where the pane is read, before the core shapes the question (spec Decision 6). The core answers by those words and
  * keys the row by its number, so an answer goes in by keystroke, never by typing the masked words.
  */
-import type { PaneView, QuestionRow } from '../engines/facets/screen.js'
-import { parseRow, recardCommand, stripAnsi } from '../engines/kit/questionPane.js'
+import type { PaneView, QuestionRow, QuestionView } from '../engines/facets/screen.js'
+import { offersApproval, parseRow, recardCommand, stripAnsi } from '../engines/kit/questionPane.js'
+import { requestMark } from '../engines/kit/requestMark.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -157,6 +158,13 @@ export function questionCounter(capture: string, view: PaneView): number | null 
  */
 export function maskPaneView(view: PaneView, capture: string, place: number | null): PaneView {
   if (view?.kind !== 'question') return view
+  const shown = maskQuestion(view, capture, place)
+  if (!view.permission && !offersApproval(view.rows)) return shown
+  const words = ({ question, command, rows }: QuestionView) => JSON.stringify([question, command, rows.map((row) => row.label)])
+  return words(shown) === words(view) ? shown : { ...shown, mark: requestMark(words(view)) }
+}
+
+function maskQuestion(view: QuestionView, capture: string, place: number | null): QuestionView {
   const lines = screenLines(capture)
   const width = lines.reduce((widest, line) => Math.max(widest, line.length), 0)
   // The line a text ends on, as the reading took it: an option's row, a question's line, a title's argument.

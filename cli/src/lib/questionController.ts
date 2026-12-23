@@ -222,16 +222,18 @@ export function partitionLabels(rows: QuestionRow[], answer: string): QuestionRo
  * `Approve Bash command: rm -rf ~/projects` and pressed Yes on it, and an old full title named a
  * header-only prompt the other way round. A client echoes back the key it was announced, so the whole
  * text is always there to match; one it has cut is answered through its requestId (`positional`).
+ *
+ * `exact`: for an approval with no such proof. Its text to the letter: `rm -r Docs` is not `rm -r docs`, nor `ls .` `ls ..`.
  */
 export function pickAnswer(
   answers: Record<string, string>,
   question: string,
   used: Set<string>,
-  opts: { positional?: boolean } = {},
+  opts: { positional?: boolean; exact?: boolean } = {},
 ): { key: string; value: string } | null {
   const entries = Object.entries(answers)
   const q = norm(question)
-  const byText = q ? entries.find(([k]) => norm(k) === q) : undefined
+  const byText = q ? entries.find(([k]) => opts.exact ? k === question : norm(k) === q) : undefined
   if (byText && !used.has(byText[0])) return { key: byText[0], value: byText[1] }
   if (!opts.positional) return null
   const next = entries.find(([k]) => !used.has(k))
@@ -603,7 +605,7 @@ export class AskQuestionController {
       const picked = expected
         ? (!used.has(expected.key) && typeof answers[expected.key] === 'string'
           ? { key: expected.key, value: answers[expected.key] } : null)
-        : pickAnswer(answers, view.question, used, { positional })
+        : pickAnswer(answers, view.question, used, { positional, exact: !positional && (view.permission === true || !keepsIdByWords(view)) })
       if (!picked) {
         if (answered > 0 && reviewedComplete()) return { ok: true }
         console.warn(`[question] ${terminalTarget.slice(0, 8)} no answer names the question of ${view.question.length} chars — nothing typed`)
@@ -2085,7 +2087,7 @@ function questionCaptureGeneration(session: RegisteredSession | undefined): stri
  * meant for one command must never be typed into another.
  */
 function fingerprintOf(view: QuestionView): string {
-  const base = questionWords(view)
+  const base = view.mark === undefined ? questionWords(view) : `${questionWords(view)}|${view.mark}`
   return view.dialog === undefined ? base : `${base}|${dialogSignature(view.dialog)}`
 }
 

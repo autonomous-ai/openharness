@@ -50,6 +50,11 @@ export interface QuestionView {
    */
   command?: string
   whole?: boolean
+  /**
+   * An approval that masking changed: a mark of its exact words (kit/requestMark.ts). Two of them can read alike once
+   * masked, and an answer to one must not go into the other, so its id rests on this too.
+   */
+  mark?: string
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean
