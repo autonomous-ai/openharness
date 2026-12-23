@@ -54,6 +54,7 @@ const HINT = /^\? for shortcuts/
 const SKIPPED = '(skipped)'
 /** A permission's keys, as far as a narrow pane shows them. */
 const AMENDS = /^ {2}↑\/↓ Navigate · t/
+const AGY_FOOTER = /^esc to can/
 const ALLOWS = /^Yes, (?:run command$|and always allow )/
 
 const OTHER_SPACE = /[^\S\r\n ]|[\x7f-\x9f]/g
@@ -95,8 +96,9 @@ function locateOwnDialog(capture: string): FoundDialog | null {
   const above = lines.slice(floor, first)
   const found = (view: PaneView): FoundDialog | null => view && { view, at: footer }
   const ruled = (at: number) => at > 1 && !above[at - 1] && RULE.test(above[at - 2])
-  // agy's rule is as wide as the pane, under its title. What wraps of a command is narrower.
-  const own = (at: number) => ruled(at) && above[at - 3] === 'Command' && lines.slice(floor + at).every((line) => line.length <= above[at - 2].length)
+  // agy's rule is as wide as the pane, under its title. What wraps of a command is narrower, which agy's last row shows: it
+  // ends at the pane's edge. A person's status line in its place says nothing of the pane.
+  const own = (at: number) => ruled(at) && above[at - 3] === 'Command' && AGY_FOOTER.test(below[0] ?? '') && lines.slice(floor + at).every((line) => line.length <= above[at - 2].length)
   // A permission's choices are agy's own words: a command that holds a question's heading is never read as one. Each is read
   // from its first heading, so that no row of it is left out.
   const allows = AMENDS.test(lines[footer]) || rows.some((row) => ALLOWS.test(row.label))

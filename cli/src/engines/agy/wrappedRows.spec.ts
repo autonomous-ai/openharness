@@ -415,6 +415,13 @@ describe('a low pane, where the dialog\'s own top is cut', () => {
     }
   })
 
+  // agy's last row ends at the pane's edge. A person's status line takes its place, and then nothing says how wide the pane is.
+  it('over a person\'s status line a rule can\'t be told from a narrower one, so it is approved on the computer', () => {
+    noYes(cut(['Command', '─'.repeat(94), '', `\u001b[1m${COLOUR}Requesting permission for:`, `\u001b[0m${COLOUR}   git status`, ''], /^Run this command/, 'permission-100x30')
+      .replace(/\n[^\n]*esc to cancel[^\n]*/, '\nmy own line'))
+    expect(asked(fixture('permission-status-line-80x30'))).toMatchObject({ command: 'echo hi', whole: false })
+  })
+
   it('a rule without agy\'s title over it is not agy\'s', () => {
     noYes(cut(['words', '─'.repeat(80), '', `\u001b[1m${COLOUR}Requesting permission for:`, `\u001b[0m${COLOUR}   git status`, ''], /^Run this command/))
   })
