@@ -74,13 +74,16 @@ const agents = (): Json => ({
   type: 'namespace', name: 'collaboration', description: 'Sub-agents.',
   tools: ['followup_task', 'interrupt_agent', 'list_agents', 'send_message', 'spawn_agent', 'wait_agent'].map((name) => fn(name)),
 })
-const tools = (exec: string[], ...more: Json[]): Json => ({
+const FUNCTIONS = ['wait', 'request_user_input', 'request_user_input_async', 'send_message_to_user_async']
+/** 0.180.0 lists the subagents' models by a function of its own (core/src/tools/handlers/list_agent_models.rs:20). */
+const STOCK_FUNCTIONS = [...FUNCTIONS, 'list_agent_models']
+const tools = (exec: string[], functions: string[], ...more: Json[]): Json => ({
   type: 'additional_tools', id: 'at_01a22b2f-941e-72f1-9946-13f1fc749649', role: 'developer',
   tools: [
     {
       type: 'namespace', name: 'functions', description: '', tools: [
         { type: 'custom', name: 'exec', description: exec.join('\n\n'), format: { type: 'grammar' } },
-        ...['wait', 'request_user_input', 'request_user_input_async', 'send_message_to_user_async'].map((name) => fn(name)),
+        ...functions.map((name) => fn(name)),
       ],
     },
     { type: 'namespace', name: 'clock', description: 'Tools for time.', tools: [fn('sleep')] },
@@ -158,7 +161,7 @@ function stockOf(p: Paths = AT, date = '2026-11-30', zone = ZONE, prompt = 'Do t
   return {
     ...fields(p, '01a22b2f-93b5-7ad3-950c-5143bf461567'),
     input: [
-      tools([...EXEC, '## image_gen\nTools for images.', section('image_gen__imagegen')], agents()),
+      tools([...EXEC, '## image_gen\nTools for images.', section('image_gen__imagegen')], STOCK_FUNCTIONS, agents()),
       message('developer', 'You are Codex.'), message('developer', skills(p), permissions(...['/private/tmp', p.repo, p.tmp].sort()), MODE),
       message('developer', ROLE), message('developer', SPAWN), message('user', agentsMd(p), CONTEXT(p, date, zone)), message('developer', LINE), message('user', prompt),
     ],
@@ -169,7 +172,7 @@ function evalOf(p: Paths = AT, own = given(p), prompt = 'Do the task'): StubRequ
   return {
     ...fields(p, '5ffe8aa7-3f01-4f20-851e-97800a9a36a1'),
     input: [
-      tools(EXEC), message('developer', 'You are Codex.'), message('developer', own, skills(p), MODE), message('user', agentsMd(p)), message('developer', LINE),
+      tools(EXEC, FUNCTIONS), message('developer', 'You are Codex.'), message('developer', own, skills(p), MODE), message('user', agentsMd(p)), message('developer', LINE),
       message('user', prompt),
     ],
   }
@@ -220,7 +223,7 @@ const classed = (all: Difference[], name: Difference['class']): Difference[] => 
 /** Every difference between the two as they are, which is all a stock request may have. */
 const USUAL: Difference[] = [
   ...['tool:collaboration', ...['followup_task', 'interrupt_agent', 'list_agents', 'send_message', 'spawn_agent', 'wait_agent'].map((name) => `tool:collaboration.${name}`),
-    'developer:multi_agent_role', 'developer:multi_agent_mode'].map((name): Difference => ({ key: name, kind: 'removed', class: 'subagents' })),
+    'tool:functions.list_agent_models', 'developer:multi_agent_role', 'developer:multi_agent_mode'].map((name): Difference => ({ key: name, kind: 'removed', class: 'subagents' })),
   ...['tool:exec/## image_gen', 'tool:exec/image_gen__imagegen'].map((name): Difference => ({ key: name, kind: 'removed', class: 'feature off' })),
   ...[...Array.from({ length: 3 }, () => 'developer:permissions instructions'), ...['cwd', 'shell', 'current_date', 'timezone'].map((name) => `user:environment_context.${name}`)]
     .map((name): Difference => ({ key: name, kind: 'moved', class: 'words given back' })),
@@ -236,7 +239,7 @@ describe('parts', () => {
       ...['installation_id', 'session_id', 'sandbox', 'sandbox_mode', 'turn_started_at_unix_ms', 'workspaces'].map((name) => `field:client_metadata.x-codex-turn-metadata.${name}`),
       'item:additional_tools', 'tool:functions', 'tool:functions.exec', 'tool:exec/apply_patch', 'tool:exec/exec_command', 'tool:exec/## clock', 'tool:exec/clock__curr_time',
       'tool:exec/## image_gen', 'tool:exec/image_gen__imagegen',
-      ...['wait', 'request_user_input', 'request_user_input_async', 'send_message_to_user_async'].map((name) => `tool:functions.${name}`),
+      ...STOCK_FUNCTIONS.map((name) => `tool:functions.${name}`),
       'tool:clock', 'tool:clock.sleep', 'tool:collaboration',
       ...['followup_task', 'interrupt_agent', 'list_agents', 'send_message', 'spawn_agent', 'wait_agent'].map((name) => `tool:collaboration.${name}`),
       'developer:text', 'developer:skills_instructions', ...Array.from({ length: 3 }, () => 'developer:permissions instructions'),
@@ -338,7 +341,7 @@ describe('parts', () => {
   })
 
   it('says which item of the request each part is in, and that a field is in none', () => {
-    const at = parts({ model: 'm', tools: [fn('shell')], input: [tools(EXEC), message('developer', 'One.', given(AT)), message('user', 'Two.')] }, SWAP)
+    const at = parts({ model: 'm', tools: [fn('shell')], input: [tools(EXEC, FUNCTIONS), message('developer', 'One.', given(AT)), message('user', 'Two.')] }, SWAP)
     for (const { key: name, item } of at) {
       const is = /^field:|^tool:shell$/.test(name) ? -1 : /^(tool|item):/.test(name) ? 0 : name.startsWith('user:text') ? 2 : 1
       expect(item, name).toBe(is)
