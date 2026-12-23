@@ -765,6 +765,18 @@ void main() {
       await goesByChoice(desk, '$_text\n\nnext');
     });
 
+    testWidgets('Enter for the next message, typed onto one just back', (
+      tester,
+    ) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      final message = await desk.send(_text);
+      await desk.outcome(message, 'refused', _refusal);
+      await desk.type('${_text}y');
+      await desk.enter();
+      await goesByChoice(desk, '${_text}y');
+    });
+
     testWidgets('Enter held down, however long', (tester) async {
       final desk = _Desk(tester);
       await desk.open();

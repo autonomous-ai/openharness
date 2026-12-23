@@ -619,6 +619,18 @@ void main() {
         await goesByChoice(tester, phone, '$_text\n\nnext');
       });
 
+      testWidgets('Send for the next message, typed onto one just back', (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.send(_text);
+        await phone.outcome('refused', words: _refused);
+        await phone.type('${_text}y');
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        await goesByChoice(tester, phone, '${_text}y');
+      });
+
       testWidgets("Send later goes, the phone's clock set back meanwhile", (
         tester,
       ) async {
