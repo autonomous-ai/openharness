@@ -148,16 +148,16 @@ export interface SessionInputDelivery {
  */
 export type MessageOutcome = 'started' | 'taken' | 'agent_gone' | 'runtime_gone' | 'held' | 'withheld' | 'paste_failed'
   | 'not_submitted' | 'queue_full' | 'queue_expired' | 'invalid' | 'ambiguous' | 'prompt_mismatch' | 'turn_ended' | 'cancelled'
-/** What a message that was typed became, as the app that sent it is told ([MessageReceipt.became]). */
-type Became = 'sent' | 'in_prompt' | 'unknown'
+/** What a message became, as the app that sent it is told ([MessageReceipt.became]). */
+type Became = 'sent' | 'refused' | 'in_prompt' | 'unknown'
 export interface MessageReceipt {
   /** What became of it, once, with the words the person is told. */
   (outcome: MessageOutcome, words?: string): void
   /** Why it waits: before its ending, again only for another reason. */
   waits?(words: string): void
   /** What became of it, for the app alone and at once, where its outcome says less or something else: `sent`, a follow-up of
-   *  the turn it was typed into, say; `in_prompt`, still in the agent's prompt; `unknown`, typed and not seen taken. The app
-   *  hears the first ending only. Its outcome still comes, for the count. */
+   *  the turn it was typed into, say; `refused`, nothing of it typed as a Stop came; `in_prompt`, still in the agent's prompt;
+   *  `unknown`, typed and not seen taken. The app hears the first ending only. Its outcome still comes, for the count. */
   became?(state: Became, words?: string): void
   /** The app's own id for it. */
   readonly id?: string
@@ -173,6 +173,7 @@ function onChange(say: (open: boolean) => void): (open: boolean) => void {
 interface AppMessage { sent?: true; waits?: string }
 
 const GONE = 'This harness is no longer available.'
+const STOPPED_TEXT = 'Not sent: you pressed Stop while it waited.'
 const NOT_ACCEPTED = 'The agent did not accept the message. Please try again.'
 export const NOT_CONFIRMED = 'The message delivery could not be confirmed. Check the agent before trying again.'
 /** A slash command: `/` and its name. A message may begin with a path. */
@@ -1453,17 +1454,26 @@ export class SessionInputController {
     return this.deps.left?.going(agentId) ?? (() => true)
   }
 
-  /** The messages waiting their turn as the person stops the agent are never typed, whatever becomes of the Stop's key. */
+  /** The messages waiting their turn as the person stops the agent are never typed, whatever becomes of the Stop's key. A person's
+   *  are told so once the write under way, sent before them, has ended: each in the order it was sent. */
   private dropWaiting(sessionId: string, state: InputState): void {
     const waiting = [...state.held.filter((item) => !item.cancelled), ...state.queue.splice(0)]
     for (const item of state.held) item.cancelled = true
-    for (const { deliveryId, receipt } of waiting) this.neverTyped(sessionId, deliveryId, receipt)
+    for (const { deliveryId, receipt } of waiting) {
+      if (!deliveryId && state.writes) void state.writes.then(() => this.neverTyped(sessionId, undefined, receipt))
+      else this.neverTyped(sessionId, deliveryId, receipt)
+    }
   }
 
-  /** A message typed nowhere yet as a Stop came: a person's is cancelled, a teammate's goes back to its mailbox. */
+  /** A message typed nowhere yet as a Stop came: a teammate's goes back to its mailbox, and a person's to the box of the app that
+   *  sent it, with a line. It is counted as cancelled. */
   private neverTyped(sessionId: string, deliveryId: string | undefined, receipt: MessageReceipt | undefined): void {
     console.warn(`[inject] ${sid(sessionId)} not typed · a Stop came first`)
     this.delivery(sessionId, deliveryId, 'rejected', deliveryId?.startsWith('team:') ? 'team_waiting_control' : 'cancelled')
+    if (!deliveryId) {
+      receipt?.became?.('refused', STOPPED_TEXT)
+      this.deps.onError(sessionId, STOPPED_TEXT)
+    }
     receipt?.('cancelled')
   }
 
@@ -1788,7 +1798,7 @@ export class SessionInputController {
         // Any but a teammate's was over at the Stop itself, once its key was in ([interrupted]).
         const id = state.deliveryId
         state.deliveryId = undefined
-        this.neverTyped(sessionId, id, receipt)
+        if (id) this.neverTyped(sessionId, id, receipt)
         return
       }
       const refused = typeof delivery !== 'boolean' && delivery.dispatch === 'not_started' ? delivery.reason : null

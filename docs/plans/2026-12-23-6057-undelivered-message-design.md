@@ -36,7 +36,8 @@ does today when a message did not go (`ChatFlash`, and the words stay in the com
 | Refused | Harness's words, in the error ink | the text is back |
 | Not known if it was sent, and not in the conversation | Harness's words, or `This may not have been sent. Check the agent first.` | the text is back |
 | Left in the agent's own prompt: typed, its Enter not pressed, or changed there | Harness's words, which say how to send or clear it there: `Not sent: Claude Code asked you a question first. Answer it, then press Enter in its terminal to send your message, or clear it there.` | stays as it is: the text back here would be sent twice |
-| Stopped by the person | nothing | stays empty |
+| Stopped by the person, typed before the Stop | nothing | stays empty |
+| Stopped by the person, not typed yet | `Not sent: you pressed Stop while it waited.` | the text is back |
 
 - **Text comes back above anything typed since**, with a blank line between, and the caret stays where the person is
   typing. Nothing is lost and nothing asks them to choose. Several come back in the order they were sent.
@@ -67,6 +68,7 @@ As agreed on the issue:
 - `message_outcome` `{ messageId, state, message? }`, once, with `sent`, `refused`, `in_prompt`, `unknown` or `cancelled`.
   `refused`: nothing of it was typed. `in_prompt`: typed, and still in the agent's own prompt, whether its Enter was not
   pressed or was not taken; Harness or the next Enter there may still send it. `unknown`: typed, and not seen taken.
+  `cancelled`: typed, then stopped.
 - `terminal_capabilities` says `messageOutcome: true`. Without it the app does as today.
 - Over the relay it is sealed, and the apps drop one that comes in the clear.
 - `error` stays for older apps and for turns. An app that has `message_outcome` shows nothing for it.

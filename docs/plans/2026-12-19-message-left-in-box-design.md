@@ -63,7 +63,7 @@ one or a second try, asks about a Stop last, once the pane is this write's. The 
 the app's route and the dial's follow one rule. Its words may still be in
 the box, so what is sent next waits until they are gone, and the person is told to clear them.
 A message sent before the Stop and typed nowhere yet (in its checks, waiting for the pane, behind another) is never typed,
-whether or not the Stop's key goes in: the person's is cancelled, a teammate's goes back to its mailbox (#6050).
+whether or not the Stop's key goes in: the person's goes back to the app's box, a teammate's to its mailbox (#6050).
 
 **A teammate's words at a Stop** (#6050). Typed into a running turn, they may still be in the engine's queue, which a Stop
 puts back in the box (Antigravity; Codex, once its menu is answered). Nobody took them back, so they are kept too. What
