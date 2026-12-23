@@ -57,6 +57,43 @@ describe('Claude Code', () => {
   it('a goal under the prompt is work', () => {
     expect(claude.inspect([said('On it.'), '', ...PROMPT, '  ◎ /goal active (41m)'].join('\n')).busy).toBe(true)
   })
+  it('the wait is work under a line the person typed that ran no turn, such as /model', () => {
+    // Harness types `/model` and `/effort` for a model change; the background agent runs on.
+    expect(busy(said('I wait for it.'), '', WAIT, '', '❯ /model opus', '  ⎿  Set model to Opus', '')).toBe(true)
+  })
+  it('the wait is work under a notice drawn at the right', () => {
+    expect(busy(said('I wait for it.'), '', WAIT, `${' '.repeat(60)}● 1 MCP server failed`, '')).toBe(true)
+  })
+  it('a list in an answer that names background tasks is no work', () => {
+    expect(busy(said('Summary:'), '  * I ended the 2 background tasks.', '', DONE)).toBe(false)
+  })
+  it('on Windows, its boxed prompt is read too', () => {
+    const was = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      const box = (...rows: string[]) => claude.inspect([...rows, RULE, '> ', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n')).busy
+      expect(box(said('I ended the 2 background tasks.'), '', DONE)).toBe(false)
+      expect(box(said('I wait for it.'), '', WAIT, '')).toBe(true)
+    } finally {
+      Object.defineProperty(process, 'platform', was)
+    }
+  })
+  // A real Claude Code 2.1.357 in a throwaway container, on a made-up API (#6045's run): the lead started a sub-agent in
+  // the background, the person said one more line while it ran, and the sub-agent ended a minute in.
+  const RULE80 = '─'.repeat(80)
+  it('the real run: work while the sub-agent runs, none once it ended', () => {
+    const running = ['  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)', '', '● I wait for it.', '',
+      '✻ Waiting for 1 background agent to finish', '', '❯ Say ok.', '', '● It ended. Nothing runs now.', '',
+      '✻ Waiting for 1 background agent to finish', '', RULE80, '❯', RULE80, '  ⏸ manual mode on · ↓ to manage',
+      "  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and re…", '', '  ● main',
+      '  ◯ general-purpose  Count to three                                        13s']
+    const ended = ['● I wait for it.', '', '✻ Waiting for 1 background agent to finish', '', '❯ Say ok.', '',
+      '● It ended. Nothing runs now.', '', '✻ Waiting for 1 background agent to finish', '',
+      '● Agent "Count to three" finished · 1m 0s', '', '● It ended. Nothing runs now.', '', '✻ Baked for 1m 0s · done 11:12 AM', '',
+      RULE80, '❯', RULE80, '  ⏸ manual mode on · /tasks to see subagents']
+    expect(claude.inspect(running.join('\n')).busy).toBe(true)
+    expect(claude.inspect(ended.join('\n')).busy).toBe(false)
+  })
   // PM's point 4: where no prompt can be found, the screen can't be told, so the words still make it busy.
   it('with no prompt on the screen, the words still make it busy', () => {
     expect(claude.inspect([said('I ended the 2 background tasks.'), '', DONE].join('\n')).busy).toBe(true)
