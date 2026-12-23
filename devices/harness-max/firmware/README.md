@@ -10,7 +10,8 @@ in reset.
 M2 adds the agent page and Talk. A tap on a cell opens the agent on the computer, as in M1, and shows its page (#5442,
 #5455, redesigned in #5920): a 240 px strip at the left with the pet and its state word under it (none when done, where
 the age and the recap say it), the app's 44 px logo and the name at the top from x 280, its age at the end of the row
-(done, failed), and the recap or the question in six rows of Regular 32 under it (x 280 to 1880). Working is the stage:
+(done, failed), and under it (x 280 to 1880) the recap in five rows of Regular 38 or the question
+in six of Regular 32. Working is the stage:
 the pet at 1.75x on a lavender light at the left, and at the right the spinner word, the turn's clock (Regular 150) with
 the steps so far, the live step (its tool and target) with a spinner, and the latest sentence; a light sweeps along the
 foot. A tap anywhere on the page starts Talk; no label says so. When the agent cannot talk, the page says why under the
@@ -77,8 +78,9 @@ cards to a page, and a sideways swipe turns the page. Each card shows the app's 
 the Overview's first page, which the app's agents then fill. Back returns to the Overview as it was; a link drop, an
 agent's page or a Needs you card taking the glass closes Apps too. On the agent page, Back is the pet's strip. A done
 agent's page reads `now` at the end of the name's row for the first minute and then `<age> ago`, and its recap
-in a box of six rows; a longer recap scrolls a row at a time with a vertical drag on the box, and a tap still opens
-Talk. A turn that asked to be told files a bell entry: it counts on the bell, with no toast and no chime, and is read
+in a box of five rows, as a resting or failed agent's page does; a longer recap scrolls a row at a time with a vertical
+drag on the box, and a tap still opens Talk. A turn that asked to be told files a bell entry: it counts on the
+bell, with no toast and no chime, and is read
 at once when its page is on the glass. With no question waiting, a tap on the bell opens the newest such entry's page,
 its recap, and the count drops.
 
@@ -125,7 +127,7 @@ pill stops at the glass's right edge: a longer line (a name the font cannot draw
   bell and its done entries, the chime's coalescing, Reply and Clarify.
 - `main/app/max_talk.c`: Talk's rules: start, a card's Reply, the mic opening, silence, send, cancel, the reply and
   orphans.
-- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page (with the Done page's age and recap
+- `main/app/max_view.c`: Not connected, No agents yet, the Overview, the agent page (with a settled page's age and recap
   box), Apps, the tab picker, Talk, the card, the toast and the bell, and where each tap zone was drawn.
 - `main/app/max_gesture.c`: one finger to a tap, a swipe or a drag.
 - `main/app/max_beat.c`: the heartbeat's 10 s window and its `alive` line.
@@ -167,7 +169,7 @@ notices, the daemon's toasts, Apps, Tim's tabs and the recap's scroll, as `max_a
 every line the daemon toasts (the Pro's `test/toast_lines.txt`, which the CLI's test writes) in the notice's pill. `test_fw_update` is the Pro's update test built with
 the Max's flags; its rows include the Max refusing a Pro image and the Pro a Max one. `golden.sh --check` prints
 `golden: 50 screens match`, among them unlinked, empty, page1 and page2 (the Overview), page-working,
-page-working-start, page-done, page-needs, page-failed and page-resting (the agent page), recap and recap-scrolled (the Done recap), talk-listening and talk-sending, card, card-reply-alone,
+page-working-start, page-done, page-needs, page-failed and page-resting (the agent page), recap and recap-scrolled (a done agent's recap), recap-resting (a resting one's), talk-listening and talk-sending, card, card-reply-alone,
 card-answer-in, card-kn, card-sending, card-again, card-not-sent, card-reply-talk and card-viet (the card),
 card-menu, card-menu-picked, card-menu-sending, card-menu-upgrade and card-menu-closed (Claude Code's usage-limit
 menu, #5326), toast, bell-2 and bell-12, overview-1, overview-3, overview-7, overview-ghostty, overview-99 and
@@ -323,9 +325,10 @@ fw: no first frame: rolling back
   and `ring_drop` are the cable's counts, `link_dropped_logs` the log lines a busy port dropped, from boot. The frame
   maxima restart with each line.
 - `screen` names the screens on the glass in the line's window (#5906): first the one on when it began, then each other
-  one painted, in the order first painted, each once. A Needs you card or a Done recap shows here even if it was up for
-  less than 10 s. The names are fixed words: `unlinked` (Not connected), `empty` (No agents yet), `home` (the
-  Overview), `agent`, `recap` (a done agent's page, its Done recap), `talk`, `need` (a Needs you card), `update`,
+  one painted, in the order first painted, each once. A Needs you card or a done agent's recap shows here even if
+  it was up for less than 10 s. The names are fixed words: `unlinked` (Not connected), `empty` (No agents yet), `home` (the
+  Overview), `agent`, `recap` (a done agent's page; a resting or failed one's is `agent`), `talk`,
+  `need` (a Needs you card), `update`,
   `apps` and `tabs` (Choose a tab); `none` before the first frame.
 - `sends` follows each `alive`, on its own line so neither passes the cable's 511-byte cut of a log line.
   `*_send_max_us` is the longest send call since the last line on the touch, render and voice tasks and the cable's
@@ -472,6 +475,6 @@ daemon and test agents, never Diego's daily daemon.
   forward on the Mac, and the Overview shows its agents; with more than 6 apps, a swipe turns the page and logs
   `max: apps page 2/<n>`; Back returns to the Overview.
 - Recap: a done agent's page shows `Done · now`, then `Done · 1m ago`; Back is the pet's strip; a long recap scrolls
-  with a vertical drag; a tap on the page still opens Talk.
+  with a vertical drag, on a resting or failed agent's page too; a tap on the page still opens Talk.
 - Tier: a turn that asked to be told adds 1 to the bell, with no toast and no chime; a bell tap opens its page, and the
   count drops.
