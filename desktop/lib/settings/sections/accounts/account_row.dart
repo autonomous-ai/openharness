@@ -255,6 +255,7 @@ class MoveProgress extends StatelessWidget {
     super.key,
     required this.moving,
     required this.to,
+    required this.engine,
     required this.nameOf,
     required this.onStop,
   });
@@ -263,8 +264,17 @@ class MoveProgress extends StatelessWidget {
 
   /// The account's name.
   final String to;
+
+  /// The accounts of the engine it moves, which name the one an agent is back on.
+  final EngineAccounts engine;
   final String? Function(String agentId) nameOf;
   final VoidCallback onStop;
+
+  String? _named(String? id) =>
+      switch (engine.accounts.where((each) => each.id == id).firstOrNull) {
+        final account? => accountName(account),
+        null => null,
+      };
 
   @override
   Widget build(BuildContext context) {
@@ -292,8 +302,8 @@ class MoveProgress extends StatelessWidget {
     if (moving.stayed.isEmpty) return line;
     return Tooltip(
       message: [
-        for (final (:agentId, :why) in moving.stayed)
-          '${nameOf(agentId) ?? kAnAgent}: ${stayedWhy(why, to)}',
+        for (final (:agentId, :why, :from) in moving.stayed)
+          '${nameOf(agentId) ?? kAnAgent}: ${stayedWhy(why, to, engine: engine.engine, back: _named(from))}',
       ].join('\n'),
       child: line,
     );

@@ -190,8 +190,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
             },
           );
     // None without where to, which a sign-in on another computer says by its name alone.
-    final go =
-        !choice.engine.switchesAgents || state.to == null && !choice.signsIn
+    final go = !choice.switchesAgents || state.to == null && !choice.signsIn
         ? null
         : choice.signsIn
         ? (label: kSignIn, isMain: true, act: () => _openAccounts(choice))
@@ -207,12 +206,14 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         leave,
       ],
       AgentAccountShow.waiting => [
-        if (choice.engine.switchesAgents)
+        if (choice.switchesAgents)
           tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],
       AgentAccountShow.refused => switch (state.why) {
+        // Back where it was already, it has nothing to go back to (#5900).
+        SwitchWhy.labRefused when state.back => [leave],
         SwitchWhy.labRefused => [tap(goBackLabel(choice.from), SwitchTap.back)],
         // Each would only be refused again, or isn't known to be one.
         SwitchWhy.noRoom ||

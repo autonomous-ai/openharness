@@ -397,6 +397,14 @@ describe('what the person is told', () => {
     expect(isMessageHold('safety_open')).toBe(true)
   })
 
+  it('tells the person why Codex did not open the conversation, and what to do (#5900)', () => {
+    expect(messageHoldText('codex', 'open_elsewhere_open'))
+      .toBe('Codex has this conversation open in another app. Close it there, then send the message again.')
+    expect(messageHoldText('codex', 'other_account_open'))
+      .toBe("Codex won't open this conversation on this account. Go back to its own, then send the message again.")
+    expect([isMessageHold('open_elsewhere_open'), isMessageHold('other_account_open')]).toEqual([true, true])
+  })
+
   it('tells a hold from any other refusal', () => {
     for (const hold of holds) expect(isMessageHold(hold)).toBe(true)
     expect(isMessageHold('team_waiting_user')).toBe(false)

@@ -137,8 +137,26 @@ describe('read-only engine screen workers', () => {
       expect(screenReading({ ...bypass, dialog }), dialog).toBe(false)
     for (const dialog of ['trust', 'bypass', 'api_key', 'org_settings', 'renderer']) expect(screenReading({ ...bypass, dialog }), dialog).toBe(true)
   })
-  it.each(['daemon', 'sandbox', 'verify', 'safety'] as const)(
-    'names Codex\'s %s dialog, held by its own hold (#5623, #5653)', k => {
+  it('flags a refusal of the conversation beside its two dialogs alone, and takes the flag only there (#5900)', () => {
+    const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
+    for (const k of ['open_elsewhere', 'other_account'] as const) {
+      const reading = assembleScreen('codex', '', account.pane, null, k)
+      expect(reading, k).toMatchObject({ dialog: k, refusesConversation: true })
+      expect(screenReading(reading), k).toBe(true)
+    }
+    // A restart into another home stops an engine that waits on the person on this flag alone: never beside another dialog,
+    // a resume dialog the person answers among them.
+    for (const k of ['resume', 'sign_in', 'safety', 'account'] as const) {
+      expect(assembleScreen('codex', '', account.pane, null, k).refusesConversation, k).toBeUndefined()
+      expect(screenReading({ ...assembleScreen('codex', '', account.pane, null, k), refusesConversation: true }), k).toBe(false)
+    }
+    const refused = assembleScreen('codex', '', account.pane, null, 'open_elsewhere')
+    for (const value of [{ ...refused, refusesConversation: false }, { ...refused, refusesConversation: 'yes' }, { ...answer, refusesConversation: true }]) {
+      expect(screenReading(value)).toBe(false)
+    }
+  })
+  it.each(['daemon', 'sandbox', 'verify', 'safety', 'open_elsewhere', 'other_account'] as const)(
+    'names Codex\'s %s dialog, held by its own hold (#5623, #5653, #5900)', k => {
       const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
       expect(screenReading({ ...account, dialog: k, messageHold: `${k}_open` })).toBe(true)
       expect(assembleScreen('codex', '', account.pane, null, k)).toMatchObject({ dialog: k, messageHold: `${k}_open` })

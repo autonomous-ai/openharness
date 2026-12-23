@@ -85,6 +85,9 @@ export interface EngineConfig {
   lateTranscript?: boolean
   /** Codex: run each conversation's SessionStart (the start's, a `!clear`'s) at its next prompt, as Codex does. */
   lazySessionStart?: boolean
+  /** Codex: draw 0.175's startup draft, `Resuming session…` over the composer, this long before a resumed conversation or
+   *  its refusal (fakeEngine.mjs). */
+  codexResumeDrawMs?: number
   /** The hooks lost on the way, `<event>` or `<event>:<source>`: never run, noted as lost in the hook log. */
   lostHooks?: string[]
   updateAvailable?: string
