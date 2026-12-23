@@ -90,10 +90,11 @@ export type CodexRun = RunResult & { engine: 'codex'; thread: string | null; cod
 const NETWORK: Fault = { class: 'substitution', what: 'network' }
 
 const REROUTED = /^model rerouted:(?: \S+ -> (\S+) \()?/
-// 0.172.0's own texts: protocol/src/error.rs, login/src/auth/manager.rs.
-const LIMITED = /hit your usage limit|workspace is out of credits|hit your spend cap set|Quota exceeded|has reached its spend limit|with your ChatGPT plan, upgrade to/i
+// 0.180.0's own texts: protocol/src/error.rs, login/src/auth/manager.rs, and a workspace's spend limit where the server gives
+// no words of its own (codex-api/src/api_bridge.rs:261).
+const LIMITED = /hit your usage limit|workspace is out of credits|hit your spend cap set|Quota exceeded|has reached its spend limit|with your ChatGPT plan, upgrade to|You['’]ve reached your spend limit/i
 const REJECTED = /access token could not be refreshed|sign in again|401 Unauthorized/i
-// 0.172.0's own texts: its other ends of routing discovery (cancelled, 401 and the rest) are no lost network.
+// 0.180.0's own texts: its other ends of routing discovery (cancelled, 401 and the rest) are no lost network.
 const OFFLINE = /workspace routing discovery (?:failed|timed out)/
 /** What an async tool answers once the person was shown it. */
 const ACCEPTED = '{"accepted":true}'
