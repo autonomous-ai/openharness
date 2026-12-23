@@ -1360,7 +1360,7 @@ describe('every captured dialog keeps its requestId', () => {
   // single dialog may change id: a moved id is a question re-announced to every client, and an answer in
   // flight refused as stale. A new fixture is pinned here by being added to the folder.
   const PINNED: Record<string, string> = {
-    'permission-agy.txt': 'q_bca21c05',
+    'permission-agy.txt': 'q_f9431ff4',
     'permission-claude-edit.txt': 'q_1e726361',
     'permission-claude-plan.txt': 'q_5a686475',
     'permission-claude.txt': 'q_3e2bb796',

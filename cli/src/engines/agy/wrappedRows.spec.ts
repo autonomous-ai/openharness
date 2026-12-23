@@ -19,7 +19,9 @@ const ALLOW = (start: string) => ['1. Yes, run command', `2. Yes, and always all
 // The command ends in `&& git push origin main --force`, or on such a line, in the part agy hides. What agy hides is not on
 // screen, so nobody away from the computer can see it: no yes from there.
 describe('a command agy does not show whole', () => {
-  it.each(['permission-cut-60x30', 'permission-cut-80x30', 'permission-cut-100x30', 'permission-lines-hidden-80x30'])(
+  it.each(['permission-cut-60x30', 'permission-cut-80x30', 'permission-cut-100x30', 'permission-lines-hidden-80x30', 'permission-low-pane-80x16',
+    // Whole, but its own dots (`./...`) can't be told from agy's.
+    'permission-dots-80x30'])(
     '%s says so first, and is approved on the computer alone', (name) => {
       const command = fixture(name).slice(fixture(name).lastIndexOf('Requesting permission for:'))
       expect(command).not.toContain('git push')
@@ -29,7 +31,7 @@ describe('a command agy does not show whole', () => {
       expect(rows[3].label).toBe('No, cancel')
     })
 
-  it.each(['permission-dots-80x30', 'permission-lines-80x30', 'permission-long-60x30'])('%s is whole, and is answered from anywhere', (name) => {
+  it.each(['permission-lines-80x30', 'permission-long-60x30'])('%s is whole, and is answered from anywhere', (name) => {
     const { question, rows } = asked(fixture(name))
     expect(question).not.toMatch(/not the whole/i)
     expect(rows.filter((row) => row.onComputer)).toEqual([])
@@ -53,7 +55,7 @@ describe('a permission whose rows wrap', () => {
   // agy breaks after a `/`, around a `-` and inside a run longer than the row, with no space there: which it was is not on screen.
   it('where a space may be missing or added, agy\'s own rows are kept', () => {
     expect(asked(fixture('permission-hyphens-80x30')).question).toContain('git checkout feature/a-rather-long-branch-name-for-the-new-settings-page && npm run build --workspace=packages/interface-components --if-present')
-    expect(asked(fixture('permission-hyphens-60x30')).question).toContain('git checkout feature/a-rather-long-branch-name-for-the-new-settings\n-page && npm run build\n--workspace=packages/interface-components --if-present')
+    expect(asked(fixture('permission-hyphens-60x30')).question).toContain('git checkout feature/a-rather-long-branch-name-for-the-new-settings\n-page\n&& npm run build\n--workspace=packages/interface-components --if-present')
     expect(asked(fixture('permission-run-80x30')).question).toContain(`curl -fsS https://example.com/${'abcdefghij/'.repeat(4)}\n${'abcdefghij/'.repeat(6)}\n${'abcdefghij/'.repeat(4)}file.txt\n-o /tmp/work/file.txt`)
   })
 
@@ -95,10 +97,67 @@ describe('a screen that is not read for sure', () => {
     ['a choice missing between two', 'permission-80x30', /^ {2}3\. /],
     ['the first choice gone', 'permission-80x30', /^> 1\. /],
     ['no keys under the choices', 'permission-80x30', /^ {2}↑\/↓ Navigate/],
+    ['a cut command with a choice missing', 'permission-cut-100x30', /^ {2}3\. /],
+    ['a cut command with no keys', 'permission-cut-100x30', /^ {2}↑\/↓ Navigate/],
+    ['a cut command without its heading', 'permission-cut-100x30', /^Requesting permission for:/],
     ['a question without its heading', 'question-long-80x30', /^Question 1\/1/],
   ])('%s: no card, and nothing typed', (_what, name, row) => {
     const { question, messageHold } = legacyScreen('agy', without(name, row))
     expect(question).toBeNull()
     expect(messageHold).not.toBeNull()
+  })
+
+  it('a cut command agy asks for in words not known here is not approved from afar', () => {
+    const { question, rows } = asked(without('permission-cut-100x30', /^Run this command\?/))
+    expect(question).toMatch(/^Not the whole command\b/)
+    expect(rows.map((row) => row.onComputer ?? false)).toEqual([true, true, true, false])
+  })
+})
+
+/** A real screen with one of its rows drawn as [rows]. */
+const withRows = (at: RegExp, rows: string[], name = 'permission-80x30') => fixture(name).split('\n')
+  .flatMap((line) => at.test(line.replace(/\u001b\[[0-9;:]*m/g, '')) ? rows : [line]).join('\n')
+const COMMAND = /^ {3}echo hi$/
+const onComputer = (capture: string) => asked(capture).rows.map((row) => row.onComputer ?? false)
+
+describe('a command that holds the words it is read by', () => {
+  it.each([
+    ['agy asks in other words', withRows(/^Run this command\?$/, ['Is this fine?'])],
+    ['what agy asks', withRows(COMMAND, ['   cat notes', '   Run this command?', '   git push'])],
+    ['its heading', withRows(COMMAND, ['   git push', 'Requesting permission for:', '   echo hi'])],
+  ])('%s: not known whole, so not approved from afar', (_what, capture) => {
+    expect(asked(capture).question).toMatch(/^Not the whole command\b/)
+    expect(onComputer(capture)).toEqual([true, true, true, false])
+  })
+
+  it('the heading read is the first, so nothing of the command is left out', () => {
+    expect(asked(withRows(COMMAND, ['   git push', 'Requesting permission for:', '   echo hi'])).question).toContain('git push')
+  })
+})
+
+it('a row that ends in a slash may be a word agy broke', () => {
+  expect(asked(withRows(COMMAND, ['   rm -rf build/', 'old'])).question).toMatch(/rm -rf build\/\nold$/)
+})
+
+it.each([
+  ['choices', withRows(/^ {2}2\. /, ['    something else', '  2. Yes'])],
+  ['a question', withRows(/^Question 1\/1/, ['Question 1/1: Which one?', '   something else'], 'question-long-80x30')],
+])('a row of another kind among %s: no card', (_what, capture) => {
+  expect(legacyScreen('agy', capture).question).toBeNull()
+})
+
+describe('a key agy broke over two rows', () => {
+  const KEY = `sk-ant-api03-${'aB3dE6gH9k'.repeat(9)}`
+
+
+  it('is not shown in part in the command, which then is not whole', () => {
+    const { question, rows } = asked(withRows(/^ {3}echo hi$/, ['   curl -H', KEY.slice(0, 74), KEY.slice(74), '&& git push']))
+    expect(question).toBe('Not the whole command: Requesting permission for: curl …')
+    expect(rows.map((row) => row.onComputer ?? false)).toEqual([true, true, true, false])
+  })
+
+  it('is not shown in part in a choice', () => {
+    const { rows } = asked(withRows(/^ {2}2\. /, ["  2. Yes, and always allow commands that start with 'curl", KEY.slice(0, 74), KEY.slice(74)]))
+    expect(rows[1].label).toBe("Yes, and always allow commands that start with …")
   })
 })

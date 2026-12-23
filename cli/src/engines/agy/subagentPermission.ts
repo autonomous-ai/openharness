@@ -75,27 +75,35 @@ function cardWords(lines: string[], top: number): string | null {
  *  this while agy works, so a long card must cost little. */
 const RUN_MAX = 2_048, ROWS_BEFORE = 3, ROWS_AFTER = 5
 
+/** [rows] as one line, up to a key agy broke over two of them. */
+export function joined(rows: string[]): string {
+  const at = brokenKeyAt(rows)
+  return at < 0 ? rows.join(' ') : beforeKey(rows.slice(0, at + 1).join(' '))
+}
+
+/** [text] without its last run, where a broken key starts. */
+export const beforeKey = (text: string): string => `${text.replace(/\S+$/, '')}…`
+
 /**
- * The card's rows as one line, up to a key agy broke over two of them: past that is a part of the key that no shape
- * matches (lib/secretMask.ts), so the line ends before the key.
+ * The first of [rows], none empty, that ends inside a key agy broke over it and the next, or -1: past that is a part of
+ * the key that no shape matches (lib/secretMask.ts), so what is shown ends before the key.
  */
-function joined(rows: string[]): string {
+export function brokenKeyAt(rows: string[]): number {
   for (let k = 0; k + 1 < rows.length; k++) {
     // With the rows before it: what makes a run a key (`Bearer`) can be the row above.
     const before = rows.slice(Math.max(0, k + 1 - ROWS_BEFORE), k + 1).join(' ')
     const own = maskSecrets(before).text
     const hides = (rest: string) => maskSecrets(before + rest).text !== own + maskSecrets(rest).text
-    const cut = () => `${rows.slice(0, k + 1).join(' ').replace(/\S+$/, '')}…`
     // Looked at after each row the run may go on in, not only the last: the word after a key that ends at its row's end
     // would hide it.
     let rest = ''
     for (const row of rows.slice(k + 1)) {
       rest += /^\S+/.exec(row)![0]
-      if (rest.length > RUN_MAX || hides(rest)) return cut()
+      if (rest.length > RUN_MAX || hides(rest)) return k
       if (/\s/.test(row)) break
     }
     // agy breaks after a hyphen too: a private key's first line, whose words are spaced.
-    if (rows[k].endsWith('-') && hides(rows.slice(k + 1, k + 1 + ROWS_AFTER).join(' '))) return cut()
+    if (rows[k].endsWith('-') && hides(rows.slice(k + 1, k + 1 + ROWS_AFTER).join(' '))) return k
   }
-  return rows.join(' ')
+  return -1
 }
