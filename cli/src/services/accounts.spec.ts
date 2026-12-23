@@ -1039,7 +1039,14 @@ describe('an account', () => {
   })
 
   describe('being added', () => {
-    const adds = async (service: Service, creationId = 'c1'): Promise<Account> => (await service.ask('accounts_add', { engine: 'claude', creationId })).account
+    const adds = async (service: Service, creationId = 'c1'): Promise<Account> => {
+      const answer = await service.ask('accounts_add', { engine: 'claude', creationId })
+      if (!answer.account) throw new Error(`accounts_add gave no account: ${JSON.stringify(answer)}`)
+      return answer.account
+    }
+    /** What the end of a sign-in into [folder] is told: whether it is refused. Asked as the service's own, as what it does
+     *  after its case is none of the next one's. */
+    const isRefused = (folder: string): Promise<boolean> => serving.run(own, () => isAnothers()!(folder))
     const made = () => existsSync(harnessPath('claude-profiles', home)) ? readdirSync(harnessPath('claude-profiles', home)) : []
     /** As a store read afresh says. */
     const isKnown = async (id: string): Promise<boolean> => {
@@ -1092,7 +1099,7 @@ describe('an account', () => {
       people['1'] = its
       // Its sign-out is folders.spec's: here its folder is gone, which wants none.
       rmSync(folder!, { recursive: true })
-      expect(await isAnothers()!(folder!)).toBe(refused)
+      expect(await isRefused(folder!)).toBe(refused)
       await vi.waitFor(async () => expect(await isKnown(id)).toBe(!refused))
     })
 
@@ -1105,6 +1112,10 @@ describe('an account', () => {
         rmSync(folder!, { recursive: true })
         return { id, folder: folder! }
       }
+      /** With these its sign-out fails before any engine is asked, and [endSignIn] is that sign-out's first step. */
+      const notSignedOut = (endSignIn: CoreDoor['endSignIn']): Partial<AccountsDeps> => ({ shellAnswers: async () => false, door: {
+        ...CORE, link: async (_engine, path) => { linkClaudeProfile(path); return { path } }, usage: async () => null, signInStands: async () => stands, endSignIn,
+      } })
       beforeEach(() => { link('work'); people = { work: signedIn(X) } })
 
       it('is refused also when a list read it as its sign-in ran', async () => {
@@ -1113,41 +1124,73 @@ describe('an account', () => {
         const { folder } = await twin(service)
         stands = 'running'
         expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
-        expect(await isAnothers()!(folder)).toBe(true)
+        expect(await isRefused(folder)).toBe(true)
       })
 
-      // As when Harness was closed in the middle of it: no end of a sign-in asks.
-      it.each<SignInStands>(['none', 'ended', 'left'])('is taken away by the list that finds it, its last sign-in %s', async (how) => {
-        const service = started()
+      // As when Harness was closed in the middle of it. Only the end of a sign-in takes a folder away: an agent may work in
+      // this one by now.
+      it.each<SignInStands>(['none', 'ended', 'left', 'done'])('is kept by the lists that find it, its last sign-in %s, and nothing in it is touched', async (how) => {
+        const endSignIn = vi.fn(async () => {}), service = started(notSignedOut(endSignIn))
         await list(service)
-        const { id } = await twin(service)
+        const { id, home: folder } = await adds(service), file = join(folder!, 'session.jsonl')
+        writeFileSync(file, 'kept')
+        people['1'] = signedIn(X)
         stands = how
-        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
-        await vi.waitFor(async () => expect(await isKnown(id)).toBe(false))
+        asked = []
+        for (let i = 0; i < 3; i++) expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'in'])
+        expect(asked.filter(([name]) => name === '1')).toHaveLength(3)
+        expect([readFileSync(file, 'utf8'), existsSync(join(folder!, ADDING)), endSignIn.mock.calls]).toEqual(['kept', false, []])
       })
 
       it('is refused also when nobody had read the other', async () => {
         const { folder } = await twin(started())
-        expect(await isAnothers()!(folder)).toBe(true)
+        expect(await isRefused(folder)).toBe(true)
       })
 
       it('is refused also when the other could not be read before: it is asked afresh', async () => {
         people.work = { state: 'unknown' }
+        link('gone')
         const service = started()
         await list(service)
         const { folder } = await twin(service)
         people.work = signedIn(X)
+        rmSync(join(places(), 'gone'), { recursive: true })
         asked = []
-        expect(await isAnothers()!(folder)).toBe(true)
+        expect(await isRefused(folder)).toBe(true)
         expect(asked).toEqual([['1', true], ['work', true]])
       })
 
+      it("is refused by the login the other is known by, though it can't be read now: its engine is not asked", async () => {
+        const service = started()
+        await list(service)
+        people.work = { state: 'unknown' }
+        await list(service)
+        const { folder } = await twin(service)
+        asked = []
+        expect(await isRefused(folder)).toBe(true)
+        expect(asked).toEqual([['1', true]])
+      })
+
+      // The Desktop lists after each add, so that each is read as signed out before either is signed in to.
       it('is refused when two are signed in at once: the second one', async () => {
-        people = {}
-        const service = started(), first = await adds(service), second = await adds(service, 'c2')
-        people = { 1: signedIn(X), 2: signedIn(X) }
+        const service = started(notSignedOut(async () => {})), first = await adds(service)
+        await list(service)
+        const second = await adds(service, 'c2')
+        await list(service)
+        people = { 1: signedIn(Y), 2: signedIn(Y) }
+        expect(await Promise.all([first, second].map((each) => isRefused(each.home!)))).toEqual([false, true])
+      })
+
+      it('that could not be told of holds up no later one', async () => {
+        const service = started({ identities: { read: async (account) => {
+          if (nameOf(account) === '1') throw new Error('EIO')
+          return people[nameOf(account)] ?? { state: 'out' }
+        } } })
+        const first = await adds(service), second = await adds(service, 'c2')
+        people['2'] = signedIn(X)
         rmSync(second.home!, { recursive: true })
-        expect(await Promise.all([first, second].map((each) => isAnothers()!(each.home!)))).toEqual([false, true])
+        await expect(isRefused(first.home!)).rejects.toThrow('EIO')
+        expect(await isRefused(second.home!)).toBe(true)
       })
 
       it('waits 20 s in all for the others not read yet, then goes by those that answered; a later answer takes nothing away', async () => {
@@ -1161,7 +1204,7 @@ describe('an account', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         for (const [each, refused] of [[folder!, false], [other.home!, true]] as const) {
           const before = late.length, answers: boolean[] = []
-          void isAnothers()!(each).then((answer) => { answers.push(answer) })
+          void isRefused(each).then((answer) => { answers.push(answer) })
           // Not by `waitFor`, which moves a fake clock on.
           while (late.length < before + 2 && !answers.length) await loopTurn()
           await vi.advanceTimersByTimeAsync(19_999)
@@ -1176,33 +1219,43 @@ describe('an account', () => {
         expect(rows(await list(service), 'id')).toContainEqual([id])
       })
 
-      it('is kept by no list while it is taken away, though the other is signed out by then', async () => {
+      it('is in no list while it is taken away, and in the next one when it could not be: that is not tried again', async () => {
         let ends!: () => void
-        const ending = new Promise<void>((resolve) => { ends = resolve })
-        const service = started({ shellAnswers: async () => false, door: {
-          ...CORE, link: async (_engine, path) => { linkClaudeProfile(path); return { path } }, usage: async () => null, signInStands: async () => 'ended', endSignIn: () => ending,
-        } })
+        const ending = new Promise<void>((resolve) => { ends = resolve }), endSignIn = vi.fn(() => ending)
+        const service = started(notSignedOut(endSignIn))
         await list(service)
-        const { home: folder } = await adds(service)
+        const { id, home: folder } = await adds(service)
         people['1'] = signedIn(X)
-        expect(await isAnothers()!(folder!)).toBe(true)
-        people.work = { state: 'out' }
-        expect(rows(await list(service, { refresh: idOf('work') }), 'id', 'state')).toEqual([[idOf('claude default'), 'out'], [idOf('work'), 'out']])
-        // Its sign-out fails here, before any engine is asked: it stays as it was, still none of the accounts.
+        expect(await isRefused(folder!)).toBe(true)
+        stands = 'ended'
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        expect(existsSync(join(folder!, ADDING))).toBe(true)
         ends()
         await vi.waitFor(() => expect(logged).toContain('[accounts] claude folder not taken away · already added, not signed out'))
-        expect(readdirSync(folder!)).toContain(ADDING)
+        for (let i = 0; i < 3; i++) expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'in'])
+        expect(endSignIn).toHaveBeenCalledTimes(1)
       })
-    })
 
-    it.each<SignInStands>(['none', 'ended', 'left'])("whose login no other added account has is kept by the list that finds it, its last sign-in %s", async (how) => {
-      link('work')
-      people = { 'claude default': signedIn(X), work: signedIn(Y) }
-      const service = started(), { id, home: folder } = await adds(service)
-      people['1'] = signedIn(X)
-      stands = how
-      expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'in'])
-      expect(readdirSync(folder!)).not.toContain(ADDING)
+      it('says so when it could not be taken away as the accounts can not be written', async () => {
+        const service = started()
+        await list(service)
+        const { folder } = await twin(service)
+        expect(await isRefused(folder)).toBe(true)
+        // Its first look has this to write, over a folder.
+        rmSync(join(places(), 'work'), { recursive: true })
+        const file = join(root, 'data', 'accounts.json')
+        rmSync(file)
+        mkdirSync(join(file, 'in-its-place'), { recursive: true })
+        await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] a login added already not taken away · '))).toHaveLength(1))
+      })
+
+      it('is in no list that is not told how its sign-in stands', async () => {
+        const service = started({ door: { ...notSignedOut(async () => {}).door!, signInStands: async () => { throw new Error('EIO') } } })
+        const { home: folder } = await adds(service)
+        people['1'] = signedIn(X)
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        expect(existsSync(join(folder!, ADDING))).toBe(true)
+      })
     })
 
     it('a sign-in in a folder no account being added has is never refused', async () => {
@@ -1210,8 +1263,8 @@ describe('an account', () => {
       people = { work: signedIn(X) }
       const service = started()
       await list(service)
-      expect(await isAnothers()!(join(places(), 'work'))).toBe(false)
-      expect(await isAnothers()!(join(root, 'nobody'))).toBe(false)
+      expect(await isRefused(join(places(), 'work'))).toBe(false)
+      expect(await isRefused(join(root, 'nobody'))).toBe(false)
     })
 
     it('a Codex one cancelled: a status run of its look that Harness ended is counted, by name alone (#5995)', async () => {

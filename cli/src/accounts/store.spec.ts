@@ -375,11 +375,29 @@ describe('the folders', () => {
       expect(isAdding(store)).toEqual([true])
     })
 
-    it('and once it can: one with no mark is an account', async () => {
+    // Windows wants a right to make a link to a file.
+    it.skipIf(process.platform === 'win32')('as what is in its place leads nowhere: it is still being added', async () => {
+      const store = opened(), path = madeFolder()
+      await store.add('claude', path)
+      rmSync(join(path, ADDING))
+      symlinkSync(ADDING, join(path, ADDING))
+      await store.look()
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    it('and once it can: one with no mark is an account, also asked for again as its disk does not answer', async () => {
       const store = opened(), path = madeFolder()
       await store.add('claude', path)
       rmSync(join(path, ADDING))
       await store.look()
+      expect(isAdding(store)).toEqual([false])
+      await late(path, () => store.add('claude', path))
+      expect(isAdding(store)).toEqual([false])
+    })
+
+    it('as its disk does not answer when a look first finds it: it is an account, as nobody has just made it', async () => {
+      const store = opened(), path = madeFolder()
+      await late(path, () => store.look())
       expect(isAdding(store)).toEqual([false])
     })
   })
