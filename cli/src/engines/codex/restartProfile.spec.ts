@@ -173,6 +173,31 @@ describe('what a Codex thread runs now, as its restart\'s launch words (#6038)',
     expect(await codexRestartArgs(askOf(TURNS.filter((r) => r !== SETTINGS)), 5_000, walk)).toBeNull()
   })
 
+  it('holds its time and its bound over records over 1 MiB too, which it passes over unread', async () => {
+    // Eight records over 1 MiB after the thread's turns: with its time up, the walk stops at the first.
+    const big = `${JSON.stringify({ type: 'response_item', payload: { type: 'message', text: 'x'.repeat(RECORD_BYTES) } })}\n`
+    const ask = askOf(lines(TURNS) + big.repeat(8))
+    let passedOver = 0
+    const walk: typeof scanRecordsBackward = (path, end, visit, max, passed, file) =>
+      scanRecordsBackward(path, end, visit, max, (offset) => { passedOver++; return passed?.(offset) }, file)
+    expect(await codexRestartArgs(ask, performance.now() - 1, walk)).toBeNull()
+    expect(passedOver).toBe(1)
+    passedOver = 0
+    expect(await codexRestartArgs(ask, performance.now() + 10_000, walk)).toEqual(args('gpt-6-luna', 'xhigh'))
+    expect(passedOver).toBe(8)
+    // One that starts past READ_BYTES from the end stops the walk, nor is any older one met.
+    const size = READ_BYTES + 4 * 1024 * 1024
+    truncateSync(ask.transcriptPath, size)
+    const offsets = [size - 2 * RECORD_BYTES, size - READ_BYTES - 10, size - READ_BYTES - 2 * RECORD_BYTES]
+    let met = 0
+    const over: typeof scanRecordsBackward = async (_path, _end, _visit, _max, passed) => {
+      for (const offset of offsets) { met++; if (passed?.(offset) === true) return true }
+      return true
+    }
+    expect(await codexRestartArgs(ask, performance.now() + 10_000, over)).toBeNull()
+    expect(met).toBe(2)
+  })
+
   it('parses only turn_context and thread_settings_applied lines', async () => {
     const parse = vi.spyOn(JSON, 'parse')
     expect(await read([...TURNS.slice(0, TURNS.indexOf(CONTEXT) + 1), ...TURNS.slice(TURNS.indexOf(CONTEXT) + 2)]))

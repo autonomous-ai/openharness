@@ -322,6 +322,31 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     expect(await claudeRestartArgs(askOf(S1), 5_000, walk)).toBeNull()
   })
 
+  it('holds its time and its bound over records over 1 MiB too, which it passes over unread', async () => {
+    // Eight records over 1 MiB after the conversation: with its time up, the walk stops at the first.
+    const big = `${JSON.stringify({ ...REPLY, isSidechain: true, message: { ...REPLY.message, content: 'x'.repeat(RECORD_BYTES) } })}\n`
+    const ask = askOf(S2.map((r) => JSON.stringify(r)).join('\n') + '\n' + big.repeat(8))
+    let passedOver = 0
+    const walk: typeof scanRecordsBackward = (path, end, visit, max, passed, file) =>
+      scanRecordsBackward(path, end, visit, max, (offset) => { passedOver++; return passed?.(offset) }, file)
+    expect(await claudeRestartArgs(ask, performance.now() - 1, walk)).toBeNull()
+    expect(passedOver).toBe(1)
+    passedOver = 0
+    expect(await claudeRestartArgs(ask, performance.now() + 10_000, walk)).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    expect(passedOver).toBe(8)
+    // One that starts past READ_BYTES from the end stops the walk, nor is any older one met.
+    const size = READ_BYTES + 4 * 1024 * 1024
+    truncateSync(ask.transcriptPath, size)
+    const offsets = [size - 2 * RECORD_BYTES, size - READ_BYTES - 10, size - READ_BYTES - 2 * RECORD_BYTES]
+    let met = 0
+    const over: typeof scanRecordsBackward = async (_path, _end, _visit, _max, passed) => {
+      for (const offset of offsets) { met++; if (passed?.(offset) === true) return true }
+      return true
+    }
+    expect(await claudeRestartArgs(ask, performance.now() + 10_000, over)).toBeNull()
+    expect(met).toBe(2)
+  })
+
   it('never parses an api-request-blob line', async () => {
     const parse = vi.spyOn(JSON, 'parse')
     expect(await read(EFFORT)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
