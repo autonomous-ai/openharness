@@ -135,9 +135,10 @@ void main() {
       useEnvironment({'XDG_DATA_HOME': fixture.path});
       final result = await OpenCodeLedgerScanner().scan({});
       expect(result.status, LedgerStatus.ok);
-      // Joined as the platform joins it: with `\` on Windows (#6047).
+      // The same file, however its separators are written: Windows lists it with `\` under a
+      // folder named with `/` (#6047).
       expect(
-        result.sources.single.path,
+        p.normalize(result.sources.single.path),
         p.join(fixture.path, 'opencode', 'opencode.db'),
       );
     },
