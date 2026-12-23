@@ -141,7 +141,7 @@ type Place = Pick<Account, 'id' | 'engine' | 'made'> & { home: string }
 type Leave<P, L> = (account: P, on: AgentView[]) => Promise<L | { stays: Stays[] }>
 /** Where a folder Harness made is now. [real]: its own folder, to delete; null while [there] is another folder in its place,
  *  a link or System default's. */
-type Where = { there: boolean; systemDefault: string | null; real: string | null }
+type Where = { there: boolean; real: string | null }
 type Made = Awaited<ReturnType<Folders['make']>>
 type Removed = { ok: true; stays: Stays[] } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' | 'FOLDER_NOT_REMOVED' }
 type NotRemoved = { error: 'SIGN_OUT_FAILED' | 'FOLDER_NOT_REMOVED' }
@@ -414,16 +414,16 @@ export function createFolders({
   }
 
   async function whereMade(place: Place): Promise<Where> {
-    if (!await isThere(place.home)) return { there: false, systemDefault: null, real: null }
+    if (!await isThere(place.home)) return { there: false, real: null }
     const systemDefault = defaultFolder(place.engine, await launchEnv())
-    return { there: true, systemDefault, real: await ownFolder(place, { profiles: profilesOf(place.engine), systemDefault }) }
+    return { there: true, real: await ownFolder(place, { profiles: profilesOf(place.engine), systemDefault }) }
   }
 
   /** Deletes [place]'s own folder, [at], but for the files of [stays], then takes it off the list. Another folder in its place
    *  only leaves the list. */
   async function deleteMade(place: Place, at: Where, stays: readonly Stays[]): Promise<Removal> {
     const listed = store.listedAs(place.id)
-    const removal = at.real ? await walk(place.engine, at.real, at.systemDefault, undefined, stays.flatMap(({ files }) => files)) : { unlinked: 0, kept: 0 }
+    const removal = at.real ? await walk(place.engine, at.real, undefined, stays.flatMap(({ files }) => files)) : { unlinked: 0, kept: 0 }
     await offTheList(place, at.real ? removal.kept > 0 : at.there, listed)
     return removal
   }
@@ -705,7 +705,7 @@ export function createFolders({
     const real = await ownFolder(account, { profiles: profilesOf(account.engine), systemDefault })
     if (!real) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
     const was = await folderIn(real)
-    try { return await walk(account.engine, real, systemDefault) } catch (error) {
+    try { return await walk(account.engine, real) } catch (error) {
       await markAgain(account.engine, real, was)
       throw error
     }
