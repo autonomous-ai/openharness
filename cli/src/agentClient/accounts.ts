@@ -12,7 +12,7 @@ import type { AccountEngine } from '../accounts/types.js'
 import { replyAge } from '../cable/noticeReply.js'
 import { QUOTA_LIMIT } from '../cable/quotaStop.js'
 import { AuthSessionError, readAuthSession } from '../lib/authSession.js'
-import { shownLine } from '../lib/cleanText.js'
+import { shownOneLine } from '../lib/cleanText.js'
 import { resolveNewMachine, type NewMachine } from '../lib/newCommand.js'
 import { engineName } from '../messages/model.js'
 import { addressOf, EXIT, list, machineOf, named, opened, PS_MACHINES_MAX, run, target, UsageError, wantsJson, words, yoursOn, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
@@ -192,6 +192,7 @@ function windowIn(value: unknown): LabelledWindow | null {
 function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
   const its = fields(value), label = labelIn(its.label), limited = fields(its.limited), ends = time(limited.until)
   if (label === null) return null
+  const agents = arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map(shownOneLine)
   return {
     label, state: STATES.has(its.state) ? its.state as LabelledAccount['state'] : 'unknown',
     fiveHour: windowIn(its.fiveHour), week: windowIn(its.week), readAt: time(its.readAt),
@@ -200,8 +201,9 @@ function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
       const model = modelIn(fields(each).model), until = time(fields(each).until)
       return model !== null && until !== null ? { model, until } : []
     }),
-    agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map(shownLine),
-    moreAgents: positive(its.moreAgents) ?? 0, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
+    // A name with nothing left to show is counted with the ones not named, never kept as an empty one.
+    agents: agents.filter(Boolean),
+    moreAgents: (positive(its.moreAgents) ?? 0) + agents.filter((name) => !name).length, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
     ...(its.paused === true ? { paused: true as const } : {}),
   }
 }
@@ -302,11 +304,8 @@ function leftOf({ state, fiveHour, week, readAt, limited, limitedModels, paused 
 /** Who runs on an account, as `harness ps` names them: the caller, [you], first and by that word. */
 function whoOn({ agents, moreAgents, yours }: LabelledAccount, you: string | undefined): string {
   // The names are kept as shown (`accountIn`), so the caller's is looked for as shown.
-  const mine = yours && you !== undefined ? agents.indexOf(shownLine(you)) : -1
-  // A name with nothing left to show is counted with the ones not named, not shown as an empty slot.
-  const others = agents.filter((_, i) => i !== mine), shown = others.filter(Boolean)
-  const more = (yours && mine < 0 ? moreAgents - 1 : moreAgents) + others.length - shown.length
-  const names = [...(yours ? ['you'] : []), ...shown.map((name) => clip(name, 32))].join(', ')
+  const mine = yours && you !== undefined ? agents.indexOf(shownOneLine(you)) : -1, more = yours && mine < 0 ? moreAgents - 1 : moreAgents
+  const names = [...(yours ? ['you'] : []), ...agents.filter((_, i) => i !== mine).map((name) => clip(name, 32))].join(', ')
   return more > 0 ? `${names} and ${more} more` : names
 }
 

@@ -20,6 +20,7 @@ import { permissionModeFlags } from './engineLaunch.js'
 import { projectsRoot } from './projectFolder.js'
 import { NOT_RUNNING, SANDBOXED, refused } from './unreachable.js'
 import { helpAsked } from './helpAsked.js'
+import { statusWords } from './cleanText.js'
 import { refusedFlag, refusedFolder } from '../config/localPath.js'
 
 /** Engine names, so an unknown word is judged rather than cast (the shape `registry.ts` uses). */
@@ -458,11 +459,8 @@ const ERRORS: Record<string, string> = {
   NATIVE_LAUNCH_HELD: 'The agent\'s engine was not ready to start.',
 }
 
-/** What a held launch waits for, in the daemon's words (`held.detail` of a pending creation), or ''. */
-function holdReason(result: Record<string, unknown>): string {
-  const held = result.held as { detail?: unknown } | undefined
-  return typeof held?.detail === 'string' ? held.detail.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 500) : ''
-}
+/** What a held launch waits for, in the daemon's words (`held.detail` of a pending creation, `statusWords`), or ''. */
+const holdReason = (result: Record<string, unknown>): string => statusWords((result.held as { detail?: unknown } | undefined)?.detail)
 
 /**
  * The other folders an engine may hold [real]'s trust under: the root of the git repository it is in, and a worktree's
@@ -608,7 +606,7 @@ export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 't
       clearTimeout(entry.timer)
       if (frame.payload.error != null) {
         const code = String(frame.payload.error)
-        const detail = typeof frame.payload.detail === 'string' && frame.payload.detail ? ` (${frame.payload.detail})` : ''
+        const words = statusWords(frame.payload.detail), detail = words ? ` (${words})` : ''
         entry.fail(new RequestRefused(`${ERRORS[code] ?? code}${detail}`, frame.payload))
       } else entry.done(frame.payload)
     })
@@ -852,7 +850,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       if (result.state !== undefined && result.state !== 'created') {
         const failure = (result.failure ?? {}) as Record<string, unknown>
         const code = typeof failure.code === 'string' ? failure.code : ''
-        const detail = typeof failure.detail === 'string' && failure.detail ? failure.detail : ''
+        const detail = statusWords(failure.detail)
         const existing = typeof failure.existingFolder === 'string' && failure.existingFolder ? failure.existingFolder : null
         throw new Error(result.state === 'failed'
           ? code === 'PROJECT_EXISTS' ? projectExists(args, existing, { local, machine: machineLabel, home: deps.home }, env)

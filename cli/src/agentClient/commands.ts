@@ -20,7 +20,7 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { askThePersonFirst, readAgentSettings } from '../lib/agentSettings.js'
 import { backgroundSaid } from '../lib/backgroundSaid.js'
-import { cutText, shownLine } from '../lib/cleanText.js'
+import { shownLines, shownOneLine, statusWords } from '../lib/cleanText.js'
 import { MAX_FIRST_PROMPT_CHARS } from '../lib/engineLaunch.js'
 import { NewUsageError, resolveNewMachine, type NewMachine, type NewOrigin } from '../lib/newCommand.js'
 import { engineName, MessageError } from '../messages/model.js'
@@ -347,10 +347,6 @@ export async function opened(s: Setup, includeStopped = false, engineLiveness = 
   } catch (error) { daemon.close(); throw error }
 }
 
-/** A creation's words from its machine (what it waits for, why it failed) as `ps` and `wait` show them: on one line,
- *  and without what could pass one text for another (`shownLine`). */
-const statusWords = (value: unknown): string => typeof value === 'string' ? cutText(shownLine(value), 500).trim() : ''
-
 /** How it stands, from a creation's status: null once there is nothing left to follow (made, cancelled, unknown). */
 export function askedOf(row: Pending, status: Record<string, unknown>): Asked | null {
   if (status.state === 'pending') {
@@ -359,8 +355,8 @@ export function askedOf(row: Pending, status: Record<string, unknown>): Asked | 
   }
   if (status.state !== 'failed') return null
   const failure = (status.failure ?? {}) as { code?: unknown; detail?: unknown }
-  const detail = typeof failure.detail === 'string' && failure.detail ? failure.detail : typeof failure.code === 'string' ? failure.code : ''
-  return { row, state: 'failed', detail: statusWords(detail) }
+  // Words with nothing left to show are said by the code.
+  return { row, state: 'failed', detail: statusWords(failure.detail) || statusWords(failure.code) }
 }
 
 /** A harness asked for and made since. */
@@ -833,13 +829,19 @@ const ago = (iso: string | null, now: number): string => {
 }
 
 const home = process.env.HOME ?? ''
-/** A harness's folder (its home as ~) and branch, as `ps` and `show` say them (`shownLine`). */
+/** A harness's folder (its home as ~) and branch, as `ps` and `show` say them: one line (`shownOneLine`). */
 const folderSaid = (path: string | null, branch: string | null): string =>
-  shownLine(`${!path ? '-' : home && path.startsWith(home) ? `~${path.slice(home.length)}` : path}${branch ? ` (${branch})` : ''}`)
+  shownOneLine(`${!path ? '-' : home && path.startsWith(home) ? `~${path.slice(home.length)}` : path}${branch ? ` (${branch})` : ''}`)
 
 export async function run(usage: string, deps: ClientDeps, json: (argv: readonly string[]) => boolean, argv: readonly string[],
   body: (s: Setup) => Promise<number>): Promise<number> {
   const s = setup(deps)
+  // Text output carries the daemon's, other machines' and agents' words: every line of it is shown as it is
+  // (`shownLines`), so none can redraw the terminal or pass one name for another. JSON escapes what it carries itself,
+  // and only stdout carries it.
+  const { out, err } = s
+  if (!json(argv)) s.out = (text) => out(shownLines(text))
+  s.err = (text) => err(shownLines(text))
   try { return await body(s) } catch (error) {
     if (error instanceof UsageError) {
       if (error.message) s.err(error.message)
@@ -862,24 +864,24 @@ export const wantsJson = (argv: readonly string[]): boolean => argv.includes('--
 
 /** A failed launch as `ps` and `show` say it: its words, or its code when it has none. */
 const failedLine = (failure: Failure): string => `failed: ${failureSaid(failure)}`
-/** A failed launch's words from its machine, or its code, as text output says them (`shownLine`). */
-const failureSaid = (failure: Failure): string => shownLine(failure.detail ?? failure.error)
+/** A failed launch's words from its machine on one line (`shownOneLine`), or its code where none are left. */
+const failureSaid = (failure: Failure): string => shownOneLine(failure.detail ?? '') || failure.error
 
 export function formatRows(rows: Row[], now: number, on = 'this machine'): string {
   if (!rows.length) return `No harnesses on ${on}.`
-  // Cleaned before the widths are counted, so the columns line up as shown.
-  const names = new Map(rows.map((r) => [r, shownName(r.name, r.id)]))
-  const width = Math.min(32, Math.max(4, ...[...names.values()].map((name) => name.length)))
   // Which account only where one is on another than the person's first: with one account, the table has no column for it.
-  const accounts = rows.some(isOnAnother) ? Math.min(32, Math.max(7, ...rows.map((r) => r.account?.length ?? 0))) : 0
+  const accountColumn = rows.some(isOnAnother)
+  // The daemon's words in a column on one line (`shownOneLine`) before the widths are counted, so the columns line up.
+  const shown = rows.map((r) => ({ ...r, name: shownName(r.name, r.id), startedBy: shownOneLine(r.startedBy), account: r.account && shownOneLine(r.account) }))
+  const width = Math.min(32, Math.max(4, ...shown.map((r) => r.name.length)))
+  const accounts = accountColumn ? Math.min(32, Math.max(7, ...shown.map((r) => r.account?.length ?? 0))) : 0
   const account = (value: string): string => accounts ? `${clip(value, accounts).padEnd(accounts)}  ` : ''
   const head = `${'NAME'.padEnd(width)}  ${'AGENT'.padEnd(11)}  ${'STATE'.padEnd(11)}  ${'STARTED BY'.padEnd(12)}  ${'ACTIVE'.padEnd(6)}  ${account('ACCOUNT')}FOLDER`
-  const lines = rows.map((r) => {
-    const name = clip(names.get(r)!, width).padEnd(width), startedBy = shownLine(r.startedBy)
-    const line = `${name}  ${clip(r.agent, 11).padEnd(11)}  ${r.state.padEnd(11)}  ${clip(r.self ? `${startedBy} (you)` : startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account ?? '-')}${folderSaid(r.folder, r.branch)}`
+  const lines = shown.map((r) => {
+    const line = `${clip(r.name, width).padEnd(width)}  ${clip(r.agent, 11).padEnd(11)}  ${r.state.padEnd(11)}  ${clip(r.self ? `${r.startedBy} (you)` : r.startedBy, 12).padEnd(12)}  ${ago(r.lastActive, now).padEnd(6)}  ${account(r.account || '-')}${folderSaid(r.folder, r.branch)}`
     // Why it started nothing comes first: what it was about never ran. Then the dialog it waits on, the one thing to do.
     const about = r.failure ? failedLine(r.failure) : r.needsYou ? needsYouSaid(r.needsYou) : r.about ?? (r.asks?.length ? `asked: ${r.asks[0]}` : '')
-    return about ? `${line}\n${' '.repeat(2)}${clip(shownLine(about), 200)}` : line
+    return about ? `${line}\n${' '.repeat(2)}${clip(shownOneLine(about), 200)}` : line
   })
   return [head, ...lines].join('\n')
 }
@@ -1190,7 +1192,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         const work = await workOf(t)
         const head = { name: t.frame.name, id: t.frame.id, agent: engineName(t.frame.engine ?? ''), machine: t.machine, state, startedBy }
         if (flags.has('--json')) s.out(JSON.stringify({ ...head, work }, null, 1))
-        else for (const line of [`${shownName(head.name, head.id)} on ${head.machine}: ${stateSaid(state)} · ${head.agent} · started by ${shownLine(startedBy)}`, ...workLines(work)]) s.out(line)
+        else for (const line of [`${shownName(head.name, head.id)} on ${head.machine}: ${stateSaid(state)} · ${head.agent} · started by ${startedBy}`, ...workLines(work)]) s.out(line)
         return EXIT.ok
       }
       const turn = await readLastTurn(t)
@@ -1224,7 +1226,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       }
       if (flags.has('--json')) s.out(JSON.stringify(result, null, 1))
       else {
-        s.out(`${shownName(result.name, result.id)} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${shownLine(startedBy)}`)
+        s.out(`${shownName(result.name, result.id)} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`)
         for (const line of accountLines(known?.get(t.frame.id), s.now())) s.out(line)
         if (named) s.out(named.held ? `held: ${named.sentence}` : named.sentence)
         s.out(`folder: ${folderSaid(result.folder, result.branch)}`)
@@ -1234,7 +1236,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           s.out(`asked: ${clip(result.ask ?? '', 600)}`)
           s.out(`answer${result.tools ? ` (after ${result.tools} tool calls)` : ''}:`)
           s.out(result.answer || '(no text)')
-          if (result.truncated) s.out(`… ${answer.length - chars} more characters: ${step(s.env, 'show', onAway(result.name ?? t.frame.id, away), { flag: `--chars ${answer.length}`, arg: `chars: ${answer.length}` })}`)
+          if (result.truncated) s.out(`… ${answer.length - chars} more characters: ${step(s.env, 'show', at, { flag: `--chars ${answer.length}`, arg: `chars: ${answer.length}` })}`)
         }
         for (const link of result.links ?? []) s.out(`${link.label}: ${link.url}`)
         if (pendingTell) s.out(`It has not taken the work you told it ${ago(new Date(pendingTell.at).toISOString(), s.now())} ago yet: this answer is to the work before.`)
@@ -1277,7 +1279,7 @@ async function workOf(t: Target): Promise<Work> {
 
 /** `show --work` as a line, then the pull request's address. */
 function workLines(work: Work): string[] {
-  const branch = `branch: ${shownLine(work.branch ?? '-')}`
+  const branch = `branch: ${work.branch ?? '-'}`
   const pr = work.pullRequest
   if (pr === 'none') return [`${branch} · no pull request`]
   if (pr === 'unavailable') return [`${branch} · its pull request could not be read on its machine`]
