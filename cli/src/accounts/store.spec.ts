@@ -5,6 +5,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { harnessRoot } from '../config/harnessHome.js'
+import { ADDING } from '../lib/addingAccount.js'
 import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
@@ -72,12 +73,14 @@ const unreadable = (path: string): (() => void) => {
 }
 /** A folder there is. */
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
-const link = (engine: AccountEngine, path: string) => engine === 'claude' ? linkClaudeProfile(path, MACHINE) : linkCodexProfile(path)
+const link = async (engine: AccountEngine, path: string): Promise<void> => {
+  await (engine === 'claude' ? linkClaudeProfile(path, MACHINE) : linkCodexProfile(path))
+}
 
 const opened = (machineId = MACHINE): AccountStore => createAccountStore(data, { machineId, now: () => now, home, env })
 /** The store as it starts, with [names] linked before: their folders, by name. */
 async function started(...names: string[]): Promise<AccountStore> {
-  for (const name of names) link('claude', folder(name))
+  for (const name of names) await link('claude', folder(name))
   const store = opened()
   await store.look()
   return store
@@ -118,13 +121,13 @@ describe('the folders', () => {
     env.mockClear()
     const store = await started()
     expect(env).not.toHaveBeenCalled()
-    link('claude', folder('a'))
+    await link('claude', folder('a'))
     await store.look()
     expect(env).toHaveBeenCalledTimes(1)
   })
 
   it('lists those linked before this release after it, in the order they were linked, each under its engine', async () => {
-    link('codex', folder('x'))
+    await link('codex', folder('x'))
     const store = await started('b', 'a')
     expect(rows(store)).toEqual([['default', null, null], ['b', null, 1], ['a', null, 2]])
     expect(rows(store, 'codex')).toEqual([['default', null, null], ['x', null, 1]])
@@ -136,16 +139,16 @@ describe('the folders', () => {
   })
 
   it('says which ones Harness made: those under its own folder for the engine', async () => {
-    const made = (engine: AccountEngine) => {
+    const made = async (engine: AccountEngine) => {
       const path = join(harnessRoot('data', home), `${engine}-profiles`, 'acct1')
       mkdirSync(path, { recursive: true })
-      link(engine, path)
+      await link(engine, path)
     }
-    made('claude'); made('codex')
+    await made('claude'); await made('codex')
     // One of the person's own, though the link to it is in Harness's folder.
     const linked = join(harnessRoot('data', home), 'claude-profiles', 'mine')
     symlinkSync(folder('mine'), linked, 'junction')
-    link('claude', linked)
+    await link('claude', linked)
     const store = await started('a')
     expect(store.list('claude').map((account) => account.made)).toEqual([false, true, false, false])
     expect(store.list('codex').map((account) => account.made)).toEqual([false, true])
@@ -153,7 +156,7 @@ describe('the folders', () => {
 
   it('two paths to one folder are one account, by the path linked first', async () => {
     symlinkSync(folder('a'), join(home, 'link'), 'junction')
-    link('claude', join(home, 'link'))
+    await link('claude', join(home, 'link'))
     const store = await started('a')
     expect(names(store)).toEqual(['default', 'link'])
     await store.remove(id(store, 'link'))
@@ -166,29 +169,29 @@ describe('the folders', () => {
     folder('work')
     const ignored = existsSync(other)
     if (!ignored) mkdirSync(other)
-    link('claude', join(home, 'work'))
-    link('claude', other)
+    await link('claude', join(home, 'work'))
+    await link('claude', other)
     const store = await started()
     expect(names(store)).toEqual(ignored ? ['default', 'work'] : ['default', 'work', 'WORK'])
   })
 
   it.runIf(process.platform === 'win32')('another case of the drive letter is the same folder', async () => {
     const path = folder('a')
-    link('claude', path[0].toLowerCase() + path.slice(1))
-    link('claude', path[0].toUpperCase() + path.slice(1))
+    await link('claude', path[0].toLowerCase() + path.slice(1))
+    await link('claude', path[0].toUpperCase() + path.slice(1))
     expect(names(await started())).toEqual(['default', 'a'])
   })
 
   it("a linked folder that is System default's own is System default", async () => {
-    link('claude', folder('.claude'))
-    link('codex', folder('.codex'))
+    await link('claude', folder('.claude'))
+    await link('codex', folder('.codex'))
     symlinkSync(join(home, '.codex'), join(home, 'same'), 'junction')
-    link('codex', join(home, 'same'))
+    await link('codex', join(home, 'same'))
     const store = await started()
     expect([names(store), names(store, 'codex')]).toEqual([['default'], ['default']])
 
     environment = { CLAUDE_CONFIG_DIR: folder('mine'), CODEX_HOME: folder('mine') }
-    link('claude', join(home, 'mine')); link('codex', join(home, 'mine'))
+    await link('claude', join(home, 'mine')); await link('codex', join(home, 'mine'))
     const other = opened()
     await other.look()
     expect([names(other), names(other, 'codex')]).toEqual([['default', '.claude'], ['default', '.codex']])
@@ -279,7 +282,7 @@ describe('the folders', () => {
 
   // Another program holds the list open on Windows, or the process is out of file handles: nobody took the links away.
   it.each([['claude', CLAUDE_LINKED], ['codex', CODEX_LINKED]] as const)('of %s are as they were while their list cannot be read, and the one in use stays so', async (engine, list) => {
-    link(engine, folder('a'))
+    await link(engine, folder('a'))
     const store = opened()
     await store.look()
     const a = id(store, 'a', engine)
@@ -300,7 +303,7 @@ describe('the folders', () => {
   it("while System default's own does not answer, every folder is as it was, and a new one is not taken for another", async () => {
     const store = await started('a')
     const before = store.list('claude')
-    link('claude', folder('b'))
+    await link('claude', folder('b'))
     rmSync(join(home, 'a'), { recursive: true })
     silent.folder = folder('.claude')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -377,7 +380,7 @@ describe('the account in use', () => {
   })
 
   it("is not set to one that is gone, removed, another engine's or nobody's", async () => {
-    link('codex', folder('x'))
+    await link('codex', folder('x'))
     const store = await started('a', 'b', 'c')
     const [a, b, c, x] = [id(store, 'a'), id(store, 'b'), id(store, 'c'), id(store, 'x', 'codex')]
     await store.use('claude', a)
@@ -422,7 +425,7 @@ describe('the order', () => {
   })
 
   it("one with an unknown, a removed, System default's or another engine's id changes nothing", async () => {
-    link('codex', folder('x'))
+    await link('codex', folder('x'))
     const store = await started('a', 'b', 'c')
     const [a, b, c] = ['a', 'b', 'c'].map((name) => id(store, name))
     await store.remove(c)
@@ -600,11 +603,11 @@ describe('numbers', () => {
   it('are 1, 2, 3 as accounts are added, for each engine, and a drag, a name and a restart change none', async () => {
     const store = await started()
     for (const name of ['c', 'a', 'b']) {
-      link('claude', folder(name))
+      await link('claude', folder(name))
       now += HOUR
       expect(await store.add('claude', join(home, name))).toEqual(store.list('claude').at(-1))
     }
-    link('codex', folder('x'))
+    await link('codex', folder('x'))
     await store.add('codex', join(home, 'x'))
     const numbers = (of: AccountStore) => Object.fromEntries(rows(of).slice(1).map(([name, , number]) => [name, number]))
     expect(rows(store)).toEqual([['default', null, null], ['c', null, 1], ['a', null, 2], ['b', null, 3]])
@@ -618,7 +621,7 @@ describe('numbers', () => {
 
   it('two added at once get two, in their order', async () => {
     const store = await started()
-    link('claude', folder('b')); link('claude', folder('a'))
+    await link('claude', folder('b')); await link('claude', folder('a'))
     await Promise.all(['b', 'a'].map((name) => store.add('claude', join(home, name))))
     expect(rows(store)).toEqual([['default', null, null], ['b', null, 1], ['a', null, 2]])
   })
@@ -631,7 +634,7 @@ describe('numbers', () => {
     await store.remove(b)
     await store.look()
     expect(rows(store)).toEqual([['default', null, null], ['a', null, 1], ['c', null, 3]])
-    link('claude', folder('d'))
+    await link('claude', folder('d'))
     await store.add('claude', join(home, 'd'))
     expect(rows(store).at(-1)).toEqual(['d', null, 4])
     expect((await store.add('claude', join(home, 'b'))).key).toBeNull()
@@ -639,18 +642,18 @@ describe('numbers', () => {
     expect(rows(store)).toEqual([['default', null, null], ['a', null, 1], ['b', 'Work', 2], ['c', null, 3], ['d', null, 4]])
   })
 
-  it('a folder never signed in has its name, place and number again when it is linked again', async () => {
+  it('a folder never signed in is a new one when it is linked again: no name, the next number, last', async () => {
     const store = await started('a', 'b')
     await store.rename(id(store, 'a'), 'Work')
     await store.remove(id(store, 'a'))
     await store.add('claude', join(home, 'a'))
-    expect(rows(store)).toEqual([['default', null, null], ['a', 'Work', 1], ['b', null, 2]])
+    expect(rows(store)).toEqual([['default', null, null], ['b', null, 2], ['a', null, 3]])
   })
 
   it('the next is past the highest of the accounts other computers have too, and stands last', async () => {
     const store = await started()
     await store.hear([record(W, { number: { value: 6, at: 5 }, place: { value: NOW + HOUR, at: 0 } })], now)
-    for (const name of ['a', 'b']) { link('claude', folder(name)); await store.add('claude', join(home, name)) }
+    for (const name of ['a', 'b']) { await link('claude', folder(name)); await store.add('claude', join(home, name)) }
     expect(rows(store)).toEqual([['default', null, null], ['a', null, 7], ['b', null, 8]])
     await store.setKey(id(store, 'b'), W)
     expect(rows(store)).toEqual([['default', null, null], ['b', null, 6], ['a', null, 7]])
@@ -661,6 +664,113 @@ describe('numbers', () => {
     const before = written()
     await expect(store.add('claude', join(home, 'nowhere'))).rejects.toThrow('not there')
     expect(written()).toBe(before)
+  })
+})
+
+// A removed account's folder goes, and the next account Harness makes takes its path (#5896).
+describe('a removed folder', () => {
+  /** A folder Harness made for an account, linked. */
+  const made = async (name: string): Promise<string> => {
+    const path = join(harnessRoot('data', home), 'claude-profiles', name)
+    mkdirSync(path, { recursive: true })
+    await link('claude', path)
+    return path
+  }
+
+  it('forget drops a removed record, and its account row stays', async () => {
+    const store = await started('a', 'b')
+    const [a, b] = [id(store, 'a'), id(store, 'b')]
+    await store.setKey(a, W)
+    await store.rename(a, 'Work')
+    await store.rename(b, 'Mine')
+    await store.remove(a); await store.remove(b)
+    for (const each of [a, b, defaultId()]) await store.forget(each)
+    for (const each of [a, b]) expect(readFileSync(file(), 'utf8')).not.toContain(each)
+    for (const each of [store, opened()]) {
+      expect(each.removedFolders()).toEqual([])
+      expect(rows(each)).toEqual([['default', null, null]])
+      expect(each.known('claude', W)).toEqual({ name: 'Work', number: 1 })
+    }
+  })
+
+  it("add at a removed record's path is a new account: adding, no key, no login", async () => {
+    const path = await made('1')
+    const store = await started('b')
+    const a = id(store, '1')
+    await store.setKey(a, W)
+    await store.rename(a, 'Work')
+    await store.remove(a)
+    // Its folder deleted, and the next account made in its place, marked until somebody signs in.
+    rmSync(path, { recursive: true })
+    mkdirSync(path)
+    writeFileSync(join(path, ADDING), '')
+    const fresh = { id: a, engine: 'claude', home: path, name: null, made: true, key: null, number: 3, adding: true }
+    expect(await store.add('claude', path)).toEqual(fresh)
+    const again = opened()
+    await again.look()
+    for (const each of [store, again]) {
+      expect(each.list('claude').find((account) => account.id === a)).toEqual(fresh)
+      expect(each.removedFolders()).toEqual([])
+      expect(each.known('claude', W)).toEqual({ name: 'Work', number: 1 })
+    }
+    expect(readAccountKeys(data)[a]).toBeUndefined()
+  })
+
+  // A removed account's folder number is never given again (folders.ts `newFolder`): its record may be forgotten, its
+  // number stays taken.
+  it('lastNumber is the highest number a folder Harness made has had, kept once its record goes, and read from the records of an older file', async () => {
+    await made('3')
+    await made('7')
+    await link('claude', folder('mine'))
+    const store = await started()
+    expect([store.lastNumber('claude'), store.lastNumber('codex')]).toEqual([7, 0])
+    const seven = id(store, '7')
+    await store.remove(seven)
+    await store.forget(seven)
+    for (const each of [store, opened()]) expect(each.lastNumber('claude')).toBe(7)
+    // An older release wrote no number: the highest of its records is read as it.
+    const { lastNumbers, ...older } = JSON.parse(readFileSync(file(), 'utf8')) as Record<string, unknown>
+    expect(lastNumbers).toEqual({ claude: 7, codex: 0 })
+    writeFileSync(file(), JSON.stringify(older))
+    expect(opened().lastNumber('claude')).toBe(3)
+  })
+
+  it('removedFolders lists the records marked removed, and only those, with made and linked', async () => {
+    const path = await made('1')
+    await link('codex', folder('x'))
+    const store = await started('a', 'b')
+    const [m, a, x] = [id(store, '1'), id(store, 'a'), id(store, 'x', 'codex')]
+    for (const each of [m, a, x]) await store.remove(each)
+    const removed = (linked: boolean) => [
+      { id: m, engine: 'claude', home: path, made: true, linked: true },
+      { id: a, engine: 'claude', home: join(home, 'a'), made: false, linked },
+      { id: x, engine: 'codex', home: join(home, 'x'), made: false, linked: true },
+    ]
+    expect(store.removedFolders()).toEqual(removed(true))
+    // The person's folder off its list, and the made one gone while its path is still on it.
+    writeFileSync(CLAUDE_LINKED, JSON.stringify([path, join(home, 'b')]))
+    rmSync(path, { recursive: true })
+    await store.look()
+    for (const each of [store, opened()]) expect(each.removedFolders()).toEqual(removed(false))
+  })
+
+  // A new folder is never made at one (folders.ts): a record a removal cut short left there would be given to it.
+  it('homes names the path of every folder record, in every state, as it was linked and as it really is', async () => {
+    const way = join(home, 'way')
+    symlinkSync(folder('real'), way, 'junction')
+    await link('claude', way)
+    await link('codex', folder('x'))
+    const store = await started('removed', 'there', 'gone')
+    await store.remove(id(store, 'removed'))
+    // Off its list and gone, its record left, as a removal cut short between the two leaves it.
+    writeFileSync(CLAUDE_LINKED, JSON.stringify([way, join(home, 'removed'), join(home, 'there')]))
+    rmSync(join(home, 'gone'), { recursive: true })
+    await store.look()
+    expect(store.list('claude').map(({ home: at }) => at)).toEqual([null, way, join(home, 'there')])
+    for (const each of [store, opened()]) {
+      expect([...each.homes('claude')].sort()).toEqual(['gone', 'real', 'removed', 'there', 'way'].map((name) => join(home, name)))
+      expect([...each.homes('codex')]).toEqual([join(home, 'x')])
+    }
   })
 })
 
@@ -748,7 +858,7 @@ describe('a Pause', () => {
     expect(store.shared()).toContainEqual(made[0])
     expect(store.known('claude', X)).toEqual({ name: null, number: 2 })
     expect(rows(store)).toEqual([['default', null, null], ['a', null, 1]])
-    link('claude', folder('b'))
+    await link('claude', folder('b'))
     await store.add('claude', join(home, 'b'))
     expect(rows(store).at(-1)).toEqual(['b', null, 3])
   })
@@ -1405,7 +1515,7 @@ describe('the two files', () => {
 
   it("hold an account by its key alone, and readAccountKeys answers each folder's", async () => {
     expect(readAccountKeys(data)).toEqual({})
-    link('codex', folder('x'))
+    await link('codex', folder('x'))
     const store = await started('a', 'b', 'c')
     const [a, b, c] = ['a', 'b', 'c'].map((name) => id(store, name))
     await store.setKey(defaultId(), W); await store.setKey(a, X); await store.setKey(b, Y); await store.setKey(c, Z)
@@ -1427,7 +1537,7 @@ describe("an account's folder, read from the files for its sign-in", () => {
 
   it("is each added account's, with its engine, by the very text it was linked by", async () => {
     symlinkSync(folder('really'), join(home, 'a link'), 'junction')
-    link('codex', folder('x'))
+    await link('codex', folder('x'))
     const store = await started('a', 'a link')
     expect(await read(id(store, 'a'))).toEqual({ engine: 'claude', home: join(home, 'a') })
     expect(await read(id(store, 'a link'))).toEqual({ engine: 'claude', home: join(home, 'a link') })
@@ -1468,7 +1578,7 @@ describe("an account's folder, read from the files for its sign-in", () => {
     })
 
     it("is none for a folder that became System default's own", async () => {
-      link('codex', folder('x'))
+      await link('codex', folder('x'))
       const store = await started('a', 'b')
       const [a, b, x] = [id(store, 'a'), id(store, 'b'), id(store, 'x', 'codex')]
       symlinkSync(join(home, 'a'), join(home, '.claude'), 'junction')
@@ -1481,7 +1591,7 @@ describe("an account's folder, read from the files for its sign-in", () => {
     // As a Mac has every folder of its data volume, a Windows computer its own shares, and Linux a bind mount.
     it.runIf(process.platform === 'darwin')("is none for System default's own by another path, which no link leads to", async () => {
       const other = join('/System/Volumes/Data', folder('a'))
-      link('claude', other)
+      await link('claude', other)
       const store = await started(), account = id(store, 'a')
       expect(await read(account)).toEqual({ engine: 'claude', home: other })
       environment = { CLAUDE_CONFIG_DIR: join(home, 'a') }

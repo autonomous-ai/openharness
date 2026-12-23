@@ -413,7 +413,7 @@ describe('a Claude Code started by hand on an account of its own, at boot (#5751
 
   it('is launched in the home the person added that holds its conversation', async () => {
     const { deps, build } = setup(), a = join(root, 'a'), row = byHand(a), current = () => true
-    linkClaudeProfile(a, 'machine-1')
+    await linkClaudeProfile(a, 'machine-1')
     expect(await build(row, { resumeSessionId: 'conversation', current })).toMatchObject({ argv: ['engine'] })
     expect(deps.relaunchOverrides).toHaveBeenCalledWith(row, { ...row, claudeHome: a }, current)
   })

@@ -9,12 +9,14 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { harnessPath, thisComputer } from '../src/config/harnessHome.js'
 import { HOLD_REFUSAL_TEXT } from '../src/lib/hostMove/gate.js'
 import { sid } from '../src/lib/log.js'
+import { AccountsDaemon } from './harness/accounts.js'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
-import { copyConversation, copyNow, defaultHome, enginesOf, holdPaste, holdStart, linkHome, makeHome, openTerminal, refuseResumes, resumesOf, signIn,
-  timesSaid, transcriptOf, trustFolder, writeStartGate, type Home, type HomeEngine } from './harness/movedHomes.js'
+import { below, copyConversation, copyNow, defaultHome, enginesOf, holdPaste, holdStart, linkedHomes, linkHome, makeHome, openTerminal, refuseResumes,
+  resumesOf, signIn, timesSaid, transcriptOf, trustFolder, writeStartGate, type Home, type HomeEngine } from './harness/movedHomes.js'
 
 type Row = Record<string, any>
 const ENGINES: HomeEngine[] = ['claude', 'codex']
@@ -30,12 +32,14 @@ const bound = (client: LocalClient, agentId: string): Promise<Row> => until('the
   return row?.sessionId && row.status === 'active' ? row : null
 }, 60_000, 50)
 
-/** A daemon with both clients on it: the window open all along, and the tool that asks. */
-async function boot(): Promise<{ d: IsolatedDaemon; window: LocalClient; tool: LocalClient }> {
+/** A daemon with both clients on it: the window open all along, and the tool that asks. With [accounts], the window is the
+ *  accounts' own client (harness/accounts.ts), which adds an account as an app does: it writes the start gate itself. */
+async function boot({ accounts = false } = {}): Promise<{ d: IsolatedDaemon; window: LocalClient; tool: LocalClient; accounts?: AccountsDaemon }> {
   const d = await IsolatedDaemon.create({ trustPrompt: true })
-  writeStartGate(d)
+  if (!accounts) writeStartGate(d)
   await d.start()
-  return { d, window: await LocalClient.connect(d), tool: await LocalClient.connect(d, { tool: true }) }
+  const kept = accounts ? await AccountsDaemon.over(d) : undefined
+  return { d, window: kept?.client ?? await LocalClient.connect(d), tool: await LocalClient.connect(d, { tool: true }), accounts: kept }
 }
 
 /** One harness on home `a`, its first turn done, and a home `b` its conversation can go to. */
@@ -48,14 +52,15 @@ class Moving {
   launchedAt = 0
   private constructor(readonly engine: HomeEngine, readonly d: IsolatedDaemon, public window: LocalClient, public tool: LocalClient, readonly a: Home, readonly b: Home) {}
 
-  static async begin(engine: HomeEngine, on: { d: IsolatedDaemon; window: LocalClient; tool: LocalClient }, name: string, a?: Home): Promise<Moving> {
+  /** A home made here is signed in and linked by hand; a [b] given is taken as it is. */
+  static async begin(engine: HomeEngine, on: { d: IsolatedDaemon; window: LocalClient; tool: LocalClient }, name: string, a?: Home, b?: Home): Promise<Moving> {
     const { d, window, tool } = on
     const from = d.log().length
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().slice(from).split('\n').slice(-200).join('\n')}\n---- hooks\n${d.hookLog().split('\n').slice(-30).join('\n')}`) })
-    const first = a ?? makeHome(d, engine, `${name}-a`), second = makeHome(d, engine, `${name}-b`)
+    const first = a ?? makeHome(d, engine, `${name}-a`), second = b ?? makeHome(d, engine, `${name}-b`)
     signIn(first, FIRST)
-    signIn(second, SECOND)
-    for (const home of [first, second]) if (home.home) await linkHome(window, engine, home.home)
+    if (!b) signIn(second, SECOND)
+    for (const home of b ? [first] : [first, second]) if (home.home) await linkHome(window, engine, home.home)
     const moving = new Moving(engine, d, window, tool, first, second)
     moving.cwd = join(d.projectsDir, name)
     mkdirSync(moving.cwd)
@@ -93,6 +98,24 @@ class Moving {
   ask(to: Home, transcriptBytes: number, more: Row = {}): Promise<Row> {
     this.launchedAt = this.d.log().length
     return this.tool.request('agent_restart', { agentId: this.agentId, home: to.home, sessionId: this.sessionId, transcriptBytes, ...more }, 100_000)
+  }
+
+  /** A tool's create in this harness's folder that names [home], run on System default: its row once its engine runs, and
+   *  a turn, which System default's files hold. It is deleted then, so that it takes nothing of the harnesses after it.
+   *  System default trusts the folder first: it asks nothing. */
+  async createdOn(home: string): Promise<Row> {
+    const standard = defaultHome(this.d, this.engine)
+    trustFolder(this.engine, standard, this.cwd)
+    this.launchedAt = this.d.log().length
+    const created = await this.tool.request('agent_create', { engine: this.engine, cwd: this.cwd, bypassPermission: true, [homeField(this.engine)]: home }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const row = await bound(this.window, created.agent.id)
+    await this.read(created.agent.id)
+    await this.window.turn(created.agent.id, 'on System default')
+    expect(timesSaid(this.engine, standard, row.sessionId, 'on System default')).toBe(1)
+    const deleted = await this.window.request('agent_delete', { agentId: created.agent.id }, 90_000)
+    expect(deleted.error, JSON.stringify(deleted)).toBeUndefined()
+    return row
   }
 
   /** The window's own restart or resume, which names no home. */
@@ -327,17 +350,37 @@ describe.each(ENGINES)('%s: a harness brought back in another home', (engine) =>
     } finally { writeFileSync(release, '') }
   })
 
-  it('is refused a folder that is not listed, at a restart and at a create, and nothing is written there', async () => {
+  // A switch names its target, and landing elsewhere would be a wrong switch. A create's home no longer listed (a removed
+  // account's) starts on System default, as at a resume (#5895, #5896).
+  it('is refused a folder that is not listed at a restart, and a create there starts on System default, and nothing is written there', async () => {
     const m = await Moving.begin(engine, on, 'unlisted')
     const running = enginesOf(m.d, m.sessionId), other = makeHome(m.d, engine, 'not-listed')
     const files = () => readdirSync(other.home!).map((name) => [name, readFileSync(join(other.home!, name), 'utf8')])
     const before = files()
     expect(await m.ask(other, await m.copy())).toMatchObject({ error: 'INVALID_HOME' })
-    const created = await m.tool.request('agent_create', { engine, cwd: m.cwd, bypassPermission: true, [homeField(engine)]: other.home }, 90_000)
-    expect(created).toMatchObject({ error: engine === 'claude' ? 'INVALID_CLAUDE_HOME' : 'INVALID_CODEX_HOME' })
+    const from = m.d.log().length
+    const row = await m.createdOn(other.home!)
+    expect(m.d.log().slice(from)).toContain(`[launch] ${engine} home not listed · System default`)
+    // The machine's default: Codex's row names it, Claude Code's does not.
+    expect(row[homeField(engine)]).toBe(engine === 'codex' ? defaultHome(m.d, engine).files : null)
     expect(files()).toEqual(before)
-    await m.untouched(running, 'after the refusals')
+    await m.untouched(running, 'after the refusal')
     expect(resumesOf(m.d, m.sessionId)).toBe(0)
+  })
+
+  // An old Desktop's "Add Claude account" names one and creates an agent there to `/login` before it links it, and Claude
+  // Code makes the folder at that `/login`: on System default that `/login` would replace System default's sign-in.
+  it.runIf(engine === 'claude')('is refused an unlisted claude-profiles folder at a create, there or not, and nothing is made', async () => {
+    const m = await Moving.begin(engine, on, 'harness-folder')
+    const profiles = harnessPath('claude-profiles', m.d.env.HOME!, process.platform, thisComputer(m.d.env))
+    const there = join(profiles, '3'), named = join(profiles, '4')
+    mkdirSync(there, { recursive: true })
+    for (const claudeHome of [there, named]) {
+      const created = await m.tool.request('agent_create', { engine, cwd: m.cwd, bypassPermission: true, claudeHome }, 90_000)
+      expect(created, claudeHome).toMatchObject({ error: 'INVALID_CLAUDE_HOME' })
+    }
+    expect(readdirSync(there)).toEqual([])
+    expect(existsSync(named)).toBe(false)
   })
 
   it('comes back on its own home when the new one refuses it, and reads what was sent meanwhile there', async () => {
@@ -420,11 +463,17 @@ describe('a harness that was brought to another home', () => {
   afterEach(async () => { await on?.d.close(); on = undefined })
 
   // From the machine's default home. Claude Code's account screen would be drawn at each of these starts: the conversation is the
-  // first account's, and the second is signed in on B.
+  // first account's, and the second is signed in on B. B is what each app links today: for Claude Code an account Harness made
+  // and signed in (#5844), as a folder of the person's linked by hand leaves the list at the next start (below); for Codex the
+  // Desktop's own field, a folder linked by hand, which stays on its list.
   it.each(ENGINES)('%s: stays there after the daemon restarts, at its next restart and in a fork, and goes back', async (engine) => {
-    on = await boot()
+    on = await boot({ accounts: engine === 'claude' })
     const { d } = on
-    const m = await Moving.begin(engine, on, 'stays', defaultHome(d, engine))
+    const made = await on.accounts?.account(engine)
+    // A real sign-in leaves the file Claude Code keeps trust in, where the restart writes the first home's yes; the fake's
+    // sign-in is a file of its own alone.
+    if (made) writeFileSync(made.trust, '{"numStartups":1}')
+    const m = await Moving.begin(engine, on, 'stays', defaultHome(d, engine), made)
     const { a, b } = m
     const field = homeField(engine)
     expect((await m.ask(b, await m.copy())).error).toBeUndefined()
@@ -442,6 +491,7 @@ describe('a harness that was brought to another home', () => {
 
     await m.relaunch('agent_restart')
     await m.runsOn(b, 2)
+    if (engine === 'codex') expect(await linkedHomes(m.window, engine)).toContain(b.home)
     await m.window.turn(m.agentId, 'after its next restart')
 
     m.launchedAt = d.log().length
@@ -462,5 +512,40 @@ describe('a harness that was brought to another home', () => {
     expect([m.said(a, 'back on the first'), m.said(b, 'back on the first')]).toEqual([1, 0])
     expect([m.said(a, 'before the move'), m.said(a, 'on the other home'), m.said(a, 'after its next restart')]).toEqual([1, 1, 1])
     expect(transcriptOf(engine, b, m.sessionId)).toBeDefined()
+  })
+
+  // #5844 made an account one Harness made by a sign-in. A Claude Code folder of the person's that an earlier release linked by
+  // hand leaves the list at the next start, once its stopped agents are on System default, and keeps every file (#5896).
+  // Made as an earlier release left one: its conversations are System default's, through Harness's link to `projects` in it.
+  it('claude: a folder linked by hand leaves the list at the next start, its stopped harness resumes on System default, and its files stay', async () => {
+    const accounts = await AccountsDaemon.start()
+    on = { d: accounts.d, window: accounts.client, tool: await LocalClient.connect(accounts.d, { tool: true }) }
+    const { d } = on
+    const standard = defaultHome(d, 'claude'), mine = makeHome(d, 'claude', 'by-hand-a'), link = join(mine.files, 'projects')
+    symlinkSync(join(standard.files, 'projects'), link)
+    const m = await Moving.begin('claude', on, 'by-hand', mine)
+    const stopped = await m.window.request('agent_delete', { agentId: m.agentId }, 90_000)
+    expect(stopped.error, JSON.stringify(stopped)).toBeUndefined()
+    await until('the harness to stop', async () => (await m.row()).status === 'stopped', 60_000, 50)
+    const files = below(mine.files).sort()
+    expect(files).toContain(link)
+    expect(files.length).toBeGreaterThan(1)
+    expect(await linkedHomes(m.window, 'claude')).toContain(mine.home)
+
+    const from = d.log().length
+    await d.restart()
+    m.window = await LocalClient.connect(d)
+    m.tool = await LocalClient.connect(d, { tool: true })
+    await until('the folder off the list', async () => !(await linkedHomes(m.window, 'claude')).includes(mine.home!), 60_000, 250)
+    expect(d.log().slice(from)).toContain('[accounts] claude stopped agents to System default · 1')
+    expect((await m.row()).claudeHome).toBeNull()
+    // Every file of its own is there still; only Harness's link went.
+    expect(below(mine.files).sort()).toEqual(files.filter((file) => file !== link))
+
+    const resumes = resumesOf(d, m.sessionId)
+    await m.relaunch('agent_resume')
+    await m.runsOn(standard, resumes + 1)
+    await m.window.turn(m.agentId, 'on System default')
+    expect([m.said(standard, 'before the move'), m.said(standard, 'on System default')]).toEqual([1, 1])
   })
 })

@@ -82,7 +82,7 @@ const account = (over: Partial<Account> = {}): Account =>
   ({ id: '0123456789abcdef', engine: 'claude', home, name: null, made: true, key: null, number: 1, ...over })
 const asked: Promise<unknown>[] = []
 const prepare = (over: Partial<SetupDeps> = {}, of = account()) => {
-  const answer = prepareSetup(of, source, { dataDir, env: { HOME: person }, ...over })
+  const answer = prepareSetup(of, source, { dataDir, env: { HOME: person }, leaving: () => false, ...over })
   asked.push(answer)
   return answer
 }
@@ -952,6 +952,27 @@ describe('whose folder it is', () => {
     put('CLAUDE.md', 'Be short.')
     renameSync(home, `${home}-moved`)
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(existsSync(home)).toBe(false)
+  })
+
+  // A Remove deletes it (folders.ts): a setup from the switcher at the same time would write into it as it goes.
+  it('one a Remove is taking off is not opened', async () => {
+    put('CLAUDE.md', 'Be short.')
+    expect(await prepare({ leaving: (id) => id === account().id })).toEqual({ changed: 0, left: 0 })
+    expect([readdirSync(home), readdirSync(dataDir), seen.opened]).toEqual([[], [], []])
+  })
+
+  // A Remove that comes while a setup is under way moves the folder to a private name to walk it (folderRemoval.ts). The
+  // setup writes on by the folder's path: made again there, it would be the folder of no account.
+  it('one taken away while its setup is under way is not made again', async () => {
+    // More than are copied at once: the rest begin once it is gone, each in a folder of its own.
+    for (const name of [...'abcdefgh']) put(`skills/${name}/SKILL.md`, name)
+    let gone = false
+    seen.meanwhile = () => {
+      if (!gone) renameSync(home, `${home}-walked`)
+      gone = true
+    }
+    await prepare()
     expect(existsSync(home)).toBe(false)
   })
 })

@@ -26,9 +26,6 @@ import type { RuntimeModelOption } from '../lib/runtimeProfile.js'
 import { ensureManagedGrid, startGridPinRecheck } from '../lib/runtimeInstall.js'
 import { ApiConnections, apiConnectionsRequest } from '../lib/apiConnections.js'
 import { apiModelsRequest, apiTargetAnswer, refreshApiFor, rememberSavedApis } from '../lib/apiModels.js'
-import { linkClaudeProfile } from '../lib/claudeProfiles.js'
-import { listClaudeProfiles, profileId } from '../lib/claudeHomes.js'
-import { linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { compactRuntimePickerModels, launchTarget, MODELS_REQUESTS, runtimeModelCatalog, startModels } from './models.js'
 
@@ -78,18 +75,6 @@ vi.mock('../lib/apiModels.js', () => ({
   rememberSavedApis: vi.fn(),
   refreshApiFor: vi.fn(() => (override: unknown) => ({ override, apiBase: 'https://api.example.test/v1' })),
   apiTargetAnswer: vi.fn(async () => ({ detail: 'This API is not saved. Add it in Models → APIs.' })),
-}))
-vi.mock('../lib/claudeHomes.js', async (importOriginal) => ({
-  profileId: (await importOriginal<typeof import('../lib/claudeHomes.js')>()).profileId,
-  listClaudeProfiles: vi.fn((observed: string[]) => observed.map((path) => ({ id: 'p', path, label: 'Claude' }))),
-}))
-vi.mock('../lib/claudeProfiles.js', () => ({
-  linkClaudeProfile: vi.fn((path: string) => (path ? { profile: { id: 'p', path, label: 'Linked' } } : { error: 'INVALID_PATH' })),
-}))
-vi.mock('../lib/codexProfiles.js', () => ({
-  defaultCodexHome: () => '/home/me/.codex',
-  listCodexProfiles: vi.fn(async (observed: string[]) => ({ profiles: observed.map((path) => ({ path, label: 'Codex' })), complete: true })),
-  linkCodexProfile: vi.fn((path: string) => (path ? { path, label: 'Linked' } : { error: 'INVALID_PATH' })),
 }))
 vi.mock('../lib/appModels.js', () => ({ appEngineOps: vi.fn(() => ({ engines: 'app' })), scanAppModels: vi.fn(async () => []) }))
 vi.mock('../dsh/installed.js', async (importOriginal) => ({
@@ -809,7 +794,7 @@ describe('the models service', () => {
       })
     })
 
-    describe('what an agent can be launched on besides a model: the saved APIs and the Codex profiles', () => {
+    describe('what an agent can be launched on besides a model: the saved APIs', () => {
       it('api_connections: only the owner manages the saved APIs, kept in the data folder', async () => {
         const { requests } = setup([], { dataDir: '/data/here' })
         expect(apis.stores.at(-1)).toBe('/data/here')
@@ -856,52 +841,12 @@ describe('the models service', () => {
         expect(vi.mocked(apiTargetAnswer).mock.calls.at(-1)!.slice(1)).toEqual(['a', 'm'])
       })
 
-      it('codex_profiles_list: the folders this machine lists, with the ones the asker has seen; a failed scan is said', async () => {
-        const { ask } = setup()
-        const { core } = setup()
-        const id = (path: string) => profileId(core.daemon.machineId(), 'codex', path)
-        expect(await ask('codex_profiles_list', { observedPaths: ['/home/me/.codex-work', 7] })).toEqual({ profiles: [{ path: '/home/me/.codex-work', label: 'Codex', id: id('/home/me/.codex-work') }] })
-        // The default Codex home answers with the one id of the default account, marked default.
-        expect(await ask('codex_profiles_list', { observedPaths: ['/home/me/.codex'] })).toEqual({ profiles: [{ path: '/home/me/.codex', label: 'Codex', id: id('default'), default: true }] })
-        expect(listCodexProfiles).toHaveBeenLastCalledWith(['/home/me/.codex'])
-        expect(await ask('codex_profiles_list')).toEqual({ profiles: [] })
-        vi.mocked(listCodexProfiles).mockImplementationOnce(() => { throw new Error('unreadable') })
-        expect(await ask('codex_profiles_list')).toEqual({ error: 'CODEX_PROFILES_FAILED' })
-      })
-
-      it('codex_profile_link: links the folder and answers the profile, or why not; a failure to save answers INTERNAL, as the socket did', async () => {
-        const { ask } = setup()
-        expect(await ask('codex_profile_link', { path: '/home/me/.codex-work' })).toEqual({ profile: { path: '/home/me/.codex-work', label: 'Linked' } })
-        expect(await ask('codex_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
-        expect(linkCodexProfile).toHaveBeenLastCalledWith('')
-        const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-        vi.mocked(linkCodexProfile).mockImplementationOnce(() => { throw new Error('disk full') })
-        expect(await ask('codex_profile_link', { path: '/home/me/.codex-work' })).toEqual({ error: 'INTERNAL' })
-        expect(log).toHaveBeenCalledWith('[backend] dispatch codex_profile_link failed:', 'Error')
-        log.mockRestore()
-      })
-
-      it('the Claude and Codex profile requests answer OWNER_REQUIRED to a guest', async () => {
+      it('answers none of the profile requests: the accounts service has the folders linked by hand (#5896)', () => {
         const { requests } = setup()
         for (const type of ['claude_profiles_list', 'claude_profile_link', 'codex_profiles_list', 'codex_profile_link']) {
-          expect(await requests[type]!({ path: '/x' }, { local: false, owner: false })).toEqual({ error: 'OWNER_REQUIRED' })
+          expect(requests[type], type).toBeUndefined()
+          expect(MODELS_REQUESTS, type).not.toContain(type)
         }
-      })
-
-      it('claude_profiles_list: the folders this machine lists under its own machine id; a failed scan is said', async () => {
-        const { ask, core } = setup()
-        expect(await ask('claude_profiles_list', { observedPaths: ['/home/me/.claude-work', 7] })).toEqual({ profiles: [{ id: 'p', path: '/home/me/.claude-work', label: 'Claude' }] })
-        expect(listClaudeProfiles).toHaveBeenLastCalledWith(['/home/me/.claude-work'], { machineId: core.daemon.machineId() })
-        expect(await ask('claude_profiles_list')).toEqual({ profiles: [] })
-        vi.mocked(listClaudeProfiles).mockImplementationOnce(() => { throw new Error('unreadable') })
-        expect(await ask('claude_profiles_list')).toEqual({ error: 'CLAUDE_PROFILES_FAILED' })
-      })
-
-      it('claude_profile_link: links the folder and answers the profile, or why not', async () => {
-        const { ask, core } = setup()
-        expect(await ask('claude_profile_link', { path: '/home/me/.claude-work' })).toEqual({ profile: { id: 'p', path: '/home/me/.claude-work', label: 'Linked' } })
-        expect(await ask('claude_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
-        expect(linkClaudeProfile).toHaveBeenLastCalledWith('', core.daemon.machineId())
       })
     })
   })

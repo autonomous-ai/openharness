@@ -584,7 +584,22 @@ A person can have several Claude Code and Codex accounts on one computer, 32 of 
 engine's normal login. Each has a folder of its own, which the engine is given as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`:
 one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
 `accounts_remove`, to the computer's owner alone; the Desktop shows them in Settings ▸ Accounts. Removing an account
-signs a folder Harness made out with the engine's own logout. It deletes no folder. While the login shell doesn't say its
+signs a folder Harness made out with the engine's own logout, then deletes it. Each link in it goes, never what it leads
+to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions` and
+`archived_sessions`, and the conversations of agents that could not move to System default. A folder the person linked is
+never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
+Each row of `accounts_list` says which it is (`made`), so the Desktop's Remove says what goes. Every text the folder is
+listed by leaves the list, and the number of a folder Harness made is never given to another: the next account made has
+a new folder and a new id, and a request naming the removed one's id answers `NOT_FOUND`.
+`claude_profiles_list`, `claude_profile_link`, `codex_profiles_list` and `codex_profile_link` answer the computer's
+person alone, at it or at another of theirs, as `accounts_list` does: another account the computer is shared with gets
+`OWNER_REQUIRED`. A list takes the first 256 of `observedPaths`.
+`claude_profile_unlink` and `codex_profile_unlink` (`{ path }`) take a folder linked by hand off its list, for the
+computer's person alone, as `accounts_remove` is; an account's own path is refused (`ACCOUNT_FOLDER`), as it leaves only
+by Remove.
+One that stops part way stays listed (`FOLDER_NOT_REMOVED`), and can be removed again; while some of its agents are still
+to move, the next start finishes it. The Desktop and the phone say `Couldn't delete Work's folder. Close any program using it, then try again.`
+While the login shell doesn't say its
 environment, no sign-in starts in a folder the person linked (`SHELL_NOT_READ`): that one may be System default's own, and
 a login there would take the place of the person's. A folder whose disk doesn't answer within 2 s is as it was last known,
 never gone: its account reads as unknown, the account in use stays so, and a request for it answers `NOT_ANSWERING`. The
@@ -599,7 +614,7 @@ logs that an agent did. Turning it off needs no one's yes (#5953).
 | In Harness's data folder | What it holds |
 |---|---|
 | `claude-profiles/<n>`, `codex-profiles/<n>` | The folders Harness made. The engine keeps the account's settings and conversations there |
-| `cli/data/accounts.json` | The folders, the one picked, each account's name, number, place and whether it is paused, and what linked computers last said. An account is a hashed key: no email, organization or login |
+| `cli/data/accounts.json` | The folders, the one picked, each account's name, number, place and whether it is paused, what linked computers last said, and of each engine the highest number a folder Harness made has had. An account is a hashed key: no email, organization or login |
 | `cli/data/accounts-state.json` | Which accounts are at a limit, and until when |
 | `cli/data/accounts-setup/<id>.json` | Hashes of what Harness wrote in a folder it made, never the content |
 

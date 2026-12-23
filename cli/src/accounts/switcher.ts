@@ -522,7 +522,7 @@ export function createSwitcher(deps: SwitchDeps): {
       const { home: folder } = account
       // A Codex account's conversations move only while no agent that runs uses it (codexHistory.ts): this one does, on [from].
       const inUse = async (): Promise<boolean> => (await rowsOn({ ...account, home: folder }, await live())).length > 0
-      await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch, homes, inUse })
+      await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch, leaving: deps.leaving, homes, inUse })
     }
     const way = { from, to, launch }, key = await keyOf(to)
     let why: SwitchWhy = 'busy'

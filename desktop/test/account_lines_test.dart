@@ -272,6 +272,10 @@ void main() {
         await line({'error': 'SIGN_OUT_FAILED'}),
         'Work is still signed in, so it stays. Try again.',
       );
+      expect(
+        await line({'error': 'FOLDER_NOT_REMOVED'}),
+        "Couldn't delete Work's folder. Close any program using it, then try again.",
+      );
       // Agents that can't go to System default now hold it (#5895): every one, each on its own line under this one.
       expect(
         await line({

@@ -356,6 +356,10 @@ void main() {
       remove({'error': 'SIGN_OUT_FAILED'}),
       'Work is still signed in, so it stays. Try again.',
     );
+    expect(
+      remove({'error': 'FOLDER_NOT_REMOVED'}),
+      "Couldn't delete Work's folder. Close any program using it, then try again.",
+    );
     expect(remove({'error': 'INTERNAL'}), "Couldn't remove Work. Try again.");
     expect(remove({'error': 'UNREACHABLE'}), "Mac Studio isn't reachable.");
     expect(remove({'error': 'UNSUPPORTED'}), 'Update Harness on Mac Studio.');
@@ -365,7 +369,7 @@ void main() {
 
     // Its running agents move to System default, their background commands stopping as with Move all.
     const removing =
-        'Its conversations stay on disk, and a folder Harness made is signed out.';
+        'Its folder and sign-in are deleted. Its conversations stay.';
     expect(removeLine(work), removing);
     expect(
       removeLine(
@@ -518,6 +522,28 @@ void main() {
       pickUpdateLine('Mac Studio'),
       'Update Harness CLI on Mac Studio to choose an account.',
     );
+  });
+
+  // What Remove does (#5896): a folder Harness made is signed out and deleted, one the person linked keeps its files. An
+  // older CLI never says which: its row is taken as made.
+  test('Remove says what goes of a made folder and of a linked one', () {
+    EngineAccount account(Object? made) => EngineAccounts.listFrom({
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': [
+            {'id': 'system', 'state': 'in'},
+            {'id': 'work', 'name': 'Work', 'state': 'in', 'made': ?made},
+          ],
+        },
+      ],
+    }, now)!.single.accounts[1];
+    expect(
+      removeLine(account(true)),
+      'Its folder and sign-in are deleted. Its conversations stay.',
+    );
+    expect(removeLine(account(false)), 'Its files stay.');
+    expect(removeLine(account(null)), kRemoveLine);
   });
 
   // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).

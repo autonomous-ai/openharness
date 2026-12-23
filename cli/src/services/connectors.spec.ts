@@ -315,12 +315,20 @@ describe('the connectors service', () => {
     expect(Object.keys(JSON.parse(readFileSync(join(profile, '.claude.json'), 'utf8')).mcpServers)).toEqual(['linear'])
     // The default home is no profile: nothing is written there.
     expect(await ports.connectors!.syncProfileHome('claude', home)).toEqual([])
-    // A home that cannot be made: the agent launches with what it has, the log says why, and the port never fails.
+    // A home that is not there, also by a path through a file, is not made (#5896): a Remove may have just deleted it. The
+    // agent launches with what it has, the log says so naming no path, and the port never fails.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     writeFileSync(join(home, 'a-file'), '')
     try {
       expect(await ports.connectors!.syncProfileHome('claude', join(home, 'a-file', 'profile'))).toEqual([])
-      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^\[connections\] could not update a claude profile home · ENOTDIR$/))
+      expect(warn).toHaveBeenLastCalledWith('[connections] claude profile home not there · nothing written')
+      // One that is there but could not be written, as the vault's record of what it wrote can't be read: the same, and
+      // the log says why.
+      const record = join(vault.root, 'projections.json')
+      rmSync(record, { force: true })
+      mkdirSync(record)
+      expect(await ports.connectors!.syncProfileHome('claude', profile)).toEqual([])
+      expect(warn).toHaveBeenLastCalledWith('[connections] could not update a claude profile home · ConnectorError')
     } finally { warn.mockRestore() }
   })
 
