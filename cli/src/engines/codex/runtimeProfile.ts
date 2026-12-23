@@ -7,7 +7,7 @@ import type { EngineRuntime, RuntimeContext, RuntimeModelOption, RuntimeRecord, 
 import { addOption, currentPaneUi, encodeRuntimeProfile, parseVersion, record, runtimeModelLabel, stripAnsi, text, versionAtLeast } from '../kit/runtime.js'
 
 /** Persistent arrived in Codex 0.160; older transcripts and catalog fallbacks retain their existing behavior. */
-const CODEX_EFFORTS = new Set(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])
+export const CODEX_EFFORTS: ReadonlySet<string> = new Set(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'])
 const CODEX_CONTROL_MIN_VERSION: [number, number, number] = [0, 144, 0]
 
 interface CodexCacheModel {

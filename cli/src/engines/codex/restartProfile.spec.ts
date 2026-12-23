@@ -128,6 +128,9 @@ describe('what a Codex thread runs now, as its restart\'s launch words (#6038)',
     const ask = askOf(PICKS)
     const until = Date.now() + 10_000
     expect(await codexRestartArgs(ask, until, async () => false)).toBeNull()
+    // A walk that met a record, then found the file shrunk.
+    expect(await codexRestartArgs(ask, until, async (_path, _end, visit) => { visit(Buffer.from(JSON.stringify(CONTEXT)), 0); return false }))
+      .toBeNull()
     expect(await codexRestartArgs(ask, until, async () => { throw boundaryChanged() })).toBeNull()
     const other = join(dir!, 'other.jsonl')
     writeFileSync(other, lines(PICKS))
@@ -185,7 +188,9 @@ describe.runIf(process.env.RUN_PERF === '1')('the walk\'s time, warm (#6038)', (
    *  its bound. */
   const filler = (bytes: number): string => {
     const block = lines(PICKS.filter((r) => r.type !== 'turn_context' && !isSettings(r) && r.type !== 'session_meta'))
-    return block.repeat(Math.ceil(bytes / Buffer.byteLength(block))).slice(0, bytes).replace(/[^\n]*$/, '')
+    // Cut at the last whole line: a `[^\n]*$` replace on 256 MiB of multi-KB lines ran for minutes.
+    const whole = block.repeat(Math.ceil(bytes / Buffer.byteLength(block)))
+    return whole.slice(0, whole.lastIndexOf('\n', bytes - 1) + 1)
   }
   const time = async (paths: string[]): Promise<number> => {
     const start = performance.now()
