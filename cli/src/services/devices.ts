@@ -5264,9 +5264,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  its words, which a pick answers in, and the menu as read. */
   const limitMenuAsked = (questions: unknown, queued: boolean): { question: ReviewQuestion; read: LimitMenu } | undefined => {
     if (queued || (questions as unknown[]).length !== 1) return undefined
-    const { key, q, options, multi } = ((questions as unknown[])[0] ?? {}) as Record<string, unknown>
+    const { key, q, options, multi, canText } = ((questions as unknown[])[0] ?? {}) as Record<string, unknown>
     if (typeof key !== 'string' || typeof q !== 'string' || !Array.isArray(options) || !options.every((o) => typeof o === 'string')) return undefined
-    const read = limitMenu({ q, options }, Date.now())
+    const read = limitMenu({ q, options, multi, canText }, Date.now())
     return read ? { question: { key, q, options: [...options], multi: multi === true }, read } : undefined
   }
   /** The agents whose turn the core told failed before its start was told (#5343), at most FAILED_KEPT. The core tells a

@@ -58,10 +58,13 @@ const WAIT_AT = /\bcontinue automatically at (.+?)\.?$/i
 
 const plain = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
-/** The menu, or null for any other question: its question, its first row to stop, its second to wait, and at most eight. */
-export function limitMenu(question: { q: string; options: readonly string[] }, now: number,
+/** The menu, or null for any other question: its question, its first row to stop, its second to wait, and at most eight.
+ *  One that takes typed text or several rows is an agent's own (AskUserQuestion always offers `Type something.`), in
+ *  whatever words (#6018). */
+export function limitMenu(question: { q: string; options: readonly string[]; multi?: unknown; canText?: unknown }, now: number,
   offsetMin: (atMs: number) => number = localOffsetMin): LimitMenu | null {
   const { options } = question
+  if (question.multi === true || question.canText === true) return null
   if (!QUESTION.test(plain(question.q)) || options.length < 2 || options.length > ROWS_MAX) return null
   const [stop, wait, ...others] = options as [string, string, ...string[]]
   if (!STOP.test(plain(stop)) || !WAIT.test(plain(wait))) return null
@@ -71,6 +74,18 @@ export function limitMenu(question: { q: string; options: readonly string[] }, n
   const resets = when === undefined ? undefined : quotaStop(`You've hit your limit · resets ${when}`, now, offsetMin)?.resets
   const menu = { labels: { stop, wait }, others }
   return resets === undefined ? menu : { ...menu, resets }
+}
+
+/** Whether [answers] to [questions], as a dial was shown them, pick a row of the menu after its first two. A dial that picks
+ *  no menu's row (the round dial) reads the menu as the question it is, every row in it, and Harness never types one of
+ *  those rows for it: on the credits form, that row spends (#6018). */
+export function picksPastLimitMenu(questions: unknown, answers: Readonly<Record<string, string>>): boolean {
+  return Array.isArray(questions) && questions.some((asked: unknown) => {
+    const { key, q, options, multi, canText } = (asked ?? {}) as Record<string, unknown>
+    if (typeof key !== 'string' || typeof q !== 'string' || !Array.isArray(options) || !options.every((o) => typeof o === 'string')) return false
+    const labels = limitMenu({ q, options, multi, canText }, 0)?.labels, answer = answers[key]
+    return labels !== undefined && answer !== undefined && answer !== labels.stop && answer !== labels.wait
+  })
 }
 
 /** A choice's label a dial keeps (firmware HT_NEED_LABEL; noticeFrames.ts `ROW_LABEL_MAX_BYTES`, which imports this file). */
