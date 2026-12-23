@@ -19,7 +19,7 @@ const MAX_IDS = 256
 const MAX_AHEAD = 16
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
-/** The longest a stop waits for the pastes under way, all together ([SessionInputController.answerWaiting]). */
+/** The longest a stop waits for the pastes under way and the first tasks going back to their rows, all together ([SessionInputController.answerWaiting]). */
 export const ANSWER_WITHIN_MS = 1_000
 const ITEM_TTL_MS = 5 * 60_000
 // The window for an engine that declares none of its own (engines/submissionPolicies.ts declares Claude
@@ -197,6 +197,8 @@ interface UnderWay {
   session: RegisteredSession
   content: string
   receipt?: MessageReceipt
+  /** The agent's first task ([submitFirstTask]). */
+  first?: true
   /** Its last try at the pane, still running or ended. None yet, or one that typed nothing: the message only waits. */
   paste?: Promise<boolean | TerminalActionResult>
 }
@@ -399,7 +401,7 @@ function typedIn(delivery: boolean | TerminalActionResult): boolean {
 }
 
 /** Whether a stop answers a message ([SessionInputController.answerWaiting]): a person's has a receipt and a delivery its id.
- *  Not a teammate's, whose mailbox takes it back; an agent's first task has neither, and its row keeps it. */
+ *  Not a teammate's, whose mailbox takes back one it hears nothing of; an agent's first task has neither, and waits on its row. */
 function stopAnswers(deliveryId: string | undefined, receipt: MessageReceipt | undefined): boolean {
   return deliveryId === undefined ? receipt !== undefined : !deliveryId.startsWith('team:')
 }
@@ -603,9 +605,10 @@ export class SessionInputController {
    * it was typed ([InputState.firstTaskDropped]) is not typed: its row lets it go.
    */
   submitFirstTask(id: string, task: string): void {
-    if (this.stopping) return
     const session = this.controlSession(id)
     if (!session) return
+    // Off its row already, which says it is typed: back there, or the next daemon would never type it.
+    if (this.stopping) { void this.untypeFirstTask(id, session.agentId, task); return }
     const state = this.state(id)
     if (state.firstTaskDropped) {
       state.firstTaskDropped = false
@@ -1068,6 +1071,7 @@ export class SessionInputController {
         if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, GONE)
         return Promise.resolve()
       }
+      state.underWay = { session: current, content, receipt, first }
       return this.inject(sessionId, current, content, deliveryId, receipt, firstPaste)
     }
     const running = state.writes ? state.writes.then(write, write) : write()
@@ -1093,9 +1097,10 @@ export class SessionInputController {
    * Every other guard still applies: another writer holding the lock, a submit awaiting confirmation, a
    * settling turn, or queued messages all still refuse; queued ones not while the message ahead of them waits for
    * its pane to be able to send (`paneWait`), nor while a first task not typing yet does ([heldBehindFirstTask]), typed
-   * nowhere yet.
+   * nowhere yet. None once the daemon stops: a paste may be under way, and what waited is answered as never typed.
    */
   acquireControl(sessionId: string, opts?: { forAnswer?: boolean }): (() => void) | null {
+    if (this.stopping) return null
     const session = this.controlSession(sessionId)
     if (!session) return null
     // Not while the agent changes host: what the holder typed would reach the pane being replaced. Refused
@@ -1437,7 +1442,7 @@ export class SessionInputController {
 
   /**
    * The daemon stops, or restarts for an update: whoever sent a message not yet taken hears what became of it, once, before
-   * anything is closed (#6058). Resolves within ANSWER_WITHIN_MS, and at once with nothing being pasted.
+   * anything is closed (#6058). Resolves within ANSWER_WITHIN_MS, and at once with nothing to wait for.
    */
   answerWaiting(): Promise<void> {
     return this.answering ??= this.answerAll()
@@ -1446,7 +1451,9 @@ export class SessionInputController {
   /**
    * Every agent's state goes first, so that no loop still waiting types, presses or says anything more. Then each message:
    * refused, only while nothing of it was typed; in the prompt, its Enter held back; else unknown, and kept as words left in
-   * the box. What is being pasted is waited for: until it ends, it is none of the three.
+   * the box. What is being pasted is waited for: until it ends, it is none of the three. A teammate's mailbox hears of one that
+   * was typed, or may have been, as it does of any: told nothing, it hands the message to the next daemon, typed twice. A first
+   * task of which nothing was typed goes back to its row, for the next daemon to type.
    */
   private async answerAll(): Promise<void> {
     this.stopping = true
@@ -1458,29 +1465,40 @@ export class SessionInputController {
       refused++
       this.rejectHeldMessage(sessionId, deliveryId, receipt, 'restarting')
     }
-    const pastes: Array<(late: Promise<null>) => Promise<void>> = []
+    const waits: Array<(late: Promise<null>) => Promise<unknown>> = []
     for (const [sessionId, state] of states) {
       const { underWay } = state
       // The delivery being written is not the message that awaits its turn.
       const deliveryId = underWay && state.deliveryId
       if (underWay) state.deliveryId = undefined
       if (this.answerTyped(sessionId, state)) unknown++
+      // Null once the person stopped it: it is typed nowhere then.
+      const row = state.firstTaskRow
+      const giveBack = (late: Promise<null>): Promise<unknown> =>
+        Promise.race([this.untypeFirstTask(sessionId, this.controlSession(sessionId)?.agentId ?? sessionId, row!), late])
+      if (row !== null && (state.firstTaskAhead || (underWay?.first && !underWay.paste))) waits.push(giveBack)
       if (underWay && !underWay.paste) refuse(sessionId, deliveryId, underWay.receipt)
       for (const item of state.held) if (!item.cancelled) refuse(sessionId, item.deliveryId, item.receipt)
       for (const item of state.queue) refuse(sessionId, item.deliveryId, item.receipt)
-      if (underWay?.paste) pastes.push(async (late) => {
-        const { session, content, receipt, paste } = underWay
+      if (underWay?.paste) waits.push(async (late) => {
+        const { session, content, receipt, first, paste } = underWay
+        const team = deliveryId?.startsWith('team:') === true
         const result = await Promise.race([paste!.catch(() => null), late])
         if (result !== null && enterWithheldReason(result)) {
           this.deps.left?.stop(session.agentId)
+          if (team) this.delivery(sessionId, deliveryId, 'queued', 'enter_withheld')
           if (!stopAnswers(deliveryId, receipt)) return
           inPrompt++
           const words = messageStillWaitsText(session.engine)
           this.delivery(sessionId, deliveryId, 'unknown', 'enter_withheld')
           receipt?.('withheld', words)
           this.deps.onError(sessionId, words)
-        } else if (result !== null && !typedIn(result)) refuse(sessionId, deliveryId, receipt)
-        else {
+        } else if (result !== null && !typedIn(result)) {
+          refuse(sessionId, deliveryId, receipt)
+          if (first && row !== null) await giveBack(late)
+        } else {
+          if (result !== null) this.delivery(sessionId, deliveryId, 'delivered')
+          else if (team) this.delivery(sessionId, deliveryId, 'unknown', 'dispatch_ambiguous')
           state.deliveryId = deliveryId
           state.awaitingContent = content
           state.awaitingReceipt = receipt
@@ -1489,10 +1507,10 @@ export class SessionInputController {
         }
       })
     }
-    if (pastes.length) {
+    if (waits.length) {
       let timer: NodeJS.Timeout | undefined
       const late = new Promise<null>((resolve) => { timer = setTimeout(resolve, ANSWER_WITHIN_MS, null) })
-      await Promise.all(pastes.map((answer) => answer(late)))
+      await Promise.all(waits.map((wait) => wait(late)))
       clearTimeout(timer)
     }
     if (refused + inPrompt + unknown) console.log(`[inject] stopping · refused=${refused} · in_prompt=${inPrompt} · unknown=${unknown}`)
@@ -1657,7 +1675,6 @@ export class SessionInputController {
   private async inject(sessionId: string, session: RegisteredSession, content: string, deliveryId?: string, receipt?: MessageReceipt, firstPaste?: number): Promise<void> {
     if (this.refuseHeldMessage(sessionId, deliveryId, receipt)) return
     const state = this.state(sessionId)
-    state.underWay = { session, content, receipt }
     if (!deliveryId) {
       // A local submission keeps its original scheduling. Overlap removes our ability
       // to attribute a later terminal turn to the lamp; it must not block local input.

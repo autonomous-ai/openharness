@@ -264,7 +264,10 @@ export function sessionInputDeps(
     submission: deps.submission,
     getSession: (id) => resolve(id),
     onDelivery: (event) => {
-      device()?.delivery(event)
+      // One listener's failure is its own: its throw kept a stop from answering every message behind this one (#6058).
+      try { device()?.delivery(event) } catch (error) {
+        console.warn(`[inject] ${sid(event.sessionId)} delivery not told to the device · ${errorKind(error)}`)
+      }
       deliveries.settled(event)
     },
     beforeTeamWrite: async (session) => (await readTeamHold(deps, session)).hold,
