@@ -348,7 +348,7 @@ describe('what is done here and still there', () => {
     await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     expect(await copying).toMatchObject({ ok: true })
-    expect(logged[1]).toMatch(/ · 1 not removed$/)
+    expect(logged.at(-1)).toMatch(/ · 1 not removed$/)
   })
 
   it('and is gone by then is no failure', async () => {
@@ -499,7 +499,7 @@ describe('a disk that does not answer', () => {
       await late()
       expect(await copying).toEqual({ ok: false, why: 'failed' })
       expect([silentDisk.asked.length, parts.begun]).toEqual([1, []])
-      expect(logged).toEqual([expect.stringMatching(/^\[accounts\] session not copied \(ETIMEDOUT\) · \d+ ms$/)])
+      expect(logged).toEqual([expect.stringContaining('disk given up on'), expect.stringMatching(/^\[accounts\] session not copied \(ETIMEDOUT\) · \d+ ms$/)])
     })
 
   it('holds no other copy', async () => {
