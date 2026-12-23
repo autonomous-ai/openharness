@@ -376,7 +376,7 @@ void main() {
       expect(of('working'), "Fix the login is working. Try when it's done.");
       expect(
         of('asks'),
-        'Fix the login waits on a choice in its terminal. Answer it first.',
+        'Fix the login is asking you something. Answer it first.',
       );
       expect(of('signed_out'), 'System default is signed out.');
       expect(of('draft'), 'Fix the login: Send or clear your text first.');
@@ -627,11 +627,11 @@ void main() {
       () {
         expect(
           line(AgentAccountShow.waiting, asks: true),
-          "Switches to Work once its terminal's choice is answered",
+          'Switches to Work once you answer',
         );
         expect(
           line(AgentAccountShow.waiting, to: null, toId: null, asks: true),
-          "Switches once its terminal's choice is answered",
+          'Switches once you answer',
         );
         // Of no other state is that the line.
         expect(line(AgentAccountShow.moving, asks: true), 'Switching to Work…');
@@ -699,8 +699,7 @@ void main() {
               'This conversation is open somewhere else. Close it first.',
           SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
           SwitchWhy.busy: 'The agent is still working. Try again.',
-          SwitchWhy.asks:
-              'The agent waits on a choice in its terminal. Answer it first.',
+          SwitchWhy.asks: 'The agent is asking you something. Answer it first.',
           SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
           SwitchWhy.disk: 'Not enough disk space to switch',
           SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
@@ -794,7 +793,7 @@ void main() {
   // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).
   test('why an agent stayed, in a few words', () {
     expect(stayedWhy(SwitchWhy.busy, 'Work'), 'Still working');
-    expect(stayedWhy(SwitchWhy.asks, 'Work'), 'Waits on a choice');
+    expect(stayedWhy(SwitchWhy.asks, 'Work'), 'Asking you');
     expect(stayedWhy(SwitchWhy.notReady, 'Work'), 'Not ready just now');
     expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
     expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");

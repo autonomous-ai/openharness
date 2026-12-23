@@ -763,8 +763,7 @@ void main() {
   group('a switch that waits while the agent asks', () {
     const waiting = {'show': 'waiting', 'from': 'default', 'to': 'work'};
     const onTurn = 'Switches to Work when this turn ends | Now | Cancel';
-    const onChoice =
-        "Switches to Work once its terminal's choice is answered | Now | Cancel";
+    const onChoice = 'Switches to Work once you answer | Now | Cancel';
 
     testWidgets('says so as a menu opens, and no more once it is answered', (
       tester,
@@ -823,7 +822,7 @@ void main() {
     await pane.frame(_refused('asks', stop: 'stop-1'));
     expect(
       pane.shown,
-      'The agent waits on a choice in its terminal. Answer it first. | Switch to Work | Not now',
+      'The agent is asking you something. Answer it first. | Switch to Work | Not now',
     );
     await pane.tap('Switch to Work');
     expect(pane.computer.switches, hasLength(2));

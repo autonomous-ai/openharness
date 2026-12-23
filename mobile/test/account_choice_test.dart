@@ -365,12 +365,11 @@ void main() {
 
   // It waits on the person, not on the turn, for as long as the question is open (#6023).
   testWidgets(
-    'a switch that waits says it waits on a choice while the agent asks',
+    'a switch that waits says it waits for an answer while the agent asks',
     (tester) async {
       final page = _Page(tester);
       const onTurn = 'Switches to Work when this turn ends | Now | Cancel';
-      const onChoice =
-          "Switches to Work once its terminal's choice is answered | Now | Cancel";
+      const onChoice = 'Switches to Work once you answer | Now | Cancel';
       await page.open(choiceState);
       await page.frame({...choiceState, 'show': 'waiting'});
       expect(page.shown, onTurn);
@@ -409,7 +408,7 @@ void main() {
     await page.frame({...choiceState, 'show': 'refused', 'why': 'asks'});
     expect(
       page.shown,
-      'The agent waits on a choice in its terminal. Answer it first. | Switch to Work | Not now',
+      'The agent is asking you something. Answer it first. | Switch to Work | Not now',
     );
     await page.tap('Switch to Work');
     expect(page.sent.single['action'], 'switch');
