@@ -794,7 +794,8 @@ export class SessionInputController {
    * Whether the box let go of a teammate's message, the last of [InputState.teamUnread], whose Enter a Stop held back. What a Stop does
    * with the box is each engine's own: it may put what it had queued in that one's place, clear it, or leave it there. So once the key is
    * in the box is asked. The others queued before it are then kept as they were; still there, or with nothing to say so, it is kept as
-   * the box shows it, for the next message to send first.
+   * the box shows it, for the next message to send first. So it is with no key in, unasked: held back for good, though nothing was
+   * stopped, it had every message after it wait for the person's hand.
    */
   private async letGoAtStop(state: InputState, agentId: string, current: () => boolean): Promise<boolean> {
     const left = this.deps.left!
@@ -812,7 +813,13 @@ export class SessionInputController {
         await new Promise<void>((resolve) => { state.afterCancel.writes.push(resolve) })
         since = now()
       }
-      if (!state.attempt?.keyIn || !stands()) return false
+      if (!stands()) return false
+      if (!state.attempt?.keyIn) {
+        // Nothing moved: it is alone in the box, and those queued before it wait in the engine still, for a later Stop to put back.
+        state.teamUnread = state.teamUnread.slice(0, -1)
+        left.back(state.teamSession!, [text!], text)
+        return false
+      }
       held = await left.holds(agentId, state.teamUnread)
       if (!stands()) return false
     } while (held?.length !== 0 && (state.cancelling || now() - since < (held ? STOP_DRAWN_MS : STOP_UNREAD_MS)))
