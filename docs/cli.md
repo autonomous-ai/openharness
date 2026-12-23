@@ -338,7 +338,7 @@ in the same pane and conversation, as the person's own [switch](#accounts) does.
 when its turn ends, and then tells it to go on. Nothing asks the person first: Claude Code and Codex run both commands and
 both tools without a question. Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account. A Codex
 agent goes on in the same conversation, which is one file under every account; when Codex refuses it there, it goes back to
-the account it was on (`went_back`).
+the account it was on: `lab_refused` for another account's conversation, `went_back` for one open in another app.
 
 An agent that works is moved when its turn ends, within 30 minutes, and an answer comes within 25 s: `harness wait` says how
 it ended. One that waits on a choice in its terminal is moved once the person answers it, and the line says so.
