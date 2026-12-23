@@ -4745,6 +4745,71 @@ describe('a question read of an agent at its account\'s limit (#5661)', () => {
   })
 })
 
+// A dial that does not pick a menu's row (the round dial) reads Claude Code's usage-limit menu as the question it is, every
+// row in it. Harness never types a row after its first two (#6018): on the credits form, that row spends from the dial.
+describe("Claude Code's usage-limit menu answered as a question on a dial (#6018)", () => {
+  const Q = 'What do you want to do?'
+  const STOP = 'Stop and wait for limit to reset', WAIT = 'Wait here, then continue automatically at Dec 26 at 8am'
+  const MENU = [{ key: Q, q: Q, options: [STOP, WAIT, 'Switch to usage credits'], multi: false }]
+  /** An agent's own question in the menu's very words: it takes typed text, so it is no menu. */
+  const OWN = [{ ...MENU[0], canText: true }]
+
+  async function asked(questions: unknown) {
+    const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true }))
+    const c = await connect(makeHost({ answerReviewed }))
+    onTestFinished(() => c.session.stop())
+    c.port.say({ t: 'hello', product: 'harness', mac: 'aa:bb' })
+    await vi.waitFor(() => expect(c.port.types()).toContain('agents.end'))
+    await c.session.question('a1', 'm1', questions)
+    return { ...c, answerReviewed }
+  }
+  async function reviewed(questions: unknown) {
+    const c = await asked(questions)
+    c.port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+    await vi.waitFor(() => expect(c.port.types()).toContain('question.state'))
+    const { token } = c.port.sent.find((m) => m.t === 'question.state')!
+    const send = async (choices: unknown) => {
+      const had = c.port.sent.filter((m) => m.t === 'answer.receipt').length
+      c.port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token, choices })
+      await vi.waitFor(() => expect(c.port.sent.filter((m) => m.t === 'answer.receipt').length).toBe(had + 1))
+      return c.port.sent.findLast((m) => m.t === 'answer.receipt')!
+    }
+    return { ...c, send }
+  }
+
+  it('reviewed: its third row is refused and sends the person to the computer; its first is answered after it', async () => {
+    const { send, answerReviewed } = await reviewed(MENU)
+    expect(await send([4])).toMatchObject({ ok: false, error: 'Choose on your computer.' })
+    expect(answerReviewed).not.toHaveBeenCalled()
+    expect(await send([1])).toMatchObject({ ok: true })
+    expect(answerReviewed.mock.calls).toEqual([[expect.objectContaining({ answers: { [Q]: STOP }, selections: { [Q]: [STOP] } })]])
+  })
+
+  it('as an answer: its third row is refused, and its first two go', async () => {
+    const { port, host } = await asked(MENU)
+    port.say({ t: 'answer', agentId: 'a1', requestId: 'm1', answers: { [Q]: 'Switch to usage credits' } })
+    await vi.waitFor(() => expect(port.types()).toContain('toast'))
+    expect(host.answer).not.toHaveBeenCalled()
+    port.say({ t: 'answer', agentId: 'a1', requestId: 'm1', answers: { [Q]: WAIT } })
+    await vi.waitFor(() => expect(host.answer).toHaveBeenCalledWith('a1', 'm1', { [Q]: WAIT }))
+  })
+
+  // The core reads an answer under a key it was not asked with by its place, and one in other case or spacing by its words
+  // (lib/questionController.ts pickAnswer): either is the menu's answer.
+  it.each(['Which one?', 'what do you want to do?'])('as an answer under the key %j: its third row is refused', async (key) => {
+    const { port, host } = await asked(MENU)
+    port.say({ t: 'answer', agentId: 'a1', requestId: 'm1', answers: { [key]: 'Switch to usage credits' } })
+    await vi.waitFor(() => expect(port.types()).toContain('toast'))
+    expect(host.answer).not.toHaveBeenCalled()
+  })
+
+  it("an agent's own question in the same words is answered on any row", async () => {
+    const { send, answerReviewed } = await reviewed(OWN)
+    expect(await send([4])).toMatchObject({ ok: true })
+    expect(answerReviewed.mock.calls).toEqual([[expect.objectContaining({ answers: { [Q]: 'Switch to usage credits' } })]])
+  })
+})
+
 // An agent that stopped mid-turn with no end is a Needs you row; a dial older than `needs` is told it as one failed turn
 // in the row's words (#5545).
 describe('stoppedMidTurn', () => {
