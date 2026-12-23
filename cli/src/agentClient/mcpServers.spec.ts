@@ -37,6 +37,16 @@ describe('harness mcp-servers (#1872)', () => {
     expect(run(['list'], { CODEX_THREAD_ID: 't' }).code).toBe(0)
   })
 
+  it('says the agent it refuses and each server field as they are, its fields apart by tabs: no bidi override, no zero-width mark (#6008)', () => {
+    const tried = run(['add', 'lamp', '--', 'lamp-mcp'], { AI_AGENT: 'sp\u202Eare\u200B' })
+    expect(tried.err).toMatch(/may not change this machine's MCP servers/)
+    expect(tried.err).not.toMatch(/[\u200B\u202E]/)
+    // Its name, engines and projects are plain words (lib/machineMcp.ts); its command and arguments are any text.
+    const added = run(['add', 'lamp', '--', 'lamp\u200B-mcp', '--lamp\u202E', 'x\ty'])
+    expect(added.code).toBe(0)
+    expect(run([], {}, added.dataDir).out).toBe('lamp\tlamp-mcp --lamp x y\tengines claude,codex\tprojects every folder')
+  })
+
   it('refuses what it cannot keep, and says the usage for what it cannot read', () => {
     expect(run(['add', 'harness', '--', 'x']).err).toMatch(/not harness/)
     expect(run(['add', 'lamp', '--engine', 'hermes', '--', 'x']).err).toBe('hermes: this Harness attaches machine MCP servers to claude and codex only, so far.')

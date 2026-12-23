@@ -57,6 +57,12 @@ describe('harness computer-use', () => {
     expect(run([], { env: { CLAUDECODE: '1' } })).toBe(0)
   })
 
+  it('names the agent it refuses as it is: no bidi override, no zero-width mark (#6008)', () => {
+    expect(run(['on'], { env: { AI_AGENT: 'sp\u202Eare\u200B' } })).toBe(5)
+    expect(lines.err.join('\n')).toMatch(/may not turn computer use on or off/)
+    expect(lines.err.join('\n')).not.toMatch(/[\u200B\u202E]/)
+  })
+
   it('says a computer without them has none', () => {
     expect(run(['on'], { exists: () => false })).toBe(1)
     expect(lines.err.join('\n')).toContain('Harness OS')

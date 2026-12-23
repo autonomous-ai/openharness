@@ -154,6 +154,15 @@ describe('harness settings', () => {
     expect(d.err).toEqual(['Sign in to Harness to change this.'])
   })
 
+  it('says the service\'s words as they are: no bidi override, no zero-width mark (#6008)', async () => {
+    const said = 'Sign in\u202E to Harness\u200B to change this.'
+    const signedOut = daemon(() => ({ status: 409, body: { error: { code: 'SIGNED_OUT', message: said } } }))
+    expect(await signedOut.run('agent-messages', 'on')).toBe(1)
+    const notWritten = daemon(() => ({ status: 200, body: { ...OFF, signedIn: true } }), {}, async () => ({ error: 'NOT_WRITTEN', message: said }))
+    expect(await notWritten.run('switch-accounts', 'off')).toBe(1)
+    expect([...signedOut.err, ...notWritten.err]).toEqual(['Sign in to Harness to change this.', 'Sign in to Harness to change this.'])
+  })
+
   it('refuses what it does not know with the usage, and prints it for --help', async () => {
     const d = daemon(() => ({ status: 200, body: OFF }))
     expect(await d.run('nope', 'on')).toBe(2)

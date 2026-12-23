@@ -390,6 +390,15 @@ describe('harness new: the daemon', () => {
     expect(JSON.parse(d.out[0]!)).toMatchObject({ ok: true, machineId: 'm1', agent: { id: 'a2' } })
   })
 
+  it('says a shared machine\'s label and the daemon\'s name and folder as they are: no bidi override, no zero-width mark (#6008)', async () => {
+    const created = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a9b8c7d6e5', name: 'sp\u202Eare\u200B', project: { cwd: '/work/\u202Erepo' } } } : null)
+    const d = deps(['claude', '--machine', 'm1', 'scratch'], created, { listMachines: async () => [
+      { machineId: 'm1', label: 'Mac\u202E mini\u200B', status: 'online', current: false, sharedBy: 'Kim' }, { machineId: 'm2', label: 'MacBook Pro', status: 'online', current: true }] })
+    await newCommand(d)
+    expect(d.out[0]).toBe('Created spare on Mac mini in /work/repo.')
+    for (const line of [...d.out, ...d.err]) expect(line).not.toMatch(/[\u200B\u202E]/)
+  })
+
   it('tells a person or a program that started one on another machine how to read it and wait for it from here', async () => {
     // The lamp (lamp-4ace, 2026-10-14 21:36), a program outside Harness: `harness new claude @office lamp-first-task`
     // told it only ⌘O, and `show` and `wait` without the machine looked on the lamp alone.
