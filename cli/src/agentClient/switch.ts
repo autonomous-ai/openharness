@@ -118,6 +118,8 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
   LAB_REFUSED: ({ engine, to, back }) => to && `${engine} can't continue this conversation on ${to}. Go back: ${back}`,
   BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
+  // The person, never the agent that reads this: a limit's menu can hold a paid choice.
+  ASKS: ({ name }) => notSwitched(name, 'it waits on a choice in its terminal. Ask the person to answer it.'),
   WAITED: ({ name }) => notSwitched(name, "its turn didn't end in 30 minutes. Try again."),
   DISK: ({ name }) => notSwitched(name, 'not enough disk space to switch.'),
   OTHER_COPY: ({ name, to }) => to && notSwitched(name, `${to} already has another copy of this conversation.`),
@@ -227,7 +229,9 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
       return { ...its, result: 'waiting', line: `Switches to ${account} when this turn ends, in the same conversation. Then you are told to go on.` }
     }
     switch (state) {
-      case 'waiting': return { ...its, result: 'waiting', next, line: `${called} switches to ${account} when its turn ends, within 30 minutes. ${hear}` }
+      case 'waiting': return { ...its, result: 'waiting', next, line: answer.asks === true
+        ? `${called} waits on a choice in its terminal. It switches to ${account} once the person answers it, within 30 minutes. ${hear}`
+        : `${called} switches to ${account} when its turn ends, within 30 minutes. ${hear}` }
       case 'moving': return { ...its, result: 'switching', next, line: `${called} is still switching to ${account}. ${hear}` }
       case 'done': {
         const stopped = stoppedIn(answer)

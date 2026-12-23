@@ -121,12 +121,12 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     const no = await switcher.check(row, to, mayEnd, by)
     if (no) return refusal(its, no.why, { resetsAt: no.until, commands: no.commands })
     // The queue may be busy with another agent, so it is asked here whether this one waits.
-    const waits = self || ['working', 'asks'].includes((await door.look(row)).state)
+    const doing = self ? 'working' : (await door.look(row)).state, waits = doing === 'working' || doing === 'asks'
     if (signal.aborted) return null
     const taken = switcher.ask({ row, stop: null, ...want })
     if ('error' in taken) return { ...taken, ...both }
     going(its)
-    return waits && !hurried ? { state: 'waiting', ...both } : null
+    return waits && !hurried ? { state: 'waiting', ...both, ...(doing === 'asks' ? { asks: true } : {}) } : null
   }
 
   function refusal(its: Going, why: SwitchWhy, { resetsAt, commands }: { resetsAt?: number; commands?: number }): Answer {
@@ -213,6 +213,7 @@ const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
   disk: () => 'not enough disk space to switch',
   two_panes: () => 'this conversation is open in another pane',
   busy: (to) => `the switch to ${to} did not go through`,
+  asks: () => 'a choice was open in this terminal',
   history_apart: (to) => `${to} keeps its history on another disk`,
   not_ready: (to) => `the switch to ${to} couldn't be made just now`,
   paused: (to) => `${to} is paused`,

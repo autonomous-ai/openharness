@@ -1476,19 +1476,25 @@ describe('an account removed, with agents on it', () => {
     go()
   })
 
-  it.each<[string, Look, string]>([
+  it.each<[string, Look | Error, string]>([
     ['began a turn, and waits for its end', { state: 'working', dialog: null, commands: 0 }, 'working'],
     ['asks, and waits for its answer (#6023)', { state: 'asks', dialog: null, commands: 0 }, 'asks'],
+    ["waits, and can't be looked at by then", new Error('planted'), 'working'],
     ['is still being restarted', IDLE, 'unsure'],
   ])('one whose switch is not over in 2 minutes stops it: it %s', async (_, after, why) => {
-    let clock = Date.now()
+    let clock = Date.now(), reads = 0
     const first = onWork('one', { active: true }), second = onWork('second', { active: true })
     service = started({
       now: () => clock, rows: async () => all,
       door: {
         ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, signInStands: async () => 'none', endSignIn: async () => {},
         // The second is idle as it is checked, and then as its own switch says.
-        look: async ({ agentId }) => agentId === 'second' && restarts.length ? after : IDLE,
+        look: async ({ agentId }) => {
+          if (agentId !== 'second' || !restarts.length) return IDLE
+          // It works as its switch comes to it, and is read once more for why it waits.
+          if (after instanceof Error && reads++) throw after
+          return after instanceof Error ? { ...IDLE, state: 'working' } : after
+        },
         settled: async () => IDLE,
         restart: async ({ row, home: to, sessionId }) => {
           restarts.push([row.agentId, to])

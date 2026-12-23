@@ -56,6 +56,8 @@ export interface SwitchDeps {
   /** That agent's `state` is another. */
   changed(agentId: string): void
   ended(engine: AccountEngine, by: SwitchBy, end: SwitchEnd, refused?: SwitchWhy): void
+  /** An agent at its limit stands at a menu that no form knows (limitMenu.ts), told once a stop. */
+  unknownMenu(): void
   /** The background commands the agent of [row] runs now, and later how many of those still run. Null: that can't be told. */
   background(row: AgentView): Promise<Background | null>
   /** What an agent that asked for itself is told when it stays on [from], as it was not switched to [to] for that reason.
@@ -132,6 +134,8 @@ interface Job {
   parked?: boolean
   /** Why it was parked last. */
   waitsOn?: WaitsOn
+  /** Its time is over, and its agent is looked at for why. */
+  due?: boolean
   /** Ends the follow of its agent's looks while it is parked. */
   following?: AbortController
   /** Something of its agent changed since it was last looked at: it is to be looked at again. */
@@ -279,6 +283,8 @@ export function createSwitcher(deps: SwitchDeps): {
   const restarted = new Map<string, number>()
   /** The Now of each agent that is being written. */
   const hurrying = new Map<string, Promise<'ok' | 'NOT_FOUND'>>()
+  /** The stops whose menu no form knew, each told of once. */
+  const unknownAt = new Set<string>()
   let running = false
   let timer: NodeJS.Timeout | undefined
   /** The copy under way: one at a time, as two at once can share a file (copy.ts). */
@@ -384,9 +390,10 @@ export function createSwitcher(deps: SwitchDeps): {
     jobs.delete(agentId)
     show(job.record, state)
     const its = states.get(agentId), why = state?.why
-    // It stays in another conversation, where that message is at work yet.
+    // The turn it works or asks in is still to end, and that end takes nothing off: the line's button is for then.
+    // Or it stays in another conversation, where that message is at work yet.
     // Or the end of the turn its Esc stopped is still to be heard of.
-    if (its) its.awaits = why === 'busy' || why === 'waited' || state?.show === 'refused' && why === 'unsure' && job.told === job.turns
+    if (its) its.awaits = why === 'busy' || why === 'asks' || why === 'waited' || state?.show === 'refused' && why === 'unsure' && job.told === job.turns
       || state?.show === 'moved' && job.pressed === job.turns
     log(`[accounts] ${engine} switch · ${by} · ${end}${state?.why ? ` · ${state.why}` : ''}`)
     if (!open) {
@@ -411,23 +418,38 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The one timer of those that wait: it ends the first whose time is over. */
   function arm(): void {
     clearTimeout(timer)
-    const waiting = [...jobs.values()].filter(({ parked }) => parked), until = ({ asked }: Job): number => asked + WAIT_MS
+    const waiting = [...jobs.values()].filter(({ parked, due }) => parked && !due), until = ({ asked }: Job): number => asked + WAIT_MS
     if (!waiting.length) return
     timer = setTimeout(() => {
       for (const job of waiting) if (job.parked && until(job) <= now()) {
-        job.parked = false
-        void end(job, refused(job, 'waited'))
+        job.due = true
+        void overdue(job)
       }
       arm()
     }, Math.max(0, Math.min(...waiting.map(until)) - now()))
   }
+
+  /** Ends [job], whose time is over, for what its agent does now: it may have begun to ask since it was parked, or been
+   *  answered. A turn that ends as it is looked at, a Now or a cancel goes first. */
+  async function overdue(job: Job): Promise<void> {
+    const why = await asksNow(job) ? 'asks' : 'waited'
+    if (!job.parked) return
+    job.parked = false
+    return end(job, refused(job, why))
+  }
+
+  /** Whether the agent waits on the person's answer now. One that can't be looked at isn't known to. */
+  const asksNow = ({ row }: Job): Promise<boolean> => door.look(row).then(({ state }) => state === 'asks', (error: unknown) => {
+    log(`[accounts] ${row.engine} switch · not looked at · ${errorKind(error)}`)
+    return false
+  })
 
   /** It is looked at again, in its place in the queue. */
   function wake(job: Job): void {
     job.stirred = true
     job.following?.abort()
     if (!job.parked) return
-    job.parked = false
+    job.parked = job.due = false
     arm()
     deps.changed(job.record.agentId)
     enqueue(job)
@@ -558,7 +580,7 @@ export function createSwitcher(deps: SwitchDeps): {
         await here(job)
         throw refused(job, 'went_back')
       }
-      why = end.refused === 'draft' || end.refused === 'commands' ? end.refused : 'busy'
+      why = end.refused === 'draft' || end.refused === 'commands' || end.refused === 'asks' ? end.refused : 'busy'
       if (end.refused === 'draft' || end.refused === 'changed') await typed(job)
     }
     throw refused(job, why)
@@ -580,7 +602,7 @@ export function createSwitcher(deps: SwitchDeps): {
       // It was told already that it stays.
       if (!named || said) throw new Over('refused', null)
       // One that was copying had seen its turn end: it is no longer busy, and it may be asked for again.
-      if (now() - at >= WAIT_MS) throw refused(job, step === 'waiting' ? 'waited' : 'not_ready')
+      if (now() - at >= WAIT_MS) throw refused(job, step === 'copying' ? 'not_ready' : await asksNow(job) ? 'asks' : 'waited')
       return move(job)
     }
     if (!from || !to) throw refused(job, 'unsure')
@@ -854,7 +876,7 @@ export function createSwitcher(deps: SwitchDeps): {
     job.stirred = job.away = false
     await here(job)
     const { row } = job
-    await door.closeLimitMenu(row)
+    await closeMenu(job)
     const doing = async (): Promise<Look | null> => {
       const look = named && turns === seen ? await door.look(row) : null
       // It stands at its limit, or its turn is over: it only has to come to rest. Or the core has only just started.
@@ -866,7 +888,7 @@ export function createSwitcher(deps: SwitchDeps): {
       look = await doing()
     }
     // The limit's menu can be drawn after the first try to close it, as when a message met the limit as well.
-    if (look?.state === 'asks' && look.dialog === null && await door.closeLimitMenu(row)) look = await doing()
+    if (look?.state === 'asks' && look.dialog === null && await closeMenu(job)) look = await doing()
     job.gone.signal.throwIfAborted()
     if (named && job.record.now && (look?.state === 'working' || look?.state === 'asks')) look = await stopTurn(job, look.state)
     const state = look?.state ?? 'working'
@@ -876,14 +898,14 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     if (state === 'draft') throw refused(job, 'draft')
     if (state !== 'idle') {
-      // It doesn't come to rest, or it is no longer the agent of that row. At work it is busy; one whose screen can't be told
-      // is not, and another try may read it (#5993).
+      // It doesn't come to rest, or it is no longer the agent of that row. At work it is busy; one that asks
+      // waits on the person (#6023), and one whose screen can't be told may be read by another try (#5993).
       await here(job)
       const last = look ?? await door.look(job.row).catch((error: unknown) => {
         log(`[accounts] ${job.record.engine} switch · not looked at · ${errorKind(error)}`)
         return null
       })
-      throw refused(job, last?.state === 'working' || last?.state === 'asks' ? 'busy' : 'not_ready')
+      throw refused(job, last?.state === 'working' ? 'busy' : last?.state === 'asks' ? 'asks' : 'not_ready')
     }
     job.rested = now()
     if (look && look.commands > mayEnd) {
@@ -893,9 +915,26 @@ export function createSwitcher(deps: SwitchDeps): {
     }
   }
 
+  /** Closes the limit's menu, and says whether it did. At a stop a menu there that no form knows is told of, once a stop: more
+   *  than one switch can meet it. Away from one it may be any menu of the engine's. */
+  async function closeMenu({ row, stop: its }: Job): Promise<boolean> {
+    const menu = await door.closeLimitMenu(row)
+    if (menu !== 'unknown') return menu === 'closed'
+    const stop = its ?? await lastTurn(row).then(standsAt).catch((error: unknown) => {
+      log(`[accounts] ${row.engine} turn not read · ${errorKind(error)}`)
+      return null
+    })
+    if (!stop || unknownAt.has(stop.id)) return false
+    unknownAt.add(stop.id)
+    if (unknownAt.size > STATES_MAX) unknownAt.delete(unknownAt.values().next().value!)
+    log(`[accounts] ${row.engine} limit menu · not known`)
+    deps.unknownMenu()
+    return false
+  }
+
   /** The person said Now: Esc stops the agent's turn, once, and the agent at rest is moved. Not when more background commands run
    *  than they were told of, nor when the pane didn't take it: it waits for the turn again, and its row says why. Still at work
-   *  SETTLE_MS after, it stays. */
+   *  or at a question SETTLE_MS after, it stays. */
   async function stopTurn(job: Job, state: 'working' | 'asks'): Promise<Look> {
     const { row, record: { engine, mayEnd } } = job
     if (!job.record.interrupted) {
@@ -909,9 +948,11 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     const look = await inTime(SETTLE_MS, (signal) => door.rested(row, signal), job.gone.signal)
     if (look) return look
-    log(`[accounts] ${engine} switch · now · still at work`)
+    // Its Esc can have led to a question, or left the one it stood at.
+    const asks = await asksNow(job)
+    log(`[accounts] ${engine} switch · now · ${asks ? 'asks' : 'still at work'}`)
     await here(job)
-    throw refused(job, 'busy')
+    throw refused(job, asks ? 'asks' : 'busy')
   }
 
   /** The Now is over: it waits for the turn's end as before it, with the [commands] that run, null where they can't be counted. */

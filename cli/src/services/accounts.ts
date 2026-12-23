@@ -235,6 +235,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       core.count?.(`account_switch_${engine}_${by}_${end}`)
       if (refused) core.count?.(`account_switch_refused_${refused}`)
     },
+    unknownMenu: () => { core.count?.('account_limit_menu_unknown') },
     background,
     stays: stillOn,
   })
@@ -791,7 +792,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const row of running) {
       if (kept.length === HELD_MOST) break
       const { state, commands } = await door.look(row)
-      if (state === 'working' || state === 'asks') { kept.push(held(row, 'working')); continue }
+      if (state === 'working' || state === 'asks') { kept.push(held(row, state)); continue }
       going.push([row, commands])
       const may = await mayPick(row, standard.id, commands)
       if ('error' in may && may.error === 'UNSUPPORTED') return { error: 'UNSUPPORTED' }
@@ -808,7 +809,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const [i, [row, ended]] of asked.entries()) {
       if (await inTime(Math.max(0, until - now()), () => ended) === 'done') continue
       const was = switcher.state(row.agentId)
-      return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'working' : 'unsure'), { ...was })
+      // One that waits is at work, or asks the person by now (#6023).
+      const waits = was?.show === 'waiting' && door.look(row).then(({ state }) => state === 'asks' ? 'asks' : 'working', () => 'working' as const)
+      return cancelled(asked.slice(i), row, was?.why ?? (waits || 'unsure'), { ...was })
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
     const { stays: left } = await moveStoppedToDefault(
@@ -817,10 +820,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** Ends the switches [asked] that are still under way, as the removal stops for [row], with what its switch said of it. */
-  function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working',
-    { resetsAt, commands }: Pick<AccountState, 'resetsAt' | 'commands'> = {}): { error: string } {
+  async function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy | 'working' | Promise<SwitchWhy | 'working'>,
+    { resetsAt, commands }: Pick<AccountState, 'resetsAt' | 'commands'> = {}): Promise<{ error: string }> {
     for (const [each] of asked) switcher.cancel(each.agentId)
-    return stays([held(row, why, { resetsAt, commands })])
+    return stays([held(row, await why, { resetsAt, commands })])
   }
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
