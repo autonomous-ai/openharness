@@ -427,6 +427,19 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
     expect(b.t.session.wordsInBox).toBeDefined()
   })
 
+  it.each<[string, () => ReturnType<typeof agent>]>([
+    ['a restart', restarted],
+    ['/clear', () => { const a = left(); a.t.session = { ...a.t.session, sessionId: 's2' } as never; return a }],
+  ])('after %s, a box captured before the words were drawn and answered later is not empty', async (_what, made) => {
+    const a = made()
+    a.t.box = ''
+    vi.setSystemTime(start + 3_999)
+    const capture = a.deps.terminal.captureTerminal
+    a.deps.terminal.captureTerminal = async () => { vi.setSystemTime(start + 4_000); return capture() }
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
   it('after a restart, another process ends the mark', async () => {
     const b = restarted()
     expect(b.left.has('a1')).toBe(true)
