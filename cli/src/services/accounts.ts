@@ -315,13 +315,14 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   /** Who is signed in to [account]'s folder, now known here and in the store. `changed`: the records, for the others. */
   async function whoIs(account: Account, fresh: boolean, failures: Failures): Promise<{ identity: Identity; changed: SharedAccount[] }> {
-    const { id } = account
+    const { id } = account, wasTaking = taking.has(id)
     let identity = await failures.of('identity not read', identities.read(account, fresh)) ?? { state: 'unknown' }
     if (account.adding && identity.state === 'in') {
       // While its sign-in runs or is asked about, that one's end says whether it is kept (#6013). Asked only now, as one may
-      // have begun while the engine was, and [taking] after it, as a refusal sets that before its sign-in is over.
+      // have begun while the engine was, and [taking] after it, as a refusal sets that before its sign-in is over. And before
+      // it all: a removal that failed meanwhile may have taken the login that was read (#6033).
       const stands = await failures.of('sign-in not asked about', door.signInStands(id)) ?? 'running'
-      if (stands === 'running' || taking.has(id)) identity = { state: 'unknown' }
+      if (stands === 'running' || wasTaking || taking.has(id)) identity = { state: 'unknown' }
       else await failures.of('not kept as added', store.added(id))
     }
     const before = whose(account), kept = seen.get(id)?.windows ?? []
