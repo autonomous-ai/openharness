@@ -3760,6 +3760,31 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     })
   })
 
+  // Told how it ended, a delivery awaited after that would be taken for the person's own, its Enter pressed again.
+  it.each(['before', 'as'] as const)('a delivery a Stop settled %s it is written is awaited no more', async (when) => {
+    vi.useFakeTimers()
+    const wait = () => { let go!: () => void; const done = new Promise<void>(resolve => { go = resolve }); return { done, go } }
+    const checked = wait(), key = wait(), written = wait()
+    const onDelivery = vi.fn(), onError = vi.fn(), keys: string[] = []
+    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      getSession: () => session('codex'), validateRuntime: async () => true,
+      beforeTeamWrite: async () => { await checked.done; return null },
+      injectTeam: async () => { await written.done; return true }, inject: async () => true,
+      sendKey: async (_id, pressed) => { keys.push(pressed); if (pressed === 'C-c') await key.done; return true },
+      capture: async () => codexComposer('a team turn'), onError, onDelivery })
+    controller.submit('s1', 'a team turn', 'team:1')
+    await vi.advanceTimersByTimeAsync(1)
+    controller.cancel('s1')
+    await vi.advanceTimersByTimeAsync(1)
+    for (const step of when === 'before' ? [key, checked, written] : [checked, key, written]) { step.go(); await vi.advanceTimersByTimeAsync(1) }
+    expect(controller.awaitingConfirmation('s1')).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(keys).toEqual(['C-c'])
+    expect(onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'unknown'])
+    expect(onError).not.toHaveBeenCalled()
+    controller.forget('s1')
+  })
+
   it('reports the original legacy cancellation error for a vanished process', async () => {
     const onError = vi.fn()
     const sendKey = vi.fn(async () => true)
