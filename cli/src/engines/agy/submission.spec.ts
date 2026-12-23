@@ -152,9 +152,16 @@ describe('what agy\'s box holds of a message', () => {
     ['a folded paste of other lines', fixture('draft-long-110x40'), lines('line 1', 30), OTHER],
     ['a folded row of as many characters', label('1188 chars'), 'a'.repeat(1188), MAYBE],
     ['a folded row of other characters', label('1188 chars'), 'a'.repeat(1187), OTHER],
-    // Which of the two agy counts was not measured: only plain letters were, where they are the same.
-    ['a folded row, its characters counted', label('1000 chars'), 'ế'.repeat(1000), MAYBE],
-    ['a folded row, its bytes counted', label('3000 chars'), 'ế'.repeat(1000), MAYBE],
+    // Measured: 1,203 whole characters in 2,643 bytes read `1203 chars`; one of two UTF-16 units counts as one, too.
+    ['a folded row, its whole characters counted', label('1000 chars'), 'ế'.repeat(1000), MAYBE],
+    ['a folded row of another\'s characters, as many as its bytes', label('3000 chars'), 'ế'.repeat(1000), OTHER],
+    ['a folded row of emoji, each counted once', label('1000 chars'), '🚀'.repeat(1000), MAYBE],
+    ['a folded row of emoji, not by their halves', label('2000 chars'), '🚀'.repeat(1000), OTHER],
+    // A message whose end opens the list is typed with one space after it, which a folded paste keeps.
+    ['a folded row whose end opens the list, its space counted', label('1305 chars'), `${'a'.repeat(1299)} @sam`, MAYBE],
+    ['a folded row whose end opens the list, without its space', label('1304 chars'), `${'a'.repeat(1299)} @sam`, OTHER],
+    ['a folded row whose end opens none, a space too many', label('1001 chars'), 'a'.repeat(1000), OTHER],
+    ['a folded paste whose end opens the list', fixture('draft-long-110x40'), `${LINES} @sam`, MAYBE],
     ['a folded paste with words behind it', screen('draft-long-110x40', { box: ['> [Pasted text #1 +31 lines] also'] }), LINES, OTHER],
     ['two rows of it, the box scrolled', screen('draft-42x18', { box: ['> line 2', '  line 3'] }), lines('line 1', 9), MAYBE],
     ['two rows, not of it', fixture('draft-two-lines-110x32'), SHORT, OTHER],
@@ -177,8 +184,34 @@ describe('what agy\'s box holds of a message', () => {
 })
 
 it('agy takes typing in a turn, and names the key after an Enter', () => {
-  expect(AGY_SUBMISSION).toEqual({ typesWhileBusy: true, verifyMs: 8_000, busyInput: { mode: 'native_input' }, keyAfterEnter: true })
+  expect(AGY_SUBMISSION).toEqual({ typesWhileBusy: true, verifyMs: 8_000, busyInput: { mode: 'native_input' }, keyAfterEnter: true, opensList: expect.any(RegExp) })
   expect(submission.policy).toBe(AGY_SUBMISSION)
+})
+
+describe('a message whose end opens agy\'s list of files', () => {
+  const opens = (text: string) => AGY_SUBMISSION.opensList!.test(text)
+
+  // These ends, and those below that do not, were typed into a real agy 1.6.3.
+  it.each(['@', '@not', '.@not', '-@not', '_@not', '/@not', ':@not', ',@not', '[@not', "'@not", '`@not', '=@not', '…@not', '“@not', '(@not', '"@not',
+    '@@not', '@docs/@not', '(see @not)', '@not.', '@not,', '@not?', '**@not**', '<@not>'])('%s does, alone, after words and on a last line', (end) => {
+    for (const text of [end, `thanks ${end}`, `thanks\n${end}`]) expect(opens(text), text).toBe(true)
+  })
+
+  it.each(['1@not', 'ế@not', '@x@not', 'a.b@not', 'joe@not', 'joe@', '/not', './not', 'docs/', '#not', '!not', '@not ', '@not now', '@not\nnow', '/model ', ''])(
+    '%j does not', (end) => {
+      for (const text of [end, `thanks ${end}`]) expect(opens(text), text).toBe(false)
+    })
+
+  // 28 KB is the longest paste known to submit. The bound is far over a pass (about 1 ms) and under one begun again at each `@`.
+  it.each(['@', 'a', '@a'])('is told in one pass of 28 KB of %j, a space after it or none', (of) => {
+    const long = of.repeat(28 * 1024 / of.length)
+    for (const text of [long, `${long} `, `@${long}`, `@${long} `]) {
+      const before = process.cpuUsage()
+      opens(text)
+      const { user, system } = process.cpuUsage(before)
+      expect((user + system) / 1_000).toBeLessThan(200)
+    }
+  })
 })
 
 it('a screen made here is one agy\'s reader reads as drawn', () => {
