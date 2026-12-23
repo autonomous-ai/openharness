@@ -60,6 +60,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, nor one on another computer only whose shown name another account here has | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `<leave>`. `<computer>`: the agent's |
   | `none`: the engine's word, as the other one may have room | `Every Claude account hit its limit · <A> resets 3:45 pm` · `Use Codex` · `<leave>`; a Codex agent `Every Codex account …`; where nobody can name it, `first reset 3:45 pm` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
+  | `waiting` while a question is open in its terminal (#6023) | `Switches to <B> once its terminal's choice is answered` · `Cancel` |
   | `moved` | `Switched from <A> to <B> · same conversation` |
   | `no_room` | `<B> hit its limit (resets 3:45 pm) · Still on <A>` |
   | `draft` | `Send or clear your text first` |
@@ -67,6 +68,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `other_copy` | `<B> already has another copy of this conversation`, with `<leave>` alone: a switch would be refused again |
   | `two_panes` | `This conversation is open somewhere else. Close it first.` |
   | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `The agent is still working. Try again.` |
+  | `asks` (#6023) | `The agent waits on a choice in its terminal. Answer it first.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
   | `moved` with `unsure` | `Switched to <B>. Check that it went on.` |
@@ -1765,6 +1767,7 @@ agent's ask is one more `by`.
   | The caller, outside a pane | `You are not in a Harness pane. Name an agent: harness switch <name> --account <label>` | `NOT_IN_PANE`, 2 |
   | Came back | `<B> did not start. <name> is still on <A>, same conversation.` | `WENT_BACK`, 1 |
   | The lab refused | `Claude Code can't continue this conversation on <B>. Go back: harness switch <name> --account <A>` | `LAB_REFUSED`, 1 |
+  | It asks something in its terminal (#6023) | `<name> did not switch: it waits on a choice in its terminal. Ask the person to answer it.` | `ASKS`, 1 |
   | `busy`, `disk`, `other_copy` | `<name> did not switch:` and the pane's line of Global Constraints | the code in capitals, 1 |
   | Older Harness there | `Update Harness on <machine> to switch accounts.` | `UNSUPPORTED`, 1 |
   | To the caller, when its own switch did not happen | `Still on <A>: <B> is at its limit. Go on.` (or `did not start`, `is signed out`, `background commands would stop`) | |

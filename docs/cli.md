@@ -341,7 +341,8 @@ agents can't be switched yet: nobody has seen a real one go on with a conversati
 starts there with `harness new codex --account <label>`.
 
 An agent that works is moved when its turn ends, within 30 minutes, and an answer comes within 25 s: `harness wait` says how
-it ended. It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
+it ended. One that waits on a choice in its terminal is moved once the person answers it, and the line says so.
+It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
 unless that one is at its limit. The person always may, and their switch goes first.
 
 `--now` (`now: true`) stops another agent's turn, as Esc does, with the background commands it runs as it is asked, and
@@ -369,7 +370,7 @@ the middle three after `--now` stopped a turn, with `result` one of `switched`,
 | `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
 | `NOW_ON_SELF` | `--now` for the agent that asks | 2 |
 | `WENT_BACK`, `LAB_REFUSED` | The account did not start, so it is where it was; or the engine's maker refused the conversation there | 1 |
-| `BUSY`, `WAITED`, `DISK`, `OTHER_COPY`, `HISTORY_APART`, `NOT_READY`, `HOME_UNKNOWN`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why. `BUSY`: it is at work. `NOT_READY`: something couldn't be read just now, so try again. `HOME_UNKNOWN`: no account lists its folder, so the person restarts it | 1 |
+| `BUSY`, `ASKS`, `WAITED`, `DISK`, `OTHER_COPY`, `HISTORY_APART`, `NOT_READY`, `HOME_UNKNOWN`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why. `BUSY`: it is at work. `ASKS`: it waits on a choice in its terminal, which the person answers. `NOT_READY`: something couldn't be read just now, so try again. `HOME_UNKNOWN`: no account lists its folder, so the person restarts it | 1 |
 | `UNSUPPORTED` | The machine's Harness is too old | 1 |
 
 What the other commands say of accounts, by label, where the machine's service answers in 2 s:

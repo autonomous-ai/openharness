@@ -491,23 +491,25 @@ Future<Future<void> Function()> _show(
       },
     });
   }
-  await accountsApp.handleEventForTest('m', {
-    'type': 'commander_question',
-    'agentId': _atMenu,
-    'payload': {
-      'requestId': 'menu',
-      'questions': [
-        {
-          'q': 'What do you want to do?',
-          'options': [
-            'Stop and wait for limit to reset',
-            'Wait here, then continue automatically at 3:45pm',
-            'Upgrade your plan',
-          ],
-        },
-      ],
-    },
-  });
+  for (final agent in const [_atMenu, _waitsAtMenu]) {
+    await accountsApp.handleEventForTest('m', {
+      'type': 'commander_question',
+      'agentId': agent,
+      'payload': {
+        'requestId': 'menu',
+        'questions': [
+          {
+            'q': 'What do you want to do?',
+            'options': [
+              'Stop and wait for limit to reset',
+              'Wait here, then continue automatically at 3:45pm',
+              'Upgrade your plan',
+            ],
+          },
+        ],
+      },
+    });
+  }
   await accountsApp.handleEventForTest('m', {
     'type': 'agent_synced',
     'payload': {
@@ -1698,9 +1700,11 @@ class _Gallery extends StatelessWidget {
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
 /// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit, or the others
-/// paused; a switch that waits, with commands its Now stops or can't count, goes on, may not have gone on (one that went
-/// through says nothing, #5852), or was made by a Now, also with a command that outlived it; and each reason for none.
+/// paused; a switch that waits, for the turn or for an open question ([_waitsAtMenu]), with commands its Now stops or
+/// can't count, goes on, may not have gone on (one that went through says nothing, #5852), or was made by a Now, also with
+/// a command that outlived it; and each reason for none.
 const _atMenu = 'at-menu';
+const _waitsAtMenu = 'waiting-at-menu';
 final _accountStates = () {
   // Within a day, and the same words whenever it runs.
   final now = DateTime.now();
@@ -1734,6 +1738,7 @@ final _accountStates = () {
     'none': state('none', to: 'full'),
     'none-paused': {...state('none', to: null), 'paused': true},
     'waiting': state('waiting', stop: null),
+    _waitsAtMenu: state('waiting', stop: null),
     'waiting-commands': state('waiting', stop: null, commands: 2),
     'waiting-uncounted': {...state('waiting', stop: null), 'uncounted': true},
     'moving': state('moving'),
@@ -1749,6 +1754,7 @@ final _accountStates = () {
       'other_copy',
       'two_panes',
       'busy',
+      'asks',
       'disk',
       'went_back',
       'lab_refused',
