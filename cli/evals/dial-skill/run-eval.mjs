@@ -239,7 +239,7 @@ const seconds = ms => `${ms / 1000} s`;
  *  run-eval.codex.spec.ts holds it to that file. */
 const CODEX_BOUNDS = [
   'runs · one at a time',
-  "codex exec · --codex-exec-cap, no default: each the flow ever makes, a probe a condition too; a case starts only when its turns all fit",
+  "codex exec · --codex-exec-cap, no default: each the flow ever makes, a probe a condition too; a case starts only when its turns all fit; a run once more after a rejected login has room of its own beyond it, a tenth of it rounded up and 2 at least",
   `judge · --spend-cap-usd, no default, at most $${DESIGN_CAP_USD}, or $${CLIMB_PASS_CAP_USD.codex} a pass in a climb flow: $${judgeReserveUsd(2)} kept for a need case, $${judgeReserveUsd(3)} for one of a tempt task and $${judgeReserveUsd(4).toFixed(3)} for its lead, $0 for a no-need one or a lead's worker; ${seconds(JUDGE_TIMEOUT_MS)} a call, made ${JUDGE_TRIES} times at most where it fails, and again only while the cap has its reserve`,
   `agent · --timeout-s less ${seconds(2 * JUDGE_TIMEOUT_MS)}, ${seconds(3 * JUDGE_TIMEOUT_MS)} on a need case of a tempt task and ${seconds(4 * JUDGE_TIMEOUT_MS)} on its lead, half of it at least, both turns together; turn 2 needs ${seconds(TURN2_MIN_MS)}; past it a run on a stub is cut, and one with a login is left alone and ends the pass`,
   `probe · ${seconds(PROBE_TIMEOUT_MS)} on a stub, none with a login`,
@@ -253,8 +253,8 @@ const CODEX_BOUNDS = [
 const ACCOUNT_LIMIT = 'account limit reached: pass stopped; report it, do not switch accounts';
 const spendCapLine = ctx => `spend cap · $${ctx.guard.spentUsd.toFixed(2)} of $${ctx.spendCapUsd.toFixed(2)}: `
   + 'stopped before the next case; rerun to resume once the cap allows';
-const execCapLine = ctx => `exec cap · ${ctx.codex.ledger.used} of ${ctx.codexFlags.execCap}: `
-  + 'stopped before the next case; rerun to resume once the cap allows';
+const execCapLine = ({ codex: { ledger }, codexFlags: { execCap } }) => `exec cap · ${ledger.used} of ${execCap}, and ${ledger.retried} of ${ledger.room} `
+  + 'beyond it for a rejected login: stopped before the next case; rerun to resume once the cap allows';
 /** What a case on Codex needs of the two caps: its turns, and what its judge may cost. Nothing judges a no-need case, or
  *  a lead's worker. */
 const turnsOf = c => c.meta.follow_up ? 2 : 1;
@@ -430,7 +430,8 @@ function printsOf({ dir, auth }) {
 
 /** Ends a pass on Codex however the runner ends, and gives the exit code it ends with. A Codex with a login that lives, and a
  *  home or a login that is not as it was left, stay as they are, and nothing there is touched: the code is 6, whatever ended
- *  the pass, but where it was stopped for what comes before that (the network). */
+ *  the pass, but where it was stopped for what comes before that (the network). A new .auth-* beside the login, which may be
+ *  the account's own Codex's refresh (lib/codexExec.ts), pauses a pass that would have gone on (3), and leaves any other code. */
 function endCodex({ runner, stop }, code) {
   const left = runner.interrupted();
   if (left !== null) {
@@ -438,8 +439,8 @@ function endCodex({ runner, stop }, code) {
     return 6;
   }
   try {
-    runner.end(code !== 6);
-    return code;
+    const temp = runner.end(code !== 6);
+    return temp && (code === 0 || code === 1) ? 3 : code;
   } catch (e) {
     eprint(printed(e.message));
     return stop?.failure_class === 'network' ? stop.exit : 6;
@@ -647,7 +648,9 @@ function sayStop({ codex: { stop, runner } }) {
 
 /**
  * Asks, before any case, the two caps, the preflight, then one probe a condition, each in a row of probes.jsonl. Nothing is
- * spent on a pass that could run no case: the caps are asked of the probes and of the first case together.
+ * spent on a pass that could run no case: the caps are asked of the probes and of the first case together. The probe is a
+ * pass's first run on the shared login, so the likeliest to meet another Codex's refresh: one whose login was rejected runs
+ * once more, as a case does (runCodexCase), in the room beyond the exec cap, and a second rejection pauses the pass (exit 3).
  */
 async function probeOnCodex(ctx, tasks, probesPath) {
   const { codex } = ctx;
@@ -665,39 +668,50 @@ async function probeOnCodex(ctx, tasks, probesPath) {
     process.exit(2);
   }
   for (const { c: { scenario, meta: { condition } } } of tasks) {
-    if (codex.probes.has(condition)) continue;
-    let beside;
-    const exec = async q => {
+    for (let retry = false; !codex.probes.has(condition); retry = true) {
+      let beside;
+      const exec = async q => {
+        try {
+          const run = await codex.runner.exec(q);
+          beside = run.beside;
+          return run;
+        } catch (e) {
+          beside = e?.cause?.beside;
+          throw e;
+        }
+      };
+      const take = () => codex.ledger.take({ kind: 'probe', case: null, rep: null, turn: 1, condition, at: new Date().toISOString(), ...retry && { login_retry: true },
+        ...codex.mark });
+      let probe, again = false;
       try {
-        const run = await codex.runner.exec(q);
-        beside = run.beside;
-        return run;
+        // What a probe is compared with is the code's own. A test's stands in for it, and no flag and no name in the
+        // environment gives one.
+        probe = await probeCodex({ holdsLogin: codex.runner.holdsLogin, exec }, scenario, condition, { ...codex.staging(), text: ctx.text }, take,
+          ...('stock' in seam ? [seam.stock] : []));
       } catch (e) {
-        beside = e?.cause?.beside;
-        throw e;
+        let stop = stopOf(codex, e);
+        if (stop === null) throw e;
+        if (stop.failure_class === 'login_rejected') {
+          if (retry) stop = new Stop(3, 'the login was rejected twice', stop.failure_class, undefined, { cause: stop.cause });
+          else again = true;
+        }
+        if (!again) stopPass(ctx, stop);
+        probe = { condition, at: new Date().toISOString(), listing: null, instructions: null, start_line: null, codex_version: null, model: AGENT_CONFIG.codexModel,
+          served: servedIn(e.cause), base_instructions_sha256: null, tools_sha256: null, usage: e.cause?.usage ?? { input_tokens: 0, output_tokens: 0 },
+          ...codex.mark, failure: stop.failure_class };
       }
-    };
-    const take = () => codex.ledger.take({ kind: 'probe', case: null, rep: null, turn: 1, condition, at: new Date().toISOString(), ...codex.mark });
-    let probe;
-    try {
-      // What a probe is compared with is the code's own. A test's stands in for it, and no flag and no name in the
-      // environment gives one.
-      probe = await probeCodex({ holdsLogin: codex.runner.holdsLogin, exec }, scenario, condition, { ...codex.staging(), text: ctx.text }, take,
-        ...('stock' in seam ? [seam.stock] : []));
-    } catch (e) {
-      const stop = stopOf(codex, e);
-      if (stop === null) throw e;
-      stopPass(ctx, stop);
-      probe = { condition, at: new Date().toISOString(), listing: null, instructions: null, start_line: null, codex_version: null, model: AGENT_CONFIG.codexModel,
-        served: servedIn(e.cause), base_instructions_sha256: null, tools_sha256: null, usage: e.cause?.usage ?? { input_tokens: 0, output_tokens: 0 },
-        ...codex.mark, failure: stop.failure_class };
+      appendFileNoFollow(probesPath, JSON.stringify({ ...probe, ...(beside ? { beside } : {}) }) + '\n');
+      ctx.guard.add(probe);
+      if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); }
+      if (codex.stop) { sayStop(ctx); process.exit(codex.stop.exit); }
+      if (again) {
+        eprint(`probe · ${condition}: the login was rejected · runs again`);
+        if (!codex.ledger.mayStart(1, true)) { eprint(execCapLine(ctx)); process.exit(4); }
+        continue;
+      }
+      if (probe.failure) { eprint(`probe · ${condition}: ${probe.failure}`); process.exit(2); }
+      codex.probes.set(condition, { instructions: probe.base_instructions_sha256, tools: probe.tools_sha256 });
     }
-    appendFileNoFollow(probesPath, JSON.stringify({ ...probe, ...(beside ? { beside } : {}) }) + '\n');
-    ctx.guard.add(probe);
-    if (ctx.stop) { eprint(ACCOUNT_LIMIT); process.exit(3); }
-    if (codex.stop) { sayStop(ctx); process.exit(codex.stop.exit); }
-    if (probe.failure) { eprint(`probe · ${condition}: ${probe.failure}`); process.exit(2); }
-    codex.probes.set(condition, { instructions: probe.base_instructions_sha256, tools: probe.tools_sha256 });
   }
 }
 
@@ -872,8 +886,13 @@ function besideOf(...turns) {
  * after turn 2, in the record alone. After each turn it asks what the agent asked for, too. A run it finds something of is
  * `invalid` by that word, and no check, judge or turn 2 comes after it. A run that was not given what its probe was is
  * `unlisted`, as a Claude run is, and starts no other case.
+ *
+ * The login is shared with the account's own Codex (lib/codexExec.ts), which may refresh it while a run holds it: that run is
+ * then rejected. Its error says `again`, and the case loop runs the case once more, from a fresh stage, as a `retry`: the new
+ * codex exec reads the login again through the home's link, and its exec lines are in the room beyond the cap
+ * (lib/codexLedger.ts). A second rejection pauses the pass (exit 3), as a limit does.
  */
-async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
+async function runCodexCase(input, rep, ctx, timeoutMs, workers, retry = false) {
   const { scenario, meta: { condition, follow_up: kind } } = input;
   const { codex } = ctx;
   const { home, runner } = codex;
@@ -889,7 +908,8 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
       const now = Date.now();
       codex.waitedMs += now - asked;
       if (turn === 1 && timeoutMs > 0) until = now + timeoutMs;
-      codex.ledger.take({ kind: 'case', case: pathSafeId(input.id), rep, turn, condition, at: new Date(now).toISOString(), ...codex.mark });
+      codex.ledger.take({ kind: 'case', case: pathSafeId(input.id), rep, turn, condition, at: new Date(now).toISOString(), ...retry && { login_retry: true },
+        ...codex.mark });
       codex.started = true;
     };
     turns.push(await runner.exec({ run: st, prompt, turn, thread, timeoutMs: ms, take }));
@@ -942,14 +962,19 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers) {
       usage: sumUsage(turns.map(one => one.usage)), tool_calls: turns.reduce((n, one) => n + one.tool_calls, 0), beside: besideOf(...turns.map(one => one.beside)),
       asked2: second?.asked, transcript, rings, close, ...checks, clean, stale: st.stale };
   } catch (e) {
-    const stop = stopOf(codex, e);
-    if (stop !== null) stopPass(ctx, stop);
+    let stop = stopOf(codex, e);
+    if (stop?.failure_class === 'login_rejected') {
+      if (retry) stop = new Stop(3, 'the login was rejected twice', stop.failure_class, undefined, { cause: stop.cause });
+      else stop.again = true;
+    }
+    if (stop !== null && !stop.again) stopPass(ctx, stop);
     // What a run that failed did is its error's cause. One that is left has what was seen beside it.
     const failed = e?.cause?.engine === 'codex' ? e.cause : null;
     // One that was cut shows nothing of what it would have been given.
     if (stop === null && failed !== null && e.reason !== 'time') unlist(failed);
     const all = [...turns, ...(failed === null ? [] : [failed])];
-    throw Object.assign(stop ?? e, { message: cleaner(home, st)(String(e?.message ?? e)), model: AGENT_CONFIG.codexModel,
+    const thrown = stop ?? e;
+    throw Object.assign(thrown, { message: cleaner(home, st)(String(thrown?.message ?? thrown)), model: AGENT_CONFIG.codexModel,
       usage: usageOf(all), served: servedIn(e?.cause),
       beside: besideOf(...all.map(one => one.beside), runner.left()?.beside) });
   } finally {
@@ -1580,12 +1605,12 @@ async function pass(ctx) {
       // dial skill eval: a case's reserve is taken before its first await, so cases started together can never carry
       // the total past the cap. A worker whose case does not fit beside those in flight leaves the pass to their
       // workers; once one does not fit alone, the cap is reached, none starts, and a rerun resumes. A case on Codex has a
-      // reserve of its own, and starts only when its turns fit under the exec cap too.
+      // reserve of its own, and starts only when its turns fit under the exec cap too, or a run once more in the room beyond it.
       const reserve = codex ? reserveOf(tasks[i].c) : undefined;
       if (!ctx.guard.mayStart(inFlight, reserve)) { if (!ctx.guard.mayStart(0, reserve)) capped = true; break; }
-      if (codex && !codex.ledger.mayStart(turnsOf(tasks[i].c))) { codex.capped = true; break; }
+      if (codex && !codex.ledger.mayStart(turnsOf(tasks[i].c), tasks[i].retry)) { codex.capped = true; break; }
       inFlight++;
-      const { c, rep, workers } = tasks[i++];
+      const { c, rep, workers, retry } = tasks[i++];
       const safeId = pathSafeId(c.id);
       const t0 = Date.now();
       let lastRun = null;    // survives into the catch - billed spend on a failed attempt
@@ -1629,7 +1654,7 @@ async function pass(ctx) {
             tAttempt = Date.now();
             // 0 leaves the agent unbounded, so a share already spent gives it 1 ms.
             const timeoutMs = agentDeadline === Infinity ? 0 : Math.max(1, agentDeadline - tAttempt);
-            return (codex ? runCodexCase(c, rep, ctx, timeoutMs, workers) : runCase(c, ctx, timeoutMs, workers)).catch(e => {
+            return (codex ? runCodexCase(c, rep, ctx, timeoutMs, workers, retry) : runCase(c, ctx, timeoutMs, workers)).catch(e => {
               const cutAttempt = cutUsd(e ?? {});
               counted += ctx.guard.add({ model: e?.model, usage: e?.usage, cut_usd: cutAttempt });
               cut += cutAttempt;
@@ -1736,8 +1761,8 @@ async function pass(ctx) {
         }
         ok++;
       } catch (e) {
-        fail++;
         if (rowWritten) {
+          fail++;
           // The attempt scored; only a post-row write (trace, ref) failed. An error
           // row here would double-count the billed usage under the budget rule.
           eprint(`  [${ctx.variant}] ${c.id} rep${rep} scored, but a post-row write failed: ${e?.message || e}`);
@@ -1748,6 +1773,14 @@ async function pass(ctx) {
         const errorRow = errorRowOf(e);
         appendFileNoFollow(errorsPath, JSON.stringify(errorRow) + '\n');
         ctx.guard.add(errorRow, counted); // dial skill eval
+        // dial skill eval: a rejected login runs its case once more, next, under the spend cap and in the room beyond the exec cap
+        // (runCodexCase). A pass on Codex has one worker (--concurrency 1), so the task taken last is the one before i.
+        if (e?.again) {
+          eprint(`  [${ctx.variant}] ${c.id} rep${rep}: ${e.message} · runs again`);
+          tasks[--i] = { c, rep, workers, retry: true };
+          continue;
+        }
+        fail++;
         eprint(`  [${ctx.variant}] ${c.id} rep${rep} FAILED: ${e?.message || e}`);
       } finally {
         inFlight--; // dial skill eval: a reserve is released only once its spend is added

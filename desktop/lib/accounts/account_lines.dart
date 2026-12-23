@@ -30,6 +30,10 @@ const kMoveDown = 'Move down';
 const kSignInAgain = 'Sign in again';
 const kRemove = 'Remove';
 const kRemoving = 'Removing…';
+
+/// An agent that holds an account being removed: to System default.
+const kSwitch = 'Switch';
+const kSwitching = 'Switching…';
 const kRenameAccount = 'Rename Account';
 const kAccountName = 'Account name';
 const kNoAccountsMatch = 'No accounts match';
@@ -168,13 +172,27 @@ String signsOutLine(String name) => 'This signs $name out until you finish.';
 
 String menuLabel(EngineAccount account) => 'More for ${accountName(account)}';
 
+/// What Remove says goes of [account], and where this window knows agents run on it, that their background commands stop
+/// as with Move all as they move to System default (#5895).
+String removeLine(EngineAccount account) {
+  final line = account.made ? kRemoveLine : kRemoveLinkedLine;
+  return (account.agents ?? const []).isEmpty ? line : '$line $kCommandsStop';
+}
+
 String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
 
-/// True of a folder Harness made and of one the person linked: a list doesn't tell them apart.
+/// Of a folder Harness made. Its conversations stay where they are: shared history in System default's folder, history
+/// kept apart in the account's folder, which Remove leaves.
 const kRemoveLine =
-    'Its conversations stay on disk, and a folder Harness made is signed out.';
+    'Its folder and sign-in are deleted. Its conversations stay.';
+
+/// Of a folder the person linked, which Remove neither signs out nor deletes: only Harness's links in it go.
+const kRemoveLinkedLine = 'Its files stay.';
 
 const kAccountRemoved = 'That account was removed.';
+
+/// A sign-in into a new account as a login another added account has: that folder is taken away (#5899).
+const kAccountAlreadyAdded = 'This account is already added.';
 
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
@@ -187,6 +205,60 @@ String sameAccountLine(EngineAccount other) =>
     'Same account as ${accountName(other)}';
 
 String accountsCount(int count) => count == 1 ? '1 account' : '$count accounts';
+
+// Move all (#5820): the running agents go to one account too.
+const kNewOnly = 'New only',
+    kMoveAll = 'Move all',
+    kMove = 'Move',
+    kStop = 'Stop';
+const kWhenIdle = 'When idle', kNow = 'Now';
+const kMoveAllHere = 'Move all agents here';
+
+/// An agent that stayed, whose name this window doesn't know: it has gone since.
+const kAnAgent = 'An agent';
+const kCommandsStop =
+    'Background commands stop; each agent is told to start them again.';
+
+String useOnTitle(EngineAccount account, String computer) =>
+    'Use ${accountName(account)} on $computer';
+
+/// What Move all costs, said on Use.
+String runningElsewhereLine(int count, EngineAccount to) => count == 1
+    ? "1 agent is running on another account. Moving it keeps its conversation, but uses some of ${accountName(to)}'s quota."
+    : "$count agents are running on other accounts. Moving them keeps their conversations, but uses some of ${accountName(to)}'s quota.";
+
+String moveAllTitle(int count, EngineAccount to) =>
+    'Move ${count == 1 ? '1 agent' : '$count agents'} to ${accountName(to)}?';
+
+String workingLine(int working) => switch (working) {
+  0 => kCommandsStop,
+  1 => '1 is working. $kCommandsStop',
+  _ => '$working are working. $kCommandsStop',
+};
+
+String movingLeft(int left) => 'Moving · $left left';
+
+String movedLine(int moved, int stayed) => '$moved moved · $stayed stayed';
+
+/// Why an agent stayed where it was, after its name. [to]: the account it was to go to.
+String stayedWhy(SwitchWhy? why, String to) => switch (why) {
+  SwitchWhy.draft => 'Unsent text',
+  SwitchWhy.commands => 'Background commands',
+  SwitchWhy.otherCopy => 'Another copy is there',
+  SwitchWhy.twoPanes => 'Open in two places',
+  SwitchWhy.signedOut => '$to is signed out',
+  SwitchWhy.busy || SwitchWhy.waited => 'Still working',
+  SwitchWhy.disk => 'Not enough disk space',
+  SwitchWhy.wentBack => "$to didn't start",
+  SwitchWhy.labRefused => "Can't continue on $to",
+  SwitchWhy.stopped => 'Stopped',
+  SwitchWhy.noRoom => '$to hit its limit',
+  SwitchWhy.historyApart => 'History on another disk',
+  SwitchWhy.notReady => 'Not ready just now',
+  SwitchWhy.paused => '$to is paused',
+  SwitchWhy.homeUnknown => "Can't tell its account",
+  SwitchWhy.unsure || SwitchWhy.newer || null => "Couldn't switch",
+};
 
 /// Agents still to move to another account by themselves, beside their engine's name: what they do, in the accounts' words.
 String movingAgents(int count) =>
@@ -244,31 +316,77 @@ String removeError(
   Map<String, dynamic> answer,
   EngineAccount account,
   String computer,
-  String? Function(String agentId) agentName,
 ) {
-  final name = accountName(account);
+  final name = accountName(account), agents = answer['agents'];
   return switch (answer['error']) {
-    'IN_USE' => _inUse(name, answer['agents'], agentName),
+    // Each that holds it is said on its own line under this one (`heldLine`).
+    'AGENT_STAYS' when agents is List && agents.isNotEmpty => _inUse(
+      name,
+      agents.length,
+    ),
+    // An older Harness, which keeps an account its agents are on.
+    'IN_USE' => _inUse(name, agents is List ? agents.length : 0),
     'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
+    'FOLDER_NOT_REMOVED' =>
+      "Couldn't delete $name's folder. Close any program using it, then try again.",
     _ =>
       _computerError(answer, computer) ?? "Couldn't remove $name. Try again.",
   };
 }
 
-String _inUse(
-  String name,
-  Object? agents,
-  String? Function(String agentId) agentName,
-) {
-  final ids = agents is List ? agents : const [];
-  final named = ids.whereType<String>().map(agentName).nonNulls.firstOrNull;
-  final others = ids.length - 1;
-  if (ids.isEmpty) return '$name is in use.';
-  if (named == null) {
-    return '$name is in use by ${ids.length} ${ids.length == 1 ? 'agent' : 'agents'}.';
-  }
-  return '$name is in use by $named${others == 0 ? '' : ' and $others more'}.';
+/// What a refusal says of one agent that holds [account] in its removal (#5895): [held], an entry of its `agents`, by name,
+/// with the switch's own reason, and when System default's limit ends, as [resetTime] says it at [now]. `commands`: one
+/// started after Remove read them, which it would not end unasked; the switch's own line for them would ask to end them.
+String heldLine(
+  Map<String, dynamic> held,
+  EngineAccount account,
+  String? Function(String agentId) agentName, {
+  required DateTime now,
+  required bool h24,
+}) {
+  final id = held['agentId'];
+  final agent = (id is String ? agentName(id) : null) ?? 'An agent';
+  final why = SwitchWhy.values
+      .where((each) => each.code == held['why'])
+      .firstOrNull;
+  final commands = held['commands'] is int ? held['commands'] as int : 0;
+  final resetsAt = held['resetsAt'];
+  final line = why == null
+      ? null
+      // Its own sign-in is told below: no computer is named.
+      : switchWhyLine(
+          why,
+          engine: account.engine,
+          computer: '',
+          from: accountName(account),
+          to: 'System default',
+          reset: resetsAt is int
+              ? resetTime(
+                  DateTime.fromMillisecondsSinceEpoch(resetsAt),
+                  now,
+                  h24: h24,
+                )
+              : null,
+        );
+  return switch (held['why']) {
+    'working' => "$agent is working. Try when it's done.",
+    'signed_out' => 'System default is signed out.',
+    'commands' => '$agent has $commands background ${_noun(commands)} running.',
+    _ when line != null => '$agent: ${line.endsWith('.') ? line : '$line.'}',
+    _ => "$agent can't go to System default now.",
+  };
 }
+
+/// What stays in [account]'s folder after its removal: [count] conversations of stopped agents that couldn't go to System
+/// default (#5895).
+String staysLine(int count, EngineAccount account) =>
+    '$count ${count == 1 ? 'conversation stays' : 'conversations stay'} in ${accountName(account)}\'s folder.';
+
+String _inUse(String name, int count) => switch (count) {
+  0 => '$name is in use.',
+  1 => '$name is in use by 1 agent.',
+  _ => '$name is in use by $count agents.',
+};
 
 /// Why a rename, a drag, a pick or a dismissal was not kept.
 String updateError(Map<String, dynamic> answer, String computer) =>
@@ -415,9 +533,13 @@ String? switchWhyLine(
       '${_atLimit(_hitLimit(first), reset)} · Still on ${from ?? 'this account'}',
     SwitchWhy.historyApart =>
       '$first keeps its history on another disk. Still on ${from ?? 'this account'}.',
-    // Its history is linked at the next try.
-    SwitchWhy.notReady => "$first isn't ready yet. Try again.",
+    // Something couldn't be read just now, or its history is linked at the next try.
+    SwitchWhy.notReady => "Couldn't switch just now. Try again.",
     SwitchWhy.paused => '$first is paused',
+    // Another try won't tell which. One on a removed account goes on in System default once restarted.
+    SwitchWhy.homeUnknown =>
+      "Can't tell which account it's on. Restart the agent.",
+    SwitchWhy.newer => "Couldn't switch. Try again.",
   };
 }
 

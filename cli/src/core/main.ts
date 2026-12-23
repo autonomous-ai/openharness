@@ -58,8 +58,7 @@ import { enableOffThreadExec } from '../lib/offThreadExec.js'
 import { enableOffThreadSqlite } from '../lib/sqliteThread.js'
 import type { AppSwarms } from '../cable/cableSession.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
-import { claudeHomeListed } from '../lib/claudeHomes.js'
-import { listedCodexHome } from '../lib/codexHomes.js'
+import { listedHomeOr, underHarnessProfiles } from '../lib/claudeHomes.js'
 import { registry, projectDisplayName, validTranscriptPath, type RegisteredSession } from '../lib/registry.js'
 import { engineSessionTitle } from '../lib/sessionTitle.js'
 import { machineNames } from '../lib/machineNames.js'
@@ -194,9 +193,9 @@ import { createAgentForker } from './agents/fork.js'
 import { createPaneSwap } from './agents/swap.js'
 import { createAgentRetargeter } from './agents/retarget.js'
 import { createAgentRestarter } from './agents/restart.js'
-import { createHomeRestart } from './agents/restartHome.js'
+import { createHomeRestart, defaultHome } from './agents/restartHome.js'
 import { createHostMove, moveWaitingArgv } from './agents/hostMove.js'
-import { createAgentLifecycle, createPurgeRequest, createStopRequest } from './agents/lifecycle.js'
+import { createAgentLifecycle, createPurgeRequest, createSavedHomeRequest, createStopRequest } from './agents/lifecycle.js'
 import { createAgentLife } from './agentLife.js'
 import { createAgentClosing, createCloseRequests, showsBeforeConversation } from './agents/close.js'
 import { answerConversationQuery, conversationReads } from './conversationQueries.js'
@@ -3075,6 +3074,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const stopTerminalAgent = createStopRequest({ byAgent: (id) => registry.byAgent(id), stop: stopAgent })
   backend.stopProvider = (payload) => cloud.stop(String(payload.agentId ?? payload.sessionId ?? '')) ?? stopTerminalAgent(payload)
   backend.purgeAgentService = lifecycle.purgeAgentService
+  backend.savedHomeProvider = createSavedHomeRequest({ live: (id) => registry.byAgent(id), stopped: stoppedAgents, standard: defaultHome })
   backend.purgeProvider = createPurgeRequest({ purgeAgentService: () => lifecycle.purgeAgentService, invalidateStorage: () => { void (ports.monitor ?? MONITOR_OFF).storage([], true) } })
   // Closing agents no window shows, and the cleanup preview (core/agents/close.ts).
   const inputUnderWay = (agentId: string): boolean => inputs.underWay(agentId) || terminalStreams.writesUnderWay(agentId)
@@ -3241,8 +3241,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // The requests that start an agent's process, and the receipts of those asked with a creationId
   // (core/agents/launches.ts). The orchestrator and the cable create and fork through the socket's slots.
   const launches = createLaunchRequests({
-    claudeHomeListed,
-    listedCodexHome,
+    listedHomeOr,
+    underHarnessProfiles,
     receipts,
     createAgent: () => backend.onCreateAgent, forkAgent: () => backend.onForkAgent,
     prepareCreate: creator.prepare, prepareEngine: prepareNativeLaunch,

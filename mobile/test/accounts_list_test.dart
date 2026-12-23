@@ -485,9 +485,18 @@ void main() {
         expect(changed.left, 2);
         expect(changed.notHere.single.key, 'team');
       }
-      final moved = claude.withLeft(3);
-      expect(moved.left, 3);
+      const batch = MoveAll(moveId: 'm', to: 'a', left: 3);
+      final moved = claude.withLeft((left: 3, moving: batch));
+      expect([moved.left, moved.moving], [3, batch]);
       expect(moved.notHere.single.key, 'team');
+      // Move all's progress stays with each change too.
+      for (final changed in [
+        moved.having(const []),
+        moved.startingOn('a'),
+        moved.without('a'),
+      ]) {
+        expect(changed.moving, batch);
+      }
     });
 
     test('without an account, and System default for new agents where it was '
@@ -887,7 +896,7 @@ void main() {
     });
 
     test(
-      'one refused keeps the account and says why, naming an agent',
+      'one refused keeps the account and says why, counting its agents',
       () async {
         final f = _Fixture()..agents[('m', 'a1')] = 'Fix login';
         await f.open();
@@ -896,7 +905,7 @@ void main() {
           'error': 'IN_USE',
           'agents': ['a1', 'a2'],
         }, type: 'accounts_remove');
-        expect(await removed, 'Work is in use by Fix login and 1 more.');
+        expect(await removed, 'Work is in use by 2 agents.');
         expect(f.titles('m'), _titles);
         expect(f.reads('m'), 1);
       },

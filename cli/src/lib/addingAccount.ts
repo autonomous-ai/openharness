@@ -22,3 +22,15 @@ export function onSignInOver(listener: (home: string) => void): () => void {
 }
 
 export const signInOver = (home: string): void => { for (const listener of listeners) listener(home) }
+
+let anothers: ((home: string) => Promise<boolean>) | null = null
+
+/** The accounts' word on a sign-in that ended well into the folder `home`: true when that login is another added account's,
+ *  which then takes the folder away (#5899). One at a time: the accounts service's. */
+export function whetherAnothers(ask: (home: string) => Promise<boolean>): () => void {
+  anothers = ask
+  return () => { if (anothers === ask) anothers = null }
+}
+
+/** Whether the login now in `home` is another added account's. Null: nobody asks, and the folder is kept at once. */
+export const isAnothers = (): ((home: string) => Promise<boolean>) | null => anothers

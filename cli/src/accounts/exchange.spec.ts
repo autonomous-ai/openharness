@@ -71,7 +71,7 @@ function lineTo(from: string, to: string): Line {
       const one: (typeof wire)[number] = { from, to, payload: sent(payload) }
       wire.push(one)
       now += transit
-      one.answer = sent(await computers.get(to)!.exchange.take({ ...one.payload, requestId: 'request-1' }))
+      one.answer = sent((await computers.get(to)!.exchange.take({ ...one.payload, requestId: 'request-1' })).answer)
       now += transit
       return one.answer
     },
@@ -154,7 +154,7 @@ describe('a change made here', () => {
     for (const name of ['work', 'home']) {
       const path = join(root, 'studio', 'home', name)
       mkdirSync(path)
-      linkClaudeProfile(path, 'studio')
+      await linkClaudeProfile(path, 'studio')
     }
     await studio.store.look()
     const id = (name: string) => studio.store.list('claude').find(({ home }) => home !== null && basename(home) === name)!.id
@@ -447,13 +447,14 @@ describe('what another computer puts here', () => {
     const studio = computer('studio')
     studio.signed = [account(X, reading(40, NOW))]
     const limits = Array.from({ length: 70 }, (_, i) => cooldown(keyOf(i), { until: NOW + HOUR + i }))
-    const answer = await studio.exchange.take({ requestId: 'r', at: now, shared: [record(W), { ...record(X), key: 'someone' }], cooldowns: [
+    const { answer, changed } = await studio.exchange.take({ requestId: 'r', at: now, shared: [record(W), { ...record(X), key: 'someone' }], cooldowns: [
       null, cooldown(W, { until: NOW + 32 * DAY }), cooldown(X, { engine: 'gemini' as AccountEngine }), ...limits,
     ] })
     expect(answer.cooldowns).toHaveLength(64)
     expect(answer.cooldowns).toEqual(expect.arrayContaining(limits.slice(6)))
     expect(answer).toEqual({ at: now, cooldowns: studio.store.held(now), shared: [record(W)], accounts: [account(X, reading(40, NOW))] })
-    for (const nothing of [undefined, null, 5, {}, { requestId: 'r' }]) expect(await studio.exchange.take(nothing)).toEqual(answer)
+    expect(changed).toBe(true)
+    for (const nothing of [undefined, null, 5, {}, { requestId: 'r' }]) expect(await studio.exchange.take(nothing)).toEqual({ answer, changed: false })
   })
 
   // On Windows this runs in the core's own process, and a frame can hold a hundred thousand of them.
@@ -479,7 +480,7 @@ describe('what another computer puts here', () => {
     dell.state = 'ready'
     expect(dell.store.limits(now)).toHaveLength(1)
     // Told by it, and asked of it: the other way round it hears of the end.
-    expect((await studio.exchange.take({ at: now, cooldowns: dell.store.held(now) })).cooldowns).toEqual([cooldown(W, { ended: NOW + 1 })])
+    expect((await studio.exchange.take({ at: now, cooldowns: dell.store.held(now) })).answer.cooldowns).toEqual([cooldown(W, { ended: NOW + 1 })])
     await macbook.exchange.ask()
     for (const each of [studio, macbook]) expect(each.store.limits(now)).toEqual([])
     await dell.exchange.ask()
@@ -696,6 +697,67 @@ describe.each([['ahead', HOUR], ['behind', -HOUR]])('a clock an hour %s', (_, sk
   })
 })
 
+// The service makes its open choices again only on news, and that reads every sign-in they need (#5999).
+describe('news, which ask and take say', () => {
+  it.each<[string, Heard['accounts']]>([
+    ['who is signed in', [account(W)]],
+    ['a new reading', [account(W, reading(40, NOW))]],
+  ])('is %s on another computer; the same said a minute later is not', async (_, signed) => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    await studio.exchange.ask()
+    macbook.signed = signed
+    expect(await studio.exchange.ask()).toBe(true)
+    now += MINUTE
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it('is a computer no longer linked, as what it said is dropped', async () => {
+    const studio = computer('studio'); computer('macbook')
+    await studio.exchange.ask()
+    pins.delete('macbook')
+    expect(await studio.exchange.ask()).toBe(true)
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it('is a limit that a reading heard before makes here', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    macbook.signed = [account(W, reading(100, NOW))]
+    // Heard already, so the answer says nothing new of who is signed in there.
+    await studio.store.heard({ machineId: 'macbook', at: now, accounts: macbook.signed })
+    expect(await studio.exchange.ask()).toBe(true)
+    expect(studio.store.limits(now)).toEqual([cooldown(W)])
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it.each<[string, (other: Computer) => Promise<unknown>]>([
+    ['a limit', (other) => other.store.cool([cooldown(X)], now)],
+    ['a Pause', (other) => other.store.pause('claude', W, true)],
+  ])('is %s another computer holds', async (_, holds) => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    await studio.exchange.ask()
+    await holds(macbook)
+    expect(await studio.exchange.ask()).toBe(true)
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it('that a round a send began heard is the next ask\'s, though its own round hears nothing new', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    await studio.exchange.ask()
+    macbook.signed = [account(W, reading(40, NOW))]
+    studio.exchange.send({ shared: [record(W)] })
+    expect(await studio.exchange.ask()).toBe(true)
+    expect(wire).toHaveLength(3)
+    expect(await studio.exchange.ask()).toBe(false)
+  })
+
+  it('is a Pause another computer puts here, and the same put again is not', async () => {
+    const studio = computer('studio'), macbook = computer('macbook')
+    const put = { at: now, shared: await macbook.store.pause('claude', W, true) }
+    expect((await studio.exchange.take(put)).changed).toBe(true)
+    expect((await studio.exchange.take(put)).changed).toBe(false)
+  })
+})
+
 describe('clocks', () => {
   it('that agree change no time, however long the answer took', async () => {
     const studio = computer('studio'), macbook = computer('macbook')
@@ -720,7 +782,7 @@ describe('what crosses between computers', () => {
     for (const self of [studio, macbook]) {
       const path = join(root, self.id, 'home', 'work')
       mkdirSync(path)
-      linkClaudeProfile(path, self.id)
+      await linkClaudeProfile(path, self.id)
       await self.store.look()
       const id = self.store.list('claude')[1].id
       const shared = await self.store.setKey(id, W)
@@ -760,7 +822,7 @@ describe('what crosses between computers', () => {
       reading(100, NOW), reading(100, NOW, { window: 'seven_day' }),
       ...['Opus', 'Sonnet', 'Haiku'].map((model) => reading(100, NOW, { window: 'model', model })),
     ] }))
-    const answer = await studio.exchange.take({})
+    const { answer } = await studio.exchange.take({})
     expect([answer.cooldowns.length, answer.shared.length, answer.accounts!.length]).toEqual([64, 128, 64])
     // A Pause on each record took it from 89.6 KB to 95.2 KB (#5904).
     expect(answer.shared.every((each) => each.paused)).toBe(true)

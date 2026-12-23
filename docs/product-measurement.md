@@ -201,7 +201,7 @@ account made it, or its engine ended at the launch. A switch is also one line of
 ## Account add, sign-in and remove
 
 The daemon counts each account add, sign-in and remove as it ends, so every app that asks for one is counted alike,
-once: `account_add_<claude|codex>_<ok|too_many|failed>`, `account_sign_in_<claude|codex>_<done|failed|refused|expired|cancelled|not_started>`
+once: `account_add_<claude|codex>_<ok|too_many|failed>`, `account_sign_in_<claude|codex>_<done|failed|refused|expired|cancelled|not_started|already_added>`
 and `account_remove_<claude|codex>_<ok|in_use|failed>` (#5944). Read the last word so:
 
 - Add: `ok` only when a new account was made; a retry of the same add returns that account and counts nothing.
@@ -220,6 +220,16 @@ and `account_remove_<claude|codex>_<ok|in_use|failed>` (#5944). Read the last wo
 Each is a name and a day's total, with no account, email, path, computer or error text. They go by the product usage
 report: on the computer, per UTC day, while signed in and sharing is on, days older than 35 dropped; on the backend,
 one total per day and name, kept 396 days.
+
+## A Codex status run Harness ended
+
+`account_status_codex_ended_by_harness` counts each `codex login status` that Harness ended because it still ran a
+minute after its answer (#5995): once, as it ends, with the log line `[account] codex status ended by Harness · pid N`.
+The process that ran it counts it: the accounts, the engine probe and Change agent through the core, and the gateway's
+first-launch look in its own report. Read it as how often Codex hangs on its status, most likely on a keychain or
+keyring prompt nobody answers. Claude Code's status run is never ended, so it has no such count; neither has a run that
+ended by itself, or one Harness could not signal, which is logged `left running`. It carries no pid, account, path or
+output, and goes by the same report as the counts above.
 
 ## Runtime and storage budget
 

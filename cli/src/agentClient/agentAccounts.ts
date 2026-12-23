@@ -32,7 +32,7 @@ const BY: Record<SwitchBy, true> = { tap: true, agent: true, auto: true }
 const WAITS: Record<SwitchWaits, true> = { turn: true, queue: true }
 const WHY: Record<SwitchWhy, true> = { draft: true, commands: true, other_copy: true, two_panes: true, signed_out: true, busy: true,
   waited: true, disk: true, went_back: true, lab_refused: true, unsure: true, stopped: true, no_room: true, history_apart: true,
-  not_ready: true, paused: true }
+  not_ready: true, paused: true, home_unknown: true }
 
 /** All of [daemon]'s agents, or those named, by their ids. Null where it isn't known: an older Harness, a service that is down, one
  *  that takes too long. It never rejects. */
@@ -42,7 +42,17 @@ export async function agentAccounts(daemon: Pick<Daemon, 'request'>, agents: 'al
 
 /** The same, with the events after [after], an ask that is held until there is one. */
 export async function accountsAnswer(daemon: Pick<Daemon, 'request'>, ask: { agents: 'all' | string[]; after?: number }, ms = ANSWER_MS): Promise<AccountsAnswer | null> {
-  const { labels, cursor, agents, events } = await daemon.request('accounts_list', { labels: true, ...ask }, ms).catch(() => ({}) as Record<string, unknown>)
+  const answer = await accountsAsked(daemon, ask, ms)
+  return answer === 'unanswered' ? null : answer
+}
+
+/** The same, where it matters whether the machine answered at all. `unanswered`: it took longer than [ms], or its line failed, so
+ *  nothing is known of the agents, not even that none is at a limit (#5964). Null: it answered, and has nothing to say (an older
+ *  Harness, a service that is down). */
+export async function accountsAsked(daemon: Pick<Daemon, 'request'>, ask: { agents: 'all' | string[]; after?: number }, ms: number): Promise<AccountsAnswer | null | 'unanswered'> {
+  const answer = await daemon.request('accounts_list', { labels: true, ...ask }, ms).catch(() => 'unanswered' as const)
+  if (answer === 'unanswered') return answer
+  const { labels, cursor, agents, events } = answer
   if (labels !== true || !Array.isArray(agents) || !isNumber(cursor)) return null
   return {
     cursor, agents: new Map(agents.flatMap((row) => agentIn(row) ?? []).map((agent) => [agent.id, agent])),

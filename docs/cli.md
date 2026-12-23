@@ -366,7 +366,7 @@ the middle three after `--now` stopped a turn, with `result` one of `switched`,
 | `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
 | `NOW_ON_SELF` | `--now` for the agent that asks | 2 |
 | `WENT_BACK`, `LAB_REFUSED` | The account did not start, so it is where it was; or the engine's maker refused the conversation there | 1 |
-| `BUSY`, `DISK`, `OTHER_COPY`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why | 1 |
+| `BUSY`, `WAITED`, `DISK`, `OTHER_COPY`, `HISTORY_APART`, `NOT_READY`, `HOME_UNKNOWN`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why. `BUSY`: it is at work. `NOT_READY`: something couldn't be read just now, so try again. `HOME_UNKNOWN`: no account lists its folder, so the person restarts it | 1 |
 | `UNSUPPORTED` | The machine's Harness is too old | 1 |
 
 What the other commands say of accounts, by label, where the machine's service answers in 2 s:
@@ -378,9 +378,13 @@ What the other commands say of accounts, by label, where the machine's service a
   `switching` (`{"to", "by": "tap" | "agent" | "auto", "waits"?: "turn" | "queue"}`, `waits` until the agent is touched: for
   its turn to end, or in the queue behind other switches), each only where there is one.
 - **`harness wait`** ends with exit 3 for a harness that stopped at a limit, with the next step: `harness switch`, or for
-  Codex `harness new codex --account <label>`, or the first reset to tell the person. One that is being switched is waited
+  Codex `harness new codex --account <label>`, or the first reset to tell the person, or, where its machine did not say
+  which account is next, `harness accounts --next <engine>`. One that is being switched is waited
   for until it is done on the other account; while the switch only waits, a question, a stop or a close ends the wait as
-  ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`.
+  ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`. When its machine
+  gives no answer in 10 s for the account of one that ended idle or with a question, whether it stopped at a limit is not
+  known: it ends on what it was told last, the wait says so on stderr, `--json` has `accountUnknown: true`, and one that ended
+  idle ends with exit 1, not 0.
 - **`harness watch`** has three events more: `limit` (then `needs_person`, unless it is being switched), `switched` (`from`,
   `to`, `by`) and `not_switched` (the same, and `why`).
 
@@ -581,16 +585,37 @@ A person can have several Claude Code and Codex accounts on one computer, 32 of 
 engine's normal login. Each has a folder of its own, which the engine is given as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`:
 one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
 `accounts_remove`, to the computer's owner alone; the Desktop shows them in Settings ▸ Accounts. Removing an account
-signs a folder Harness made out with the engine's own logout. It deletes no folder. While the login shell doesn't say its
+signs a folder Harness made out with the engine's own logout, then deletes it. Each link in it goes, never what it leads
+to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions` and
+`archived_sessions`, and the conversations of agents that could not move to System default. A folder the person linked is
+never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
+Each row of `accounts_list` says which it is (`made`), so the Desktop's Remove says what goes. Every text the folder is
+listed by leaves the list, and the number of a folder Harness made is never given to another: the next account made has
+a new folder and a new id, and a request naming the removed one's id answers `NOT_FOUND`.
+`claude_profiles_list`, `claude_profile_link`, `codex_profiles_list` and `codex_profile_link` answer the computer's
+person alone, at it or at another of theirs, as `accounts_list` does: another account the computer is shared with gets
+`OWNER_REQUIRED`. A list takes the first 256 of `observedPaths`.
+`claude_profile_unlink` and `codex_profile_unlink` (`{ path }`) take a folder linked by hand off its list, for the
+computer's person alone, as `accounts_remove` is; an account's own path is refused (`ACCOUNT_FOLDER`), as it leaves only
+by Remove.
+One that stops part way stays listed (`FOLDER_NOT_REMOVED`), and can be removed again; while some of its agents are still
+to move, the next start finishes it. The Desktop and the phone say `Couldn't delete Work's folder. Close any program using it, then try again.`
+While the login shell doesn't say its
 environment, no sign-in starts in a folder the person linked (`SHELL_NOT_READ`): that one may be System default's own, and
 a login there would take the place of the person's. A folder whose disk doesn't answer within 2 s is as it was last known,
 never gone: its account reads as unknown, the account in use stays so, and a request for it answers `NOT_ANSWERING`. The
 same holds for all of an engine's added accounts while its list of linked folders can't be read.
 
+`harness settings switch-accounts on|off` (`harness_settings`) turns the automatic switch on or off: agents at a usage
+limit move to the account whose limit resets soonest. It is the same account setting as Settings ▸ Accounts, written
+through the accounts service. As for the other settings, an agent turns it on only after asking the person, and the
+question says the labs may treat it as avoiding their limits and lock the account; with `--person-said-yes` the service
+logs that an agent did. Turning it off needs no one's yes (#5953).
+
 | In Harness's data folder | What it holds |
 |---|---|
 | `claude-profiles/<n>`, `codex-profiles/<n>` | The folders Harness made. The engine keeps the account's settings and conversations there |
-| `cli/data/accounts.json` | The folders, the one picked, each account's name, number, place and whether it is paused, and what linked computers last said. An account is a hashed key: no email, organization or login |
+| `cli/data/accounts.json` | The folders, the one picked, each account's name, number, place and whether it is paused, what linked computers last said, and of each engine the highest number a folder Harness made has had. An account is a hashed key: no email, organization or login |
 | `cli/data/accounts-state.json` | Which accounts are at a limit, and until when |
 | `cli/data/accounts-setup/<id>.json` | Hashes of what Harness wrote in a folder it made, never the content |
 

@@ -34,6 +34,18 @@ typedef AccountsAsk = Future<Map<String, dynamic>> Function(
 /// its answer never came, and the agent's next frame says which.
 typedef SwitchAnswer = ({AgentAccountState? refused, String? error});
 
+/// An agent that holds an account its removal was refused for (#5895): what the refusal [said] of it (account_lines.dart
+/// `heldLine` says it), and whether a Switch can take it to System default, which can't take one while it is signed out.
+typedef HeldAgent = ({
+  String agentId,
+  Map<String, dynamic> said,
+  bool switches,
+});
+
+/// What came of a Switch in Remove: [error], or what holds the agent still, [said] as a refusal's entry; neither: it went
+/// on, and its row says the rest.
+typedef HeldSwitch = ({String? error, Map<String, dynamic>? said});
+
 /// What the last reading of a computer came to. [unsupported]: its Harness has no accounts. [away]: it is off.
 enum AccountsStatus { reading, read, failed, unsupported, away }
 
@@ -52,6 +64,7 @@ class AccountsController extends ChangeNotifier {
     this._foreground,
     this._inSight,
     this._agentName,
+    this._agentWorking,
   }) : _request = ask {
     _foreground?.addListener(_foregroundChanged);
     _inSight?.addListener(_inSightChanged);
@@ -66,6 +79,7 @@ class AccountsController extends ChangeNotifier {
 
   /// What the window calls an agent, or null for one it doesn't list.
   final String? Function(String machineId, String agentId)? _agentName;
+  final bool Function(String machineId, String agentId)? _agentWorking;
 
   /// Before each further try of a request whose service did not answer: a list, an add, or where a new agent starts. It
   /// may have connected a moment after this app, or be copying a large setup for an add, for longer than the daemon waits
@@ -82,7 +96,8 @@ class AccountsController extends ChangeNotifier {
   /// Back in front sooner than this after the last list, the app does not ask again.
   static const freshFor = Duration(minutes: 5);
 
-  /// A computer whose line comes and goes has its list read for it no more often than this, once it was answered.
+  /// A computer whose line comes and goes, or whose list fails, has its list read for it no more often than this,
+  /// counted from the ask, answered or not: each plain list has its daemon look at every engine's sign-in.
   static const connectEvery = Duration(minutes: 1);
 
   /// How long a computer may say what it did before a change made on another: they tell each other, and a list asks the
@@ -92,6 +107,12 @@ class AccountsController extends ChangeNotifier {
   static const _unreachable = <String, dynamic>{'error': 'UNREACHABLE'};
 
   final _machines = <String, _Machine>{};
+
+  /// The agents that held an account as its removal was refused, by computer and account.
+  final _held = <({String machine, String account}), List<HeldAgent>>{};
+
+  /// What the last removal of an account left in its folder, by computer and engine.
+  final _stays = <({String machine, AccountEngine engine}), String>{};
 
   /// What each computer's connecting had read, and has still to.
   final _connects = <String, _Connect>{};
@@ -371,6 +392,32 @@ class AccountsController extends ChangeNotifier {
     (asked) => _Use(machineId, account, asked),
   );
 
+  /// The agents running on [machineId] on other accounts move to [account], one after another (#5820): each once its
+  /// turn ended, or with [now] at once, its turn stopped. The move's id makes one that is sent twice one move.
+  Future<String?> move(
+    String machineId,
+    EngineAccount account, {
+    bool now = false,
+  }) => _update(machineId, account.engine, {
+    'action': 'move',
+    'id': account.id,
+    'moveId': _newId(),
+    if (now) 'now': true,
+  });
+
+  /// What [machineId] calls its agent [agentId], or null when it has none of that id.
+  String? agentNameOf(String machineId, String agentId) =>
+      _agentName?.call(machineId, agentId);
+
+  /// How many of [agentIds] work on [machineId] now, as its windows are told.
+  int workingOf(String machineId, List<String> agentIds) => agentIds
+      .where((id) => _agentWorking?.call(machineId, id) ?? false)
+      .length;
+
+  /// Move all on [machineId] stops: the agents not asked for yet stay where they are.
+  Future<String?> stopMoving(String machineId, AccountEngine engine) =>
+      _update(machineId, engine, {'action': 'stop'});
+
   /// The person has read that an added account is System default's too.
   Future<String?> dismiss(String machineId, AccountEngine engine) =>
       _update(machineId, engine, {'action': 'dismiss'});
@@ -443,16 +490,32 @@ class AccountsController extends ChangeNotifier {
   /// Takes [account] out of Harness, signed out first when Harness made its folder. New agents start on System default
   /// when it was theirs.
   Future<String?> remove(String machineId, EngineAccount account) async {
+    final key = (machine: machineId, account: account.id);
+    final left = (machine: machineId, engine: account.engine);
+    final hadHeld = _held.remove(key) != null;
+    if (_stays.remove(left) != null || hadHeld) _changed();
     final answer = await _ask(machineId, 'accounts_remove', {'id': account.id});
     // One that is gone already is what was asked for.
     if (answer['ok'] != true && answer['error'] != 'NOT_FOUND') {
       _readIfUnsure(machineId, answer);
-      return removeError(
-        answer,
-        account,
-        _nameOf(machineId),
-        (id) => _agentName?.call(machineId, id),
-      );
+      if (answer['error'] == 'AGENT_STAYS' && answer['agents'] is List) {
+        _held[key] = [
+          for (final each in answer['agents'] as List)
+            if (each is Map && each['agentId'] is String)
+              (
+                agentId: each['agentId'] as String,
+                said: Map<String, dynamic>.from(each),
+                switches: each['why'] != 'signed_out',
+              ),
+        ];
+        _changed();
+      }
+      return removeError(answer, account, _nameOf(machineId));
+    }
+    // Stopped agents never hold it: those whose conversation couldn't go stay in its folder (#5895).
+    final stays = answer['stays'];
+    if (stays is List && stays.isNotEmpty) {
+      _stays[left] = staysLine(stays.length, account);
     }
     final machine = _machines[machineId];
     if (machine != null) {
@@ -556,7 +619,7 @@ class AccountsController extends ChangeNotifier {
 
   static List<EngineAccounts> _withLeft(
     List<EngineAccounts> engines,
-    Map<AccountEngine, int> left,
+    Map<AccountEngine, EngineLeft> left,
   ) => [
     for (final each in engines)
       switch (left[each.engine]) {
@@ -657,6 +720,48 @@ class AccountsController extends ChangeNotifier {
     if (mayEnd > 0) 'mayEnd': mayEnd,
   };
 
+  /// The agents that held [accountId] of [machineId] as its removal was last refused; empty once it is asked again.
+  List<HeldAgent> held(String machineId, String accountId) =>
+      _held[(machine: machineId, account: accountId)] ?? const [];
+
+  /// What the window calls [agentId] of [machineId], or null for one it doesn't list.
+  String? agentName(String machineId, String agentId) =>
+      _agentName?.call(machineId, agentId);
+
+  /// What the last removal of an account of [engine] on [machineId] left in its folder; null once another is asked.
+  String? staysNote(String machineId, AccountEngine engine) =>
+      _stays[(machine: machineId, engine: engine)];
+
+  /// The Switch of [agentId], which held [account]: to System default, as the pane's own, ending no background command.
+  Future<HeldSwitch> switchHeld(
+    String machineId,
+    EngineAccount account,
+    String agentId,
+  ) async {
+    final standard = of(machineId)
+        .where((each) => each.engine == account.engine)
+        .expand((each) => each.accounts)
+        .where((each) => each.isDefault)
+        .firstOrNull;
+    if (standard == null) {
+      return (error: switchError(const {}, _nameOf(machineId)), said: null);
+    }
+    final answer = await switchAgent(machineId, agentId, to: standard);
+    final refused = answer.refused, why = refused?.why;
+    // Said as Remove said what holds it: a switch's own line has its background commands stop, and this one ends none.
+    return (
+      error: why == null ? answer.error : null,
+      said: why == null
+          ? null
+          : {
+              'agentId': agentId,
+              'why': why.code,
+              'commands': refused!.commands,
+              'resetsAt': ?refused.resetsAt?.millisecondsSinceEpoch,
+            },
+    );
+  }
+
   /// Switches [agentId] to the account [to] of its computer. [mayEnd]: how many background commands the person was told will stop.
   Future<SwitchAnswer> switchAgent(
     String machineId,
@@ -739,7 +844,6 @@ class AccountsController extends ChangeNotifier {
     if (machine?.status == AccountsStatus.unsupported) {
       machine!.status = AccountsStatus.reading;
     }
-    machine?.reading = null;
     _connects[machineId]?.failures = 0;
     _readConnected(machineId);
     _readingChoices.remove(machineId);
@@ -769,6 +873,8 @@ class AccountsController extends ChangeNotifier {
     _adding.clear();
     _agents.clear();
     _switching.clear();
+    _held.clear();
+    _stays.clear();
     _readingChoices.clear();
     _changed();
   }
@@ -799,21 +905,29 @@ class AccountsController extends ChangeNotifier {
     _connects.clear();
   }
 
-  /// Reads [machineId], which connected: now, at the end of its [connectEvery], or once the window is in sight.
+  /// Reads [machineId], which connected: now, at the end of its [connectEvery], once the window is in sight, or once
+  /// the list on its way is answered.
   void _readConnected(String machineId) {
     if (!hasListeners || !_canAsk(machineId)) return;
+    // Its Harness has no accounts, so nothing would be asked and no minute starts: [machineConnected] reads it anew.
+    if (_machines[machineId]?.status == AccountsStatus.unsupported) return;
     final connect = _connects.putIfAbsent(machineId, _Connect.new)
       ..waitsNoMore();
     if (_inSight?.value == false) {
       connect.owed = true;
       return;
     }
-    final now = clock.now(), next = connect.readAt?.add(connectEvery);
-    if (next != null && now.isBefore(next)) {
+    final now = clock.now(), next = connect.askedAt?.add(connectEvery);
+    final waits = next != null && now.isBefore(next);
+    if (waits) {
       connect.timer = Timer(
         next.difference(now),
         () => _readConnected(machineId),
       );
+    }
+    // One list at a time: the one on its way is answered over a line that came back, or fails; the next comes after.
+    connect.again = connect.reading != null && !waits;
+    if (waits || connect.reading != null) {
       final last = connect.last;
       if (last == null) return;
       connect.last = null;
@@ -821,10 +935,17 @@ class AccountsController extends ChangeNotifier {
       _changed();
       return;
     }
+    final reading = connect.reading = refresh(machineId);
     connect
       ..askedAt = now
       ..last = null;
-    unawaited(refresh(machineId));
+    unawaited(
+      reading.whenComplete(() {
+        connect.reading = null;
+        // [again] is cleared when the computer goes or is forgotten.
+        if (connect.again) _readConnected(machineId);
+      }),
+    );
   }
 
   /// Reads [machineId], whose list failed, again after the Models menu's waits.
@@ -851,7 +972,8 @@ class AccountsController extends ChangeNotifier {
     for (final computer in computers.where((each) => each.here)) {
       final readAt = _machines[computer.id]?.readAt;
       if (readAt == null || clock.now().difference(readAt) >= freshFor) {
-        unawaited(refresh(computer.id));
+        // Within the same minute as a connect: a list that failed has no readAt, and would be read at each return.
+        _readConnected(computer.id);
       }
     }
   }
@@ -1206,7 +1328,7 @@ class _Machine {
   bool leftReading = false, leftOwed = false;
 
   /// The last count read alone, by engine, and when it was asked for.
-  Map<AccountEngine, int> left = const {};
+  Map<AccountEngine, EngineLeft> left = const {};
   int leftAsked = 0;
 
   /// What it has read of an account, by whose it is, outside its lists.
@@ -1218,8 +1340,12 @@ class _Machine {
 
 /// The lists that a computer's connecting has read.
 class _Connect {
-  /// When the last one that was answered was asked for, and the one on its way.
-  DateTime? readAt, askedAt;
+  /// When the last one was asked for.
+  DateTime? askedAt;
+
+  /// The one on its way, and whether another is to be read once it is answered.
+  Future<void>? reading;
+  bool again = false;
 
   /// The next one, at the end of its minute.
   Timer? timer;
@@ -1235,8 +1361,6 @@ class _Connect {
   _Machine? last;
 
   void isAnswered() {
-    readAt = askedAt ?? readAt;
-    askedAt = null;
     failures = 0;
     retriesNoMore();
   }
@@ -1251,6 +1375,7 @@ class _Connect {
     timer = null;
     retriesNoMore();
     owed = false;
+    again = false;
   }
 }
 

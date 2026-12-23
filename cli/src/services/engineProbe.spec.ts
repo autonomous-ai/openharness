@@ -13,8 +13,9 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { supportsFirstPrompt } from '../lib/engineLaunch.js'
 import type { EngineAvailability, probeEngines } from '../lib/engineProbe.js'
+import { whetherAnothers } from '../lib/addingAccount.js'
 import { EngineSignIns, SIGN_IN_PINS, type EngineLogin } from '../lib/engineSignIn.js'
-import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS } from '../lib/productUsageContract.js'
+import { PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS, PRODUCT_USAGE_ACCOUNT_STATUS_METRICS } from '../lib/productUsageContract.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { startEngineProbe, type EngineProbeDeps } from './engineProbe.js'
 import { processCoreApi } from './processCoreApi.js'
@@ -75,11 +76,11 @@ describe('which engines this machine has, asked before a create', () => {
   it('probes the engines the caller shows, and all of them when it names none it knows', async () => {
     const { probe, requests } = started()
     await requests.engines_probe!({ engines: ['claude', 'no-such-engine', 7, 'codex'] }, OWNER)
-    expect(probe).toHaveBeenLastCalledWith(['claude', 'codex'], { accounts: true })
+    expect(probe).toHaveBeenLastCalledWith(['claude', 'codex'], { accounts: true, statusEndedByHarness: expect.any(Function) })
     // An older app sends nothing; a list of nothing it knows, or not a list, is the same.
     for (const engines of [undefined, [], ['no-such-engine'], 'claude']) {
       await requests.engines_probe!({ engines }, OWNER)
-      expect(probe).toHaveBeenLastCalledWith(undefined, { accounts: true })
+      expect(probe).toHaveBeenLastCalledWith(undefined, { accounts: true, statusEndedByHarness: expect.any(Function) })
     }
     expect(ENGINES).toContain('claude')
   })
@@ -89,7 +90,7 @@ describe('which engines this machine has, asked before a create', () => {
   it('reads nothing of the owner\'s sign-in or last use for a guest', async () => {
     const { probe, requests } = started([{ engine: 'claude', installed: true, command: 'claude', installable: false }] as EngineAvailability[])
     const reply = await requests.engines_probe!({ engines: ['claude'] }, GUEST) as { engines: Array<Record<string, unknown>> }
-    expect(probe).toHaveBeenLastCalledWith(['claude'], { accounts: false })
+    expect(probe).toHaveBeenLastCalledWith(['claude'], { accounts: false, statusEndedByHarness: expect.any(Function) })
     expect(reply.engines[0]).toMatchObject({ engine: 'claude', installed: true })
     expect(reply.engines[0]).not.toHaveProperty('signedIn')
     expect(reply.engines[0]).not.toHaveProperty('lastUsedAt')
@@ -100,6 +101,16 @@ describe('which engines this machine has, asked before a create', () => {
   it('leaves a probe that could not run at all to its host', async () => {
     const { requests } = started(new Error('spawn EAGAIN'))
     await expect(requests.engines_probe!({}, OWNER)).rejects.toThrow('spawn EAGAIN')
+  })
+
+  // A `codex login status` still running a minute after its answer is ended by Harness (lib/engineAccount.ts): each such
+  // end is counted under one name, with nothing of the engine, the account or the run.
+  it('counts a status run Harness ended, by name alone (#5995)', async () => {
+    const count = vi.fn()
+    const probe = vi.fn<typeof probeEngines>(async (_engines, options) => { options?.statusEndedByHarness?.(); return [] })
+    await startEngineProbe(fakeCore({ count }), { probe }).engines_probe!({ engines: ['codex'] }, OWNER)
+    expect(count.mock.calls).toEqual([['account_status_codex_ended_by_harness']])
+    expect(PRODUCT_USAGE_ACCOUNT_STATUS_METRICS).toContain('account_status_codex_ended_by_harness')
   })
 
   it('probes with the real probe unless given one', () => {
@@ -134,8 +145,8 @@ describe('an added account signed in, named by its id', () => {
     for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, root)
     for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME']) vi.stubEnv(name, undefined)
     symlinkSync(folder('really'), join(root, 'a link'), 'junction')
-    for (const home of [folder('work'), join(root, 'a link')]) linkClaudeProfile(home, 'machine-1')
-    linkCodexProfile(folder('team'))
+    for (const home of [folder('work'), join(root, 'a link')]) await linkClaudeProfile(home, 'machine-1')
+    await linkCodexProfile(folder('team'))
     store = createAccountStore(data, { machineId: 'machine-1', now: Date.now })
     await store.look()
     read = vi.fn<EngineSignIns['read']>(async () => ({ ok: true, state: 'starting' }))
@@ -180,7 +191,7 @@ describe('an added account signed in, named by its id', () => {
   // The shell may set that very folder as System default's, and the login there would take the place of the person's own.
   it("doesn't start in a folder the person linked while their shell says nothing, and starts in one Harness made", async () => {
     const made = folder('.harness/claude-profiles/new')
-    linkClaudeProfile(made, 'machine-1')
+    await linkClaudeProfile(made, 'machine-1')
     await store.look()
     shell.answers = false
     for (const name of ['work', 'team']) {
@@ -194,6 +205,19 @@ describe('an added account signed in, named by its id', () => {
     expect(read).toHaveBeenCalledTimes(3)
     shell.answers = true
     expect(await asks({ account: idOf(join(root, 'work')), start: true })).toEqual({ ok: true, state: 'starting' })
+  })
+
+  it('keeps the folders of its newest accounts alone, for how a sign-in into one taken away ended', async () => {
+    const endOf = vi.fn<EngineSignIns['endOf']>(() => ({ ok: true, state: 'done' }))
+    const signIn = requestsWith(() => ({ read, endOf })).engine_sign_in!
+    for (let n = 0; n <= 128; n++) {
+      vi.mocked(readAccountFolder).mockResolvedValueOnce({ engine: 'claude', home: `/accounts/${n}` })
+      await signIn({ operationId: 'op1', account: `a${n}` }, OWNER)
+    }
+    vi.mocked(readAccountFolder).mockResolvedValueOnce(null).mockResolvedValueOnce(null)
+    expect(await signIn({ operationId: 'op1', account: 'a0' }, OWNER)).toEqual(NOT_FOUND)
+    expect(await signIn({ operationId: 'op1', account: 'a1' }, OWNER)).toEqual({ ok: true, state: 'done' })
+    expect(endOf.mock.calls).toEqual([['op1', 'claude', '/accounts/1']])
   })
 
   it('says that its folder does not answer, never that there is no such account', async () => {
@@ -300,6 +324,23 @@ describe('an added account signed in, named by its id', () => {
       expect(start).toHaveBeenCalledTimes(2)
       expect(count.mock.calls).toEqual([['account_sign_in_codex_done'], ['account_sign_in_codex_done']])
       expect(PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS).toContain('account_sign_in_codex_done')
+    })
+
+    // A login another added account has: its folder is taken away as it ends, and the sheet still reads that end (#5899).
+    it('one taken away as already added still says so, and takes nothing more', async () => {
+      const ALREADY = { error: 'ALREADY_ADDED', detail: 'This account is already added.' }
+      const stop = whetherAnothers(async () => true)
+      try {
+        const account = idOf(join(root, 'team'))
+        expect(await ask({ account, start: true })).toEqual({ ok: true, state: 'starting' })
+        login.emit('close', 0)
+        await vi.waitFor(async () => expect(await ask({ account })).toEqual(ALREADY))
+        await store.remove(account)
+        expect(await ask({ account })).toEqual(ALREADY)
+        for (const sent of [{ callback }, { code: 'c' }, { start: true }, { cancel: true }]) expect(await ask({ account, ...sent })).toEqual(NOT_FOUND)
+        expect(await ask({ account, operationId: 'op2' })).toEqual(NOT_FOUND)
+        expect(start).toHaveBeenCalledTimes(1)
+      } finally { stop() }
     })
 
     it('one removed while its page is open takes no redirect', async () => {

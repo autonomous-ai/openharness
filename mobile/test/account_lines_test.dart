@@ -239,7 +239,10 @@ void main() {
             'Work hit its limit (resets 3:45 pm) · Still on Personal',
         SwitchWhy.historyApart:
             'Work keeps its history on another disk. Still on Personal.',
-        SwitchWhy.notReady: "Work isn't ready yet. Try again.",
+        SwitchWhy.notReady: "Couldn't switch just now. Try again.",
+        SwitchWhy.homeUnknown:
+            "Can't tell which account it's on. Restart the agent.",
+        SwitchWhy.newer: "Couldn't switch. Try again.",
         SwitchWhy.paused: 'Work is paused',
       },
     );
@@ -329,30 +332,9 @@ void main() {
         },
       ],
     }, now)!.single.accounts.last;
-    String remove(
-      Map<String, dynamic> answer, [
-      Map<String, String> names = const {},
-    ]) => removeError(answer, work, computer, (id) => names[id]);
-    expect(
-      remove(
-        {
-          'error': 'IN_USE',
-          'agents': ['a1', 'a2'],
-        },
-        {'a1': 'Fix login'},
-      ),
-      'Work is in use by Fix login and 1 more.',
-    );
-    expect(
-      remove(
-        {
-          'error': 'IN_USE',
-          'agents': ['a1'],
-        },
-        {'a1': 'Fix login'},
-      ),
-      'Work is in use by Fix login.',
-    );
+    String remove(Map<String, dynamic> answer) =>
+        removeError(answer, work, computer);
+    // A count: each agent is named on its own line under it (#5895).
     expect(
       remove({
         'error': 'IN_USE',
@@ -367,10 +349,24 @@ void main() {
       }),
       'Work is in use by 1 agent.',
     );
+    expect(
+      remove({
+        'error': 'AGENT_STAYS',
+        'agents': [
+          {'agentId': 'a1', 'why': 'working'},
+          {'agentId': 'a2', 'why': 'draft'},
+        ],
+      }),
+      'Work is in use by 2 agents.',
+    );
     expect(remove({'error': 'IN_USE'}), 'Work is in use.');
     expect(
       remove({'error': 'SIGN_OUT_FAILED'}),
       'Work is still signed in, so it stays. Try again.',
+    );
+    expect(
+      remove({'error': 'FOLDER_NOT_REMOVED'}),
+      "Couldn't delete Work's folder. Close any program using it, then try again.",
     );
     expect(remove({'error': 'INTERNAL'}), "Couldn't remove Work. Try again.");
     expect(remove({'error': 'UNREACHABLE'}), "Mac Studio isn't reachable.");
@@ -378,6 +374,72 @@ void main() {
 
     expect(updateError('NOT_FOUND', computer), kAccountRemoved);
     expect(removeTitle(work), 'Remove Work?');
+
+    // Its running agents move to System default, their background commands stopping as with Move all.
+    const removing =
+        'Its folder and sign-in are deleted. Its conversations stay.';
+    expect(removeLine(work), removing);
+    expect(
+      removeLine(
+        EngineAccounts.listFrom({
+          'engines': [
+            {
+              'engine': 'claude',
+              'accounts': [
+                {'id': 'system'},
+                {
+                  'id': 'work',
+                  'number': 1,
+                  'name': 'Work',
+                  'agents': ['a1'],
+                },
+              ],
+            },
+          ],
+        }, now)!.single.accounts.last,
+      ),
+      '$removing Background commands stop; each agent is told to start them '
+      'again.',
+    );
+
+    // Each agent that holds it, as the Desktop says it.
+    String held(Map<String, dynamic> said) => heldLine(
+      said,
+      work,
+      (id) => {'a1': 'Fix login'}[id],
+      now: now,
+      h24: true,
+    );
+    expect(
+      held({'agentId': 'a1', 'why': 'working'}),
+      "Fix login is working. Try when it's done.",
+    );
+    expect(
+      held({'agentId': 'a2', 'why': 'draft'}),
+      'An agent: Send or clear your text first.',
+    );
+    expect(
+      held({'agentId': 'a1', 'why': 'commands', 'commands': 2}),
+      'Fix login has 2 background commands running.',
+    );
+    expect(
+      held({'agentId': 'a1', 'why': 'signed_out'}),
+      'System default is signed out.',
+    );
+    expect(
+      held({
+        'agentId': 'a1',
+        'why': 'no_room',
+        'resetsAt': now.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+      }),
+      'Fix login: System default hit its limit (resets 14:40) · Still on Work.',
+    );
+    expect(
+      held({'agentId': 'a1', 'why': 'later'}),
+      "Fix login can't go to System default now.",
+    );
+    expect(staysLine(1, work), "1 conversation stays in Work's folder.");
+    expect(staysLine(2, work), "2 conversations stay in Work's folder.");
   });
 
   test('signing in to an account, and one signed in elsewhere only', () {
@@ -468,5 +530,36 @@ void main() {
       pickUpdateLine('Mac Studio'),
       'Update Harness CLI on Mac Studio to choose an account.',
     );
+  });
+
+  // What Remove does (#5896): a folder Harness made is signed out and deleted, one the person linked keeps its files. An
+  // older CLI never says which: its row is taken as made.
+  test('Remove says what goes of a made folder and of a linked one', () {
+    EngineAccount account(Object? made) => EngineAccounts.listFrom({
+      'engines': [
+        {
+          'engine': 'claude',
+          'accounts': [
+            {'id': 'system', 'state': 'in'},
+            {'id': 'work', 'name': 'Work', 'state': 'in', 'made': ?made},
+          ],
+        },
+      ],
+    }, now)!.single.accounts[1];
+    expect(
+      removeLine(account(true)),
+      'Its folder and sign-in are deleted. Its conversations stay.',
+    );
+    expect(removeLine(account(false)), 'Its files stay.');
+    expect(removeLine(account(null)), kRemoveLine);
+  });
+
+  // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).
+  test('why an agent stayed, in a few words', () {
+    expect(stayedWhy(SwitchWhy.busy, 'Work'), 'Still working');
+    expect(stayedWhy(SwitchWhy.notReady, 'Work'), 'Not ready just now');
+    expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
+    expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");
+    expect(stayedWhy(null, 'Work'), "Couldn't switch");
   });
 }

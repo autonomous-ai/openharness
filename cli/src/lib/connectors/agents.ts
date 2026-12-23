@@ -285,15 +285,23 @@ interface CodexListing { folders: Set<string>; complete: boolean }
 
 let listedCodex: { key: string; at: number; listing: CodexListing } | null = null
 
+/** The core waits 5 s for a launch's sync (core/connectorsLink.ts SYNC_WAIT_MS): its listing and the vault's lock end
+ *  within this of its start. */
+const LAUNCH_SYNC_MS = 4_500
+/** A listing's part of it: discovery's 3 s bound (lib/codexProfileDiscovery.ts), then what is left for the folders' looks,
+ *  each of which may wait on a disk that doesn't answer (accounts/answered.ts). The lock keeps half a second at least. */
+const LISTING_MS = 4_000
+
 /**
  * The Codex profiles this machine lists, read at most every 30 s: discovery reads shell startup files. Only a complete listing
- * is kept, so a cut-off one never stands in for the machine's profiles for half a minute (#5388).
+ * is kept, so a cut-off one never stands in for the machine's profiles for half a minute (#5388). Within LISTING_MS: the
+ * folders not looked at by then are not in it, and it is not complete.
  */
 async function codexProfileFolders(env: NodeJS.ProcessEnv): Promise<CodexListing> {
   const key = `${home(env)}\0${env.CODEX_HOME ?? ''}`
   if (listedCodex && listedCodex.key === key && Date.now() - listedCodex.at <= 30_000) return listedCodex.listing
   const environment = Object.fromEntries(Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
-  const { profiles, complete } = await listCodexProfiles([], { home: home(env), environment })
+  const { profiles, complete } = await listCodexProfiles([], { home: home(env), environment }, Date.now() + LISTING_MS)
   const listing = { folders: new Set(profiles.map(profile => profile.path)), complete }
   if (complete) listedCodex = { key, at: Date.now(), listing }
   return listing
@@ -410,8 +418,9 @@ export async function sync(vault: Store, env: NodeJS.ProcessEnv = process.env, l
 
 /**
  * Give the agent about to run under [folder] (its Claude profile or Codex profile) the same entries the default home has. The
- * default home, a Codex folder this machine does not list as a profile and a link out of the folder change nothing. Called as an
- * agent launches, so it waits for the vault's lock for seconds, not the half minute a connection change may.
+ * default home, a Codex folder this machine does not list as a profile, a folder that is not there and a link out of the folder
+ * change nothing. Called as an agent launches, so it waits for the vault's lock for seconds, not the half minute a connection
+ * change may.
  */
 export async function syncProfileHome(vault: Store, engine: 'claude' | 'codex', folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
   const agent = profileAgent(engine, folder, env)
@@ -425,10 +434,13 @@ export async function syncProfileHome(vault: Store, engine: 'claude' | 'codex', 
       if (!listing.complete) console.warn('[connections] profile home not listed in time; launched with what its config holds')
       return []
     }
-    // The core waits 5 s for this answer (core/connectorsLink.ts SYNC_WAIT_MS): the listing and the lock end inside it.
-    waitMs = Math.min(3_000, 4_500 - (Date.now() - started))
+    waitMs = Math.min(3_000, LAUNCH_SYNC_MS - (Date.now() - started))
   }
-  // Desktop's "Add Claude account" names the folder before Claude Code makes it.
-  if (engine === 'claude') mkdirSync(folder, { recursive: true, mode: 0o700 })
+  // Not made: a Remove may have just deleted it (accounts/folders.ts), and made again it would be the folder of no account
+  // (#5896). Looked at last: from here to the write, the vault's lock and its wait too, this process runs nothing else.
+  if (!statSync(folder, { throwIfNoEntry: false })?.isDirectory()) {
+    console.warn(`[connections] ${engine} profile home not there · nothing written`)
+    return []
+  }
   return project(vault, env, () => ({ agents: [agent], remember: [agent.name] }), waitMs)[agent.name] ?? []
 }

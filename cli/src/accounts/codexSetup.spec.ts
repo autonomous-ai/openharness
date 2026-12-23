@@ -24,7 +24,7 @@ afterEach(() => {
 })
 
 const prepare = (made = true) => prepareSetup(
-  { id: '0123456789abcdef', engine: 'codex', home, name: null, made, key: null, number: 1 }, source, { dataDir, env: { HOME: join(root, 'person') } })
+  { id: '0123456789abcdef', engine: 'codex', home, name: null, made, key: null, number: 1 }, source, { dataDir, env: { HOME: join(root, 'person') }, leaving: () => false })
 const put = (path: string, text: string, folder = source): void => {
   mkdirSync(dirname(join(folder, path)), { recursive: true })
   writeFileSync(join(folder, path), text)

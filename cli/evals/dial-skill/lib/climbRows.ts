@@ -95,11 +95,13 @@ export const rangNeedlessly = (row: Row): boolean => row.grade.quiet === 0
 /** The errors a case-rep may have before the climb stops running it, so a case that always fails spends no more. */
 export const RETRIES = 2
 
-// An account limit is the login's, not the case's; a superseded row was a run a person asked to be run again; a runner
-// that died, another Codex that ran beside the run or held its start, or a network that was away (lib/codexExec.ts),
-// says nothing of the case either, nor does a row whose run never started. A model the service swapped in counts: while it lasts every case-rep
-// fails so, and uncounted they would all run again until the round's cap.
-const UNCOUNTED = new Set(['account_limited', 'superseded', 'runner_died', 'other_codex', 'offline'])
+// An account limit is the login's, not the case's, and so is a rejected login (run-eval.mjs runs its case once more, then
+// pauses the pass) and a new .auth-* beside the login (likely the Codex app's refresh in flight; the pass pauses); a
+// superseded row was a run a person asked to be run again; a runner that died, another Codex that ran beside the run or
+// held its start, or a network that was away (lib/codexExec.ts), says nothing of the case either, nor does a row whose run
+// never started. A model the service swapped in counts: while it lasts every case-rep fails so, and uncounted they would
+// all run again until the round's cap.
+const UNCOUNTED = new Set(['account_limited', 'login_rejected', 'auth_temp', 'superseded', 'runner_died', 'other_codex', 'offline'])
 
 /** The case-reps of `ids` (split ids, as caseMeans keys them) still to run, reps counted from 0 as the runner counts them.
  *  A case superseded was asked to run again, as the climb's best is on val each round (#5468): the errors of its runs

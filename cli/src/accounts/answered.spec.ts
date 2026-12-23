@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
-import { answered, LOOK_MS } from './answered.js'
+import { answered, answeredAt, LOOK_MS } from './answered.js'
 
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
@@ -16,6 +16,7 @@ const late = { status: 'rejected', reason: expect.objectContaining({ code: 'ETIM
 let dir = ''
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-answered-'))) })
 afterEach(async () => {
+  vi.restoreAllMocks()
   await answers()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -100,3 +101,24 @@ it('with several that do not answer, a healthy folder is missed until one has', 
   answers()
   await vi.waitFor(async () => expect((await answered(join(dir, 'c'), () => stat(join(dir, 'c')))).isDirectory()).toBe(true))
 }, 10_000)
+
+// These two are last: without the fix each leaves its place held, a turn fewer for every test after it.
+it('an ask that throws at once lets its place be asked again', async () => {
+  const place = folder('throws')
+  const throws = (() => { throw new Error('bad') }) as () => Promise<string[]>
+  await expect(answeredAt(place, throws)).rejects.toThrow('bad')
+  // Bounded well past a loaded machine's answer: only a place still held misses it.
+  expect(await Promise.race([answeredAt(place, () => readdir(place)), delay(10_000, 'still waiting')])).toEqual([])
+})
+
+it('an ask that throws at once is logged by its kind alone, and a rejection is not logged', async () => {
+  const logged: string[] = []
+  vi.spyOn(console, 'log').mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
+  const place = folder('logged')
+  const error = Object.assign(new Error(`${place}/private`), { code: 'EPERM' })
+  const throws = (() => { throw error }) as () => Promise<string[]>
+  await expect(answeredAt(place, () => readdir(join(place, 'gone')))).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(answeredAt(place, throws)).rejects.toBe(error)
+  expect(logged).toEqual([expect.stringContaining('EPERM')])
+  expect(logged.join('\n')).not.toContain(place)
+})

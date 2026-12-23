@@ -12349,6 +12349,8 @@ class AppNotifier extends ChangeNotifier {
             .where((agent) => agent.id == agentId)
             .firstOrNull
             ?.displayName,
+    agentWorking: (machineId, agentId) =>
+        stateOf(machineId)?.processingAgentIds.contains(agentId) ?? false,
   );
 
   List<AccountsComputer> get _accountsComputers {
@@ -12388,8 +12390,11 @@ class AppNotifier extends ChangeNotifier {
       return await _conn(machineId).request(
         type,
         payload: payload,
-        // The daemon answers for a service that is late after 30 seconds.
-        timeout: const Duration(seconds: 40),
+        // The daemon answers for a service that is late after 30 seconds, and for a removal after 5 minutes: its agents go
+        // to System default first (cli/src/core/api.ts LONG_ANSWERS).
+        timeout: type == 'accounts_remove'
+            ? const Duration(minutes: 5, seconds: 10)
+            : const Duration(seconds: 40),
       );
     } on WsRequestFailure catch (failure) {
       if (failure.code == 'STALE_STOP' &&

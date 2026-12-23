@@ -74,7 +74,6 @@
   "hookServer.ts": {"statements": 44, "branches": 80, "functions": 2, "lines": 18},
   "lib/agentCreationReceipt.ts": {"statements": 32, "branches": 41, "functions": 0, "lines": 13},
   "lib/agentFrame.ts": {"statements": 0, "branches": 8, "functions": 0, "lines": 0},
-  "lib/agentSettings.ts": {"statements": 0, "branches": 1, "functions": 0, "lines": 0},
   "lib/apiConnectionMetadata.ts": {"statements": 2, "branches": 3, "functions": 0, "lines": 0},
   "lib/apiInstructions.ts": {"statements": 1, "branches": 1, "functions": 0, "lines": 1},
   "lib/attachTracker.ts": {"statements": 0, "branches": 1, "functions": 0, "lines": 0},

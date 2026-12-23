@@ -22,9 +22,6 @@ import { appEngineOps, scanAppModels } from '../lib/appModels.js'
 import { listClaudeCommands } from '../engines/claude/lists.js'
 import { CODEX_COMMANDS } from '../engines/codex/commandList.js'
 import { listOpencodeCommands } from '../engines/opencode/commandList.js'
-import { linkClaudeProfile } from '../lib/claudeProfiles.js'
-import { listClaudeProfiles, profileId } from '../lib/claudeHomes.js'
-import { defaultCodexHome, linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
 import { createGridAccess, gridNamesLocal, reconcileGridAttach } from '../lib/gridAttach.js'
 import { deriveHarnessGridName, resetGridDeriveMemo, signedInGridEmail } from '../lib/gridDerive.js'
 import { ensureHarnessGrid } from '../lib/gridEnsure.js'
@@ -392,9 +389,9 @@ function gridCommands(): ServiceRequests {
 }
 
 /**
- * What an agent can be launched on besides a model: the saved APIs and the Codex profiles, moved out of the
- * socket's switch (docs/design/2026-10-06-core-boundary-next.md, step 4). Its own function so the socket's
- * specs can serve it alone behind the gates.
+ * What an agent can be launched on besides a model: the saved APIs, moved out of the socket's switch
+ * (docs/design/2026-10-06-core-boundary-next.md, step 4). The folders linked by hand are the accounts service's
+ * (accounts/profileLists.ts, #5896). Its own function so the socket's specs can serve it alone behind the gates.
  */
 export function launchTargetRequests(core: CoreApi): ServiceRequests {
   // The saved APIs, a file in the data folder (lib/apiConnections.ts): read afresh on every request.
@@ -409,53 +406,6 @@ export function launchTargetRequests(core: CoreApi): ServiceRequests {
       if (payload.action === 'save') rememberSavedApis(apiConnections)
       return reply
     }),
-
-    // Which CODEX_HOME folders THIS machine can offer — answered here, on the machine in question, for
-    // the same reason `engines_probe` is: a Codex profile is a folder on disk, and a folder on a Mac means
-    // nothing on the Docker rig it was asked about instead.
-    codex_profiles_list: internalOnThrow('codex_profiles_list', async (payload, asker) => {
-      if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      const observed = Array.isArray(payload.observedPaths)
-        ? payload.observedPaths.filter((p): p is string => typeof p === 'string')
-        : []
-      try {
-        const { profiles } = await listCodexProfiles(observed)
-        const machineId = core.daemon.machineId(), defaultHome = defaultCodexHome()
-        // Each account's one id (the default's is shared with the machine report); the default is marked, as Claude's is.
-        return { profiles: profiles.map((p) => p.path === defaultHome
-          ? { ...p, id: profileId(machineId, 'codex', 'default'), default: true } : { ...p, id: profileId(machineId, 'codex', p.path) }) }
-      } catch {
-        return { error: 'CODEX_PROFILES_FAILED' }
-      }
-    }),
-
-    codex_profile_link: internalOnThrow('codex_profile_link', (payload, asker) => {
-      if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      const path = typeof payload.path === 'string' ? payload.path : ''
-      const result = linkCodexProfile(path)
-      if ('error' in result) return { error: result.error }
-      return { profile: result }
-    }),
-
-    // The Claude counterpart: CLAUDE_CONFIG_DIR folders, with their ids and labels.
-    // Paths and account names are the owner's alone, so a guest gets nothing.
-    claude_profiles_list: internalOnThrow('claude_profiles_list', (payload, asker) => {
-      if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      const observed = Array.isArray(payload.observedPaths)
-        ? payload.observedPaths.filter((p): p is string => typeof p === 'string')
-        : []
-      try {
-        return { profiles: listClaudeProfiles(observed, { machineId: core.daemon.machineId() }) }
-      } catch {
-        return { error: 'CLAUDE_PROFILES_FAILED' }
-      }
-    }),
-
-    claude_profile_link: internalOnThrow('claude_profile_link', (payload, asker) => {
-      if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      return linkClaudeProfile(typeof payload.path === 'string' ? payload.path : '', core.daemon.machineId())
-    }),
-
   }
 }
 

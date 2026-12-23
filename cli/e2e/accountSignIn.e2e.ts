@@ -42,7 +42,7 @@ require('node:diagnostics_channel').subscribe('http.server.request.start', ({ re
 const claudeAccount = (name: string): Json => ({ email: `${name}@example.invalid`, orgId: `org-${name}`, orgName: `Organization of ${name}`, subscriptionType: 'max' })
 const codexAccount = (name: string, usedPercent = 12): Json => ({ email: `${name}@example.invalid`, accountId: `account-${name}`, rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt: RESETS } } })
 const accountOf = { claude: claudeAccount, codex: codexAccount }
-const PRIVATE = /example\.invalid|Organization of|\b(?:org|account)-(?:ada|grace|alan|edith|joan|mary|ida)\b/
+const PRIVATE = /example\.invalid|Organization of|\b(?:org|account)-(?:ada|grace|alan|edith|joan|mary|ida|nell)\b/
 
 function signedInAs(home: string, account: Json, file = 'fake-account.json'): void {
   mkdirSync(home, { recursive: true })
@@ -152,6 +152,24 @@ describe('an account signed in on another computer', () => {
     expect(await row('claude', account.id)).toMatchObject({ state: 'in', email: 'alan@example.invalid', organization: 'Organization of alan', plan: 'max', usage: usage(34) })
   })
 
+  // Two added accounts of one login leave a switch between them nowhere to go (#5899).
+  it('Claude Code: a second account signed in as one already added is refused, its folder goes, and the first stays', async () => {
+    const signsIn = async (account: { id: string }): Promise<Json> => {
+      const { operation, page } = await begun(account.id)
+      expect((await ask({ ...operation, callback: redirectOf(page) })).error).toBeUndefined()
+      return ended(operation)
+    }
+    const first = await added('claude', 'nell')
+    expect(await signsIn(first)).toMatchObject({ ok: true, state: 'done' })
+    expect(await row('claude', first.id)).toMatchObject({ state: 'in', email: 'nell@example.invalid' })
+    const second = await added('claude', 'nell')
+    expect(await signsIn(second)).toMatchObject({ error: 'ALREADY_ADDED', detail: 'This account is already added.' })
+    await until('its folder to go', () => !existsSync(second.home), 30_000, 100)
+    const ids = (await list(onB)).claude.accounts.map(({ id }: Json) => id)
+    expect([ids.includes(first.id), ids.includes(second.id)]).toEqual([true, false])
+    expect(await row('claude', first.id)).toMatchObject({ state: 'in', email: 'nell@example.invalid' })
+  })
+
   it('Claude Code: a wrong code fails, and a new sign-in by a pasted code works', async () => {
     const account = await added('claude', 'edith')
     const wrong = await begun(account.id)
@@ -243,19 +261,21 @@ describe('an account signed in on another computer', () => {
     expect(await row('claude', account.id)).toMatchObject({ state: 'in', email: 'joan@example.invalid' })
   })
 
-  it('Cancel, then remove: no login left, the folder signed out with its files there, and nothing of it on the list', async () => {
+  it('Cancel, then remove: no login left, signed out, then its folder deleted and off the list', async () => {
     const account = await added('claude', 'mary')
     signedInAs(account.home, claudeAccount('mary'))
-    writeFileSync(join(account.home, 'a-file-of-theirs'), 'kept')
+    writeFileSync(join(account.home, 'a-file-of-theirs'), 'gone with it')
     expect(await row('claude', account.id)).toMatchObject({ state: 'in' })
     const { operation } = await begun(account.id)
     const login = logins(b).at(-1)!
     expect(await ask({ ...operation, cancel: true })).toMatchObject({ state: 'cancelled' })
+    const listed = (): string[] => JSON.parse(readFileSync(join(b.dataDir, 'claude-profiles.json'), 'utf8'))
+    expect(listed()).toContain(account.home)
     expect(await onB.request('accounts_remove', { id: account.id }, 60_000)).toMatchObject({ ok: true })
     expect(IsolatedDaemon.alive(login.pid)).toBe(false)
     expect(commands(b).at(-1)).toMatchObject({ args: 'auth logout', home: account.home })
-    expect(signedIn(account.home)).toBeNull()
-    expect(readFileSync(join(account.home, 'a-file-of-theirs'), 'utf8')).toBe('kept')
+    expect(existsSync(account.home)).toBe(false)
+    expect(listed()).not.toContain(account.home)
     expect(JSON.stringify(await list(onB))).not.toContain(account.id)
     expect(await ask({ operationId: randomUUID(), account: account.id, start: true })).toMatchObject({ error: 'ACCOUNT_NOT_FOUND' })
   })

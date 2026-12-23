@@ -88,7 +88,8 @@ describe('an ask by a label', () => {
   it.each<[string, AccountState | null, object]>([
     ['it waits for its agent after all', { show: 'waiting', from: 'a', to: 'b' }, { state: 'waiting', ...both }],
     ['it moved, and nobody knows if the message was taken', { show: 'moved', why: 'unsure', from: 'a', to: 'b' }, { state: 'done', ...both }],
-    ...(['busy', 'waited', 'disk', 'draft', 'other_copy', 'two_panes', 'signed_out', 'went_back', 'lab_refused', 'stopped', 'unsure', 'history_apart', 'not_ready'] as const).map(
+    ...(['busy', 'waited', 'disk', 'draft', 'other_copy', 'two_panes', 'signed_out', 'went_back', 'lab_refused', 'stopped', 'unsure', 'history_apart', 'not_ready',
+      'home_unknown'] as const).map(
       (why): [string, AccountState, object] => [why, { show: 'refused', why, from: 'a', to: 'b' }, { error: why.toUpperCase(), ...both }]),
     ['no_room', { show: 'refused', why: 'no_room', from: 'a', to: 'b', resetsAt: NOW + MINUTE }, { error: 'NO_ROOM', ...both, resetsAt: NOW + MINUTE }],
     ['commands', { show: 'refused', why: 'commands', from: 'a', to: 'b', commands: 2 }, { error: 'COMMANDS', ...both, commands: 2 }],
@@ -104,18 +105,6 @@ describe('an ask by a label', () => {
     // What comes after that is another's.
     says(null)
     expect(await asked).toEqual(answer)
-  })
-
-  it('whose account is on a key by then, as by the check, has no subscription', async () => {
-    identities.set('b', { state: 'apiKey' })
-    check = async () => ({ why: 'busy' })
-    expect(await ask()).toEqual({ error: 'SIGNED_OUT', ...both })
-    check = async () => null
-    const asked = ask()
-    await turns()
-    expect(wanted).toHaveLength(1)
-    says({ show: 'refused', why: 'busy', from: 'a', to: 'b' })
-    expect(await asked).toEqual({ error: 'SIGNED_OUT', ...both })
   })
 
   it('is answered after 25 s: it goes on', async () => {
@@ -331,10 +320,10 @@ describe('what an agent is told when it stays', () => {
     ['two_panes', 'Still on Personal: this conversation is open in another pane. Go on.'],
     ['busy', 'Still on Personal: the switch to Account 3 did not go through. Go on.'],
     ['history_apart', 'Still on Personal: Account 3 keeps its history on another disk. Go on.'],
-    ['not_ready', "Still on Personal: Account 3 isn't ready yet. Go on."],
+    ['not_ready', "Still on Personal: the switch to Account 3 couldn't be made just now. Go on."],
     ['paused', 'Still on Personal: Account 3 is paused. Go on.'],
     // Nothing is typed behind the person's text, and the others are not where they were, or nowhere.
-    ['draft', null], ['lab_refused', null], ['unsure', null], ['stopped', null],
+    ['draft', null], ['lab_refused', null], ['unsure', null], ['stopped', null], ['home_unknown', null],
   ])('for %s: %s', (why, line) => {
     expect(stillOn(A, C, why)).toBe(line)
   })

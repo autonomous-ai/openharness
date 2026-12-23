@@ -52,8 +52,6 @@ export interface CoreDoor {
   /** [inputId]: `program:` and a UUID. `rejected`: the agent has none of it. `unsure`: it may have, so it is never sent
    *  again. Rejects only when nothing was sent. */
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>
-  /** `path`: as it is linked now. */
-  link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
   /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
   /** [asked]: `fresh`, not what was read of it minutes ago (a Refresh of that account); `known`, what is known now, with no
    *  Claude Code asked (a stop at a limit, which must not wait for its /usage). */
@@ -62,6 +60,11 @@ export interface CoreDoor {
   endSignIn(id: string): Promise<void>
   /** How the last sign-in into the account [id]'s folder stands. Rejects when that can't be told. */
   signInStands(id: string): Promise<SignInStands>
+  /** Puts the stopped agent [agentId]'s record on System default, off the account folder [home], in its conversation there,
+   *  which has to be in System default's folder already: the core says where (core/agents/lifecycle.ts). `running`: it runs, or
+   *  is coming back, now. `gone`: there is no such record. `elsewhere`: it isn't on [home]. Rejects when the daemon can't be
+   *  asked, or refused for another reason, as `CONVERSATION_NOT_COPIED` where its conversation is not there. */
+  toDefault(agentId: string, home: string): Promise<'done' | 'running' | 'gone' | 'elsewhere'>
 }
 
 /** How long after it was not up yet the usage service is asked again: at a start it is up a moment after this one. */
@@ -100,6 +103,10 @@ const NOT_TAKEN = new Set<unknown>(['INVALID_INPUT', 'LOCAL_ONLY', 'UNSUPPORTED'
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
 const STANDS: ReadonlySet<SignInStands> = new Set(['none', 'running', 'done', 'ended', 'left'])
+/** What the core answers of a record it didn't move (core/agents/lifecycle.ts `createSavedHomeRequest`). */
+const NOT_MOVED = new Map<unknown, 'running' | 'gone' | 'elsewhere'>([
+  ['AGENT_BUSY', 'running'], ['DELETE_IN_PROGRESS', 'running'], ['AGENT_NOT_FOUND', 'gone'], ['INVALID_HOME', 'elsewhere'],
+])
 const refusal = (error: unknown, message: string) => new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', message)
 
 /** [work], or the end of [signal] if that comes first. Nothing is left on the signal. */
@@ -342,13 +349,6 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
         return NOT_TAKEN.has(error) || (state === 'rejected' && !IN_ITS_BOX.has(reason)) ? 'rejected' : 'unsure'
       } catch { return 'unsure' } finally { line.close() }
     },
-    async link(engine, path) {
-      const { error, profile } = await ask(`${engine}_profile_link`, { path })
-      if (error === 'INVALID_PATH' || error === 'NOT_FOUND') return { error }
-      const linked = (profile as { path?: unknown } | undefined)?.path
-      if (typeof linked !== 'string') throw refusal(error, `Harness did not link the ${engine} folder.`)
-      return { path: linked }
-    },
     async usage(engine, id, asked) {
       const askUsage = () => ask('usage_read', { profile: { engine, id }, ...asked ? { [asked]: true } : {} })
       let answer = await askUsage()
@@ -371,6 +371,13 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       if (error === 'ACCOUNT_NOT_FOUND') return 'none'
       if (!STANDS.has(state as SignInStands)) throw refusal(error, 'Harness did not say how the sign-in stands.')
       return state as SignInStands
+    },
+    async toDefault(agentId, home) {
+      const { ok, error } = await ask('agent_saved_home', { agentId, home })
+      if (ok === true) return 'done'
+      const not = NOT_MOVED.get(error)
+      if (!not) throw refusal(error, 'Harness did not move the stopped agent.')
+      return not
     },
   }
 }

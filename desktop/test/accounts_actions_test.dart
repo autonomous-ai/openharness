@@ -75,11 +75,13 @@ _Json _account(
   String? name,
   String state = 'in',
   double? used,
+  bool made = true,
 }) => {
   'id': id,
   'key': key,
   'number': number,
   'name': name,
+  'made': made,
   'email': state == 'in' ? '$id@example.invalid' : null,
   'organization': null,
   'plan': state == 'in' ? 'max' : null,
@@ -97,9 +99,17 @@ _Json _account(
 };
 
 _Json _default([String state = 'in']) =>
-    _account('default', key: 'd', state: state);
-_Json _work({String state = 'in', String? name = 'Work'}) =>
-    _account('work', key: 'w', number: 1, name: name, state: state, used: 61);
+    _account('default', key: 'd', state: state, made: false);
+_Json _work({String state = 'in', String? name = 'Work', bool made = true}) =>
+    _account(
+      'work',
+      key: 'w',
+      number: 1,
+      name: name,
+      state: state,
+      used: 61,
+      made: made,
+    );
 
 /// The computer's accounts service and its sign-in.
 class _Service {
@@ -113,6 +123,9 @@ class _Service {
 
   /// The refusal of each request, and the answer to one held until it completes.
   final refuse = <String, _Json>{};
+
+  /// What a removal that went says besides `ok`.
+  _Json? removed;
   final hold = <String, Completer<void>>{};
 
   /// Requests that nothing answers.
@@ -160,7 +173,7 @@ class _Service {
           for (final each in claude)
             if (each['id'] != payload['id']) each,
         ];
-        return {'ok': true};
+        return {'ok': true, ...?removed};
       case 'accounts_update' when payload['action'] == 'order':
         claude = [
           claude.first,
@@ -1224,12 +1237,39 @@ void main() {
       expect(find.text('Rename Account'), findsOneWidget);
     });
 
+    // Its running agents move to System default, and their background commands stop as with Move all (#5895).
+    both(
+      'Remove… of an account agents run on says their background commands stop',
+      (tester, here) async {
+        const stop =
+            'Background commands stop; each agent is told to start them again.';
+        final service = _Service(
+          claude: [
+            _default(),
+            {
+              ..._work(),
+              'agents': ['a1'],
+            },
+            _account('spare', key: 's', number: 2, name: 'Spare'),
+          ],
+        );
+        final desk = _Desk(tester, service, here: here);
+        await desk.show();
+        await desk.choose('work', 'Work', 'Remove…');
+        expect(find.textContaining(stop), findsOneWidget);
+        await desk.tap(find.text('Cancel'));
+        await desk.choose('spare', 'Spare', 'Remove…');
+        expect(find.text('Remove Spare?'), findsOneWidget);
+        expect(find.textContaining(stop), findsNothing);
+      },
+    );
+
     both('Remove… asks, removes, and says what stood in the way', (
       tester,
       here,
     ) async {
       const said =
-          'Its conversations stay on disk, and a folder Harness made is signed out.';
+          'Its folder and sign-in are deleted. Its conversations stay.';
       final service = _Service();
       final desk = _Desk(tester, service, here: here);
       await desk.show();
@@ -1257,11 +1297,25 @@ void main() {
             'error': 'IN_USE',
             'agents': ['a1', 'a2', 'a3'],
           },
-          'Work is in use by Fix the login and 2 more.',
+          'Work is in use by 3 agents.',
         ),
         (
           {'error': 'SIGN_OUT_FAILED'},
           'Work is still signed in, so it stays. Try again.',
+        ),
+        (
+          {'error': 'FOLDER_NOT_REMOVED'},
+          "Couldn't delete Work's folder. Close any program using it, then try again.",
+        ),
+        // Its agents go to System default first (#5895): one that can't now holds it, by name.
+        (
+          {
+            'error': 'AGENT_STAYS',
+            'agents': [
+              {'agentId': 'a1', 'why': 'working'},
+            ],
+          },
+          'Work is in use by 1 agent.',
         ),
       ]) {
         service.refuse['accounts_remove'] = refusal;
@@ -1279,13 +1333,127 @@ void main() {
       await desk.settle();
       expect(find.text('Removing…'), findsOneWidget);
       expect(remove, findsNothing);
+      // Its agents go to System default first: the core waits up to 5 minutes for it (cli/src/core/api.ts LONG_ANSWERS).
+      expect(
+        service.limits['accounts_remove'],
+        const Duration(minutes: 5, seconds: 10),
+      );
       service.hold.remove('accounts_remove')!.complete();
       await desk.settle();
       expect(service.of('accounts_remove').single['id'], 'work');
       expect(find.text('Remove Work?'), findsNothing);
       expect(desk.row('work'), findsNothing);
     });
+
+    // A folder the person linked is neither signed out nor deleted: only Harness's links in it go (cli/src/accounts/).
+    both('Remove… of a folder the person linked says its files stay', (
+      tester,
+      here,
+    ) async {
+      final service = _Service(claude: [_default(), _work(made: false)]);
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.choose('work', 'Work', 'Remove…');
+      expect(find.text('Remove Work?'), findsOneWidget);
+      expect(find.text('Its files stay.'), findsOneWidget);
+      expect(
+        find.text(
+          'Its folder and sign-in are deleted. Its conversations stay.',
+        ),
+        findsNothing,
+      );
+      await desk.tap(desk.button('Remove'));
+      expect(service.of('accounts_remove').single['id'], 'work');
+      expect(find.text('Remove Work?'), findsNothing);
+      expect(desk.row('work'), findsNothing);
+    });
   });
+
+  // Its agents go to System default first (#5895): those that can't now are each named, with a Switch there, as the
+  // pane's own; the person presses Remove again once they are off it.
+  for (final here in [true, false]) {
+    testWidgets(
+      'Remove held by agents: each has a Switch to System default, then Remove goes, ${here ? 'here' : 'elsewhere'}',
+      (tester) async {
+        final service = _Service();
+        final desk = _Desk(tester, service, here: here);
+        await desk.show();
+        await desk.choose('work', 'Work', 'Remove…');
+        service.refuse['accounts_remove'] = {
+          'error': 'AGENT_STAYS',
+          'agents': [
+            {'agentId': 'a1', 'why': 'working'},
+            {'agentId': 'a2', 'why': 'commands', 'commands': 2},
+            {'agentId': 'a3', 'why': 'signed_out'},
+          ],
+        };
+        await desk.tap(desk.button('Remove'));
+        expect(find.text('Work is in use by 3 agents.'), findsOneWidget);
+        expect(
+          find.text("Fix the login is working. Try when it's done."),
+          findsOneWidget,
+        );
+        expect(
+          find.text('An agent has 2 background commands running.'),
+          findsOneWidget,
+        );
+        expect(find.text('System default is signed out.'), findsOneWidget);
+        // System default can't take one while it is signed out.
+        expect(desk.button('Switch'), findsNWidgets(2));
+        expect(service.of('accounts_switch'), isEmpty);
+
+        await desk.tap(desk.button('Switch').first);
+        expect(service.of('accounts_switch'), [
+          {'type': 'accounts_switch', 'agentId': 'a1', 'to': 'default'},
+        ]);
+        expect(find.text('Switching…'), findsOneWidget);
+        expect(desk.button('Switch'), findsOneWidget);
+
+        // Its background commands are never ended for it: refused, its row says what holds it, as Remove did.
+        service.refuse['accounts_switch'] = {
+          'error': 'REFUSED',
+          'why': 'commands',
+          'commands': 2,
+        };
+        await desk.tap(desk.button('Switch'));
+        expect(
+          find.text('An agent has 2 background commands running.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('will stop'), findsNothing);
+
+        service.refuse.clear();
+        await desk.tap(desk.button('Remove'));
+        expect(service.of('accounts_remove'), hasLength(2));
+        expect(find.text('Remove Work?'), findsNothing);
+        expect(desk.row('work'), findsNothing);
+      },
+    );
+  }
+
+  // Stopped agents never hold an account (#5895): one whose conversation couldn't go to System default stays in its
+  // folder, and the page says so under the engine's accounts until the next removal.
+  testWidgets(
+    'Remove with a conversation left in its folder: removed, and the page says it stays',
+    (tester) async {
+      final service = _Service();
+      final desk = _Desk(tester, service, here: true);
+      await desk.show();
+      service.removed = {
+        'stays': [
+          {'agentId': 'a1', 'why': 'other_copy'},
+        ],
+      };
+      await desk.choose('work', 'Work', 'Remove…');
+      await desk.tap(desk.button('Remove'));
+      expect(find.text('Remove Work?'), findsNothing);
+      expect(desk.row('work'), findsNothing);
+      expect(
+        find.text("1 conversation stays in Work's folder."),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('a machine shared by someone else has none of it', (
     tester,
@@ -1622,6 +1790,14 @@ void main() {
       };
       await desk.tap(desk.button('Remove'));
       await capture('remove-in-use');
+      service.refuse['accounts_remove'] = {
+        'error': 'AGENT_STAYS',
+        'agents': [
+          {'agentId': 'a1', 'why': 'working'},
+        ],
+      };
+      await desk.tap(desk.button('Remove'));
+      await capture('remove-agent-stays');
       await desk.tap(find.text('Cancel'));
       service.refuse['accounts_add'] = {'error': 'TOO_MANY'};
       await desk.add();

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { env } from '../config/env.js'
 import { openTranscript, TranscriptRefused } from '../engines/kit/transcriptOpen.js'
+import { probeEngines } from '../lib/engineProbe.js'
 import { createSessionMigrate, productionMigrateDeps, type MigrateDeps } from './sessionMigrate.js'
 
 vi.mock('../engines/kit/transcriptOpen.js', async (original) => {
@@ -237,6 +238,12 @@ describe('the production facts', () => {
     expect(await d.home('claude')).toBe(env.CLAUDE_PROJECTS_DIR)
     vi.stubEnv('CLAUDE_CONFIG_DIR', join(dir, 'moved'))
     expect(await d.home('claude')).toBe(join(dir, 'moved', 'projects'))
+  })
+
+  it('hands the probe\'s status read the count of a run Harness ended (#5995)', async () => {
+    const ended = vi.fn()
+    await productionMigrateDeps(deps().conversations, ended).probe('codex')
+    expect(probeEngines).toHaveBeenLastCalledWith(['codex'], { accounts: true, statusEndedByHarness: ended })
   })
 
   it('converts all the same when the engine names no version', async () => {
