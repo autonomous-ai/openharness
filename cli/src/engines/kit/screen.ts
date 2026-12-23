@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { ComposerState, MessageHold, PaneInspection, PaneModal, PaneView, PersonDialog, ScreenReading } from '../facets/screen.js'
-import { claudeWindowsComposer, inspectPane, promptRows } from './pane.js'
+import { claudeWindowsComposer, inspectPane, lastDrawn, promptRows } from './pane.js'
 import { isApprovalDialog, parseQuestionPane } from './questionPane.js'
 const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   rewind: 'rewind_picker_open', transcript: 'transcript_open', search: 'search_open', trust: 'trust_open',
@@ -83,7 +83,7 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   typesWhileBusy = false): ScreenReading {
   const messageHold = question ? question.kind === 'question' && isApprovalDialog(question) ? 'permission_open' : 'question_open'
     : modal ? HOLDS[modal] : composer === undefined || composer === 'ready' ? null : composer === 'popup' ? 'popup_open' : 'prompt_hidden'
-  const rows = capture.split('\n').slice(-16)
+  const rows = lastDrawn(capture.split('\n'), 16)
   const footer = stripVTControlCharacters(rows.join('\n'))
   // An engine whose submission policy says it takes typing while its turn runs (Claude Code, Codex; agy by its box,
   // lib/legacyScreen.ts) is typed into at work, as a person types (#4836): a delivery waited for the turn's end, or the

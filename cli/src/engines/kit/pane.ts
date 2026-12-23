@@ -1,9 +1,20 @@
+import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { PaneInspection, PaneTakeover } from '../facets/screen.js'
 
 type Takeover = (capture: string, currentUi: string) => PaneTakeover | null
 export function stripAnsi(value: string): string {
   return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
+}
+
+/**
+ * A screen's last [count] rows, up to its last row with words. Codex and Claude Code draw from the pane's top, so a short
+ * conversation in a tall window has blank rows under its footer: counted from the pane's bottom row, they took the place
+ * of the working line, and a fresh Codex's turn read as over (#6069).
+ */
+export function lastDrawn(rows: readonly string[], count: number): string[] {
+  const end = rows.findLastIndex((row) => stripVTControlCharacters(row).trim() !== '') + 1
+  return rows.slice(Math.max(0, end - count), end)
 }
 
 /**
