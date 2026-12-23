@@ -179,6 +179,55 @@ void main() {
     });
   });
 
+  // Windows spells a folder two ways: by its short name (`C:\\Users\\RUNNER~1`, which a runner's TEMP holds) and by its
+  // long one, which a resolved path gives. A link here spells it twice too (#6047).
+  group('a folder spelled another way', () {
+    late String root, home, temp, shortHome, shortTemp;
+    setUp(() {
+      root = Directory.systemTemp
+          .createTempSync('guard-spelling-')
+          .resolveSymbolicLinksSync();
+      // A stand-in home, with the temp folder in it as on Windows; only their paths reach the guard.
+      home = p.join(root, 'person', 'home');
+      temp = p.join(home, 'AppData', 'Local', 'Temp');
+      Directory(temp).createSync(recursive: true);
+      shortHome = p.join(root, 'HOME~1');
+      shortTemp = p.join(root, 'TEMP~1');
+      Link(shortHome).createSync(home);
+      Link(shortTemp).createSync(temp);
+    });
+    tearDown(() => Directory(root).deleteSync(recursive: true));
+
+    /// A guard for the stand-in home, made where the temp folder is spelled short, as a runner's TEMP is.
+    RealHomeGuard guard() => IOOverrides.runZoned(
+      () => RealHomeGuard(environment: {'HOME': home, 'USERPROFILE': home}),
+      getSystemTempDirectory: () => _Untouchable(shortTemp),
+    );
+
+    test('the temp folder is a test\'s own by either name', () {
+      final guarded = guard();
+      for (final name in [shortTemp, temp]) {
+        final scratch = p.join(name, 'harness-test-1', 'a.txt');
+        expect(guarded.createFile(scratch).path, scratch);
+      }
+      expect(expectNothingRefused, returnsNormally);
+    });
+
+    test('the real home is refused by either name, and nothing else is let through', () {
+      final guarded = guard();
+      for (final path in [
+        p.join(home, '.harness', 'desktop-app-v2', 'state.json'),
+        p.join(shortHome, '.harness', 'desktop-app-v2', 'state.json'),
+        // Beside the temp folder, in the home: not the temp folder by any name.
+        p.join(home, 'AppData', 'Local', 'Harness', 'state.json'),
+        p.join(shortHome, 'AppData', 'Local', 'Harness', 'state.json'),
+      ]) {
+        expect(() => guarded.createFile(path), throwsStateError, reason: path);
+      }
+      expect(expectNothingRefused, throwsA(isA<TestFailure>()));
+    });
+  });
+
   group('the test home environment', () {
     final root = p.rootPrefix(p.current);
     final person = p.join(root, 'home', 'a');
