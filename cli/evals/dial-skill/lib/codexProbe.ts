@@ -389,7 +389,7 @@ function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex')
 }
 
-/** What 0.172.0 takes as configuration outside its home (codex-rs/config/src/loader): the system's folder, whatever it holds, as
+/** What 0.180.0 takes as configuration outside its home (codex-rs/config/src/loader): the system's folder, whatever it holds, as
  *  its hooks, skills and rules are read there with no config file too, and an administrator's preferences. The door asks for
  *  those in the home. */
 const LAYERS: [string, string][] = [

@@ -389,7 +389,7 @@ export function readExec(jsonl: string): ExecRead {
     read.limited ||= LIMITED.test(error)
     read.rejected ||= REJECTED.test(error)
   }
-  // What a turn that was whole said is what Codex tried again after (codex-rs/core/src/responses_retry.rs at rust-v0.172.0).
+  // What a turn that was whole said is what Codex tried again after (codex-rs/core/src/responses_retry.rs at rust-v0.180.0).
   if (read.completed) return { ...read, limited: false, rejected: false }
   const offline = read.error !== null && OFFLINE.test(read.error)
   return { ...read, offline, unknown: read.error !== null && !read.limited && !read.rejected && !offline }

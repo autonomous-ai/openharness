@@ -257,7 +257,8 @@ export function doorEnv(p: Place, stub: Stub | null): NodeJS.ProcessEnv {
   if (!stub) return env
   if (!isStub(stub.base)) throw new Refused(2, 'a stub is at http://127.0.0.1:<port>')
   Object.assign(env, { HTTPS_PROXY: DEAD, HTTP_PROXY: DEAD, ALL_PROXY: DEAD, NO_PROXY: '127.0.0.1,localhost' })
-  // Codex 0.172 has no other way to send a refresh to a stub.
+  // Where Codex sends a refresh before the issuer a login names, or else OpenAI's (login/src/auth/manager.rs:2031 at
+  // rust-v0.180.0): a dummy login names none.
   if (stub.oauth) env.CODEX_REFRESH_TOKEN_URL_OVERRIDE = `${stub.base}/oauth/token`
   return env
 }

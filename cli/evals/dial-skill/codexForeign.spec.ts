@@ -51,9 +51,9 @@ const CODEX_180_FILES = ['turn_metadata_1.sqlite', 'turn_metadata_1.sqlite-shm',
  *  skills it wrote `.system` where there was none, and left it byte for byte on the run that resumed. */
 const CODEX_SKILLS = ['.system/.codex-system-skills.marker', '.system/skill-creator/SKILL.md', '.system/skill-creator/scripts/init_skill.py']
 
-/** What 0.172.0 makes later than the saved homes' runs, seen in a container and in its source at rust-v0.172.0: the lock
- *  60 s into any run (reclamation.rs:128), and the cache once the server answers for its models (manager.rs:41).
- *  Each with the most MiB it may have: 0.172.0's own list of models has 0.64 of them (models-manager/models.json). */
+/** What 0.172.0 makes later than the saved homes' runs, seen in a container and in its source at rust-v0.172.0, and the same
+ *  at rust-v0.180.0: the lock 60 s into any run (reclamation.rs:128), and the cache once the server answers for its models
+ *  (manager.rs:46). Each with the most MiB it may have: 0.180.0's own list of models has 0.70 of them (models-manager/models.json). */
 const CODEX_LATER = [['.sqlite-maintenance.lock', 1], ['models_cache.json', 8]] as const
 const MIB = 1024 * 1024
 
@@ -338,7 +338,7 @@ describe('foreignFault', () => {
     ['no threads', gone('threads'), 'threads is no folder of the home'],
     ['threads that are a link', moved('threads'), 'threads is no folder of the home'],
     ['threads that are a file', () => { gone('threads')(); put('threads') }, 'threads is no folder of the home'],
-    // Each of these is a name no run of 0.172 was seen to make, or not as that.
+    // Each of these is a name no run of 0.172 was seen to make, nor 0.180's source makes in the eval's runs, or not as that.
     ...['AGENTS.md', 'AGENTS.override.md', 'prompts', 'rules', 'history.jsonl', 'version.json', 'shell_snapshots', 'archived_sessions',
       'log', '.codex', '.mcp.json', '.hook-trust', 'managed-config.json', 'managed-config-a.toml', 'a-managed-config-b.json', 'cloud-config-bundle-cache.json.tmp',
       'state_6.sqlite', 'turn_metadata_2.sqlite', 'state_5.sqlite-x', 'state_5.sqlite\n', 'xstate_5.sqlite', 'xtmp', 'config.toml.bak', 'x',

@@ -195,14 +195,14 @@ describe('the config', () => {
   })
 })
 
-// Codex 0.172.0's source at rust-v0.172.0, its folder codex-rs.
+// Codex 0.180.0's source at rust-v0.180.0, its folder codex-rs.
 /** Every key of its config that chooses where a credential is kept, the line that has it, and what it is pinned to: undefined
  *  for the one that lies in the settings of what is off, and would put it on. */
 const STORES: [key: string, source: string, pin: unknown][] = [
   ['cli_auth_credentials_store', 'config/src/config_toml.rs:304', 'file'],
-  ['mcp_oauth_credentials_store', 'config/src/config_toml.rs:322', 'file'],
-  ['features.secret_auth_storage', 'features/src/lib.rs:1245', false],
-  ['model_providers.*.gateway_oauth.credentials_store', 'model-provider-info/src/gateway_oauth.rs:62', undefined],
+  ['mcp_oauth_credentials_store', 'config/src/config_toml.rs:323', 'file'],
+  ['features.secret_auth_storage', 'features/src/lib.rs:1384', false],
+  ['model_providers.*.gateway_oauth.credentials_store', 'model-provider-info/src/gateway_oauth.rs:66', undefined],
 ]
 
 describe('the stores of credentials', () => {
@@ -385,7 +385,8 @@ describe('what is denied', () => {
 const sealed = (seatbelt: string, ...args: string[]) => spawnSync('/usr/bin/sandbox-exec', ['-p', seatbelt, ...args], { encoding: 'utf8' })
 const OPEN = '(version 1)(allow default)'
 
-/** What a profile lets be read, as 0.172 writes it for macOS: every folder it opens, less what it denies in that one. */
+/** What a profile lets be read, as 0.180 writes it for macOS where no path is a link: every folder it opens, less what it denies in
+ *  that one. */
 function readsOf(filesystem: Filesystem): string {
   const paths = (...access: string[]): string[] => Object.keys(filesystem).filter((path) => isAbsolute(path) && access.includes(filesystem[path]!))
   const opened = ['/', ...paths('read', 'write')].map((root) => {

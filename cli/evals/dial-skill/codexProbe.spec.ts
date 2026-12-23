@@ -310,7 +310,7 @@ describe('what a rollout says of the run', () => {
     expect(readPins(text)).toEqual(want)
   })
 
-  // codex-rs/core/src/context/world_state at rust-v0.172.0: what a tool was is told once, and a change of it by its hash there,
+  // codex-rs/core/src/context/world_state at rust-v0.180.0: what a tool was is told once, and a change of it by its hash there,
   // where what is gone is null. The model is told of some in words alone (top_level_tools.rs).
   it.each<[string, object[], string | null]>([
     ['a tool is gone', [stateLine({ top_level_tools: KNOWN }), stateLine({ top_level_tools: { 'clock.sleep': null } }, false)], null],
@@ -355,7 +355,7 @@ describe('what a rollout says of the run', () => {
 
 describe('a config layer the runner did not stage', () => {
   const PREFERENCES = ['', `${userInfo().username}/`].map((name) => `/Library/Managed Preferences/${name}com.openai.codex.plist`)
-  // codex-rs at rust-v0.172.0: config/src/loader names the three files and the preferences. The system's layer is there with no
+  // codex-rs at rust-v0.180.0: config/src/loader names the three files and the preferences. The system's layer is there with no
   // config.toml too, and by its folder (config/src/state.rs) it has hooks (hooks/src/engine/discovery.rs), skills
   // (ext/skills/src/host_roots.rs), rules (core/src/exec_policy.rs) and agents (agent-roles/src/loader.rs).
   const LAYERS: [string, string][] = [

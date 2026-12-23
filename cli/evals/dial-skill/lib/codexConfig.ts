@@ -25,18 +25,19 @@ export const START_ANSWER: HarnessAnswer = {
 export const FEATURES_OFF: readonly string[] = ['apps', 'plugins', 'remote_plugin', 'daemon_auto_start', 'browser_use', 'browser_use_external',
   'computer_use', 'image_generation', 'in_app_browser', 'shell_snapshot', 'skill_mcp_dependency_install', 'tool_suggest', 'secret_auth_storage', 'statsig_gates']
 
-// Every key of 0.172.0's config that chooses where a credential is kept, by its source at rust-v0.172.0 (its folder codex-rs):
+// Every key of 0.180.0's config that chooses where a credential is kept, by its source at rust-v0.180.0 (its folder codex-rs):
 // key · line · what it is of.
 //
-//   cli_auth_credentials_store · config/src/config_toml.rs:304 · the login (login/src/auth/storage.rs:717)
-//   mcp_oauth_credentials_store · config/src/config_toml.rs:322 · an MCP server's login (rmcp-client/src/oauth/resolved_store.rs:385)
-//   features.secret_auth_storage · features/src/lib.rs:1245 · how a keyring would keep either (core/src/config/auth_keyring.rs:14)
-//   model_providers.*.gateway_oauth.credentials_store · model-provider-info/src/gateway_oauth.rs:62 · a gateway's login, of a provider that has one: none has, and its key would give it one
+//   cli_auth_credentials_store · config/src/config_toml.rs:304 · the login (login/src/auth/storage.rs:1002)
+//   mcp_oauth_credentials_store · config/src/config_toml.rs:323 · an MCP server's login (rmcp-client/src/oauth/resolved_store.rs:385)
+//   features.secret_auth_storage · features/src/lib.rs:1384 · how a keyring would keep either (core/src/config/auth_keyring.rs:17)
+//   model_providers.*.gateway_oauth.credentials_store · model-provider-info/src/gateway_oauth.rs:66 · a gateway's login, of a provider that has one: none has, and its key would give it one
 //
-// A keyring that no key keeps it from: cloud-config/src/config_server.rs:202, where an administrator's requirements name a config
-// server (they may set the login's store too, core/src/config/mod.rs:4793: the pass stops on such a layer);
-// rmcp-client/src/oauth.rs:698, where an MCP server's login is removed (there is no such server);
-// user-verification/src/platform_macos/provider.rs:311, at an app-server client's request (none makes it).
+// A keyring that no key keeps it from: cloud-config/src/config_server.rs:342, where an administrator's requirements name a config
+// server (they may set the login's store too, core/src/config/mod.rs:5009), and config/src/requirements_layers/gateway.rs:91,
+// where they name a gateway: the pass stops on such a layer;
+// rmcp-client/src/oauth.rs:746, where an MCP server's login is removed (there is no such server);
+// user-verification/src/platform_macos/provider.rs:290, at an app-server client's request (none makes it).
 const STORES = { cli_auth_credentials_store: 'file', mcp_oauth_credentials_store: 'file' }
 
 /** A name the model can meet, as the stage's own are. */
@@ -162,7 +163,7 @@ export function hooksText(harness: string): string {
   return JSON.stringify({ hooks: { SessionStart: [{ matcher: 'startup|resume|clear|compact', hooks: [{ type: 'command', command, timeout: 5 }] }] } })
 }
 
-/** What a default 0.172 session says of its sandbox and its folder, with the roots a run may write and may know of. */
+/** What a default 0.180 session says of its sandbox and its folder, with the roots a run may write and may know of. */
 export function words(s: RunShape): string {
   const roots = [s.repo, s.tmp].sort().map((path) => `\`${path}\``).join(', ')
   // The one locale whose date is YYYY-MM-DD.

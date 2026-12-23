@@ -822,7 +822,7 @@ describe('readExec', () => {
     }
   })
 
-  // codex-rs/core/src/responses_retry.rs at rust-v0.172.0: an error it tries again after is said too, with the server's words, a
+  // codex-rs/core/src/responses_retry.rs at rust-v0.180.0: an error it tries again after is said too, with the server's words, a
   // 401's or a rate limit's among them. The turn that went on to its end is whole, and Codex ends with 0.
   it.each([...LIMITS, ...REJECTS, ...OFFLINE, ...UNKNOWN])('a whole run got over what its errors said: %s', (message) => {
     for (const said of [message, `Reconnecting... 2/5 (${message})`]) {

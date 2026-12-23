@@ -488,7 +488,7 @@ export async function endedIn(ms: number, { pid, ended }: Pick<Held, 'pid' | 'en
   let over = false
   const timer = setTimeout(end, ms)
   // It is on no list of runs, and waits without end for a server that is gone (unbounded_connection_retries in
-  // codex-rs/features/src/lib.rs at rust-v0.172.0).
+  // codex-rs/features/src/lib.rs at rust-v0.180.0).
   process.on('exit', end)
   try {
     return await within(ms + END_MS, ended.finally(() => { over = true }))

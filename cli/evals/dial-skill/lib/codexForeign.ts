@@ -35,12 +35,12 @@ const FOLDERS = [SKILLS, THREADS, 'thread-writer-locks', 'tmp']
 const FILES = [CONFIG, HOOKS, 'installation_id', '.home-mark', '.sandbox_migration', 'auth.lock', 'auth.json.lock']
 const DATABASE = /^(goals_1|logs_2|memories_1|queue_1|state_5|thread_history_1|turn_metadata_1)\.sqlite(-(wal|shm|journal))?$/
 const AUTH_TEMP = '.auth-'
-/** What 0.172.0 makes later, where it was seen to, with the most MiB each may have: the lock 60 s into any run, the cache once
- *  the server answers for its models, whose list is the server's and may grow past Codex's own, and what a login is written in
- *  before it is renamed. */
+/** What Codex makes later, where 0.172.0 was seen to and 0.180.0's source does the same, with the most MiB each may have: the
+ *  lock 60 s into any run, the cache once the server answers for its models, whose list is the server's and may grow past
+ *  Codex's own, and what a login is written in before it is renamed. */
 const LATER_MAX_MIB = new Map([['.sqlite-maintenance.lock', 1], ['models_cache.json', 8], [`${AUTH_TEMP}*`, 1]])
 /** Codex reads each as a configuration and changes what it gives the model by it (codex-rs/cloud-config/src/cache.rs at
- *  rust-v0.172.0). The word names no more than that: the rest of the name may tell whose login it is. The disk ignores case. */
+ *  rust-v0.180.0). The word names no more than that: the rest of the name may tell whose login it is. The disk ignores case. */
 const MANAGED: [RegExp, string][] = [
   [/^cloud-config-bundle-cache\.json$/iu, 'cloud-config-bundle-cache.json'], [/^managed-config-.*\.json$/isu, 'managed-config-*.json'],
 ]
@@ -69,8 +69,9 @@ export function homeFiles(home: string): HomeFiles {
   return files
 }
 
-/** The first thing that is not as it was, and how, or null. Every byte of config.toml counts: 0.172.0 changes none as it
- *  runs. */
+/** The first thing that is not as it was, and how, or null. Every byte of config.toml counts: 0.172.0 changed none as it ran,
+ *  and 0.180.0 writes it on requests the eval makes none of (exec/src/lib.rs:638, app-server/src/request_processors/
+ *  thread_processor.rs:1689 at rust-v0.180.0). */
 export function changedFault(before: HomeFiles, now: HomeFiles): string | null {
   for (const name of new Set([...Object.keys(now), ...Object.keys(before)])) {
     const how = change(name, before, now)

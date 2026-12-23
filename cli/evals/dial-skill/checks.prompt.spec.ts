@@ -121,7 +121,7 @@ const given = (p: Paths): string => words({ repo: p.repo, tmp: p.tmp, now: new D
 const swapped = (value: string): string => SWAP.reduce((all, [from, to]) => all.replaceAll(from, to), value)
 const WORDS = swapped(given(AT))
 
-// What 0.172.0 gives gpt-6.2-sol of subagents, word for word.
+// What 0.172.0 gives gpt-6.2-sol of subagents, word for word, and 0.180.0's source gives the same.
 const ROLE = `<multi_agent_role>You are \`/root\`, the primary agent in a team of agents collaborating to fulfill the user's goals.
 
 At the start of your turn, you are the active agent.

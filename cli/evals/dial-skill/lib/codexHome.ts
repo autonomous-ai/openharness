@@ -421,7 +421,7 @@ function loginFault(file: string, uid: number): string | null {
 }
 
 /** Codex writes a new file beside the login and renames it, under a lock it opens for reading and writing by the login's name
- *  (codex-rs/login/src/auth/storage_commit.rs and storage_file.rs at rust-v0.172.0). */
+ *  (codex-rs/login/src/auth/storage_commit.rs and storage_file.rs at rust-v0.180.0). */
 function writeFault(file: string, uid: number): string | null {
   const may = (path: string, how: number): boolean => {
     try {

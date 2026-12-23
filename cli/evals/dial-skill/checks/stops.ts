@@ -622,7 +622,7 @@ async function stopped(dir: string, name: StopName, offsetMs: number, way: Way |
   } finally {
     clearTimeout(timer)
     // Who still asks is answered: a Codex that loses its server waits for it without end (unbounded_connection_retries in
-    // codex-rs/features/src/lib.rs at rust-v0.172.0).
+    // codex-rs/features/src/lib.rs at rust-v0.180.0).
     over = true
     stub.release()
     try {

@@ -27,7 +27,8 @@ export const AGENT_CONFIG: Omit<AgentConfig, 'timeoutMs'> = {
   claudeBin: findClaude(),
   claudeModel: 'claude-opus-5-5',
   claudeEffort: 'high',
-  // Codex 0.172.0's own default, pinned.
+  // Codex 0.172.0's own default, pinned, and kept on 0.180.0, whose own is gpt-6.3-astra (models-manager/models.json at
+  // rust-v0.180.0): every pin and price of the kit is of this one.
   codexModel: 'gpt-6.2-sol',
   codexEffort: 'low',
   maxTurns: 40,
