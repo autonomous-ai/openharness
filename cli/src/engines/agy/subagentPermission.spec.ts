@@ -3,12 +3,20 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { legacyScreen } from '../../lib/legacyScreen.js'
 import { QuestionWatcher, questionRequestId } from '../../lib/questionController.js'
+import { locateAgySubagentPermission } from './subagentPermission.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 
 const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
   return readFileSync(new URL(`./__fixtures__/subagent-${what}-1.6.3-${size}.txt`, import.meta.url), 'utf8')
 }
+// The mask itself, and how much text it was given.
+const masked = vi.hoisted(() => ({ characters: 0 }))
+vi.mock('../../lib/secretMask.js', async (original) => {
+  const real = await original<typeof import('../../lib/secretMask.js')>()
+  return { ...real, maskSecrets: (text: string) => { masked.characters += text.length; return real.maskSecrets(text) } }
+})
+
 /** [capture]'s card holding [held] instead of its command. */
 const redrawn = (capture: string, held: string[]): string => {
   const rows = capture.split('\n'), at = rows.findIndex((row) => row.includes('┃') && row.includes('echo hi'))
@@ -47,12 +55,32 @@ describe('an agy whose sub-agent waits for a permission', () => {
     ['its scheme word alone on the row above', HEX, ['curl -H Bearer', HEX.slice(0, 104), `${HEX.slice(104)} https://example.com`]],
     ['the same over three rows', HEX, ['curl -H Bearer', HEX.slice(0, 56), HEX.slice(56, 112), `${HEX.slice(112)} https://example.com`]],
     ['its end at a row\'s end, and the next word after it', AWS, [`AWS_SECRET_ACCESS_KEY=${AWS.slice(0, 20)}`, AWS.slice(20), 'aws s3 ls']],
+    ['its first line broken after the dashes', HEX, ['echo "-----', `BEGIN PRIVATE KEY----- ${HEX.slice(0, 64)}`, `${HEX.slice(64)} -----END PRIVATE KEY-----"`]],
+    ['its first line broken inside the dashes, over more rows', HEX, ['echo "--', '---BEGIN RSA', 'PRIVATE KEY-----', HEX.slice(0, 64), `${HEX.slice(64)} -----END RSA PRIVATE KEY-----"`]],
   ])('a key with %s: no part of it shows', (_where, key, held) => {
     const card = redrawn(fixture('permission-110x32'), held)
     const { question } = legacyScreen('agy', card)
     const words = question?.kind === 'question' ? question.question : ''
     expect(words).toContain('self: Reader needs approval for Bash: ')
     expect(Array.from({ length: key.length - 7 }, (_, at) => key.slice(at, at + 8)).filter((part) => words.includes(part))).toEqual([])
+  })
+
+  it('a run too long to be looked at whole is not shown', () => {
+    const { question } = legacyScreen('agy', redrawn(fixture('permission-110x32'), ['echo', ...Array<string>(30).fill('ab'.repeat(50))]))
+    expect(question).toMatchObject({ question: 'self: Reader needs approval for Bash: …' })
+  })
+
+  // The core reads this every 1.5 s while agy works, so what is looked at grows with the card, never with its square.
+  it.each([
+    ['words', 'read the file named here and then '.repeat(6).slice(0, 199)],
+    ['one run', 'ab'.repeat(100)],
+    ['rows that end on a hyphen', `${'read the file named here and then '.repeat(6).slice(0, 197)} -`],
+  ])('a long card costs little to read: %s', (_what, row) => {
+    const held = Array<string>(150).fill(row), card = redrawn(fixture('permission-110x32'), held)
+    masked.characters = 0
+    locateAgySubagentPermission(card)
+    expect(masked.characters).toBeGreaterThan(0)
+    expect(masked.characters).toBeLessThan(20 * held.join(' ').length)
   })
 
   it('a card that can\'t be read is told all the same', () => {
