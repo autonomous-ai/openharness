@@ -30,9 +30,9 @@ function stopGoesOn(stop: StopPolicy, screen: ScreenReading): boolean {
 /** A declared Stop that cannot read the engine's screen, or reads one no key stops: it pressed nothing, and settles nothing
  *  (#6069). */
 class StopUnsure extends Error {
-  /** [told]: the engine's own words for why, which the person reads in place of the general line. [after]: the Stop that
-   *  was pressing as this one came, which said all there is to say. */
-  constructor(readonly told?: string, readonly after?: StopUnsure) { super('no key stops this turn as its screen stands'); this.name = 'StopUnsure' }
+  /** [told]: the engine's own words for why, which the person reads in place of the general line. [quiet]: nothing to say,
+   *  as the Stop pressing as this one came says it, or nothing is known. */
+  constructor(readonly told?: string, readonly quiet = false) { super('no key stops this turn as its screen stands'); this.name = 'StopUnsure' }
 }
 /** How often, and how far apart, a declared Stop reads the screen again: after its key closed a list over the box, and
  *  while a turn just sent may not show yet. */
@@ -249,6 +249,9 @@ interface InputState {
   lateStop?: { fingerprint: string, until: number }
   /** How many messages the person sent: one sent after a Stop began is their later work. */
   sends?: number
+  /** Whether the declared Stop pressing now ([stopping]) tells the person when it stops nothing: the app's does, a
+   *  device's waits for its answer. */
+  stoppingTells?: boolean
   /** The message typed whose Enter waits ([finishTyped]), until it is finished or the person stops the agent. */
   typedHeld?: object
   /** Has a message waiting on words left in the box look again now ([whileLeft]), once it no longer looks each second. */
@@ -1229,7 +1232,7 @@ export class SessionInputController {
   cancel(sessionId: string): Promise<boolean> {
     return this.interrupt(sessionId, true).then(() => true, (error) => {
       console.warn(`[inject] ${sid(sessionId)} cancel failed · ${errorKind(error)}`)
-      if (!(error instanceof StopUnsure && error.after)) this.deps.onError(sessionId, (error instanceof StopUnsure && error.told) || 'Stop did not reach this agent.')
+      if (!(error instanceof StopUnsure && error.quiet)) this.deps.onError(sessionId, (error instanceof StopUnsure && error.told) || 'Stop did not reach this agent.')
       return false
     })
   }
@@ -1257,6 +1260,8 @@ export class SessionInputController {
     if (!session) return false
     const state = this.state(sessionId)
     state.cancelling++
+    // A declared Stop's reads and command end before the held messages go on, and what the person sends from now is theirs.
+    const begun = { holdEnd: this.now() + CANCEL_HOLD_MS - STOP_HOLD_SPARE_MS, sends: state.sends, tells: reportGone }
     // Words typed and not sent are never sent behind a Stop, so before its key goes in: a look under way would press their
     // Enter after it. They may still be in the box, and what comes next waits for that.
     this.deps.left?.stop(session.agentId)
@@ -1284,7 +1289,7 @@ export class SessionInputController {
         if (reportGone) this.deps.onError(sessionId, 'This agent process is no longer running.')
         return false
       }
-      const result = await this.pressStop(sessionId, session, state)
+      const result = await this.pressStop(sessionId, session, state, begun)
       this.interrupted(sessionId, state)
       return typeof result === 'boolean' ? result : result.dispatch === 'executed'
     } finally { release() }
@@ -1299,17 +1304,18 @@ export class SessionInputController {
    * key the screen is read until it shows the turn ended, and what the key left running is ended or said ([leftRunning]).
    * Every read and what it types end before the messages held behind the key go on ([CANCEL_HOLD_MS]).
    */
-  private async pressStop(id: string, session: RegisteredSession, state: InputState): Promise<boolean | TerminalActionResult> {
+  private async pressStop(id: string, session: RegisteredSession, state: InputState,
+    { holdEnd, sends, tells }: { holdEnd: number, sends: number | undefined, tells: boolean }): Promise<boolean | TerminalActionResult> {
     const policy = this.deps.submission.policy(session.engine)
     const stop = policy?.stop
     if (!policy || !stop) return this.deps.sendKey(session.agentId, 'C-c')
     if (state.stopping) {
-      // Not stopped by the first, so not by this one: the person is told once, by the first.
-      await state.stopping.catch((error: unknown) => { throw new StopUnsure(undefined, error instanceof StopUnsure ? error : undefined) })
+      // Not stopped by the first, so not by this one, in its words: said once, by the first where it tells the person.
+      const firstTells = state.stoppingTells === true
+      await state.stopping.catch((error: unknown) => { throw new StopUnsure(error instanceof StopUnsure ? error.told : undefined, firstTells) })
       return terminalActionNotStarted('a Stop is pressing')
     }
-    const holdEnd = this.now() + CANCEL_HOLD_MS - STOP_HOLD_SPARE_MS
-    const sends = state.sends
+    state.stoppingTells = tells
     const pressing = (async () => {
       const { key, before } = await this.stopKey(session, stop, state, policy.verifyMs, holdEnd)
       if (key === null) {
@@ -1323,7 +1329,7 @@ export class SessionInputController {
       // Nothing waits between the last read and the key: what it read is what the key meets.
       const result = await this.deps.sendKey(session.agentId, key)
       if (!keyWentIn(result)) return result
-      const after = await this.stopShown(session, stop, holdEnd)
+      const after = await this.stopShown(session, stop, holdEnd + STOP_HOLD_SPARE_MS)
       // Ctrl-C put the waiting message back in the box: the person's, which no command is typed behind.
       if (key === stop.key) await this.leftRunning(id, session, stop, before, after, holdEnd)
       return result
@@ -1395,13 +1401,14 @@ export class SessionInputController {
   }
 
   /** The screen once it shows the turn ended, read for [STOP_SHOWN_MS] after the key; still going on, the person is told
-   *  the engine didn't stop, and nothing is settled. */
-  private async stopShown(session: RegisteredSession, stop: StopPolicy, holdEnd: number): Promise<ScreenReading> {
-    const deadline = Math.min(this.now() + STOP_SHOWN_MS, holdEnd)
+   *  the engine didn't stop, and nothing is settled. Read past [released], when the held messages go on, a turn going on
+   *  may be theirs: nothing is known then, and nothing said or settled. */
+  private async stopShown(session: RegisteredSession, stop: StopPolicy, released: number): Promise<ScreenReading> {
+    const deadline = this.now() + STOP_SHOWN_MS
     for (;;) {
       const screen = await this.stopRead(session, deadline)
-      if (!screen) throw new StopUnsure(stop.notStoppedText)
-      if (!stopGoesOn(stop, screen)) return screen
+      if (screen && !stopGoesOn(stop, screen)) return screen
+      if (!screen || this.now() >= deadline) throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released)
       await this.pause(STOP_REDRAW_MS)
     }
   }

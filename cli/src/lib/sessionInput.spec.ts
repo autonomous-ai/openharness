@@ -3973,20 +3973,75 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
-    it('types no /stop once the messages held behind its key would go on, its reads slow', async () => {
+    // The agent's check before its reads can take seconds: the hold runs from the Stop, not from its first read.
+    it('types no /stop once the messages held behind its key go on, its agent check slow', async () => {
       const commands: string[] = []
       let pressed = false
-      const t = reading(() => null, {
-        sendKey: async () => { pressed = true; return true },
-        injectCommand: async (_id, line) => { commands.push(line); return true },
+      const t = reading((_ms, keys) => keys.length || pressed ? screen('interrupted-command-left') : screen('working-command'), {
+        validateRuntime: () => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 3_000)),
+        sendKey: async (_id, key) => { pressed = true; return key === 'Escape' },
         capture: async () => {
-          await new Promise((resolve) => setTimeout(resolve, 1_300))
+          await new Promise((resolve) => setTimeout(resolve, 600))
           return pressed ? screen('interrupted-command-left') : screen('working-command')
         },
+        injectCommand: async (_id, line) => { commands.push(line); return true },
       })
       const stopped = t.controller.cancelConfirmed('s1')
-      expect(await settle(stopped, 6_000)).toBe(true)
+      expect(await settle(stopped, 8_000)).toBe(true)
       expect(commands).toEqual([])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1',
+        'Codex stopped, but its command still runs. Send /stop to end it and everything else it runs in the background.')
+      t.controller.forget('s1')
+    })
+
+    it('arms no late Stop for a message the person sent while its agent check ran', async () => {
+      const restop = vi.fn()
+      let slow = false, shown = false
+      const t = reading(() => shown ? screen('working-command') : screen('idle'), { restop,
+        validateRuntime: () => slow ? new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 800)) : Promise.resolve(true) })
+      await t.sent('hello')
+      slow = true
+      const stopped = t.controller.cancelConfirmed('s1')
+      await vi.advanceTimersByTimeAsync(100)
+      t.controller.submit('s1', 'go on')
+      expect(await settle(stopped)).toBe(false)
+      shown = true
+      t.controller.onTurnStarted('s1', 'hello')
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(restop).not.toHaveBeenCalled()
+      t.controller.forget('s1')
+    })
+
+    it('tells the person of their Stop that a device\'s Stop, pressing as it came, did not stop Codex', async () => {
+      const t = reading(() => screen('working-command'))
+      t.controller.setTurnOpen('s1', true)
+      const device = t.controller.cancelConfirmed('s1').catch(() => 'unsure')
+      await vi.advanceTimersByTimeAsync(200)
+      const person = t.controller.cancel('s1')
+      expect(await settle(Promise.all([device, person]))).toEqual(['unsure', false])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Codex didn't stop. Press Esc in its terminal.")
+      t.controller.forget('s1')
+    })
+
+    // Behind the pane's lock its key can take seconds to go in: the screen it reads after is Codex's, not a held message's.
+    it('reads its full time after a key slow to go in, and finds the turn ended', async () => {
+      let pressed = false
+      const t = reading(() => pressed ? screen('idle') : screen('working-command'), {
+        sendKey: async () => { await new Promise((resolve) => setTimeout(resolve, 4_100)); pressed = true; return true } })
+      t.controller.setTurnOpen('s1', true)
+      const stopped = t.controller.cancel('s1')
+      expect(await settle(stopped, 8_000)).toBe(true)
+      expect(t.onError).not.toHaveBeenCalled()
+      t.controller.forget('s1')
+    })
+
+    it('says nothing, and settles nothing, when its turn still shows after the held messages went on', async () => {
+      const t = reading(() => screen('working-command'), {
+        sendKey: async () => { await new Promise((resolve) => setTimeout(resolve, 4_100)); return true } })
+      t.controller.setTurnOpen('s1', true)
+      const stopped = t.controller.cancel('s1')
+      expect(await settle(stopped, 8_000)).toBe(false)
+      expect(t.onError).not.toHaveBeenCalled()
       t.controller.forget('s1')
     })
 

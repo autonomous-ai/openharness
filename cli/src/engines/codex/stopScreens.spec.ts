@@ -63,3 +63,13 @@ describe.each(['0.175.0', '0.180.0'])('Codex %s, its words that say Running', (v
     expect(screen.inspect(said).background).toBe(1)
   })
 })
+
+// A row's colours run on from the row above it: words-in-box-interrupted draws its dim cell `\x1b[2m\x1b[39m\x1b[49m    ▸ …`.
+describe.each(['0.175.0', '0.180.0'])('Codex %s, its dim command cell with colours run on', (version) => {
+  it('reads the command running', () => {
+    const working = readFileSync(new URL(`./__fixtures__/stop-words-in-box-working-${version}-80x24.txt`, import.meta.url), 'utf8')
+    const drawn = working.split('\n').map((line) => line.replace(/^\x1b\[2m(\s+▸ Running)/, '\x1b[2m\x1b[39m\x1b[49m$1')).join('\n')
+    expect(drawn).not.toBe(working)
+    expect(screen.inspect(drawn).commandRunning).toBe(true)
+  })
+})

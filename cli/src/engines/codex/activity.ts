@@ -28,7 +28,7 @@ const BACKGROUND = /\b(\d{1,3}) background terminals? running\b/
  *  `Running` in bold (`• \x1b[1mRunning\x1b[0m sleep 30`), or dim beside words in the box (`\x1b[2m    ▸ Running sleep 33`).
  *  A command left running in the background reads `Started` there instead. Codex's own words saying "Running …" are never
  *  drawn so: read as no command, their Stop types no /stop. Read on the capture with its styles, as the Stop takes it. */
-const LIVE_COMMAND = /^(?:\x1b\[[0-9;]*m)*\s*[•◦](?:\x1b\[[0-9;]*m)*\s+\x1b\[1mRunning\x1b\[0m\s|^\x1b\[2m\s+▸ Running\s/
+const LIVE_COMMAND = /^(?:\x1b\[[0-9;]*m)*\s*[•◦](?:\x1b\[[0-9;]*m)*\s+\x1b\[1mRunning\x1b\[0m\s|^(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[0-9;]*m)*\s+▸ Running\s/
 
 export function backgroundCommands(screen: string): number {
   return Number(footer(screen).map((line) => BACKGROUND.exec(line)?.[1]).findLast((found) => found !== undefined) ?? 0)
