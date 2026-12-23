@@ -180,7 +180,8 @@ before Agent Messages, that it reads them with `harness send`, and that restarti
 
 Only Claude Code and Codex have that hook (`inbox` in their hook contracts). A message to any other engine's working
 agent is typed once its turn ends, so its sender reads that (`AGENT_IN_TURN`), however long it waits, and news to one
-arrives only when it lists its messages (`NEWS_UNTIL_READ`).
+arrives only when it lists its messages (`NEWS_UNTIL_READ`). When its turn is over but its prompt can't be read, the sender
+reads that the message arrives when the agent reads its messages (`PROMPT_UNREAD`).
 
 So that a reply never waits on a permission question, the daemon allows `harness send` in each engine's own
 rules when it installs the messages hook: `Bash(harness send:*)` in Claude Code's `permissions.allow`, beside
