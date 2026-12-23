@@ -54,7 +54,7 @@ export function mcpServersCommand(argv: readonly string[], deps: McpServersDeps 
   const [verb = 'list', ...rest] = argv
   const { servers, why } = readMachineMcp(dataDir)
   if (verb === 'list') {
-    if (why) err(`Not read, so no agent gets these: ${why}`)
+    if (why) err(shownOneLine(`Not read, so no agent gets these: ${why}`))
     if (rest.includes('--json')) { out(JSON.stringify(servers, null, 2)); return why ? 1 : 0 }
     if (rest.length) { err(MCP_SERVERS_USAGE); return 2 }
     const names = Object.keys(servers)
@@ -77,7 +77,7 @@ export function mcpServersCommand(argv: readonly string[], deps: McpServersDeps 
       + 'outside Harness.')
     return REFUSED
   }
-  if (why) { err(`Fix or remove it first: ${why}`); return 1 }
+  if (why) { err(shownOneLine(`Fix or remove it first: ${why}`)); return 1 }
   if (verb === 'remove') {
     const [name, ...extra] = rest
     if (!name || extra.length) { err(MCP_SERVERS_USAGE); return 2 }

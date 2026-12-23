@@ -191,7 +191,7 @@ export function computerUseCommand(argv: readonly string[], deps: ComputerUseDep
   }
   if (verb === 'status') {
     const { servers, why } = readMachineMcp(dataDir)
-    if (why) { err(`Not read, so no agent gets them: ${why}`); return 1 }
+    if (why) { err(shownOneLine(`Not read, so no agent gets them: ${why}`)); return 1 }
     out(computerUseOn(servers)
       ? 'Computer use is on: agents Harness starts get playwright and desktop. harness computer-use off takes them off.'
       : 'Computer use is off. harness computer-use on gives the agents Harness starts playwright and desktop.')
@@ -207,7 +207,7 @@ export function computerUseCommand(argv: readonly string[], deps: ComputerUseDep
   }
   const home = deps.home ?? homedir()
   const result = setComputerUse(verb === 'on', dataDir, home, deps.opencode ?? machineOpencode(process.env, home))
-  if ('error' in result) { err(result.error); return 1 }
+  if ('error' in result) { err(shownOneLine(result.error)); return 1 }
   out(result.on
     ? 'Computer use on: agents started from now on get playwright and desktop. Restart a running harness to give it them.'
     : 'Computer use off: agents started from now on don\'t get them. Restart a running harness to take them away.')

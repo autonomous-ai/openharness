@@ -7,10 +7,14 @@ const UNSHOWN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu
  *  keeps a character another drops (security review, 2026-12-11: line separators survived in headers). */
 export const shownText = (value: string): string => value.replace(UNSHOWN, '')
 
-/** Untrusted text that is one line by design (a name, a folder, a status's words), as it is shown: white space (a line
- *  break too) as a space, then `shownText`, then each run of spaces one, trimmed, so white space around a hidden mark
- *  leaves nothing. */
-export const shownOneLine = (value: string): string => shownText(value.replace(/\s/g, ' ')).replace(/ {2,}/g, ' ').trim()
+/** A run of what a line shows no more of: a hidden mark (`UNSHOWN`) or white space that is not a plain space (a line
+ *  break, a tab), with the white space around it. */
+const UNSHOWN_RUN = / *(?:[^\S ]|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}])[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*/gu
+
+/** Untrusted text that is one line by design (a name, a folder, a status's words), as it is shown: a run of hidden marks
+ *  and white space other than plain spaces (`UNSHOWN_RUN`) is one space where it held white space and nothing where it
+ *  did not, then trimmed. Plain spaces of its own stay as they are: a command's "  (when)" keeps its two. */
+export const shownOneLine = (value: string): string => value.replace(UNSHOWN_RUN, (run) => /\s/.test(run) ? ' ' : '').trim()
 
 /** Untrusted text of several lines (an agent's answer) as it is shown: each line by `shownText`, a tab as a space, and
  *  each line break kept. */

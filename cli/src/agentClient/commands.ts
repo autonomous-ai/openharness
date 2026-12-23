@@ -387,7 +387,7 @@ async function putInTabs(s: Setup, where: Where, ledger: Ledger, made: readonly 
   if (!asked.length) return
   const added = await place(s.desk(where), asked.map(({ put }) => put))
   added.forEach((each, i) => {
-    if (each.state !== 'added') s.err(placedLine(each, asked[i].called, each.tab ? tabWord(each.tab) : 'its tab'))
+    if (each.state !== 'added') s.err(shownOneLine(placedLine(each, asked[i].called, each.tab ? tabWord(each.tab) : 'its tab')))
   })
 }
 
@@ -694,7 +694,7 @@ async function inputTarget(o: Opened, input: ProgramHarness, name: string): Prom
 /** A program verb's failure said and its exit code returned: JSON `{error, detail, …}`, or the words on stderr. */
 function programFailure(s: Setup, json: boolean, code: string, detail: string, exit: number, extra: Record<string, unknown> = {}): number {
   if (json) s.out(JSON.stringify({ error: code, detail, ...extra }))
-  else s.err(detail)
+  else s.err(shownOneLine(detail))
   return exit
 }
 
@@ -768,7 +768,7 @@ async function programReply(s: Setup, o: Opened, t: ProgramTarget, text: string,
     const takenAt = typeof reply.takenAt === 'number' ? reply.takenAt : s.now()
     remember({ id: inputId, takenAt })
     s.out(json ? JSON.stringify({ state: 'taken', inputId, takenAt: new Date(takenAt).toISOString() })
-      : `${name} took it (${inputId}). Wait for its answer: harness wait ${name} --after ${inputId}`)
+      : shownOneLine(`${name} took it (${inputId}). Wait for its answer: harness wait ${name} --after ${inputId}`))
     return EXIT.ok
   }
   const reason = typeof reply.reason === 'string' ? reply.reason : String(reply.state)
@@ -876,11 +876,11 @@ const failedLine = (failure: Failure): string => `failed: ${failureSaid(failure)
 const failureSaid = (failure: Failure): string => shownOneLine(failure.detail ?? '') || failure.error
 
 export function formatRows(rows: Row[], now: number, on = 'this machine'): string {
-  if (!rows.length) return `No harnesses on ${on}.`
+  if (!rows.length) return `No harnesses on ${shownOneLine(on)}.`
   // Which account only where one is on another than the person's first: with one account, the table has no column for it.
   const accountColumn = rows.some(isOnAnother)
   // The daemon's words in a column on one line (`shownOneLine`) before the widths are counted, so the columns line up.
-  const shown = rows.map((r) => ({ ...r, name: shownName(r.name, r.id), startedBy: shownOneLine(r.startedBy), account: r.account && shownOneLine(r.account) }))
+  const shown = rows.map((r) => ({ ...r, name: shownName(r.name, r.id), agent: shownOneLine(r.agent), startedBy: shownOneLine(r.startedBy), account: r.account && shownOneLine(r.account) }))
   const width = Math.min(32, Math.max(4, ...shown.map((r) => r.name.length)))
   const accounts = accountColumn ? Math.min(32, Math.max(7, ...shown.map((r) => r.account?.length ?? 0))) : 0
   const account = (value: string): string => accounts ? `${clip(value, accounts).padEnd(accounts)}  ` : ''
@@ -1236,7 +1236,7 @@ export function showCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       else {
         s.out(shownOneLine(`${shownName(result.name, result.id)} on ${result.machine}: ${needsYou ? needsYouSaid(needsYou) : stateSaid(state)} · ${result.agent} · started by ${startedBy}`))
         for (const line of accountLines(known?.get(t.frame.id), s.now())) s.out(line)
-        if (named) s.out(named.held ? `held: ${named.sentence}` : named.sentence)
+        if (named) s.out(shownOneLine(named.held ? `held: ${named.sentence}` : named.sentence))
         s.out(`folder: ${folderSaid(result.folder, result.branch)}`)
         if (failure) s.out(failedLine(failure))
         if (!turn) s.out('No turn yet.')
@@ -1345,7 +1345,7 @@ export function replyCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       }
       const reply = await t.daemon.request('cloud_send', { agentId: t.frame.id, text }, 3 * 60_000)
       if (typeof reply.error === 'string') throw new AgentClientError(reply.error, typeof reply.detail === 'string' && reply.detail ? reply.detail : `${name} did not take it (${reply.error}).`)
-      s.out(flags.has('--json') ? JSON.stringify({ ok: true, name, id: t.frame.id, next }) : `Sent to ${name}.\n${formatNext(next)}`)
+      s.out(flags.has('--json') ? JSON.stringify({ ok: true, name, id: t.frame.id, next }) : `${shownOneLine(`Sent to ${name}.`)}\n${formatNext(next)}`)
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
@@ -1396,7 +1396,7 @@ export function routeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       const row = verdict.decided === 'session' ? rows.find((r) => r.id === verdict.id) : undefined
       if (!row) {
         const reason = typeof verdict.reason === 'string' ? verdict.reason : 'new work'
-        s.out(flags.has('--json') ? JSON.stringify({ decided: 'new', reason }) : `New work: ${reason}. Start it with harness new.`)
+        s.out(flags.has('--json') ? JSON.stringify({ decided: 'new', reason }) : shownOneLine(`New work: ${reason}. Start it with harness new.`))
         return EXIT.ok
       }
       const decided = { decided: 'session', id: row.id, name: row.name, machine: on.machine,
@@ -2291,7 +2291,7 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
             throw new AgentClientError(typeof reply.error === 'string' ? reply.error : 'NOT_CANCELLED', `${name} could not be cancelled${typeof reply.error === 'string' ? ` (${reply.error})` : ''}. Check it with ${step(s.env, 'ps', away ? machineOption(away.word) : '')}.`)
           }
         } finally { if (!here) line.close() }
-        s.out(flags.has('--json') ? JSON.stringify({ name, id: asked.row.creation.creationId, cancelled: true }) : `Cancelled ${name} before it started.`)
+        s.out(flags.has('--json') ? JSON.stringify({ name, id: asked.row.creation.creationId, cancelled: true }) : shownOneLine(`Cancelled ${name} before it started.`))
         return EXIT.ok
       }
       const name = t.frame.name ?? t.frame.id.slice(0, 8)
@@ -2385,7 +2385,7 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   if (!choice) {
     const asking = s.terminal && !flags.has('--json')
     // Each other computer may take seconds to answer: the person sees what is being waited on.
-    if (asking && first?.away.length) s.out(countingLine(first.away, o.where.machineId))
+    if (asking && first?.away.length) s.out(shownOneLine(countingLine(first.away, o.where.machineId)))
     const answer = first ? await counted(count, first) : null
     // Each other computer counted none live: they closed since the first count, so the close goes on as before.
     if (answer && !answer.here && !answer.notAsked.length && answer.away.every((c) => c.count === 0 && !c.more)) return []
@@ -2396,8 +2396,8 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
       throw lines ? new AgentClientError('CHILDREN_LIVE', [...lines, childrenFlags(isOne(answer!) ? 'it' : 'them')].join(' ').replace(/^It started/, `${name} started`))
         : new AgentClientError('CHILDREN_UNCHECKED', `Could not check what ${name} started. ${childrenFlags('them')}`)
     }
-    for (const line of lines ?? [UNCHECKED_LINE]) s.out(line)
-    choice = (await s.ask(`Close all, only ${name}, or cancel? [a/o/c] `)).trim().toLowerCase()
+    for (const line of lines ?? [UNCHECKED_LINE]) s.out(shownOneLine(line))
+    choice = (await s.ask(`Close all, only ${shownOneLine(name)}, or cancel? [a/o/c] `)).trim().toLowerCase()
   }
   if (choice === 'a') {
     // A keep left by an earlier Only that could not be dropped only keeps harnesses: the close goes on (R6).

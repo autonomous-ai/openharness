@@ -366,7 +366,7 @@ async function nextAccount(s: Setup, o: Opened, engine: AccountEngine, forName: 
       return `No ${after === null ? '' : 'other '}${name} account is signed in on ${machine}. Ask the person to add one or sign in: ${people}.`
     }
     if (json) s.out(JSON.stringify({ machine, engine, after, next, firstReset, ...(next ? {} : { code: 'NONE_HAS_ROOM', ...(paused ? { paused: true } : {}) }) }, isoTimes, 1))
-    else (next ? s.out : s.err)(said())
+    else (next ? s.out : s.err)(shownOneLine(said()))
     return next ? EXIT.ok : EXIT.failed
   } finally {
     if (t?.remote) t.daemon.close()

@@ -13,7 +13,7 @@ describe('cleanText', () => {
     expect(cutText('ab', -1)).toBe('')
   })
 
-  it('one line: line breaks as spaces, hidden marks gone, white space as one space and trimmed (#6008)', () => {
+  it('one line: a line break or hidden mark and the white space around it as one space, its own spaces kept, trimmed (#6008)', () => {
     expect(shownOneLine('one\ntwo')).toBe('one two')
     expect(shownOneLine(' \u200B ')).toBe('')
     expect(shownOneLine(' a \u200B b\u2028c ')).toBe('a b c')
