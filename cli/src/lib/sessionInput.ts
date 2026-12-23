@@ -187,8 +187,9 @@ interface InputState {
   cancelled?: boolean
   /** The prompt of a turn that began while a message was being written: it may be that message's own, and is read once it is. */
   observedStart?: string
-  /** The person stopped the agent while a message was being written ([interrupted] settled it): nothing awaits it after. */
-  stopped?: boolean
+  /** The last write asked for. `stopped`: a Stop that began since has pressed its key, and [interrupted] settled the message,
+   *  so nothing awaits it. A write that began after the Stop did is another one, however late the key goes in. */
+  attempt?: { stopped?: true }
   turnOpen: boolean
   awaitingFingerprint: string | null
   awaitingContent: string | null
@@ -684,7 +685,7 @@ export class SessionInputController {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     const deadline = now() + LEASE_WAIT_MS
-    const attempt = (): Promise<boolean | TerminalActionResult> => { state.stopped = false; return write() }
+    const attempt = (): Promise<boolean | TerminalActionResult> => { state.attempt = {}; return write() }
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
@@ -1195,6 +1196,7 @@ export class SessionInputController {
     const session = this.controlSession(sessionId)
     if (!session) return false
     const state = this.state(sessionId)
+    const { attempt } = state
     state.cancelling++
     // Words typed and not sent are never sent behind a Stop, so before its key goes in: a look under way would press their
     // Enter after it. They may still be in the box, and what comes next waits for that.
@@ -1224,6 +1226,7 @@ export class SessionInputController {
         return false
       }
       const result = await this.deps.sendKey(session.agentId, 'C-c')
+      if (attempt) attempt.stopped = true
       this.interrupted(sessionId, state)
       return typeof result === 'boolean' ? result : result.dispatch === 'executed'
     } finally { release() }
@@ -1246,7 +1249,6 @@ export class SessionInputController {
   /** What a Ctrl-C the person asked for ends: the message typed last, the turn, and a first task not typed yet. */
   private interrupted(sessionId: string, state: InputState): void {
     state.typedHeld = undefined
-    state.stopped = true
     this.finishDelivery(sessionId, state, 'unknown', 'cancelled_after_paste')
     this.settle(state, 'cancelled')
     if (state.firstTaskAhead) state.firstTaskDropped = true
@@ -1363,7 +1365,9 @@ export class SessionInputController {
     const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return this.deps.inject(session.agentId, content) },
       current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, false,
       () => this.deps.onError(sessionId, messageBehindText(session.engine)))
-    const delivery = enterWithheldReason(written) ? await this.finishTyped(sessionId, state, session, written, current, undefined, receipt) : written
+    // A turn of the same words before its Enter goes in is another message's, queued before it say.
+    const delivery = !enterWithheldReason(written) ? written : await this.finishTyped(sessionId, state, session, written, current, undefined, receipt,
+      () => { state.observedStart = undefined })
     if (delivery === null) return
     const accepted = typeof delivery === 'boolean'
       ? delivery
@@ -1407,7 +1411,7 @@ export class SessionInputController {
     }
     console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
     // A Stop since its Enter: it is over, and the check below would press Enter again on words the engine put back in its box.
-    if (state.stopped) { receipt?.('cancelled'); return }
+    if (state.attempt?.stopped) { receipt?.('cancelled'); return }
     // The one typed before it, never refused, was taken as the message before this one.
     this.settle(state, 'taken')
     if (state.observedStart !== undefined && fingerprint(state.observedStart) === fingerprint(content)) {
@@ -1565,7 +1569,8 @@ export class SessionInputController {
       }
       console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
       state.draftTold = false
-      if (state.stopped) return
+      // A Stop settled it meanwhile. Awaited now, it would be taken for the person's own message, its Enter pressed again.
+      if (state.deliveryId !== deliveryId) return
       if (intoRunningTurn && state.turnOpen && state.observedStart === undefined && (typeof delivery === 'boolean' || delivery.state === 'succeeded')) {
         // The same turn ran from before the paste to after it: the engine holds the message as its follow-up, as a person's
         // typed mid-turn is settled `taken`. No turn of its own may come to say so (Codex steers the running turn), so it
