@@ -266,7 +266,8 @@ interface InputState {
   /** A message waits for its OpenClaw pane to be able to send ([OPENCLAW_NOT_READY]), or a delivery for an empty box
    *  ([BOX_NOT_EMPTY]): nothing of it is typed but while the pane is read again ([pasting]). */
   paneWait: boolean
-  /** That message is being written while its pane is read again: it is typed if the pane can send it. */
+  /** A message is being written, or its late Enter pressed ([finishTyped]), and nothing answered yet: one that waited for its
+   *  pane is typed if the pane can send it, and a Stop's key waits for the turn that may begin ([stopKey]). */
   pasting: boolean
   /** The declared Stop reading the screen and pressing its key now ([pressStop]): a second waits for it, and presses nothing. */
   stopping?: Promise<boolean | TerminalActionResult>
@@ -863,7 +864,9 @@ export class SessionInputController {
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
-    let delivery = await attempt()
+    let delivery: boolean | TerminalActionResult
+    state.pasting = true
+    try { delivery = await attempt() } finally { state.pasting = false }
     let notReadySince = firstPaste
     const tell = onChange((open) => behind?.(open))
     try {
@@ -1512,6 +1515,7 @@ export class SessionInputController {
       if (!screen || now() > deadline) throw new StopUnsure()
       return screen
     }
+    let sending = state.pasting
     const goesOn = (screen: ScreenReading) => screen.busy || (!!screen.messageHold && stop.over.includes(screen.messageHold))
     let screen = await read()
     if (screen.messageHold && stop.closes.includes(screen.messageHold)) {
@@ -1524,12 +1528,13 @@ export class SessionInputController {
         await sleep(STOP_REDRAW_MS)
       }
     }
-    // Being sent or just sent, a turn may not show yet: idle then means not started, not over. A message being sent as the
-    // Stop came is typed on, its Enter too, though the Stop settles it: its turn is waited for as well.
+    // Being sent or just sent, a turn may not show yet: idle then means not started, not over. Of a message being written as the
+    // Stop came, only an Enter already on its way begins one: until its write answers, that is not known. Once it answered
+    // that nothing was sent there is none to wait for, and such a write may itself wait for this Stop's key ([letGoAtStop]).
     const until = now() + startMs
-    const sending = state.writes !== undefined && !waitingUntyped(state)
-    const awaited = () => sending || state.awaitingFingerprint !== null || state.turnOpen
-    while (!goesOn(screen) && awaited() && now() < until) {
+    while (!goesOn(screen) && (sending || state.awaitingFingerprint !== null || state.turnOpen) && now() < until) {
+      // Answered while the screen was read, it is read once more.
+      sending = state.pasting
       await sleep(STOP_REDRAW_MS)
       screen = await read()
     }
