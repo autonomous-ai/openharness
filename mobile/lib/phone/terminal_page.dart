@@ -1781,20 +1781,34 @@ class _TerminalPageState extends State<TerminalPage>
         .keyInput(key),
   );
 
+  /// What this page's agent runs now, for words that wait before they go ([TerminalSession.sendComposerText]). Empty where
+  /// it isn't known.
+  String get _engine =>
+      widget.notifier
+          .stateOf(widget.machineId)
+          ?.agents
+          .where((agent) => agent.id == widget.agentId)
+          .firstOrNull
+          ?.engine ??
+      '';
+
   /// Where a voice take goes: to the agent's prompt — or, while the agent's question is open, to
   /// that question, as its answer or not at all. Nothing is echoed when it lands: the words appear
   /// in the prompt, and a tap is felt. Only what went wrong is said (see [_flash]).
-  Future<bool> _deliverVoice(String text) async {
+  Future<bool> _deliverVoice(String text, {String? engine}) async {
+    engine ??= _engine;
     // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
     // answered after the page went is not taken over by whatever is on screen by then.
-    if (!mounted) return _deliverWithoutPage(text);
+    if (!mounted) return _deliverWithoutPage(text, engine);
     final session = await _sessionForInput();
     if (session == null) return false;
-    if (_questionWatcher?.view != null) return _answerByVoice(session, text);
+    if (_questionWatcher?.view != null) {
+      return _answerByVoice(session, text, engine);
+    }
     // The first session's task replaces what its prompt holds, as Send does: never joined to it.
     final sent = _firstTaskSession(session)
         ? await _sendFirstTask(session, text)
-        : await session.sendComposerText(text);
+        : await session.sendComposerText(text, engine: engine);
     // After the send is acknowledged, never before: a tap felt first would be a promise.
     if (sent && mounted) HapticFeedback.lightImpact();
     return sent;
@@ -1806,7 +1820,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// takes input from this phone. Held by another client (the Desktop), or with no terminal open
   /// here to say who holds it, they are held, as a failed send's words are: "not sent", and the
   /// next tap of the mic.
-  Future<bool> _deliverWithoutPage(String text) async {
+  Future<bool> _deliverWithoutPage(String text, String engine) async {
     final notifier = widget.notifier;
     final machineId = widget.machineId;
     final agentId = widget.agentId;
@@ -1819,7 +1833,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (!open) return false;
     final session = notifier.paneOfAgent(machineId, agentId)?.session;
     if (session == null || !session.acceptsInput) return false;
-    return session.sendComposerText(text);
+    return session.sendComposerText(text, engine: engine);
   }
 
   /// The mic's tap on what came back to this agent: sent again as a take is, into a terminal that takes input now. A send
@@ -1870,6 +1884,7 @@ class _TerminalPageState extends State<TerminalPage>
   /// A message from Chat UI's composer: the same `message` the mic's words go as, on a terminal this
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
+    final engine = _engine;
     final session = await _sessionForInput(why: 'chat');
     // Harness turned out to have it, or some of it: what is left is in the box.
     if (!widget.notifier.sentMessages.sending(
@@ -1882,7 +1897,7 @@ class _TerminalPageState extends State<TerminalPage>
       if (mounted) _flash('✗ not sent', error: true);
       return false;
     }
-    return session.sendComposerText(text);
+    return session.sendComposerText(text, engine: engine);
   }
 
   /// A message from another account's agent's chat: sent through its window as its chat's send, never typed into
@@ -2107,9 +2122,13 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   /// A voice take while the agent's question is open: it answers the question or it is not sent.
-  Future<bool> _answerByVoice(TerminalSession session, String text) async {
+  Future<bool> _answerByVoice(
+    TerminalSession session,
+    String text,
+    String engine,
+  ) async {
     final view = _questionWatcher?.view;
-    if (view == null) return session.sendComposerText(text);
+    if (view == null) return session.sendComposerText(text, engine: engine);
     if (!view.tappable) {
       _flash('✗ answer on screen', error: true);
       return false;
@@ -2132,7 +2151,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (match.rest case final rest?) {
       Timer(const Duration(milliseconds: 900), () {
         if (!mounted || _questionWatcher?.view != null) return;
-        unawaited(session.sendComposerText(rest));
+        unawaited(session.sendComposerText(rest, engine: engine));
       });
     }
     return true;

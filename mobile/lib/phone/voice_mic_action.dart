@@ -31,6 +31,13 @@ VoiceMicAction voiceMicAction(
     ? _holdAction(voice, session)
     : _tapAction(voice, session, resend);
 
+/// Where a take's words go, meant for the engine in [session]'s pane at this press: it can end while they are heard out.
+Future<bool> Function(String text) _deliver(TerminalSession session) {
+  final deliver = session.voiceDeliver ?? session.sendComposerText;
+  final engine = session.engineId ?? '';
+  return (text) => deliver(text, engine: engine);
+}
+
 /// Tap to talk, tap Send — [VoiceMicMode.tapToToggle].
 ///
 /// The second tap ends the take and sends what was heard as a composer turn —
@@ -55,8 +62,7 @@ VoiceMicAction _tapAction(
   VoidCallback? resend,
 ) {
   final canSend = session.acceptsInput;
-  void send() =>
-      unawaited(voice.submit(session.voiceDeliver ?? session.sendComposerText));
+  void send() => unawaited(voice.submit(_deliver(session)));
   if (voice.isSending) return _face(VoiceMicFace.sending);
   return switch (voice.status) {
     VoiceInputStatus.transcribing => _face(VoiceMicFace.busy),
@@ -80,9 +86,7 @@ VoiceMicAction _tapAction(
     _ when voice.kept != null => _face(
       VoiceMicFace.retry,
       onPressed: canSend
-          ? () => unawaited(
-              voice.retryKept(session.voiceDeliver ?? session.sendComposerText),
-            )
+          ? () => unawaited(voice.retryKept(_deliver(session)))
           : null,
     ),
     // A message that did not go: as a kept take, the tap sends it and a swipe down deletes it.
@@ -178,10 +182,7 @@ VoiceMicAction _holdAction(
     onPressed: live ? _live : null,
     onHoldStart: live
         ? () => unawaited(
-            voice.startHold(
-              session.voiceDeliver ?? session.sendComposerText,
-              pretend: session.voicePretend,
-            ),
+            voice.startHold(_deliver(session), pretend: session.voicePretend),
           )
         : null,
     onHoldFinish: live ? _release(voice, session) : null,
@@ -209,7 +210,7 @@ void Function({required bool cancelled}) _release(
     voice.cancelHold();
     return;
   }
-  unawaited(voice.finishHold(session.voiceDeliver ?? session.sendComposerText));
+  unawaited(voice.finishHold(_deliver(session)));
 };
 
 /// Marks the button live in hold mode without giving it anything to do on tap.

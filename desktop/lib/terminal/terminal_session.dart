@@ -1274,8 +1274,12 @@ class TerminalSession extends ChangeNotifier {
   /// the injection from there: it adapts slash commands to the pane's engine and retries the
   /// submit Enter. A client typing bytes can do neither — which is exactly how Codex ended up
   /// holding a composed line unsent, its Enter arriving in the same read as the text.
-  Future<bool> sendComposerText(String text) async {
+  ///
+  /// [engine]: what [text] was meant for, from a caller that waited before this: the pane's may have ended meanwhile, and
+  /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
+  Future<bool> sendComposerText(String text, {String? engine}) async {
     if (!acceptsInput) return false;
+    final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
     // Taken now: what lands while this is on its way out goes with the next one.
@@ -1292,8 +1296,7 @@ class TerminalSession extends ChangeNotifier {
       left = await send('message', {
         'content': content,
         'agentId': agentId,
-        // Left out, a terminal refuses the words: it would run them.
-        'engine': ?engineId,
+        if (named != null && named.isNotEmpty) 'engine': named,
         'mode': 'auto',
         if (sent?.answers(machineId) ?? false) 'messageId': messageId,
         if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
