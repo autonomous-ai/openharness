@@ -24,7 +24,9 @@ import { startEngine } from '../lib/engineProcess.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
 import { answered } from './answered.js'
+import { homeOf } from './choices.js'
 import { isShared } from './claudeHistory.js'
+import { isCodexShared } from './codexHistory.js'
 import type { CoreDoor } from './coreDoor.js'
 import { isRemoving, ownFolder, removeFolder, removeLeftovers, type Leftovers, type Removal } from './folderRemoval.js'
 import { unlinkHarnessLinks } from './harnessLinks.js'
@@ -46,6 +48,8 @@ export interface FoldersDeps {
   env(): Promise<NodeJS.ProcessEnv>
   /** Whether the login shell said its part of that. */
   shellAnswers(): Promise<boolean>
+  /** Every agent of this computer: a Codex account's conversations move only while none of them uses it (codexHistory.ts). */
+  rows(): Promise<readonly AgentView[]>
   /** Injected, as the four below, so that a spec is in no real home, sees what starts and waits for no 25 s. */
   home?: string
   start?: StartEngine
@@ -113,8 +117,8 @@ export interface Folders {
    *  running one: a folder an agent runs in, one with agents to move `later`, and one of the person's that any agent
    *  stays on are left as they are for the next start. Never rejects. */
   finishRemovals(rows: () => Promise<readonly AgentView[]>, leave: Leave<{ engine: AccountEngine; home: string }, never>): Promise<void>
-  /** Once a start: each Claude Code account Harness made gets the person's setup and history, as before a switch, so an
-   *  agent moved before that has its history again (#5832). Never rejects. */
+  /** Once a start: each account Harness made whose history is not linked yet gets the person's setup and history, as
+   *  before a switch, so an agent moved before that has its history again (#5832, #5900). Never rejects. */
   setUpAll(): Promise<void>
 }
 
@@ -145,7 +149,7 @@ type Removed = { ok: true; stays: Stays[] } | { error: 'IN_USE'; agents: string[
 type NotRemoved = { error: 'SIGN_OUT_FAILED' | 'FOLDER_NOT_REMOVED' }
 
 export function createFolders({
-  store, door, lists, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
+  store, door, lists, identities, dataDir, env, shellAnswers, rows, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
   signOutMs = SIGN_OUT_MS, turnMs = TURN_MS, platform = process.platform, removeFolder: walk = removeFolder,
   unlinkHarnessLinks: unlinkLinks = unlinkHarnessLinks, isShared: historyShared = isShared, addEnded = () => {},
   removeEnded = () => {}, statusEndedByHarness,
@@ -240,14 +244,14 @@ export function createFolders({
     // One whose history is linked already, as every account this release makes, has nothing to bring at a start. An account
     // is one Harness made, by a sign-in (#5844): a folder of the person's that an earlier release took as one gets nothing,
     // and leaves the lists once the core says where its agents are (finishRemovals).
-    for (const account of added('claude')) {
+    for (const engine of ENGINES) for (const account of added(engine)) {
       // Nor one a Remove takes off now, or took off since this list was read: its step would write into a folder that
       // is no account's, and move the history it keeps. Asked in the turn its step starts in: a later Remove waits.
       if (!account.made || removing.has(account.id) || !find(account.id)) continue
       // The look is part of the step: a Remove that comes during it waits for the whole step.
       await setting(account, async () => {
-        try { if (await historyShared(account.home)) return } catch (error) {
-          log(`[accounts] claude setup not brought · ${errorKind(error)}`)
+        try { if (await (engine === 'claude' ? historyShared : isCodexShared)(account.home)) return } catch (error) {
+          log(`[accounts] ${engine} setup not brought · ${errorKind(error)}`)
           return
         }
         await prepare(account)
@@ -270,7 +274,11 @@ export function createFolders({
   async function prepare(account: Account): Promise<void> {
     try {
       const launch = await env()
-      await prepareSetup(account, defaultFolder(account.engine, launch), { dataDir, env: launch, leaving: isLeaving })
+      await prepareSetup(account, defaultFolder(account.engine, launch), {
+        dataDir, env: launch, leaving: isLeaving, homes: ENGINES.flatMap(added).map(({ home }) => home),
+        // An agent that runs there may write a conversation as it moves; one stopped writes nothing.
+        inUse: async () => account.home !== null && (await rowsOn(account as Added, (await rows()).filter(({ active }) => active))).length > 0,
+      })
     } catch (error) { log(`[accounts] ${account.engine} setup failed · ${errorKind(error)}`) }
   }
 
@@ -828,10 +836,13 @@ export async function rowsOn({ engine, home: folder }: { engine: AccountEngine; 
 }
 
 /** Whether the agent of [row] runs in the folder that really is [real], or is on its way there. One started by hand may have
- *  no home in its row: then its conversation says it. */
+ *  no home in its row: then its conversation says it, by the home its path names, as the conversations of every account are
+ *  System default's by a link (#5900). One that runs and says none at all, as one started by hand before its first hook, may
+ *  be on any account. */
 async function uses(row: AgentView, engine: AccountEngine, real: string): Promise<boolean> {
   if (row.engine !== engine) return false
-  const homes = [engine === 'codex' ? row.codexHome : row.claudeHome, row.launch && 'home' in row.launch ? row.launch.home?.home : null, row.transcriptPath]
+  const homes = [engine === 'codex' ? row.codexHome : row.claudeHome, row.launch && 'home' in row.launch ? row.launch.home?.home : null, homeOf(row)]
+  if (row.active === true && homes.every((path) => !path)) return true
   const found = await Promise.all(homes.map((path) => path ? realOf(path) : null))
   return found.some((path) => path !== null && within(real, path))
 }

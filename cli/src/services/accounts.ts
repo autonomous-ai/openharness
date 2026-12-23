@@ -133,7 +133,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const store = createAccountStore(core.dataDir, { now, home, env: () => env().catch(() => process.env) })
   const lists = createProfileLists({ own: ownAccount, accountHomes: store.homes, linkByHand: (path, write) => folders.linkByHand(path, write) })
   const folders = createFolders({
-    store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home,
+    store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, rows: async () => eachOnce(await rows()), home,
     addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
     removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) }, statusEndedByHarness,
   })
@@ -1035,7 +1035,7 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 /** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
  *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
  *  Sent as no row from here, every app shows none for it, older ones too. One a Now made stays: its turn was stopped and
- *  nothing typed for it, so the agent rests at its prompt, and a command that outlived the stop is said there (#5869). */
+ *  the agent is told to go on and which commands stopped (#5926), and a command that outlived the stop is said there (#5869). */
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 /** An agent that stays on the account, by a switch's reason or `working`, as its turn runs. With a switch's `resetsAt` and

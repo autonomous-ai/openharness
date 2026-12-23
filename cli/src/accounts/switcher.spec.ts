@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
@@ -11,6 +11,7 @@ import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
+import { CODEX_HISTORY_FOLDERS } from './codexHistory.js'
 import type { SessionFiles } from './copy.js'
 import { createCoreDoor, type Look, type Restarted } from './coreDoor.js'
 import { stopIn } from './stops.js'
@@ -24,16 +25,13 @@ import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, Us
 /** All that was done, in its order; and what happens before each of these, which can fail it. */
 const did = vi.hoisted(() => ({
   calls: [] as string[], copying: (_files: unknown): unknown => undefined, preparing: (): unknown => undefined,
-  dropping: (): unknown => undefined, listing: (): unknown => undefined,
+  listing: (): unknown => undefined,
 }))
 vi.mock('./copy.js', async (real) => {
   const actual = await real<typeof import('./copy.js')>()
   return { ...actual, copySession: async (files: SessionFiles) => {
     did.calls.push('copy')
     return await did.copying(files) ?? actual.copySession(files)
-  }, dropParts: async (files: SessionFiles) => {
-    await did.dropping()
-    return actual.dropParts(files)
   } }
 })
 vi.mock('./setup.js', async (real) => {
@@ -57,6 +55,8 @@ const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const NOW = 1_790_000_000_000
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
+const stopped = (list: string): string => `The switch stopped your background commands: ${list}. Start again the ones you still need.`
+const MAY_HAVE_STOPPED = 'Your background commands may have stopped with the switch; start again the ones you still need.'
 const OPUS = 'claude-opus-5-5'
 /** An account's key, by its folder's name. */
 const keyOf = (name: string): string => Buffer.from(name.padEnd(8, '-')).toString('hex').slice(0, 16)
@@ -107,6 +107,8 @@ let escaping: ((agentId: string) => Promise<'taken' | 'rejected' | 'possibly'>)[
  *  there, as on Windows. */
 let commands: Map<string, number | null>
 let surviving: number
+/** What each agent's commands are, as the reader names them. Unset: `job 1`, `job 2` and on. */
+let namedLines: Map<string, (string | null)[]>
 
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 const WORKING: Look = { state: 'working', dialog: null, commands: 0 }
@@ -168,6 +170,11 @@ function agent(agentId = 'agent-1', { on = 'default', n = 1, lines = limited(NOW
 async function codex(): Promise<string> {
   await start()
   mkdirSync(folder('b'))
+  // As this release makes an account: its conversations are System default's (codexHistory.ts).
+  for (const part of CODEX_HISTORY_FOLDERS) {
+    mkdirSync(join(folder('default', 'codex'), part), { recursive: true })
+    symlinkSync(join(folder('default', 'codex'), part), join(folder('b'), part), 'junction')
+  }
   await linkCodexProfile(folder('b'))
   await open()
   for (const name of ['default', 'b']) signedIn.set(name, { state: 'in', key: keyOf(name), email: null, organization: null, plan: null })
@@ -362,7 +369,9 @@ async function open(): Promise<void> {
     unknownMenu: () => { menus++ },
     background: async ({ agentId }) => {
       const count = commands.get(agentId)
-      return count === null ? null : { count: count ?? 0, left: async () => surviving }
+      if (count === null) return null
+      const lines = namedLines.get(agentId) ?? Array.from({ length: count ?? 0 }, (_, at) => `job ${at + 1}`)
+      return { count: lines.length, lines, left: async () => lines.map((_, at) => at < surviving) }
     },
     stays: (from, to, why) => ['draft', 'unsure', 'lab_refused'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
@@ -415,10 +424,10 @@ beforeEach(() => {
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
   mkdirSync(data, { mode: 0o700 })
   now = NOW
-  Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined, listing: () => undefined })
+  Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, listing: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
-  pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0
+  pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0; namedLines = new Map()
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -516,8 +525,58 @@ describe('an agent at its limit', () => {
     await start('b')
     agent()
     does({ state: 'idle', dialog: null, commands: 2 })
+    commands.set('agent-1', 2)
     expect(await switched({ mayEnd: 2 })).toBe('done')
     expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+    expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${stopped('`job 1`, `job 2`')}`])
+  })
+
+  // An automatic switch goes past them: the restart ends those it read, and the agent is told to start them again (#5926).
+  describe('made by the automatic switch, with background commands', () => {
+    beforeEach(async () => {
+      await start('b')
+      agent()
+      does({ state: 'idle', dialog: null, commands: 2 })
+      commands.set('agent-1', 2)
+    })
+
+    it('goes, ends those it read, and tells the agent at its limit to go on and which stopped', async () => {
+      expect(await switched({ by: 'auto' })).toBe('done')
+      expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${stopped('`job 1`, `job 2`')}`])
+      // Its commands only ever go to that agent: no log line has them.
+      expect(logged.join('\n')).not.toContain('job 1')
+    })
+
+    it('types a follower that stood at no limit the commands alone', async () => {
+      agent('agent-1', { lines: '' })
+      expect(await switched({ by: 'auto', stop: null })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([stopped('`job 1`, `job 2`')])
+    })
+
+    it('names 5 at most, then how many more, one that still runs, and counts one it could not read', async () => {
+      namedLines.set('agent-1', ['a', null, 'c', 'd', 'e', 'f', 'g'])
+      surviving = 1
+      expect(await switched({ by: 'auto' })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${stopped('`a` (still running), `c`, `d`, `e`, `f`, +2')}`])
+    })
+
+    it("says they may have stopped where they can't be counted, as on Windows", async () => {
+      // Nor can the core count them there.
+      commands.set('agent-1', null)
+      does(IDLE)
+      expect(await switched({ by: 'auto' })).toBe('done')
+      expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${MAY_HAVE_STOPPED}`])
+    })
+
+    it("types nothing to a follower whose commands can't be counted", async () => {
+      agent('agent-1', { lines: '' })
+      // Nor can the core count them there.
+      commands.set('agent-1', null)
+      does(IDLE)
+      expect(await switched({ by: 'auto', stop: null })).toBe('done')
+      expect(said).toEqual([])
+    })
   })
 
   it('with one more command that began after the last count says the new count too, and ends none', async () => {
@@ -1081,7 +1140,6 @@ describe('the copy and the restart', () => {
   })
 
   it.each<[string, () => unknown, string, string]>([
-    ['the disk is full', () => ({ ok: false, why: 'disk' }), 'refused', 'disk'],
     ['the copy fails', () => ({ ok: false, why: 'failed' }), 'went_back', 'went_back'],
     ['the copy rejects', () => { throw failure('EIO') }, 'went_back', 'went_back'],
   ])('when %s, nothing is closed', async (_, copied, end, why) => {
@@ -1104,22 +1162,6 @@ describe('the copy and the restart', () => {
   })
 
   // A Claude Code conversation is copied nowhere (#5844): another copy there is Codex's alone.
-  it('another copy of the conversation there is said the second time: nothing is closed', async () => {
-    await codex()
-    did.copying = () => ({ ok: false, why: 'other_copy' })
-    expect(await switched({ stop: codexStop() })).toBe('refused')
-    expect([copies(), restarts.length, said.length]).toEqual([2, 0, 0])
-    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'other_copy' })
-  })
-
-  it('a file there that only changed just then is no other copy', async () => {
-    await codex()
-    let first = true
-    did.copying = () => [first, first = false][0] ? { ok: false, why: 'other_copy' } : undefined
-    expect(await switched({ stop: codexStop() })).toBe('done')
-    expect([copies(), restarts.length, said.length]).toEqual([2, 1, 1])
-  })
-
   it("a Claude Code conversation is the same file under both accounts: nothing of it is copied", async () => {
     await start('b')
     agent()
@@ -1190,11 +1232,16 @@ describe('the copy and the restart', () => {
   it('takes the file the conversation is in by then, as of a Codex prompt that was edited', async () => {
     await codex()
     const before = rowOf(), path = `sessions/2026/12/19/rollout-2026-12-19T11-00-00-${CODEX_ID}.jsonl`, now_ = join(folder('default', 'codex'), path)
-    const ended = switched({ stop: codexStop() })
-    writeFileSync(now_, `${readFileSync(before.transcriptPath!, 'utf8')}${line('system', 'edited', NOW)}`)
-    agents.get('agent-1')!.row = { ...before, transcriptPath: now_ }
-    expect(await ended).toBe('done')
-    expect(restarts).toMatchObject([{ bytes: statSync(now_).size }])
+    // As the switch brings the setups, before its copy: with nothing to copy any more, the copy is too quick to come between.
+    let edited = 0
+    did.preparing = () => {
+      writeFileSync(now_, `${readFileSync(before.transcriptPath!, 'utf8')}${line('system', 'edited', NOW)}`)
+      edited = statSync(now_).size
+      agents.get('agent-1')!.row = { ...before, transcriptPath: now_ }
+    }
+    expect(await switched({ stop: codexStop() })).toBe('done')
+    // The file is every account's: what the switch said there afterwards is in it too.
+    expect(restarts).toMatchObject([{ bytes: edited }])
     expect(rowOf().transcriptPath).toBe(join(folder('b'), path))
     expect(said).toHaveLength(1)
   })
@@ -1380,7 +1427,7 @@ describe('the copy and the restart', () => {
   it.each<[string, number, () => void]>([
     ['as the core won\'t', 2, () => {}],
     ['as it runs on where it was', 2, () => { instead.push(async () => ({ ran: 'old', sessionId: idOf(7) })) }],
-    ['as its files can\'t be copied back', 1, () => { did.copying = () => copies() === 2 ? { ok: false, why: 'disk' } : undefined }],
+    ['as its files can\'t be copied back', 1, () => { did.copying = () => copies() === 2 ? { ok: false, why: 'failed' } : undefined }],
     ['as the step can\'t be saved', 1, () => { during(2, () => { unsaved.set('said', failure('ENOSPC')) }) }],
   ])('that can\'t be sent back, %s, is never said to be on the old account', async (_, asks, happens) => {
     await start('b')
@@ -1449,6 +1496,17 @@ describe('the copy and the restart', () => {
     expect([said, switcher.state('agent-1'), store.switches(now)]).toEqual([[], null, []])
   })
 
+  // Its conversations would not have the agent's until they are System default's (#5900): nothing is copied for it any more.
+  it('takes no Codex account whose conversations are its own still: nothing is copied, and none is the next', async () => {
+    await codex()
+    for (const part of CODEX_HISTORY_FOLDERS) {
+      rmSync(join(folder('b'), part))
+      mkdirSync(join(folder('b'), part))
+    }
+    expect(await switched({ stop: codexStop() })).toBe('no_account')
+    expect([copies(), restarts, readdirSync(join(folder('b'), 'sessions'))]).toEqual([0, [], []])
+  })
+
   it('moves a Codex agent the same way', async () => {
     const path = await codex()
     expect(await switched({ stop: codexStop() })).toBe('done')
@@ -1458,21 +1516,19 @@ describe('the copy and the restart', () => {
   })
 })
 
-/** A stopped Codex agent on account `b`, its rollout there. */
+/** A stopped Codex agent on account `b`, its rollout there: System default's, by the account's links (codexHistory.ts). */
 async function stoppedCodex(): Promise<{ row: AgentView; path: string }> {
   await codex()
   agents.clear()
   const path = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`, transcriptPath = join(folder('b'), path)
-  mkdirSync(dirname(transcriptPath), { recursive: true })
   writeFileSync(transcriptPath, codexTurn(NOW - MINUTE))
-  rmSync(join(folder('default', 'codex'), path))
   const row = { agentId: 'agent-1', engine: 'codex', sessionId: CODEX_ID, transcriptPath, codexHome: folder('b'), registeredAt: 1, active: false } as unknown as AgentView
   return { row, path }
 }
 
 // An account taken off takes its stopped agents to System default (services/accounts.ts `remove`, #5895).
 describe("a stopped agent's conversation, carried to another account", () => {
-  it('Codex: its rollout is copied into System default, and the copy is where it is', async () => {
+  it("Codex: its rollout is System default's already, and its place there is said", async () => {
     const { row, path } = await stoppedCodex()
     expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ path: join(folder('default', 'codex'), path) })
     expect(readFileSync(join(folder('default', 'codex'), path), 'utf8')).toBe(readFileSync(row.transcriptPath!, 'utf8'))
@@ -1512,30 +1568,10 @@ describe("a stopped agent's conversation, carried to another account", () => {
     expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'disk' })
     did.copying = () => ({ ok: false, why: 'failed' })
     expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'unsure' })
-    // Its files can't be told, as when System default's folder is gone.
-    did.copying = () => undefined
-    rmSync(folder('default', 'codex'), { recursive: true })
+    // Its files can't be told, as when its folder doesn't answer.
+    did.copying = () => { throw Object.assign(new Error('no answer'), { code: 'EIO' }) }
     expect(await switcher.carry(row, account('b', 'codex'), account('default', 'codex'))).toEqual({ why: 'unsure' })
-    expect(logged).toContain('[accounts] codex conversation not carried · ENOENT')
-  })
-
-  // Two copies at once can share a file, as two forks do their parent (copy.ts).
-  it("waits for a switch's copy under way", async () => {
-    const { row } = await stoppedCodex()
-    let go!: () => void
-    const held = new Promise<void>((resolve) => { go = resolve })
-    await start('a')
-    agent('agent-2', { on: 'default', n: 2 })
-    did.copying = async () => { did.copying = () => undefined; await held }
-    const ended = ask({ row: rowOf('agent-2'), to: account('a') })
-    if ('error' in ended) throw new Error(ended.error)
-    await until(() => copies() === 1)
-    const carried = switcher.carry(row, account('b', 'codex'), account('default', 'codex'))
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => { setImmediate(resolve) })
-    expect(copies()).toBe(1)
-    go()
-    expect(await carried).toMatchObject({ path: expect.any(String) })
-    expect(await passing(ended.ended)).toBe('done')
+    expect(logged).toContain('[accounts] codex conversation not carried · EIO')
   })
 })
 
@@ -3020,11 +3056,12 @@ describe('Now: a switch that waits for a turn stops it', () => {
     return { ended }
   }
 
-  it('presses Esc once, and moves it at its rest: nothing typed, and the row says it stopped its turn', async () => {
+  // Told to go on, as at a limit (#5926): a Now no longer leaves it waiting for the person.
+  it('presses Esc once, and moves it at its rest: told to go on, and the row says it stopped its turn', async () => {
     const { ended } = await parked()
     expect(await switcher.hurry('agent-1', 0)).toBe('ok')
     expect(await ended).toBe('done')
-    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    expect([pressed, restarted(), said.map(({ text }) => text)]).toEqual([['agent-1'], ['agent-1 b'], [MESSAGE]])
     expect(switcher.state('agent-1')).toEqual(MOVED())
     expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('[Request interrupted by user]')
     expect(store.switches(now)).toEqual([])
@@ -3061,7 +3098,7 @@ describe('Now: a switch that waits for a turn stops it', () => {
     agent('agent-1', { lines: '' })
     does(WORKING)
     expect(await take(pick({ by: 'agent', now: true })).ended).toBe('done')
-    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    expect([pressed, restarted(), said.map(({ text }) => text)]).toEqual([['agent-1'], ['agent-1 b'], [MESSAGE]])
     expect(switcher.state('agent-1')).toEqual(MOVED())
   })
 
@@ -3085,6 +3122,7 @@ describe('Now: a switch that waits for a turn stops it', () => {
     expect(await ended).toBe('done')
     expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([3])
     expect(switcher.state('agent-1')).toEqual({ ...MOVED(), commands: 3 })
+    expect(said.map(({ text }) => text)).toEqual([`${MESSAGE} ${stopped('`job 1`, `job 2`, `job 3`')}`])
   })
 
   it("says where its background commands can't be counted, as on Windows, and its Now stops the turn all the same", async () => {
@@ -3147,16 +3185,16 @@ describe('Now: a switch that waits for a turn stops it', () => {
     await switcher.resume([rowOf()])
     await until(() => watching === 1)
     does(IDLE)
-    await until(() => switcher.state('agent-1')?.show === 'moved')
-    expect([pressed, restarted(), said]).toEqual([['agent-1'], ['agent-1 b'], []])
+    await until(() => switcher.state('agent-1')?.show === 'moved' && said.length === 1)
+    expect([pressed, restarted(), said.map(({ text }) => text)]).toEqual([['agent-1'], ['agent-1 b'], [MESSAGE]])
     expect(switcher.state('agent-1')).toEqual(MOVED())
   })
 
-  it("on an agent's own switch types nothing for it: it waits for the person", async () => {
+  it("on an agent's own switch tells it to go on too", async () => {
     const { ended } = await parked({ by: 'agent', self: true })
     await switcher.hurry('agent-1', 0)
     expect(await ended).toBe('done')
-    expect([pressed, said]).toEqual([['agent-1'], []])
+    expect([pressed, said.map(({ text }) => text)]).toEqual([['agent-1'], [MESSAGE]])
     expect(switcher.state('agent-1')).toEqual(MOVED())
   })
 
@@ -3177,7 +3215,7 @@ describe('Now: a switch that waits for a turn stops it', () => {
     await switcher.hurry('agent-1', 1)
     expect(await ended).toBe('done')
     expect(switcher.state('agent-1')).toEqual({ ...MOVED(), commands: 1, survivors: 1 })
-    expect(logged).toContain('[accounts] claude switch · now · survivors · 1')
+    expect(logged).toContain('[accounts] claude switch · survivors · 1')
   })
 
   it('keeps its row through the end of the turn it stopped, and takes it off at the next', async () => {
@@ -3348,28 +3386,15 @@ describe('a service that starts again', () => {
     expect(stands.filter((each) => !each.endsWith(' null'))).toEqual([])
   })
 
-  it.each(['waiting', 'copying'] as const)('before the restart (%s) drops the switch, with its half files', async (step) => {
+  it.each(['waiting', 'copying'] as const)('before the restart (%s) drops the switch', async (step) => {
     await start('b')
-    const row = agent()
-    const half = join(folder('b'), 'projects', '-work-app', `${basename(row.transcriptPath!)}.harness-part`)
-    mkdirSync(dirname(half), { recursive: true })
-    writeFileSync(half, 'half')
+    agent()
     await left(step)
     await over()
     untouched()
-    expect(existsSync(half)).toBe(step === 'waiting')
     expect([copies(), switcher.state('agent-1'), store.handled(STOP)]).toEqual([0, null, false])
     // It can be asked for again.
     expect(await switched()).toBe('done')
-  })
-
-  it('and can\'t drop the half files says so in one line: the switch is over all the same', async () => {
-    await start('b')
-    agent()
-    did.dropping = () => { throw failure('EACCES') }
-    await left('copying')
-    await over()
-    expect([restarts, switcher.state('agent-1'), logged.filter((text) => /half/.test(text)).length]).toEqual([[], null, 1])
   })
 
   it.each(['waiting', 'copying'] as const)('lets one picked by name wait again (%s), until its 30 minutes are over', async (step) => {
@@ -3433,7 +3458,8 @@ describe('a service that starts again', () => {
     now += SECOND
     await over()
     expect(restarts).toEqual([])
-    expect(said).toEqual(messages ? [{ agentId: 'agent-1', text: MESSAGE, inputId }] : [])
+    // What its restart ended is not known after it (#5926): the message says they may have stopped.
+    expect(said).toEqual(messages ? [{ agentId: 'agent-1', text: `${MESSAGE} ${MAY_HAVE_STOPPED}`, inputId }] : [])
     expect(switcher.state('agent-1')).toEqual({
       show: 'moved', from: id('default'), to: id('b'), ...(stop === null ? {} : { stop }), ...(what.said ? { why: 'unsure' } : {}),
     })
@@ -3727,7 +3753,6 @@ describe('an agent that asked for itself', () => {
     ['the account was signed out', () => { signedIn.set('b', { state: 'out' }) }, 'signed_out', 'refused'],
     ['it has background commands', () => { agents.get('agent-1')!.doing = { ...IDLE, commands: 2 } }, 'commands', 'refused'],
     ['the disk is full', () => { did.preparing = () => { throw failure('ENOSPC') } }, 'disk', 'refused'],
-    ['another copy is there', () => { did.copying = () => ({ ok: false, why: 'other_copy' }) }, 'other_copy', 'refused'],
     ['the core can\'t restart it', () => { instead = [async () => ({ refused: 'other' })] }, 'went_back', 'went_back'],
     ['it did not start there', () => { instead = [async () => ({ ran: 'old', sessionId: idOf(1) })] }, 'went_back', 'went_back'],
     ['it came back in another conversation, and was sent back', () => {

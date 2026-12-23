@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -11,6 +11,7 @@ import { createAccountStore } from '../accounts/store.js'
 import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
+import { CODEX_HISTORY_FOLDERS } from '../accounts/codexHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { ADDING, isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
 import type { EngineAccountDeps } from '../lib/engineAccount.js'
@@ -283,6 +284,8 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       },
     } }),
     guarded(mine, {
+      // No background commands, unless a test runs some: no process is read here.
+      background: async () => ({ count: 0, lines: [], left: async () => [] }),
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => { settingAsks++; return switchOn },
       writeSwitchAccounts: async (on) => {
         if (writeRefusal) return writeRefusal
@@ -1497,10 +1500,14 @@ describe('an account removed, with agents on it', () => {
   const ROLLOUT = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`
   const codexPlaces = (): string => harnessPath('codex-profiles', home)
   const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('codex', join(codexPlaces(), name))
-  /** A Codex account as this release makes one. */
+  /** A Codex account as this release makes one: its conversations are System default's, by its links (codexHistory.ts). */
   const codexAccount = async (name: string): Promise<string> => {
     const path = join(codexPlaces(), name)
     mkdirSync(path, { recursive: true })
+    for (const part of CODEX_HISTORY_FOLDERS) {
+      mkdirSync(join(home, '.codex', part), { recursive: true })
+      symlinkSync(join(home, '.codex', part), join(path, part), 'junction')
+    }
     await linkCodexProfile(path)
     return path
   }
@@ -1779,7 +1786,9 @@ describe('an account removed, with agents on it', () => {
     service = started({ now: () => clock, rows: async () => all, door: { ...CORE, usage: async () => null,
       signInStands: async () => 'none', endSignIn: async () => { people.work = { state: 'out' } }, toDefault: async (agentId, from) => {
         toDefault.push([agentId, from, null])
-        all = all.map((each) => each.agentId === agentId ? { ...each, claudeHome: null } : each)
+        // As the core does: on System default, in its conversation there.
+        all = all.map((each) => each.agentId === agentId
+          ? { ...each, claudeHome: null, transcriptPath: join(home, '.claude', 'projects', 'p', basename(each.transcriptPath!)) } : each)
         clock += 3 * MINUTE
         return 'done'
       } } })
@@ -1788,18 +1797,17 @@ describe('an account removed, with agents on it', () => {
   })
 
   // Stopped agents never hold an account: one whose conversation can't go is left where it is, and named.
-  it("a stopped one whose conversation can't be copied stays where it is, its record and files untouched, and the account goes", async () => {
+  it("a stopped one whose conversation can't be carried stays where it is, its record and files untouched, and the account goes", async () => {
     const cx = await codexAccount('cx'), transcriptPath = join(cx, ROLLOUT)
-    mkdirSync(dirname(transcriptPath), { recursive: true })
-    writeFileSync(transcriptPath, rollout(CODEX_ID))
-    // System default goes on in another rollout of that conversation already.
-    mkdirSync(dirname(join(home, '.codex', ROLLOUT)), { recursive: true })
-    writeFileSync(join(home, '.codex', ROLLOUT), `${rollout(CODEX_ID)}${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user' } })}\n`)
+    // Its rollout is no file: no switch takes it (copy.ts).
+    mkdirSync(transcriptPath, { recursive: true })
+    writeFileSync(join(transcriptPath, 'part'), rollout(CODEX_ID))
     all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath, registeredAt: 1, active: false } as AgentView)
     begin()
     const before = all[0]
-    expect(await remove('cx')).toEqual({ ok: true, stays: [{ agentId: 'codex', why: 'other_copy' }] })
-    expect([toDefault, all, readFileSync(transcriptPath, 'utf8')]).toEqual([[], [before], rollout(CODEX_ID)])
+    expect(await remove('cx')).toEqual({ ok: true, stays: [{ agentId: 'codex', why: 'unsure' }] })
+    // Its file is System default's, by the account's link, which went with the folder.
+    expect([toDefault, all, readFileSync(join(home, '.codex', ROLLOUT, 'part'), 'utf8')]).toEqual([[], [before], rollout(CODEX_ID)])
     expect(await listed()).not.toContain(codexIdOf('cx'))
     expect(logged).toContain('[accounts] codex stopped agents to System default · 0 · 1 stays')
   })
@@ -2419,6 +2427,7 @@ describe('an agent that stops at its limit', () => {
     const tap = (stop: string, over: Json = {}, asker = HERE): Promise<Json> =>
       service.ask('accounts_switch', { agentId: 'one', stop, action: 'switch', to: idOf('spare'), ...over }, asker)
     const said1 = 'Continue where you left off. Use the same models as before, subagents too.'
+    const stoppedLine = (list: string): string => `The switch stopped your background commands: ${list}. Start again the ones you still need.`
     const last = () => service.published.at(-1)?.[1].accountState
     /** Its switch went through: the log says so, once, and its row says nothing of it (#5852). */
     const isMoved = () => soon(() => {
@@ -2463,7 +2472,7 @@ describe('an agent that stops at its limit', () => {
       it('waiting, while its agent is at work', async () => {
         writeFileSync(path, '')
         doing = { ...IDLE, state: 'working' }
-        begin({ background: async () => ({ count: 0, left: async () => 0 }) }).tell({ kind: 'running', session: agent })
+        begin({ background: async () => ({ count: 0, lines: [], left: async () => [] }) }).tell({ kind: 'running', session: agent })
         await pick({ to: idOf('spare') })
         await soon(() => expect(last()).toEqual({ show: 'waiting', from: idOf('work'), to: idOf('spare') }))
         expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
@@ -3006,7 +3015,7 @@ describe('an agent that stops at its limit', () => {
         writeFileSync(path, '')
         doing = { ...IDLE, state: 'working' }
         begin({
-          background: async () => ({ count: 2, left: async () => 0 }),
+          background: async () => ({ count: 2, lines: ['a', 'b'], left: async () => [false, false] }),
           door: door({
             look: async () => doing, settled: async () => doing, say: async (_id, text) => { said.push(text); return 'taken' },
             rested: (_row, signal) => doing.state === 'idle' ? Promise.resolve(doing)
@@ -3033,11 +3042,13 @@ describe('an agent that stops at its limit', () => {
         await soon(() => expect(pressed).toBe(1))
       })
 
-      it('its turn is stopped, and it moves with nothing typed: the row says so', async () => {
+      // Told to go on, and which commands stopped (#5926).
+      it('its turn is stopped, it moves, and it is told to go on and which commands stopped: the row says so', async () => {
         await waits()
         expect(await pick({ action: 'now', mayEnd: 2 })).toEqual({ ok: true })
         await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare'), stoppedTurn: true, commands: 2 }))
-        expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([1, [2], []])
+        await soon(() => expect(said).toHaveLength(1))
+        expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([1, [2], [`${said1} ${stoppedLine('`a`, `b`')}`]])
         expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ error: 'NOT_FOUND' })
       })
 
@@ -3621,11 +3632,12 @@ describe('an agent that stops at its limit', () => {
         expect(last()).toBeUndefined()
       })
 
-      it('now, at work: its turn is stopped, and what it stopped is said; never by an agent for itself', async () => {
+      it('now, at work: its turn is stopped, and what it stopped is said, to the agent too; never by an agent for itself', async () => {
         await named({
-          background: async () => ({ count: 1, left: async () => 1 }),
+          background: async () => ({ count: 1, lines: ['a'], left: async () => [true] }),
           door: door({
             look: async () => doing, settled: async () => doing, rested: async () => doing,
+            say: async (_id, text) => { said.push(text); return 'taken' },
             interrupt: async () => { doing = IDLE; return 'taken' },
             restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
           }),
@@ -3634,22 +3646,25 @@ describe('an agent that stops at its limit', () => {
         expect(await ask({ now: true, self: true })).toEqual({ error: 'NOW_ON_SELF' })
         expect(last()).toBeUndefined()
         expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true, commands: 1, survivors: 1 })
-        expect(said).toEqual([])
-        expect(logged).toContain('[accounts] claude switch · now · survivors · 1')
+        await soon(() => expect(said).toEqual([`${said1} ${stoppedLine('`a` (still running)')}`]))
+        // Its command only ever goes to that agent: the log has its count.
+        expect(logged).toContain('[accounts] claude switch · survivors · 1')
+        expect(logged.join('\n')).not.toContain('`a`')
       })
 
-      it('now, where its commands can\'t be counted (Windows): its turn is stopped, and none is said', async () => {
+      it('now, where its commands can\'t be counted (Windows): its turn is stopped, and the agent is told they may have stopped', async () => {
         await named({
           background: async () => null,
           door: door({
             look: async () => doing, settled: async () => doing, rested: async () => doing,
+            say: async (_id, text) => { said.push(text); return 'taken' },
             interrupt: async () => { doing = IDLE; return 'taken' },
             restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
           }),
         })
         doing = WORKING
         expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true })
-        expect(said).toEqual([])
+        await soon(() => expect(said).toEqual([`${said1} Your background commands may have stopped with the switch; start again the ones you still need.`]))
       })
 
       it('from a guest is refused', async () => {
@@ -3825,18 +3840,27 @@ describe('an agent that stops at its limit', () => {
         await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done']))
       })
 
-      it.each<[string, Look, Json]>([
-        ['background commands', { ...IDLE, commands: 2 }, { why: 'commands', commands: 2, resetsAt: expect.any(Number) }],
-        ['unsent text', { ...IDLE, state: 'draft' }, { why: 'draft' }],
-      ])('with %s: the switch\'s own row says so, and nothing is ended or thrown away', async (_, look, says) => {
-        doing = look
+      // It goes past them: the restart ends those it read, and the agent is told which (#5926).
+      it('with background commands: it goes, ends them, and the agent is told to go on and start them again', async () => {
+        doing = { ...IDLE, commands: 2 }
+        begin({ background: async () => ({ count: 2, lines: ['npm run watch', 'make serve'], left: async () => [false, false] }) })
+        stop(service)
+        await isMoved()
+        await soon(() => expect(said).toHaveLength(1))
+        expect([restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([[2], [`${said1} ${stoppedLine('`npm run watch`, `make serve`')}`]])
+        await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done']))
+        expect(logged.join('\n')).not.toContain('npm run watch')
+      })
+
+      it('with unsent text: the switch\'s own row says so, and nothing is ended or thrown away', async () => {
+        doing = { ...IDLE, state: 'draft' }
         const id = await stopsThere()
-        await soon(() => expect(last()).toMatchObject({ show: 'refused', stop: id, from: idOf('work'), ...says }))
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', stop: id, from: idOf('work'), why: 'draft' }))
         expect(restarts).toEqual([])
         // Once is enough: the person chooses from here.
         await service.ask('accounts_list')
         await settled()
-        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused', `account_switch_refused_${String(says.why)}`])
+        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused', 'account_switch_refused_draft'])
       })
 
       it('its next account at its limit too is a new stop, and the chain ends there: none is picked again', async () => {
@@ -4507,6 +4531,43 @@ describe('a new agent on an account by its label', () => {
     const service = await named()
     expect(await ask(service, {}, asker)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(asked).toEqual([])
+  })
+})
+
+// One made before #5900 keeps its conversations in its own folder. The service brings them at its start, asking the core's
+// rows whether an agent runs there: one that does could write a conversation as it moves (folders.ts).
+describe('a Codex account an earlier release made, at a start (#5900)', () => {
+  const ROLLOUT = join('sessions', '2026', '12', '22', 'rollout-2026-12-22T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl')
+  /** Its folder as that release left it: made by Harness, linked, and its `sessions` a folder of its own with a rollout. */
+  const earlier = async (): Promise<string> => {
+    const made = join(harnessPath('codex-profiles', home), '1')
+    mkdirSync(dirname(join(made, ROLLOUT)), { recursive: true })
+    writeFileSync(join(made, ROLLOUT), '{"a":1}\n')
+    expect(await linkCodexProfile(made)).not.toHaveProperty('error')
+    return made
+  }
+  const codex = (agentId: string, made: string, active: boolean) => ({ agentId, engine: 'codex', active, codexHome: made }) as AgentView
+  /** A service whose System default is this case's own, never the run's home, and whose core lists [rows]. */
+  const at = (...rows: AgentView[]): Service => started({ rows: async () => rows, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }) })
+  const history = (): string | undefined => logged.find((line) => line.includes('[accounts] codex history'))
+
+  it("its conversations move into System default's once no agent that runs uses it", async () => {
+    const made = await earlier()
+    at(codex('a1', made, false))
+    await vi.waitFor(() => { expect(history()).toBeDefined() })
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+    expect(realpathSync(join(made, 'sessions'))).toBe(realpathSync(join(home, '.codex', 'sessions')))
+  })
+
+  it('with an agent that runs there, nothing moves, and the next start brings them once it stopped', async () => {
+    const made = await earlier()
+    at(codex('a1', made, true))
+    await vi.waitFor(() => { expect(history()).toContain('in use') })
+    expect([lstatSync(join(made, 'sessions')).isSymbolicLink(), existsSync(join(home, '.codex', ROLLOUT))]).toEqual([false, false])
+    logged = []
+    at(codex('a1', made, false))
+    await vi.waitFor(() => { expect(history()).toBeDefined() })
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
   })
 })
 

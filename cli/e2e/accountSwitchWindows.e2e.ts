@@ -4,13 +4,13 @@
  * where an account is added, signed in and removed. The accounts service runs in the core's process there, so a copy that
  * holds the thread holds every agent's terminal.
  * - at a limit, one tap: the same agent and conversation on the next account, told to go on once, with no console window; the
- *   old account's files are as they were, but Claude Code's conversation, which is one file under every account (#5844);
+ *   old account's files are as they were, but the conversation, which is one file under every account (#5844, #5900);
  * - the same at Claude Code's limit menu of usage credits, closed by its first row and never by a later one (#6018);
  * - the same while the old engine's transcript is held open by a program that lets nobody rename or remove it;
  * - Claude Code's agent in a folder with spaces and Vietnamese letters, where the conversation's path is longer than Windows'
  *   old 260;
  * - the core, with the service in it, is killed while a switch waits: the next one goes on with it;
- * - while Codex's 100 MB are copied, another agent's typing is answered at once;
+ * - while a Codex conversation of 100 MB switches, another agent's typing is answered at once;
  * - an agent's own commands, in its pane and in a plain console: the accounts, a switch of another agent and of itself to an
  *   account whose label has a space, and a wait that ends at a limit, with no console window.
  * Windows only: the Linux and macOS e2e runs find this file and skip it.
@@ -36,7 +36,7 @@ const MESSAGE = 'Continue where you left off. Use the same models as before, sub
 const MB = 1024 * 1024
 /** A conversation's path on Windows was never longer than this, before programs could ask for more. */
 const OLD_MAX_PATH = 260
-/** What a key waits at most to show while a conversation is copied: a person sees no wait. */
+/** What a key waits at most to show while a conversation switches: a person sees no wait. */
 const AT_ONCE_MS = 1_000
 
 /** Whom a fake engine's folder is signed in as. */
@@ -152,14 +152,13 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
     // the message by then. A next message sent before Harness is attached there is a turn that ended unseen, and none begins
     // (#6064, Windows on ARM).
     if (engine === 'codex') await until('the new engine attached', () => d.log().slice(logged).includes('attached · engine=codex'), 30_000, 100)
-    // It goes on there, and the message came once. Claude Code's conversation is one file under every account (#5844).
+    // It goes on there, and the message came once. The conversation is one file under every account (#5844, #5900).
     await client.turn(agent.id, 'and now?')
-    const shared = engine === 'claude', ours = relative(home, from)
-    expect([toldIn(there), toldIn(from)]).toEqual([1, shared ? 1 : 0])
-    if (shared) expect(sameFile(there, from)).toBe(true)
+    const ours = relative(home, from)
+    expect(sameFile(there, from)).toBe(true)
+    expect(toldIn(there)).toBe(1)
     expect(readFileSync(there, 'utf8')).toContain('and now?')
-    expect(readFileSync(there).subarray(0, readFileSync(from).length).equals(readFileSync(from))).toBe(true)
-    const others = (files: Record<string, string>): Record<string, string> => shared ? Object.fromEntries(Object.entries(files).filter(([path]) => path !== ours)) : files
+    const others = (files: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(files).filter(([path]) => path !== ours))
     expect(others(filesIn(home))).toEqual(others(old))
     return { agent, there }
   }
@@ -267,8 +266,9 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     expect([readFileSync(there, 'utf8').includes('and now?'), toldIn(there)]).toEqual([true, 0])
   })
 
-  // Claude Code's conversation is not copied: it is one file under every account (#5844).
-  it("codex, a conversation of 100 MB: another agent's typing is answered at once while it is copied", async () => {
+  // No conversation is copied: it is one file under every account (#5844, #5900). What a switch still does with a long one,
+  // in the core's own process here, holds no other agent's keys.
+  it("codex, a conversation of 100 MB: another agent's typing is answered at once while it switches", async () => {
     showLog()
     const engine = 'codex', other = await agentOf('claude', `typing-${engine}`)
     const requestId = randomUUID()
@@ -297,8 +297,10 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
       await echoed
       echoes.push(performance.now() - at)
     }
+    let large = ''
     await switched(engine, `large-${engine}`, accounts[engine].made, {
       before: async (_, transcript) => {
+        large = transcript
         // In lines of a tool's usual result, as a long conversation is.
         const line = `${JSON.stringify({ type: 'response_item', payload: { type: 'function_call_output', call_id: 'call_0', output: 'x'.repeat(16_000) } })}\n`
         const file = await open(transcript, 'a')
@@ -314,10 +316,9 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
         await moved
       },
     })
-    const copied = /session copied · (\d+) files · (\d+\.\d) MB · (\d+) ms/.exec(d.log().split('\n').findLast((each) => each.includes('session copied'))!)!
-    const sorted = echoes.sort((x, y) => x - y), slowest = sorted.at(-1)!
-    console.log(`[accounts] ${engine} · ${copied[2]} MB copied in ${copied[3]} ms · ${echoes.length} keys meanwhile · median ${sorted[sorted.length >> 1].toFixed(1)} ms · the slowest ${Math.round(slowest)} ms`)
-    expect(Number(copied[2])).toBeGreaterThanOrEqual(100)
+    const sorted = echoes.sort((x, y) => x - y), slowest = sorted.at(-1)!, size = statSync(large).size / MB
+    console.log(`[accounts] ${engine} · ${size.toFixed(1)} MB switched · ${echoes.length} keys meanwhile · median ${sorted[sorted.length >> 1].toFixed(1)} ms · the slowest ${Math.round(slowest)} ms`)
+    expect(size).toBeGreaterThanOrEqual(100)
     expect(echoes.length).toBeGreaterThan(10)
     expect(slowest).toBeLessThan(AT_ONCE_MS)
   })

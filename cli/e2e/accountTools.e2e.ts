@@ -155,7 +155,8 @@ it('a Codex agent at its limit stays: harness wait starts a new one on the accou
   const asked = await harness(lead, 'switch', 'reviewer', '--account', 'work')
   expect(asked).toMatchObject({ code: 5, out: '', err: "Codex agents can't be switched yet. Start a new one there: harness new codex --account Work" })
   expect(await agent.row()).toMatchObject({ id: before.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active', codexHome: a.home })
-  expect([agent.said(b, 'before the limit'), agent.said(a, GO_ON), agent.engines().length]).toEqual([0, 0, 1])
+  // Nothing was told it, and the conversation is the one file under both, as every account's is System default's (#5900).
+  expect([fileOf(agent.transcript(b)), agent.said(a, GO_ON), agent.engines().length]).toEqual([fileOf(agent.transcript(a)), 0, 1])
   expect(JSON.stringify([stopped, asked])).not.toMatch(/example\.invalid/)
 })
 

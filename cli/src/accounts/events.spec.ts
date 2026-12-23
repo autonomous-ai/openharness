@@ -9,7 +9,7 @@ import { createEvents, type LabelledAgent } from './events.js'
 import { cooldownOf, type Candidate } from './rules.js'
 import type { FoundStop } from './stops.js'
 import { createAccountStore, type AccountStore } from './store.js'
-import type { AccountState, Identity, SwitchBy, UsageWindow } from './types.js'
+import type { Account, AccountState, Identity, SwitchBy, UsageWindow } from './types.js'
 
 /** The questions to the disk, and those of a folder that are held until `answer` is called. */
 const disk = vi.hoisted(() => ({ asks: 0, silent: '', answer: () => {} }))
@@ -34,6 +34,9 @@ let store: AccountStore, events: ReturnType<typeof createEvents>
 const queued = new Set<string>()
 let people: Record<string, Identity>, windows: Record<string, UsageWindow[]>, states: Map<string, { state: AccountState; by: SwitchBy }>
 let looked: string[][], look: () => Promise<void>
+/** Accounts the candidates leave out, as labels.ts does one the switch would not take; and more they offer. */
+const notOffered = new Set<string>()
+let offeredToo: Candidate[] = []
 
 const id = (name: string): string => profileId('claude', name === 'default' ? 'default' : join(home, name))
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
@@ -52,8 +55,9 @@ async function begin(): Promise<void> {
       state: (agentId) => states.get(agentId)?.state ?? null, by: (agentId) => states.get(agentId)?.by ?? null,
       waits: (agentId) => queued.has(agentId) ? 'queue' : states.get(agentId)?.state.show === 'waiting' ? 'turn' : null,
     },
-    candidates: async (engine) => store.list(engine).map((account): Candidate =>
+    candidates: async (engine) => [...store.list(engine).filter(({ id }) => !notOffered.has(id)).map((account): Candidate =>
       ({ account, identity: identity(account.id), windows: windows[account.home === null ? 'default' : basename(account.home)] ?? null })),
+    ...offeredToo.filter(({ account }) => account.engine === engine)],
     lookNow: async (agentIds) => { looked.push([...agentIds]); await look() },
   })
   await ask({ agents: 'all' })
@@ -65,7 +69,7 @@ beforeEach(async () => {
   now = NOW; lines = []; looked = []; look = async () => {}
   people = { default: signedIn(W), work: signedIn(X), spare: signedIn(Y) }
   windows = { default: [read(100)], work: [read(100)], spare: [read(10)] }
-  disk.silent = ''; queued.clear()
+  disk.silent = ''; queued.clear(); notOffered.clear(); offeredToo = []
   for (const name of ['work', 'spare']) await linkClaudeProfile(folder(name))
   await begin()
   await store.rename(id('work'), 'Work')
@@ -150,6 +154,17 @@ describe('a stop at a limit', () => {
     await stops(old)
     expect(await told()).toEqual([])
     expect(await its()).toMatchObject({ limit: { window: 'week', resetsAt: NOW + DAY, next: 'Account 2' } })
+  })
+
+  // Its conversations are its own still: the switch would wait for them, so the screen offers none (#5900).
+  it('of a Codex agent on an account the switch would not take names no next account', async () => {
+    const spare: Account = { id: 'id-spare', engine: 'codex', home: join(home, 'spare'), name: 'Spare', made: true, key: 'key-spare', number: 2 }
+    offeredToo = [{ account: spare, identity: { ...signedIn('key-spare') }, windows: [read(10)] }]
+    events.row(codex())
+    await stops(limit({}, { agentId: 'cody', engine: 'codex' }), codex(), async () => {})
+    expect(await its('cody')).toMatchObject({ limit: { next: 'Spare' } })
+    notOffered.add(store.list('codex').find(({ home }) => home === null)!.id)
+    expect(await its('cody')).toMatchObject({ limit: { next: null } })
   })
 
   it("of a Codex agent is one, though a copy of its conversation has only the second of it", async () => {

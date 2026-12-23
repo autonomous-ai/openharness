@@ -347,8 +347,8 @@ unless that one is at its limit. The person always may, and their switch goes fi
 
 `--now` (`now: true`) stops another agent's turn, as Esc does, with the background commands it runs as it is asked, and
 switches it at once, as the Now on its row does: `reviewer: stopped its turn, now on Work · same conversation · stopped 2
-commands`. The stopped turn and its partial answer stay in the conversation, and nothing is typed for it after: it waits for
-a message. A command that didn't stop is said by its count. A switch of it already waiting for its turn stops that turn, and
+commands`. The stopped turn and its partial answer stay in the conversation, and it is told to go on, as at a limit, with the
+background commands that stopped named (#5926). A command that didn't stop is said by its count. A switch of it already waiting for its turn stops that turn, and
 a Now pressed meanwhile is the same one. One that started more commands since, or whose pane didn't take the Esc, goes on
 waiting. It is never for the agent that asks: its own switch happens when its turn ends.
 
