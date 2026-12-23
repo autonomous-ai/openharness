@@ -1661,6 +1661,28 @@ describe('at its start, what an earlier release left (#5896)', () => {
     await vi.waitFor(() => expect(logged).toContain("[accounts] claude folder of the person's · off the list"), { timeout: 10_000 })
     expect([moved, existsSync(projects), listed()]).toEqual([[['a1', true]], false, []])
   })
+
+  it("a folder linked while the service's first look runs stays listed; one listed before the start leaves", async () => {
+    const old = { claude: ofHome('old-claude'), codex: ofHome('old-codex') }, fresh = { claude: ofHome('fresh-claude'), codex: ofHome('fresh-codex') }
+    await linkClaudeProfile(old.claude)
+    await linkCodexProfile(old.codex)
+    // A removal with nothing left but its record: finished last, its line says that the walk is over.
+    const gone = join(harnessPath('codex-profiles', home), '1'), before = createAccountStore(join(root, 'data'), { now: () => now, home, env: async () => ({}) })
+    mkdirSync(gone, { recursive: true })
+    await linkCodexProfile(gone)
+    await before.remove((await before.add('codex', gone)).id)
+    rmSync(gone, { recursive: true })
+    // The look asks what System default is, and waits here.
+    let looks = false, go = (): void => {}
+    const gate = new Promise<void>((resolve) => { go = resolve })
+    const service = started({ env: async () => { looks = true; await gate; return { PATH: '', HOME: home } }, rows: async () => [] })
+    await vi.waitFor(() => expect(looks).toBe(true))
+    expect(await service.ask('claude_profile_link', { path: fresh.claude })).toHaveProperty('profile')
+    expect(await service.ask('codex_profile_link', { path: fresh.codex })).toHaveProperty('profile')
+    go()
+    await vi.waitFor(() => expect(logged).toContain('[accounts] codex old removals finished · 1 · kept 0'), { timeout: 10_000 })
+    expect([LINKED_FILE, CODEX_LINKED].map((file) => JSON.parse(readFileSync(file, 'utf8')))).toEqual([[fresh.claude], [fresh.codex]])
+  })
 })
 
 /** A turn Claude Code refused at the 5-hour limit, as it wrote it, [at] that time and with three hours to its reset. */

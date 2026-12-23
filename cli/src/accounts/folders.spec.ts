@@ -503,6 +503,51 @@ describe('at a start, what an earlier release left (#5896)', () => {
     expect(logged).toEqual([`[accounts] ${engine} folder of the person's · off the list`])
   })
 
+  // Only what an earlier run left: one the person links while this one starts would leave the list as they linked it.
+  it("a folder of the person's linked since the service started stays listed until the next start; one listed before leaves", async () => {
+    const [old, fresh] = [{ claude: '', codex: '' }, { claude: '', codex: '' }]
+    for (const engine of ENGINES) {
+      old[engine] = (await mine(engine, `old-${engine}`)).home
+      mkdirSync(fresh[engine] = join(root, `fresh-${engine}`))
+    }
+    // A walk cut short, for which the core is asked for its agents: the start waits there while the person links theirs.
+    mkdirSync(join(places('claude'), '.removing-9-0123456789abcdef'), { recursive: true })
+    const answer = held<AgentView[]>(), service = folders()
+    let waits = false
+    const start = service.finishRemovals(() => { waits = true; return answer.promise }, STAYS)
+    await vi.waitFor(() => { expect(waits).toBe(true) }, WAIT)
+    for (const engine of ENGINES) expect(await link(engine, fresh[engine])).toEqual({ path: fresh[engine] })
+    answer.settle([])
+    await start
+    for (const engine of ENGINES) expect([...linkedFolders(engine)]).toEqual([fresh[engine]])
+    await folders().finishRemovals(NONE, STAYS)
+    for (const engine of ENGINES) expect([...linkedFolders(engine)]).toEqual([])
+  })
+
+  it('a folder on the list before the start leaves it, also when it is linked again since by another text', async () => {
+    const { home: own } = await mine(), other = join(root, 'another-way')
+    symlinkSync(own, other, 'junction')
+    // Its record names it by the text it is linked by again: the list had the other alone as the service started.
+    await unlink('claude', own)
+    await link('claude', other)
+    const service = folders()
+    await link('claude', own)
+    await service.finishRemovals(NONE, STAYS)
+    expect([...linkedFolders('claude')]).toEqual([])
+  })
+
+  // What was on it then can't be told from what the person linked since.
+  it.skipIf(process.platform === 'win32')('with a list that could not be read as the service started, a folder of the person\'s waits for the next start', async () => {
+    const { home: own } = await mine()
+    chmodSync(CLAUDE_LINKED, 0o666)
+    const service = folders()
+    chmodSync(CLAUDE_LINKED, 0o600)
+    await service.finishRemovals(NONE, STAYS)
+    expect([...linkedFolders('claude')]).toEqual([own])
+    await folders().finishRemovals(NONE, STAYS)
+    expect([...linkedFolders('claude')]).toEqual([])
+  })
+
   it('an old removal of a folder Harness made is finished: unlinked, following none, deleted, off the list and forgotten; a second start does nothing', async () => {
     const account = await made(), standard = join(home, '.claude')
     mkdirSync(join(standard, 'projects', 'p'), { recursive: true })
