@@ -972,11 +972,14 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   /** Who is signed in to [account]: the last one read there while it can't be read now. With nobody ever read there, `not_ready`
-   *  where the read failed just now, as another try may read it; `home_unknown` where it says nobody is signed in (#5993). */
-  async function loginOf(account: Account): Promise<{ key: string } | { why: 'home_unknown' | 'not_ready' }> {
+   *  where the read failed just now, as another try may read it (#5993), and `home_unknown` where a key takes its place. Where
+   *  it says nobody is signed in, null: the agent has no login of its own to leave, so it goes where it is sent, and a refusal
+   *  would ask for a restart or a sign-in that changes nothing (#6005). */
+  async function loginOf(account: Account): Promise<{ key: string | null } | { why: 'home_unknown' | 'not_ready' }> {
     const identity = await who(account)
     if (identity.state === 'in') return { key: identity.key }
     if (account.key) return { key: account.key }
+    if (identity.state === 'out' || identity.state === 'missing') return { key: null }
     return { why: identity.state === 'unknown' ? 'not_ready' : 'home_unknown' }
   }
 
