@@ -1528,6 +1528,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       retype: (agentId) => registry.afterTransaction(() => registry.takeFirstTask(agentId)),
       taken: (agentId) => registry.firstTaskTaken(agentId),
     },
+    markWordsInBox: (agentId, mark) => registry.setWordsInBox(agentId, mark),
     // Claude Code's and Codex's readers start on demand in a process of their own: a message waits for its engine's (26 s at load 40).
     engineStarting: (engine) => isolatedScreen(engine) ? serviceLinksRef?.whenStarting(READER_SERVICES[engine as ReaderEngine]) ?? null : null,
   })

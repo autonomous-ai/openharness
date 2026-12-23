@@ -29,7 +29,7 @@ import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, 
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
-import { LeftInBox } from './leftInBox.js'
+import { LeftInBox, type LeftInBoxDeps } from './leftInBox.js'
 import type { ShortTurnGuard } from './turns/shortTurnGuard.js'
 
 type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Record<string, unknown> }
@@ -85,6 +85,18 @@ export interface InputDeps {
     retype(agentId: string): Promise<string | null>
     taken(agentId: string): Promise<boolean>
   }
+  /** An agent's row says that words of Harness's may be in its box, or no longer (lib/registry.ts `setWordsInBox`). */
+  markWordsInBox: LeftInBoxDeps['mark']
+}
+
+/** The words left in the agents' boxes, whose marks fail nothing: the registry throws once it closes, as input still goes on. */
+function leftInBox(deps: InputDeps): LeftInBox {
+  return new LeftInBox({ ...deps, mark: (agentId, mark) => {
+    try { return deps.markWordsInBox(agentId, mark) } catch (error) {
+      console.warn(`[inject] ${sid(agentId)} left in box · mark not ${mark ? 'set' : 'taken away'} · ${errorKind(error)}`)
+      return false
+    }
+  } })
 }
 
 /**
@@ -230,7 +242,7 @@ async function readTeamHold(deps: Pick<InputDeps, 'readScreen' | 'shortTurns' | 
 export function sessionInputDeps(
   deps: InputDeps,
   deviceInput: () => Pick<AutonomousDeviceInput, 'legacyWrite'>,
-  left: LeftInBox = new LeftInBox(deps),
+  left: LeftInBox = leftInBox(deps),
 ): SessionInputDeps {
   const { resolve, terminal, deliveries, device, clients, agentIdFor, openTurn, emit, firstTask, lastTurn } = deps
   const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
@@ -274,7 +286,10 @@ export function sessionInputDeps(
       has: (agentId) => left.has(agentId),
       keep: (agentId, text) => left.keep(agentId, text),
       stop: (agentId) => left.stop(agentId),
-      turnStarted: (agentId, prompt) => left.turnStarted(agentId, prompt),
+      turnStarted: async (agentId, prompt) => {
+        await left.turnStarted(agentId, prompt)
+        if (left.has(agentId)) await deviceInput().legacyWrite(agentId, () => left.glance(agentId))
+      },
       stopped: (agentId) => left.stopped(agentId),
       entered: (agentId) => left.entered(agentId),
       forget: (agentId) => left.forget(agentId),
@@ -314,7 +329,7 @@ export function sessionInputDeps(
 export function deviceInputDeps(
   deps: InputDeps,
   input: () => Pick<SessionInputController, 'acquireControl' | 'submit' | 'cancelDelivery'>,
-  left: LeftInBox = new LeftInBox(deps),
+  left: LeftInBox = leftInBox(deps),
 ): DeviceInputDeps {
   const { resolve, byAgent, terminal, device } = deps
   const { captureTerminal, validateTerminal, keyTerminalAction } = terminal
@@ -346,7 +361,7 @@ export function deviceInputDeps(
 
 export function createInput(deps: InputDeps) {
   const { resolve, terminal: { pinTerminalControl } } = deps
-  const left = new LeftInBox(deps)
+  const left = leftInBox(deps)
   const input: SessionInputController = new SessionInputController(sessionInputDeps(deps, () => deviceInput, left))
   const deviceInput: AutonomousDeviceInput = new AutonomousDeviceInput(deviceInputDeps(deps, () => input, left))
   const acquireTerminalControl = (id: string, opts?: { forAnswer?: boolean }): (() => void) | null => {
