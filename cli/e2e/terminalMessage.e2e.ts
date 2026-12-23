@@ -8,7 +8,7 @@ import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
-import { leavesQuestionsUnanswered, PlainTerminal, severalLinesAreAPaste } from './harness/plainTerminal.js'
+import { leavesQuestionsUnanswered, PlainTerminal, refusesAnAgentsMessage, severalLinesAreAPaste } from './harness/plainTerminal.js'
 
 const ASK = `echo asking >> answers
 printf "Delete the old files? [Y/n] "; read a; echo "1=[$a]" >> answers
@@ -19,7 +19,7 @@ describe.skipIf(process.platform === 'win32').each(['/bin/zsh', '/bin/bash'])('a
   let daemon: IsolatedDaemon | undefined
   afterEach(async () => { await daemon?.close(); daemon = undefined })
 
-  it.skipIf(!existsSync(shell))('is typed with one Enter, does what a paste by hand does, and says when the shell has ended', async () => {
+  it.skipIf(!existsSync(shell))('is typed with one Enter, does what a paste by hand does, and is refused when meant for an agent that ended or once the shell has', async () => {
     const d = daemon = await IsolatedDaemon.create({ env: { SHELL: shell } })
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-100).join('\n')}`) })
     await d.start()
@@ -33,6 +33,8 @@ describe.skipIf(process.platform === 'win32').each(['/bin/zsh', '/bin/bash'])('a
     const last = 'echo b >> ran'
     await severalLinesAreAPaste(byHand, sent, ['echo a >> ran', 'read q; echo "q=[$q]" >> ran', last],
       () => byHand.shown().includes(last), ['typed after', 'echo end >> ran'])
+
+    await refusesAnAgentsMessage(asked, (word) => `echo ${word} >> ran-by`)
 
     // Its pane is kept as its shell ends, so the row is still there to ask: one that is closed has words of its own.
     const { tmuxPane } = (await client.request('agents_list', {})).agents.find(({ id }: { id: string }) => id === asked.id)

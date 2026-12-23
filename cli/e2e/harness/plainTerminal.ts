@@ -58,23 +58,33 @@ export class PlainTerminal {
     this.client.sendBinary({ kind: TerminalBinaryKind.paste, streamId: this.streamId, seq: 0, compressed: false, bytes: Buffer.from(text) })
   }
 
-  /** Sent as a message, from the composer. What the app is told of it: its outcome, and the error an older app reads. */
-  async send(content: string): Promise<() => Array<[string, string | undefined, string | undefined]>> {
+  /** Sent as a message, from the composer, by an app that saw [engine] there. What the app is told of it: its outcome, and
+   *  the error an older app reads. */
+  async send(content: string, engine = 'terminal'): Promise<() => Array<[string, string | undefined, string | undefined]>> {
     const from = this.client.frames.length
-    this.client.send('message', { agentId: this.id, content, messageId: randomUUID() })
+    this.client.send('message', { agentId: this.id, content, engine, messageId: randomUUID() })
     await this.client.waitFor((frame) => frame.type === 'message_outcome' && frame.agentId === this.id, 30_000, 'message_outcome', from)
     return () => this.client.frames.slice(from).filter((frame) => ['message_outcome', 'error'].includes(frame.type) && frame.agentId === this.id)
       .map((frame) => [frame.type, frame.payload?.state, frame.payload?.message])
   }
 
   /** One that is refused: the words the app is told, once with its outcome and once as the error an older app reads. */
-  async refused(content: string): Promise<string> {
-    const told = await this.send(content)
+  async refused(content: string, engine?: string): Promise<string> {
+    const told = await this.send(content, engine)
     await until('the error of a refused message', () => told().length > 1)
     const words = told()[0][2]!
     expect(told()).toEqual([['message_outcome', 'refused', words], ['error', undefined, words]])
     return words
   }
+}
+
+/** A message meant for Claude Code, which ended there, is refused, and never ran: one sent to the Terminal after it did.
+ *  [writes]: the command that adds its word to `ran-by`. */
+export async function refusesAnAgentsMessage(terminal: PlainTerminal, writes: (word: string) => string): Promise<void> {
+  expect(await terminal.refused(writes('agent'), 'claude')).toContain('Claude Code has ended')
+  expect((await terminal.send(writes('terminal')))()).toEqual([['message_outcome', 'sent', undefined]])
+  await until('the message to the Terminal to run', () => terminal.lines('ran-by').length > 0)
+  expect(terminal.lines('ran-by')).toEqual(['terminal'])
 }
 
 /** [command] writes `asking` to `answers`, asks two questions, and writes each answer: the message's Enter is its only one. */

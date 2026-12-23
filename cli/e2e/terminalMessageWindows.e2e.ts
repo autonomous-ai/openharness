@@ -9,12 +9,12 @@ import { WebSocket } from 'ws'
 import { openLocalWs } from '../src/lib/localTransport.js'
 import { LocalClient } from './harness/client.js'
 import { until } from './harness/daemon.js'
-import { leavesQuestionsUnanswered, PlainTerminal, severalLinesAreAPaste } from './harness/plainTerminal.js'
+import { leavesQuestionsUnanswered, PlainTerminal, refusesAnAgentsMessage, severalLinesAreAPaste } from './harness/plainTerminal.js'
 import { startWindowsDaemon } from './harness/windowsDaemon.js'
 
 const ASK = `Add-Content answers 'asking'; $a = Read-Host 'Delete the old files? [Y/n]'; Add-Content answers "1=[$a]"; $b = Read-Host 'Really? [Y/n]'; Add-Content answers "2=[$b]"`
 
-it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell is typed with one Enter, does what a paste by hand does, and is refused once the shell has ended', async () => {
+it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell is typed with one Enter, does what a paste by hand does, and is refused when meant for an agent that ended or once the shell has ended', async () => {
   const d = await startWindowsDaemon()
   onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-100).join('\n')}`) })
   try {
@@ -22,6 +22,8 @@ it.runIf(process.platform === 'win32')('a message to a Terminal under PowerShell
     const [asked, byHand, sent] = await Promise.all(['asked', 'by-hand', 'sent'].map((what) => PlainTerminal.open(client, join(d.root, 'work', what), /PS [A-Z]:\\/)))
 
     await leavesQuestionsUnanswered(asked, ASK)
+
+    await refusesAnAgentsMessage(asked, (word) => `Add-Content ran-by '${word}'`)
 
     // PowerShell runs each line as it comes. None asks a question: whether the Enter or the next line answers one there
     // turns on which comes first.

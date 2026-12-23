@@ -1001,7 +1001,7 @@ describe('message', () => {
     inputs.input.forget('a1')
     const plain = vi.fn(), request = createMessageRequest(plain)
     request({ agentId: 'a1', content: 'Unscoped', inputContext: { user: 'untrusted' } })
-    expect(plain.mock.calls).toEqual([['a1', 'Unscoped', undefined]])
+    expect(plain.mock.calls).toEqual([['a1', 'Unscoped', undefined, undefined]])
     // An observer is optional.
     expect(await messageWriter(deps().deps)('a1', 'Without observer')).toEqual(ok)
   })
@@ -1017,6 +1017,14 @@ describe('message', () => {
     expect(typed).toHaveBeenCalledWith('s1')
   })
 
+  it('writes into an agent whatever engine its sender saw there', () => {
+    const inputs = createInput(deps().deps)
+    const submit = vi.spyOn(inputs.input, 'submit').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    for (const engine of ['claude', 'codex', 'terminal', 'no-such-engine']) inputs.messageRequest({ content: 'hello', agentId: 'a1', engine })
+    expect(submit.mock.calls).toEqual(Array(4).fill(['a1', 'hello', undefined, undefined]))
+  })
+
   it('names the agent by agent id or session id, and drops a frame with no text or no agent', () => {
     const submit = vi.fn()
     const message = createMessageRequest(submit)
@@ -1025,7 +1033,7 @@ describe('message', () => {
     message({ content: 'in a tab', agentId: 'a1', tabId: 'swarm-a' })
     message({ content: '', agentId: 'a1' })
     message({ content: 'nobody to type into' })
-    expect(submit.mock.calls).toEqual([['a1', 'hi', undefined], ['s1', 'hi', undefined], ['a1', 'in a tab', undefined]])
+    expect(submit.mock.calls).toEqual([['a1', 'hi', undefined, undefined], ['s1', 'hi', undefined, undefined], ['a1', 'in a tab', undefined, undefined]])
   })
 
   it('hands what became of it to its measurement: a dropped frame is invalid, a kept one carries the receipt down', () => {
@@ -1036,7 +1044,7 @@ describe('message', () => {
     expect(receipt.mock.calls).toEqual([['invalid'], ['invalid']])
     message({ content: 'hi', agentId: 'a1' }, receipt)
     message({ content: 'scoped', agentId: 'a1', inputContext: 'conversation-input-context' }, receipt)
-    expect(submit.mock.calls).toEqual([['a1', 'hi', receipt], ['a1', 'scoped', receipt]])
+    expect(submit.mock.calls).toEqual([['a1', 'hi', receipt, undefined], ['a1', 'scoped', receipt, undefined]])
     expect(receipt).toHaveBeenCalledTimes(2)
 
     const inputs = createInput(deps().deps)
@@ -1237,6 +1245,7 @@ describe('a person\'s message to a plain Terminal', () => {
   const NOT_DELIVERED = 'The message could not be delivered to the agent.'
   const NOT_CONFIRMED = 'The message delivery could not be confirmed. Check the agent before trying again.'
   const ENDED = 'Not sent: this terminal has ended. Open a new one.'
+  const NOT_RUNNING = 'This agent process is no longer running.'
   const ASKING = 'Terminal is asking for permission. Answer it first, in the app or in its terminal, then send the message again.'
   const outcome = (state: string, message?: string, n = 1) => ({ type: 'message_outcome', agentId: 'sh', dbSessionId: 'sh', payload: { messageId: uuid(n), state, ...(message ? { message } : {}) } })
   const error = (message: string) => ({ type: 'error', agentId: 'sh', dbSessionId: 'sh', payload: { message } })
@@ -1282,7 +1291,7 @@ describe('a person\'s message to a plain Terminal', () => {
     const inputs = createInput(run.deps), usage = vi.fn()
     return Object.assign(t, {
       run, inputs, control, backend, usage,
-      send: (content: string, n = 1) => inputs.messageRequest({ agentId: 'sh', content, messageId: uuid(n) }, usage),
+      send: (content: string, n = 1, seen: Record<string, unknown> = { engine: 'terminal' }) => inputs.messageRequest({ agentId: 'sh', content, messageId: uuid(n), ...seen }, usage),
       told: () => vi.mocked(run.deps.clients.send).mock.calls.map(([frame]) => frame),
     })
   }
@@ -1310,14 +1319,43 @@ describe('a person\'s message to a plain Terminal', () => {
 
   it('one an app gave no id is typed the same way, and only what went wrong is said', async () => {
     const t = terminal()
-    t.inputs.messageRequest({ agentId: 'sh', content: 'ls' })
+    t.inputs.messageRequest({ agentId: 'sh', content: 'ls', engine: 'terminal' })
     await minute()
     expect(t.writes).toEqual(['%1 ls', '%1 Enter'])
     expect(t.told()).toEqual([])
     t.pane = 'gone'
-    t.inputs.messageRequest({ agentId: 'sh', content: 'ls' })
+    t.inputs.messageRequest({ agentId: 'sh', content: 'ls', engine: 'terminal' })
     await minute()
     expect(t.told()).toEqual([error(ENDED)])
+  })
+
+  // An agent's row turns into a Terminal's as its engine ends: words sent to it just then would run as a command (#6067).
+  it('one meant for an engine that has ended is refused at once, though the pane is busy, and so is a copy', async () => {
+    const CLAUDE_ENDED = 'Not sent: Claude Code has ended. This is a terminal now, so it would run as a command.'
+    const t = terminal(), other = gate()
+    const writing = t.inputs.deviceInput.legacyWrite('sh', () => other.shut)
+    t.send('clean the build', 1, { engine: 'claude' })
+    expect(t.told()).toEqual([outcome('refused', CLAUDE_ENDED), error(CLAUDE_ENDED)])
+    t.send('clean the build', 1, { engine: 'claude' })
+    expect(t.told().slice(2)).toEqual([outcome('refused', CLAUDE_ENDED), error(CLAUDE_ENDED)])
+    other.open()
+    await writing
+    await minute()
+    expect(t.writes).toEqual([])
+    expect(t.told()).toHaveLength(4)
+    expect(t.usage.mock.calls).toEqual([['runtime_gone'], ['runtime_gone']])
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['no engine', {}], ['one that is no name', { engine: ['terminal'] }], ['one nobody knows', { engine: 'no-such-engine' }],
+  ])('one that names %s is refused as before a Terminal took any, its engine never said', async (_what, seen) => {
+    const t = terminal()
+    t.send('ls', 1, seen)
+    await minute()
+    expect(t.writes).toEqual([])
+    expect(t.told()).toEqual([outcome('refused', NOT_RUNNING), error(NOT_RUNNING)])
+    for (const level of ['log', 'warn', 'error'] as const) expect(JSON.stringify(vi.mocked(console[level]).mock.calls)).not.toContain('no-such-engine')
+    t.inputs.input.forget('sh')
   })
 
   it('two close together are typed whole, in the order sent, behind a write already in the pane', async () => {
@@ -1526,7 +1564,6 @@ describe('a person\'s message to a plain Terminal', () => {
   })
 
   // Only the person's own message goes this way: everything else that writes to an agent finds no engine to write to.
-  const NOT_RUNNING = 'This agent process is no longer running.'
   it.each<[string, (t: ReturnType<typeof terminal>) => unknown, (t: ReturnType<typeof terminal>) => void]>([
     ['a teammate\'s message', (t) => t.inputs.submitAgent('sh', 'ls', 'team:1'),
       (t) => expect(t.run.deps.deliveries.settled).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'team:1', state: 'rejected' }))],
