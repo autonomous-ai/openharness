@@ -283,6 +283,8 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       },
     } }),
     guarded(mine, {
+      // No background commands, unless a test runs some: no process is read here.
+      background: async () => ({ count: 0, lines: [], left: async () => [] }),
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true, switchAccounts: async () => { settingAsks++; return switchOn },
       writeSwitchAccounts: async (on) => {
         if (writeRefusal) return writeRefusal
@@ -2419,6 +2421,7 @@ describe('an agent that stops at its limit', () => {
     const tap = (stop: string, over: Json = {}, asker = HERE): Promise<Json> =>
       service.ask('accounts_switch', { agentId: 'one', stop, action: 'switch', to: idOf('spare'), ...over }, asker)
     const said1 = 'Continue where you left off. Use the same models as before, subagents too.'
+    const stoppedLine = (list: string): string => `The switch stopped your background commands: ${list}. Start again the ones you still need.`
     const last = () => service.published.at(-1)?.[1].accountState
     /** Its switch went through: the log says so, once, and its row says nothing of it (#5852). */
     const isMoved = () => soon(() => {
@@ -2463,7 +2466,7 @@ describe('an agent that stops at its limit', () => {
       it('waiting, while its agent is at work', async () => {
         writeFileSync(path, '')
         doing = { ...IDLE, state: 'working' }
-        begin({ background: async () => ({ count: 0, left: async () => 0 }) }).tell({ kind: 'running', session: agent })
+        begin({ background: async () => ({ count: 0, lines: [], left: async () => [] }) }).tell({ kind: 'running', session: agent })
         await pick({ to: idOf('spare') })
         await soon(() => expect(last()).toEqual({ show: 'waiting', from: idOf('work'), to: idOf('spare') }))
         expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
@@ -3006,7 +3009,7 @@ describe('an agent that stops at its limit', () => {
         writeFileSync(path, '')
         doing = { ...IDLE, state: 'working' }
         begin({
-          background: async () => ({ count: 2, left: async () => 0 }),
+          background: async () => ({ count: 2, lines: ['a', 'b'], left: async () => [false, false] }),
           door: door({
             look: async () => doing, settled: async () => doing, say: async (_id, text) => { said.push(text); return 'taken' },
             rested: (_row, signal) => doing.state === 'idle' ? Promise.resolve(doing)
@@ -3033,11 +3036,13 @@ describe('an agent that stops at its limit', () => {
         await soon(() => expect(pressed).toBe(1))
       })
 
-      it('its turn is stopped, and it moves with nothing typed: the row says so', async () => {
+      // Told to go on, and which commands stopped (#5926).
+      it('its turn is stopped, it moves, and it is told to go on and which commands stopped: the row says so', async () => {
         await waits()
         expect(await pick({ action: 'now', mayEnd: 2 })).toEqual({ ok: true })
         await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare'), stoppedTurn: true, commands: 2 }))
-        expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([1, [2], []])
+        await soon(() => expect(said).toHaveLength(1))
+        expect([pressed, restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([1, [2], [`${said1} ${stoppedLine('`a`, `b`')}`]])
         expect(await pick({ action: 'now', mayEnd: 0 })).toEqual({ error: 'NOT_FOUND' })
       })
 
@@ -3621,11 +3626,12 @@ describe('an agent that stops at its limit', () => {
         expect(last()).toBeUndefined()
       })
 
-      it('now, at work: its turn is stopped, and what it stopped is said; never by an agent for itself', async () => {
+      it('now, at work: its turn is stopped, and what it stopped is said, to the agent too; never by an agent for itself', async () => {
         await named({
-          background: async () => ({ count: 1, left: async () => 1 }),
+          background: async () => ({ count: 1, lines: ['a'], left: async () => [true] }),
           door: door({
             look: async () => doing, settled: async () => doing, rested: async () => doing,
+            say: async (_id, text) => { said.push(text); return 'taken' },
             interrupt: async () => { doing = IDLE; return 'taken' },
             restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
           }),
@@ -3634,22 +3640,25 @@ describe('an agent that stops at its limit', () => {
         expect(await ask({ now: true, self: true })).toEqual({ error: 'NOW_ON_SELF' })
         expect(last()).toBeUndefined()
         expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true, commands: 1, survivors: 1 })
-        expect(said).toEqual([])
-        expect(logged).toContain('[accounts] claude switch · now · survivors · 1')
+        await soon(() => expect(said).toEqual([`${said1} ${stoppedLine('`a` (still running)')}`]))
+        // Its command only ever goes to that agent: the log has its count.
+        expect(logged).toContain('[accounts] claude switch · survivors · 1')
+        expect(logged.join('\n')).not.toContain('`a`')
       })
 
-      it('now, where its commands can\'t be counted (Windows): its turn is stopped, and none is said', async () => {
+      it('now, where its commands can\'t be counted (Windows): its turn is stopped, and the agent is told they may have stopped', async () => {
         await named({
           background: async () => null,
           door: door({
             look: async () => doing, settled: async () => doing, rested: async () => doing,
+            say: async (_id, text) => { said.push(text); return 'taken' },
             interrupt: async () => { doing = IDLE; return 'taken' },
             restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
           }),
         })
         doing = WORKING
         expect(await ask({ now: true })).toEqual({ state: 'done', ...both, stoppedTurn: true })
-        expect(said).toEqual([])
+        await soon(() => expect(said).toEqual([`${said1} Your background commands may have stopped with the switch; start again the ones you still need.`]))
       })
 
       it('from a guest is refused', async () => {
@@ -3825,18 +3834,27 @@ describe('an agent that stops at its limit', () => {
         await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done']))
       })
 
-      it.each<[string, Look, Json]>([
-        ['background commands', { ...IDLE, commands: 2 }, { why: 'commands', commands: 2, resetsAt: expect.any(Number) }],
-        ['unsent text', { ...IDLE, state: 'draft' }, { why: 'draft' }],
-      ])('with %s: the switch\'s own row says so, and nothing is ended or thrown away', async (_, look, says) => {
-        doing = look
+      // It goes past them: the restart ends those it read, and the agent is told which (#5926).
+      it('with background commands: it goes, ends them, and the agent is told to go on and start them again', async () => {
+        doing = { ...IDLE, commands: 2 }
+        begin({ background: async () => ({ count: 2, lines: ['npm run watch', 'make serve'], left: async () => [false, false] }) })
+        stop(service)
+        await isMoved()
+        await soon(() => expect(said).toHaveLength(1))
+        expect([restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([[2], [`${said1} ${stoppedLine('`npm run watch`, `make serve`')}`]])
+        await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done']))
+        expect(logged.join('\n')).not.toContain('npm run watch')
+      })
+
+      it('with unsent text: the switch\'s own row says so, and nothing is ended or thrown away', async () => {
+        doing = { ...IDLE, state: 'draft' }
         const id = await stopsThere()
-        await soon(() => expect(last()).toMatchObject({ show: 'refused', stop: id, from: idOf('work'), ...says }))
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', stop: id, from: idOf('work'), why: 'draft' }))
         expect(restarts).toEqual([])
         // Once is enough: the person chooses from here.
         await service.ask('accounts_list')
         await settled()
-        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused', `account_switch_refused_${String(says.why)}`])
+        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused', 'account_switch_refused_draft'])
       })
 
       it('its next account at its limit too is a new stop, and the chain ends there: none is picked again', async () => {

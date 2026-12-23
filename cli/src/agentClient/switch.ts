@@ -241,7 +241,7 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
         const { commands, survivors } = stopped
         return { ...its, result: 'switched', stopped, line: [
           `${called}: stopped its turn, now on ${account} · same conversation${commands ? ` · stopped ${counted(commands, 'command')}` : ''}`,
-          '  It waits; send it a message to go on.',
+          '  It is told to go on.',
           ...survivors ? [`  ${counted(survivors, 'command')} didn't stop.`] : [],
         ].join('\n') }
       }

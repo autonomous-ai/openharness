@@ -13,7 +13,7 @@ import { sid } from '../../src/lib/log.js'
 import { startMarkerMs } from '../../src/lib/processProof.js'
 import { LocalClient, type Frame } from './client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './daemon.js'
-import { defaultHome, enginesOf, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
+import { defaultHome, enginesOf, saidIn, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
 
 export type Json = Record<string, any>
 /** What an agent that stood at its limit is told on the other account. */
@@ -331,6 +331,8 @@ export class AccountAgent {
   turn = (text: string): Promise<Frame> => this.on.client.turn(this.id, text)
   send(text: string): void { this.on.client.send('message', { agentId: this.id, content: text }) }
   said = (at: Home, text: string, sessionId = this.sessionId): number => timesSaid(this.engine, at, sessionId, text)
+  /** Each time it was told to go on there, with what the switch adds to it (#5926). */
+  told = (at: Home, sessionId = this.sessionId): string[] => saidIn(this.engine, at, sessionId).filter((text) => text.startsWith(GO_ON))
   transcript = (at: Home, sessionId = this.sessionId): string | undefined => transcriptOf(this.engine, at, sessionId)
   engines = (): number[] => enginesOf(this.on.d, this.sessionId)
   screen = (): Promise<string> => this.on.d.capture(this.pane)
