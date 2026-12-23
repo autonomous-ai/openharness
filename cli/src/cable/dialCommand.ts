@@ -4,33 +4,98 @@
  */
 import type { ReviewedAnswer } from './questionInbox.js'
 
-/** What the round dial's question screen keeps of a question (ui_habitat.c `prompt[256]`): past it, it offers no answer. */
-export const DIAL_PROMPT_BYTES = 255
 /** A command card's approving row on a dial too small for its command (#6063): the phone and the Desktop show it whole,
  *  and say yes there. The dial's own yes to it is refused (cableSession.ts `answer`). */
 export const IN_APP = ' (in the app)'
 const ON_COMPUTER = ' (answer on the computer)'
 
-/**
- * A command's card as the dial asks it (#6063, the PO): `Allow: ` and the command alone, never the card's heading. One
- * past DIAL_PROMPT_BYTES is cut on a whole letter, ending `…`, and each row that approves, not answered on the computer
- * already, reads `(in the app)`. The key stays the core's, which the answer goes back under. Any other question as asked.
- */
-export function dialCommandCard(questions: unknown[], permission: unknown): unknown[] {
-  const command = permission && typeof permission === 'object' ? (permission as { command?: unknown }).command : undefined
-  if (typeof command !== 'string' || questions.length !== 1) return questions
-  const [asked] = questions as Array<{ q?: unknown; options?: unknown }>
-  if (!asked || typeof asked.q !== 'string' || !Array.isArray(asked.options)) return questions
-  const whole = `Allow: ${command}`
-  if (Buffer.byteLength(whole) <= DIAL_PROMPT_BYTES) return [{ ...asked, q: whole }]
-  let cut = ''
-  for (const letter of whole) {
-    if (Buffer.byteLength(cut + letter) > DIAL_PROMPT_BYTES - Buffer.byteLength('\u2026')) break
+/** What the round dial keeps of a question's key, its words and each option (ui_habitat.c `[256]`): one longer turns
+ *  the question off, its No too. */
+const DIAL_FIELD_BYTES = 255
+
+/** [text] in [max] bytes at most: as it is, or cut on a whole letter and ending `…`. */
+function within(text: string, max: number): string {
+  if (Buffer.byteLength(text) <= max) return text
+  let cut = '', room = max - Buffer.byteLength('\u2026')
+  for (const letter of text) {
+    room -= Buffer.byteLength(letter)
+    if (room < 0) break
     cut += letter
   }
-  const options = asked.options.map((label: unknown) => typeof label === 'string' && !/^No\b/.test(label) && !label.endsWith(ON_COMPUTER)
-    ? `${label}${IN_APP}` : label)
-  return [{ ...asked, q: `${cut}\u2026`, options }]
+  return `${cut}\u2026`
+}
+
+/** An option within a dial's field, its ending that says where it is answered kept. */
+function optionWithin(label: string): string {
+  const end = [IN_APP, ON_COMPUTER].find((suffix) => label.endsWith(suffix)) ?? ''
+  return `${within(label.slice(0, label.length - end.length), DIAL_FIELD_BYTES - Buffer.byteLength(end))}${end}`
+}
+
+interface Asked { key: string; q: string; options: string[] }
+/** By agent and request, the question as each dial was given it and as the core asked it: its answer goes back in the
+ *  core's words, which a reviewed answer is checked against. The last 64. */
+const given = new Map<string, { dial: Asked; core: Asked }>()
+const GIVEN_MAX = 64
+const givenKey = (agentId: string, requestId: string) => `${agentId}\u0000${requestId}`
+
+/**
+ * A command's card as the dial asks it (#6063, the PO): `Allow: ` and the command alone, never the card's heading. One
+ * past the dial's field is cut on a whole letter, ending `…`, and each row that approves, not answered on the computer
+ * already, reads `(in the app)`. Its key and each row past the field are cut too. Any other question as asked.
+ */
+export function dialCommandCard(agentId: string, requestId: string, questions: unknown[], permission: unknown): unknown[] {
+  const command = permission && typeof permission === 'object' ? (permission as { command?: unknown }).command : undefined
+  if (typeof command !== 'string' || questions.length !== 1) return questions
+  const [asked] = questions as Array<{ key?: unknown; q?: unknown; options?: unknown }>
+  if (!asked || typeof asked.key !== 'string' || typeof asked.q !== 'string' || !Array.isArray(asked.options)
+    || !asked.options.every((label): label is string => typeof label === 'string')) return questions
+  const whole = `Allow: ${command}`
+  const fits = Buffer.byteLength(whole) <= DIAL_FIELD_BYTES
+  const options = asked.options.map((label) =>
+    optionWithin(fits || /^No\b/.test(label) || label.endsWith(ON_COMPUTER) ? label : `${label}${IN_APP}`))
+  const dial = { key: within(asked.key, DIAL_FIELD_BYTES), q: within(whole, DIAL_FIELD_BYTES), options }
+  const at = givenKey(agentId, requestId)
+  given.delete(at)
+  given.set(at, { dial, core: { key: asked.key, q: asked.q, options: [...asked.options] } })
+  if (given.size > GIVEN_MAX) given.delete(given.keys().next().value!)
+  return [{ ...asked, ...dial }]
+}
+
+/** An option the dial picked, in the core's words; one that is the app's stays as the dial read it, no row of the core's. */
+function coreOption(asked: { dial: Asked; core: Asked }, label: string): string {
+  const at = asked.dial.options.indexOf(label)
+  return at < 0 || label.endsWith(IN_APP) && !asked.core.options[at].endsWith(IN_APP) ? label : asked.core.options[at]
+}
+
+/** A question's words as the core asked them, where the dial was given its own: its ring and its drawer row read alike. */
+export function coreWords(agentId: string, requestId: string, q: string): string {
+  const asked = given.get(givenKey(agentId, requestId))
+  return asked && asked.dial.q === q ? asked.core.q : q
+}
+
+/** A dial's answer by key (cableSession `answer`) in the words the core asked. */
+export function coreAnswer(agentId: string, requestId: string, answers: Record<string, string>): Record<string, string> {
+  const asked = given.get(givenKey(agentId, requestId))
+  if (!asked) return answers
+  return Object.fromEntries(Object.entries(answers).map(([key, label]) =>
+    key === asked.dial.key ? [asked.core.key, coreOption(asked, label)] : [key, label]))
+}
+
+/** A dial's reviewed answer in the words the core asked, as its question is checked against the screen's. */
+export function coreReviewed<T extends Pick<ReviewedAnswer, 'agentId' | 'requestId' | 'questions' | 'answers' | 'selections' | 'freeTextKeys'>>(answer: T): T {
+  const asked = given.get(givenKey(answer.agentId, answer.requestId))
+  if (!asked || !Array.isArray(answer.questions) || answer.questions.length !== 1) return answer
+  const [question] = answer.questions
+  if (question?.key !== asked.dial.key || question.q !== asked.dial.q
+    || JSON.stringify(question.options) !== JSON.stringify(asked.dial.options)) return answer
+  const key = asked.core.key, was = asked.dial.key
+  return {
+    ...answer,
+    questions: [{ ...question, ...asked.core, options: [...asked.core.options] }],
+    answers: Object.fromEntries(Object.entries(answer.answers).map(([k, v]) => k === was ? [key, coreOption(asked, v)] : [k, v])),
+    selections: Object.fromEntries(Object.entries(answer.selections).map(([k, v]) => k === was ? [key, v.map((label) => coreOption(asked, label))] : [k, v])),
+    ...(answer.freeTextKeys ? { freeTextKeys: answer.freeTextKeys.map((k) => k === was ? key : k) } : {}),
+  }
 }
 
 /** Whether a reviewed answer from a dial picks, or speaks to, a card whose yes is the app's: refused, the No still taken. */

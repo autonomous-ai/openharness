@@ -32,8 +32,9 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   - Every letter that can't be seen (a control letter other than the line break, a right-to-left mark, a zero-width letter) is shown as an escape such as `<U+202E>`, never dropped.
   - agy's reader calls it too (#6060, Builder08), so there's no new shared field.
 - **The screen side**, used when the hook gives nothing:
-  - Claude Code: the rows between the two `╌` rules, `│` gutter taken off, as drawn. It is whole only when both rules are on the screen.
-  - Codex: the rows from `$ ` to the first numbered row. It is whole only when the `$ ` row and the `Would you like to run` line are both on the screen.
+  - What isn't explained row by row is not whole: each row from the dialog's top to its rows must be where its engine draws it.
+  - Claude Code: the frame, the heading on the next row, the words, a `╌` rule, the command, a `╌` rule, the notes, and `Do you want to proceed?` last. Exactly two rules: the command one row behind a space, or every row behind a `│ ` gutter. A dialog headed `<X> command` that doesn't read so is a command card that isn't whole. Words of many rows go behind the gutter too, so a dashed row there is never a rule (measured, 2.1.357).
+  - Codex: one `Would you like to run the following command?` in the whole pane, one `$ ` row, and above it only what Codex draws: blank rows, `Environment:`, `Reason:` and its own rows. Codex draws the reason on one row (measured, 0.180.0). The command runs from `$ ` to the first numbered row.
   - Either way, a row the engine cut with `…` makes it not whole.
 - **Masking:** the command goes through the same secret masking as a question's text.
   - From the hook, it is masked on the whole string, so a key can't break over rows.
@@ -41,6 +42,23 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   - `maskPaneView`'s test for a cut title (`TITLE_CUT`) becomes the card's own `whole`.
 - **The dial:** 255 bytes, `Allow: ` and the command. One that doesn't fit is sent cut, ending `…`, its approving rows labelled "Yes (in the app)". The daemon refuses that dial's approving answer to that card, typed or spoken, and takes the same answer from the phone or the Desktop. (Where the dial's frame is built and its answer arrives: in the plan.)
 - **The dial's share:** counted on recorded commands, how many don't fit 255 bytes. The PO has the number: 23% fit with the first plan, 45% with these points.
+
+## Short places
+
+The card's question and key stay whole in the core: the Desktop and the phone, older ones too, show that line as the
+card. Whoever shows less than the whole command offers no yes, only No. Each place that keeps a short text cuts for itself:
+
+- **The dial** (`cable/dialCommand.ts`): every field is 255 bytes at most (the firmware's key, prompt and options
+  `[256]`; one longer turns the question off, its No too). Its card's key, words and rows are cut on a whole letter,
+  ending `…`, and a row's `(in the app)` or `(answer on the computer)` is kept. The dial's answer, by key or reviewed,
+  goes back in the core's key, words and rows, which a reviewed answer is checked against. A yes that is the app's goes
+  back as the dial read it: the core takes it for no row of its own. Its ring is in the core's words, as the Desktop's
+  drawer row is, so a question read on the dial stays read.
+- **Another machine's question** carries its `permission`, and this computer's dials make the same card from it. An
+  older machine sends none, and its question goes as before.
+- **The phone's notification** reads a question from its start, so `Not the whole command` and `Approve` show, folded to
+  one line and cut at 180 with `…`. (It read a text's last paragraph, which a command with a blank line made its tail.)
+- The Desktop's bell line is cut at 2000 letters; the phone's sheet and the Wi-Fi device link take it whole.
 
 ## Red first (from the captures)
 

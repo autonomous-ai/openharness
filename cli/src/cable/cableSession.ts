@@ -490,7 +490,7 @@ import { withSelectedPassage, type SelectionCommand, type SelectionResult } from
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import { deriveLongRecap, extendShortRecap } from '../lib/deviceRecap.js'
-import { IN_APP, saysYesInApp } from './dialCommand.js'
+import { coreWords, IN_APP, saysYesInApp } from './dialCommand.js'
 import { maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Tier } from '../lib/notifyTier.js'
@@ -4228,7 +4228,7 @@ export class CableSession {
   private async resendQuestions(): Promise<void> {
     this.greeting = false
     for (const { agentId, id, questions } of this.questionInbox.open()) {
-      if (this.owed(agentId, id)) await this.giveQuestion(agentId, id, questions[0].q)
+      if (this.owed(agentId, id)) await this.giveQuestion(agentId, id, coreWords(agentId, id, questions[0].q))
     }
   }
 
@@ -4991,7 +4991,7 @@ export class CableSession {
     // greeting it waits for the walk. One the inbox cannot hold whole is kept as its summary, and rung in its words.
     const open = this.questionInbox.read(agentId)
     if (!open.ok || this.greeting) return
-    await this.giveQuestion(agentId, id, open.questions[0].q)
+    await this.giveQuestion(agentId, id, coreWords(agentId, id, open.questions[0].q))
   }
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
    *  restarted rang before it (cable/notices.ts), or the next of an agent's queued questions in the same turn (#5520).

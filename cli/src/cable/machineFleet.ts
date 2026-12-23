@@ -56,7 +56,9 @@ export type FleetEvent =
       undelivered?: true }
   | { machineId: string; kind: 'question'; agentId: string; requestId: string; questions: unknown
       /** Its agent queued it while it works (#5520): the dial rings that agent's next one in place. */
-      queued?: true }
+      queued?: true
+      /** A command's card as that machine read it (#6063): this computer's dials make their own card from it. */
+      permission?: unknown }
   | { machineId: string; kind: 'questionClosed'; agentId: string; requestId: string }
   | { machineId: string; kind: 'state'; state: FleetMachine['state'] }
 

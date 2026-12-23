@@ -12673,6 +12673,23 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(rows()).toEqual([])
     })
 
+    // A command's card from another machine (#6063) reaches this computer's dial as this computer's would: `Allow: `, cut
+    // to the dial's field, its yes the app's. One from an older machine, with no permission, goes as it came.
+    it('another machine\'s command card reaches the dial as this computer\'s does', () => {
+      start()
+      cable().needs = true
+      const command = `echo ${'x'.repeat(400)}`, line = `Approve Bash command: ${command}`
+      const asked = [{ key: line, q: line, options: ['Yes', 'No'], multi: false }]
+      seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'far', requestId: 'r1', questions: asked,
+        permission: { dialog: 'Bash command', resolution: 'desktop', command, whole: true } } as FleetEvent)
+      const [[, , [given]]] = calls('question') as [[string, string, [{ key: string; q: string; options: string[] }]]]
+      expect(given.q.startsWith('Allow: echo xxx')).toBe(true)
+      expect(Buffer.byteLength(given.key)).toBeLessThanOrEqual(255)
+      expect(given.options).toEqual(['Yes (in the app)', 'No'])
+      seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'far', requestId: 'r2', questions: asked } as FleetEvent)
+      expect(calls('question').at(-1)).toEqual(['far', 'r2', asked])
+    })
+
     // It runs on its maker's servers, with no pane here (P22). The core in a process of its own lists it beside this
     // computer's agents, the one in this process apart, and either tells the devices of its question before they read the
     // list.

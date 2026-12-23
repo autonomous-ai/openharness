@@ -19,6 +19,7 @@ import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
+import { dialCommandCard } from './dialCommand.js'
 import { quotaLine } from './quotaStop.js'
 import type { Transcription } from './voiceSegments.js'
 import type { MenuOpt } from './limitMenu.js'
@@ -581,6 +582,19 @@ describe('cable session', () => {
           expect(answerReviewed).not.toHaveBeenCalled()
           port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-2', token, choices: [2] })
           await vi.waitFor(() => expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({ selections: { [card[0].key]: ['No'] } })))
+        } finally { await session.stop() }
+      })
+
+      // The drawer row of the same question is in the core's words (the Desktop's line): the ring's are too, or a question
+      // read on the dial would come back unread.
+      it('rings in the core\'s words, not the dial\'s card', async () => {
+        const command = `echo ${'x'.repeat(300)}`, line = `Approve Bash command: ${command}`
+        const dial = dialCommandCard('a1', 'q1', [{ key: line, q: line, options: ['Yes', 'No'], multi: false }],
+          { dialog: 'Bash command', resolution: 'desktop', command, whole: true })
+        const { session, port } = await asked(dial)
+        try {
+          await vi.waitFor(() => expect(port.types()).toContain('question'))
+          expect(port.sent.find((m) => m.t === 'question')!.questions).toEqual([{ key: '', q: noticeSummary(line), options: [] }])
         } finally { await session.stop() }
       })
     })
