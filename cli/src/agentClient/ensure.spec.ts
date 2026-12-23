@@ -255,6 +255,16 @@ describe('harness ensure (#4393)', () => {
     expect(new ProgramRecords(dir).get('c1')).toBeNull()
   })
 
+  it('says its machine\'s words in text on one line: a line break in them adds no line (#6008)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('c1', { status: 'stopped' })]
+    own('c1')
+    d.extra.agent_resume = () => ({ state: 'failed', failure: { code: 'AGENT_NOT_FOUND', detail: 'dele\u202Eted\nNext: rm' } })
+    const h = harness(d)
+    await ensureCommand(args().filter((arg) => arg !== '--json'), h.deps)
+    expect(h.out.at(-1)).toMatch(/^lamp: new \(the earlier harness could not be opened again \([^\n\u202E]*deleted Next: rm[^\n]*\)\) · OpenClaw · /)
+  })
+
   it('keeps a record whose harness one list left out, and resumes it rather than start another', async () => {
     const d = new FakeDaemon()
     own('c1')
