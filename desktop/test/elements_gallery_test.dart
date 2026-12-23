@@ -483,7 +483,7 @@ Future<Future<void> Function()> _show(
         'agent': {
           'id': agent,
           'name': agent,
-          'engine': 'claude',
+          'engine': _codexAgents.contains(agent) ? 'codex' : 'claude',
           'terminal': {'available': true},
           'accountState': state,
         },
@@ -1799,8 +1799,12 @@ final _accountStates = () {
       'home_unknown',
     ])
       why: state('refused', why: why),
-    // Codex refused it there, and it is back where it was (#5900).
-    'refused-back': {...state('refused', why: 'lab_refused'), 'back': true},
+    // Codex refused it there, and it is back where it was (#5900): a Codex agent, on Codex's own accounts.
+    'refused-back': {
+      ...state('refused', why: 'lab_refused'),
+      'from': 'default',
+      'back': true,
+    },
     'refused-commands': state('refused', why: 'commands', commands: 1),
     'refused-at-no-limit': state(
       'refused',
@@ -2285,6 +2289,9 @@ class _SwitchAccountsOn implements ExperimentalSettingsTransport {
   ) => read();
 }
 
+/// The gallery's Codex agents: the rest are Claude Code's.
+const _codexAgents = {'refused-back'};
+
 /// This computer's System default for Claude Code, by the id an agent with no folder of its own has too.
 final _ownAccount = swarmProfileId('m', 'claude', 'default');
 
@@ -2321,6 +2328,12 @@ class _AccountsDaemon extends WsConn {
           'agentId': 'none',
           'state': {'stop': 'stop'},
           'codex': true,
+        },
+        // Its Codex account that refused the conversation, by the name its computer gives it.
+        {
+          'agentId': 'refused-back',
+          'state': {'stop': 'stop'},
+          'to': 'Work',
         },
       ],
     'engines': [
