@@ -1191,7 +1191,6 @@ describe('the key an engine names after a message\'s Enter', () => {
   it.each<[string, { shown: string[]; idle?: boolean }, { keys: string[]; looks: number; ended: number }]>([
     ['presses it at once on the row, and looks no more', { shown: ['row'] }, { keys: ['M-m at 0'], looks: 1, ended: 0 }],
     ['looks again for a row drawn late', { shown: ['empty', 'empty', 'row'] }, { keys: ['M-m at 200'], looks: 3, ended: 200 }],
-    ['presses it on a row under a list of suggestions, which holds nothing', { shown: ['row popup_open'] }, { keys: ['M-m at 0'], looks: 1, ended: 0 }],
     ['looks for 0.3 s when no row comes, and presses nothing', { shown: ['empty'] }, { keys: [], looks: 4, ended: 300 }],
     ['presses nothing once the turn ended and took the message, no row left', { shown: ['ours', 'empty'] }, { keys: [], looks: 4, ended: 300 }],
     ['presses it once when the turn ends after the row was read', { shown: ['row', 'empty'] }, { keys: ['M-m at 0'], looks: 1, ended: 0 }],
@@ -1220,7 +1219,8 @@ describe('the key an engine names after a message\'s Enter', () => {
   })
 
   // Opened between the row and the key, the row still on screen above it: the engine, which would name its key, is not asked.
-  it.each(['question_open', 'permission_open', 'menu_open', 'prompt_hidden', 'unread'])('presses nothing into a pane with %s, and presses once it is gone', async (hold) => {
+  // A list of suggestions is one: the person's words opened it, which the key would send.
+  it.each(['question_open', 'permission_open', 'menu_open', 'popup_open', 'prompt_hidden', 'unread'])('presses nothing into a pane with %s, and presses once it is gone', async (hold) => {
     const held = afterEnter([`row ${hold}`])
     expect(await held.send()).toEqual({ result: ok, ended: 300 })
     expect(held.t).toMatchObject({ keys: [], asked: [] })
