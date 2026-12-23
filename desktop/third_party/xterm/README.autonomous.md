@@ -422,7 +422,8 @@ it if one is dropped.
   `RenderTerminal.selectWordCells` takes cells. A start that is not on the
   buffer shown (its row left a full scrollback, the terminal was replaced, the
   alternate screen is up) selects nothing. The anchor is let go when the drag
-  or long press ends: it holds its row, and the row its whole buffer.
+  or long press ends or is cancelled (the detector now passes the long
+  press's up and cancel): it holds its row, and the row its whole buffer.
   Regression: `test/terminal_drag_anchor_test.dart`.
 
 - **A drag past the edge, or the wheel during a drag, scrolls and goes on

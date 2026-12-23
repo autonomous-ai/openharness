@@ -67,6 +67,10 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   /// Where the pointer is in the drag, local to the view.
   Offset? _dragPointer;
 
+  /// A long press has begun and holds the start. A cancel before it began
+  /// lets go of nothing: a mouse drag may hold the start then.
+  bool _longPressing = false;
+
   /// Scrolls the view while a drag is held past its top or bottom edge.
   EdgeDraggingAutoScroller? _edgeScroller;
 
@@ -97,6 +101,7 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       onLongPressStart: onLongPressStart,
       onLongPressMoveUpdate: onLongPressMoveUpdate,
       onLongPressUp: onLongPressUp,
+      onLongPressCancel: onLongPressCancel,
       onDragStart: onDragStart,
       onDragUpdate: onDragUpdate,
       onDragEnd: onDragEnd,
@@ -198,6 +203,7 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   }
 
   void onLongPressStart(LongPressStartDetails details) {
+    _longPressing = true;
     _keepDragStart(details.localPosition);
     renderTerminal.selectWord(details.localPosition);
   }
@@ -211,7 +217,17 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     );
   }
 
-  void onLongPressUp() => _releaseDragStart();
+  void onLongPressUp() => _endLongPress();
+
+  /// The touch never became a long press, or the system took it away.
+  void onLongPressCancel() {
+    if (_longPressing) _endLongPress();
+  }
+
+  void _endLongPress() {
+    _longPressing = false;
+    _releaseDragStart();
+  }
 
   void onDragStart(DragStartDetails details) {
     _keepDragStart(details.localPosition);
