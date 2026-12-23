@@ -1773,6 +1773,7 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       agentIdFor: (sessionId) => rows(sessionId)?.agentId ?? sessionId,
       openTurn: async () => [],
       emit: vi.fn(),
+      markWordsInBox: vi.fn(() => true),
       ...over,
     })
     return { inputs, typed, keys, clients }
@@ -2196,6 +2197,7 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       agentIdFor: (sessionId) => rows(sessionId)?.agentId ?? sessionId,
       openTurn: async () => [],
       emit: vi.fn(),
+      markWordsInBox: vi.fn(() => true),
     })
     const run = setup({
       capturePane: vi.fn(async () => shown),

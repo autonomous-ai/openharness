@@ -18,6 +18,8 @@ import { createScreens } from './engines/screens.js'
 import { screenFor } from '../engines/screens.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import { agentStarting } from '../lib/agentFrame.js'
+import { messageBehindText } from '../lib/messageHolds.js'
+import { RegistryPersistenceUnavailable } from '../lib/registryPersistence.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
 const fixture = (name: string) => readFileSync(new URL(`../lib/__fixtures__/${name}`, import.meta.url), 'utf8')
@@ -69,6 +71,7 @@ function deps(over: Partial<InputDeps> = {}) {
     agentIdFor: (sessionId) => agents.get(sessionId)?.agentId ?? sessionId,
     openTurn: normalizer.openTurn,
     emit: vi.fn(),
+    markWordsInBox: vi.fn(() => true),
     ...over,
   }
   return { deps: base, calls, device, normalizer, setPane: (next: string | null) => { pane = next } }
@@ -981,6 +984,63 @@ describe('createInput', () => {
     inputs.submitAgent('s1', 'hello', 'd1')
     const after = log.mock.calls.flat().filter((line) => String(line).includes(' recv · ')).length
     expect(after - before).toBe(257)
+  })
+})
+
+/** An agent whose row says Harness's words may be in its box, as a daemon finds it after a restart (#6058). */
+describe('a row marked with words in its box', () => {
+  const rule = '─'.repeat(60)
+  const box = (text: string) => ['● Done.', '', rule, `❯ ${text}`, rule, '  ? for shortcuts'].join('\n')
+  const marked = (over: Partial<InputDeps> = {}) => {
+    const processIdentity = { pid: 1, executable: '/fixture/claude', startMarker: 'one' }
+    const row = { ...agents.get('a1')!, processIdentity, wordsInBox: { process: processIdentity, at: 1 } } as RegisteredSession
+    const run = deps({ resolve: () => row, byAgent: () => row,
+      markWordsInBox: vi.fn((_id, mark) => { if (mark) row.wordsInBox = mark; else delete row.wordsInBox; return true }), ...over })
+    row.wordsInBox!.at = Date.now() - 60_000
+    run.setPane(box('words from before'))
+    return { ...run, row, inputs: createInput(run.deps) }
+  }
+  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('has its box read once as a turn begins, under the pane\'s write lock, and not again once it is empty', async () => {
+    const run = marked()
+    const lockWrite = vi.spyOn(run.inputs.deviceInput, 'legacyWrite')
+    run.setPane(box(''))
+    run.inputs.input.onTurnStarted('a1', 'words from before')
+    await pass(0)
+    expect(run.deps.terminal.captureTerminal).toHaveBeenCalledTimes(1)
+    expect(lockWrite.mock.calls.map(([id]) => id)).toEqual(['a1'])
+    expect(run.row).not.toHaveProperty('wordsInBox')
+    run.inputs.input.onTurnStarted('a1', 'the next turn')
+    await pass(0)
+    expect(run.deps.terminal.captureTerminal).toHaveBeenCalledTimes(1)
+    expect(lockWrite).toHaveBeenCalledTimes(1)
+    run.inputs.input.forget('a1')
+  })
+
+  it('makes the next message wait, its sender told why, until the box is empty', async () => {
+    const run = marked()
+    run.inputs.submitAgent('a1', 'the next ask')
+    await pass(3_000)
+    expect(run.deps.clients.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', payload: { message: messageBehindText('claude') } }))
+    expect(run.calls).toEqual([])
+    run.setPane(box(''))
+    await pass(2_000)
+    expect(run.calls).toEqual(['submit a1 the next ask'])
+    run.inputs.input.forget('a1')
+  })
+
+  it('that the registry no longer takes fails nothing: the message is typed, and the log names the failure', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = marked({ markWordsInBox: () => { throw new RegistryPersistenceUnavailable('registry is closing') } })
+    run.setPane(box(''))
+    run.inputs.submitAgent('a1', 'the next ask')
+    await pass(1_000)
+    expect(run.calls).toEqual(['submit a1 the next ask'])
+    expect(warn.mock.calls.flat().filter((line) => String(line).includes('RegistryPersistenceUnavailable'))).toHaveLength(1)
+    run.inputs.input.forget('a1')
   })
 })
 
