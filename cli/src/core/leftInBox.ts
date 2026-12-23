@@ -195,13 +195,14 @@ export class LeftInBox {
     }
     // Typed before its first conversation: known by that one from now on ([unread]).
     if (!entry.session.sessionId) entry.session = structuredClone(now)
+    // Asked before the box is read: one captured before the words were drawn says nothing, however late its answer comes.
+    const undrawn = !entry.entered && !entry.drawn && (entry.text === null || entry.session.sessionId !== now.sessionId)
+      && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
     const read = await this.read(agentId, entry, now)
     if ('hold' in read) return passingHold(read.hold) ? this.unread(agentId, entry, now) : this.waits(agentId, entry, LEFT_IN_BOX, read.hold)
     const { box } = read
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
     if (box === 'empty') {
-      const undrawn = !entry.entered && !entry.drawn && (entry.text === null || entry.session.sessionId !== now.sessionId)
-        && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
       return undrawn ? this.waits(agentId, entry, LEFT_IN_BOX, 'not drawn yet') : this.ended(agentId, entry, { end: 'gone' }, 'gone')
     }
     if (box === 'unreadable') return this.unread(agentId, entry, now)
