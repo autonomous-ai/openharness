@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -44,6 +46,19 @@ class _Conn extends EdgeConn {
 
   @override
   bool get isReady => true;
+
+  /// Set, the agent list is answered once it completes.
+  Completer<void>? listHeld;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type == 'agents_list') await listHeld?.future;
+    return super.request(type, payload: payload, timeout: timeout);
+  }
 }
 
 /// The page of agent `a`, whose computer says what became of each message sent from it. The clicks through each ending
@@ -127,6 +142,11 @@ class _Sending {
     await frames(tester);
   }
 
+  Future<void> line(ConnectionStatus status) async {
+    app.connectionStatusForTest('m', status);
+    await frames(tester);
+  }
+
   Future<void> close() async {
     await leave();
     await tester.pump(const Duration(seconds: 3));
@@ -134,6 +154,8 @@ class _Sending {
     await tester.pump(const Duration(seconds: 30));
   }
 }
+
+typedef _Step = Future<void> Function(_Sending sending);
 
 /// Chat UI as somebody uses it: turned on in Settings, read, answered and written to.
 void main() {
@@ -631,6 +653,43 @@ void main() {
         await sending.close();
       },
     );
+
+    for (final (way, away, back) in <(String, _Step, _Step)>[
+      (
+        'its Harness started again',
+        (sending) => sending.event('node_status', {'online': false}),
+        (sending) => sending.event('node_status', {'online': true}),
+      ),
+      (
+        'a new line',
+        (sending) => sending.line(ConnectionStatus.reconnecting),
+        (sending) => sending.line(ConnectionStatus.connected),
+      ),
+    ]) {
+      testWidgets('$way: it is looked for once the agent list is in', (
+        tester,
+      ) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await away(sending);
+        final held = sending.conn.listHeld = Completer<void>();
+        sending.conn.answers['agents_list']!['agents'] = [
+          agentJson('a', sessionId: 'session-b'),
+        ];
+        await back(sending);
+        expect(sending.conn.requests, isNot(contains('session_tail')));
+        expect(sending.boxText, isEmpty);
+
+        held.complete();
+        await frames(tester);
+        expect(sending.conn.payloads['session_tail'], [
+          {'sessionId': 'session-b', 'maxChars': 64000},
+        ]);
+        expect(sending.boxText, 'one');
+        await sending.close();
+      });
+    }
 
     testWidgets('signed out, nothing of it is left', (tester) async {
       final sending = _Sending(tester);
