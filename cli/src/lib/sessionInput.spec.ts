@@ -3639,6 +3639,47 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.keys).toEqual([])
     })
 
+    // Where no key is known to be right, none is pressed, and the person is told the Stop did not reach the agent.
+    it.each([
+      ['the pane cannot be captured', { capture: async () => { throw new Error('no pane') } }],
+      ['its reader fails', { readScreen: async () => { throw new Error('reader gone') } }],
+    ] as const)('presses nothing when %s', async (_why, over) => {
+      const onError = vi.fn(), keys: string[] = []
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return true }, capture: async () => screen('working-command'), onError, ...over })
+      controller.cancel('s1')
+      await vi.waitFor(() => expect(onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.'))
+      expect(keys).toEqual([])
+    })
+
+    it.each([
+      ['is not pressed', false],
+      ['may not have gone in', { state: 'failed', dispatch: 'possibly_executed', reason: 'lost' } as const],
+    ])('ends nothing when the key that closes a list over the box %s', async (_why, answer) => {
+      const onError = vi.fn(), keys: string[] = []
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return answer }, capture: async () => screen('list-open-working'), onError })
+      controller.cancel('s1')
+      await vi.waitFor(() => expect(onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.'))
+      expect(keys).toEqual(['Escape'])
+    })
+
+    it('ends nothing when the list over the box stays after its key, read again five times', async () => {
+      const t = stopping([screen('list-open-working')])
+      t.controller.cancel('s1')
+      await vi.waitFor(() => expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.'))
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    it('presses nothing for a second Stop while the first finds no key', async () => {
+      const t = stopping([null])
+      const both = Promise.allSettled([t.controller.cancelConfirmed('s1'), t.controller.cancelConfirmed('s1')])
+      expect((await both).map((each) => each.status === 'fulfilled' ? each.value : 'unsure')).toEqual(['unsure', false])
+      expect(t.keys).toEqual([])
+    })
+
     it('presses Esc once for a Stop pressed twice', async () => {
       const t = stopping([screen('working-command'), screen('interrupted-command-left')])
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
