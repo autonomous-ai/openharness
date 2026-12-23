@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { hookContracts } from '../engines/hooks.js'
+import { submissionPolicy } from '../engines/submissionPolicies.js'
 import { PROCESS_ENGINES } from '../engines/types.js'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { PaneInbox } from './inbox.js'
@@ -974,6 +975,7 @@ describe('a held delivery is logged on the computer it waits on (#5747)', () => 
 
 describe('an agent whose engine has no messages hook (#6050)', () => {
   const IN_TURN = { state: 'queued', reason: 'working: arrives when its turn ends', code: 'AGENT_IN_TURN' }
+  const WRITE = { state: 'queued', reason: 'waiting to be written', code: 'PANE_WRITE_WAITING' }
   const WORKING = { state: 'queued', reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' }
   const UNREAD = { state: 'queued', reason: "idle, but its prompt can't be read: arrives when it reads its messages", code: 'PROMPT_UNREAD' }
   const NOT_READY = { state: 'queued', reason: "idle, but its pane isn't ready: arrives when it next runs", code: 'PANE_NOT_READY' }
@@ -986,8 +988,8 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
   const settled = () => new Promise((done) => setImmediate(done))
 
   it('at work, its message arrives when its turn ends, however long it waits, and no tool call is ever named', () => {
-    // Eight messages to a working agy read "arrives at its next tool call", which no tool call of agy's ever took.
-    const t = at('agy')
+    // Eight messages to a working agent read "arrives at its next tool call", which no tool call of its engine's ever took.
+    const t = at('copilot')
     const delivery = t.accept()
     t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
     expect(last(t)).toEqual(IN_TURN)
@@ -1008,6 +1010,32 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
     expect(t.statuses.map((s) => s.code)).not.toContain('NO_TOOL_CALL')
   })
 
+  it('at work, one typed into as it works waits to be written, however long: its turn\'s end is never named', async () => {
+    const t = at('agy', { turnClosed: async () => false })
+    const delivery = t.accept()
+    // Its input box is not on the screen.
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(WRITE)
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(WRITE)
+    for (const [refusal, code] of [['team_waiting_user', 'PANE_DIALOG'], ['team_waiting_draft', 'PANE_DRAFT']] as const) {
+      t.event(delivery.attempt!.id, 'rejected', refusal)
+      expect(last(t)).toEqual({ state: 'queued', reason: deliveryLine(code), code })
+      t.tick(MAX_BACKOFF_MS)
+      t.mailbox.pump()
+    }
+    // The core holds it behind another message.
+    t.event(delivery.attempt!.id, 'queued')
+    t.tick(PARK_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(WRITE)
+    t.event(delivery.attempt!.id, 'started')
+    expect(delivery).toMatchObject({ state: 'delivered', via: 'prompt' })
+    expect(t.statuses.map((s) => s.code)).not.toContain('AGENT_IN_TURN')
+  })
+
   it.each(['claude', 'codex'])('%s keeps its words: its next tool call, until none has come for a long while', (engine) => {
     const t = at(engine)
     const delivery = t.accept()
@@ -1018,12 +1046,13 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
     expect(last(t)).toEqual({ state: 'queued', reason: HOOKLESS_REASON, code: 'NO_TOOL_CALL' })
   })
 
-  it('is told by what installs the hook, for every engine: one that gains it takes the hook\'s words with it', () => {
+  it('is told by what installs the hook, then by what is typed into at work, for every engine: one that gains either takes its words with it', () => {
     const installed: Readonly<Record<string, { settings: { inbox?: unknown } }>> = hookContracts
     for (const engine of PROCESS_ENGINES) {
       const t = at(engine)
       t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
-      expect(last(t), engine).toEqual(installed[engine]?.settings.inbox ? WORKING : IN_TURN)
+      expect(last(t), engine).toEqual(installed[engine]?.settings.inbox ? WORKING
+        : submissionPolicy(engine)?.typesWhileBusy ? WRITE : IN_TURN)
     }
   })
 
@@ -1077,18 +1106,18 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
     expect(news).toMatchObject({ state: 'delivered', via: 'read' })
   })
 
-  it('a message an earlier release left waiting on its next tool call says the true reason at the first look', () => {
-    const t = at('agy')
+  it.each([['agy', WRITE], ['copilot', IN_TURN]] as const)('%s: a message an earlier release left waiting on its next tool call says the true reason at the first look', (engine, words) => {
+    const t = at(engine)
     const delivery = t.accept()
     delivery.reason = deliveryLine('AGENT_WORKING')
     t.mailbox.pump()
-    expect(delivery.reason).toBe(IN_TURN.reason)
+    expect(delivery.reason).toBe(words.reason)
   })
 
-  it('its hold is logged by its own code', () => {
+  it.each([['agy', WRITE], ['copilot', IN_TURN]] as const)('%s: its hold is logged by its own code', (engine, { code }) => {
     const lines: string[] = []
-    const t = at('agy', { log: (line) => { lines.push(line) } })
+    const t = at(engine, { log: (line) => { lines.push(line) } })
     t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
-    expect(lines).toEqual(['[agent-messages] held · AGENT_IN_TURN · engine=agy'])
+    expect(lines).toEqual([`[agent-messages] held · ${code} · engine=${engine}`])
   })
 })
