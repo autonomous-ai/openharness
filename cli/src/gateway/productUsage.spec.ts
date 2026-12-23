@@ -1133,7 +1133,8 @@ describe('the dial\'s day', () => {
     expect((sent as { counters: Record<string, number> }[]).map(r => Object.keys(r.counters).some(isDial))).toEqual([false, true])
     expect(totals().search_requests).toBe(1)
     // A wait stays on this computer until its day closes.
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_open_ok`]: 2 })
   })
 
@@ -1151,7 +1152,8 @@ describe('the dial\'s day', () => {
     // A report at most every 5 minutes, as before: ticks every 60 s from 35 s.
     expect(sent).toHaveLength(6)
     eachReportOneKind()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_open_ok`]: 2 })
     expect(totals()).toMatchObject({ health_cli_node_24: 1, ui_tui_sign_in_started: 1 })
   })
@@ -1163,7 +1165,8 @@ describe('the dial\'s day', () => {
     await usage.stop(); start(); await flush()
     // The devices restart: their file made again, a new series counting from nothing.
     devices({ [TODAY]: { ...used, dial_open_ok: 1 } }, 2); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_open_ok`]: 3 })
   })
 
@@ -1175,10 +1178,12 @@ describe('the dial\'s day', () => {
     devices({ [TODAY]: { ...used, dial_open_ok: 4 } })
     await usage.stop(); start(); await usage.sync()
     enabled = true; revision = 2; await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
     // What the devices count after it is sent.
     devices({ [TODAY]: { ...used, dial_open_ok: 6 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 3 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 3 })
   })
 
   it('an account change and a CHOICE_CHANGED take the file as sent', async () => {
@@ -1188,16 +1193,19 @@ describe('the dial\'s day', () => {
     await usage.stop(true)
     devices({ [TODAY]: { ...used, dial_open_ok: 4 } })
     start(); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
     // A report refused because the choice changed elsewhere: the queue goes, and the file is taken as sent again.
     devices({ [TODAY]: { ...used, dial_open_ok: 6 } })
     request.mockImplementationOnce(async () => ({ status: 200, body: { data: { enabled: true, revision: 0 } } }))
       .mockImplementationOnce(async () => ({ status: 200, body: { data: { accepted: false, reason: 'CHOICE_CHANGED' } } }))
     await usage.sync()
     devices({ [TODAY]: { ...used, dial_open_ok: 7 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 1 })
     devices({ [TODAY]: { ...used, dial_open_ok: 9 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 3 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 3 })
   })
 
   // A machine id is an account's (backend deviceAuth.ts), and so is the queue file named by it: another account signing
@@ -1208,9 +1216,11 @@ describe('the dial\'s day', () => {
     await usage.stop(true)
     devices({ [TODAY]: { ...used, dial_open_ok: 3 } })
     start(join(dir, 'another-account.json')); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 2 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 2 })
     devices({ [TODAY]: { ...used, dial_open_ok: 5 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 4 })
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_open_ok`]: 4 })
   })
 
   // `harness logout` stops the daemon without discarding, and the backend gives an account its machine id on this
@@ -1259,7 +1269,8 @@ describe('the dial\'s day', () => {
     await usage.stop(true)
     start(); await flush()
     devices({ [TODAY]: { ...used, dial_first_use_installations: 1 } }); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_first_use_installations`]: 1 })
   })
 
@@ -1272,7 +1283,8 @@ describe('the dial\'s day', () => {
     await vi.waitFor(() => expect(JSON.parse(readFileSync(file, 'utf8')).dial?.baseline).toBe(false), { timeout: 5_000 })
     devices({ [TODAY]: { ...used, dial_first_use_installations: 1 } })
     start(); await flush()
-    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
+    expect(dialSent()).toEqual({ [`${TODAY} dial_connected_installation_days`]: 1,
+      [`${TODAY} dial_connected_gap_7plus_installation_days`]: 1, [`${TODAY} dial_used_installation_days`]: 1,
       [`${TODAY} dial_first_use_installations`]: 1 })
   })
 
