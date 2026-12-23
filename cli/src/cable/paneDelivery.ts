@@ -25,6 +25,10 @@ export const PANE_WAIT_MS = 65_000
 export const PANE_TOLD_MS = 30 * 60_000
 /** At most this many plain words listened for at once: one more and the oldest goes, telling nothing. */
 export const PANE_TOLD_MAX = 32
+/** How long the devices, as they stop, wait for what the core makes of words still unanswered: the 1 s it gives a paste
+ *  under way at its own stop, and a little. With the cable's last write (cableSession.ts `LAST_WRITE_MS`) it fits the
+ *  1.5 s a service has to stop. */
+export const SETTLE_WITHIN_MS = 1_100
 /** `unknown` for words typed into a running turn of an engine that takes typing mid-turn: that turn's follow-up, taken
  *  (lib/sessionInput.ts `TYPED_MID_TURN`, #4850). Its value here: that module is the core's input, which this process
  *  never loads. */
@@ -107,6 +111,8 @@ export class PaneDelivery {
   /** Each press not yet answered, by its delivery id. */
   private readonly presses = new Map<string, Press>()
   private readonly unhear: () => void
+  /** Ends `settle`'s wait, told as the last press is answered. */
+  private settled: (() => void) | undefined
 
   constructor(private readonly deps: PaneDeliveryDeps) {
     // One listener for every press: inside the core's process (`HARNESSD_SERVICES=none`, Harness OS) it hears every
@@ -156,6 +162,19 @@ export class PaneDelivery {
     }
   }
 
+  /** The devices stop, on `harness stop` beside the core, which says what became of each press before it goes (#6058): over
+   *  once it has, or after SETTLE_WITHIN_MS. A press it said `queued` of may be being typed, so none is called "Not sent"
+   *  here. With none unanswered, over at once. */
+  async settle(): Promise<void> {
+    if (this.presses.size === 0) return
+    await new Promise<void>((resolve) => {
+      const cancel = this.deps.after(SETTLE_WITHIN_MS, resolve)
+      this.settled = () => { cancel(); resolve() }
+    })
+    // A card's answer reaches its dial's session through promises: one turn of the loop lets the last one there.
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+  }
+
   /** The devices stop: nothing more is heard, and each press waiting is answered that its agent did not answer. */
   stop(): void {
     this.unhear()
@@ -183,5 +202,6 @@ export class PaneDelivery {
   private forget(id: string, press: Press): void {
     this.presses.delete(id)
     for (const cancel of press.timers) cancel()
+    if (this.presses.size === 0) this.settled?.()
   }
 }

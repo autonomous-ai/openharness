@@ -5904,6 +5904,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     stop: async () => {
       // A cable still waiting on the listener never starts, and a stroke's answer landing from here on sends nothing.
       stopped = true
+      // The dial's words the core has not answered yet, while what tells the dial is still open (#6058).
+      await paneDelivery.settle()
       // A stop is not an ending: from here a listing source's emptied list ends no card (its
       // end would be logged now and again in the next start), and the file takes what was waiting and nothing after.
       part.call('notices', () => noticeFile.close())
@@ -5922,7 +5924,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // the timers below are cleared.
       await (await listening)?.close()
       for (const agentId of [...replies.keys()]) endReplies(agentId, false)   // no timer may fire into a stopped cable
-      // A press waiting on the core's delivery is told its agent did not answer, and no delivery is heard from here.
+      // A press still waiting on the core's delivery is told its agent did not answer, and no delivery is heard from here.
       paneDelivery.stop()
       for (const timer of timers) clearInterval(timer)
       for (const timer of [...endings.values(), ...leavings.values()]) clearTimeout(timer)

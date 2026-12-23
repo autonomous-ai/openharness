@@ -15210,7 +15210,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             for (const [, , deliveryId] of vi.mocked(core.turns.deliver).mock.calls) hear({ deliveryId, sessionId: 's-h1', state: 'rejected', reason: 'restarting' })
             await vi.advanceTimersByTimeAsync(0)
             await stopping
-            expect(atClose!.filter(({ t }) => t === 'toast').map(({ text }) => text)).toEqual(['Not sent: Harness refused it.'])
+            expect(atClose!.filter(({ t }) => t === 'toast').map(({ text }) => text)).toEqual([toastText({ kind: 'refused', app: 'harness' })])
             expect(atClose!.filter(({ t }) => t === 'voice.error').map(({ message }) => message)).toEqual(['Not sent. Try again.'])
           })
         })
@@ -15219,7 +15219,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const { port, listener } = paneRig()
           const sent = speak(ring(listener, ASK, 's-h1'), 'h1')
           const stopping = port.stop()
-          await vi.advanceTimersByTimeAsync(SETTLE_WITHIN_MS)
+          // The fake clock runs an immediate made by a timer 1 ms after it.
+          await vi.advanceTimersByTimeAsync(SETTLE_WITHIN_MS + 1)
           await stopping
           expect(await sent).toEqual({ ok: false, message: 'web did not answer.' })
           expect(logs).toContain('[device] pane words · unknown')

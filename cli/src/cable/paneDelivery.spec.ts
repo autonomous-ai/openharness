@@ -467,6 +467,18 @@ describe('PaneDelivery.settle', () => {
     expect(r.timers.size).toBe(0)
   })
 
+  it('settle: over only once a card\'s answer has gone through the promises to its dial\'s session', async () => {
+    const r = rig()
+    let reached = false
+    let answer: Promise<unknown> = r.pane.send('h', 'yes', 'docs')
+    for (let hop = 0; hop < 20; hop++) answer = answer.then((outcome) => outcome)
+    void answer.then(() => { reached = true })
+    const settling = r.pane.settle()
+    r.tell(r.id(1), 'rejected', 'restarting')
+    await settling
+    expect(reached).toBe(true)
+  })
+
   it('settle: over after SETTLE_WITHIN_MS, and stop then ends the rest as unknown, telling nothing', async () => {
     const r = rig()
     const t = told()

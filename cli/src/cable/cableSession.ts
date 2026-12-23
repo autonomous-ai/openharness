@@ -237,6 +237,10 @@ const VOICE_WAIT_MS = 65_000
  *  agent within the dial's wait. */
 const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 
+/** How long a stop waits for the write under way before the port closes: a dial that takes nothing must not hold it. With
+ *  the wait for the core's answers before it (paneDelivery.ts `SETTLE_WITHIN_MS`) it fits the 1.5 s a service has to stop. */
+const LAST_WRITE_MS = 250
+
 /** A voice turn longer than this is a stuck dial, not a person talking. Both dials stop at 600 s on a tick after the
  *  600 s have passed, so a recording run to that stop passes 600 s by up to a tick; 15 s leaves room for it and still
  *  bounds a stuck dial. */
@@ -960,6 +964,8 @@ const NO_BURSTS = { bursts: 0, largest: 0, burst: 0, wroteAt: -Infinity }
 
 export class CableSession {
   private link: CablePort | null = null
+  /** The write last asked of the port, while it is under way: the port takes them in order, so its end is all of theirs. */
+  private writing: Promise<void> | null = null
   private decoder = new CableDecoder()
   /** This port's traffic since it opened, logged once a minute and when it closes (see logLink). */
   private traffic = { at: 0, tx: 0, txFrames: 0, rx: 0, rxFrames: 0, corrupt: 0, discarded: 0, run: 0, noise: 0, ...NO_BURSTS }
@@ -1427,8 +1433,18 @@ export class CableSession {
     // Now, not when the link says it closed: the serial link says so only once its stream has.
     this.endRest()
     this.endIgnores()
+    if (this.writing) await this.lastWrite(this.writing)
     await this.link?.close('daemon stopping')
     this.link = null
+  }
+
+  /** [writing], the write under way, ends or LAST_WRITE_MS passes: the serial link drops what is not written yet as it closes
+   *  (serial.ts), and what the core said of the dial's last words may be in it (#6058). */
+  private async lastWrite(writing: Promise<void>): Promise<void> {
+    let late: ReturnType<typeof setTimeout> | undefined
+    // Its failure is its sender's (`send`).
+    await Promise.race([writing.catch(() => {}), new Promise<void>((resolve) => { late = setTimeout(resolve, LAST_WRITE_MS) })])
+    clearTimeout(late)
   }
 
   /** One tick, its failure this dial's: a rejection left unhandled would end the whole devices process. */
@@ -1812,7 +1828,10 @@ export class CableSession {
   /** One frame to the dial, counted. */
   private async put(link: CablePort, bytes: Uint8Array): Promise<void> {
     const at = Date.now()
-    await link.write(bytes)
+    const writing = link.write(bytes)
+    this.writing = writing
+    try { await writing }
+    finally { if (this.writing === writing) this.writing = null }
     const t = this.traffic
     t.tx += bytes.length
     t.txFrames++
