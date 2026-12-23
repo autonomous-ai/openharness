@@ -1053,8 +1053,14 @@ const dialsOn = async (
         close: async () => {},
       }
     })
+    // A session writing as it stops takes a turn of the loop before its port closes, which the faked clock runs.
+    const unplug = async () => {
+      const stopping = session.stop()
+      await vi.advanceTimersByTimeAsync(0)
+      await stopping
+    }
     ends.push(async () => {
-      await session.stop()
+      await unplug()
       await dialLog.flush()
     })
     session.start()
@@ -1070,7 +1076,7 @@ const dialsOn = async (
       for (const pcm of heardClip()) feed(Buffer.from(encodeCableFrame(CableType.Pcm, pcm)))
       say({ t: 'voice.end', uploadId })
     }
-    dials.push({ say, voice, heard, pull: () => session.stop() })
+    dials.push({ say, voice, heard, pull: unplug })
   }
   await vi.advanceTimersByTimeAsync(0)
   return dials

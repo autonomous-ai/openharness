@@ -113,8 +113,9 @@ export class PaneDelivery {
   private readonly unhear: () => void
   /** Ends `settle`'s wait, told as the last press is answered. */
   private settled: (() => void) | undefined
-  /** The link to the core is down (`coreLinked`): never inside the core's process. */
-  private linkDown = false
+  /** No link to the core is up (`coreLinked`): always so inside the core's process, whose shutdown does not await the devices'
+   *  stop, so what they save there must not wait behind an answer. */
+  private linkDown = true
 
   constructor(private readonly deps: PaneDeliveryDeps) {
     // One listener for every press: inside the core's process (`HARNESSD_SERVICES=none`, Harness OS) it hears every

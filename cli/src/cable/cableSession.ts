@@ -237,9 +237,10 @@ const VOICE_WAIT_MS = 65_000
  *  agent within the dial's wait. */
 const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 
-/** How long a stop waits for the write under way before the port closes: a dial that takes nothing must not hold it. With
- *  the wait for the core's answers before it (paneDelivery.ts `SETTLE_WITHIN_MS`) it fits the 1.5 s a service has to stop. */
-const LAST_WRITE_MS = 250
+/** How long a stop waits, in all, for what is being written before the port closes: a dial that takes nothing must not hold
+ *  it. At the 238 KB/s measured on a dial the largest frame, 8 KB, takes about 35 ms. After the wait for the core's answers
+ *  (paneDelivery.ts `SETTLE_WITHIN_MS`) it leaves about 300 ms of the 1.5 s a service has to stop. */
+const LAST_WRITE_MS = 100
 
 /** A voice turn longer than this is a stuck dial, not a person talking. Both dials stop at 600 s on a tick after the
  *  600 s have passed, so a recording run to that stop passes 600 s by up to a tick; 15 s leaves room for it and still
@@ -1433,18 +1434,24 @@ export class CableSession {
     // Now, not when the link says it closed: the serial link says so only once its stream has.
     this.endRest()
     this.endIgnores()
-    if (this.writing) await this.lastWrite(this.writing)
+    if (this.writing) await this.lastWrites()
     await this.link?.close('daemon stopping')
     this.link = null
   }
 
-  /** [writing], the write under way, ends or LAST_WRITE_MS passes: the serial link drops what is not written yet as it closes
+  /** Nothing is being written any more, or LAST_WRITE_MS passed: the serial link drops what is not written yet as it closes
    *  (serial.ts), and what the core said of the dial's last words may be in it (#6058). */
-  private async lastWrite(writing: Promise<void>): Promise<void> {
-    let late: ReturnType<typeof setTimeout> | undefined
-    // Its failure is its sender's (`send`).
-    await Promise.race([writing.catch(() => {}), new Promise<void>((resolve) => { late = setTimeout(resolve, LAST_WRITE_MS) })])
-    clearTimeout(late)
+  private async lastWrites(): Promise<void> {
+    let late = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const bound = new Promise<void>((resolve) => { timer = setTimeout(() => { late = true; resolve() }, LAST_WRITE_MS) })
+    while (this.writing && !late) {
+      // Its failure is its sender's (`send`).
+      await Promise.race([this.writing.catch(() => {}), bound])
+      // A card's answer is written after its rows: one turn of the loop lets the frame that follows begin.
+      await new Promise<void>((resolve) => { setImmediate(resolve) })
+    }
+    clearTimeout(timer)
   }
 
   /** One tick, its failure this dial's: a rejection left unhandled would end the whole devices process. */
