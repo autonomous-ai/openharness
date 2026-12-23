@@ -266,6 +266,52 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     expect(json).toMatchObject({ state: 'needs-input', accountUnknown: true, account: 'Personal', limit: { window: '5h', resetsAt: ISO, next: 'Work' } })
   })
 
+  /** What a machine says that has not read the agent's transcript yet (accounts/events.ts). */
+  const UNREAD = { labels: true, cursor: 0, agents: [{ id: 'bob', account: 'Personal' }], events: [], unread: true }
+  /** The asks for bob by itself as his turn is over, by when they came. */
+  const afresh = ({ bob }: Place): number[] => bob.service.asks.filter(({ after }) => after === undefined).map(({ at }) => at)
+
+  it('whose machine has not read of its stop yet as its turn ends: asked again, and the limit, once (#6048)', async () => {
+    const p = place(where), { bob } = p
+    let unread = 3
+    const its = await wait(p, { 10_000: () => {
+      bob.idles('bob')
+      bob.service.instead = (ask) => {
+        if (ask.after !== undefined) return null
+        if (unread--) return UNREAD
+        bob.service.instead = null
+        bob.service.tell('bob', { kind: 'limit', limit: LIMIT }, { account: 'Personal', limit: STANDS })
+        return null
+      }
+    } })
+    expect([its.code, its.err, its.out]).toEqual([EXIT.needsInput, [], [
+      'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm',
+      expect.stringMatching(/^ {2}14:00:\d\dZ limit: 5-hour limit on Personal, resets 3:45 pm$/),
+      NEXT(p.option),
+    ]])
+    expect(afresh(p)).toHaveLength(4)
+  })
+
+  it('whose machine never reads whether it stopped: said as where none answers, exit 1 after 10 s, and watch says what it saw (#6048)', async () => {
+    const never = (p: Place) => ({ 10_000: () => { p.bob.idles('bob', 'Done.'); p.bob.service.instead = (ask) => ask.after === undefined ? UNREAD : null } })
+    const p = place(where), its = await wait(p, never(p)), asks = afresh(p)
+    expect([its.code, its.out, its.err]).toEqual([EXIT.failed, [`bob: idle · read it: harness show${p.option} bob`],
+      [`bob: its machine did not say whether it is at a usage limit; read it: harness show${p.option} bob`]])
+    expect(asks.length).toBeGreaterThan(1)
+    expect(asks.length).toBeLessThanOrEqual(10)
+    expect(asks.at(-1)! - asks[0]).toBeLessThan(10_000)
+    const q = place(where)
+    expect(waited(await wait(q, never(q), '--json'))).toMatchObject({ state: 'idle', accountUnknown: true })
+    const r = place(where)
+    expect((await watch(r, never(r))).out.map((line) => line.replace(/^\S+ /, ''))).toEqual(['bob: working: asked: fix it', 'bob: done: Done.'])
+  })
+
+  it('that finished is asked for once', async () => {
+    const p = place(where)
+    expect((await wait(p, { 10_000: () => { p.bob.idles('bob', 'Done.') } })).code).toBe(EXIT.ok)
+    expect(afresh(p)).toHaveLength(1)
+  })
+
   it('ends a wait for any while another still works', async () => {
     const p = place(where, 'zed'), its = await ran(waitCommand, [...p.at, 'bob,zed', '--any'], p.here, { office: p.office, then: { 10_000: stops(p) } })
     expect([its.code, its.out[0]]).toEqual([EXIT.needsInput, 'bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm'])
@@ -941,6 +987,34 @@ describe('followAccounts', () => {
     service.seq = 2
     service.instead = ({ after }) => after === ALL ? { error: 'SERVICE_UNAVAILABLE' } : null
     expect([await its.fresh('bob'), its.news('bob')]).toEqual([{ id: 'bob', account: 'Personal' }, []])
+    its.close()
+  })
+
+  it('fresh asks again while its machine has not read the agent, 10 s in all, however long the last one takes (#6048)', async () => {
+    const service = new Service(), { its } = on(service)
+    await vi.advanceTimersByTimeAsync(0)
+    const from = Date.now(), before = service.asks.length
+    service.agents.set('bob', { id: 'bob', account: 'Personal' })
+    // The second has no answer at all.
+    service.instead = () => service.asks.length > before + 1 ? new Promise(() => {}) : { labels: true, cursor: 0, agents: [{ id: 'bob', account: 'Personal' }], events: [], unread: true }
+    const asked = its.fresh('bob').then((value) => [value, Date.now() - from])
+    await vi.advanceTimersByTimeAsync(20 * SECOND)
+    expect(await asked).toEqual(['unanswered', 10_000])
+    expect([service.asks.length - before, its.now('bob')]).toEqual([2, null])
+    its.close()
+  })
+
+  it.each<[string, Json]>([
+    ['shows a limit', { agents: [{ id: 'bob', account: 'Personal', limit: STANDS }], unread: true }],
+    ['shows a switch', { agents: [{ id: 'bob', account: 'Personal', switching: { to: 'Work', by: 'auto' } }], unread: true }],
+    ['says it in no way that is known', { agents: [{ id: 'bob', account: 'Personal' }], unread: 'yes' }],
+  ])('fresh takes an answer that %s, and asks no more (#6048)', async (_, answer) => {
+    const service = new Service(), { its } = on(service)
+    await vi.advanceTimersByTimeAsync(0)
+    service.instead = () => ({ labels: true, cursor: 0, events: [], ...answer })
+    const asked = its.fresh('bob')
+    await vi.advanceTimersByTimeAsync(20 * SECOND)
+    expect([await asked, service.asks.filter(({ after }) => after === undefined).length]).toEqual([answer.agents[0], 1])
     its.close()
   })
 

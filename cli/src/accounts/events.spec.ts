@@ -33,7 +33,8 @@ let store: AccountStore, events: ReturnType<typeof createEvents>
 /** The agents whose switch is shown as one that moves, and waits behind another's. */
 const queued = new Set<string>()
 let people: Record<string, Identity>, windows: Record<string, UsageWindow[]>, states: Map<string, { state: AccountState; by: SwitchBy }>
-let looked: string[][], look: () => Promise<void>
+/** What the transcripts' look does, and whether it read them: it did where it doesn't say. */
+let looked: string[][], look: () => Promise<boolean | void>
 
 const id = (name: string): string => profileId('claude', name === 'default' ? 'default' : join(home, name))
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
@@ -54,7 +55,7 @@ async function begin(): Promise<void> {
     },
     candidates: async (engine) => store.list(engine).map((account): Candidate =>
       ({ account, identity: identity(account.id), windows: windows[account.home === null ? 'default' : basename(account.home)] ?? null })),
-    lookNow: async (agentIds) => { looked.push([...agentIds]); await look() },
+    lookNow: async (agentIds) => { looked.push([...agentIds]); return await look() ?? true },
   })
   await ask({ agents: 'all' })
 }
@@ -334,6 +335,33 @@ describe('a stop and what follows it', () => {
     expect(await late).toEqual({ id: 'one', account: 'Work', limit: { window: '5h', resetsAt: NOW + HOUR, next: 'Account 2' } })
   })
 
+  it('an agent whose transcript was not read in 1.5 s is answered with that, and not as one at no limit; read, with its limit (#6048)', async () => {
+    events.row(row())
+    let go = (): void => {}
+    look = () => new Promise<void>((resolve) => { go = resolve })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const late = ask()
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(await late).toEqual({ labels: true, cursor: 0, agents: [{ id: 'one', account: 'Work' }], events: [], unread: true })
+    vi.useRealTimers()
+    // The look ends, and only then the stop is told.
+    await stops()
+    go()
+    look = async () => {}
+    const next = await ask()
+    expect(next.agents).toEqual([{ id: 'one', account: 'Work', limit: { window: '5h', resetsAt: NOW + HOUR, next: 'Account 2' } }])
+    expect(next).not.toHaveProperty('unread')
+  })
+
+  it('nor is one whose transcript could not be read; one that was read, and all of them by memory, have no word of it (#6048)', async () => {
+    events.row(row())
+    look = async () => false
+    expect(await ask()).toEqual({ labels: true, cursor: 0, agents: [{ id: 'one', account: 'Work' }], events: [], unread: true })
+    expect(await ask({ agents: 'all' })).not.toHaveProperty('unread')
+    look = async () => {}
+    expect(await ask()).not.toHaveProperty('unread')
+  })
+
   it('the numbers never go back while a stop from before a restart is worked again', async () => {
     events.row(row())
     await stops()
@@ -569,6 +597,20 @@ describe('an ask with the last number', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('whose look took longer than 1.5 s says so only where it is not over by the answer (#6048)', async () => {
+    faked()
+    let go = (): void => {}
+    look = () => new Promise<void>((resolve) => { go = resolve })
+    const late = ask({ after: 0 })
+    await passes()
+    const never = ask({ after: 0 }), first = go
+    await passes()
+    await vi.advanceTimersByTimeAsync(1_500)
+    first()
+    await vi.advanceTimersByTimeAsync(23_500)
+    expect([await late, await never].map((answer) => answer.unread)).toEqual([undefined, true])
+  })
+
   it('whose connection closes leaves no timer, and its place is free, also while it looks', async () => {
     faked()
     for (const looks of [async () => {}, () => new Promise<void>(() => {})]) {
@@ -732,7 +774,7 @@ describe('the agents of an answer', () => {
     store = createAccountStore(join(root, 'data'), { now: () => now, home, env: async () => ({}) })
     events = createEvents({
       store, home, env: async () => ({}), now: () => now, log: () => {}, identity: () => ({ state: 'unknown' }), switcher: { state: () => null, by: () => null, waits: () => null },
-      candidates: async () => [], lookNow: async () => {},
+      candidates: async () => [], lookNow: async () => true,
     })
     events.row(row())
     await expect(ask()).rejects.toThrow('accounts.json could not be read')
