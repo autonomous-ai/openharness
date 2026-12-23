@@ -2,8 +2,9 @@
  * What a Codex thread runs now, as finished launch words for its restart (#6038): `-m <model>`, and
  * `-c model_reasoning_effort="<effort>"` when the thread names one. Codex 0.172.0 and 0.180.0 restore a thread's own model
  * and effort on a resume only when its launch names no model, provider or effort, and a model or an effort alone stops
- * that restore (the #6038 kit, on the stubs). So the answer gives both, or the model alone where the thread runs the
- * model's own default.
+ * that restore (the #6038 kit, on the stubs). So the answer gives both. A thread on the model's own default (a null
+ * effort) gets `-m` alone, so a top-level `model_reasoning_effort` in the home it restarts in applies, not that default:
+ * a stated limit (leader, #6038).
  *
  * The rule is the issue's table (comment 7990055176): the later of the last `turn_context` and the last
  * `thread_settings_applied` of this thread. A pick writes the second once the thread has had a turn, a turn writes the
