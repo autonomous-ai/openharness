@@ -31,6 +31,7 @@ class VoiceMicFab extends StatefulWidget {
     required this.voice,
     required this.session,
     this.working = false,
+    this.onResend,
   });
 
   final VoiceInputController voice;
@@ -38,6 +39,9 @@ class VoiceMicFab extends StatefulWidget {
 
   /// The agent is working — see [VoiceMicCore.working].
   final bool working;
+
+  /// Sends again what came back to this agent.
+  final VoidCallback? onResend;
 
   /// How long a landed send wears its tick before the mic is back at rest.
   static const Duration sentHold = Duration(milliseconds: 900);
@@ -50,18 +54,11 @@ class _VoiceMicFabState extends State<VoiceMicFab>
     with SingleTickerProviderStateMixin {
   VoiceInputController get voice => widget.voice;
 
-  VoiceMicAction get _action =>
-      voiceMicAction(voice, widget.session, resend: _resend);
-
-  /// No voice of its own to hold it: a send that fails puts the text back where it was
-  /// ([SentMessages.notSent]).
-  VoidCallback? get _resend {
-    final session = widget.session;
-    final text = returnedTo(session);
-    if (text == null) return null;
-    return () =>
-        unawaited((session.voiceDeliver ?? session.sendComposerText)(text));
-  }
+  VoiceMicAction get _action => voiceMicAction(
+    voice,
+    widget.session,
+    resend: returnedTo(widget.session) == null ? null : widget.onResend,
+  );
 
   /// Runs for [VoiceMicFab.sentHold] after a send lands; the tick shows while
   /// it does. A controller rather than a timer so the page settles when it ends
