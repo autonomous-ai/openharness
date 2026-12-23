@@ -834,6 +834,281 @@ void main() {
     },
   );
 
+  _run(
+    'a row dated in whole seconds, or not at all, still answers its message',
+    (app) {
+      int at(Duration elapsed) => _start.add(elapsed).millisecondsSinceEpoch;
+      void reply(
+        List<Map<String, Object?>> rows, {
+        Map<String, Object?>? lastAsk,
+        int? lastAt,
+      }) => app.read(
+        conversationEnd({
+          'now': app.now.millisecondsSinceEpoch,
+          'hasMore': true,
+          'rows': rows,
+          'lastAsk': lastAsk,
+          'lastAt': lastAt,
+        }, app.now),
+      );
+
+      app.after(400);
+      app.hear(app.send('one'), 'unknown');
+      app.after(1600);
+      reply([
+        {'turn': 1, 'at': at(Duration.zero), 'ask': 'one'},
+      ]);
+      expect(app.sent.returned('m', 'a'), isNull);
+
+      // The second before the send is over by then.
+      app.after(400);
+      app.hear(app.send('two'), 'unknown');
+      reply([
+        {'turn': 2, 'at': at(const Duration(seconds: 1)), 'ask': 'two'},
+      ]);
+      expect(app.sent.returned('m', 'a'), 'two');
+
+      // No row has a time: the last ask is as old as the conversation's last word.
+      const last = {'turn': 4, 'at': null, 'ask': 'four'};
+      for (final rows in [
+        [
+          {'turn': 3, 'at': null, 'ask': 'three'},
+          last,
+        ],
+        // A long turn leaves its ask above the rows.
+        [
+          {'turn': 5, 'at': null, 'ask': ''},
+        ],
+      ]) {
+        app.hear(app.send('four'), 'unknown');
+        app.after(1000);
+        reply(
+          rows,
+          lastAsk: last,
+          lastAt: app.now.millisecondsSinceEpoch - 100,
+        );
+        expect(app.sent.returned('m', 'a'), 'two');
+      }
+      // An ask before the last can't be placed.
+      app.hear(app.send('three'), 'unknown');
+      reply(
+        [
+          {'turn': 3, 'at': null, 'ask': 'three'},
+          last,
+        ],
+        lastAsk: last,
+        lastAt: app.now.millisecondsSinceEpoch,
+      );
+      expect(app.sent.returned('m', 'a'), 'two\n\nthree');
+    },
+  );
+
+  _run('sent again while the next is typed under it, it leaves the box', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    box.type('\n\nnext');
+    final again = app.send('one');
+    expect(box.text, 'next');
+    expect(app.line, isNull);
+    app.hear(again, 'refused', _words);
+    expect(box.text, 'one\n\nnext');
+    app.hear(app.send('one'), 'sent');
+    expect(box.text, 'next');
+  });
+
+  _run('what is sent leaves the box at once, and is back if it cannot go', (
+    app,
+  ) {
+    final box = _Box(app)..type('one');
+    final id = box.enter();
+    expect(box.text, '');
+    box.type('next');
+    app.sent.notSent(id);
+    expect(box.text, 'one\n\nnext');
+    // What became of it is heard first: it is there once, or not at all.
+    box.replace('two');
+    final sent = box.enter();
+    app.hear(sent, 'sent');
+    app.sent.notSent(sent);
+    expect(box.text, '');
+    box.replace('three');
+    final refused = box.enter();
+    app.hear(refused, 'refused', _words);
+    app.sent.notSent(refused);
+    expect(box.text, 'three');
+  });
+
+  _run('all of a box that is off the screen is sent from where it is', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    box
+      ..type('\n\nnext')
+      ..close();
+    final id = app.send('one\n\nnext');
+    expect(app.sent.box('m', 'a'), '');
+    expect(app.line, isNull);
+    app.sent.notSent(id);
+    expect(app.sent.box('m', 'a'), 'one\n\nnext');
+    expect(app.line, (text: _words, error: true));
+  });
+
+  _run('an error line stays with the text that is still back', (app) {
+    app.hear(app.send('one'), 'refused', _words);
+    final other = app.send('two');
+    expect(app.sent.returned('m', 'a'), 'one');
+    expect(app.line, (text: _words, error: true));
+    app.hear(other, 'sent');
+    expect(app.line, (text: _words, error: true));
+
+    // Sent again, the line goes with the text, and is back with it if it can't go.
+    final again = app.send('one');
+    expect(app.line, isNull);
+    app.sent.notSent(again);
+    expect(app.sent.returned('m', 'a'), 'one');
+    expect(app.line, (text: _words, error: true));
+  });
+
+  _run('a line whose text was changed goes with the next turn', (app) {
+    final box = _Box(app);
+    app.hear(box.send('one'), 'refused', _words);
+    box.type(' more');
+    expect(app.line, (text: _words, error: true));
+    app.sent.turnStarted('m', 'a');
+    expect(app.line, isNull);
+    expect(box.text, 'one more');
+  });
+
+  _run('words that it waits take what was given back out again', (app) {
+    const waits = 'It waits for the turn to end.';
+    final box = _Box(app);
+    final first = box.send('one'), second = box.send('two');
+    app.sent.reconnected('m');
+    app.read([]);
+    box.type('\n\nnext');
+    expect(box.text, 'one\n\ntwo\n\nnext');
+    app.after(3000);
+
+    // Harness has it: here too it would be sent twice.
+    app.hear(second, 'waiting', waits);
+    app.after(1);
+    expect(box.text, 'one\n\nnext');
+    app.hear(first, 'waiting', waits);
+    app.after(1);
+    expect(box.text, 'next');
+    expect(app.line, (text: '2 messages waiting', error: false));
+    app.hear(second, 'sent');
+    expect(app.line, (text: waits, error: false));
+    app.hear(first, 'refused', _words);
+    expect(box.text, 'one\n\nnext');
+    expect(app.line, (text: _words, error: true));
+
+    // What the person changed is theirs, and stays.
+    box.replace('');
+    final changed = box.send('three');
+    app.sent.reconnected('m');
+    app.read([]);
+    box.type(' more');
+    app.hear(changed, 'waiting', waits);
+    app.after(3000);
+    expect(box.text, 'three more');
+    expect(app.line, (text: waits, error: false));
+    app.hear(changed, 'refused', _words);
+    expect(box.text, 'three more');
+    expect(app.line, (text: _words, error: true));
+  });
+
+  _run('sent wins over a refusal, and what has gone is not read for again', (
+    app,
+  ) {
+    final box = _Box(app);
+    final refused = box.send('one');
+    app.hear(refused, 'refused', _words);
+    expect(box.text, 'one');
+    app.hear(refused, 'sent');
+    expect(box.text, '');
+    expect(app.line, isNull);
+
+    final found = box.send('two');
+    app.sent.reconnected('m');
+    app.read([app.asked('two')]);
+    app.sent.reconnected('m');
+    app.hear(found, 'unknown', _words);
+    expect(app.reads, hasLength(1));
+    expect(box.text, '');
+    expect(app.line, isNull);
+  });
+
+  _run("left in the agent's prompt is said, though its text was deleted", (
+    app,
+  ) {
+    final box = _Box(app);
+    String deleted(String text) {
+      final id = box.send(text);
+      app.sent.reconnected('m');
+      app.read([]);
+      expect(box.text, text);
+      box.replace('');
+      expect(app.line, isNull);
+      return id;
+    }
+
+    app.hear(deleted('one'), 'in_prompt', _words);
+    expect(app.line, (text: _words, error: true));
+    expect(box.text, '');
+    // A refusal is about text they are done with.
+    app.sent.turnStarted('m', 'a');
+    app.hear(deleted('two'), 'refused', _words);
+    expect(app.line, isNull);
+    expect(box.text, '');
+  });
+
+  _run('the line of one heard as sent is its own, whichever was sent first', (
+    app,
+  ) {
+    final box = _Box(app);
+    final first = box.send('go on'), second = box.send('go on');
+    app.after(1000);
+    app.hear(second, 'sent');
+    app.hear(first, 'unknown');
+    app.read([app.asked('go on')]);
+    expect(box.text, 'go on');
+  });
+
+  _run('the same words before and after a /clear', (app) {
+    final box = _Box(app);
+    app.hear(box.send('continue'), 'sent');
+    // Harness is sure of it late.
+    box.send('/clear');
+    app.after(1000);
+    app.hear(box.send('continue'), 'unknown');
+    app.after(1000);
+    app.read(
+      conversationEnd({
+        'now': app.now.millisecondsSinceEpoch,
+        'hasMore': false,
+        'rows': [
+          {'turn': 0, 'at': app.now.millisecondsSinceEpoch, 'ask': 'continue'},
+        ],
+      }, app.now),
+    );
+    expect(box.text, '');
+    expect(app.line, isNull);
+  });
+
+  _run(
+    "a send that fails leaves the text, the person's own on an older computer",
+    (app) {
+      app.answers = false;
+      final box = _Box(app)..type('one');
+      final id = box.enter();
+      expect(box.text, '');
+      app.sent.notSent(id);
+      expect(box.text, 'one');
+      expect(app.sent.returned('m', 'a'), isNull);
+      expect(app.line, isNull);
+    },
+  );
+
   _run('typing rebuilds nothing', (app) {
     final box = _Box(app);
     app.hear(box.send('one'), 'refused', _words);

@@ -22,6 +22,7 @@ import 'package:harness/widgets/terminal_composer.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
+import 'package:xterm/xterm.dart' show TerminalKey;
 
 typedef _Json = Map<String, dynamic>;
 
@@ -262,11 +263,14 @@ class _Desk {
         return true;
       },
       sendBinary: (frame) async {
-        if (frame.kind == TerminalBinaryKind.pasteFile) {
+        final pasted = switch (frame.kind) {
+          TerminalBinaryKind.pasteFile => 'terminal_paste_file_result',
+          TerminalBinaryKind.imagePaste => 'terminal_paste_image_result',
+          _ => null,
+        };
+        if (pasted != null) {
           scheduleMicrotask(
-            () => session.handleFrame('terminal_paste_file_result', {
-              'streamId': frame.streamId,
-            }),
+            () => session.handleFrame(pasted, {'streamId': frame.streamId}),
           );
         }
         return true;
@@ -928,6 +932,57 @@ void main() {
     await desk.event('turn_started', 'a1', const {});
     desk.expectNoLine();
     expect(desk.box, 'next');
+    await desk.close();
+  });
+
+  testWidgets('a box this computer opened closes once it is emptied', (
+    tester,
+  ) async {
+    final desk = _Desk(tester, local: true);
+    await desk.open(boxOpen: false);
+    await desk.session.sendComposerText(_text);
+    await desk.outcome(desk.sent.single, 'in_prompt', _inPrompt);
+    await desk.type('next');
+    await desk.event('turn_started', 'a1', const {});
+    desk.expectNoLine();
+
+    await desk.type('');
+    expect(find.byType(TerminalComposer), findsNothing);
+    await desk.close();
+  });
+
+  testWidgets('a message with a picture is found by its text', (tester) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    Future<void> lost(String asked) async {
+      final message = await desk.send(_text);
+      desk.computer.conversation.add((ask: asked, ago: Duration.zero));
+      await desk.outcome(message, 'unknown', _unsure);
+    }
+
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    expect(await desk.session.pasteImage(bytes), isTrue);
+    await lost('[Image #1] $_text');
+    desk.expectNoLine();
+    expect(desk.box, '');
+
+    // A file dropped on this computer's own pane is its path.
+    expect(await desk.session.pasteText('/tmp/shot.png'), isTrue);
+    await lost('/tmp/shot.png $_text');
+    desk.expectNoLine();
+    expect(desk.box, '');
+
+    // Nothing went with this one: that line is another app's.
+    await lost('[Image #1] $_text');
+    desk.expectLine(_unsure);
+    expect(desk.box, _text);
+
+    // Nor with one sent after a line typed in the terminal took the picture.
+    await desk.type('');
+    expect(await desk.session.pasteFile('notes.md', bytes), isTrue);
+    desk.session.terminal.keyInput(TerminalKey.enter);
+    await lost('/tmp/notes.md $_text');
+    expect(desk.box, _text);
     await desk.close();
   });
 

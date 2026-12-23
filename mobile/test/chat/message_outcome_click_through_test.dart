@@ -704,6 +704,25 @@ void main() {
       },
     );
 
+    testWidgets(
+      'refused while the next is spoken: its line stays, and the mic still has it',
+      (tester) async {
+        final phone = await open(tester, chat: false);
+        await phone.speak('one');
+        await tester.pump(const Duration(seconds: 1));
+        phone._voice.stt.replies.add('two');
+        await tester.tap(_mic);
+        await tester.pump();
+        await phone.outcome('refused', words: _refused);
+        await tester.tap(_mic);
+        await frames(tester);
+        expect(phone.sentTexts, ['one', 'two']);
+        expect(phone.said, [_refused]);
+        expect(phone.micFace, VoiceMicFace.retry);
+        await phone.close();
+      },
+    );
+
     testWidgets('a first task refused', (tester) async {
       final phone = await open(tester, chat: false, firstTask: true);
       await tester.tap(find.byKey(FirstSessionSuggestion.sendKey));

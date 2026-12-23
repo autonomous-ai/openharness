@@ -629,6 +629,102 @@ void main() {
       });
     }
 
+    for (final (meanwhile, box, act, sends, left)
+        in <(String, String, _Step, List<String>, String)>[
+          (
+            'the next typed under it stays',
+            'one',
+            (sending) => sending.type('one\n\nnext'),
+            ['one'],
+            'next',
+          ),
+          (
+            'in the terminal view by then: all of the box goes',
+            'one\n\nnext',
+            (sending) => sending.showsChat(false),
+            ['one\n\nnext'],
+            '',
+          ),
+          (
+            'its first copy had gone: it is not sent again',
+            'one',
+            (sending) => sending.event('message_outcome', {
+              'messageId': sending.messages.single['messageId'],
+              'state': 'sent',
+            }),
+            [],
+            '',
+          ),
+          (
+            'its first copy waits: it is not sent again',
+            'one\n\nnext',
+            (sending) => sending.event('message_outcome', {
+              'messageId': sending.messages.single['messageId'],
+              'state': 'waiting',
+              'message': _refused,
+            }),
+            [],
+            'next',
+          ),
+        ]) {
+      testWidgets('Send takes the terminal back first; $meanwhile', (
+        tester,
+      ) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await sending.event('node_status', {'online': false});
+        await sending.event('node_status', {'online': true});
+        expect(sending.boxText, 'one');
+        await sending.type(box);
+
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        expect(sending.boxText, box, reason: 'it has not gone yet');
+        await act(sending);
+        expect(sending.messages, hasLength(1));
+
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect([
+          for (final message in sending.messages.skip(1)) message['content'],
+        ], sends);
+        expect(find.text('✗ not sent'), findsNothing);
+        await sending.showsChat(true);
+        expect(sending.boxText, left);
+        await sending.close();
+      });
+    }
+
+    testWidgets(
+      'a terminal that does not come back leaves the text in its box, out of sight or not',
+      (tester) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await sending.send('one');
+        await sending.showsChat(false);
+        await tester.pump(const Duration(seconds: 3));
+        // Back in Chat, a second tap in that wait sends nothing more.
+        await sending.showsChat(true);
+        expect(sending.boxText, 'one');
+        await tester.tap(find.byTooltip('Send'));
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(sending.messages, isEmpty);
+        expect(sending.boxText, 'one');
+
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect(sending.messages, isEmpty);
+        await sending.close();
+      },
+    );
+
     testWidgets('what came back and answers the open question goes with it', (
       tester,
     ) async {
