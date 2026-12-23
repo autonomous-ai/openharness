@@ -43,6 +43,8 @@ export interface FoldersDeps {
   start?: StartEngine
   logoutMs?: number
   signOutMs?: number
+  /** Where Claude Code keeps a sign-in: a Mac's keychain, or a file in its folder. */
+  platform?: NodeJS.Platform
   /** How each add and each remove ended, once each: a repeat that [once] merges, or of a [creationId] made before, is none. */
   addEnded?: (engine: AccountEngine, end: AddEnd) => void
   removeEnded?: (engine: AccountEngine, end: RemoveEnd) => void
@@ -66,6 +68,10 @@ export interface Folders {
   /** Takes the account [id] and its folder away, when `Add account` made it, nobody is signed in there, no sign-in runs
    *  there and none of [rows] uses it. Else it stays as it is, and may be asked for again. */
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
+  /** Takes the account [id], being added, away with its folder: its sign-in was another added account's login (#5899). It
+   *  is signed out there first, and the links in its folder go, never what they lead to. False: it stays, as one that is
+   *  not being added, or whose sign-out failed. */
+  takeTwin(id: string): Promise<boolean>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
   /** Once a start: a folder of the person's that is on the list leaves it, and each Claude Code account gets the person's
@@ -91,7 +97,7 @@ type Removed = { ok: true; stays: Stays[] } | { error: 'IN_USE'; agents: string[
 
 export function createFolders({
   store, door, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
-  signOutMs = SIGN_OUT_MS, addEnded = () => {}, removeEnded = () => {}, statusEndedByHarness,
+  signOutMs = SIGN_OUT_MS, platform = process.platform, addEnded = () => {}, removeEnded = () => {}, statusEndedByHarness,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
   const making = new Map<string, Promise<Made>>(), removing = new Map<string, Promise<object>>()
@@ -178,8 +184,11 @@ export function createFolders({
     settingUp.delete(account.id)
   }
 
-  /** Signs [id] out under its folder. True: nobody is signed in there, and no sign-in runs that could change it. */
-  async function signOut(id: string, engine: AccountEngine): Promise<boolean> {
+  /** Signs [id] out under its folder. True: nobody is signed in there, and no sign-in runs that could change it. A [twin]'s
+   *  sign-in, a login another added account has (#5899): Codex's own logout revokes that sign-in alone, and its twin stays
+   *  in (Codex 0.175, 2026-12-22). Claude Code's, not yet seen so, goes from this computer alone where it can: a file in
+   *  the folder, which goes with it. In a Mac's keychain only its own logout clears it. */
+  async function signOut(id: string, engine: AccountEngine, twin: boolean): Promise<boolean> {
     try {
       // One that waits at its page goes on for 15 minutes, and its browser would sign the folder in again.
       await door.endSignIn(id)
@@ -191,6 +200,10 @@ export function createFolders({
       const account = find(id)
       const [there, standard] = await Promise.all([account ? see(account.home) : null, see(defaultFolder(engine, launch))])
       if (!account?.made || !there || standard && isOne(standard, there)) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
+      if (twin && engine === 'claude' && platform !== 'darwin') {
+        await door.endSignIn(id)
+        return true
+      }
       const run = engineRunner({ engine, bin: engineBin(engine), env: under(account, launch), cwd: home, maxBytes: OUTPUT_MAX, dataDir, log }, { start })
       const answer = await run(LOGOUT[engine], logoutMs)
       // What the logout says is not taken. But with a key set, in the shell or in the folder's settings, an engine is never
@@ -211,10 +224,10 @@ export function createFolders({
 
   /** [signOut], answered in its time. One that takes longer goes on by itself, and its account is on the list still, signed
    *  out or not. */
-  async function signedOut(id: string, engine: AccountEngine): Promise<boolean> {
+  async function signedOut(id: string, engine: AccountEngine, twin = false): Promise<boolean> {
     const over = new AbortController()
     const late = delay(signOutMs, 'late' as const, { signal: over.signal }).catch(() => false)
-    const answer = await Promise.race([signOut(id, engine), late])
+    const answer = await Promise.race([signOut(id, engine, twin), late])
     over.abort()
     if (answer === 'late') log(`[accounts] ${engine} sign-out failed · not over in its time`)
     return answer === true
@@ -272,6 +285,27 @@ export function createFolders({
     } catch (error) { log(`[accounts] ${account.engine} folder not taken away · ${errorKind(error)}`) }
   }
 
+  async function takeTwinOne(id: string): Promise<boolean> {
+    await store.look()
+    const account = find(id)
+    if (!account?.adding) return false
+    await settingUp.get(id)
+    try {
+      if (await isThere(account.home) && !await signedOut(id, account.engine, true)) {
+        log(`[accounts] ${account.engine} folder not taken away · already added, not signed out`)
+        return false
+      }
+      await takeAway(account.home)
+      await store.forget(id)
+      await forgetSetup(account)
+      log(`[accounts] ${account.engine} folder taken away · already added`)
+      return true
+    } catch (error) {
+      log(`[accounts] ${account.engine} folder not taken away · ${errorKind(error)}`)
+      return false
+    }
+  }
+
   /** Why [account]'s folder stays. Null: it is the one that was made, and it is sure that nobody is in it. */
   async function whyKept(account: Added, rows: readonly AgentView[]): Promise<string | null> {
     if ((await rowsOn(account, rows)).length) return 'an agent uses it'
@@ -297,6 +331,7 @@ export function createFolders({
       once(removing, id, () => removeOne(id, rows, leave)) as Promise<Removed | L>,
     // In turn with those that are made: one may be given the same folder again.
     takeUnused: (id, rows) => inTurn(() => takeUnusedOne(id, rows)),
+    takeTwin: (id) => inTurn(() => takeTwinOne(id)),
     isLeaving: (id) => removing.has(id),
     setUpAll,
   }

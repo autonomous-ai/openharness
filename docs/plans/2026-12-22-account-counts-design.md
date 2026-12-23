@@ -32,7 +32,7 @@ Each count is one product usage metric name, a fixed string, with a per-day tota
 | Action | Name | Engine | How it ended |
 |---|---|---|---|
 | Add | `account_add_<engine>_<end>` | `claude`, `codex` | `ok`, `too_many`, `failed` |
-| Sign in | `account_sign_in_<engine>_<end>` | `claude`, `codex` | `done`, `failed`, `refused`, `expired`, `cancelled`, `not_started` |
+| Sign in | `account_sign_in_<engine>_<end>` | `claude`, `codex` | `done`, `failed`, `refused`, `expired`, `cancelled`, `not_started`, `already_added` (#5899: a login another added account has) |
 | Remove | `account_remove_<engine>_<end>` | `claude`, `codex` | `ok`, `in_use`, `failed` |
 
 24 names, written out in the contract as `PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS` (no name built at run time), spread
