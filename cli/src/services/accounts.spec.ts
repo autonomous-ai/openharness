@@ -181,7 +181,7 @@ const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', agents: them })
 const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
   toDefault: async () => 'done',
-  moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
+  moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => null, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
   restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', interrupt: async () => 'rejected',
@@ -745,8 +745,9 @@ describe('the account an agent is on', () => {
       expect(await on(service)).toEqual({ error: 'NOT_ANSWERING' })
       expect(await on(service, 'a2')).toEqual({ agentId: 'a2', account: idOf('claude default') })
     } finally { await answers() }
-    // The start's look at each account's history can meet that disk too, at its own time (folders.ts).
-    expect(logged.filter((line) => !line.includes(' setup '))).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
+    // The start's look at each account's history can meet that disk too, at its own time (folders.ts). That it was given up on
+    // is another line, of whichever asked it.
+    expect(logged.filter((line) => !line.includes(' setup ') && !line.includes('disk given up on'))).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
     expect(await on(service)).toEqual({ agentId: 'a1', account: idOf('work') })
   }, 15_000)
 
@@ -1585,7 +1586,7 @@ describe('an account removed, with agents on it', () => {
 
   it.each<[string, Look, Json]>([
     ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'working' }],
-    ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'working' }],
+    ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'asks' }],
     ['with unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
   ])('a running one %s stops it, named, and nothing changes: not the stopped ones either', async (_, look, said) => {
     const row = onWork('one', { active: true })
@@ -1701,18 +1702,25 @@ describe('an account removed, with agents on it', () => {
     go()
   })
 
-  it.each<[string, Look, string]>([
+  it.each<[string, Look | Error, string]>([
     ['began a turn, and waits for its end', { state: 'working', dialog: null, commands: 0 }, 'working'],
+    ['asks, and waits for its answer (#6023)', { state: 'asks', dialog: null, commands: 0 }, 'asks'],
+    ["waits, and can't be looked at by then", new Error('planted'), 'working'],
     ['is still being restarted', IDLE, 'unsure'],
   ])('one whose switch is not over in 2 minutes stops it: it %s', async (_, after, why) => {
-    let clock = Date.now()
+    let clock = Date.now(), reads = 0
     const first = onWork('one', { active: true }), second = onWork('second', { active: true })
     service = started({
       now: () => clock, rows: async () => all,
       door: {
         ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, signInStands: async () => 'none', endSignIn: async () => {},
         // The second is idle as it is checked, and then as its own switch says.
-        look: async ({ agentId }) => agentId === 'second' && restarts.length ? after : IDLE,
+        look: async ({ agentId }) => {
+          if (agentId !== 'second' || !restarts.length) return IDLE
+          // It works as its switch comes to it, and is read once more for why it waits.
+          if (after instanceof Error && reads++) throw after
+          return after instanceof Error ? { ...IDLE, state: 'working' } : after
+        },
         settled: async () => IDLE,
         restart: async ({ row, home: to, sessionId }) => {
           restarts.push([row.agentId, to])
@@ -2768,6 +2776,7 @@ describe('an agent that stops at its limit', () => {
       // And by why it was refused, the same names on every engine and for whoever asked (#5993).
       it.each<[string, string, string, () => void]>([
         ['refused', 'refused', 'draft', () => { doing = { ...IDLE, state: 'draft' } }],
+        ['refused as it asks (#6023)', 'refused', 'asks', () => { doing = { ...IDLE, state: 'asks', dialog: 'permission' } }],
         ['refused for nothing read', 'refused', 'not_ready', () => { doing = { ...IDLE, state: 'unknown' } }],
         ['went back', 'went_back', 'went_back', () => { instead = [async () => { moves(join(places(), 'work')); return { ran: 'old', sessionId: SESSION } }] }],
         ['the lab refused it', 'server_refused', 'lab_refused', () => {
@@ -2780,6 +2789,16 @@ describe('an agent that stops at its limit', () => {
         await soon(() => expect(last()).toMatchObject({ show: 'refused', why }))
         await soon(() => expect(ends()).toEqual([`account_switch_claude_tap_${end}`, `account_switch_refused_${why}`]))
         for (const metric of ends()) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
+      })
+
+      it('at a limit menu that no form knows: the menu once more, by one fixed name (#6023)', async () => {
+        const asks = async (): Promise<Look> => ({ ...IDLE, state: 'asks' })
+        const id = await offeredOne({ door: door({ closeLimitMenu: async () => 'unknown', look: asks, settled: asks }) })
+        await pick({ stop: id, action: 'switch', to: idOf('spare') })
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'asks' }))
+        await soon(() => expect(ends()).toHaveLength(2))
+        expect(counted.filter((metric) => metric.includes('limit_menu'))).toEqual(['account_limit_menu_unknown'])
+        expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain('account_limit_menu_unknown')
       })
 
       it('a second tap while it is under way, a stale one and a Wait count nothing', async () => {
