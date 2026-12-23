@@ -269,18 +269,28 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const waits = (id: string): number => switcher.state(id)?.show === 'waiting' ? 0 : 1
     turns.follow([...[...switched].reverse().sort((a, b) => waits(a) - waits(b)), ...markedAgents.filter((id) => !switched.has(id))])
   }
-  /** Which agents are on a marked account, looked at again as an agent runs or a mark comes or goes. One at a time. */
-  let looking = Promise.resolve()
+  /** Which agents are on a marked account, looked at again as an agent runs or a mark comes or goes. A mark can stand for 30
+   *  days, and each agent that runs asks: one look is under way at a time, and those asked for meanwhile are one more. */
+  let looking = false, again = false
   function onMarked(): void {
-    looking = looking.then(async () => {
-      const marks = store.needsSignIn('claude')
-      const on = marks.size ? [...running.values()].filter(({ engine }) => engine === 'claude') : []
-      const accounts = store.list('claude'), found = await Promise.all(on.map((row) => accountOf(row, accounts, { home, env })))
-      const next = on.filter((_, i) => marks.has(found[i]?.id ?? '')).map(({ agentId }) => agentId)
-      if (next.join() === markedAgents.join()) return
-      markedAgents = next
-      follow()
-    }).catch((error: unknown) => { log(`marked agents not looked at · ${errorKind(error)}`) })
+    if (looking) { again = true; return }
+    looking = true
+    void (async () => {
+      do {
+        again = false
+        await lookAtMarked().catch((error: unknown) => { log(`marked agents not looked at · ${errorKind(error)}`) })
+      } while (again)
+      looking = false
+    })()
+  }
+  async function lookAtMarked(): Promise<void> {
+    const marks = store.needsSignIn('claude')
+    const on = marks.size ? [...running.values()].filter(({ engine }) => engine === 'claude') : []
+    const accounts = store.list('claude'), found = await Promise.all(on.map((row) => accountOf(row, accounts, { home, env })))
+    const next = on.filter((_, i) => marks.has(found[i]?.id ?? '')).map(({ agentId }) => agentId)
+    if (next.join() === markedAgents.join()) return
+    markedAgents = next
+    follow()
   }
   const turns = createTurnWatch({
     open: local, log: (line) => { console.log(line) },

@@ -35,7 +35,19 @@ import { limitsHandler, openDevicesListener } from './devicesListener.js'
 /** What the service starts with when it is given no parts: no engine is run here, no shell, and no daemon is asked. */
 const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0, elsewhere: async (): Promise<boolean | null> => false, settingPorts: [] as number[],
   /** Codex's own status read, which a case may stand in for. */
-  codex: undefined as ((deps?: { statusEndedByHarness?: () => void }) => Promise<boolean | null>) | undefined }))
+  codex: undefined as ((deps?: { statusEndedByHarness?: () => void }) => Promise<boolean | null>) | undefined,
+  /** Of each look over the agents on marked accounts, which agents it looked for; and a wait a case may put before each look
+   *  (#6030). */
+  looked: [] as string[], beforeLook: null as ((agentId: string) => Promise<void>) | null }))
+vi.mock('../accounts/choices.js', async (original) => {
+  const choices = await original<typeof import('../accounts/choices.js')>()
+  return { ...choices, accountOf: async (...args: Parameters<typeof choices.accountOf>) => {
+    // The look over the agents on marked accounts, apart from each agent's own: what joins those looks is pinned by it.
+    if (new Error().stack?.includes('lookAtMarked')) real.looked.push(args[0].agentId)
+    await real.beforeLook?.(args[0].agentId)
+    return choices.accountOf(...args)
+  } }
+})
 vi.mock('node:fs/promises', async (original) => (await import('../testing/silentDisk.js')).withSilentDisk(await original()))
 /** What the services ask of a disk and have no answer to yet. */
 const questions = vi.hoisted(() => new Set<Promise<unknown>>())
@@ -133,7 +145,7 @@ beforeEach(() => {
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
   own = { over: false, late: 0, thrown: 0 }
   turns = NONE_FOLLOWED
-  now = NOW; switchOn = false; settingAsks = 0; settingWrites = []; writeRefusal = null; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
+  now = NOW; switchOn = false; settingAsks = 0; settingWrites = []; writeRefusal = null; logged = []; counted = []; real.elsewhere = async () => false; real.looked = []; real.beforeLook = null; people = {}; usage = {}; asked = []; usageAsked = []; stands = 'none'
   other = { sent: [], answer: null }
   for (const level of LEVELS) vi.spyOn(console, level).mockImplementation((...line) => { if (!isLate()) logged.push(line.map(String).join(' ')) })
 })
@@ -1951,6 +1963,30 @@ describe('an account whose login no longer works here (#6030)', () => {
     turns.end('two')
     await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
     await vi.waitFor(() => { expect(closed).toBe(1) })
+  })
+
+  // A mark can stand for 30 days, and every agent that runs meanwhile asks for a look: they are joined, one under way and one
+  // waiting at most, however many ask.
+  it('looks at the agents on it one look at a time, with one more at most however many run meanwhile', async () => {
+    const at = (agentId: string, folder: string) => ({ agentId, engine: 'claude', sessionId: `00000000-0000-4000-8000-0000000000${agentId.length}0`, claudeHome: join(places(), folder),
+      transcriptPath: null, model: null, registeredAt: 1, active: true, frameEpoch: 'core:1' }) as AgentView
+    const two = at('two', 'spare'), three = at('three', 'work')
+    await kept().loginExpired('claude', idOf('spare'), 'agent-9', null)
+    let open!: () => void
+    const held = new Promise<void>((resolve) => { open = resolve })
+    const service = started({ rows: async () => [two, three] })
+    // Its marks read, so that the look the start asks for is behind it.
+    await list(service)
+    await settled()
+    real.beforeLook = (agentId) => agentId === 'two' ? held : Promise.resolve()
+    service.tell({ kind: 'running', session: two })
+    await vi.waitFor(() => { expect(real.looked).toEqual(['two']) })
+    for (let i = 0; i < 10; i++) service.tell({ kind: 'running', session: three })
+    await settled()
+    open()
+    await vi.waitFor(() => { expect(turns.agentIds).toEqual(['two']) })
+    await settled()
+    expect(real.looked.filter((agentId) => agentId === 'two')).toHaveLength(2)
   })
 
   // With no mark, or another account's, nobody more than today: no agent of this case was switched, so none.
