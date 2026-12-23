@@ -6,6 +6,7 @@ import { createSessionNormalizers } from '../transcripts/normalizers.js'
 import { noOtherStreams } from '../../testing/otherStreams.js'
 import { createTurnHooks, FIRST_STOP_MS, HOOK_SILENCE_MS, HOOKS_KEPT, STOP_HOOK_GRACE_MS, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX, type TurnHookDeps } from './turnHooks.js'
 import { engineHooks } from '../../engines/hooks.js'
+import { STOP_RULES } from '../../engines/otherEngines.js'
 import { live as codexLive } from '../../engines/codex/live.js'
 import type { HookTurnContext } from '../../engines/facets/hooks.js'
 import type { LiveEvent } from '../../engines/kit/events.js'
@@ -44,8 +45,8 @@ function setup(engine: string, over: Partial<TurnHookDeps> = {}) {
     emit: vi.fn(),
     drain: vi.fn(async () => {}),
     announceTurnAborted: vi.fn(),
-    armAgyIdleWatch: vi.fn(),
-    clearAgyIdleWatch: vi.fn(),
+    armWaitWatch: vi.fn(),
+    clearWaitWatch: vi.fn(),
     mirror: { noteEngineStopped: vi.fn() },
     turnActivity: { withdraw: vi.fn() },
     tell: vi.fn(),
@@ -343,15 +344,15 @@ describe('turn hooks', () => {
       })
     }
 
-    it('agy: a Stop that waits for sub-agents arms the backstop and closes nothing; any other clears it', async () => {
+    it('agy: a Stop that says it still waits arms the watch agy declares and closes nothing; any other clears it', async () => {
       const run = setup('agy')
       put(run, engineState())
       run.hooks.onTurnStop({ sessionId: 's1', status: 'waiting' })
-      expect(run.deps.armAgyIdleWatch).toHaveBeenCalledWith('s1')
+      expect(run.deps.armWaitWatch).toHaveBeenCalledWith('s1', STOP_RULES.agy!.backstop)
       expect(run.deps.drain).not.toHaveBeenCalled()
       vi.spyOn(console, 'log').mockImplementation(() => {})
       run.hooks.onTurnStop({ sessionId: 's1' })
-      expect(run.deps.clearAgyIdleWatch).toHaveBeenCalledWith('s1')
+      expect(run.deps.clearWaitWatch).toHaveBeenCalledWith('s1')
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
       expect(run.deps.emit).toHaveBeenCalledWith('s1', END)
     })

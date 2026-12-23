@@ -48,7 +48,7 @@ function build() {
   const forgetSession = createForgetSession({
     registry: { resolve: () => t.session, bySession: () => undefined }, input, deviceInput, syncRecapPool: () => {}, forgetAttach: () => {},
     normalizers: nothing, turnStartedAt: nothing, neverFoldedHistory: nothing, replayedFirstTurn: nothing, runtimeProfiles: nothing,
-    watcher: nothing, mirror: nothing, cursorDiscovery: nothing, clearAgyIdleWatch: () => {}, stopHeartbeat: () => {},
+    watcher: nothing, mirror: nothing, cursorDiscovery: nothing, clearWaitWatch: () => {}, stopHeartbeat: () => {},
   } as unknown as ForgetDeps)
   /** The engine's hook names its new conversation: the row is in it, then the old one is let go (core/agents/bind.ts). */
   const rebound = async (): Promise<void> => {

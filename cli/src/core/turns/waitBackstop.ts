@@ -1,0 +1,88 @@
+/**
+ * Close a turn whose final `Stop` never came, after a Stop that said its engine still waits.
+ *
+ * agy says `fullyIdle: false` when it waits on its own work: a timer it set, a command in the background, its
+ * sub-agents. It wakes itself and sends one more Stop with `fullyIdle: true` at the real end: measured on 1.6.3 for each
+ * of these (#6051). But one measured run finished its sub-agents, wrote its summary, and sent nothing further; the turn
+ * stayed open with no recap. The pane is the only other place the answer exists, so a waiting Stop arms a watch of it,
+ * which the engine declares (engines/otherEngines.ts `WaitWatch`, agy's in engines/agy/contract.ts):
+ *
+ *  - while the pane shows something running, the turn stays open, however long: closing a waiting turn after a fixed
+ *    time told a finish while a timer or a long command still ran, which is what #6051 is about. The check slows once
+ *    the watch is `slowAfterMs` old, and every waiting Stop (each wake ends in one) starts it over;
+ *  - a pane idle with nothing running is the final Stop that never came: the turn closes;
+ *  - a pane that reads neither (unreadable, or an unknown footer) closes the turn once it has read so for `limitMs`.
+ *
+ * Any real Stop clears the watch first. Its close is the worker's (core/engines/otherStreams.ts), which the core makes
+ * itself when the worker does not answer. Nothing here is any engine's own: what to read is the engine's declaration.
+ */
+import { errorKind, sid } from '../../lib/log.js'
+import type { LiveEvent } from '../../engines/kit/events.js'
+import type { WaitWatch } from '../../engines/otherEngines.js'
+import type { RegisteredSession } from '../../lib/registry.js'
+import type { OtherStreams } from '../engines/otherStreams.js'
+
+export interface WaitBackstopDeps {
+  streams: Pick<OtherStreams, 'get' | 'close'>
+  bySession: (sessionId: string) => RegisteredSession | undefined
+  captureTerminal: (target: string, historyLines?: number) => Promise<string | null>
+  /** Read what the transcript has that the tail has not delivered yet (Watcher.pollSession). */
+  drain: (sessionId: string) => Promise<void>
+  emit: (sessionId: string, events: LiveEvent[]) => void
+}
+
+interface Watch { rule: WaitWatch; armedAt: number; timer?: NodeJS.Timeout; neitherSince?: number }
+
+export function createWaitBackstop({ streams, bySession, captureTerminal, drain, emit }: WaitBackstopDeps) {
+  const watches = new Map<string, Watch>()
+
+  const clearWaitWatch = (sessionId: string): void => {
+    const watch = watches.get(sessionId)
+    if (!watch) return
+    clearTimeout(watch.timer)
+    watches.delete(sessionId)
+  }
+
+  const close = async (sessionId: string, watch: Watch, why: string): Promise<void> => {
+    const stream = streams.get(sessionId)
+    await drain(sessionId)
+    if (watches.get(sessionId) !== watch || streams.get(sessionId) !== stream || !stream?.turnOpen) return
+    watches.delete(sessionId)
+    console.log(`[turn] ${sid(sessionId)} closed by its wait watch · ${bySession(sessionId)?.engine} · ${why}`)
+    emit(sessionId, await streams.close(sessionId, {}))
+  }
+
+  const check = async (sessionId: string, watch: Watch): Promise<void> => {
+    const entry = bySession(sessionId)
+    if (!streams.get(sessionId)?.turnOpen || !entry) { watches.delete(sessionId); return }
+    const capture = await captureTerminal(entry.agentId, watch.rule.lines)
+    // A newer waiting Stop, or a real one, came while the pane was read: that one decides.
+    if (watches.get(sessionId) !== watch) return
+    if (capture !== null && watch.rule.runs(capture)) { watch.neitherSince = undefined; next(sessionId, watch); return }
+    if (capture !== null && watch.rule.idle(capture)) { await close(sessionId, watch, 'no final Stop arrived'); return }
+    const now = Date.now()
+    watch.neitherSince ??= now
+    if (now - watch.neitherSince >= watch.rule.limitMs) { await close(sessionId, watch, 'at the wait limit'); return }
+    next(sessionId, watch)
+  }
+
+  const next = (sessionId: string, watch: Watch): void => {
+    const slow = Date.now() - watch.armedAt >= watch.rule.slowAfterMs
+    watch.timer = setTimeout(() => {
+      check(sessionId, watch).catch((err) => {
+        if (watches.get(sessionId) === watch) watches.delete(sessionId)
+        console.error('[turn] wait watch failed:', errorKind(err))
+      })
+    }, slow ? watch.rule.slowEveryMs : watch.rule.everyMs)
+    watch.timer.unref?.()
+  }
+
+  /** A Stop said the engine still waits: watch its pane afresh. */
+  const armWaitWatch = (sessionId: string, rule: WaitWatch): void => {
+    clearWaitWatch(sessionId)
+    const watch: Watch = { rule, armedAt: Date.now() }
+    watches.set(sessionId, watch)
+    next(sessionId, watch)
+  }
+  return { clearWaitWatch, armWaitWatch }
+}
