@@ -164,6 +164,25 @@ class AccountsController extends ChangeNotifier {
           .fold(engine, (shown, change) => change.on(shown, machineId)),
   ];
 
+  /// Whether [machineId] switches its agents of [engine] to another account in their own conversation
+  /// ([EngineAccounts.switchesAgents]). Before its list is read, Claude Code's do and Codex's don't.
+  bool switchesAgents(String machineId, AccountEngine engine) =>
+      of(machineId)
+          .where((each) => each.engine == engine)
+          .firstOrNull
+          ?.switchesAgents ??
+      engine == AccountEngine.claude;
+
+  /// Reads [machineId]'s list, which no page may want, for whether its Codex agents switch (#5982): their cards offer no
+  /// switch until it says so.
+  Future<void> _readSwitches(String machineId) async {
+    if (_disposed || !_computers().contains(machineId) || !_canAsk(machineId)) {
+      return;
+    }
+    final computer = _lists.putIfAbsent(machineId, _Computer.new);
+    await (computer.reading ??= _read(machineId, computer, null));
+  }
+
   /// The account's newest reading, whichever computer took it. With no key it is only known to be itself.
   AccountUsage? usageOf(EngineAccount account) => account.key == null
       ? account.usage
@@ -736,6 +755,10 @@ class AccountsController extends ChangeNotifier {
     notifyListeners();
     unawaited(_readLeft(machineId));
     unawaited(_readChoices(machineId));
+    if (engine != AccountEngine.claude &&
+        _lists[machineId]?.status != AccountsStatus.read) {
+      unawaited(_readSwitches(machineId));
+    }
   }
 
   /// Its frames say nothing of its account, or it is no more.
@@ -800,6 +823,7 @@ class AccountsController extends ChangeNotifier {
       agentId: agentId,
       engine: engine,
       state: state,
+      switchesAgents: switchesAgents(machineId, engine),
       from: _name(agent.from),
       to: to,
       isNaming: to == null && agent.isOwed,
@@ -890,6 +914,12 @@ class AccountsController extends ChangeNotifier {
       agent.error = unreachableLine(_nameOf(machineId));
       return notifyListeners();
     }
+    // Its card offers none there; one asked all the same is never sent (#5982). Back is the way out of a refused one.
+    if ((tap == SwitchTap.go || tap == SwitchTap.now) &&
+        !switchesAgents(machineId, agent.engine)) {
+      agent.error = updateLine(_nameOf(machineId));
+      return notifyListeners();
+    }
     final switching = _switching[id] = Object();
     notifyListeners();
     final answer = await _ask(machineId, 'accounts_switch', {
@@ -955,6 +985,10 @@ class AccountsController extends ChangeNotifier {
     if (mapEquals(_picks[id], payload)) return (refused: null, error: null);
     if (!_canAsk(machineId)) {
       return (refused: null, error: unreachableLine(computer));
+    }
+    // Harness 0.7.85 would take it, and copy the conversation (#5982).
+    if (!switchesAgents(machineId, to.engine)) {
+      return (refused: null, error: updateLine(computer));
     }
     _picks[id] = payload;
     final answer = await _ask(machineId, 'accounts_switch', payload);
@@ -1079,7 +1113,13 @@ class AccountsController extends ChangeNotifier {
     }
     // What was asked over the last line is not answered any more.
     computer?.reading = null;
-    unawaited(_readList(machineId));
+    // It may run another Harness now, whose Codex agents switch (#5982).
+    final codex = _agents.entries.any(
+      (each) =>
+          each.key.machine == machineId &&
+          each.value.engine != AccountEngine.claude,
+    );
+    unawaited(codex ? _readSwitches(machineId) : _readList(machineId));
   }
 
   /// [machineId] is no longer on the account.

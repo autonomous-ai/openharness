@@ -446,10 +446,11 @@ String goBackLabel(String? from) =>
 
 /// What the pane of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's
 /// two accounts are called, or null for one nobody can name. [asks]: a question is open in its terminal now, which a switch that
-/// waits waits for (#6023). Null: nothing.
+/// waits waits for (#6023). [switches]: its computer switches it ([AccountChoice.switches]). Null: nothing.
 String? agentAccountLine(
   AgentAccountState state, {
   required AccountEngine engine,
+  bool switches = true,
   required String computer,
   required String? from,
   required String? to,
@@ -460,6 +461,7 @@ String? agentAccountLine(
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
   final limit = _atLimit(_hitLimit(state.isAlone ? engine.label : from), reset);
+  if (state.show == AgentAccountShow.choice && !switches) return limit;
   if (why == SwitchWhy.unsure && state.show == AgentAccountShow.moved) {
     return 'Switched to ${to ?? 'the next account'}. Check that it went on.';
   }

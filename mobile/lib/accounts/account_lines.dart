@@ -318,10 +318,12 @@ String limitNoticeLine(
 
 /// What the row and the page of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's
 /// two accounts are called, or null for one nobody can name. [asks]: a question is open in its terminal now, which a switch that
-/// waits waits for (#6023). Null: nothing.
+/// waits waits for (#6023). [switchesAgents]: its computer switches it to another account, so a choice says why it may. Null:
+/// nothing.
 String? agentAccountLine(
   AgentAccountState state, {
   required AccountEngine engine,
+  required bool switchesAgents,
   required String computer,
   required String? from,
   required String? to,
@@ -332,6 +334,8 @@ String? agentAccountLine(
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
   final limit = _atLimit(_hitLimit(state.isAlone ? engine.label : from), reset);
+  // Offered no switch there, it says the limit alone (#5982).
+  if (state.show == AgentAccountShow.choice && !switchesAgents) return limit;
   if (why == SwitchWhy.unsure && state.show == AgentAccountShow.moved) {
     return 'Switched to ${to ?? 'the next account'}. Check that it went on.';
   }

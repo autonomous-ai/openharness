@@ -646,7 +646,8 @@ value the account's name and what is used of it (`Work · 37% used`), with a
 chevron. Only for the person's own Claude Code and Codex agents, on a computer
 with two or more accounts of that engine. It is asked once as the menu opens
 (`accounts_list {agentId}`), never on a timer; with no answer, or one that
-names no account, there is no row. It opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
+names no account, there is no row. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
+Codex agents switch (#5982). Else it opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
 #5897): a sheet titled `Account`, `Claude Code · Mac Studio` (or `Codex · Mac Studio`) under it, one row
 per account of the engine there with its usage line, the one it runs on saying
 `In use`, then `All accounts`, the door to Settings ▸ Accounts. A tap on
@@ -1345,7 +1346,12 @@ on the person, so trying again alone never helps: `The agent is asking you somet
 `Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
 can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered the switch as Claude Code is, with the same
 lines and buttons in its own name (`Codex can't continue this conversation on Work`). Where Harness took it back
-after that, the line goes on `. Still on Personal.` and has `Not now` alone: it is where it was. `Switch to Work`
+after that, the line goes on `. Still on Personal.` and has `Not now` alone: it is where it was. That is only where
+the computer's list says its Codex agents switch (`switchesAgents`, #5982); on one that doesn't, as Harness 0.7.85,
+which would copy the conversation, a Codex agent is offered none: its limit's line has `Not now` alone, a waiting
+switch `Cancel` alone, and what that computer says of a switch asked elsewhere still shows, with `Go back to Personal`
+where Codex refused it, the way out of that one, not an offer. A switch asked there anyway (the `Switch` of an agent
+that holds an account being removed) sends nothing and says `Update Harness on Mac Studio.` `Switch to Work`
 comes once the account's name was read, not before. A tap dims the buttons until the
 agent's next frame, and one that was not taken says why in the line's place. An
 account is named as on the Accounts page, never by an email. On someone else's
@@ -1456,7 +1462,8 @@ them again.` and `Cancel`, `When idle` and, filled, `Now`; with none working, th
 cancels. Under the account, in its row and in the accounts menu, `Moving · 7 left` in secondary tabular figures with
 `Stop`; once it ends, `10 moved · 1 stayed`, whose tooltip names each agent that stayed and why (`Unsent text`, `Work
 hit its limit`; a lab's refusal as its agent's line says it, `Codex can't continue this conversation on Work. Still on
-Personal.`), one per line. Codex's Move all moves Codex agents to a Codex account, with the same words. The other computers are folded
+Personal.`), one per line. Codex's Move all moves Codex agents to a Codex account, with the same words, where the
+computer's list says its Codex agents switch; elsewhere `Use` asks nothing and there is no `Move all agents here`. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.
@@ -1554,7 +1561,8 @@ machine's colours turned round. The percent has the footer's colours; with no re
 tooltip has the windows and resets, as a subscription icon's has; a screen reader hears `Work, 65% used`, then
 the tooltip.
 A click opens the Models picker for that pane. Only for the person's own Claude Code or Codex pane whose
-computer has 2 or more accounts of that engine. Nothing
+computer has 2 or more accounts of that engine; a Codex one only shows where its computer's list doesn't say its
+Codex agents switch. Nothing
 for other engines, a terminal, someone else's agent, an older Harness, or before its computer has said which
 account it is: never the previous pane's. It is asked once as a pane gets the focus and again only when the
 pane's folder or conversation changes, as after a switch; the Models picker uses the same answer. A computer
@@ -1590,7 +1598,8 @@ on a row selects it, and Return does what its button says. Who opened the picker
   conversation is found, and its folder is no account's, no row has `●` and no switch is offered; the way
   back is a row of its own, `Its own account`. Once it is said, the buttons are there and that row is
   selected, if the person has chosen none. The other engine's accounts are not
-  listed. A Codex pane's chip offers the same as Claude Code's. A pane on someone else's computer
+  listed. A Codex pane's chip offers the same as Claude Code's where its computer's list says its Codex agents
+  switch; elsewhere its rows have no button, and `&` lists a row per Codex account, each a new conversation. A pane on someone else's computer
   lists no accounts.
 - **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
   start on, and `Use` picks another, with the picker still open.

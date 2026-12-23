@@ -57,6 +57,7 @@ class WorkspacePaneAccount extends ChangeNotifier {
     if (account == null) return null;
     return PaneAccount(
       engine: asked.engine,
+      opens: app.accounts.switchesAgents(asked.agent.machine, asked.engine),
       usage: WorkspaceSubscriptionAccount.of(
         account,
         id: account.id,
@@ -157,9 +158,16 @@ class WorkspacePaneAccount extends ChangeNotifier {
 
 /// The focused pane's account, as the footer shows it.
 class PaneAccount {
-  const PaneAccount({required this.engine, required this.usage});
+  const PaneAccount({
+    required this.engine,
+    required this.usage,
+    required this.opens,
+  });
 
   final AccountEngine engine;
+
+  /// Only where its computer switches it ([AccountsController.switchesAgents]): Harness 0.7.85 doesn't Codex's (#5982).
+  final bool opens;
 
   /// Its name, what is used of it, and the tooltip's lines, as the subscription icons have them.
   final WorkspaceSubscriptionAccount usage;

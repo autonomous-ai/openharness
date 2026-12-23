@@ -393,7 +393,12 @@ class SwarmSearchController extends ChangeNotifier {
   /// agent does is not offered (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), what isn't known of
   /// [account] is. While the agent's own isn't known its computer takes no switch at all, so [accountPick] has none.
   bool _takesPane(EngineAccount account) {
-    if (!account.hasLogin || account.state == AccountState.apiKey) {
+    if (!app.accounts.switchesAgents(
+          models!.accountsMachineId!,
+          account.engine,
+        ) ||
+        !account.hasLogin ||
+        account.state == AccountState.apiKey) {
       return false;
     }
     final own = _ownAccount;
@@ -1381,11 +1386,14 @@ class SwarmSearchController extends ChangeNotifier {
     }
   }
 
-  /// The selected agent's engine, where its model chip has its other accounts: one with accounts ([AccountEngine]). Null:
-  /// they are rows here, each a new conversation.
+  /// The selected agent's engine, where its model chip has its other accounts: one its computer switches
+  /// ([AccountsController.switchesAgents]). Null: they are rows here, each a new conversation.
   String? get _chipEngine {
-    final engine = agentSelection?.engine;
-    return AccountEngine.values.asNameMap().containsKey(engine) ? engine : null;
+    final engine = AccountEngine.values.asNameMap()[agentSelection?.engine];
+    return engine != null &&
+            app.accounts.switchesAgents(agentSelectionMachineId!, engine)
+        ? engine.name
+        : null;
   }
 
   /// Why nobody can pick [row]'s account, as its detail says it; null where it has none or it can be.
@@ -2153,10 +2161,24 @@ class SwarmSearchController extends ChangeNotifier {
               : a.label.compareTo(b.label),
         );
       final current = agentSelection;
-      // [profile]: the one of the engine's several accounts the row is for. The agent's own engine has one row: its
-      // accounts are its model chip's ([_chipEngine]), which marks its own.
+      // The agent's account id: System default's own when the agent names no folder or System default's, else its
+      // folder's. Where its model chip switches it ([_chipEngine]) its own engine has one row, which is its own.
+      final currentHome = current?.engine == 'claude'
+          ? current?.claudeHome
+          : current?.codexHome;
+      final systemDefault = _agentProfiles[current?.engine]
+          ?.where((p) => p.key == 'default')
+          .firstOrNull;
+      final currentId = current == null
+          ? null
+          : currentHome == null || currentHome == systemDefault?.path
+          ? systemDefault?.id ?? accountId(current.engine ?? '', 'default')
+          : accountId(current.engine ?? '', currentHome);
+      // [profile]: the one of the engine's several accounts the row is for.
       SwarmDestination row(EngineIdentity engine, [AgentProfile? profile]) {
-        final isCurrent = current?.engine == engine.id && profile == null;
+        final isCurrent =
+            current?.engine == engine.id &&
+            (profile == null || profile.id == currentId);
         final base = engine.id == 'claude' ? 'Claude Code' : engine.label;
         return SwarmDestination(
           id: 'engine:${engine.id}${profile == null ? '' : ':${profile.key}'}',

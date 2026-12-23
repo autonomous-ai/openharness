@@ -679,6 +679,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const same = accounts.slice(1).find((_, i) => keys[0] !== null && keys[i + 1] === keys[0])
     return {
       engine,
+      // Its agents switch to another of these accounts in their conversation, Codex's too (#5900). The apps offer a Codex
+      // switch only where a list says so: Harness 0.7.85 took an app's tap on a Codex agent and copied its conversation,
+      // with no writer's lock looked at and no way back (#5982).
+      switchesAgents: true,
       accounts: accounts.map(({ id, key: kept, number, name, made }, i) => {
         const key = keys[i], first = keys.indexOf(key), listed = key ?? kept
         const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))

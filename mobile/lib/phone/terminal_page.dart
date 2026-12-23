@@ -73,6 +73,7 @@ import 'delete_agent.dart';
 import 'held_height.dart';
 import 'machines_tab.dart';
 import 'new_agent_chooser.dart';
+import 'accounts_page.dart';
 import 'phone_sheet.dart';
 import 'agent_accounts_sheet.dart';
 import 'phone_status.dart';
@@ -4147,19 +4148,30 @@ class _TerminalPageState extends State<TerminalPage>
           label: 'Account',
           value: line,
           chevron: true,
-          // Its accounts, where it can go on with another, as this menu read them (#5897).
+          // Its accounts, where it can go on with another, as this menu read them (#5897); else all of them, where its
+          // computer doesn't say they switch (#5982).
           onTap: () {
-            accountHandedOn = true;
-            unawaited(
-              showAgentAccounts(
-                context,
-                notifier: widget.notifier,
-                machineId: widget.machineId,
-                agentId: agent.id,
-                engine: account!.engine,
-                line: account,
-              ),
-            );
+            final line = account!, engine = line.engine;
+            if (widget.notifier.accounts.switchesAgents(
+              widget.machineId,
+              engine,
+            )) {
+              accountHandedOn = true;
+              unawaited(
+                showAgentAccounts(
+                  context,
+                  notifier: widget.notifier,
+                  machineId: widget.machineId,
+                  agentId: agent.id,
+                  engine: engine,
+                  line: line,
+                ),
+              );
+            } else {
+              Navigator.of(context).push(
+                phoneRoute((_) => AccountsPage(notifier: widget.notifier)),
+              );
+            }
           },
         ),
       // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.

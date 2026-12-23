@@ -190,7 +190,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
             },
           );
     // None without where to, which a sign-in on another computer says by its name alone.
-    final go = state.to == null && !choice.signsIn
+    final go = !choice.switchesAgents || state.to == null && !choice.signsIn
         ? null
         : choice.signsIn
         ? (label: kSignIn, isMain: true, act: () => _openAccounts(choice))
@@ -206,7 +206,8 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         leave,
       ],
       AgentAccountShow.waiting => [
-        tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
+        if (choice.switchesAgents)
+          tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],

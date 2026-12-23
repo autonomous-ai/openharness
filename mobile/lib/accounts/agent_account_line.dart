@@ -70,6 +70,7 @@ class AgentAccountLine extends ChangeNotifier {
     final own = _accountsOf().where(isOn).firstOrNull;
     if (own == null ||
         account.id == own.id ||
+        !_accounts.switchesAgents(_machineId, engine) ||
         !account.hasLogin ||
         account.state == AccountState.apiKey ||
         (account.limitedUntil?.isAfter(now) ?? false) ||

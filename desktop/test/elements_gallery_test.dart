@@ -2218,6 +2218,7 @@ Widget _paneContext(AppNotifier app, Color foreground, String id) {
   );
   final shown = PaneAccount(
     engine: AccountEngine.claude,
+    opens: true,
     usage: WorkspaceSubscriptionAccount.of(
       account,
       id: id,
