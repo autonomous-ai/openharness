@@ -1952,14 +1952,21 @@ class _TerminalPanelState extends State<TerminalPanel>
   Future<void> _copySelection({bool keepSelection = false}) async {
     final selection = _controller.selection;
     if (selection == null) return;
+    // The person may choose again while the write is under way. Told by the
+    // controller, not by the selection's cells: a row leaving a full
+    // scrollback moves the same selection to other cells.
+    var chosenAgain = false;
+    void choosing() => chosenAgain = true;
+    _controller.addListener(choosing);
     try {
       await Clipboard.setData(ClipboardData(text: _selectedText(selection)));
     } catch (error) {
       appLog.warn('terminal', 'copy failed', error: error);
       return;
+    } finally {
+      _controller.removeListener(choosing);
     }
-    // The person may have chosen again while the write was under way.
-    if (!keepSelection && mounted && _controller.selection == selection) {
+    if (!keepSelection && mounted && !chosenAgain) {
       _controller.clearSelection();
     }
   }
