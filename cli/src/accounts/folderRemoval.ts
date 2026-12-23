@@ -98,13 +98,13 @@ export async function ownFolder(account: { engine: AccountEngine; home: string; 
 
 /** Unlinks every link under [folder], the real path [ownFolder] answered, without following one; keeps what stays and
  *  deletes the rest bottom up, [folder] last once it is empty. All that under a private name beside it: what stays is back
- *  at [folder] after. [systemDefault]: the engine's System default folder, whose `history.jsonl` an account's may be a hard
- *  link to (Windows). [files]: files that stay too, with the folders that hold them, each by its real path: one that is not
+ *  at [folder] after. [files]: files that stay too, with the folders that hold them, each by its real path: one that is not
  *  in [folder] by its real path, as one behind a link, is none of it, and the link goes. Rejects with code `MOVED`,
- *  `TOO_MANY_ENTRIES` or the system's (a move the system refuses, `EXDEV` or Windows' `EPERM`, before anything goes), having
- *  removed what it removed, the folder back at [folder]: a second walk goes on from there. */
-export async function removeFolder(engine: AccountEngine, folder: string, systemDefault: string | null,
-  io: RemovalIo = FILES, files: readonly string[] = []): Promise<Removal> {
+ *  `TOO_MANY_ENTRIES`, `EEXIST` (something was put at [folder] meanwhile: what stays is left aside) or the system's (a move
+ *  the system refuses, `EXDEV` or Windows' `EPERM`, before anything goes), having removed what it removed, the folder back
+ *  at [folder]: a second walk goes on from there. */
+export async function removeFolder(engine: AccountEngine, folder: string, io: RemovalIo = FILES,
+  files: readonly string[] = []): Promise<Removal> {
   // Looked for before the folder moves: by their paths, they are in it.
   const left = await realPaths(files, io)
   const found = await folderAt(folder, io)
@@ -113,13 +113,13 @@ export async function removeFolder(engine: AccountEngine, folder: string, system
   let removal: Removal
   try {
     // The walk's first look at it is that it is still the folder that was found: one put in its place before the move is not.
-    removal = await walk(engine, aside, found, systemDefault, io, rebased(left, folder, aside))
+    removal = await walk(engine, aside, found, io, rebased(left, folder, aside))
   } catch (error) {
     // Where a second Remove finds it. With something in its place meanwhile, it stays aside, for a start to finish.
-    await move(aside, folder, io).catch(() => {})
+    await moveBack(aside, folder, io).catch(() => {})
     throw error
   }
-  if (removal.kept) await move(aside, folder, io)
+  if (removal.kept) await moveBack(aside, folder, io)
   return removal
 }
 
@@ -152,7 +152,7 @@ export async function removeLeftovers(engine: AccountEngine, profiles: string, s
     standard ??= await systemDefault()
     const real = await ownFolder({ engine, home: join(profiles, name), made: true }, { profiles, systemDefault: standard })
     if (!real) continue
-    const removal = await walk(engine, real, await folderAt(real, io), standard, io, new Set())
+    const removal = await walk(engine, real, await folderAt(real, io), io, new Set())
     // What stays is back at its path, as a Remove's is: under its private name every start would walk it again.
     if (removal.kept && !await isAt(path, io)) await move(real, path, io)
     done.folders++
@@ -186,13 +186,18 @@ async function leftovers(profiles: string, io: RemovalIo): Promise<{ name: strin
 const move = (from: string, to: string, io: RemovalIo): Promise<void> =>
   onceFree(io.platform, () => answeredAt(from, () => io.rename(from, to)))
 
+/** [aside] back at [folder], never over what somebody put there meanwhile: a rename takes an empty folder's place. */
+async function moveBack(aside: string, folder: string, io: RemovalIo): Promise<void> {
+  if (await isAt(folder, io)) throw failure('EEXIST')
+  await move(aside, folder, io)
+}
+
 /** [paths] in [from] named as they are once it is [to]; any other as it is. */
 const rebased = (paths: ReadonlySet<string>, from: string, to: string): Set<string> =>
   new Set([...paths].map((path) => within(from, path) ? join(to, relative(from, path)) : path))
 
 /** The walk of [folder], [found] as it was looked at: see [removeFolder]. */
-async function walk(engine: AccountEngine, folder: string, found: BigIntStats, systemDefault: string | null, io: RemovalIo,
-  left: ReadonlySet<string>): Promise<Removal> {
+async function walk(engine: AccountEngine, folder: string, found: BigIntStats, io: RemovalIo, left: ReadonlySet<string>): Promise<Removal> {
   const removal: Removal = { unlinked: 0, kept: 0 }
   const top: Folder = { path: folder, id: idOf(found), entries: null, holds: false }
   const stack = [top]
@@ -204,9 +209,10 @@ async function walk(engine: AccountEngine, folder: string, found: BigIntStats, s
     at.holds = true
     if (at === top) removal.kept++
   }
-  /** At the top: whether [name] holds history of the account's own. */
-  const stays = async (name: string, item: BigIntStats): Promise<boolean> => HISTORY[engine].includes(name)
-    || name === PROMPTS && !(item.isFile() && await isSharedPrompts(item, systemDefault, io))
+  /** At the top: whether [name] holds history of the account's own. Prompts that have another name, as the hard link Harness
+   *  makes on Windows does (claudeHistory.ts), are there still once this one goes. With no count of names, they stay. */
+  const stays = (name: string, item: BigIntStats): boolean => HISTORY[engine].includes(name)
+    || name === PROMPTS && !(item.isFile() && item.nlink > 1n)
   const remove = (path: string, how: (path: string) => Promise<void>, also?: readonly string[]): Promise<void> =>
     onceFree(io.platform, () => answeredAt(path, () => how(path)), also)
   /** Windows keeps a deleted file another process has open until it closes it: its folder is not empty for that moment. */
@@ -259,7 +265,7 @@ async function walk(engine: AccountEngine, folder: string, found: BigIntStats, s
       // goes: through a link put in its place, it is System default's.
       try {
         item = await answeredAt(path, () => io.lstat(path, BIG))
-        staying = at === top && !item.isSymbolicLink() && await stays(name, item)
+        staying = at === top && !item.isSymbolicLink() && stays(name, item)
       } finally { await unchanged(at) }
       // Another disk mounted in it, by the person or the system, is none of the account's: it is neither walked nor deleted.
       if (staying || item.dev !== found.dev) keep(at)
@@ -292,19 +298,6 @@ async function realPaths(files: readonly string[], io: RemovalIo): Promise<Set<s
     throw error
   })))
   return new Set(found.filter((path): path is string => path !== null))
-}
-
-/** Whether [item] is System default's `history.jsonl` by a second name, the hard link Harness makes on Windows
- *  (claudeHistory.ts): by its file id alone, never its name or bytes. One with no number on its disk is no file id: every
- *  file there would have it. */
-async function isSharedPrompts(item: BigIntStats, systemDefault: string | null, io: RemovalIo): Promise<boolean> {
-  if (systemDefault === null) return false
-  const shared = join(systemDefault, PROMPTS)
-  const there = await answered(shared, () => io.lstat(shared, BIG)).catch((error: unknown) => {
-    if (codeOf(error) === 'ENOENT') return null
-    throw error
-  })
-  return there !== null && there.ino !== 0n && item.ino !== 0n && idOf(there) === idOf(item)
 }
 
 /** Whether anything is at [path], a link too. */

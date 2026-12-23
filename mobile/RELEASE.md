@@ -190,10 +190,16 @@ version's **Build** section.
 Fill these on *Distribution ▸ iOS App 1.0.0*. Apple will not accept the version while Description,
 Privacy Policy URL, App Privacy, age rating or pricing are blank.
 
+**Name** (30 max)
+
+```
+TIM — Tmux IMproved
+```
+
 **Subtitle** (30 max)
 
 ```
-Your coding agents, anywhere
+Manage AI agents from anywhere
 ```
 
 **Promotional Text** (170 max — editable later without a new build)
@@ -205,33 +211,7 @@ Attach to the coding agents already running on your machines. Same panes, same s
 **Description**
 
 ```
-Harness puts the coding agents running on your own computers in your pocket.
-
-Claude Code, Codex, Cursor and a dozen others already run on your Mac or Linux box. Harness keeps
-each one in a live session on the machine it runs on, and this app attaches to those sessions from
-your phone — the same panes, the same scrollback, exactly where you left them.
-
-WHAT YOU CAN DO
-• Read what an agent is doing right now, from anywhere
-• Type back: answer a prompt, approve a step, send a new instruction
-• Send a photo or screenshot straight into a session
-• Switch between machines and between agents in one list
-• Rename, restart or delete an agent without opening your laptop
-
-HOW IT WORKS
-Sessions live on your machine, not in this app and not on a server. Closing the app, losing signal or
-switching devices changes nothing about what the agent is doing — you reattach and the work is where
-it was.
-
-Everything between your phone and your machine is end-to-end encrypted. Where the network allows it
-the connection is peer-to-peer; where it does not, the relay carries ciphertext it cannot read.
-
-WHAT YOU NEED
-• An Autonomous account
-• At least one Mac or Linux machine running the free Harness CLI, paired to that account
-
-Harness for iPhone is a companion to that setup, not a standalone editor or a general-purpose SSH
-client. Without a paired machine there is nothing for it to attach to.
+At the beach. In a taxi. Away from your desk. Your agents keep working—and you can check progress, answer questions, and give them their next task, right from your phone.
 ```
 
 **Keywords** (100 max, commas, no spaces)
@@ -321,7 +301,7 @@ until someone answers it.
 
 ## Android — Google Play
 
-The Play app is **OpenHarness**, package **`ai.autonomous.harness.android`**. ⚠️ That id is permanent
+The Play app is **TIM — Tmux IMproved**, package **`ai.autonomous.harness.android`**. ⚠️ That id is permanent
 from the first upload on: Play keys the app on it and there is no renaming it afterwards.
 
 ### Build
@@ -331,7 +311,7 @@ bash mobile/scripts/release-android.sh   # -> build/app/outputs/bundle/release/a
 ```
 
 It builds and checks the bundle is signed with the upload key; it does not upload. Play takes the
-`.aab` by hand: Play Console ▸ OpenHarness ▸ *Test and release* ▸ a track ▸ **Create new release**.
+`.aab` by hand: Play Console ▸ TIM — Tmux IMproved ▸ *Test and release* ▸ a track ▸ **Create new release**.
 
 The versionCode is the same `+N` as the iOS build number. Each store keeps its own count, so one `+N`
 can go to both — but Play refuses a versionCode it has seen, exactly as App Store Connect does, so the
@@ -355,7 +335,7 @@ team's password manager.**
 
 ### First release — once
 
-1. **Create app** (Play Console ▸ *Create app*): name `OpenHarness`, default language, *App*, *Free*.
+1. **Create app** (Play Console ▸ *Create app*): name `TIM — Tmux IMproved`, default language, *App*, *Free*.
 2. **App content** — Play will not publish anything to production while one of these is open:
    - *Privacy policy*: required (the app asks for the camera and microphone). Same URL as iOS:
      `https://www.autonomous.ai/privacy`.
@@ -372,8 +352,10 @@ team's password manager.**
      *processed ephemerally* only if the backend keeps nothing — TODO(BE): confirm. The same gap is on
      the iOS side (App Privacy ▸ Audio Data). Pictures sent to an agent are not collected: they go end
      to end to the user's own machine, where we cannot read them.
-3. **Store listing**: the iOS subtitle and description fit the short (80) and full (4000) fields;
-   plus a 512×512 icon, a 1024×500 feature graphic, and at least two phone screenshots.
+3. **Store listing**: the same as the App Store's ([Metadata](#metadata--what-goes-in-each-field)): its name, its
+   subtitle as the short description (80 max), its description as the full one (4000 max). Plus the 512×512 icon and
+   the 1024×500 feature graphic in `store/google-play/`, which `scripts/build_play_graphics.py` draws, and at least
+   two phone screenshots.
 4. **Internal testing** first: *Create new release* ▸ upload the `.aab` ▸ add testers by email ▸ share
    the opt-in link. Live for testers within minutes, no review.
 5. **Production**: *Create new release* ▸ same `.aab` (or *Promote release*) ▸ **Send for review**.

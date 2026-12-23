@@ -72,10 +72,11 @@
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
 // (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those,
 // `!fail nudge` draws the rate-limit nudge before it writes that turn, once the test writes `nudge.release`), and
-// (Claude Code) on an overloaded API, with a StopFailure (`server_error`) and no Stop, `!limit [five_hour|weekly|model|old]`
-// ends it at a usage limit in the engine's own record and words (fakeEngineLimits.mjs), with no Stop: Claude Code then runs
-// its StopFailure hooks (`rate_limit`) and draws its limit menu (see `limitMenu`), but after the 5-hour one it waits by
-// itself under a ready prompt box and draws that menu only for `/rate-limit-options`, as 2.1.351 does, `!elicit`
+// (Claude Code) on an overloaded API, with a StopFailure (`server_error`) and no Stop, `!limit [five_hour|weekly|model|old]
+// [upgrade|credits|funds]` ends it at a usage limit in the engine's own record and words (fakeEngineLimits.mjs), with no
+// Stop: Claude Code then runs its StopFailure hooks (`rate_limit`) and draws its limit menu (see `limitMenu`) in the form
+// named last, `upgrade` by default, but after the 5-hour one it waits by itself under a ready prompt box and draws that menu
+// only for `/rate-limit-options`, as 2.1.351 does, `!elicit`
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
 // account the session goes on with (see `accountScreen`), `!bypass` (Claude Code) draws the bypass mode warning (see
 // `bypassWarning`), `!ratelimit` (Codex) ends its turn, then draws 0.178.0's rate-limit nudge (see `rateLimitNudge`),
@@ -1490,27 +1491,43 @@ export async function run(engine, config = {}, { native = false } = {}) {
     import.meta.url)
   const safetyRecourse = () =>
     captureDialog(SAFETY_CAPTURE, (row) => row.startsWith('You can choose a rewrite to start'), 1)
-  // `!limit` and `/rate-limit-options` (Claude Code): the menu 2.1.351 draws at a usage limit (#5326), from its last rule
-  // down, its second row with this limit's reset. Its rows are drawn again without the capture's colors once the cursor moves.
+  // `!limit` and `/rate-limit-options` (Claude Code): the menu drawn at a usage limit, from its last rule down, its second
+  // row with this limit's reset, in one of the forms seen (#6018): `upgrade`, 2.1.351's (#5326); `funds`, 2.1.357's for an
+  // account out of usage credits; `credits`, that one with the third row #6018's pane had. The two last also have its error
+  // line's end, ` · out of usage credits`, on the screen alone: no record of 2.1.357's was taken, so the transcript and
+  // hooks say what 2.1.351 does. Its rows are drawn again without the capture's colors once the cursor moves.
   const LIMIT_CAPTURE = new URL('../../src/engines/claude/__fixtures__/usage-limit-menu-2.1.351-80x24.txt',
     import.meta.url)
-  const limitMenu = (when) => {
-    const lines = captureDialog(LIMIT_CAPTURE, (row) => /^─+$/.test(row))
+  const FUNDS_CAPTURE = new URL('../../src/engines/claude/__fixtures__/usage-limit-menu-funds-2.1.357-80x24.txt',
+    import.meta.url)
+  const FUNDS_ROW = 'Add funds to continue with usage credits'
+  const menuForm = (asked = 'upgrade') => {
+    if (!['upgrade', 'credits', 'funds'].includes(asked)) throw new Error(`fake !limit: no such menu, ${asked}`)
+    return asked
+  }
+  const limitMenu = (when, form) => {
+    // 2.1.351 rules the menu off with `─`, 2.1.357 with `▔`.
+    const lines = captureDialog(form === 'upgrade' ? LIMIT_CAPTURE : FUNDS_CAPTURE, (row) => /^[─▔]+$/.test(row))
       .map((row) => row.replace(/(continue automatically at ).*/, `$1${when}`))
+      .map((row) => form === 'credits' ? row.replace(FUNDS_ROW, 'Switch to usage credits') : row)
     const plain = (row) => row.replace(/\x1b\[[0-9;]*m/g, '')
     const first = lines.findIndex((row) => /^ *❯ 1\. /.test(plain(row)))
     return (cursor) => cursor === 0 ? lines : lines.map((row, at) => at < first || at > first + 2 ? row
       : plain(row).replace(/^ *❯? *(?=\d\. )/, at - first === cursor ? '  ❯ ' : '    '))
   }
-  // Until a row is picked or Esc closes it. Its first row stops, its last (the plan's page, which no test opens) and Esc do no
-  // more here, and its second has the engine wait, and say so, as it does by itself after the 5-hour limit.
+  // Every pick on the limit menu, one per line (`limit-menu-picks` in the test's root): the row's number, or `Escape`. Its third
+  // row spends or asks for money, which Harness must never pick (#6018): a test holds it to never reading a 3 here.
+  const limitPicks = join(config.root, 'limit-menu-picks')
+  // Until a row is picked or Esc closes it. Its first row stops, its last (a page the person chooses on, which no test opens)
+  // and Esc do no more here, and its second has the engine wait, and say so, as it does by itself after the 5-hour limit.
   const askLimit = async () => {
-    const menu = limitMenu(limited.when)
+    const menu = limitMenu(limited.when, limited.menu)
     const row = await new Promise((resolve) => {
       eraseComposer()
       dialog = { kind: 'limit', menu, cursor: 0, drawn: 0, resolve }
       drawDialog()
     })
+    appendFileSync(limitPicks, `${row === null ? 'Escape' : row + 1}\n`)
     if (row === 1) waitForReset()
   }
   // The wait itself never ends here: every reset is hours ahead.
@@ -2164,7 +2181,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     claude({ type: 'assistant', message: { id: randomUUID(), type: 'message', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }],
       stop_reason: 'stop_sequence', stop_sequence: '' }, ...fields, isApiErrorMessage: true })
     open = null
-    say(`\r\n${text}\r\n\r\n`)
+    say(`\r\n${text}${limit && limit.menu !== 'upgrade' ? ' · out of usage credits' : ''}\r\n\r\n`)
     if (limit?.waits) waitForReset()
     write({ type: 'last-prompt', lastPrompt: prompt, leafUuid: parent, sessionId })
     await runHooks('StopFailure', { error: fields.error, last_assistant_message: text })
@@ -2295,9 +2312,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
     turn++
     open = `turn-${turn}`
     sayStatus('busy')
-    const limit = /^!limit(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
+    const limit = /^!limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
     if (limit || broughtHere && refusesTurns) {
-      await refusedTurn(prompt, limit && (engine === 'claude' ? claudeLimit(limit[1], claudeModel) : codexLimit(limit[1], current.model)))
+      await refusedTurn(prompt, limit && (engine === 'claude' ? { ...claudeLimit(limit[1], claudeModel), menu: menuForm(limit[2]) }
+        : codexLimit(limit[1], current.model)))
       return
     }
     if (engine === 'claude') {

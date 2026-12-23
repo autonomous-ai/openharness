@@ -36,6 +36,7 @@ enum SwitchWhy {
   twoPanes('two_panes'),
   signedOut('signed_out'),
   busy('busy'),
+  asks('asks'),
   waited('waited'),
   disk('disk'),
   wentBack('went_back'),

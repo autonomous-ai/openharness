@@ -45,10 +45,11 @@ const MINUTE_MS = 60_000
 
 type Answer = Record<string, unknown>
 interface Asked { agentId: string; label: string; by: 'agent' | 'tap'; self: boolean; now: boolean }
-/** A switch that is under way, for this ask or one before it. */
-interface Going { to: Account; from: Account | undefined }
+interface Way { to: Account; from: Account | undefined }
+/** A switch of the agent of [row] that is under way, for this ask or one before it. */
+interface Going extends Way { row: AgentView }
 
-const labelled = ({ to, from }: Going): Answer => ({ account: labelOf(to), ...(from ? { from: labelOf(from) } : {}) })
+const labelled = ({ to, from }: Way): Answer => ({ account: labelOf(to), ...(from ? { from: labelOf(from) } : {}) })
 
 export function createAskByLabel({ store, switcher, door, commands, rows, identity, readNow, canMove, now, ...defaults }: AskByLabelDeps): {
   /** It never waits longer than HELD_MS, nor past [closed], when the connection that asked is gone. */
@@ -101,7 +102,7 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     // One that is being restarted is on neither of the two: its row says which it left. Where nobody can tell, the check says so.
     const left = met && switcher.state(agentId)?.from
     const from = accounts.find(({ id }) => id === left) ?? await accountOf(row, accounts, defaults).catch(() => null) ?? undefined
-    const its = { to, from }, both = labelled(its)
+    const its = { to, from, row }, both = labelled(its)
     if (met === 'same') {
       if (hurried) await switcher.hurry(agentId, mayEnd)
       going(its)
@@ -120,15 +121,15 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     const no = await switcher.check(row, to, mayEnd, by)
     if (no) return refusal(its, no.why, { resetsAt: no.until, commands: no.commands })
     // The queue may be busy with another agent, so it is asked here whether this one waits.
-    const waits = self || ['working', 'asks'].includes((await door.look(row)).state)
+    const doing = self ? 'working' : (await door.look(row)).state, waits = doing === 'working' || doing === 'asks'
     if (signal.aborted) return null
     const taken = switcher.ask({ row, stop: null, ...want })
     if ('error' in taken) return { ...taken, ...both }
     going(its)
-    return waits && !hurried ? { state: 'waiting', ...both } : null
+    return waits && !hurried ? { state: 'waiting', ...both, ...(doing === 'asks' ? { asks: true } : {}) } : null
   }
 
-  function refusal(its: Going, why: SwitchWhy, { resetsAt, commands, back }: { resetsAt?: number; commands?: number; back?: true }): Answer {
+  function refusal(its: Way, why: SwitchWhy, { resetsAt, commands, back }: { resetsAt?: number; commands?: number; back?: true }): Answer {
     return {
       error: why.toUpperCase(), ...labelled(its),
       ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}), ...(back ? { back } : {}),
@@ -168,6 +169,12 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     })
   }
 
+  /** [answer], and of one that waits whether its agent asks the person now (#6023). One that can't be looked at isn't known to. */
+  async function asking(answer: Answer | null, { row }: Going): Promise<Answer | null> {
+    const asks = answer?.state === 'waiting' && await door.look(row).then(({ state }) => state === 'asks', () => false)
+    return asks ? { ...answer, asks } : answer
+  }
+
   return {
     async answer({ agentId, label, by, self = false, now: hurried = false, to, stop, action, mayEnd }, closed) {
       if (typeof agentId !== 'string' || !agentId || typeof label !== 'string' || typeof self !== 'boolean' || typeof hurried !== 'boolean') return INVALID
@@ -178,10 +185,12 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
       if (!canBeLabel(label)) return { error: 'UNKNOWN_ACCOUNT' }
       // Set as it is queued: the time can be over, or the connection closed, at that very moment.
       let its = null as Going | null
+      // What its row said, for when the time is over as its agent is still looked at.
+      let told = null as Answer | null
       const answer = await inTime(HELD_MS, async (signal) =>
         await inTurn(agentId, () => ask({ agentId, label, by, self, now: hurried }, (going) => { its = going }, signal))
-          ?? (its && !signal.aborted ? heard(agentId, its, signal) : null), closed)
-      return answer ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
+          ?? (its && !signal.aborted ? asking(told = await heard(agentId, its, signal), its) : null), closed)
+      return answer ?? told ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
     },
     async start({ engine, start: label, by = 'tap' }, closed) {
       if (engine !== 'claude' && engine !== 'codex' || typeof label !== 'string' || by !== 'agent' && by !== 'tap') return INVALID
@@ -212,6 +221,7 @@ const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
   disk: () => 'not enough disk space to switch',
   two_panes: () => 'this conversation is open in another pane',
   busy: (to) => `the switch to ${to} did not go through`,
+  asks: () => 'a choice was open in this terminal',
   history_apart: (to) => `${to} keeps its history on another disk`,
   not_ready: (to) => `the switch to ${to} couldn't be made just now`,
   paused: (to) => `${to} is paused`,

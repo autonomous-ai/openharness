@@ -29,6 +29,7 @@ void main() {
     bool back = false,
     AccountEngine engine = AccountEngine.claude,
     bool h24 = false,
+    bool asks = false,
   }) => agentAccountLine(
     AgentAccountState(
       show: show,
@@ -48,6 +49,7 @@ void main() {
     to: to,
     now: now,
     h24: h24,
+    asks: asks,
   );
 
   test('when a limit resets, in 12 and 24 hours', () {
@@ -177,6 +179,27 @@ void main() {
     );
   });
 
+  // It waits on the person then, not on the turn (#6023).
+  test(
+    'a switch that waits while a question is open says what it waits for',
+    () {
+      expect(
+        line(AgentAccountShow.waiting, asks: true),
+        'Switches to Work once you answer',
+      );
+      expect(
+        line(AgentAccountShow.waiting, to: null, toId: null, asks: true),
+        'Switches once you answer',
+      );
+      // Of no other state is that the line.
+      expect(line(AgentAccountShow.moving, asks: true), 'Switching to Work…');
+      expect(
+        line(AgentAccountShow.refused, why: SwitchWhy.busy, asks: true),
+        'The agent is still working. Try again.',
+      );
+    },
+  );
+
   test('a switch made at once: its button, and the line after (#5869)', () {
     expect(nowLabel(0), 'Now');
     expect(nowLabel(1), 'Now · stops 1 command');
@@ -231,6 +254,7 @@ void main() {
             'This conversation is open somewhere else. Close it first.',
         SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
         SwitchWhy.busy: 'The agent is still working. Try again.',
+        SwitchWhy.asks: 'The agent is asking you something. Answer it first.',
         SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
         SwitchWhy.disk: 'Not enough disk space to switch',
         SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
@@ -430,6 +454,10 @@ void main() {
       "Fix login is working. Try when it's done.",
     );
     expect(
+      held({'agentId': 'a1', 'why': 'asks'}),
+      'Fix login is asking you something. Answer it first.',
+    );
+    expect(
       held({'agentId': 'a2', 'why': 'draft'}),
       'An agent: Send or clear your text first.',
     );
@@ -586,6 +614,7 @@ void main() {
       String? back,
     }) => stayedWhy(why, 'Work', engine: engine, back: back);
     expect(why(SwitchWhy.busy), 'Still working');
+    expect(why(SwitchWhy.asks), 'Asking you');
     expect(why(SwitchWhy.notReady), 'Not ready just now');
     expect(
       why(SwitchWhy.notReady, engine: AccountEngine.codex),

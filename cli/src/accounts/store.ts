@@ -122,10 +122,11 @@ export interface AccountStore {
   hear(entries: readonly SharedAccount[], now: number): Promise<SharedAccount[]>
   /** Whose the folder is. Null: nobody's. Its row then still shows the account it was. */
   setKey(id: string, key: string | null): Promise<SharedAccount[]>
-  /** A folder that is linked already. At a removed one's path it is a new account, with nobody's sign-in, name or number. */
+  /** A folder that is linked already, at no removed one's path: that one never comes back. */
   add(engine: AccountEngine, home: string): Promise<Account>
-  /** A mark here: the lists of linked folders are accounts/profileLists.ts's to write. */
-  remove(id: string): Promise<void>
+  /** A mark here: the lists of linked folders are accounts/profileLists.ts's to write. It keeps which folder it is, from the
+   *  first time it is made; [there] is false once that folder has gone, whatever is at its path. */
+  remove(id: string, there?: boolean): Promise<void>
   /** Somebody is signed in to an account that was being added: it is one now. */
   added(id: string): Promise<void>
   /** Nothing is known any more of the folder [id], whatever its state, once it is gone or off its list. The account
@@ -135,7 +136,9 @@ export interface AccountStore {
   has(id: string): boolean
   /** The folders marked removed whose record is kept, for what a removal left to finish. [linked]: whether the last look
    *  found its path on its engine's list. */
-  removedFolders(): readonly { id: string; engine: AccountEngine; home: string; made: boolean; linked: boolean }[]
+  removedFolders(): readonly (Pick<Folder, 'id' | 'engine' | 'made' | 'linked' | 'keySince' | 'removedFolder'> & { home: string })[]
+  /** Every folder record but System default's, in any state. [real]: what its path really was, as last looked at. */
+  folders(): readonly (Pick<Folder, 'id' | 'engine' | 'real' | 'made' | 'removed'> & { home: string })[]
   /** The texts the folder [id] is listed by, as the last look found them: its own, another with a separator at its end, a
    *  link to it. Of one that was gone, those that name its path. A Remove takes each off its list (folders.ts). */
   listedAs(id: string): readonly string[]
@@ -209,6 +212,9 @@ interface Folder {
   there: boolean
   inUse?: true
   removed?: true
+  /** Of a removed one: which folder it was ([folderIn]), as its path may be another's later. Null: its disk can't say. Empty:
+   *  it was gone. None: an earlier release removed it. */
+  removedFolder?: string | null
   /** System default's: whose it was as the person dismissed that it is an added account too. */
   dismissed?: string
 }
@@ -282,29 +288,29 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const seen = linked.filter((each) => each !== null)
     const isDefault = (each: Seen): boolean => standards.some((own) => own && isOne(own, each))
     defaults[engine] = new Set(seen.filter(isDefault).map((each) => each.home))
-    const marked = new Set(await Promise.all(seen.map(async (each) => await hasMark(each.home) ? each.real : '')))
+    const marks = await Promise.all(seen.map((each) => hasMark(each.home)))
     const reals = [...new Set(seen.filter((each) => !isDefault(each)).map((each) => each.real))]
     // First by the folder itself, so that a path that now leads elsewhere takes no other folder's name with it.
     const known = reals.map((real) => take((folder) => folder.real === real))
     const listedNow = new Map<string, string[]>()
     reals.forEach((real, i) => {
       const ways = seen.filter((each) => each.real === real)
-      const kept = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path))
-      // A removed one never comes back. Added again at its path, it is a new one, else it would have the removed one's
-      // sign-in, name and number (#5896). Its id is the same, so that record goes. Harness makes none there (folders.ts
-      // `newFolder`): this holds all the same.
-      const again = kept?.removed === true && adding !== undefined && ways.some((each) => each.home === adding)
-      if (again) draft.folders = draft.folders.filter((each) => each !== kept)
-      const folder = kept && !again ? kept : newFolder(engine, '')
-      if (!draft.folders.includes(folder)) draft.folders.push(folder)
+      const folder = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path)) ?? newFolder(engine, '')
+      const isNew = !draft.folders.includes(folder)
+      if (isNew) draft.folders.push(folder)
       const way = ways.find((each) => each.home === folder.home) ?? ways[0]
       rekey(folder, profileId(engine, way.path), moves)
       Object.assign(folder, {
         home: way.home, real, linked: true, there: true,
         made: harness !== null && isInside(harness.real, real),
       })
+      const isAsked = adding !== undefined && ways.some((each) => each.home === adding)
+      const said = marks.filter((_, at) => seen[at].real === real)
+      // One that can't be told is as it was known, and one just made is being added: taken for an account by that, a login
+      // another one has would be kept in it (#6013).
+      const isMarked = said.includes(true) || !said.includes(false) && (folder.adding ?? (isNew && isAsked))
       // Only one that Harness made says so, and that nobody was ever signed in to.
-      if (folder.made && marked.has(real) && folder.key === null && folder.account === undefined) folder.adding = true
+      if (folder.made && isMarked && folder.key === null && folder.account === undefined) folder.adding = true
       else delete folder.adding
       // In the write that keeps its record, so that its number outlives it.
       raiseLastNumber(draft, folder)
@@ -480,9 +486,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       })
       return shown(accounts.kept().folders.find((folder) => folder.id === id)!)
     },
-    remove: (id) => change(accounts, (draft) => {
+    remove: (id, there = true) => change(accounts, async (draft) => {
       const folder = draft.folders.find((each) => each.id === id && each.home !== null)
       if (!folder) return
+      if (!folder.removed) folder.removedFolder = there ? await folderIn(folder.home!) : ''
       // Nobody looks at who is signed in there any more, so nothing is said of it.
       if (folder.key !== null) becomes(folder, null, deps.now())
       folder.removed = true
@@ -491,7 +498,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     added: (id) => change(accounts, async (draft) => {
       const folder = draft.folders.find((each) => each.id === id)
       if (!folder?.adding) return
-      await rm(join(folder.home!, ADDING), { force: true })
+      await answered(folder.home!, () => rm(join(folder.home!, ADDING), { force: true }))
       delete folder.adding
     }),
     forget: (id) => change(accounts, (draft) => {
@@ -499,8 +506,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       draft.folders = draft.folders.filter((each) => each.id !== id || each.home === null)
     }),
     has: (id) => accounts.kept().folders.some((folder) => folder.id === id && folder.home !== null),
-    removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, removed }) =>
-      removed && home !== null ? [{ id, engine, home, made, linked }] : []),
+    removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, keySince, removed, removedFolder }) =>
+      removed && home !== null ? [{ id, engine, home, made, linked, keySince, removedFolder }] : []),
+    folders: () => accounts.kept().folders.flatMap(({ id, engine, home, real, made, removed }) =>
+      home !== null ? [{ id, engine, home, real, made, removed }] : []),
     homes: (engine) => new Set(accounts.kept().folders.flatMap((folder) =>
       folder.engine === engine && folder.home !== null ? [folder.home, folder.real] : [])),
     lastNumber: (engine) => accounts.kept().lastNumbers[engine],
@@ -646,7 +655,7 @@ function stateFile<T>(file: string, from: (value: Record<string, unknown>) => T)
 /** [home]: as it was linked. [path]: its real path, in the letter case it was given, which `profileId` is of everywhere.
  *  [real]: the same in the folder's own case, one for all the links to it. [disk]: the folder on its disk, null where that
  *  has no number for it. */
-interface Seen { home: string; path: string; real: string; disk: string | null }
+export interface Seen { home: string; path: string; real: string; disk: string | null }
 
 /** Whether both are one folder, which can have two real paths: a Mac's data volume, a Windows computer's own share, a bind
  *  mount. */
@@ -673,8 +682,19 @@ async function seenAt(home: string): Promise<Seen | null> {
   }
 }
 
-const hasMark = (home: string): Promise<boolean> =>
-  answered(home, () => stat(join(home, ADDING))).then(() => true, () => false)
+/** Which folder is at [home], one deleted and made again told apart: its inode, which a new folder may be given again, and
+ *  its birth. No device: its number may change as the computer starts. Null: nothing there, or its disk can't say. */
+export const folderIn = (home: string): Promise<string | null> => answered(home, () => stat(home, { bigint: true }))
+  .then(({ ino, birthtimeNs }) => ino && birthtimeNs ? `${ino}:${birthtimeNs}` : null, () => null)
+
+/** Whether the folder [home] has the mark of one that is being added. Null: it can't be told, as its disk doesn't answer, or
+ *  the folder itself went since it was seen. */
+const hasMark = (home: string): Promise<boolean | null> =>
+  answered(home, () => stat(join(home, ADDING)).then(() => true, async (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    await stat(home)
+    return false
+  })).catch(() => null)
 
 /** The folders linked for [engine]. Throws, as for a disk that doesn't answer, while their list can't be read: that says
  *  nothing of what is on it. The other readers take it for an empty one (lib/claudeHomes.ts, lib/codexHomes.ts). */
@@ -920,7 +940,7 @@ function eventFrom(entry: unknown): KeptEvent | null {
 }
 
 function folderFrom(entry: unknown): Folder | null {
-  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, dismissed } = fields(entry)
+  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, removedFolder, dismissed } = fields(entry)
   if (!isEngine(engine) || typeof id !== 'string' || typeof real !== 'string') return null
   if (home !== null && typeof home !== 'string') return null
   const [row] = sharedFrom([{ ...fields(own), engine, key: id }], ANY_TIME)
@@ -930,6 +950,7 @@ function folderFrom(entry: unknown): Folder | null {
     ...(isKey(account) ? { account } : row ? { own: rowIn(row) } : {}),
     linked: linked === true, there: there === true,
     ...(inUse === true ? { inUse } : {}), ...(removed === true ? { removed } : {}),
+    ...(removed === true && removedFolder !== undefined ? { removedFolder: typeof removedFolder === 'string' ? removedFolder : null } : {}),
     ...(isKey(dismissed) ? { dismissed } : {}),
   }
 }

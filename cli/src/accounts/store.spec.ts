@@ -329,6 +329,85 @@ describe('the folders', () => {
     expect(await store.use('claude', id(store, 'a'))).toBe(false)
   })
 
+  // An account that is being added is taken for one that was only once its folder says so (#6013).
+  describe('being added, whose mark can not be read', () => {
+    const isAdding = (store: AccountStore) => store.list('claude').slice(1).map(({ adding }) => adding === true)
+    /** A folder as Harness makes one for an account. */
+    const madeFolder = async (): Promise<string> => {
+      const path = join(harnessRoot('data', home), 'claude-profiles', '1')
+      mkdirSync(path, { recursive: true })
+      writeFileSync(join(path, ADDING), '')
+      await linkClaudeProfile(path)
+      return path
+    }
+    /** What [ask] comes to when its look has seen [folder] and waits for its mark, once [then] is done. */
+    async function asIts<T>(folder: string, ask: () => Promise<T>, then: () => unknown): Promise<T> {
+      silent.folder = join(folder, ADDING)
+      const asked = ask()
+      // Not by `waitFor`, which moves a fake clock on.
+      while (silent.looks === 0) await new Promise((resolve) => { setImmediate(resolve) })
+      await then()
+      silent.answer()
+      return asked
+    }
+    /** The time a disk is waited for goes by before it answers. */
+    async function late(folder: string, ask: () => Promise<unknown>): Promise<void> {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await asIts(folder, ask, () => vi.advanceTimersByTimeAsync(LOOK_MS))
+    }
+
+    it('as its folder goes just then: it is still being added', async () => {
+      const store = opened(), path = await madeFolder()
+      await store.add('claude', path)
+      expect(isAdding(store)).toEqual([true])
+      await asIts(path, () => store.look(), () => { rmSync(path, { recursive: true }) })
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    it('as its disk does not answer: it is still being added', async () => {
+      const store = opened(), path = await madeFolder()
+      await store.add('claude', path)
+      await late(path, () => store.look())
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    it('as its disk does not answer when it was just made: it is being added', async () => {
+      const store = opened(), path = await madeFolder()
+      await late(path, () => store.add('claude', path))
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    // Windows wants a right to make a link to a file.
+    it.skipIf(process.platform === 'win32')('as what is in its place leads nowhere: it is still being added', async () => {
+      const store = opened(), path = await madeFolder()
+      await store.add('claude', path)
+      rmSync(join(path, ADDING))
+      symlinkSync(ADDING, join(path, ADDING))
+      await store.look()
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    it('and once it can: one with no mark is an account, also asked for again as its disk does not answer', async () => {
+      const store = opened(), path = await madeFolder()
+      await store.add('claude', path)
+      rmSync(join(path, ADDING))
+      await store.look()
+      expect(isAdding(store)).toEqual([false])
+      await late(path, () => store.add('claude', path))
+      expect(isAdding(store)).toEqual([false])
+    })
+
+    it('as its disk does not answer when a look first finds it: it is an account until the mark can be read', async () => {
+      const store = opened(), path = await madeFolder()
+      await late(path, () => store.look())
+      expect(isAdding(store)).toEqual([false])
+      vi.useRealTimers()
+      silent.folder = ''
+      await store.look()
+      expect(isAdding(store)).toEqual([true])
+    })
+  })
+
   // The ids the apps compute from a folder, with no machine id (#5962).
   it('a store names System default 94f419e212902b56 and a folder profileId(\'claude\', path)', async () => {
     const store = await started('a')
@@ -630,6 +709,7 @@ describe('numbers', () => {
     await link('claude', folder('d'))
     await store.add('claude', join(home, 'd'))
     expect(rows(store).at(-1)).toEqual(['d', null, 4])
+    await store.forget(b)
     expect((await store.add('claude', join(home, 'b'))).key).toBeNull()
     expect(await store.setKey(b, X)).toEqual([])
     expect(rows(store)).toEqual([['default', null, null], ['a', null, 1], ['b', 'Work', 2], ['c', null, 3], ['d', null, 4]])
@@ -637,8 +717,10 @@ describe('numbers', () => {
 
   it('a folder never signed in is a new one when it is linked again: no name, the next number, last', async () => {
     const store = await started('a', 'b')
-    await store.rename(id(store, 'a'), 'Work')
-    await store.remove(id(store, 'a'))
+    const a = id(store, 'a')
+    await store.rename(a, 'Work')
+    await store.remove(a)
+    await store.forget(a)
     await store.add('claude', join(home, 'a'))
     expect(rows(store)).toEqual([['default', null, null], ['b', null, 2], ['a', null, 3]])
   })
@@ -686,7 +768,7 @@ describe('a removed folder', () => {
     }
   })
 
-  it("add at a removed record's path is a new account: adding, no key, no login", async () => {
+  it("add at a removed record's path, once that is forgotten, is a new account: adding, no key, no login", async () => {
     const path = await made('1')
     const store = await started('b')
     const a = id(store, '1')
@@ -697,6 +779,7 @@ describe('a removed folder', () => {
     rmSync(path, { recursive: true })
     mkdirSync(path)
     writeFileSync(join(path, ADDING), '')
+    await store.forget(a)
     const fresh = { id: a, engine: 'claude', home: path, name: null, made: true, key: null, number: 3, adding: true }
     expect(await store.add('claude', path)).toEqual(fresh)
     const again = opened()
@@ -735,9 +818,9 @@ describe('a removed folder', () => {
     const [m, a, x] = [id(store, '1'), id(store, 'a'), id(store, 'x', 'codex')]
     for (const each of [m, a, x]) await store.remove(each)
     const removed = (linked: boolean) => [
-      { id: m, engine: 'claude', home: path, made: true, linked: true },
-      { id: a, engine: 'claude', home: join(home, 'a'), made: false, linked },
-      { id: x, engine: 'codex', home: join(home, 'x'), made: false, linked: true },
+      { id: m, engine: 'claude', home: path, made: true, linked: true, removedFolder: expect.any(String) },
+      { id: a, engine: 'claude', home: join(home, 'a'), made: false, linked, removedFolder: expect.any(String) },
+      { id: x, engine: 'codex', home: join(home, 'x'), made: false, linked: true, removedFolder: expect.any(String) },
     ]
     expect(store.removedFolders()).toEqual(removed(true))
     // The person's folder off its list, and the made one gone while its path is still on it.
@@ -745,6 +828,24 @@ describe('a removed folder', () => {
     rmSync(path, { recursive: true })
     await store.look()
     for (const each of [store, opened()]) expect(each.removedFolders()).toEqual(removed(false))
+  })
+
+  // A start deletes the folder that was removed, never another at its path (folders.ts `finishRemovals`).
+  it('a mark keeps which folder it was, by its inode and birth, also once marked again; one of a folder that is gone says none', async () => {
+    const path = await made('1'), store = await started('a'), m = id(store, '1'), a = id(store, 'a')
+    const { ino, birthtimeNs } = statSync(path, { bigint: true })
+    await store.remove(m)
+    renameSync(path, join(home, 'was'))
+    mkdirSync(path)
+    await store.remove(m)
+    await store.remove(a, false)
+    for (const each of [store, opened()]) {
+      expect(each.removedFolders().map(({ id: of, removedFolder }) => [of, removedFolder])).toEqual([[m, `${ino}:${birthtimeNs}`], [a, '']])
+    }
+    // Only a mark has it.
+    await store.forget(m)
+    await store.look()
+    expect(readFileSync(file(), 'utf8').match(/removedFolder/g)).toHaveLength(1)
   })
 
   // A new folder is never made at one (folders.ts): a record a removal cut short left there would be given to it.
@@ -1740,6 +1841,7 @@ describe("an account's folder, read from the files for its sign-in", () => {
     const store = await started('a'), a = id(store, 'a')
     await store.remove(a)
     expect(await read(a)).toBeNull()
+    await store.forget(a)
     await store.add('claude', join(home, 'a'))
     expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') })
   })

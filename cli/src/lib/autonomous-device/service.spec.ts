@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { screen } from '../../engines/claude/screen.js'
 import { AUTONOMOUS_DEVICE_CAPABILITIES, AutonomousDeviceService, type AutonomousDeviceFrame } from './service.js'
 
 // Legacy-engine fixture retains the original lifecycle contract; native evidence has its own results suite.
@@ -328,6 +330,70 @@ describe('Autonomous device local-agent service', () => {
     expect((await f.service.request('device', { ...req, requestId: randomUUID() })).receipt).toMatchObject({ state: 'completed' })
     expect((await f.service.request('device', { ...req, requestId: randomUUID(), answers: { branch: 'other' } })).error).toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' })
     expect(f.answer).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The Wi-Fi device answers any row of any open question. Claude Code's usage-limit menu is one: Harness never types a row
+// after its first two for a device (#6018), as on the credits form that row spends.
+describe("Claude Code's usage-limit menu answered from the Wi-Fi device (#6018)", () => {
+  const Q = 'What do you want to do?'
+  const STOP = 'Stop and wait for limit to reset', WAIT = 'Wait here, then continue automatically at Dec 26 at 8am'
+  /** The funds form as Claude Code 2.1.357 drew it, at 60 columns, where its wait row wraps. */
+  const funds = screen.inspect(readFileSync(new URL('../../engines/claude/__fixtures__/usage-limit-menu-funds-2.1.357-60x20.txt',
+    import.meta.url), 'utf8')).question
+  const FORMS: Array<[string, string[]]> = [
+    ['upgrade', [STOP, WAIT, 'Upgrade your plan']],
+    ['credits', [STOP, WAIT, 'Switch to usage credits']],
+    ['funds', funds?.kind === 'question' ? funds.rows.map((row) => row.label) : []],
+    ['credits and upgrade', [STOP, WAIT, 'Switch to usage credits', 'Upgrade your plan']],
+  ]
+  function opened(options: string[], extra: Record<string, unknown> = {}) {
+    const f = fixture()
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'menu', questions: [{ key: Q, q: Q, options, multi: false, ...extra }] } })
+    const reply = (answers: Record<string, string>, idempotencyKey: string = randomUUID()) => f.service.request('device', { type: 'question.answer',
+      requestId: randomUUID(), machineId: 'machine', agentId: 'agent', idempotencyKey, questionRequestId: 'menu', answers })
+    const pick = (row: string, idempotencyKey?: string) => reply({ [Q]: row }, idempotencyKey)
+    return { ...f, reply, pick }
+  }
+
+  it.each(FORMS)('%s: each row after the first two is refused, types nothing and keeps no receipt', async (_form, options) => {
+    expect(options.length).toBeGreaterThan(2)
+    const f = opened(options)
+    for (const [i, row] of options.slice(2).entries()) {
+      expect((await f.pick(row, `past${i}`)).error).toEqual({ code: 'INVALID_REQUEST', message: 'Answer it on your computer.' })
+      expect(f.service.receipt('device', `past${i}`)).toBeNull()
+    }
+    expect(f.answer).not.toHaveBeenCalled()
+  })
+
+  // The core takes an answer under a key it was not asked with by its place, and one in other case by its words
+  // (lib/questionController.ts pickAnswer): every value is read, whatever its key.
+  it.each(FORMS)('%s: a row after the first two under any other key is refused too', async (_form, options) => {
+    const f = opened(options)
+    for (const row of options.slice(2)) {
+      for (const answers of [{ other: row }, { [Q.toUpperCase()]: row }, { [Q]: options[0]!, other: row }] as Array<Record<string, string>>) {
+        expect((await f.reply(answers)).error).toEqual({ code: 'INVALID_REQUEST', message: 'Answer it on your computer.' })
+      }
+    }
+    expect(f.answer).not.toHaveBeenCalled()
+  })
+
+  it.each(FORMS)('%s: Stop and Wait still go', async (_form, options) => {
+    for (const row of options.slice(0, 2)) {
+      const f = opened(options)
+      expect((await f.pick(row)).receipt).toMatchObject({ state: 'completed' })
+      expect(f.answer).toHaveBeenCalledWith('agent', 'menu', { [Q]: row })
+    }
+  })
+
+  it("an ordinary question's third row, and an agent's own question in the menu's words, go", async () => {
+    const own = opened([STOP, WAIT, 'Switch to usage credits'], { canText: true })
+    expect((await own.pick('Switch to usage credits')).receipt).toMatchObject({ state: 'completed' })
+    const f = fixture()
+    f.service.commander({ type: 'commander_question', agentId: 'agent', payload: { requestId: 'q', questions: [{ key: 'Which branch?', q: 'Which branch?', options: ['main', 'dev', 'next'], multi: false }] } })
+    expect((await f.service.request('device', { type: 'question.answer', requestId: randomUUID(), machineId: 'machine', agentId: 'agent',
+      idempotencyKey: 'q', questionRequestId: 'q', answers: { 'Which branch?': 'next' } })).receipt).toMatchObject({ state: 'completed' })
+    expect(f.answer).toHaveBeenCalledWith('agent', 'q', { 'Which branch?': 'next' })
   })
 })
 

@@ -4,7 +4,7 @@
  * otherwise. Every account is made up.
  */
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, onTestFailed } from 'vitest'
 import { AccountAgent, AccountsDaemon, fileOf, GO_ON, type Json, type TestAccount } from './harness/accounts.js'
@@ -224,6 +224,28 @@ it('an agent that switches itself: its turn ends whole, then it goes on there af
   expect([back.code, JSON.parse(back.out)]).toMatchObject([5, { result: 'refused', code: 'TOO_SOON', from: 'Work', account: 'Personal' }])
   expect([agent.said(b, GO_ON), agent.engines().length]).toEqual([1, 1])
 })
+
+// #6018: at its limit Claude Code 2.1.357 drew its menu with another third row than "Upgrade your plan", which Harness did not
+// know: the automatic switch could not close it and was refused, the agent standing at its limit. The fake draws both forms seen
+// (fakeEngine.mjs `!limit`); the third row spends or asks for money, and is never picked.
+it.each([['Switch to usage credits', 'credits'], ['Add funds to continue with usage credits', 'funds']])(
+  'with automatic switching on, an agent at its limit with the menu of usage credits (%s): it moves by itself, the menu closed by its first row, and is told once to go on', async (_, form) => {
+    const a = await on.account('claude'), b = await on.account('claude')
+    const agent = await AccountAgent.begin(on, a), before = await agent.row(), picks = join(on.d.root, 'limit-menu-picks')
+    const ended = (from: number): string | undefined => /\[accounts\] claude switch · (?:tap|agent|auto) · (?!waits\b)\w+.*/.exec(on.d.log().slice(from))?.[0]
+    // Turned on as Settings ▸ Accounts does.
+    const automatic = (enabled: boolean): Promise<Json> => on.client.request('accounts_update', { action: 'automatic', enabled })
+    expect(await automatic(true)).toMatchObject({ automatic: true })
+    try {
+      rmSync(picks, { force: true })
+      const from = on.d.log().length
+      agent.send(`!limit weekly ${form}`)
+      expect(await until('the switch to end', () => ended(from), 120_000, 50)).toBe('[accounts] claude switch · auto · done')
+      await until('its message', () => agent.said(b, GO_ON) === 1, 30_000, 20)
+      expect(await agent.row()).toMatchObject({ id: before.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active', claudeHome: b.home })
+      expect([readFileSync(picks, 'utf8'), agent.said(b, GO_ON), agent.engines().length]).toEqual(['1\n', 1, 1])
+    } finally { await automatic(false) }
+  })
 
 it("the person taps another account while an agent's ask waits: it goes where the person said", async () => {
   const a = await named(await on.account('claude'), 'Personal'), b = await named(await on.account('claude'), 'Work'), c = await named(await on.account('claude'), 'Spare')

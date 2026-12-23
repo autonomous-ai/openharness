@@ -38,7 +38,7 @@ import { PLAYER_PAGE_SIZE, playerPage, type PlayerSession } from './playerLibrar
 import { PassageCarry, withCarriedPassage, type CarryRead } from './passageCarry.js'
 import { VoiceDraft, type DraftPin } from './voiceDraft.js'
 import { dialText, noticeSummary } from './dialText.js'
-import { isMenuKey, type MenuKey, type MenuOpt } from './limitMenu.js'
+import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt, picksPastLimitMenu } from './limitMenu.js'
 import { NeedsDial, needsFrames, questionRowId, QUOTA_ROW_ID, type NeedRow, type QuotaNew } from './needs.js'
 import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
@@ -2510,8 +2510,11 @@ export class CableSession {
         const receipt = open.ok && open.id.startsWith(SHOWN_ONLY_PREFIX)
           ? { ok: false as const, error: `Answer it in ${this.hostName(agentId)}.` }
           : await this.questionInbox.submit(agentId, token, msg.choices,
-            answer => this.host.answerReviewed?.(answer) ?? Promise.resolve({ ok: false,
-              error: 'Update Harness to answer this question.' }), msg.drafts)
+            // Unsent, so the person may still pick its first or second row.
+            answer => picksPastLimitMenu(answer.questions, answer.answers)
+              ? Promise.resolve({ ok: false, error: MENU_LINES.upgrade, unsent: true })
+              : this.host.answerReviewed?.(answer) ?? Promise.resolve({ ok: false,
+                error: 'Update Harness to answer this question.' }), msg.drafts)
         if (this.link === link) await this.send({ t: 'answer.receipt', agentId, token, requestId, ...receipt })
         return
       }
@@ -2535,8 +2538,8 @@ export class CableSession {
           }
           // Its agent may have gone from the list since: the id alone says nothing here answers it.
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
-          const asked = asAsked(this.questionInbox.asked(agentId, requestId), flat)
-          if (!asked) { await this.toast({ kind: 'answer_here' }); return }
+          const questions = this.questionInbox.asked(agentId, requestId), asked = asAsked(questions, flat)
+          if (!asked || picksPastLimitMenu(questions, asked)) { await this.toast({ kind: 'answer_here' }); return }
           if (!await this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
         }
         return
