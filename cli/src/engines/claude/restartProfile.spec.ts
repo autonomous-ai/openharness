@@ -90,6 +90,36 @@ const read = (content: Rec[] | string, cliVersion: string | null = '2.1.357') =>
 /** The read of a restart whose launch names a model setting no reply records (`opusplan`, worker/restartProtocol.ts). */
 const readOnMode = (content: Rec[] | string) => claudeRestartArgs(askOf(content, '2.1.357', true), performance.now() + 10_000)
 
+/** A proxy's own ids for Opus 4.6, as Bedrock and Vertex name it (2.1.357's binary holds both forms). */
+const BEDROCK = 'us.anthropic.claude-opus-4-6-v1:0', VERTEX = 'claude-opus-4-6@20250805'
+const PROXY_IDS = [BEDROCK, 'anthropic.claude-opus-4-6-v1:0', VERTEX]
+/** Every first-party Claude model id in Claude Code 2.1.357's binary (the linux-arm64 package): its strings read as UTF-8
+ *  and as UTF-16LE, each `claude-` word cut by the ids' own grammar (family, version, date, `-latest`, `[1m]`), as its
+ *  strings sit packed with no quote between them. Left out: its Bedrock (`us.anthropic.…`, `…-v1:0`) and Vertex (`…@date`)
+ *  forms, 32 in all, and two words that are no id (`claude-0`, `x-claude-1p-request-class`). Some, such as `claude-3`, are
+ *  prefixes it matches others by. */
+const CLAUDE_2_1_357_IDS = [
+  'claude-2.0', 'claude-2.1', 'claude-3', 'claude-3-5-haiku', 'claude-3-5-haiku-latest', 'claude-3-5-sonnet',
+  'claude-3-5-sonnet-20240620', 'claude-3-5-sonnet-20241022', 'claude-3-5-sonnet-latest', 'claude-3-7-sonnet',
+  'claude-3-7-sonnet-latest', 'claude-3-haiku-20240307', 'claude-3-opus', 'claude-3-opus-20240229', 'claude-3-opus-latest',
+  'claude-3-sonnet-20240229', 'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-1[1m]', 'claude-fable-5-2',
+  'claude-haiku-3-5', 'claude-haiku-4-5', 'claude-haiku-4-5-20251001', 'claude-haiku-5-5', 'claude-opus-4', 'claude-opus-4-0',
+  'claude-opus-4-1', 'claude-opus-4-20250514', 'claude-opus-4-5', 'claude-opus-4-6', 'claude-opus-4-6[1m]', 'claude-opus-4-7',
+  'claude-opus-4-8', 'claude-opus-4-8[1m]', 'claude-opus-5', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-sonnet-3-7',
+  'claude-sonnet-4', 'claude-sonnet-4-0', 'claude-sonnet-4-5', 'claude-sonnet-4-5-20250929[1m]', 'claude-sonnet-4-6',
+  'claude-sonnet-4-6[1m]', 'claude-sonnet-5', 'claude-sonnet-5-5', 'claude-sonnet-5-6', 'claude-sonnet-5[1m]',
+]
+/** Its model aliases: the families its `--model` help and its texts name ('fable', 'opus', 'sonnet', 'haiku'), those
+ *  "whose model depends on the release or settings (best, opusplan, default)", and the `[1m]` forms its strings hold. */
+const CLAUDE_2_1_357_ALIASES = ['default', 'best', 'fable', 'opus', 'sonnet', 'haiku', 'opusplan', 'fable[1m]', 'opus[1m]', 'sonnet[1m]', 'opusplan[1m]']
+/** [records] with each own reply on [model]. */
+const repliedOn = (model: string, records: Rec[]): Rec[] =>
+  edited(records, (r) => r.type === 'assistant' && r.message.model !== '<synthetic>', (r) => { r.message.model = model })
+/** S1 to its `/model sonnet`, newer than its last reply, typed as `/model [name]`, which its output quotes. */
+const pickedAs = (name: string): Rec[] => edited(through(S1, 'Set model to `Sonnet 5.6`'), (r) => /<command-args>sonnet|`Sonnet 5.6`/.test(textOf(r)), (r) => {
+  r.message.content = r.message.content.replace('<command-args>sonnet', `<command-args>${name}`).replace('`Sonnet 5.6`', `\`${name}\``)
+})
+
 describe('what a Claude Code conversation runs now, as its restart\'s launch words (#6038)', () => {
   it('the newest /effort record wins over later replies', async () => {
     // t0 ran at medium, then `/effort xhigh`.
@@ -171,6 +201,43 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
       r.message.content = r.message.content.replace('<command-args>sonnet', '<command-args>a$b')
     })
     expect(await read(typed)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  // An account on its own key through a proxy (a base URL in its settings.json): its replies record the proxy's own id. On
+  // a subscription Claude Code can't run it, so a restart there keeps the launch's own --model, as before #6038.
+  it('a newest own reply on a proxy\'s own id keeps the launch\'s model; the effort is still the file\'s', async () => {
+    for (const model of PROXY_IDS) {
+      expect(await read(repliedOn(model, linked(turn('high'), turn('high')))), model).toEqual({ args: ['--effort', 'high'], rule: 'replies', keepModel: true })
+      expect(await read(repliedOn(model, through(EFFORT, 'Set effort level to xhigh'))), model)
+        .toEqual({ args: ['--effort', 'xhigh'], rule: 'command', keepModel: true })
+      expect(await read(repliedOn(model, through(AUTO, 'Effort level set to auto'))), model).toEqual({ args: [], rule: 'auto', keepModel: true })
+    }
+    // Only the newest own reply counts: Claude Code resumes on its model.
+    expect(await read(linked(repliedOn(BEDROCK, linked(turn('high'))), turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    expect(await read(linked(turn('high'), repliedOn(VERTEX, linked(turn('high')))))).toEqual({ args: ['--effort', 'high'], rule: 'replies', keepModel: true })
+    // On a launch on a mode its own --model stays anyway (worker/restartProtocol.ts keptArgs).
+    expect(await readOnMode(repliedOn(BEDROCK, linked(turn('high'), turn('high'))))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+  })
+
+  it('a pick of a name neither of Claude Code\'s own shape nor its alias names no model', async () => {
+    for (const name of [...PROXY_IDS, 'claude-opus-4-6-v1:0', 'Claude-Opus-4-6', 'gpt-5.5', 'turbo']) {
+      expect(await read(pickedAs(name)), name).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    }
+    // After the last reply, which ran on the proxy's id: the launch's model stays, though an /effort came after the pick.
+    expect(await read(repliedOn(BEDROCK, pickedAs(BEDROCK)))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command', keepModel: true })
+    expect(await read(linked(repliedOn(VERTEX, pickedAs(BEDROCK)), MAX_TRIPLE))).toEqual({ args: ['--effort', 'max'], rule: 'command', keepModel: true })
+    // A pick of Claude Code's own after it names its model.
+    expect(await read(repliedOn(BEDROCK, pickedAs('opus')))).toEqual({ args: ['--effort', 'xhigh', '--model', 'opus'], rule: 'command' })
+  })
+
+  it('every Claude model id and alias 2.1.357 lists is its own: a reply on it is resumed on, a pick of it passed', async () => {
+    for (const model of CLAUDE_2_1_357_IDS) {
+      expect(await read(repliedOn(model, linked(turn('high')))), model).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+      expect(await read(pickedAs(model)), model).toEqual({ args: ['--effort', 'xhigh', '--model', model], rule: 'command' })
+    }
+    for (const alias of CLAUDE_2_1_357_ALIASES) {
+      expect(await read(pickedAs(alias)), alias).toEqual({ args: ['--effort', 'xhigh', ...alias === 'default' ? [] : ['--model', alias]], rule: 'command' })
+    }
   })
 
   it('a typed /model whose output does not confirm it is no record: it reads further back', async () => {

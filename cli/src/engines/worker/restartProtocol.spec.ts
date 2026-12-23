@@ -80,6 +80,9 @@ describe('the core checks a restart answer', () => {
     }
     // A thread on the model's own default effort: the model alone.
     expect(restartAnswer('codex', { args: ['-m', 'gpt-5.6-codex'], rule: 'thread' })).toBe(true)
+    // A last reply on a proxy's own id, which Claude Code would resume on: the launch's own model stays.
+    expect(restartAnswer('claude', { args: ['--effort', 'high'], rule: 'replies', keepModel: true })).toBe(true)
+    expect(restartAnswer('claude', { args: [], rule: 'auto', keepModel: true })).toBe(true)
     // Null is no answer, on every engine: the launch stays as built.
     for (const engine of ['claude', 'codex', 'amp']) expect(restartAnswer(engine, null), engine).toBe(true)
   })
@@ -132,6 +135,10 @@ describe('the core checks a restart answer', () => {
       ['claude', { args: ['--effort', 'max'] }],
       ['claude', { args: ['--effort', 'max'], rule: 'command', extra: 1 }],
       ['claude', { args: '--effort max', rule: 'command' }],
+      // keepModel is true or not there.
+      ...[false, 'true', 1, null].map((keepModel) => ['claude', { args: ['--effort', 'max'], rule: 'command', keepModel }] as [string, unknown]),
+      ['claude', { args: ['--effort', 'max'], rule: 'command', keepModel: true, extra: 1 }],
+      ['claude', { args: ['--effort', 'max'], keepModel: true }],
       ['claude', { rule: 'command', other: [] }],
       ['claude', undefined], ['claude', []], ['claude', '--effort max'],
       ['amp', { args: ['--effort', 'max'], rule: 'command' }],
@@ -184,6 +191,18 @@ describe('the kept launch words', () => {
     }
     // Codex has no such setting: its answer always names the model.
     expect(keptArgs('codex', ['-m', 'opusplan'], { args: ['-m', 'gpt-5.6'], rule: 'thread' })).toEqual(['-m', 'gpt-5.6'])
+  })
+
+  it('keptArgs keeps a launch\'s --model when the answer says its last reply ran a proxy\'s own id, and names no model', () => {
+    for (const model of ['opus', 'claude-opus-4-6', 'opusplan']) {
+      expect(keptArgs('claude', ['--model', model, '--effort', 'low', '--permission-mode', 'auto'], { args: ['--effort', 'max'], rule: 'replies', keepModel: true }), model)
+        .toEqual(['--model', model, '--permission-mode', 'auto', '--effort', 'max'])
+      expect(keptArgs('claude', ['--model', model, '--effort', 'low'], { args: [], rule: 'auto', keepModel: true }), model).toEqual(['--model', model])
+    }
+    // A model the answer names wins all the same.
+    expect(keptArgs('claude', ['--model', 'opus'], { args: ['--model', 'sonnet'], rule: 'command', keepModel: true })).toEqual(['--model', 'sonnet'])
+    // Codex's answer always names its model.
+    expect(keptArgs('codex', ['-m', 'gpt-5.5'], { args: ['-m', 'gpt-5.6'], rule: 'thread', keepModel: true })).toEqual(['-m', 'gpt-5.6'])
   })
 
   it('launchMode: whether a launch names such a setting, which the ask tells the reader', () => {

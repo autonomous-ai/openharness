@@ -646,6 +646,19 @@ describe('claude: a restart keeps what the agent runs (#6038)', () => {
     expect(valuesOf(lastLaunch(), '--model')).not.toContain('opusplan')
   })
 
+  // An account on its own key through a proxy: each reply records the proxy's own id, here Bedrock's, which the fake's reply
+  // takes from the launch. Claude Code resumes on a reply's model, and a subscription can't run that id, so a switch keeps
+  // the launch's own --model, as before #6038.
+  it('a last reply on a proxy\'s own id: a switch keeps the launch\'s --model, and passes the file\'s effort', async () => {
+    const bedrock = 'us.anthropic.claude-opus-4-6-v1:0'
+    const { a, b } = await twoAccounts(), agent = await launched(a, { model: bedrock })
+    await typed(agent, '/effort xhigh')
+    await agent.turn('at xhigh')
+    expect(lastReply(agent.transcript(a)!)).toEqual({ model: bedrock, effort: 'xhigh' })
+    await tapped(agent, b)
+    expect([valuesOf(lastLaunch(), '--effort'), valuesOf(lastLaunch(), '--model')]).toEqual([['xhigh'], [bedrock]])
+  })
+
   // A turn after it, as the end of the test deletes the agent, which reads its conversation for that.
   it('no record yet: nothing is passed', async () => {
     const { a } = await twoAccounts(), agent = await created(a)
