@@ -458,3 +458,18 @@ it if one is dropped.
   tells a new choice made while its copy is written from the same one moved by
   output or marked by Find (#6035). Regression:
   `test/terminal_copy_paths_test.dart`.
+
+- **A program that asked for drags gets them** (`lib/src/core/mouse/`,
+  `lib/src/ui/gesture/gesture_handler.dart`). Upstream reports presses and
+  releases only, from its tap gestures, and always chooses text itself on a
+  drag. A mouse report now carries a motion with a button down and Shift,
+  Alt and Ctrl, in each encoding (`mouseInput`'s named arguments). Who gets a
+  press is decided as the button goes down, before any gesture hears of it:
+  the program when it turned on 1002 or 1003, the view takes input and the
+  host's key is not held (Option on a Mac, Shift elsewhere). It is then sent
+  the press, one motion for each cell entered and the release, also when the
+  pointer is lost, and the view chooses nothing
+  (`TerminalController.pressIsPrograms`). Without 1006 the row was reported
+  one too high; it is the cell's own. Regression:
+  `test/terminal_mouse_reports_test.dart`,
+  `test/terminal_program_drag_test.dart` (#6037).

@@ -1387,6 +1387,21 @@ copy shows no chip.
   text is on the clipboard. A failed copy keeps it.
 - A right-click copies a selection, else pastes. No menu.
 
+**A program's own mouse** — a pane whose program asked for drags (Claude
+Code's fullscreen view, vim or tmux with the mouse on) gives it the press, each
+cell the pointer enters with the button down and the release, with Shift. The
+program draws its own choice; the Desktop chooses and copies nothing there, and
+shows no selection of its own. Option on a Mac, or Shift on Windows and Linux,
+held as the button goes down, keeps the whole gesture the Desktop's, as above;
+there a Shift-click with nothing chosen does nothing. A pane that takes no
+input sends the program nothing. No setting. What the program chose is the
+program's to copy: Claude Code copies as the button comes up, or on Ctrl-C
+where its own copy-on-select is off. ⌘C and Ctrl-Shift-C copy what the Desktop
+chose, and send the program nothing. A press that goes to the
+program brings the keyboard to its pane, as a click does, also from the pane's
+Find bar, so what the program then copies of it is written. Its `Copied` shows
+by the pointer, as a copy on select does; a key or a new press ends that.
+
 A program in the pane copies too, on this computer or another: Claude Code's and
 Codex's `/copy`, tmux, and an editor set up for it. The text goes to the
 clipboard of the computer the person sits at, and the same chip shows for 1
