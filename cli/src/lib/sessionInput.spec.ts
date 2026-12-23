@@ -3655,7 +3655,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     it.each([
       ['is not pressed', false],
-      ['may not have gone in', { state: 'failed', dispatch: 'possibly_executed', reason: 'lost' } as const],
+      ['may not have gone in', { state: 'unknown', dispatch: 'possibly_executed', reason: 'lost' } as const],
     ])('ends nothing when the key that closes a list over the box %s', async (_why, answer) => {
       const onError = vi.fn(), keys: string[] = []
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
