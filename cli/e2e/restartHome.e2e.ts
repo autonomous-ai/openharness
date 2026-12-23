@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { HOLD_REFUSAL_TEXT } from '../src/lib/hostMove/gate.js'
 import { sid } from '../src/lib/log.js'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
@@ -156,9 +156,15 @@ class Moving {
 }
 
 describe.each(ENGINES)('%s: a harness brought back in another home', (engine) => {
-  let on: Awaited<ReturnType<typeof boot>>
+  let on: Awaited<ReturnType<typeof boot>>, failed = false
   beforeAll(async () => { on = await boot() })
   afterAll(async () => { await on?.d.close() })
+  // One daemon serves the file's tests. A test that failed may have left it, or its tmux server, in any state, which the
+  // next test must not start on: it gets a daemon of its own.
+  beforeEach(async () => {
+    if (failed) { await on.d.close(); on = await boot(); failed = false }
+    onTestFailed(() => { failed = true })
+  })
 
   it('goes on there in the same conversation and pane, one engine, with a turn the open window sees answered', async () => {
     const m = await Moving.begin(engine, on, 'moves')
