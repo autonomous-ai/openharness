@@ -148,6 +148,10 @@ describe.runIf(process.platform === 'win32')('a switch between accounts on Windo
     console.log(`[accounts] ${engine} · told to go on ${told - back} ms after its restart`)
     if (engine === 'claude') expect(log).toMatch(/SessionStart · engine=claude[^]* recv · engine=claude/)
     await until('the message in the conversation', () => toldIn(there) > 0, 30_000, 100)
+    // Codex says its conversation only at its first turn, from a hook that is a process of its own: the stand-in has written
+    // the message by then. A next message sent before Harness is attached there is a turn that ended unseen, and none begins
+    // (#6064, Windows on ARM).
+    if (engine === 'codex') await until('the new engine attached', () => d.log().slice(logged).includes('attached · engine=codex'), 30_000, 100)
     // It goes on there, and the message came once. Claude Code's conversation is one file under every account (#5844).
     await client.turn(agent.id, 'and now?')
     const shared = engine === 'claude', ours = relative(home, from)
