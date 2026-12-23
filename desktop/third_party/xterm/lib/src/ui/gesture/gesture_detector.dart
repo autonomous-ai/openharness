@@ -17,8 +17,11 @@ class TerminalGestureDetector extends StatefulWidget {
     this.onLongPressStart,
     this.onLongPressMoveUpdate,
     this.onLongPressUp,
+    this.onLongPressCancel,
     this.onDragStart,
     this.onDragUpdate,
+    this.onDragEnd,
+    this.onDragCancel,
     this.onDoubleTapDown,
   });
 
@@ -46,9 +49,15 @@ class TerminalGestureDetector extends StatefulWidget {
 
   final GestureLongPressUpCallback? onLongPressUp;
 
+  final GestureLongPressCancelCallback? onLongPressCancel;
+
   final GestureDragStartCallback? onDragStart;
 
   final GestureDragUpdateCallback? onDragUpdate;
+
+  final GestureDragEndCallback? onDragEnd;
+
+  final GestureDragCancelCallback? onDragCancel;
 
   @override
   State<TerminalGestureDetector> createState() =>
@@ -135,7 +144,8 @@ class _TerminalGestureDetectorState extends State<TerminalGestureDetector> {
         instance
           ..onLongPressStart = widget.onLongPressStart
           ..onLongPressMoveUpdate = widget.onLongPressMoveUpdate
-          ..onLongPressUp = widget.onLongPressUp;
+          ..onLongPressUp = widget.onLongPressUp
+          ..onLongPressCancel = widget.onLongPressCancel;
       },
     );
 
@@ -149,7 +159,9 @@ class _TerminalGestureDetectorState extends State<TerminalGestureDetector> {
         instance
           ..dragStartBehavior = DragStartBehavior.down
           ..onStart = widget.onDragStart
-          ..onUpdate = widget.onDragUpdate;
+          ..onUpdate = widget.onDragUpdate
+          ..onEnd = widget.onDragEnd
+          ..onCancel = widget.onDragCancel;
       },
     );
 

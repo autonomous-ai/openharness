@@ -44,6 +44,7 @@ import 'widgets/in_window_menu_bar.dart';
 import 'widgets/old_team_account.dart';
 import 'widgets/setup_tour.dart';
 import 'widgets/sign_in_step.dart';
+import 'widgets/terminal_edit_actions.dart';
 import 'widgets/transient_menus.dart';
 import 'core/startup.dart';
 import 'core/swarm_leftovers.dart';
@@ -450,8 +451,22 @@ class _RootShellState extends ConsumerState<RootShell>
     return AppExitResponse.exit;
   }
 
-  Future<void> _onAppMenu(MethodCall call) async {
+  Future<Object?> _onAppMenu(MethodCall call) async {
+    if (call.method == 'copy') return _copyFromMenuBar();
     await runAppMenuAction(call.method);
+    return null;
+  }
+
+  /// The Mac's Edit ▸ Copy. In a terminal pane it is the pane's own copy, the
+  /// same text as every other way to copy (#6035); anywhere else the answer
+  /// false hands it back to AppKit's copy:, a text field's.
+  Future<bool> _copyFromMenuBar() async {
+    final pane = TerminalEditActions.forFocus(
+      FocusManager.instance.primaryFocus,
+    );
+    if (pane == null) return false;
+    await pane.copy();
+    return true;
   }
 
   /// Runs one app-menu action.

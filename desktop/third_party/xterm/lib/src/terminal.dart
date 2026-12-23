@@ -66,7 +66,7 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   /// The callback that is called when the terminal receives a unrecognized
   /// escape sequence.
-  void Function(String code, List<String> args)? onPrivateOSC;
+  void Function(String code, List<String> args, {bool wrapped})? onPrivateOSC;
 
   /// Flag to toggle os specific behaviors.
   final TerminalTargetPlatform platform;
@@ -332,18 +332,28 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
     }
   }
 
-  // Handle a mouse event and return true if it was handled.
+  // Handle a mouse event and return true if it was handled. [motion]: the
+  // pointer entered [position] with [button] down. [shift], [alt], [ctrl]: the
+  // keys held with it, which the program is told of.
   bool mouseInput(
     TerminalMouseButton button,
     TerminalMouseButtonState buttonState,
-    CellOffset position,
-  ) {
+    CellOffset position, {
+    bool motion = false,
+    bool shift = false,
+    bool alt = false,
+    bool ctrl = false,
+  }) {
     final output = mouseHandler?.call(TerminalMouseEvent(
       button: button,
       buttonState: buttonState,
       position: position,
       state: this,
       platform: platform,
+      motion: motion,
+      shift: shift,
+      alt: alt,
+      ctrl: ctrl,
     ));
     if (output != null) {
       onOutput?.call(output);
@@ -947,7 +957,7 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   }
 
   @override
-  void unknownOSC(String ps, List<String> pt) {
-    onPrivateOSC?.call(ps, pt);
+  void unknownOSC(String ps, List<String> pt, {bool wrapped = false}) {
+    onPrivateOSC?.call(ps, pt, wrapped: wrapped);
   }
 }

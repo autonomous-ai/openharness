@@ -1360,14 +1360,58 @@ and one alert, gone with the line or once a switch begins. The next turn that th
 limit refuses has both again and no second alert, until one has ended well
 and the next has begun.
 
-**Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
-a terminal pane (a drag, a double-click word, a triple-click line with its
-wrapped rows) goes to the clipboard as the button comes up, and stays selected.
-A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's surface, shows
-8 points above the pointer, kept inside the pane, for 1 second; no motion. One
-click, even one that slips inside a letter, a selection the app makes (Find,
-select all, a restored selection) and touch copy nothing; a failed copy shows
-no chip. ⌘C and the platform's copy keys work as before.
+**Selecting and copying** (`CopiedChip`; gallery `copied-chip`) — a mouse
+selection in a terminal pane (a drag, a double-click word, a triple-click line
+with its wrapped rows) goes to the clipboard as the button comes up, and stays
+selected. A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's
+surface, shows 8 points above the pointer, kept inside the pane, for 1 second;
+no motion. One click, even one that slips inside a letter, a selection the app
+makes (Find, select all, a restored selection) and touch copy nothing; a failed
+copy shows no chip.
+
+- A double-click takes a whole path, link or `file:line`. Spaces, brackets,
+  quotes, backticks and box-drawing lines part words. A full stop, comma or
+  colon at the end is left out. A word is one across rows only where the pane
+  wrapped it: a path wrapped before the pane opened or reconnected is taken in
+  pieces.
+- A drag takes both end letters, whichever way it goes. Its start stays on its
+  text while output scrolls.
+- A drag past the top or bottom edge, or the wheel during a drag, scrolls and
+  goes on choosing.
+- A Shift-click extends the choice from its far end, also after scrolling away,
+  and copies.
+- In an agent's pane a copy drops the margin all chosen rows share; a plain
+  terminal copies exactly as shown.
+- Every way to copy gives the same text. ⌘C and Ctrl+Shift+C keep the
+  selection. A right-click, Windows Ctrl+C and Edit ▸ Copy clear it once the
+  text is on the clipboard. A failed copy keeps it.
+- A right-click copies a selection, else pastes. No menu.
+
+**A program's own mouse** — a pane whose program asked for drags (Claude
+Code's fullscreen view, vim or tmux with the mouse on) gives it the press, each
+cell the pointer enters with the button down and the release, with Shift. The
+program draws its own choice; the Desktop chooses and copies nothing there, and
+shows no selection of its own. Option on a Mac, or Shift on Windows and Linux,
+held as the button goes down, keeps the whole gesture the Desktop's, as above;
+there a Shift-click with nothing chosen does nothing. A pane that takes no
+input sends the program nothing. No setting. What the program chose is the
+program's to copy: Claude Code copies as the button comes up, or on Ctrl-C
+where its own copy-on-select is off. ⌘C and Ctrl-Shift-C copy what the Desktop
+chose, and send the program nothing. A press that goes to the
+program brings the keyboard to its pane, as a click does, also from the pane's
+Find bar, so what the program then copies of it is written. Its `Copied` shows
+by the pointer, as a copy on select does; a key or a new press ends that.
+
+A program in the pane copies too, on this computer or another: Claude Code's and
+Codex's `/copy`, tmux, and an editor set up for it. The text goes to the
+clipboard of the computer the person sits at, and the same chip shows for 1
+second above the text cursor, or at the pane's bottom centre when the cursor is
+out of view. Only the pane the person types in copies, in the window in front,
+for the person who has control of it: nothing does under a dialog, Models or New
+Harness. It copies only as the program asks, never from a screen drawn again,
+and at most four times a second, the newest text. It is text alone, its control
+characters left out but for tabs and line breaks. A program can't read the
+clipboard or clear it.
 
 **Connections card** (Settings ▸ Connectors, `ConnectorsSection`; gallery
 `connections-card`) — one card per service: its mark, its name, its state and

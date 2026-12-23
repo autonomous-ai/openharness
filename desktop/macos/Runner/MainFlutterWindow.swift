@@ -75,6 +75,7 @@ class MainFlutterWindow: NSWindow, InstantResizing {
     installViewMenuItems()
     installHelpMenuItems()
     takeOverAboutItem()
+    takeOverCopyItem()
     HarnessAppMenu.arrange()
 
     super.awakeFromNib()
@@ -102,6 +103,40 @@ class MainFlutterWindow: NSWindow, InstantResizing {
 
   @objc private func showAbout(_ sender: Any?) {
     menuChannel?.invokeMethod("showAbout", arguments: nil)
+  }
+
+  /// Edit ▸ Copy asks Dart first (#6035). AppKit sends copy: to the first
+  /// responder, which over a terminal pane is Flutter's text input view: it
+  /// holds none of the pane's text, so the item was dimmed. Dart copies a
+  /// focused pane's selection as its other ways to copy do and answers true;
+  /// anywhere else, or with another window in front, AppKit's copy: runs as
+  /// before, a text field's own.
+  ///
+  /// Retargeted rather than replaced, as About is, so it keeps its place,
+  /// title and localisation from the nib. It still has no key equivalent:
+  /// ⌘C stays Flutter's.
+  private func takeOverCopyItem() {
+    for menu in NSApp.mainMenu?.items ?? [] {
+      guard let copy = menu.submenu?.items.first(where: {
+        $0.action.map(NSStringFromSelector) == "copy:"
+      }) else { continue }
+      copy.target = self
+      copy.action = #selector(copyFromMenuBar(_:))
+      return
+    }
+  }
+
+  @objc private func copyFromMenuBar(_ sender: Any?) {
+    let appKitCopy = NSSelectorFromString("copy:")
+    guard NSApp.keyWindow === self, let channel = menuChannel else {
+      NSApp.sendAction(appKitCopy, to: nil, from: sender)
+      return
+    }
+    channel.invokeMethod("copy", arguments: nil) { answer in
+      if (answer as? Bool) != true {
+        NSApp.sendAction(appKitCopy, to: nil, from: sender)
+      }
+    }
   }
 
   /// Puts Check for Updates… in the application menu; [HarnessAppMenu.arrange]
