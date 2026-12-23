@@ -2,7 +2,7 @@
   <img src="docs/branding/app-logo/harness-app-icon-256.png" width="88" alt="">
 </p>
 
-<h1 align="center">Harness like a boss.</h1>
+<h1 align="center">Tmux IMproved</h1>
 
 <p align="center">
   <b>The ultimate harness for coding agents and beyond.</b><br>
