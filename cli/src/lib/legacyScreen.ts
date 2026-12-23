@@ -10,7 +10,9 @@ import { readOpenclawPane } from '../engines/openclaw/runtimeProfile.js'
  * readers it imports, only when one of their sessions needs them (engines/inProcess.ts `screens`).
  */
 export function legacyScreen(engine: AgentEngine, capture: string | null) {
-  if (capture === null) return uncapturedScreen()
+  // A pane that was not read may show agy's permission prompt, where a message's Enter runs the command: it holds the message,
+  // as Claude Code's and Codex's do.
+  if (capture === null) return engine === 'agy' ? { ...uncapturedScreen(), messageHold: 'screen_unreadable' as const } : uncapturedScreen()
   // OpenClaw's run draws no words the kit reads as busy, so its status line is read as the activity, off the same
   // reading of its screen as the pane.
   const openclaw = engine === 'openclaw' ? readOpenclawPane(capture) : null
