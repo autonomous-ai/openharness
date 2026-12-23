@@ -177,7 +177,8 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
       const began = performance.now()
       try {
         while (allowed()) {
-          const last = performance.now() - began >= NEXT_KEY_MS
+          const lookedAt = performance.now()
+          const last = lookedAt - began >= NEXT_KEY_MS
           looks++
           const capture = await captureTerminal(id)
           const read = launchBound(typed, resolve(id))
@@ -185,7 +186,9 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
           // Undefined, no answer: the pane was not read, or something is open that would take the key.
           const key = open === null || open === 'popup_open' ? await submission.nextKey(read, capture!, text) : undefined
           if (key) {
-            const { dispatch } = await keyTerminalAction(id, TMUX_KEYS[key], allowed)
+            // The lease's check asks a probe that fails again for seconds. By then the person may have typed there, and the
+            // key would send that too.
+            const { dispatch } = await keyTerminalAction(id, TMUX_KEYS[key], () => allowed() && performance.now() - lookedAt < NEXT_KEY_FRESH_MS)
             if (dispatch !== 'not_started' && dispatch !== 'rejected') pressed = key
             break
           }
@@ -223,6 +226,8 @@ const ENTER_CHECK_RETRY_MS = 250
 /** How often, and how long, the pane is looked at for the key after a message's Enter: its row was measured 10 to 60 ms after. */
 const NEXT_KEY_LOOK_MS = 100
 const NEXT_KEY_MS = 300
+/** The oldest screen that key goes to: a look and its key took 0.15 to 0.35 s on a real agent. */
+const NEXT_KEY_FRESH_MS = 1_000
 
 /**
  * What holds a message from an OpenClaw pane as read: one the pane cannot send yet (Gateway not connected, history not
