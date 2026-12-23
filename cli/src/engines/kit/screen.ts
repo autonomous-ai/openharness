@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { ComposerState, MessageHold, PaneInspection, PaneModal, PaneView, PersonDialog, ScreenReading } from '../facets/screen.js'
-import { claudeWindowsComposer, inspectPane, lastDrawn, promptRows } from './pane.js'
+import { claudeWindowsComposer, inspectPane, lastDrawn, mutedAt, promptRows } from './pane.js'
 import { isApprovalDialog, parseQuestionPane } from './questionPane.js'
 const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   rewind: 'rewind_picker_open', transcript: 'transcript_open', search: 'search_open', trust: 'trust_open',
@@ -51,7 +51,18 @@ const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 // A narrow pane can break that line anywhere, `esc to cancel` itself too: so any space between its words (#5661).
 const LIMIT_WAIT = /continuing\s+automatically\s+at\b[^·]{0,40}·\s*esc\s+to\s+cancel/i
 const LIMIT_WAITS = new RegExp(LIMIT_WAIT.source, 'gi')
-const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIMIT_WAITS, ''))
+/** Whether [rows] say `esc to interrupt` as an agent draws it at work. In a capture with its styles, only where the words
+ *  are drawn muted, as Claude Code and Codex draw their status: an answer saying the same is drawn plain, and read as work
+ *  it kept an idle Codex busy (#6069). With no styles, the words alone. */
+function atWork(rows: readonly string[]): boolean {
+  const text = rows.map((row) => stripVTControlCharacters(row)).join('\n').replace(LIMIT_WAITS, (wait) => wait.replace(/[^\n]/g, ' '))
+  const styled = rows.some((row) => /\u001b\[[0-9;:]*m/.test(row))
+  for (const match of text.matchAll(new RegExp(ESC_TO_INTERRUPT.source, 'gi'))) {
+    const end = match.index + match[0].length - 1, before = text.lastIndexOf('\n', end)
+    if (!styled || mutedAt(rows[text.slice(0, end).split('\n').length - 1], end - before - 1)) return true
+  }
+  return false
+}
 /** The words for work that goes on while no turn runs: Claude Code's background tasks and agents and its `/goal active`,
  *  Codex's `Pursuing goal` (0.160) and older `goal active`. */
 const WORK_GOES_ON = /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i
@@ -84,7 +95,6 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   const messageHold = question ? question.kind === 'question' && isApprovalDialog(question) ? 'permission_open' : 'question_open'
     : modal ? HOLDS[modal] : composer === undefined || composer === 'ready' ? null : composer === 'popup' ? 'popup_open' : 'prompt_hidden'
   const rows = lastDrawn(capture.split('\n'), 16)
-  const footer = stripVTControlCharacters(rows.join('\n'))
   // An engine whose submission policy says it takes typing while its turn runs (Claude Code, Codex; agy by its box,
   // lib/legacyScreen.ts) is typed into at work, as a person types (#4836): a delivery waited for the turn's end, or the
   // hook's next tool call, up to the mailbox's 30 s retry. Its dialog, draft and missing composer still hold one. Its
@@ -92,7 +102,7 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   // purge checks read `busy`, and a spinner the engine's reader does not know (pushed up by a long todo list, say) left a
   // working pane idle to them. A dialog's `Esc to cancel` stays the person's to answer.
   const busy = !!activity || workGoesOn(engine, rows)
-    || (typesWhileBusy && pane.idle && !question && atWork(footer))
+    || (typesWhileBusy && pane.idle && !question && atWork(rows))
   const dialog = question ? null : personDialogOf(modal)
   return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog,
     ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {},

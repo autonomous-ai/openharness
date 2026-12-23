@@ -108,7 +108,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
       return true
     } })
   ingest.wireWatcher(watcher)
-  const cancels = { input: { cancel: vi.fn(), cancelConfirmed: vi.fn(async () => true) }, device: { turnEnded: vi.fn() },
+  const cancels = { input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: () => false }, device: { turnEnded: vi.fn() },
     stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
     turnStartedAt: new Map<string, number>(), tell: vi.fn() }
   const cancel = createCancel({ ...cancels, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })

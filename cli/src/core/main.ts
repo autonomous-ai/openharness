@@ -1266,6 +1266,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.browserProvider = { open: browser.open, callback: browser.callback }
   // The script every pane's BROWSER names asks this daemon first; rewritten as it starts (the CLI may have moved).
   writeBrowserShim(daemonCommand())
+  // What the person types into a terminal ends the late Stop of its agent's input (lib/sessionInput.ts), made further down.
+  let personTyped: ((agentId: string) => void) | undefined
   const terminalStreams = new TerminalStreamManager({
     terminals,
     resolveAgent: (agentId) => registry.resolve(agentId),
@@ -1293,6 +1295,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       // What the person typed restarts the agent's quiet period: one in use is not moved to another host.
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
+      if (typed) personTyped?.(agentId)
       const grid = registry.resolve(agentId)?.grid
       if (grid) ports.models?.prewarm(grid)
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
@@ -1487,8 +1490,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     bySession: (sessionId) => registry.bySession(sessionId),
     storeOf,
   })
-  // Everything the core writes into a pane, and the device's pane lock (core/input.ts).
+  // Everything the core writes into a pane, and the device's pane lock (core/input.ts). Its late Stop goes as the person's
+  // (core/turns/cancel.ts), made further down.
+  let cancelLate: ((id: string) => Promise<boolean>) | undefined
   const inputs = createInput({
+    restop: (sessionId) => { void cancelLate?.(sessionId) },
     shortTurns,
     readScreen: screens.read,
     submission: submissions,
@@ -1532,6 +1538,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     engineStarting: (engine) => isolatedScreen(engine) ? serviceLinksRef?.whenStarting(READER_SERVICES[engine as ReaderEngine]) ?? null : null,
   })
   const input = inputs.input
+  personTyped = (agentId) => input.personTyped(agentId)
   // A window that connects while a message waits for its engine reads it off the agent's frame, pushed or listed. A message is
   // sent by an agent's id, or by its session's.
   waitingForRef = (s) => input.waitingFor(s.agentId) ?? input.waitingFor(s.sessionId)
@@ -2892,6 +2899,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     turnStartedAt,
     tell: turnBeats.tell,
   })
+  cancelLate = cancelAgent
   backend.onCancel = id => { void cancelAgent(id) }
   backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
 

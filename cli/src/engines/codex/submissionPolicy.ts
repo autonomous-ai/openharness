@@ -23,5 +23,14 @@ export const policy: SubmissionPolicy = {
   stop: {
     key: 'Escape', waitingKey: 'C-c', over: ['permission_open', 'question_open'], closes: ['popup_open'],
     unsentText: "Codex didn't stop: its prompt has unsent text. Clear it in Codex's terminal, then press Stop again.",
+    notStoppedText: "Codex didn't stop. Press Esc in its terminal.",
+    // Esc ends the turn and leaves its commands running, as `background terminal running · /stop to close` says; /stop,
+    // typed into the empty box, ends every one of them, an earlier turn's as well.
+    endsBackground: '/stop',
+    leftRunning: {
+      others: 'Codex stopped, but its command still runs. Send /stop to end it and everything else it runs in the background.',
+      unsent: 'Codex stopped, but its command still runs and its prompt has unsent text. Clear that in its terminal, then send /stop.',
+      both: 'Codex stopped, but its command still runs and its prompt has unsent text. Clear that in its terminal, then send /stop. It ends everything Codex runs in the background.',
+    },
   },
 }

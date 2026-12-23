@@ -1,3 +1,5 @@
+import { mutedAt } from '../kit/pane.js'
+
 /** The `Messages to be submitted…` header Codex draws under its working line (#5520). It ends `(press esc to interrupt
  *  and send immediately)` too, so a pane wide enough to draw it on one line would read it as the working line. */
 export const SUBMITTED_HEADER = /^• Messages to be submitted after next tool call\b/
@@ -11,23 +13,27 @@ export const WORKING_LINE = /^\s*[•◦⠁-⣿]\s+(.{1,60}?)\s+\([^\n]*\besc to
 /** The header of Codex's queued follow-up inputs, drawn under its working line (0.175.0, asyncQuestions.ts). */
 export const QUEUED_HEADER = /^• Queued follow-up inputs$/
 
-/** The screen's rows as plain text, OSC and SGR stripped, each without its trailing spaces. */
-const plainRows = (screen: string): string[] => screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
-  .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/).map((line) => line.trimEnd())
+/** The screen's rows with their styles (OSC stripped), the same rows as plain text without trailing spaces, and whether the
+ *  capture carries styles at all. */
+function rows(screen: string): { raw: string[], lines: string[], styled: boolean } {
+  const raw = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').split(/\r?\n/)
+  return { raw, lines: raw.map((row) => row.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trimEnd()), styled: /\x1b\[[0-9;:]*m/.test(screen) }
+}
 
 /**
  * The row of Codex's live working line, or -1. It is read up from the screen's last row, past all Codex draws under it:
  * the messages waiting and the queued inputs, however many rows they take, the rules and the box, a list over the box,
  * and under the box its draft and footer. Each of those but the last two starts with its header, a rule or `›`, or two
- * columns in; the first row that doesn't is the working line, at the pane's edge as Codex draws it, or no turn goes on.
- * A fixed count of rows from the bottom missed it under long messages waiting, and under blank rows in a tall window
- * (#6069). A working line in the conversation above, or quoted in an answer, is never reached.
+ * columns in; the first row that doesn't is the working line, at the pane's edge and its words dim as Codex draws it (every
+ * capture with its styles, 0.160 to 0.180; an answer's words are drawn plain), or no turn goes on. A fixed count of rows from the bottom missed it under long messages waiting, and under blank rows in
+ * a tall window (#6069). A working line in the conversation above is never reached, and one an answer draws, in a
+ * capture with its styles, is no live one.
  */
-function workingRow(lines: string[]): number {
+function workingRow({ raw, lines, styled }: ReturnType<typeof rows>): number {
   const box = lines.findLastIndex((line) => line.startsWith('›'))
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
-    if (/^[•◦⠁-⣿]/u.test(line) && WORKING_LINE.test(line) && !SUBMITTED_HEADER.test(line)) return i
+    if (/^[•◦⠁-⣿]/u.test(line) && WORKING_LINE.test(line) && !SUBMITTED_HEADER.test(line) && (!styled || mutedAt(raw[i], line.slice(1).search(/\S/) + 1))) return i
     if ((box >= 0 && i > box) || !line || /^[\s›─]/u.test(line) || SUBMITTED_HEADER.test(line) || QUEUED_HEADER.test(line)) continue
     return -1
   }
@@ -41,13 +47,39 @@ function workingRow(lines: string[]): number {
  * idle screen, is no message waiting.
  */
 export function messagesWaiting(screen: string): boolean {
-  const lines = plainRows(screen), working = workingRow(lines)
-  return working >= 0 && lines.slice(working + 1).some((line) => SUBMITTED_HEADER.test(line))
+  const drawn = rows(screen), working = workingRow(drawn)
+  return working >= 0 && drawn.lines.slice(working + 1).some((line) => SUBMITTED_HEADER.test(line))
+}
+
+/** Codex's count of the commands it runs in the background, on its working line or under its last turn (`1 background
+ *  terminal running · /ps to view · /stop to close`). The command a turn waits on counts among them, an earlier turn's
+ *  left running counts too, and a Stop leaves the count as it was: 0.175.0 and 0.180.0 alike (#6069). */
+const BACKGROUND = /\b(\d{1,3}) background terminals? running\b/
+/** The command the turn waits on now, drawn right above the working line as Codex draws a command's cell: its bullet, then
+ *  `Running` in bold (`• \x1b[1mRunning\x1b[0m sleep 30`), or dim beside words in the box (`\x1b[2m    ▸ Running sleep 33`).
+ *  A command left running in the background reads `Started` there instead. Codex's own words saying "Running …" are never
+ *  drawn so: read as no command, their Stop types no /stop. Read on the capture with its styles, as the Stop takes it. */
+const LIVE_COMMAND = /^(?:\x1b\[[0-9;]*m)*\s*[•◦](?:\x1b\[[0-9;]*m)*\s+\x1b\[1mRunning\x1b\[0m\s|^(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[0-9;]*m)*\s+▸ Running\s/
+
+/** The count on the live working line, or, with no turn going on, on the row Codex leaves it on right above the box and
+ *  the rule over it. */
+export function backgroundCommands(screen: string): number {
+  const drawn = rows(screen), { lines } = drawn, working = workingRow(drawn), box = lines.findLastIndex((line) => line.startsWith('›'))
+  const status = working >= 0 ? lines[working]
+    : box > 0 ? lines.slice(0, box).findLast((line) => line.trim() !== '' && !line.startsWith('─')) : undefined
+  return Number((status === undefined ? undefined : BACKGROUND.exec(status)?.[1]) ?? 0)
+}
+
+/** Whether the turn waits on a command now, its cell live right above the working line. */
+export function commandRunning(screen: string): boolean {
+  const drawn = rows(screen), { raw, lines } = drawn, working = workingRow(drawn)
+  const above = working > 0 ? lines.slice(0, working).findLastIndex((line) => line.trim() !== '') : -1
+  return above >= 0 && LIVE_COMMAND.test(raw[above])
 }
 
 /** Native live indicator: Codex's live working line. */
 export function activity(screen: string): { label: string; indicator: string } | null {
-  const lines = plainRows(screen), working = workingRow(lines)
-  const match = working < 0 ? null : WORKING_LINE.exec(lines[working])
-  return match ? { label: match[1].trim().replace(/…/g, '...'), indicator: lines[working].trim() } : null
+  const drawn = rows(screen), working = workingRow(drawn)
+  const match = working < 0 ? null : WORKING_LINE.exec(drawn.lines[working])
+  return match ? { label: match[1].trim().replace(/…/g, '...'), indicator: drawn.lines[working].trim() } : null
 }
