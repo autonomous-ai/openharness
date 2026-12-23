@@ -185,7 +185,10 @@ interface InputState {
   dispatching?: boolean
   writing?: boolean
   cancelled?: boolean
+  /** The prompt of a turn that began while a message was being written: it may be that message's own, and is read once it is. */
   observedStart?: string
+  /** The person stopped the agent while a message was being written ([interrupted] settled it): nothing awaits it after. */
+  stopped?: boolean
   turnOpen: boolean
   awaitingFingerprint: string | null
   awaitingContent: string | null
@@ -681,15 +684,16 @@ export class SessionInputController {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     const deadline = now() + LEASE_WAIT_MS
+    const attempt = (): Promise<boolean | TerminalActionResult> => { state.stopped = false; return write() }
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
-    let delivery = await write()
+    let delivery = await attempt()
     let notReadySince = firstPaste
     try {
       for (;;) {
         if (behindLeft(delivery)) {
-          delivery = await this.whileLeft(state, delivery, behindLeft, write,
+          delivery = await this.whileLeft(state, delivery, behindLeft, attempt,
             () => current() && !held() && !state.firstTaskAhead, behind)
           if (held()) return refused()
           if (!current()) break
@@ -712,7 +716,7 @@ export class SessionInputController {
         }
         if (notReady && (state.controlLocked || state.awaitingFingerprint !== null)) continue
         state.pasting = true
-        try { delivery = await write() } finally { state.pasting = false }
+        try { delivery = await attempt() } finally { state.pasting = false }
       }
     } finally {
       state.paneWait = false
@@ -1106,7 +1110,7 @@ export class SessionInputController {
       state.ambiguousDispatch = false
       if (state.timer) clearTimeout(state.timer)
       state.timer = null
-    }
+    } else state.observedStart = userMessage
     this.drainOne(sessionId, state)
   }
 
@@ -1242,6 +1246,7 @@ export class SessionInputController {
   /** What a Ctrl-C the person asked for ends: the message typed last, the turn, and a first task not typed yet. */
   private interrupted(sessionId: string, state: InputState): void {
     state.typedHeld = undefined
+    state.stopped = true
     this.finishDelivery(sessionId, state, 'unknown', 'cancelled_after_paste')
     this.settle(state, 'cancelled')
     if (state.firstTaskAhead) state.firstTaskDropped = true
@@ -1355,7 +1360,7 @@ export class SessionInputController {
       }
     }
     if (!current()) { gone(); return }
-    const written = await this.injectWhenLeased(state, () => this.deps.inject(session.agentId, content),
+    const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return this.deps.inject(session.agentId, content) },
       current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, false,
       () => this.deps.onError(sessionId, messageBehindText(session.engine)))
     const delivery = enterWithheldReason(written) ? await this.finishTyped(sessionId, state, session, written, current, undefined, receipt) : written
@@ -1401,8 +1406,16 @@ export class SessionInputController {
       return
     }
     console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
+    // A Stop since its Enter: it is over, and the check below would press Enter again on words the engine put back in its box.
+    if (state.stopped) { receipt?.('cancelled'); return }
     // The one typed before it, never refused, was taken as the message before this one.
     this.settle(state, 'taken')
+    if (state.observedStart !== undefined && fingerprint(state.observedStart) === fingerprint(content)) {
+      // Its own turn runs already. Awaited, it would hold the pane from an answer to that turn's question until it ends.
+      receipt?.('started')
+      this.deps.onSubmitted?.(sessionId, content)
+      return
+    }
     state.awaitingReceipt = receipt
     state.awaitingFingerprint = fingerprint(content)
     state.awaitingContent = content
@@ -1552,6 +1565,7 @@ export class SessionInputController {
       }
       console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
       state.draftTold = false
+      if (state.stopped) return
       if (intoRunningTurn && state.turnOpen && state.observedStart === undefined && (typeof delivery === 'boolean' || delivery.state === 'succeeded')) {
         // The same turn ran from before the paste to after it: the engine holds the message as its follow-up, as a person's
         // typed mid-turn is settled `taken`. No turn of its own may come to say so (Codex steers the running turn), so it
