@@ -4386,16 +4386,18 @@ describe('optional lamp delivery preserves legacy behavior', () => {
           expect(r.asked).toHaveLength(1)
         })
 
-        it.each<[string, readonly string[] | null]>([['still there', [A]], ['unread', null]])('%s at first, and gone from it before a second is over: it goes back', async (_what, first) => {
-          const r = await stopped((ms) => ms < 700 ? first : [])
+        it.each<[string, number, readonly string[] | null]>([['still there', 700, [A]], ['unread', 700, null], ['unread', 2_700, null]])('%s for the first %i ms, and gone from it then: it goes back', async (_what, until, first) => {
+          const r = await stopped((ms) => ms < until ? first : [])
           await r.tick(5_000)
           expect(r.said()).toEqual(BACK)
           expect(r.told.at(-1)).toEqual([])
         })
 
-        it.each<[string, readonly string[] | null]>([['still there', [A]], ['unread', null]])('%s for a second: it is kept, and looked for no more', async (_what, always) => {
-          const r = await stopped(() => always, B)
-          await r.tick(900)
+        it.each<[string, number, (since: number) => readonly string[] | null]>([
+          ['still there for a second', 900, () => [A]], ['unread for three', 2_900, () => null], ['unread for two, and there then', 1_900, (ms) => ms < 2_000 ? null : [A]],
+        ])('%s: it is kept, and looked for no more', async (_what, until, holds) => {
+          const r = await stopped(holds, B)
+          await r.tick(until)
           expect(r.said()).toEqual([])
           await r.tick(600)
           expect(r.said()).toEqual(KEPT)

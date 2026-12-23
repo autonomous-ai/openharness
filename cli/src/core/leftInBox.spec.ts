@@ -1111,6 +1111,20 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // Kept as the last one alone, its box was taken for the person's: the next message was typed behind what it showed (#6050).
+    it('agy, its screen not read for two seconds: the others go first, alone, and it goes back', async () => {
+      const { r, heard } = await stopped('agy', 'teammate', (at) => { replaces(at); at.t.readable = false; setTimeout(() => { at.t.readable = true }, 2_000) })
+      expect(heard).toEqual(['rejected'])
+      expect(r.t.box).toBe(HELD.teammate)
+      await r.send('go on', 'app')
+      await pass(5_000)
+      await r.send(LAST)
+      await pass(5_000)
+      expect(given(r)).toEqual([HELD.teammate, 'go on', LAST])
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
     it.each([null, 'teammate'] as const)('its screen not read all that while, behind %s\'s: kept, never tried again, and read later it goes first', async (before) => {
       const { r, heard } = await stopped('claude', before, (at) => { runs(at); at.t.readable = false })
       expect(heard).toEqual(['unknown'])
