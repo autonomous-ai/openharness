@@ -26,6 +26,7 @@
 
 import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
+import { locateAgySubagentPermission } from './subagentPermission.js'
 
 const ESCAPES = /\u001b\[[0-9;:]*[A-Za-z]/g
 /** `Question 1/1: <text>` — the `N/M` counter is what tells this dialog apart from an echoed prompt. */
@@ -46,8 +47,12 @@ export function parseAgyQuestionPane(capture: string): PaneView {
   return locateAgyQuestion(capture)?.view ?? null
 }
 
-/** `parseAgyQuestionPane`, with the footer it anchored on. */
+/** `parseAgyQuestionPane`, with the row it anchored on: a sub-agent's permission, or the main agent's question. */
 export function locateAgyQuestion(capture: string): FoundDialog | null {
+  return locateAgySubagentPermission(capture) ?? locateMainQuestion(capture)
+}
+
+function locateMainQuestion(capture: string): FoundDialog | null {
   const lines = capture.replace(ESCAPES, '').split('\n').map((line) => line.trimEnd())
   const footer = lines.findLastIndex((line) => FOOTER.test(line))
   if (footer === -1) return null

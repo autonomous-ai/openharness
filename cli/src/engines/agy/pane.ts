@@ -33,7 +33,8 @@ const OWN_ROW = /^(?:\? for shortcuts|esc to cancel)(?:\s|$)/
 /** The most rows read as a footer: agy's own, and a status line of the person's. */
 const FOOTER_ROWS = 5
 
-interface Box { shell: boolean; text: string; placeholder: boolean; tray: string[]; footer: string; list: boolean }
+/** The box as [liveBox] found it: `top` is its upper rule's row. */
+interface Box { top: number; shell: boolean; text: string; placeholder: boolean; tray: string[]; footer: string; list: boolean }
 
 export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity'] } {
   const { lines, raw } = screenLines(capture)
@@ -52,7 +53,7 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
 /** The last box on screen with only its own rows under it, or null: over a dialog, or what agy says as it ends, it is a box
  *  that nothing may be typed into. Over a shell's prompt alone it is a box: whether agy still runs is asked before the screen
  *  is read (core/input.ts). */
-function liveBox(lines: string[], raw: string[]): Box | null {
+export function liveBox(lines: string[], raw: string[]): Box | null {
   for (let top = lines.length - 3; top >= 0; top--) {
     if (!RULE.test(lines[top]) || !/^[>!](?: |$)/.test(lines[top + 1]) || PICKED_IN_TRAY.test(lines[top + 1])) continue
     const closes = (row: string) => row === lines[top] || USAGE_RULE.test(row)
@@ -69,7 +70,7 @@ function liveBox(lines: string[], raw: string[]): Box | null {
     const list = /(?:^|\s)[/@]/.test(text) && keys >= 0 && under.slice(0, keys).every((row) => row === '' || LIST_ROW.test(row))
     const footer = list ? under.slice(keys + 1) : under
     if (!isFooter(footer)) return null
-    return { shell: lines[top + 1].startsWith('!'), text, placeholder: allColoured(raw.slice(top + 1, bottom)), tray, footer: footer[0] ?? '', list }
+    return { top, shell: lines[top + 1].startsWith('!'), text, placeholder: allColoured(raw.slice(top + 1, bottom)), tray, footer: footer[0] ?? '', list }
   }
   return null
 }

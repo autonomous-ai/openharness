@@ -1,0 +1,91 @@
+import type { FoundDialog } from '../facets/screen.js'
+import { maskSecrets } from '../../lib/secretMask.js'
+import { screenLines } from '../kit/composer.js'
+import { liveBox } from './pane.js'
+
+/**
+ * A sub-agent's permission on agy's main screen (1.6.3, `__fixtures__/subagent-*`): a card right above the box, whose main
+ * agent is idle and takes messages. No hook says it, and no typed text answers it.
+ *
+ *      ┃ self: Reader needs approval for Bash
+ *      ┃ ───────────────
+ *      ┃
+ *      ┃ echo hi
+ *      ┃
+ *      ┃ ctrl+k approve · alt+j manage
+ *     ───────────────
+ *     >
+ *     ───────────────
+ *       ● Agent(self: Reader) · Gemini 4 Neon  Blocked · Bash · 1s
+ *     ───────────────
+ *     ? for shortcuts      Gemini 4 Neon · high · 1 subagent · /agents · ⚑ 1 needs you · alt+[ agents
+ *
+ * That one waits is read under the box alone, which only agy draws: its own row, or the tray when a status line of the
+ * person's stands in that row's place. The card says what for. With two waiting agy still counts one and shows one card,
+ * the next once that is answered.
+ */
+const NEEDS_YOU = /(?:^|\s)⚑ \d+ needs? you(?: · |$)/
+/** A sub-agent's tray row in its waiting state: the last column, so a role worded alike is not read as one. */
+const BLOCKED = /^● Agent\(.*\).*\s{2}Blocked ·[^()]*$/
+const CARD_ROW = /^ ┃(?: |$)/
+const CARD_HEAD = /^\S.* needs approval for \S/
+const CARD_KEYS = /^ctrl\+k approve\b/
+const CARD_RULE = /^─+$/
+/** The keys of a sub-agent's own screen (Alt+J), where the person answers. A dialog of the main agent's says `Navigate`. */
+const OPENED_KEYS = /^ {2}↑\/↓ (?:navigate · \/ select|scroll · )/
+/** How far up those keys are looked for: they can take two rows, over agy's row and the person's own. */
+const OPENED_ROWS = 6
+const APPROVAL = /^ {2}⚠ Approval Required$/
+
+export function locateAgySubagentPermission(capture: string): FoundDialog | null {
+  const { lines, raw } = screenLines(capture)
+  const box = liveBox(lines, raw)
+  if (!box) {
+    // Opened by the person: open still, and the same request, so it is not asked anew by that screen's words.
+    const opened = lines.slice(-OPENED_ROWS).some((line) => OPENED_KEYS.test(line))
+      && (NEEDS_YOU.test(lines.at(-1)!) || lines.some((line) => APPROVAL.test(line)))
+    return opened ? waiting('', lines.length - 1, true) : null
+  }
+  if (!NEEDS_YOU.test(box.footer) && !box.tray.some((row) => BLOCKED.test(row))) return null
+  return waiting(cardWords(lines, box.top) ?? 'A sub-agent needs your approval', box.top)
+}
+
+/** Answered in agy alone (`onComputer`): its key approves whichever card is up, which can be another by the time it lands. */
+function waiting(question: string, at: number, partial = false): FoundDialog {
+  return { at, view: { kind: 'question', permission: true, question, multi: false, typeRow: null, ...partial && { partial },
+    rows: [{ number: '1', label: 'Approve or deny', checked: false, onComputer: true }] } }
+}
+
+/** Who asks and for what, off the card right above the box: its head, over the card's rule, and all it holds, on one line. */
+function cardWords(lines: string[], top: number): string | null {
+  let end = top
+  while (end > 0 && lines[end - 1] === '') end--
+  let start = end
+  while (start > 0 && CARD_ROW.test(lines[start - 1])) start--
+  const rows = lines.slice(start, end).map((line) => line.slice(2).trim())
+  const rule = rows.findIndex((row) => CARD_RULE.test(row))
+  const head = rows.slice(0, Math.max(rule, 0)).join(' ')
+  if (!CARD_HEAD.test(head)) return null
+  const keys = rows.findLastIndex((row) => CARD_KEYS.test(row))
+  const held = rows.slice(rule + 1, keys < 0 ? undefined : keys).filter((row) => row)
+  return held.length ? `${head}: ${joined(held)}` : head
+}
+
+/**
+ * The card's rows as one line, up to a key agy broke over two of them: past that is a part of the key that no shape
+ * matches (lib/secretMask.ts), so the line ends before the key.
+ */
+function joined(rows: string[]): string {
+  for (let k = 0; k + 1 < rows.length; k++) {
+    // What the break may have cut: the next row's first run, and the rows after it while each is one run.
+    let rest = ''
+    for (const row of rows.slice(k + 1)) {
+      rest += /^\S+/.exec(row)![0]
+      if (/\s/.test(row)) break
+    }
+    if (maskSecrets(rows[k] + rest).text !== maskSecrets(rows[k]).text + maskSecrets(rest).text) {
+      return [...rows.slice(0, k), rows[k].slice(0, rows[k].search(/\S+$/))].join(' ').trimEnd() + ' …'
+    }
+  }
+  return rows.join(' ')
+}

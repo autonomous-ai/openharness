@@ -1,8 +1,9 @@
 /** A sub-agent's permission on agy's main screen (#6056), read off real screens of 1.6.3 (`__fixtures__/subagent-*`). */
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { legacyScreen } from '../../lib/legacyScreen.js'
-import { questionRequestId } from '../../lib/questionController.js'
+import { QuestionWatcher, questionRequestId } from '../../lib/questionController.js'
+import type { RegisteredSession } from '../../lib/registry.js'
 
 const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
@@ -16,7 +17,9 @@ const asked = (name: string) => {
 }
 
 describe('an agy whose sub-agent waits for a permission', () => {
-  it.each(['permission-110x32', 'permission-60x24', 'permission-42x18', 'permission-draft-110x32', 'permission-messaged-110x32'])(
+  it.each(['permission-110x32', 'permission-60x24', 'permission-42x18', 'permission-80x12', 'permission-30x24', 'permission-24x24', 'permission-draft-110x32', 'permission-messaged-110x32',
+    // The person's own status line: under agy's row, or in place of it, where the tray alone says it waits.
+    'permission-stacked-statusline-110x32', 'permission-custom-statusline-110x32', 'permission-custom-statusline-draft-110x32'])(
     '%s needs the person: it names who asks and for what, and is answered on the computer alone', (name) => {
       expect(asked(name)).toMatchObject({ permission: true, multi: false, typeRow: null, question: 'self: Reader needs approval for Bash: echo hi' })
       expect(asked(name).rows).toEqual([{ number: '1', label: 'Approve or deny', checked: false, onComputer: true }])
@@ -24,6 +27,23 @@ describe('an agy whose sub-agent waits for a permission', () => {
 
   it('a command on several rows is whole, so what it ends with is seen', () => {
     expect(asked('permission-long-110x32').question).toMatch(/: for f in alpha .* rho sigma tau upsilon; do .* && git push origin main$/)
+  })
+
+  it('a key the card broke over its rows leaves no part of it in the words', () => {
+    expect(fixture('permission-key-60x30')).toContain('sk-ant-api03-')
+    expect(asked('permission-key-60x30').question).toBe('self: Reader needs approval for Bash: curl -H …')
+  })
+
+  it('a card that can\'t be read is told all the same', () => {
+    const cardless = fixture('permission-110x32').split('\n').filter((row) => !row.includes('┃')).join('\n')
+    const { question } = legacyScreen('agy', cardless)
+    expect(question).toMatchObject({ question: 'A sub-agent needs your approval', rows: [{ onComputer: true }] })
+  })
+
+  it('the main agent\'s own question goes first', () => {
+    const { question } = read('main-question-110x40')
+    expect(question).toMatchObject({ question: 'Which colour?', rows: [{ label: 'Red' }, { label: 'Green' }] })
+    expect(question).not.toHaveProperty('partial')
   })
 
   it('no message is typed while it waits', () => {
@@ -39,13 +59,75 @@ describe('an agy whose sub-agent waits for a permission', () => {
     expect(id('permission-second-110x40')).not.toBe(id('permission-two-110x40'))
   })
 
-  it('opened by the person, it is open still and not asked anew', () => {
-    expect(asked('permission-opened-110x32').partial).toBe(true)
+  it.each(['permission-opened-110x32', 'permission-opened-80x24', 'permission-opened-42x18'])('%s, by the person: open still and not asked anew', (name) => {
+    expect(asked(name).partial).toBe(true)
+  })
+
+  it('opened over a status line of the person\'s own, it is open still', () => {
+    const own = fixture('permission-opened-80x24').replace(/[^\n]*⚑[^\n]*/, 'my own line')
+    expect(own).toContain('my own line')
+    expect(legacyScreen('agy', own).question).toMatchObject({ partial: true })
   })
 })
 
 describe('an agy whose sub-agent waits for nobody', () => {
-  it.each(['approved-110x32', 'denied-110x32', 'killed-110x32', 'quoted-110x40'])('%s asks nothing and is idle', (name) => {
-    expect(read(name)).toMatchObject({ question: null, messageHold: null, teamHold: null, pane: { idle: true } })
+  it.each(['approved-110x32', 'denied-110x32', 'killed-110x32', 'quoted-110x40', 'approved-custom-statusline-110x32'])('%s asks nothing', (name) => {
+    expect(read(name)).toMatchObject({ question: null, messageHold: null })
+  })
+
+  it('denied on the sub-agent\'s own screen, it asks nothing there', () => {
+    expect(read('opened-denied-110x32').question).toBeNull()
+  })
+
+  it('a role that names the state is no wait', () => {
+    const named = fixture('permission-custom-statusline-110x32').replace(/Agent\(self: Reader\)(.*?)Blocked/, 'Agent(self: x  Blocked · Bash)$1Thinking')
+    expect(named).toContain('Thinking')
+    expect(legacyScreen('agy', named).question).toBeNull()
+  })
+})
+
+describe('told by the watcher', () => {
+  const POLL_MS = 1_500
+  const watched = () => {
+    vi.useFakeTimers()
+    const session = { agentId: 'a1', sessionId: 's1', engine: 'agy', active: true, boundAt: 1 } as unknown as RegisteredSession
+    const pane = { name: 'approved-110x32' }, asks: string[] = [], onQuestionGone = vi.fn()
+    const watcher = new QuestionWatcher({ getSession: () => session, capture: async () => fixture(pane.name), hasDevice: () => true,
+      readPane: async (_session, capture) => { const { question, dialog } = legacyScreen('agy', capture); return { question, dialog } },
+      onQuestion: (_session, _request, questions) => { asks.push(`${questions[0].q} [${questions[0].options.join(', ')}]`) }, onQuestionGone })
+    const shows = async (name: string) => { pane.name = name; await vi.advanceTimersByTimeAsync(POLL_MS * 3) }
+    return { watcher, asks, onQuestionGone, shows }
+  }
+  afterEach(() => { vi.useRealTimers() })
+
+  it('once for each request, through a draft, a message and Alt+J, and gone once answered', async () => {
+    const { watcher, asks, onQuestionGone, shows } = watched()
+    watcher.start('s1')
+    await shows('approved-110x32')
+    for (const name of ['permission-110x32', 'permission-draft-110x32', 'permission-messaged-110x32', 'permission-opened-80x24', 'permission-110x32']) await shows(name)
+    expect(asks).toEqual(['self: Reader needs approval for Bash: echo hi [Approve or deny (answer on the computer)]'])
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    await shows('approved-110x32')
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    await shows('permission-two-110x40')
+    await shows('permission-second-110x40')
+    expect(asks.map((ask) => /echo \w+/.exec(ask)![0])).toEqual(['echo hi', 'echo one', 'echo two'])
+    watcher.stopAll()
+  })
+
+  // Today's idle check (core/turns/agyBackstop.ts) can close the main agent's turn while its sub-agent waits.
+  it('stays open when the turn ends under it, and is gone once answered later', async () => {
+    const { watcher, asks, onQuestionGone, shows } = watched()
+    watcher.start('s1')
+    await shows('approved-110x32')
+    await shows('permission-110x32')
+    watcher.linger('s1', 'turn')
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(asks).toHaveLength(1)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    await shows('approved-110x32')
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(onQuestionGone).toHaveBeenCalledOnce()
+    watcher.stopAll()
   })
 })
