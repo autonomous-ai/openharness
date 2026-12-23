@@ -231,7 +231,10 @@ void main() {
             'Work hit its limit (resets 3:45 pm) · Still on Personal',
         SwitchWhy.historyApart:
             'Work keeps its history on another disk. Still on Personal.',
-        SwitchWhy.notReady: "Work isn't ready yet. Try again.",
+        SwitchWhy.notReady: "Couldn't switch just now. Try again.",
+        SwitchWhy.homeUnknown:
+            "Can't tell which account it's on. Restart the agent.",
+        SwitchWhy.newer: "Couldn't switch. Try again.",
         SwitchWhy.paused: 'Work is paused',
       },
     );
@@ -541,5 +544,14 @@ void main() {
     );
     expect(removeLine(account(false)), 'Its files stay.');
     expect(removeLine(account(null)), kRemoveLine);
+  });
+
+  // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).
+  test('why an agent stayed, in a few words', () {
+    expect(stayedWhy(SwitchWhy.busy, 'Work'), 'Still working');
+    expect(stayedWhy(SwitchWhy.notReady, 'Work'), 'Not ready just now');
+    expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
+    expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");
+    expect(stayedWhy(null, 'Work'), "Couldn't switch");
   });
 }

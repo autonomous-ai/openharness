@@ -237,7 +237,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       asks.changed(agentId)
       events.changed(agentId)
     },
-    ended: (engine, by, end) => { core.count?.(`account_switch_${engine}_${by}_${end}`) },
+    ended: (engine, by, end, refused) => {
+      core.count?.(`account_switch_${engine}_${by}_${end}`)
+      if (refused) core.count?.(`account_switch_refused_${refused}`)
+    },
     background,
     stays: stillOn,
   })

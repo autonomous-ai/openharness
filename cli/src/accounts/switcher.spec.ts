@@ -356,7 +356,7 @@ async function open(): Promise<void> {
       const its = `${agentId} ${switcher.state(agentId)?.show} ${switcher.waits(agentId)}`
       if (its !== stands.at(-1)) stands.push(its)
     },
-    ended: (...end) => { ends.push(end) },
+    ended: (engine, by, end) => { ends.push([engine, by, end]) },
     background: async ({ agentId }) => {
       const count = commands.get(agentId)
       return count === null ? null : { count: count ?? 0, left: async () => surviving }
@@ -481,7 +481,8 @@ describe('an agent at its limit', () => {
     ['unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
     ['background commands', { state: 'idle', dialog: null, commands: 2 }, { why: 'commands', commands: 2, resetsAt: stopOf().resetsAt }],
     ['a question', { state: 'asks', dialog: 'permission', commands: 0 }, { why: 'busy' }],
-    ['another agent in its place', { state: 'unknown', dialog: null, commands: 0 }, { why: 'busy' }],
+    // Its screen can't be told: that is no turn at work, and trying again may find it (#5993).
+    ['another agent in its place', { state: 'unknown', dialog: null, commands: 0 }, { why: 'not_ready' }],
   ])('with %s is left as it is, and the row says why', async (_, doing, why) => {
     await start('b')
     agent()
@@ -505,7 +506,7 @@ describe('an agent at its limit', () => {
     await vi.advanceTimersByTimeAsync(30 * SECOND)
     expect(await ended).toBe('refused')
     untouched()
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'busy' })
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'not_ready' })
   })
 
   it('with background commands goes once the person said that they may end', async () => {
@@ -851,12 +852,13 @@ describe('a tap goes to the account its button named, or nowhere', () => {
     signedIn.set('b', { state: 'unknown' })
     expect(await switched({ to: account('b') })).toBe('refused')
     nowhere()
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'busy' })
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'not_ready' })
   })
 })
 
 describe('the account it is on', () => {
-  it.each(['another folder', 'a folder that is gone', 'one that doesn\'t answer'])('can\'t be told (%s): the agent stays, and nobody is asked', async (what) => {
+  // No account lists its folder: trying again changes nothing. One that doesn't answer may later (#5993).
+  it.each([['another folder', 'home_unknown'], ['a folder that is gone', 'home_unknown'], ['one that doesn\'t answer', 'not_ready']])('can\'t be told (%s): the agent stays, and nobody is asked', async (what, why) => {
     await start('b')
     const row = agent('agent-1', { on: 'elsewhere' })
     if (what.includes('gone')) rmSync(folder('elsewhere'), { recursive: true })
@@ -868,7 +870,7 @@ describe('the account it is on', () => {
     }
     expect(await ended).toBe('refused')
     expect(did.calls.filter((call) => /identity|usage|copy|restart|say/.test(call))).toEqual([])
-    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused' })
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
   })
 
   it.each<[string, Identity]>([['doesn\'t answer', { state: 'unknown' }], ['was signed out since', { state: 'out' }]])(
@@ -881,14 +883,23 @@ describe('the account it is on', () => {
       expect(rowOf().transcriptPath).toContain(folder('c'))
     })
 
-  it('is nobody\'s that was ever read: the agent stays', async () => {
+  // Signed out, nobody ever read can be told there; a read that failed just now may tell on another try (#5993).
+  it.each<[Identity, string]>([[{ state: 'out' }, 'home_unknown'], [{ state: 'unknown' }, 'not_ready']])(
+    'is nobody\'s that was ever read: the agent stays (%o)', async (who, why) => {
+      await start('b')
+      agent()
+      await store.setKey(id('default'), null)
+      signedIn.set('default', who)
+      expect(await switched()).toBe('refused')
+      untouched()
+      expect(switcher.state('agent-1')).toMatchObject({ why })
+    })
+
+  // A new agent has no folder and no conversation yet: which account it is on is told once it has one (#5993).
+  it('is not known yet of a new agent: try again, not a restart', async () => {
     await start('b')
-    agent()
-    await store.setKey(id('default'), null)
-    signedIn.set('default', { state: 'unknown' })
-    expect(await switched()).toBe('refused')
-    untouched()
-    expect(switcher.state('agent-1')).toMatchObject({ why: 'busy' })
+    const row = { ...agent(), transcriptPath: null } as unknown as AgentView
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'not_ready' })
   })
 })
 
@@ -921,9 +932,10 @@ describe('an account picked by name', () => {
     ['signed out', { why: 'signed_out' }, () => { signedIn.set('b', { state: 'out' }) }],
     ['gone', { why: 'signed_out' }, () => { signedIn.set('b', { state: 'missing' }) }],
     ['removed since', { why: 'signed_out' }, () => store.remove(id('b'))],
-    ['in a folder that doesn\'t answer', { why: 'busy' }, () => { signedIn.set('b', { state: 'unknown' }) }],
-    ['one that can\'t be asked', { why: 'busy' }, () => { signedIn.set('b', failure('EIO')) }],
-    ['on a key', { why: 'busy' }, () => { signedIn.set('b', { state: 'apiKey' }) }],
+    ['in a folder that doesn\'t answer', { why: 'not_ready' }, () => { signedIn.set('b', { state: 'unknown' }) }],
+    ['one that can\'t be asked', { why: 'not_ready' }, () => { signedIn.set('b', failure('EIO')) }],
+    // A key has no limits to go by: it is signed in with a subscription to be switched to.
+    ['on a key', { why: 'signed_out' }, () => { signedIn.set('b', { state: 'apiKey' }) }],
     // The same sign-in in another folder: its limit is the login's (#5893).
     ['of the same sign-in, at its limit', { why: 'no_room', until: reset }, () => {
       signedIn.set('b', signedIn.get('default')!)
@@ -957,7 +969,7 @@ describe('an account picked by name', () => {
     expect(await no()).toEqual({ why: 'commands', commands: 3 })
     expect(await switcher.check(row, account('b'), 3, 'tap')).toBeNull()
     does(UNREADABLE)
-    expect(await no()).toEqual({ why: 'busy' })
+    expect(await no()).toEqual({ why: 'not_ready' })
     // It can wait for these to end.
     for (const state of ['working', 'asks'] as const) {
       does({ state, dialog: null, commands: 0 })
@@ -972,9 +984,9 @@ describe('an account picked by name', () => {
   it('is asked of an agent on an account that nobody knows, or of a core that is away: it can\'t go now', async () => {
     await start('b')
     const row = agent('agent-1', { on: 'elsewhere' })
-    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'busy' })
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'home_unknown' })
     broken = 'rows'
-    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'busy' })
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'not_ready' })
     expect(logged).toEqual(['[accounts] claude switch not checked · DISCONNECTED'])
   })
 })
@@ -2481,7 +2493,7 @@ describe('an agent at work that was picked an account for', () => {
     agents.get('agent-1')!.row = { ...rowOf(), claudeHome: join(home, 'gone') }
     ends_('')
     expect(await ended).toBe('refused')
-    expect([copies(), restarts, switcher.state('agent-1')?.why]).toEqual([0, [], 'busy'])
+    expect([copies(), restarts, switcher.state('agent-1')?.why]).toEqual([0, [], 'home_unknown'])
   })
 
   it('closed while it waits: over at the next word of it, with nothing on its row', async () => {
@@ -2895,9 +2907,12 @@ describe('an account that is gone to', () => {
     expect(rowOf().claudeHome).toBe(folder('c'))
   })
 
-  it('and is being taken off by then, or signed out, or somebody else is signed in: nothing is closed', async () => {
+  it('and is being taken off by then, signed out, somebody else\'s, or can\'t be read: nothing is closed', async () => {
     await start('b')
-    for (const [who, why] of [[null, 'signed_out'], [{ state: 'out' }, 'signed_out'], [{ ...signedIn.get('b') as object, key: keyOf('c') }, 'busy']] as [Identity | null, string][]) {
+    // A key there takes no agent. Another login, or one that can't be read just now, is the account's as it is by now: another
+    // try goes there (#5993).
+    for (const [who, why] of [[null, 'signed_out'], [{ state: 'out' }, 'signed_out'], [{ state: 'apiKey' }, 'signed_out'],
+      [{ ...signedIn.get('b') as object, key: keyOf('c') }, 'not_ready'], [{ state: 'unknown' }, 'not_ready']] as [Identity | null, string][]) {
       const before = signedIn.get('b')!
       agent()
       const held = gate()
@@ -3058,6 +3073,18 @@ describe('a service that starts again', () => {
     await over()
     untouched()
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'waited', from: id('default'), to: id('b') })
+    expect(ends).toEqual([['claude', 'tap', 'refused']])
+  })
+
+  // Its turn had ended for the copy: it is not busy, and it can be asked for again (#5993).
+  it('lets one picked by name that was copying 30 minutes ago go, as not ready', async () => {
+    await start('b')
+    agent('agent-1', { lines: limited(NOW - MINUTE) })
+    now = NOW + 30 * MINUTE
+    await left('copying', { named: true, stop: null })
+    await over()
+    untouched()
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'not_ready', from: id('default'), to: id('b') })
     expect(ends).toEqual([['claude', 'tap', 'refused']])
   })
 

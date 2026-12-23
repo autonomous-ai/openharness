@@ -174,7 +174,7 @@ export async function inItsHome(session: RegisteredSession, what: 'restart' | 'r
   return home === null ? 'unknown' : rowWith(session, { home, transcriptPath })
 }
 
-/** [session], whose row names [named], there when this machine lists it; else on System default, in the same conversation
+/** [session], whose row names [named], there when this machine lists it or it is System default's; else on System default, in the same conversation
  *  by System default's path (#5895): an account no longer listed is no home to launch. Claude Code's is the one file through
  *  the account's links (#5838); Codex's is there only where it was copied. Where System default has no such conversation it
  *  is as it is: a stopped conversation is never started afresh. */
@@ -185,6 +185,9 @@ Promise<RegisteredSession | 'not-answering'> {
   const standard = await defaultHome(session.engine)
   if (standard === null) return session
   if (!await answers(standard)) return 'not-answering'
+  // System default's own home, moved by the login shell (CODEX_HOME, CLAUDE_CONFIG_DIR), is no account's: it is never listed.
+  const at = real(named)
+  if (at !== null && at === real(standard)) return session
   const { transcriptPath } = session, path = transcriptPath ? transcriptIn(transcriptPath, named, standard) : null
   if (transcriptPath && (path === null || real(path) === null)) {
     console.log(`[${what}] ${sid(session.agentId)} · home · not listed · conversation not on System default`)

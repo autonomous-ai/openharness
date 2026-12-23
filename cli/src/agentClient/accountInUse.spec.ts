@@ -169,6 +169,7 @@ describe('the account of a label', () => {
 
   it.each<[string, Json | (() => Promise<Json>), string]>([
     ['nobody can say who is signed in', { error: 'BUSY', account: 'Work' }, 'BUSY'],
+    ['its sign-in can\'t be read just now', { error: 'NOT_READY', account: 'Work' }, 'NOT_READY'],
     ['the service is down', { error: 'SERVICE_UNAVAILABLE' }, 'SERVICE_UNAVAILABLE'],
     ['the service failed', { error: 'SERVICE_FAILED', detail: WORK }, 'SERVICE_FAILED'],
     ['accounts it can\'t read', { error: 'INTERNAL' }, 'INTERNAL'],
