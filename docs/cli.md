@@ -341,7 +341,8 @@ agents can't be switched yet: nobody has seen a real one go on with a conversati
 starts there with `harness new codex --account <label>`.
 
 An agent that works is moved when its turn ends, within 30 minutes, and an answer comes within 25 s: `harness wait` says how
-it ended. It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
+it ended. One that waits on a choice in its terminal is moved once the person answers it, and the line says so.
+It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
 unless that one is at its limit. The person always may, and their switch goes first.
 
 `--now` (`now: true`) stops another agent's turn, as Esc does, with the background commands it runs as it is asked, and
@@ -351,8 +352,8 @@ background commands that stopped named (#5926). A command that didn't stop is sa
 a Now pressed meanwhile is the same one. One that started more commands since, or whose pane didn't take the Esc, goes on
 waiting. It is never for the agent that asks: its own switch happens when its turn ends.
 
-`--json` answers `{"agent", "result", "from", "account", "stoppedTurn"?, "commands"?, "survivors"?, "code"?, "detail"?, "next"?}`,
-the middle three after `--now` stopped a turn, with `result` one of `switched`,
+`--json` answers `{"agent", "result", "from", "account", "asks"?: true, "stoppedTurn"?, "commands"?, "survivors"?, "code"?, "detail"?, "next"?}`,
+`asks` for one that waits on a choice in its terminal, the three after it once `--now` stopped a turn, with `result` one of `switched`,
 `already_there`, `waiting`, `switching`, `went_back` and `refused`. The last two have the `code`:
 
 | `code` | When | Exit |
@@ -369,7 +370,7 @@ the middle three after `--now` stopped a turn, with `result` one of `switched`,
 | `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
 | `NOW_ON_SELF` | `--now` for the agent that asks | 2 |
 | `WENT_BACK`, `LAB_REFUSED` | The account did not start, so it is where it was; or the engine's maker refused the conversation there | 1 |
-| `BUSY`, `WAITED`, `DISK`, `OTHER_COPY`, `HISTORY_APART`, `NOT_READY`, `HOME_UNKNOWN`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why. `BUSY`: it is at work. `NOT_READY`: something couldn't be read just now, so try again. `HOME_UNKNOWN`: no account lists its folder, so the person restarts it | 1 |
+| `BUSY`, `ASKS`, `WAITED`, `DISK`, `OTHER_COPY`, `HISTORY_APART`, `NOT_READY`, `HOME_UNKNOWN`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why. `BUSY`: it is at work. `ASKS`: it waits on a choice in its terminal, which the person answers. `NOT_READY`: something couldn't be read just now, so try again. `HOME_UNKNOWN`: no account lists its folder, so the person restarts it | 1 |
 | `UNSUPPORTED` | The machine's Harness is too old | 1 |
 
 What the other commands say of accounts, by label, where the machine's service answers in 2 s:
@@ -598,7 +599,8 @@ person alone, at it or at another of theirs, as `accounts_list` does: another ac
 `OWNER_REQUIRED`. A list takes the first 256 of `observedPaths`.
 `claude_profile_unlink` and `codex_profile_unlink` (`{ path }`) take a folder linked by hand off its list, for the
 computer's person alone, as `accounts_remove` is; an account's own path is refused (`ACCOUNT_FOLDER`), as it leaves only
-by Remove.
+by Remove. A removed folder linked again with `claude_profile_link` or `codex_profile_link` is a new account, and what is in
+it is never deleted for that Remove; a folder that is being deleted, or one inside it, answers `NOT_FOUND`.
 One that stops part way stays listed (`FOLDER_NOT_REMOVED`), and can be removed again; while some of its agents are still
 to move, the next start finishes it. The Desktop and the phone say `Couldn't delete Work's folder. Close any program using it, then try again.`
 While the login shell doesn't say its

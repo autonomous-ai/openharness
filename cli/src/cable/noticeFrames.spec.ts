@@ -62,7 +62,7 @@ describe('noticeSender', () => {
 describe('parseRowCard', () => {
   const DAY = 86_400_000
   // The usage-limit menu's choices as the devices make them, its reset a month off: the longest label they write.
-  const { opts } = menuCard({ labels: { stop: 'Stop', wait: 'Wait', upgrade: 'Upgrade' }, resets: 31 * DAY }, 0,
+  const { opts } = menuCard({ labels: { stop: 'Stop', wait: 'Wait' }, others: ['Upgrade your plan'], resets: 31 * DAY }, 0,
     { h24: false, offsetMin: () => 0 })
   const MENU = { ...ROW, id: 'q0a1b2c3d', kind: 'menu', act: 'm', opts, pick: true, replaces: 'u0a1b2c3d' }
   const row = (over: Record<string, unknown>) => ({ ...ROW, ...over })
@@ -197,13 +197,18 @@ describe("a dial host's frame of another computer's largest rows", () => {
   })
 
   // What a menu's row may say on its own computer (limitMenu.ts): its card's line with the longest reset, and a pick's.
+  // Its last choice (#6018): a known row's short words, or one for several and for a row no form of ours knows.
   it.each([false, true])('refuses none of the menus a computer makes, its clock at 24 hours: %s', (h24) => {
-    const labels = { stop: 'Stop', wait: 'Wait', upgrade: 'Upgrade' }
+    const labels = { stop: 'Stop', wait: 'Wait' }
+    const forms = [[], ['Upgrade your plan'], ['Switch to usage credits'], ['Add funds to continue with usage credits'],
+      ['Request usage credits from your admin'], ['Switch to usage credits', 'Upgrade your plan']]
     for (const resets of [undefined, ...Array.from({ length: 400 }, (_, day) => day * 86_400_000 + 45_000_000)]) {
-      const { opts, line } = menuCard({ labels, ...(resets !== undefined && { resets }) }, 0, { h24, offsetMin: () => 0 })
-      for (const text of [line, ...Object.values(MENU_LINES)]) {
-        const card = row(text, { kind: 'menu', act: 'm', pick: true, opts })
-        expect(parseRowCard(card), text).toMatchObject({ line: text, opts })
+      for (const others of forms) {
+        const { opts, line } = menuCard({ labels, others, ...(resets !== undefined && { resets }) }, 0, { h24, offsetMin: () => 0 })
+        for (const text of [line, ...Object.values(MENU_LINES)]) {
+          const card = row(text, { kind: 'menu', act: 'm', pick: true, opts })
+          expect(parseRowCard(card), text).toMatchObject({ line: text, opts })
+        }
       }
     }
   })

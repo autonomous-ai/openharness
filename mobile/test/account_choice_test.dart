@@ -363,6 +363,58 @@ void main() {
     await page.close();
   });
 
+  // It waits on the person, not on the turn, for as long as the question is open (#6023).
+  testWidgets(
+    'a switch that waits says it waits for an answer while the agent asks',
+    (tester) async {
+      final page = _Page(tester);
+      const onTurn = 'Switches to Work when this turn ends | Now | Cancel';
+      const onChoice = 'Switches to Work once you answer | Now | Cancel';
+      await page.open(choiceState);
+      await page.frame({...choiceState, 'show': 'waiting'});
+      expect(page.shown, onTurn);
+      await page.app.question(
+        'menu',
+        options: const [
+          'Stop and wait for limit to reset',
+          "Don't continue automatically",
+          'Switch to usage credits',
+        ],
+      );
+      await frames(tester);
+      expect(page.shown, onChoice);
+      await page.app.questionClosed('menu');
+      await frames(tester);
+      expect(page.shown, onTurn);
+      // An engine's own dialog, which has no rows.
+      await page.app.frameOf('commander_question', const {
+        'requestId': 'dialog',
+        'questions': <Object>[],
+        'dialog': 'trust',
+        'line': 'Do you trust this folder?',
+      }, 'b');
+      await frames(tester);
+      expect(page.shown, onChoice);
+      await page.close();
+    },
+  );
+
+  // Trying again never helped an agent that waits on the person (#6023).
+  testWidgets('a switch refused as the agent asks says to answer it first', (
+    tester,
+  ) async {
+    final page = _Page(tester);
+    await page.open(choiceState);
+    await page.frame({...choiceState, 'show': 'refused', 'why': 'asks'});
+    expect(
+      page.shown,
+      'The agent is asking you something. Answer it first. | Switch to Work | Not now',
+    );
+    await page.tap('Switch to Work');
+    expect(page.sent.single['action'], 'switch');
+    await page.close();
+  });
+
   testWidgets("Not now, or Wait with Claude Code's own menu open", (
     tester,
   ) async {
@@ -393,6 +445,55 @@ void main() {
     expect(page.shown, '');
     await page.close();
   });
+
+  // #6018: Claude Code 2.1.357 ends its menu in another row, or draws two or four. It is known by its question and its
+  // first two rows, and Wait names every row as it was read; no row after the first two is ever offered here.
+  testWidgets("Wait with Claude Code's menu of usage credits open", (
+    tester,
+  ) async {
+    for (final rows in [
+      [...limitMenuRows.take(2), 'Switch to usage credits'],
+      [...limitMenuRows.take(2), 'Add funds to continue with usage credits'],
+      [...limitMenuRows.take(2)],
+      [
+        ...limitMenuRows.take(2),
+        'Switch to usage credits',
+        'Upgrade your plan',
+      ],
+    ]) {
+      final page = _Page(tester);
+      await page.open(choiceState);
+      await page.app.limitMenu(rows: rows);
+      await frames(tester);
+      expect(page.shown, endsWith('| Switch to Work | Wait'), reason: '$rows');
+      await page.tap('Wait');
+      expect(page.sent.single, {
+        'agentId': 'b',
+        'stop': 'stop-1',
+        'action': 'wait',
+        'menu': rows,
+      });
+      await page.close();
+    }
+  });
+
+  testWidgets(
+    "an agent's own question that only looks like the menu is Not now",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open(choiceState);
+      await page.app.limitMenu(
+        rows: const [
+          'Stop and wait for the build to finish',
+          'Wait here, then continue automatically once it passes',
+          'Switch to usage credits',
+        ],
+      );
+      await frames(tester);
+      expect(page.shown, endsWith('| Switch to Work | Not now'));
+      await page.close();
+    },
+  );
 
   testWidgets(
     'the press decides: an offer that changes under the finger goes nowhere',

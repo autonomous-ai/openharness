@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
-import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt } from './limitMenu.js'
+import { isMenuKey, type LimitMenu, MENU_LINES, type MenuOpt } from './limitMenu.js'
 import type { NeedsFile } from './needsFile.js'
 import type { RowKind } from './noticeFrames.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
@@ -117,9 +117,10 @@ export interface QuotaAsk { line: string; times?: readonly SaidTime[]; host: str
 export const QUOTA_TURN_MS = 30_000
 
 /** Claude Code's usage-limit menu in a pane (#5326): the question as the core asked it, which a pick answers in those words,
- *  each row's label as read, the card's choices, and the reset its wait row names, when it names one. */
-export interface PaneMenu { question: ReviewQuestion; labels: Record<MenuKey, string>; opts: MenuOpt[]; resets?: number; times?: readonly SaidTime[] }
-/** What a pick on a menu row of [agentId] does: upgrade sends nothing; stop or wait answers that question with that label. */
+ *  its first two rows' labels as read, the card's choices, and the reset its wait row names, when it names one. */
+export interface PaneMenu { question: ReviewQuestion; labels: LimitMenu['labels']; opts: MenuOpt[]; resets?: number; times?: readonly SaidTime[] }
+/** What a pick on a menu row of [agentId] does: upgrade, the card's last choice, sends nothing (#6018); stop or wait answers
+ *  that question with that label. */
 export type MenuPick = { key: 'upgrade'; agentId: string }
   | { key: 'stop' | 'wait'; agentId: string; requestId: string; question: ReviewQuestion; label: string }
 
@@ -309,7 +310,8 @@ export class Needs {
     }
     for (const [agentId, pane] of this.panes) {
       if (pane.id !== id) continue
-      if (!pane.menu || pane.picked || !isMenuKey(key)) return undefined
+      // A choice the card does not offer is none: a menu of two rows has no last choice.
+      if (!pane.menu || pane.picked || !isMenuKey(key) || !pane.menu.opts.some((opt) => opt.key === key)) return undefined
       if (key === 'upgrade') {
         pane.text = MENU_LINES.upgrade
         return { key, agentId }

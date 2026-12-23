@@ -1,6 +1,7 @@
 // The dialog look (#5624): which outside Claude Code and Codex processes have their screen read, in what bounds, and
 // what rings. Every process, terminal and pane here is made up and the hosts are fakes that count their calls; the
 // screens are takeoverScreens.ts fixtures, never a person's. No test reads this machine's processes or terminals.
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PersonDialog } from '../../engines/facets/screen.js'
 import { CLAUDE_TRUST_PROMPT, CODEX_TRUST_PROMPT } from '../../lib/__fixtures__/takeoverScreens.js'
@@ -144,6 +145,10 @@ function deferred<T>() {
 }
 
 const TRUST: [string, PersonDialog] = ['Trust this folder?', 'trust']
+/** Codex 0.178.0's own update prompt and sign-in. */
+const codexScreen = (name: string) => readFileSync(new URL(`../../engines/codex/__fixtures__/${name}-0.178.0-100x30.txt`, import.meta.url), 'utf8')
+const CODEX_UPDATE = codexScreen('update-prompt')
+const CODEX_SIGN_IN = codexScreen('sign-in')
 
 beforeEach(() => {
   // An override would name the engine by its path: none here (dialogCandidates.spec.ts).
@@ -248,6 +253,34 @@ describe('DialogLook', () => {
     expect(r.calls.reads).toEqual(['%100', '%100', '%100', '%100', '%100'])
     expect(r.rings).toEqual([[idOf(agent), `${idOf(agent)}:trust:1`, ...TRUST]])
     expect(r.logs).toContain('[dialogs] look · 1 found · 1 read · 0 ms')
+  })
+
+  // The dial does not take it (#6016). Read every look all the same, so what follows it is not late by a back-off.
+  it('Codex at its update prompt has no row and rings nothing; the dialog after it rings at the next look', async () => {
+    const w = world()
+    const agent = inTmux(w, mac(200, 10, NODE, `node ${CODEX_JS}`), CODEX_UPDATE)
+    const r = rig(w)
+    await looks(r, 0, 40)
+    expect(r.calls.reads).toHaveLength(41)
+    expect([r.rings, r.clears, r.look.kept(idOf(agent, 'codex'))]).toEqual([[], [], undefined])
+    expect(r.logs.filter((line) => !line.startsWith('[dialogs] look'))).toEqual([])
+    w.screens.set('%200', CODEX_SIGN_IN)
+    await looks(r, 41, 41)
+    expect(r.rings).toEqual([[idOf(agent, 'codex'), `${idOf(agent, 'codex')}:sign_in:1`, 'Sign in', 'sign_in']])
+  })
+
+  it('a row of another dialog closes as the update prompt takes its place, and rings anew once that is back', async () => {
+    const w = world()
+    const agent = inTmux(w, mac(200, 10, NODE, `node ${CODEX_JS}`), CODEX_SIGN_IN)
+    const id = idOf(agent, 'codex')
+    const r = rig(w)
+    await looks(r, 0, 0)
+    w.screens.set('%200', CODEX_UPDATE)
+    await looks(r, 1, 1)
+    expect(r.clears).toEqual([[id, `${id}:sign_in:1`]])
+    w.screens.set('%200', CODEX_SIGN_IN)
+    await looks(r, 2, 2)
+    expect(r.rings.map(([, requestId]) => requestId)).toEqual([`${id}:sign_in:1`, `${id}:sign_in:2`])
   })
 
   it('two reads with no dialog close its row; one does not', async () => {
