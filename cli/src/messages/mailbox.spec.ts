@@ -1183,6 +1183,7 @@ describe('a Stop while a message is on its way into the pane', () => {
         submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions) => {
           if (moment === 'the pane\'s lease is refused' && seen.asked++ === 0) { at(moment, true); return terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }
           await wait(10)
+          if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
           pane.box += text
           at('it is typed', true)
           await wait(10)
@@ -1239,11 +1240,11 @@ describe('a Stop while a message is on its way into the pane', () => {
   type Row = [Moment, number, { box: string; read: string[]; then: string[]; sender: string[] }]
   describe.each<Way>(['replaces', 'keeps', 'clears'])('whose Ctrl-C %s the box', (way) => {
     it.each<Row>([
-      ['its process is checked', 5, { ...ONCE, sender: ['delivered'] }],
+      ['its process is checked', 5, { ...ONCE, sender: WAITS }],
       ['its process is checked', 200, { ...ONCE, sender: WAITS }],
       ['its pane is looked at', 5, { ...ONCE, sender: WAITS }],
       ['its pane is looked at', 200, { ...ONCE, sender: WAITS }],
-      ['the pane\'s lease is refused', 5, { ...ONCE, sender: ['delivered'] }],
+      ['the pane\'s lease is refused', 5, { ...ONCE, sender: WAITS }],
       ['the pane\'s lease is refused', 400, { ...ONCE, sender: WAITS }],
       ['its write reads the pane', 5, { ...ONCE, sender: WAITS }],
       ['its write reads the pane', 200, { ...ONCE, sender: WAITS }],

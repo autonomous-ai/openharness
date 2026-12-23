@@ -640,6 +640,22 @@ describe('a message typed whose Enter waits (#5716)', () => {
     d.device.forget('agent')
   })
 
+  it('one that waits as a Stop comes is never typed, and the next one is', async () => {
+    const d = held()
+    let open = true, stops = 0
+    const device = makeDevice({ inject: d.inject.mockReset().mockResolvedValue(ok), validateRuntime: async () => true, isAwaitingUser: async () => open, onDelivery: d.onDelivery, capture: async () => '› ',
+      left: { look: async () => waits, keep: () => {}, has: () => false, stopped: () => false, going: () => { const at = stops; return () => stops === at } } })
+    device.submit('agent', 'A', 'A')
+    await vi.advanceTimersByTimeAsync(3_000)
+    stops++
+    device.submit('agent', 'B', 'B')
+    open = false
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(d.inject.mock.calls.map((call) => call[1])).toEqual(['B'])
+    expect(d.said()).toEqual(['A queued', 'B queued', 'A rejected cancelled', 'B delivered'])
+    device.forget('agent')
+  })
+
   it('is cancelled by a Stop', async () => {
     const d = held()
     d.device.submit('agent', 'A', 'A')

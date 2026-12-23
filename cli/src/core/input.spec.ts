@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import type { MessageOutcome, SessionInputDelivery } from '../lib/sessionInput.js'
+import { STOPPED_FIRST, type MessageOutcome, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { CloudResult } from './api.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type ProcessIdentity,
   type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -483,26 +483,33 @@ describe('the session input controller\'s dependencies', () => {
 
   // Its key goes in while the write still reads the pane: typed behind that look, the message could be cleared from the box
   // unread, its Enter going into an empty one (#6050).
-  it('types no team turn behind a Stop that came since it was asked for: as it waits for the pane, checks the engine or reads the screen', async () => {
+  it('types nothing behind a Stop that came since it was asked for: as it waits for the pane, checks the engine, reads the screen or is pasted', async () => {
     const run = deps(), left = new LeftInBox(run.deps)
     let stopAt = ''
     const step = (name: string): void => { if (stopAt === name) { stopAt = ''; left.stop('a1') } }
     const { validateTerminal, captureTerminal } = run.deps.terminal
     run.deps.terminal.validateTerminal = async (session) => { step('checked'); return validateTerminal(session) }
     run.deps.terminal.captureTerminal = async (id) => { step('read'); return captureTerminal(id) }
-    const wired = sessionInputDeps(run.deps, () => ({ legacyWrite: async (_id, write) => { step('waited'); return write() } }), left)
-    for (const at of ['waited', 'checked', 'read']) {
-      stopAt = at
-      expect(await wired.injectTeam!('a1', at, 'd1'), at).toEqual(terminalActionNotStarted('team_waiting_control'))
-      // Asked for again after that Stop, it is typed.
-      expect(await wired.injectTeam!('a1', at, 'd1'), at).toBe(ok)
+    run.deps.terminal.submitTerminalAction = async (id, text, options) => {
+      step('pasted')
+      if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+      run.calls.push(`submit ${id} ${text}`)
+      return ok
     }
-    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 waited', 'submit a1 checked', 'submit a1 read'])
-    // Another agent's Stop is not its own, and a person's message is typed as it was.
+    const wired = sessionInputDeps(run.deps, () => ({ legacyWrite: async (_id, write) => { step('waited'); return write() } }), left)
+    const writes: Array<[string, (text: string) => Promise<boolean | TerminalActionResult>]> = [
+      ['a teammate\'s', (text) => wired.injectTeam!('a1', text, 'd1')], ['the app\'s', (text) => wired.inject('a1', text)], ['a delivery', (text) => wired.inject('a1', text, true)]]
+    for (const [whose, write] of writes) for (const at of ['waited', 'checked', 'read', 'pasted']) {
+      run.calls.length = 0
+      stopAt = at
+      expect(await write(at), `${whose} ${at}`).toEqual(terminalActionNotStarted(STOPPED_FIRST))
+      expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+      // Asked for again after that Stop, it is typed.
+      expect(await write(at), `${whose} ${at}`).toBe(ok)
+    }
+    // Another agent's Stop is not its own.
     left.stop('cx')
     expect(await wired.injectTeam!('a1', 'hi', 'd1')).toBe(ok)
-    stopAt = 'read'
-    expect(await wired.inject('a1', 'from the app')).toBe(ok)
   })
 
   // Refused as a draft before its write, a teammate's message never came to the look that sends those words first (#6050).

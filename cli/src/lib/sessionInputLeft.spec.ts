@@ -28,7 +28,7 @@ function setup(over: Partial<SessionInputDeps> = {}) {
     readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => row, validateRuntime: async () => true, beforeTeamWrite: async () => null,
     moveGate: { holding: () => false, touch: () => {}, refused: () => refused } as unknown as SessionInputDeps['moveGate'],
     inject: t.inject, sendKey: t.sendKey, onError: t.onError, onDelivery: t.onDelivery, onSubmitted: t.onSubmitted,
-    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, back: () => {}, holds: async () => null, stopped: () => stopped, forget: t.forget },
+    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, back: () => {}, holds: async () => null, going: () => { const before = stopped; return () => stopped === before }, stopped: () => stopped, forget: t.forget },
     ...over,
   })
   return { ...t, controller, typed: () => t.inject.mock.calls.map((call) => call[1]), told: () => t.onError.mock.calls.map((call) => call[1]) }
@@ -107,18 +107,19 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.forget('s1')
   })
 
-  it('is cancelled by a Stop, and what was sent after it goes on', async () => {
-    const t = setup(), first = vi.fn()
+  it('is cancelled by a Stop with what waits behind it, and what is sent after the Stop goes on', async () => {
+    const t = setup(), first = vi.fn(), second = vi.fn()
     t.controller.submit('s1', 'first', undefined, first)
-    t.controller.submit('s1', 'second')
+    t.controller.submit('s1', 'second', undefined, second)
     await pass(1_500)
     const looks = t.look.mock.calls.length
     t.controller.cancel('s1')
+    t.controller.submit('s1', 'third')
     await pass(2_000)
     expect(t.stop).toHaveBeenCalledWith('s1')
     expect(t.look).toHaveBeenCalledTimes(looks)
-    expect(first).toHaveBeenCalledWith('cancelled')
-    expect(t.typed()).toEqual(['first', 'second'])
+    for (const told of [first, second]) expect(told.mock.calls).toEqual([['cancelled']])
+    expect(t.typed()).toEqual(['first', 'third'])
     expect(t.told()).toEqual([waits])
     t.controller.forget('s1')
   })
@@ -139,15 +140,15 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.forget('s1')
   })
 
-  it('a teammate\'s behind words left there waits on through a Stop, and is delivered once they are gone (#6050)', async () => {
+  it('a teammate\'s behind words left there goes back to its mailbox at a Stop (#6050)', async () => {
     const t = setup()
     t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValue(ok)
     t.controller.submit('s1', 'next', 'team:1')
     await pass(500)
     t.controller.cancel('s1')
     await pass(5_000)
-    expect(t.typed()).toEqual(['next', 'next', 'next'])
-    expect(t.onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'delivered'])
+    expect(t.typed()).toEqual(['next'])
+    expect(t.onDelivery.mock.calls.map(([event]) => [event.state, event.reason])).toEqual([['queued', undefined], ['rejected', 'team_waiting_control']])
     expect(t.told()).toEqual([])
     t.controller.forget('s1')
   })
