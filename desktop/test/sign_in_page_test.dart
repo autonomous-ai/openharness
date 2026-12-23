@@ -213,7 +213,10 @@ void main() {
   });
 
   group('the computer\'s own check has the same', () {
-    final source = File('../cli/src/lib/engineSignIn.ts').readAsStringSync();
+    // By lines as written in the repository: a Windows checkout ends them with `\r\n` (#6047).
+    final source = File('../cli/src/lib/engineSignIn.ts')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
 
     /// The TypeScript object that follows [start], as JSON.
     Object? object(String start) {
