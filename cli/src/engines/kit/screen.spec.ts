@@ -74,6 +74,14 @@ describe('Claude Code', () => {
       const box = (...rows: string[]) => claude.inspect([...rows, RULE, '> ', RULE, '  ⏵⏵ bypass permissions on (shift+tab to cycle)'].join('\n')).busy
       expect(box(said('I ended the 2 background tasks.'), '', DONE)).toBe(false)
       expect(box(said('I wait for it.'), '', WAIT, '')).toBe(true)
+      // A row selected in the agent list under the boxed prompt, a count in the footer between them.
+      const listed = [said('I wait for it.'), '', RULE, '> ', RULE, '  ⏸ manual mode on · 2 background tasks', '  ● main',
+        '❯ ◯ general-purpose  Count to three                                         8s']
+      expect(claude.inspect(listed.join('\n')).busy).toBe(true)
+      // A line of the person's above the boxed prompt is drawn as a prompt too: the box is still the prompt.
+      expect(box('❯ Say ok.', said('I ended the 2 background tasks.'), '', DONE)).toBe(false)
+      expect(claude.inspect(['❯ Say ok.', said('Done.'), '', DONE, RULE, '> ', RULE,
+        '  ⏵⏵ bypass permissions on (shift+tab to cycle) · 2 background tasks'].join('\n')).busy).toBe(true)
     } finally {
       Object.defineProperty(process, 'platform', was)
     }
