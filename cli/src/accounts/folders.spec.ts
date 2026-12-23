@@ -1246,6 +1246,100 @@ describe('a removed folder linked again by hand (#5896)', () => {
     expect([...linkedFolders('claude')]).toEqual([])
   }, SLOW)
 
+  // One turn for the whole link: what is next waits for its list too.
+  it('while the list of one is written, the turn of the next does not come', async () => {
+    const [a, b] = [join(root, 'a'), join(root, 'b')], writing = held(), writes = held(), service = folders({ turnMs: 200 })
+    mkdirSync(a)
+    mkdirSync(b)
+    const first = byHand(service, 'claude', a, { linkClaude: async (path) => { writing.settle(); await writes.promise; return linkClaudeProfile(path) } })
+    await writing.promise
+    expect(await byHand(service, 'claude', b)).toEqual({ error: 'INTERNAL' })
+    writes.settle()
+    expect(await first).toEqual(linkedOk('claude'))
+    expect([...linkedFolders('claude')]).toEqual([a])
+  })
+
+  it('a disk that stops answering as the mark of being added goes: the link fails in its time, and the turn is free again', async () => {
+    const [a, b] = [join(root, 'a'), join(root, 'b')], service = folders()
+    mkdirSync(a)
+    mkdirSync(b)
+    Object.assign(silentDisk, { path: a, asks: ['rm'] })
+    let answer: unknown
+    void byHand(service, 'claude', a).then((said) => { answer = said })
+    await vi.waitFor(() => { expect(answer).toEqual({ error: 'INTERNAL' }) }, { timeout: 10_000, interval: 20 })
+    expect(await byHand(service, 'claude', b)).toEqual(linkedOk('claude'))
+    expect([...linkedFolders('claude')]).toEqual([b])
+  }, SLOW)
+
+  // The start finds it on the list as it was, and takes its agents off, while a link has the turn: its last step asks again.
+  it("a folder of the person's whose link is under way as the start comes to it: it stays", async () => {
+    const [a, b] = [await mine('claude', 'a'), await mine('claude', 'b')], ats = [held(), held()], goes = [held(), held()], service = folders()
+    const leave = async ({ home: own }: { home: string }): Promise<{ stays: Stays[] }> => {
+      const which = own === a.home ? 0 : 1
+      ats[which]!.settle()
+      await goes[which]!.promise
+      return { stays: [] }
+    }
+    // An agent runs on the first, which so takes no turn.
+    const start = service.finishRemovals(async () => [row({ active: true, claudeHome: a.home })], leave)
+    await ats[0]!.promise
+    Object.assign(silentDisk, { path: b.home, asks: ['rm'] })
+    const linking = byHand(service, 'claude', b.home)
+    await vi.waitFor(() => { expect(silentDisk.asked).toHaveLength(1) }, WAIT)
+    goes[0]!.settle()
+    await ats[1]!.promise
+    await answers()
+    expect(await linking).toEqual(linkedOk('claude'))
+    goes[1]!.settle()
+    await start
+    expect([listed('claude', a.home), listed('claude', b.home)]).toEqual([true, true])
+  })
+
+  describe.each(ENGINES)('%s: a logout that runs past its time', (engine) => {
+    /** A service whose logout does nothing until [go] ends, and is given up on long before. */
+    function slow() {
+      const go = held()
+      const service = folders({ logoutMs: 50, start: (asked) => {
+        if (asked.args.join() !== LOGOUT[engine].join()) return startEngine(asked)
+        started.push(asked)
+        return { child: {} as EngineProcess['child'], pid: null, ended: go.promise.then(() => startEngine({ ...asked, stdout: 'ignore', stderr: 'ignore' }).ended) }
+      } })
+      return { go, service }
+    }
+    /** Refused while it runs; after it, linked, and a sign-in there is nobody's to end. */
+    async function linkedAfter({ go, service }: ReturnType<typeof slow>, account: Account & { home: string }): Promise<void> {
+      expect(await byHand(service, engine, account.home)).toEqual({ error: 'NOT_FOUND' })
+      go.settle()
+      await vi.waitFor(() => { expect(service.isLeaving(account.id)).toBe(false) }, WAIT)
+      expect(await byHand(service, engine, account.home)).toEqual(linkedOk(engine))
+      expect(signedIn(account.home)).toBe(false)
+    }
+
+    it("a Remove's: a link is refused until it has ended", async () => {
+      const account = await usedOne(engine), { go, service } = slow()
+      expect(await service.remove(account.id, NONE, STAYS)).toEqual({ error: 'SIGN_OUT_FAILED' })
+      await linkedAfter({ go, service }, account)
+    }, SLOW)
+
+    it("a start's: a link is refused until it has ended", async () => {
+      const account = await cutShort(engine), { go, service } = slow()
+      signIn(account.home)
+      await service.finishRemovals(NONE, STAYS)
+      expect(store.removedFolders()).toHaveLength(1)
+      await linkedAfter({ go, service }, account)
+    }, SLOW)
+
+    it("a Remove's: the next Remove runs meanwhile, and takes it off", async () => {
+      const account = await usedOne(engine), { go, service } = slow(), asked = held()
+      expect(await service.remove(account.id, NONE, STAYS)).toEqual({ error: 'SIGN_OUT_FAILED' })
+      const again = service.remove(account.id, NONE, async () => { asked.settle(); return { stays: [] } })
+      await asked.promise
+      go.settle()
+      expect(await again).toEqual({ ok: true, stays: [] })
+      expect([there(engine), listed(engine, account.home)]).toEqual([[], false])
+    }, SLOW)
+  })
+
   describe.each(ENGINES)('%s, each way a mark or a deletion outlived the link', (engine) => {
     const other = engine === 'claude' ? 'codex' : 'claude'
 
@@ -1371,16 +1465,18 @@ describe.each(ENGINES)('%s: another folder where a removed one was', (engine) =>
     return { account, was }
   }
 
-  it('is left whole and on the list, not signed out, and the mark is dropped', async () => {
-    const { account } = await replaced(), before = contents(account.home)
+  it('is left whole and on the list, not signed out, its agents where they are, and the mark is dropped', async () => {
+    const { account } = await replaced(), before = contents(account.home), given: string[] = []
+    const on = [row({ engine, active: false, claudeHome: engine === 'claude' ? account.home : null, codexHome: engine === 'codex' ? account.home : null })]
     for (let start = 0; start < 2; start++) {
       store = newStore()
-      await folders().finishRemovals(NONE, STAYS)
+      await folders().finishRemovals(async () => on, async (_, rows) => { given.push(...rows.map(({ agentId }) => agentId)); return { stays: [] } })
     }
     expect([contents(account.home), listed(engine, account.home), store.removedFolders(), started]).toEqual([before, true, [], []])
+    expect(given).toEqual([])
   })
 
-  it('nothing is deleted when the system can not tell which it is, and the mark stays', async () => {
+  it('one that the system can not tell from it is left the same, and is an account the person can remove', async () => {
     const account = await made(engine)
     await store.remove(account.id)
     writeFileSync(join(account.home, 'notes.md'), 'Mine.')
@@ -1388,8 +1484,12 @@ describe.each(ENGINES)('%s: another folder where a removed one was', (engine) =>
     const before = contents(account.home)
     logged = []
     await folders().finishRemovals(NONE, STAYS)
-    expect([contents(account.home), store.removedFolders().length, started]).toEqual([before, 1, []])
-    expect(logged).toEqual([`[accounts] ${engine} folder not removed · FOLDER_NOT_KNOWN`])
+    expect([contents(account.home), store.removedFolders(), started]).toEqual([before, [], []])
+    expect(logged).toEqual([`[accounts] ${engine} old removal dropped · another folder may be at its path`])
+    await store.look()
+    expect(added(engine)).toEqual([expect.objectContaining({ home: account.home, made: true })])
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect(there(engine)).toEqual([])
   })
 
   it('a mark an earlier release made has no such word: what is at the path is finished as it was', async () => {
