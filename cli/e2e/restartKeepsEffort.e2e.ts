@@ -1,14 +1,15 @@
 /**
  * A restart keeps the model and effort the agent runs now (#6038). First, the fakes run as the real CLIs did on the stubs:
- * real Claude Code 2.1.357 in a container with no network, made-up homes and a local stub (the #6038 kit), each rule below
- * read off those runs. Every account is made up.
+ * real Claude Code 2.1.357 and real Codex 0.172.0 and 0.180.0 in a container with no network, made-up homes and a local stub
+ * (the #6038 kit), each rule below read off those runs. Every account is made up.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { AccountAgent, AccountsDaemon, type Json, type TestAccount } from './harness/accounts.js'
-import { fakeEngineShim, until } from './harness/daemon.js'
-import { transcriptOf } from './harness/movedHomes.js'
+import { CLI_ROOT, fakeEngineShim, until } from './harness/daemon.js'
+import { launchesOf, transcriptOf } from './harness/movedHomes.js'
 
 let on: AccountsDaemon | undefined
 
@@ -103,6 +104,85 @@ async function startedByHand(a: TestAccount, version: string, args: string[]): P
   await client.turn(row.id, 'the first turn')
   return transcriptOf('claude', a, row.sessionId)!
 }
+
+/** The daemon's own Codex is [version] until the test ends. Renamed over the old one, so no start reads half of it. */
+function codexAt(version: string): void {
+  const shim = join(on!.d.binDir, 'codex'), own = readFileSync(shim, 'utf8')
+  const at = own.replace('m.run("codex", {', `m.run("codex", {"version":${JSON.stringify(version)},`)
+  expect(at).not.toBe(own)
+  writeFileSync(`${shim}.new`, at, { mode: 0o755 })
+  renameSync(`${shim}.new`, shim)
+  // A test that failed has closed its daemon, and its folders with it.
+  onTestFinished(() => { if (existsSync(shim)) writeFileSync(shim, own, { mode: 0o755 }) })
+}
+
+/** What Codex [agent]'s rollout in [a]'s folder records of the model and effort, line by line: each turn's context and each
+ *  settings change. */
+const codexSettingsIn = (agent: AccountAgent, a: TestAccount): Json[] => recordsIn(agent.transcript(a)!)
+  .filter((record) => record.type === 'turn_context' || record.payload?.type === 'thread_settings_applied')
+
+/** [a]'s config.toml names [model] and [effort] in the place of those it named: TOML takes a key once. */
+function renamed(a: TestAccount, model: string, effort: string): void {
+  const file = join(a.settings, 'config.toml')
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/^model = .*$/m, `model = "${model}"`).replace(/^model_reasoning_effort = .*$/m, `model_reasoning_effort = "${effort}"`))
+}
+
+/** The window's own restart of Codex [agent], and what it then says it runs. Codex runs its SessionStart inside its first
+ *  turn, so the restart is read off its screen: its first start said nothing it runs. */
+async function restartedCodex(agent: AccountAgent): Promise<string[]> {
+  const answer = await on!.client.request('agent_restart', { agentId: agent.id }, 90_000)
+  expect(answer.error, JSON.stringify(answer)).toBeUndefined()
+  const said = await until('what the resumed Codex runs', async () => (await agent.screen()).match(/(?:subagent \S+ )?runs \S+ · \S+/g), 60_000, 50)
+  return [...said]
+}
+
+/** Codex started by hand on [agent]'s thread in [a]'s folder, `codex resume <id> [args]`: what it says it runs. It is
+ *  ended once it has said it, before any prompt. */
+async function resumedByHand(agent: AccountAgent, a: TestAccount, args: string[] = []): Promise<string[]> {
+  const { d } = on!
+  const codex = spawn(join(d.binDir, 'codex'), ['resume', agent.sessionId, ...args], { cwd: agent.cwd, env: { ...d.env, CODEX_HOME: a.home! }, stdio: 'pipe' })
+  const ended = new Promise((resolve) => codex.on('exit', resolve))
+  let said = ''
+  codex.stdout.on('data', (chunk) => { said += chunk })
+  codex.stderr.on('data', (chunk) => { said += chunk })
+  try {
+    await until(`what codex resume ${args.join(' ')} runs`, () => /runs \S+ · \S+/.test(said), 30_000, 20)
+  } finally {
+    codex.kill('SIGTERM')
+    await ended
+  }
+  return said.match(/(?:subagent \S+ )?runs \S+ · \S+/g) ?? []
+}
+
+/** A Codex agent on [a] whose thread has had no turn yet. */
+async function untouched(a: TestAccount): Promise<AccountAgent> {
+  const { client, d } = on!, cwd = join(d.projectsDir, `no-turn-${Date.now()}`), name = `no-turn-${Date.now()}`
+  mkdirSync(cwd)
+  const created = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true, name, codexHome: a.home }, 90_000)
+  expect(created.error, JSON.stringify(created)).toBeUndefined()
+  return AccountAgent.named(on!, a, name)
+}
+
+/** Codex's `/model` on [agent]: the model on row [row] of the full list, then on its reasoning screen [keys], then Enter (the
+ *  default) or `s` (this session alone). [onReasoning] reads that screen before the choice. */
+async function picked(agent: AccountAgent, row: number, keys: string[], take: 'Enter' | 's', onReasoning?: (screen: string) => void): Promise<void> {
+  const { d } = on!, keysTo = (...words: string[]) => d.tmux.run('send-keys', '-t', agent.pane, ...words)
+  await keysTo('-l', '/model')
+  await keysTo('Enter')
+  await until('the model list', async () => (await agent.screen()).includes('Select Model and Effort'), 15_000, 20)
+  await keysTo('-l', String(row))
+  const screen = await until('the reasoning screen', async () => {
+    const shown = await agent.screen()
+    return shown.includes('Select Reasoning Level for') ? shown : null
+  }, 15_000, 20)
+  for (const key of keys) await keysTo(key)
+  if (onReasoning) onReasoning(keys.length ? await agent.screen() : screen)
+  await keysTo(...take === 's' ? ['-l', 's'] : ['Enter'])
+  await until('the picker closed', async () => !(await agent.screen()).includes('Select Reasoning Level for'), 15_000, 20)
+}
+
+/** The catalog Codex 0.160 keeps in [a]'s folder, which its `/model` lists: 4 is GPT-6-Luna, 2 GPT-6-Astra. */
+const catalogIn = (a: TestAccount): void => copyFileSync(join(CLI_ROOT, 'src/lib/__fixtures__/codex-home-0.160/models_cache.json'), join(a.home!, 'models_cache.json'))
 
 describe('the fakes run as the real CLIs did on the stubs (#6038)', () => {
   it('claude: /effort writes the three linked records and the per-model level; max, ultracode and auto save as Claude Code does', async () => {
@@ -204,5 +284,56 @@ describe('the fakes run as the real CLIs did on the stubs (#6038)', () => {
     const refused = recordsIn(await startedByHand(a, '2.1.200', ['--effort', 'ultracode']))
     expect(refused.some((record) => record.attachment?.type === 'ultra_effort_enter')).toBe(false)
     expect(refused.findLast((record) => record.type === 'assistant')?.effort).toBe('high')
+  })
+
+  // Codex 0.172.0 and 0.180.0 on the stubs (probe-resume-flags.sh, run-3): a resume restores the thread's model and effort
+  // (merge_persisted_resume_metadata) only when its launch names none of a model, a provider or an effort. Harness always
+  // names the provider, so its resume ran the home's config.toml.
+  it('codex: a resume restores the thread\'s model and effort only when its launch names no model, provider or effort', async () => {
+    codexAt('0.180.0')
+    const a = await on!.account('codex')
+    on!.prefers(a, 'gpt-5.5-codex', 'high')
+    const agent = await AccountAgent.begin(on!, a)
+    // From 0.172.0 a turn's context names its effort as `effort`, never `reasoning_effort`.
+    const [context] = codexSettingsIn(agent, a)
+    expect([context.payload.model, context.payload.effort, 'reasoning_effort' in context.payload]).toEqual(['gpt-5.5-codex', 'high', false])
+    renamed(a, 'gpt-5.5-mini', 'low')
+    expect(await restartedCodex(agent)).toEqual(['runs gpt-5.5-mini · low'])
+    expect(launchesOf(on!.d).at(-1)!.args).toEqual(expect.arrayContaining(['resume', agent.sessionId, '-c', 'model_provider="openai"']))
+    expect(await resumedByHand(agent, a)).toEqual(['runs gpt-5.5-codex · high'])
+    expect(await resumedByHand(agent, a, ['-m', 'gpt-5.5-nano', '-c', 'model_reasoning_effort="xhigh"'])).toEqual(['runs gpt-5.5-nano · xhigh'])
+    expect(await resumedByHand(agent, a, ['-m', 'gpt-5.5-nano'])).toEqual(['runs gpt-5.5-nano · low'])
+    expect(await resumedByHand(agent, a, ['-c', 'model_reasoning_effort="xhigh"'])).toEqual(['runs gpt-5.5-mini · xhigh'])
+  })
+
+  // 0.180.0 on the stubs (out/picks): a pick before the thread's first turn leaves no record (there is no rollout yet), and
+  // that turn runs it; once the thread has had a turn, each pick writes `thread_settings_applied`, which a resume restores.
+  it('codex: a pick writes thread_settings_applied once the thread has had a turn, and nothing before', async () => {
+    codexAt('0.180.0')
+    const a = await on!.account('codex')
+    on!.prefers(a, 'gpt-5.5-codex', 'high')
+    catalogIn(a)
+    const agent = await untouched(a)
+    await picked(agent, 4, ['Down', 'Down'], 's')
+    expect(codexSettingsIn(agent, a)).toEqual([])
+    await agent.turn('after the pick')
+    expect(codexSettingsIn(agent, a).map(({ type, payload }) => [type, payload.model, payload.effort])).toEqual([['turn_context', 'gpt-6-luna', 'xhigh']])
+    await picked(agent, 2, ['Down'], 's')
+    const applied = codexSettingsIn(agent, a).at(-1)!
+    expect([applied.type, applied.payload.thread_id, applied.payload.thread_settings.model, applied.payload.thread_settings.reasoning_effort])
+      .toEqual(['event_msg', agent.sessionId, 'gpt-6-astra', 'medium'])
+    expect(await resumedByHand(agent, a)).toEqual(['runs gpt-6-astra · medium'])
+  })
+
+  it('codex: the picker\'s default writes model and model_reasoning_effort to config.toml, its session choice (s) nothing', async () => {
+    codexAt('0.180.0')
+    const a = await on!.account('codex')
+    on!.prefers(a, 'gpt-5.5-codex', 'high')
+    catalogIn(a)
+    const agent = await AccountAgent.begin(on!, a), file = join(a.settings, 'config.toml'), before = readFileSync(file, 'utf8')
+    await picked(agent, 4, ['Down', 'Down'], 's', (screen) => expect(screen).toContain('enter default · s session · esc back'))
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    await picked(agent, 4, [], 'Enter')
+    expect(readFileSync(file, 'utf8')).toBe(before.replace('model = "gpt-5.5-codex"', 'model = "gpt-6-luna"').replace('model_reasoning_effort = "high"', 'model_reasoning_effort = "xhigh"'))
   })
 })
