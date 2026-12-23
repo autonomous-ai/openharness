@@ -674,10 +674,13 @@ export function createFolders({
         return false
       }
       const listed = store.listedAs(account.id)
-      const removal = at.there ? await takeAway(account) : null
-      // Who was read here a moment ago is not who is in a folder put at this place after it (#6013). Not waited for: whoever
-      // reads it from now on gets this answer or a later one.
-      void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
+      let removal: Removal | null = null
+      try { if (at.there) removal = await takeAway(account) } finally {
+        // Who was read here a moment ago is not who is in a folder put at this place after it (#6013), nor in this one when the
+        // walk took its login and then failed (#6033). Not waited for: whoever reads it from now on gets this answer or a later
+        // one.
+        void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
+      }
       // Last, so that one cut short is found again.
       await offTheList(account, (removal?.kept ?? 0) > 0, listed)
       log(`[accounts] ${account.engine} folder taken away · already added`)
@@ -689,12 +692,28 @@ export function createFolders({
   }
 
   /** Deletes [account]'s folder by the one walk, looked at again: its sign-in was asked about meanwhile. The mark that it is
-   *  being added goes last, so that one cut short is still one being added. */
+   *  being added goes last, and is put back when the folder can't go after it, so that one cut short is still one being
+   *  added. */
   async function takeAway(account: Added): Promise<Removal> {
     const systemDefault = defaultFolder(account.engine, await launchEnv())
     const real = await ownFolder(account, { profiles: profilesOf(account.engine), systemDefault })
     if (!real) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
-    return walk(account.engine, real, systemDefault)
+    const was = await folderIn(real)
+    try { return await walk(account.engine, real, systemDefault) } catch (error) {
+      await markAgain(account.engine, real, was)
+      throw error
+    }
+  }
+
+  /** The mark of being added in the folder at [real], unless it is there still: without it a list has the folder as an account
+   *  (#6033). Only while it is the folder that [was]: another one put there is the person's, and marked it would go later. */
+  async function markAgain(engine: AccountEngine, real: string, was: string | null): Promise<void> {
+    try {
+      if (was === null || await folderIn(real) !== was) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
+      await answered(real, () => writeFile(join(real, ADDING), '', { flag: 'wx', mode: 0o600 }))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') log(`[accounts] ${engine} folder not marked again · ${errorKind(error)}`)
+    }
   }
 
   /** Why [account]'s folder stays. Null: it is the one that was made, and it is sure that nobody is in it. */
