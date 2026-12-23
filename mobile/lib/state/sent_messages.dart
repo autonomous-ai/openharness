@@ -123,10 +123,7 @@ class _Agent {
   /// The message box's whole text.
   String box = '';
 
-  /// Something came back into [box], so it outlives the field that shows it.
-  bool kept = false;
-
-  /// When something last came back into [box].
+  /// When something last came back into [box], which then outlives the field that shows it. Null once the box is empty.
   DateTime? backAt;
 
   /// What is being sent from the box and still in it, and which of that had come back: the terminal may have to be taken
@@ -406,13 +403,12 @@ class SentMessages extends ChangeNotifier {
   String? returned(String machineId, String agentId) =>
       _agents[(machineId: machineId, agentId: agentId)]?.returned;
 
-  /// Something came back only now. Send then is the second half of the press that sent it, not a choice to send it
-  /// again: an agent that has ended left a terminal, which would run it.
+  /// Something came back only now, whatever was typed onto it since. Send then is the second half of the press that sent
+  /// it, or was meant for the next message, not a choice to send it again: an agent that has ended left a terminal, which
+  /// would run it.
   bool justBack(String machineId, String agentId) {
-    final agent = _agents[(machineId: machineId, agentId: agentId)];
-    final backAt = agent?.backAt;
+    final backAt = _agents[(machineId: machineId, agentId: agentId)]?.backAt;
     return backAt != null &&
-        agent!.back.isNotEmpty &&
         // Either way: a clock set back must not hold Send.
         _now().difference(backAt).abs() < _samePress;
   }
@@ -448,7 +444,8 @@ class SentMessages extends ChangeNotifier {
   /// No message box shows this agent any more.
   void closed(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
-    if (agent != null && !agent.kept) _setBox(agent, agent.sending?.text ?? '');
+    if (agent == null || agent.backAt != null) return;
+    _setBox(agent, agent.sending?.text ?? '');
   }
 
   @override
@@ -610,9 +607,7 @@ class SentMessages extends ChangeNotifier {
     message
       ..place = _Place.back
       ..given = true;
-    agent
-      ..kept = true
-      ..backAt = _now();
+    agent.backAt = _now();
     _splice(agent, at, at, message.text);
   }
 
@@ -643,7 +638,7 @@ class SentMessages extends ChangeNotifier {
       if (!standing.contains(message)) message.place = _Place.gone;
     }
     if (text.trim().isEmpty) {
-      agent.kept = false;
+      agent.backAt = null;
       agent.errors.removeWhere((message) => message.given);
     }
     for (final box in _boxes) {

@@ -819,6 +819,7 @@ void main() {
       expect(phone.reads, 1);
 
       // Harness's own words, when it has some.
+      await tester.pump(const Duration(milliseconds: 600));
       await phone.send('one');
       await phone.outcome('unknown', message: 1, words: _notConfirmed);
       expect(phone.said, [_notConfirmed]);
@@ -826,6 +827,7 @@ void main() {
       expect(phone.reads, 2);
 
       // There since the send: it was sent.
+      await tester.pump(const Duration(milliseconds: 600));
       await phone.send('two');
       phone.conversation.add((ask: 'two', ago: Duration.zero));
       await phone.outcome('unknown', message: 2, words: _notConfirmed);
@@ -1030,17 +1032,20 @@ void main() {
       expect(phone.boxText, _text);
 
       // Said once: the next message left nothing behind.
+      await tester.pump(const Duration(milliseconds: 600));
       await phone.send('one');
       await phone.outcome('refused', message: 1, words: _refused);
       expect(phone.said, [_refused]);
 
       await phone.attach(name: 'notes.md');
+      await tester.pump(const Duration(milliseconds: 600));
       await phone.send('two');
       await phone.outcome('refused', message: 2, words: _refused);
       expect(phone.said.join(' '), '$_refused $_fileLeft');
 
       // In the prompt beside its text, it is where it should be.
       await phone.attach();
+      await tester.pump(const Duration(milliseconds: 600));
       await phone.send('three');
       await phone.outcome('in_prompt', message: 3, words: _inPrompt);
       expect(phone.said, [_inPrompt]);
@@ -1068,11 +1073,13 @@ void main() {
       // The message that took it didn't go.
       await phone.attach();
       leaving = phone.leaving = Completer();
+      await tester.pump(const Duration(milliseconds: 600));
       await phone.send('two');
       phone.leaving = null;
       leaving.complete(false);
       await frames(tester);
       expect(phone.boxText, 'two');
+      await tester.pump(const Duration(milliseconds: 600));
       await phone.tapSend();
       await phone.outcome('refused', message: 3, words: _refused);
       expect(phone.said.join(' '), left);

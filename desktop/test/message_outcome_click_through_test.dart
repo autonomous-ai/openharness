@@ -1180,6 +1180,7 @@ void main() {
       await desk.loseConnection();
       await desk.reconnect();
       expect(desk.box, _text);
+      await desk.wait(600);
       final edited = await desk.send('$_text, please');
       expect(edited['messageId'], isNotNull);
       expect(edited['messageId'], isNot(heard['messageId']));
@@ -1232,6 +1233,7 @@ void main() {
 
     await opens(await desk.send(_text), 'refused', _refusal);
     expect(desk.box, _text);
+    await desk.wait(600);
     await opens(await desk.send('second'), 'in_prompt', _inPrompt);
     expect(desk.box, '');
     await desk.close();
