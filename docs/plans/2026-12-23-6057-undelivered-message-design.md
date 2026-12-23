@@ -76,11 +76,15 @@ lost, and they name what the person must do ("Press Enter in its terminal to sen
 - The receipt that travels with each message (`MessageReceipt`) carries the outcome. It gains the words, given where
   `onError` is called for that message now.
 - **The `messageId`s taken and not yet answered are the input controller's own state**, per agent, for the messages it
-  holds, is writing, or has typed and waits to see begin. An id already there is dropped, and one leaves when its outcome
-  is said. The queue alone is not enough: a message being typed, or waiting for its turn to begin, is in no queue, and a
+  holds, is writing, or has typed and waits to see begin. A copy of an id already there is dropped and told why the first
+  waits. An id leaves when its outcome is said, but one that was `sent` stays, among the last 256: when that word was lost
+  on the way, the copy hears `sent` again and is not typed. The queue alone is not enough: a message being typed, or waiting for its turn to begin, is in no queue, and a
   second copy would be typed too. Ids only, in memory, within the limits the queue has.
 - Every way a message can end must say an outcome, or its id would stay and block "send again". A test per ending,
   including an agent closed, a host move that ends, and a throw.
+- Sent, though no turn of its own begins with exactly its words: one typed into a running turn, or right behind another
+  whose turn has not been seen yet; one that went with a picture or a draft its prompt already held; one typed into a
+  plain Terminal; a slash command whose Enter went in. The usage counts of each stay as they were.
 - A message is never typed twice, and its text is never put back in the box after it was sent.
 - A cloud harness answers from the result of `cloud.deliver`.
 
@@ -91,13 +95,13 @@ of the conversation once. A person who presses Enter in the agent's terminal, as
 the prompt empty and can't tell sent from cleared. The app reads it (the phone's chat does so already; the Desktop asks `session_tail`). If
 the text is there and was not when it was sent, it was sent. Otherwise it is "not known". An outcome that comes later
 wins: `sent` takes the text back out of the box if it is still there unedited. A slash command leaves no line in the
-conversation, so it reads as not known. Nothing more is built to find out.
+conversation, so one whose outcome was lost reads as not known. Nothing more is built to find out.
 
 If the person closes the app before the outcome, the text is gone, as today.
 
 ## Design checks
 
-- **Growth.** The core's ids leave as outcomes are said, within the queue's limits. The app keeps at most 20 unanswered messages
+- **Growth.** The core keeps at most 256 ids; those not answered yet are within the queue's limits. The app keeps at most 20 unanswered messages
   per agent, in memory; it drops them with the agent.
 - **Concurrency.** The core's ids are read and written in one step as the message comes in. The first copy's outcome
   answers for both.
