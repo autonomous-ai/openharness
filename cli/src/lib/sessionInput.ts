@@ -91,6 +91,8 @@ export const BOX_NOT_EMPTY = 'box_not_empty'
 export const LEFT_IN_BOX = 'left_in_box'
 export const LEFT_UNSURE = 'left_in_box_unsure'
 export const LEFT_UNREAD = 'left_in_box_unread'
+/** Not typed: the person stopped the agent after the message was sent (core/leftInBox.ts `going`). */
+export const STOPPED_FIRST = 'stopped_first'
 export const LEFT_UNREADABLE = 'left_in_box_unreadable'
 const LEFT_WAITS: ReadonlySet<string> = new Set([LEFT_IN_BOX, LEFT_UNSURE, LEFT_UNREAD])
 /** One look at words left in a box: `sent`, by an Enter just pressed; `gone`, the box is empty; `theirs`, the person changed
@@ -328,6 +330,7 @@ export interface SessionInputDeps {
     turnStarted: (agentId: string, prompt: string) => Promise<void>
     stopped: (agentId: string) => boolean
     entered: (agentId: string) => boolean
+    going: (agentId: string) => () => boolean
     forget: (agentId: string) => void
   }
   /** The user's prompt of [session]'s last turn, from its transcript (core/transcripts/lastTurn.ts): null when none is read. */
@@ -411,6 +414,11 @@ export function leftUnreadable(delivery: boolean | TerminalActionResult): boolea
 /** A write that waited for its pane and gave way to the agent's first task, nothing written ([GAVE_WAY]). */
 function gaveWay(delivery: boolean | TerminalActionResult): boolean {
   return typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.reason === GAVE_WAY
+}
+
+const stoppedFirst = (): Promise<TerminalActionResult> => Promise.resolve(terminalActionNotStarted(STOPPED_FIRST))
+function wasStoppedFirst(delivery: boolean | TerminalActionResult): boolean {
+  return typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.reason === STOPPED_FIRST
 }
 
 /** A message waits for its OpenClaw pane, nothing of it being typed now ([InputState.paneWait]). */
@@ -1087,7 +1095,8 @@ export class SessionInputController {
       }
       if (this.states.get(sessionId) !== state) return Promise.resolve()
       if (this.refuseHeldMessage(sessionId, deliveryId, receipt)) return Promise.resolve()
-      // On its way before a cancel began, its turn to be typed came while the Ctrl-C is: it goes on after it.
+      // On its way before a cancel began, its turn to be typed came while the Ctrl-C is: it goes on after it, on an engine
+      // whose box is not read. On any other it was dropped as the cancel began ([dropWaiting]).
       if (state.cancelling) {
         this.holdForCancel(sessionId, state, pending?.bytes ?? Buffer.byteLength(content, 'utf8'), deliveryId, receipt, 'writes',
           () => void this.scheduleWrite(sessionId, content, deliveryId, receipt, firstPaste, first))
@@ -1398,7 +1407,10 @@ export class SessionInputController {
     state.cancelling++
     // Words typed and not sent are never sent behind a Stop, so before its key goes in: a look under way would press their
     // Enter after it. They may still be in the box, and what comes next waits for that.
+    const going = this.going(session.agentId)
     this.deps.left?.stop(session.agentId)
+    // What waits to be typed was sent before the Stop too. On an engine whose box is not read it goes on after the key.
+    if (!going()) for (const [key, waiting] of this.statesOf(session.agentId)) this.dropWaiting(key, waiting)
     let held = true
     const release = (): void => {
       if (!held) return
@@ -1434,6 +1446,25 @@ export class SessionInputController {
       this.interrupted(sessionId, state)
       return key === 'executed'
     } finally { release() }
+  }
+
+  /** Whether no Stop came to [agentId] since this was asked; always, for an engine whose box is not read (core/leftInBox.ts). */
+  private going(agentId: string): () => boolean {
+    return this.deps.left?.going(agentId) ?? (() => true)
+  }
+
+  /** The messages waiting their turn as the person stops the agent are never typed, whatever becomes of the Stop's key. */
+  private dropWaiting(sessionId: string, state: InputState): void {
+    const waiting = [...state.held.filter((item) => !item.cancelled), ...state.queue.splice(0)]
+    for (const item of state.held) item.cancelled = true
+    for (const { deliveryId, receipt } of waiting) this.neverTyped(sessionId, deliveryId, receipt)
+  }
+
+  /** A message typed nowhere yet as a Stop came: a person's is cancelled, a teammate's goes back to its mailbox. */
+  private neverTyped(sessionId: string, deliveryId: string | undefined, receipt: MessageReceipt | undefined): void {
+    console.warn(`[inject] ${sid(sessionId)} not typed · a Stop came first`)
+    this.delivery(sessionId, deliveryId, 'rejected', deliveryId?.startsWith('team:') ? 'team_waiting_control' : 'cancelled')
+    receipt?.('cancelled')
   }
 
   /** Hold one message for the cancel pressing now, cancellable as queued ones are: one sent now counted against the
@@ -1533,7 +1564,7 @@ export class SessionInputController {
 
   /** Preserve the established injection path for every caller that opts out of receipts. */
   private async injectLegacy(sessionId: string, session: RegisteredSession, content: string, receipt?: MessageReceipt, firstPaste?: number): Promise<void> {
-    const state = this.state(sessionId)
+    const state = this.state(sessionId), going = this.going(session.agentId)
     const current = (): boolean => this.states.get(sessionId) === state && this.controlSession(sessionId) !== undefined
     const gone = (outcome: MessageOutcome = 'agent_gone'): void => {
       receipt?.(outcome, GONE)
@@ -1573,7 +1604,7 @@ export class SessionInputController {
       }
     }
     if (!current()) { gone(); return }
-    const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return this.deps.inject(session.agentId, content) },
+    const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return going() ? this.deps.inject(session.agentId, content) : stoppedFirst() },
       current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, false,
       (open) => {
         receipt?.waits?.(messageBehindText(session.engine, open))
@@ -1586,6 +1617,7 @@ export class SessionInputController {
     const accepted = wasTyped(delivery)
     if (!current()) { gone(accepted ? 'ambiguous' : 'agent_gone'); return }
     if (gaveWay(delivery)) { this.putBack(state, { content, receipt, firstPaste }); return }
+    if (wasStoppedFirst(delivery)) { this.neverTyped(sessionId, undefined, receipt); return }
     if (typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.dispatch === 'not_started' && delivery.reason === 'held') {
       this.rejectHeldMessage(sessionId, undefined, receipt); return
     }
@@ -1678,6 +1710,7 @@ export class SessionInputController {
         throw error
       })
     }
+    const going = this.going(session.agentId)
     state.deliveryId = deliveryId
     state.deliveryFingerprint = undefined
     state.dispatching = true
@@ -1723,9 +1756,9 @@ export class SessionInputController {
       state.observedStart = undefined
       state.writing = true
       const written = await this.injectWhenLeased(state, !deliveryId.startsWith('team:')
-        ? () => this.deps.inject(session.agentId, content, true)
+        ? () => going() ? this.deps.inject(session.agentId, content, true) : stoppedFirst()
         // Never ahead of a Stop's key on its way, which could clear it from the box unread.
-        : async () => state.cancelling ? terminalActionNotStarted('team_waiting_control')
+        : async () => !going() ? stoppedFirst() : state.cancelling ? terminalActionNotStarted('team_waiting_control')
           : this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content),
       () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste,
       !this.typesWhileBusy(session.engine), (open) => { if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageBehindText(session.engine, open)) })
@@ -1749,6 +1782,13 @@ export class SessionInputController {
         // Still on its way, said so already: it is no longer the delivery the pane is typing.
         state.deliveryId = undefined
         this.putBack(state, { content, deliveryId, receipt, firstPaste })
+        return
+      }
+      if (wasStoppedFirst(delivery)) {
+        // Any but a teammate's was over at the Stop itself, once its key was in ([interrupted]).
+        const id = state.deliveryId
+        state.deliveryId = undefined
+        this.neverTyped(sessionId, id, receipt)
         return
       }
       const refused = typeof delivery !== 'boolean' && delivery.dispatch === 'not_started' ? delivery.reason : null

@@ -19,7 +19,7 @@ import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { MoveGate } from '../lib/hostMove/gate.js'
-import { behindLeft, BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { behindLeft, BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
 import { passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -102,18 +102,22 @@ export interface InputDeps {
  * composer, unsent, kept in [left] until it is finished or let go: nothing is typed behind it meanwhile (#5716).
  * A list of suggestions opened by the message itself is no reason. `submitTerminalAction` is called here and
  * nowhere else in this file, and input.spec.ts keeps it so. An engine whose policy says so names the key after that Enter
- * (`keyAfterEnter`), asked here alone too, in the message's own write (#6050).
+ * (`keyAfterEnter`), asked here alone too, in the message's own write (#6050). `going`, taken as the message was sent, says
+ * whether no Stop came since: past one nothing is pasted, and no Enter goes in.
  */
 export function messageWriter({ readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen' | 'submission'>, left?: LeftInBox) {
-  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null): Promise<TerminalActionResult> => {
+  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null, going = left?.going(id)): Promise<TerminalActionResult> => {
     const session = resolve(id)
     if (!session) return terminalActionNotStarted('terminal agent is unavailable')
+    const stopped = (): boolean => going?.() === false
     // The engine first, then its screen. A check of the engine can wait, seconds, for an answer: a probe
     // a held event loop timed out, a restart still recording its new engine (TerminalBackendCoordinator
     // validateRuntime). Read before that wait, the screen was judged as it was then, and a permission
     // prompt opened meanwhile, or a new engine's first screen, took the paste and its Enter. An engine
     // not there is refused as a lease is, which the caller asks again.
     if (!await validateTerminal(session)) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    // Nor do words a Stop just put back in the box go for a message it stops.
+    if (stopped()) return terminalActionNotStarted(STOPPED_FIRST)
     // Words an earlier message left in the box go first. Its Enter just pressed, this one is asked for again, so that the box
     // is read empty before it is typed into; the same text sent again was sent by that Enter.
     if (left?.has(session.agentId)) {
@@ -130,7 +134,6 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     const reason = hold?.(session, screen, capture) ?? screen.messageHold
     if (reason) return terminalActionNotStarted(reason)
     promptTyped?.(session, capture, screen)
-    const going = left?.going(session.agentId)
     const policy = submission.policy(session.engine)
     // The record as it is typed under, for the looks after the Enter: a row changes in place, another process in the pane included.
     const asked = policy?.keyAfterEnter ? structuredClone(session) : null
@@ -172,7 +175,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
      * into a dialog. The message is written by now, and a throw would have it written again: it ends here.
      */
     const pressNext = async (typed: RegisteredSession): Promise<void> => {
-      const allowed = (): boolean => going?.() !== false
+      const allowed = (): boolean => !stopped()
       let pressed: NextKey | 'none' = 'none'
       let looks = 0
       // Never the wall clock, which can be set back: the pane's lock is held all the while.
@@ -203,9 +206,10 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
         console.warn(`[inject] ${sid(id)} next key failed · ${errorKind(error)}`)
       }
     }
-    // A Stop while it was typed is asked last: its Enter would begin a turn behind it.
-    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (going?.() === false ? 'stopped' : null) })
-    if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: going?.() === false })
+    // A Stop is asked about last before the paste, and before the Enter: either would begin a turn behind it.
+    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (stopped() ? 'stopped' : null), allowed: () => !stopped() })
+    if (stopped() && result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
+    if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: stopped() })
     if (asked && result.dispatch === 'executed') await pressNext(asked)
     return result
   }
@@ -325,17 +329,18 @@ export function sessionInputDeps(
     validateRuntime: validateTerminal,
     // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
     // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
-    inject: (id, text, delivery) => deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold)),
+    inject: (id, text, delivery) => {
+      const going = left.going(id)
+      return deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold, going))
+    },
     injectCommand: (id, line) => deviceInput().legacyWrite(id, () => writeMessage(id, line, commandHold)),
     // An Agent Messages turn waits for a ready composer, and for its mailbox to still want it written.
     injectTeam: (id, text, deliveryId) => {
-      // A Stop since it was asked for, nothing typed yet, sends it back to its mailbox. Asked last in the hold, right after
-      // which the writer takes its own: nothing is awaited between the two.
       const going = left.going(id)
       return deviceInput().legacyWrite(id, async () => {
         if (!resolve(id)) return terminalActionNotStarted('team_waiting_unavailable')
         const written = await writeMessage(id, text, (_session, screen) => paneHold(screen)
-          ?? (deliveries.canWrite(deliveryId) && going() ? null : 'team_waiting_control'))
+          ?? (deliveries.canWrite(deliveryId) ? null : 'team_waiting_control'), going)
         // Behind words that only the person can send or clear, or that nothing reads, it goes back too: waited for here, it
         // would hold up the person's own next message, and nobody would be told.
         const behind = behindLeft(written)
@@ -353,6 +358,7 @@ export function sessionInputDeps(
       turnStarted: (agentId, prompt) => left.turnStarted(agentId, prompt),
       stopped: (agentId) => left.stopped(agentId),
       entered: (agentId) => left.entered(agentId),
+      going: (agentId) => left.going(agentId),
       forget: (agentId) => left.forget(agentId),
     },
     capture: captureTerminal,
