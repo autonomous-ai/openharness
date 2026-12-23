@@ -1,5 +1,4 @@
 import { localOffsetMin } from './dialClock.js'
-import { dialText } from './dialText.js'
 import { quotaLine, quotaStop, resetWhen } from './quotaStop.js'
 
 /**
@@ -88,19 +87,17 @@ export function picksPastLimitMenu(questions: unknown, answers: Readonly<Record<
   })
 }
 
-/** A choice's label a dial keeps (firmware HT_NEED_LABEL; noticeFrames.ts `ROW_LABEL_MAX_BYTES`, which imports this file). */
-const LABEL_MAX_BYTES = 41
 /** The rows seen drawn, in the card's short words. */
 const SHORT: Array<[RegExp, string]> = [
   [/^Upgrade your plan\b/i, 'Upgrade'],
   [/^Switch to usage credits\b/i, 'Use credits'],
   [/^Add funds\b/i, 'Add funds'],
 ]
-/** The card's last choice: what the one row after the first two says, short to fit the Pro, or one for several. */
+/** The card's last choice: what the one row after the first two says, in a button's one or two words, or one for several
+ *  and for a row no form of ours knows, whose own words would make a long button. */
 function otherLabel(others: readonly string[]): string {
   const row = others.length === 1 ? plain(others[0]!) : ''
-  const own = SHORT.find(([form]) => form.test(row))?.[1] ?? row
-  return own !== '' && dialText(own, LABEL_MAX_BYTES) === own ? own : 'Other choices'
+  return SHORT.find(([form]) => form.test(row))?.[1] ?? 'Other choices'
 }
 
 /** The card's choices, short to fit the Pro, and its line: the quota row's, which it stands for. */

@@ -197,11 +197,11 @@ describe("a dial host's frame of another computer's largest rows", () => {
   })
 
   // What a menu's row may say on its own computer (limitMenu.ts): its card's line with the longest reset, and a pick's.
-  // Its last choice in any row's words (#6018): a known row's short words, any other's own, or one for several.
+  // Its last choice (#6018): a known row's short words, or one for several and for a row no form of ours knows.
   it.each([false, true])('refuses none of the menus a computer makes, its clock at 24 hours: %s', (h24) => {
     const labels = { stop: 'Stop', wait: 'Wait' }
     const forms = [[], ['Upgrade your plan'], ['Switch to usage credits'], ['Add funds to continue with usage credits'],
-      [`${VI.repeat(13)}ab`], [`${VI.repeat(13)}abc`], ['  Request  usage\tcredits '], ['Switch to usage credits', 'Upgrade your plan']]
+      ['Request usage credits from your admin'], ['Switch to usage credits', 'Upgrade your plan']]
     for (const resets of [undefined, ...Array.from({ length: 400 }, (_, day) => day * 86_400_000 + 45_000_000)]) {
       for (const others of forms) {
         const { opts, line } = menuCard({ labels, others, ...(resets !== undefined && { resets }) }, 0, { h24, offsetMin: () => 0 })
