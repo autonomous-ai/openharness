@@ -35,6 +35,7 @@ const agents = new Map<string, RegisteredSession>([
   ['oc', { agentId: 'oc', sessionId: 'agent:main:oc', engine: 'openclaw' } as RegisteredSession],
   ['cc-new', { agentId: 'cc-new', sessionId: '', engine: 'commandcode' } as RegisteredSession],
   ['cc-none', { agentId: 'cc-none', sessionId: 'cc-none-s', engine: 'commandcode' } as RegisteredSession],
+  ['sh', { agentId: 'sh', sessionId: 'sh-s', engine: 'terminal' } as RegisteredSession],
 ])
 
 function deps(over: Partial<InputDeps> = {}) {
@@ -1044,7 +1045,7 @@ describe('message', () => {
 
 /** The app that sent a message hears what became of it (#6057): `message_outcome`, for a `message` that carries an id. */
 describe('what became of a message, told to the app that sent it', () => {
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
   const messageId = 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a45'
   const NOT_DELIVERED = 'The message could not be delivered to the agent.'
   const frame = (state: string, message?: string, agentId = 'a1') =>
@@ -1142,6 +1143,35 @@ describe('what became of a message, told to the app that sent it', () => {
     into.input.forget('a1')
   })
 
+  it('one sent to a plain Terminal is sent, and all that follows is the error an older app hears', async () => {
+    vi.useFakeTimers()
+    for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    const run = deps(), inputs = createInput(run.deps), usage = vi.fn()
+    run.setPane('$ ls\nREADME.md\n$ ')
+    inputs.messageRequest({ agentId: 'sh', content: 'ls', messageId }, usage)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(vi.mocked(run.deps.clients.send).mock.calls.map(([told]) => told)).toEqual([
+      frame('sent', undefined, 'sh'),
+      { type: 'error', agentId: 'sh', dbSessionId: 'sh', payload: { message: 'The agent did not accept the message. Please try again.' } },
+    ])
+    expect(usage.mock.calls).toEqual([['not_submitted']])
+    inputs.input.forget('sh')
+  })
+
+  it('a copy of one already sent is answered sent, typed once and counted once', async () => {
+    for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    const run = deps(), inputs = createInput(run.deps), usage = vi.fn(), copied = vi.fn()
+    inputs.messageRequest({ agentId: 'a1', content: 'hello', messageId }, usage)
+    await vi.waitFor(() => expect(inputs.input.awaitingConfirmation('a1')).toBe(true))
+    inputs.input.onTurnStarted('a1', 'hello')
+    inputs.messageRequest({ agentId: 's1', content: 'hello', messageId }, copied)
+    expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[frame('sent')], [frame('sent')]])
+    expect(run.deps.terminal.submitTerminalAction).toHaveBeenCalledOnce()
+    expect(usage.mock.calls).toEqual([['started']])
+    expect(copied).not.toHaveBeenCalled()
+    inputs.input.forget('a1')
+  })
+
   describe('a cloud harness answers from its service', () => {
     const cloud = (result: CloudResult = { ok: true }) => {
       const run = deps(), inputs = createInput(run.deps)
@@ -1165,7 +1195,16 @@ describe('what became of a message, told to the app that sent it', () => {
       expect(t.send).not.toHaveBeenCalled()
       await t.answer()
       expect(t.send).toHaveBeenCalledExactlyOnceWith(frame(state, words, 'cloud-1'))
-      expect(t.take.take('cloud-1', Object.assign(vi.fn(), { id: messageId }))).not.toBeNull()
+      expect(t.take.take('cloud-1', Object.assign(vi.fn(), { id: messageId })) === null).toBe(state === 'sent')
+    })
+
+    it('a copy of one already sent is answered sent, and not delivered', async () => {
+      const t = cloud()
+      t.message({ agentId: 'cloud-1', content: 'hello', messageId })
+      await t.answer()
+      expect(t.message({ agentId: 'cloud-1', content: 'hello', messageId })).toBe(true)
+      expect(t.deliver).toHaveBeenCalledOnce()
+      expect(vi.mocked(t.send).mock.calls).toEqual([[frame('sent', undefined, 'cloud-1')], [frame('sent', undefined, 'cloud-1')]])
     })
 
     it('the same id twice is delivered once', async () => {

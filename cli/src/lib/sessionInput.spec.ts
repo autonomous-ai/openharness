@@ -16,7 +16,7 @@ import { screenFor } from '../engines/screens.js'
 import { submissionFor } from '../engines/submissions.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 
-function session(engine: 'claude' | 'codex' | 'cursor' | 'commandcode' | 'openclaw' = 'codex'): RegisteredSession {
+function session(engine: 'claude' | 'codex' | 'cursor' | 'commandcode' | 'openclaw' | 'terminal' = 'codex'): RegisteredSession {
   return {
     schemaVersion: 2,
     active: true,
@@ -3939,7 +3939,7 @@ describe('what became of a person\'s message, for its measurement', () => {
 })
 
 // The app that sent a message puts its text back when it did not go, so each must hear exactly one ending, and a second copy
-// of one not answered yet, sent again after a lost connection, must never be typed too (#6057).
+// of one not answered yet or sent, sent again after a lost connection, must never be typed too (#6057).
 describe('a message the app gave an id', () => {
   afterEach(() => vi.useRealTimers())
   const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -4009,6 +4009,37 @@ describe('a message the app gave an id', () => {
     expect(controller.take('a1', message().receipt)).not.toBeNull()
   })
 
+  // The words of one a running turn took may be nowhere in the conversation yet, so the app that lost its answer sends it again.
+  it.each<[string, unknown[][], (t: Run) => unknown]>([
+    ['its turn began', [['started']], t => t.controller.onTurnStarted('s1', 'hello')],
+    ['it left the composer', [['taken']], () => pass(120_000)],
+    ['a running turn took it', [['took']], () => {}],
+    ['and that turn ended', [['took'], ['taken']], t => t.controller.onTurnEnded('s1')],
+    ['and the person stopped that turn', [['took'], ['cancelled']], t => t.controller.cancelConfirmed('s1')],
+  ])('a copy of a message already sent is answered sent, and not typed: %s', async (_how, said, drive) => {
+    const t = setup(), copies = [message(), message()]
+    t.controller.setTurnOpen('s1', said[0]![0] === 'took')
+    t.send()
+    await pass(0)
+    await drive(t)
+    for (const { receipt } of copies) t.controller.submit('s1', 'hello', undefined, receipt)
+    await pass(120_000)
+    expect(t.said).toEqual(said)
+    // Told, and counted as nothing: it is the message counted already.
+    expect(copies.map(copy => copy.said)).toEqual([[['took']], [['took']]])
+    expect(t.inject).toHaveBeenCalledTimes(1)
+    t.controller.forget('s1')
+  })
+
+  it('the last 256 ids are kept, the oldest sent one going first, and never one not answered yet', () => {
+    const { controller } = setup(), waiting = message('waiting')
+    controller.take('a1', waiting.receipt)
+    for (let i = 0; i < 256; i++) controller.take('a1', message(`m${i}`).receipt)!('started')
+    expect(controller.take('a1', message('waiting').receipt)).toBeNull()
+    expect(controller.take('a1', message('m1').receipt)).toBeNull()
+    expect(controller.take('a1', message('m0').receipt)).not.toBeNull()
+  })
+
   it.each<[string, MessageOutcome, string | undefined, (t: Run) => unknown, Parameters<typeof session>[0]?, Partial<SessionInputDeps>?]>([
     ['its turn begins', 'started', undefined, async t => { t.send(); await pass(0); t.controller.onTurnStarted('s1', 'hello') }],
     ['it left the composer', 'taken', undefined, async t => { t.send(); await pass(120_000) }],
@@ -4053,11 +4084,11 @@ describe('a message the app gave an id', () => {
     ['nothing on its screen says', 'ambiguous', NOT_CONFIRMED, async t => { t.send(); await pass(120_000) }, 'claude', { capture: async () => 'Sign in required' }],
     ['closed while it awaited its turn', 'ambiguous', undefined, async t => { t.send(); await pass(0); t.controller.forget('s1') }],
     ['its write threw', 'ambiguous', undefined, async t => { t.send(); await pass(0) }, 'claude', { inject: async () => { throw new Error('PRIVATE') } }],
-  ])('each ending says its words once and lets its id go: %s, %s', async (_how, outcome, words, drive, engine, over) => {
+  ])('each ending says its words once and lets its id go, unless it was sent: %s, %s', async (_how, outcome, words, drive, engine, over) => {
     const t = setup(engine, over)
     await drive(t)
     expect(t.said).toEqual([words === undefined ? [outcome] : [outcome, words]])
-    expect(t.controller.take('s1', message().receipt)).not.toBeNull()
+    expect(t.controller.take('s1', message().receipt) === null).toBe(outcome === 'started' || outcome === 'taken')
     t.controller.forget('s1')
     await pass(1_000)
     expect(t.said).toHaveLength(1)
@@ -4160,6 +4191,20 @@ describe('a message the app gave an id', () => {
       t.controller.forget('s1')
     })
 
+    it('a copy of one that waits hears why, once', async () => {
+      const t = setup(), again = message()
+      t.inject.mockResolvedValue(terminalActionNotStarted(LEFT_UNSURE))
+      t.send()
+      await pass(5_000)
+      const waits = [['waits', 'Your message waits: Claude Code\'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.']]
+      expect(t.said).toEqual(waits)
+      t.controller.submit('s1', 'hello', undefined, again.receipt)
+      await pass(5_000)
+      expect(again.said).toEqual(waits)
+      expect(t.said).toEqual(waits)
+      t.controller.forget('s1')
+    })
+
     it('behind words left in the box', async () => {
       const t = setup()
       // Behind them, then only the pane's lease in the way, then behind them again: the same reason.
@@ -4179,16 +4224,13 @@ describe('a message the app gave an id', () => {
 
   describe('typed while a turn runs', () => {
     it.each(['claude', 'codex'] as const)('it took at once and is counted when that turn ends (%s)', async engine => {
-      const t = setup(engine), again = message()
+      const t = setup(engine)
       t.controller.setTurnOpen('s1', true)
       t.send()
       await pass(0)
       expect(t.said).toEqual([['took']])
-      // Sent, so its id is free; the count said later is not the ending of a message sent under that id since.
-      expect(t.controller.take('s1', again.receipt)).not.toBeNull()
       t.controller.onTurnEnded('s1')
       expect(t.said).toEqual([['took'], ['taken']])
-      expect(t.controller.take('s1', message().receipt)).toBeNull()
       t.controller.forget('s1')
     })
 
@@ -4218,6 +4260,104 @@ describe('a message the app gave an id', () => {
       t.controller.onTurnEnded('s1')
       expect(t.said).toEqual([['taken']])
       t.controller.forget('s1')
+    })
+  })
+
+  // The engine sends what its box already held with the message, and records them as one prompt.
+  describe('typed behind what the box already held', () => {
+    const ask = 'what is wrong with this row?'
+    const began = async (engine: Parameters<typeof session>[0], content: string, prompt: string) => {
+      const t = setup(engine), { said, receipt } = message()
+      t.controller.submit('s1', content, undefined, receipt)
+      await pass(0)
+      t.controller.onTurnStarted('s1', prompt)
+      await pass(0)
+      t.controller.forget('s1')
+      return said
+    }
+
+    it.each<[string, Parameters<typeof session>[0], string, string]>([
+      ['a picture', 'claude', ask, `[Image #1] ${ask}`],
+      ['pictures, and only a word', 'codex', 'why?', '[Image #1][Image #2]\nwhy?'],
+      ['a picture, the message inside Claude Code\'s marks around a paste', 'claude', 'why?', '[Image #1]\n\n<pasted_content id="1c18">\nwhy?\n</pasted_content id="1c18">\n'],
+      ['a draft', 'claude', ask, `About the login page: ${ask}`],
+      ['a draft, on an engine whose record is compared whole', 'commandcode', ask, `About the login page: ${ask}`],
+      ['a draft, the message sent with Windows line ends', 'claude', 'first line\r\nsecond line', 'a draft first line\nsecond line'],
+    ])('it is sent, and counted as before: %s', async (_held, engine, content, prompt) => {
+      expect(await began(engine, content, prompt)).toEqual([['took'], ['prompt_mismatch']])
+    })
+
+    it.each<[string, string, string]>([
+      ['a prompt of other words', ask, 'something else entirely'],
+      ['one that only holds it', ask, `${ask} Never mind.`],
+      ['one that ends with its letters, inside a word', ask, `some${ask}`],
+      // A few letters may end anyone's prompt: said to be sent, one lost would never be seen again.
+      ['a very short one, at the end of a prompt that may be the person\'s own', 'ok', 'does this look ok'],
+    ])('it is not known: %s', async (_other, content, prompt) => {
+      expect(await began('claude', content, prompt)).toEqual([['prompt_mismatch']])
+    })
+  })
+
+  it('typed into a plain Terminal it is sent, though no turn comes to say so', async () => {
+    const t = setup('terminal', { capture: async () => '$ hello\nzsh: command not found: hello\n$ ' })
+    t.send()
+    await pass(0)
+    expect(t.said).toEqual([['took']])
+    await pass(60_000)
+    expect(t.said).toEqual([['took'], ['not_submitted', NOT_ACCEPTED]])
+    expect(t.onError.mock.calls).toEqual([['s1', NOT_ACCEPTED]])
+    const unsure = setup('terminal', { inject: async () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }) })
+    unsure.send()
+    await pass(0)
+    expect(unsure.said).toEqual([])
+    for (const { controller } of [t, unsure]) controller.forget('s1')
+  })
+
+  // It starts no turn of its own to say it was taken.
+  describe('a slash command', () => {
+    const MENU = 'Select Model and Effort\n› 1. gpt-5.6-sol (current)\n  2. gpt-5.6-terra'
+    const SETTINGS = `${'─'.repeat(80)}\n Settings:  Status  Config  Usage\n\n ⌕ Search settings…\n\n ❯ Auto-compact   true\n\n Enter/Space to change · Esc to close`
+    const SUGGESTED = ['  /model     choose what model', '\u001b[1;7m› /memories  configure memory\u001b[0m', '', '\u001b[1m›\u001b[0m /m', '', '  ? for shortcuts'].join('\n')
+    const run = async (engine: Parameters<typeof session>[0], content: string, over: Partial<SessionInputDeps>, drive: (t: Run) => unknown = () => {}) => {
+      const t = setup(engine, over), { said, receipt } = message()
+      t.controller.submit('s1', content, undefined, receipt)
+      await pass(0)
+      await drive(t)
+      await pass(120_000)
+      t.controller.forget('s1')
+      return said
+    }
+
+    it.each<[string, Parameters<typeof session>[0], string, Partial<SessionInputDeps>, unknown[], ((t: Run) => unknown)?]>([
+      ['its menu is open', 'codex', '/model', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
+      ['a view took the box\'s place', 'claude', '/config', { capture: async () => SETTINGS }, ['ambiguous', NOT_CONFIRMED]],
+      ['it left a screen that shows no box', 'commandcode', '/model', { capture: async () => 'Pick a model' }, ['ambiguous', NOT_CONFIRMED]],
+      ['a turn ended that none saw begin', 'claude', '/compact', {}, ['turn_ended'], t => t.controller.onTurnEnded('s1')],
+      ['it closed its agent', 'claude', '/exit', {}, ['ambiguous'], t => t.controller.forget('s1')],
+    ])('whose Enter went in is sent, and counted as before: %s', async (_how, engine, content, over, counted, drive) => {
+      expect(await run(engine, content, over, drive)).toEqual([['took'], counted])
+    })
+
+    it('typed into a running turn it is told so once', async () => {
+      const t = setup(), { said, receipt } = message()
+      t.controller.setTurnOpen('s1', true)
+      t.controller.submit('s1', '/compact', undefined, receipt)
+      await pass(0)
+      t.controller.onTurnEnded('s1')
+      expect(said).toEqual([['took'], ['taken']])
+      t.controller.forget('s1')
+    })
+
+    it.each<[string, Parameters<typeof session>[0], string, Partial<SessionInputDeps>, unknown[]]>([
+      ['it is still in the box, under its suggestions', 'codex', '/model', { capture: async () => SUGGESTED }, ['ambiguous', NOT_CONFIRMED]],
+      ['it never left the box', 'claude', '/model', { capture: async () => claudeBox('/model') }, ['not_submitted', NOT_ACCEPTED]],
+      ['its screen is blank', 'claude', '/model', { capture: async () => '\n\n' }, ['ambiguous', NOT_CONFIRMED]],
+      ['its screen can\'t be read', 'claude', '/model', { capture: async () => null }, ['ambiguous', NOT_CONFIRMED]],
+      ['a paste that only may have gone in', 'codex', '/model', { capture: async () => MENU, inject: async () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }) },
+        ['ambiguous', NOT_CONFIRMED]],
+      ['any other message, with a menu open', 'codex', 'hello', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
+    ])('is not said to be sent when nothing shows it: %s', async (_how, engine, content, over, ending) => {
+      expect(await run(engine, content, over)).toEqual([ending])
     })
   })
 })

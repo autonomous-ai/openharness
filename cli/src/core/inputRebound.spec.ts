@@ -15,10 +15,10 @@ const PASTE_MS = 100
  * its own way to let a conversation go. Its screen and its box are read only under the conversation it is in, as the reader's fence has it.
  */
 function build() {
-  const t = { box: '', drawMs: 0, drawnAt: 0, deaf: false, sent: [] as string[], said: [] as string[], dial: [] as string[],
+  const t = { box: '', drawMs: 0, drawnAt: 0, deaf: false, sent: [] as string[], said: [] as string[], outcomes: [] as string[], dial: [] as string[],
     session: { agentId: 'a1', engine: 'claude', sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession }
   const enter = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
-  const { input, deviceInput } = createInput({
+  const { input, deviceInput, messageRequest } = createInput({
     readScreen: async (session: RegisteredSession, capture: string | null) => session.sessionId === t.session.sessionId ? readInlineScreen(session, capture) : null,
     submission: { ...inlineSubmission, read: async (session: RegisteredSession, capture: string, prompt: string) => session.sessionId === t.session.sessionId ? inlineSubmission.read(session, capture, prompt) : null },
     resolve: (id: string) => id === 'a1' || id === t.session.sessionId ? t.session : undefined, byAgent: () => t.session,
@@ -42,7 +42,7 @@ function build() {
     },
     deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: () => 'a1', emit: () => {}, openTurn: async () => [],
     device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { t.dial.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
-    clients: { send: (f: { payload: { message: string } }) => { t.said.push(f.payload.message) }, sendCommander: () => {} },
+    clients: { send: (f: { payload: { message: string; state?: string } }) => { f.payload.state ? t.outcomes.push(f.payload.state) : t.said.push(f.payload.message) }, sendCommander: () => {} },
   } as unknown as InputDeps)
   const nothing = { forget: () => {}, delete: () => {}, remove: () => {}, removeSession: async () => {} }
   const forgetSession = createForgetSession({
@@ -55,7 +55,7 @@ function build() {
     t.session = { ...t.session, sessionId: 's2', boundAt: 2 }
     await forgetSession('s1', { force: true, keepAgent: true, keepInput: true, agentId: 'a1' })
   }
-  return { t, input, deviceInput, rebound }
+  return { t, input, deviceInput, messageRequest, rebound }
 }
 
 describe('messages sent as /clear gives the agent another conversation (#5748)', () => {
@@ -168,6 +168,17 @@ describe('messages sent as /clear gives the agent another conversation (#5748)',
     deviceInput.submit('a1', 'the second ask', 'd2')
     await pass(PASTE_MS + 1)
     expect(t.sent).toEqual(['/clear', 'the first ask', '/clear', 'the second ask'])
+    expect(t.said).toEqual([])
+  })
+
+  it.each([['/clear', 'sent'], ['the first ask', 'unknown']])('the app that sent %s hears it is %s, and it is counted as before', async (content, state) => {
+    const { t, messageRequest, rebound } = build(), counted = vi.fn()
+    messageRequest({ agentId: 'a1', content, messageId: 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a45' }, counted)
+    await pass(PASTE_MS + 1)
+    expect(t.outcomes).toEqual([])
+    await rebound()
+    expect(t.outcomes).toEqual([state])
+    expect(counted.mock.calls).toEqual([['turn_ended']])
     expect(t.said).toEqual([])
   })
 
