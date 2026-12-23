@@ -90,16 +90,17 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
   log(line: string): void
 }): {
   row(row: AgentView): void
-  /** Looks at those agents now, though their files are not quiet yet. Resolves once it has, to whether each was read, and never
-   *  rejects. One that isn't followed has nothing to read. */
+  /** Looks at those agents now, though their files are not quiet yet. Resolves once it has, whatever others are due after them, to
+   *  whether each was read, and never rejects. One that isn't followed has nothing to read. */
   lookNow(agentIds: readonly string[]): Promise<boolean>
   ended(agentId: string): void
   close(): void
 } {
   const agents = new Map<string, Followed>()
   /** To be looked at, one at a time: so one read is in memory at once, and hundreds of rows told together ask the disk one
-   *  question at a time. One that doesn't answer is given up (answered.ts), and the next has its turn. */
-  const due = new Set<Followed>()
+   *  question at a time. One that doesn't answer is given up (answered.ts), and the next has its turn. Each with who is told once
+   *  it was looked at. */
+  const due = new Map<Followed, (() => void)[]>()
   let looking: Promise<void> | null = null
   /** What the look under way waits for, and since when. */
   let step: { name: 'links' | 'stat' | 'read'; since: number }
@@ -114,7 +115,7 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
     clearTimeout(transcript.timer)
     transcript.timer = setTimeout(() => {
       transcript.timer = undefined
-      lookAt(agent)
+      void lookAt(agent)
     }, QUIET_MS)
   }
 
@@ -125,7 +126,7 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
       transcript.retry = undefined
       transcript.tries++
       transcript.again = true
-      lookAt(agent)
+      void lookAt(agent)
     }, QUIET_MS * 4 ** (transcript.tries + 1))
   }
 
@@ -134,22 +135,25 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
     transcript.retry = undefined
   }
 
-  function lookAt(agent: Followed): void {
-    due.add(agent)
+  /** Resolves once [agent] was looked at, from now on. */
+  function lookAt(agent: Followed): Promise<void> {
     // Begun after it is set, as it can end at once.
     looking ??= Promise.resolve().then(lookAtDue)
+    return new Promise((over) => { due.set(agent, [...due.get(agent) ?? [], over]) })
   }
 
   async function lookAtDue(): Promise<void> {
     try {
-      for (const agent of due) {
+      for (const [agent, waiting] of due) {
         due.delete(agent)
         const { transcript } = agent
-        if (!transcript) continue
-        try {
-          await look(agent, transcript)
-          transcript.unread = false
-        } catch (error) { failed(agent, transcript, error) }
+        if (transcript) {
+          try {
+            await look(agent, transcript)
+            transcript.unread = false
+          } catch (error) { failed(agent, transcript, error) }
+        }
+        for (const over of waiting) over()
       }
     } finally { looking = null }
   }
@@ -298,13 +302,11 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
     },
     async lookNow(agentIds) {
       const its = agentIds.flatMap((agentId) => agents.get(agentId) ?? []).filter(({ transcript }) => transcript)
-      // Another's look, which can take long, is not waited for then.
-      if (!its.length) return true
-      for (const agent of its) lookAt(agent)
+      const looks = its.map((agent) => lookAt(agent))
       const slow = setTimeout(() => {
         log(`transcripts not read in time · ${due.size} waiting · ${step.name} for ${Date.now() - step.since} ms`)
       }, FRESH_MS)
-      await looking
+      await Promise.all(looks)
       clearTimeout(slow)
       return its.every(({ transcript }) => !transcript?.unread)
     },
