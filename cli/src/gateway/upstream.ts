@@ -352,6 +352,7 @@ export class UpstreamLink {
         this.drained = () => { clearTimeout(giveUp); resolve() }
       })
     }
+    if (this.queue.length) console.warn(`[backend] link stopped; dropped ${this.queue.length} queued frame(s)`)
     try { this.ws?.close() } catch { /* ignore */ }
     this.ws = null
   }

@@ -304,12 +304,15 @@ describe('UpstreamLink stop', () => {
   let signals: EventEmitter
   let got: string[]
   let closed: EventEmitter
+  let warned: string[]
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'error').mockImplementation(() => {})
     got = []
+    warned = []
+    vi.spyOn(console, 'warn').mockImplementation((...line) => { warned.push(line.map(String).join(' ')) })
     closed = new EventEmitter()
     server = await backend({
       onConnection: (ws) => {
@@ -360,6 +363,7 @@ describe('UpstreamLink stop', () => {
     await gone
 
     expect(got).toEqual([...frames(20).map((frame) => JSON.stringify(frame)), 'close'])
+    expect(warned).toEqual([])
   })
 
   it('gives up after DRAIN_WITHIN_MS on a socket that takes nothing', async () => {
@@ -373,6 +377,7 @@ describe('UpstreamLink stop', () => {
     vi.advanceTimersByTime(1)
     expect(await settled(stopping)).toBe(true)
     expect(ws.readyState).not.toBe(ws.OPEN)
+    expect(warned).toEqual(['[backend] link stopped; dropped 2 queued frame(s)'])
   })
 
   it('closes at once with nothing queued, and sets no timer to wait by', async () => {
@@ -394,6 +399,7 @@ describe('UpstreamLink stop', () => {
 
     expect(await settled(link.stop())).toBe(true)
     expect(drainTimers(set)).toEqual([])
+    expect(warned).toEqual(['[backend] link stopped; dropped 3 queued frame(s)'])
   })
 
   it('a send that fails while stopping ends the wait', async () => {
