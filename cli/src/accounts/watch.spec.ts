@@ -481,6 +481,21 @@ describe('a look that is asked for', () => {
     expect(isRead).toBe(true)
   })
 
+  it('is over once its own agent was read, and not held up by another\'s look that comes after it (#6048)', async () => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    for (const at of [path, other().transcriptPath!]) writeFileSync(at, BEFORE)
+    follow.row(row())
+    follow.row(other())
+    const stat = holding('stat', other().transcriptPath!)
+    let isRead: unknown
+    void follow.lookNow(['agent-1']).then((its) => { isRead = its })
+    void follow.lookNow(['agent-2'])
+    await stat.waits
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(isRead).toBe(true)
+  })
+
   it.each([['readlink', 'links'], ['stat', 'stat'], ['open', 'read'], ['read', 'read']] as const)('that takes 1.5 s, held at a %s, is one line: how many wait, and for what (#6048)', async (ask, step) => {
     clock(AT - MINUTE)
     fakeWatches()
