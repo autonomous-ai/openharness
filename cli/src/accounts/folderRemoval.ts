@@ -3,7 +3,8 @@
  * Such a folder holds links into System default's (its history, its shared setup), so each entry is looked at by `lstat`
  * alone and no link is followed: the link goes, and what it leads to stays, unread. What holds the person's conversations
  * stays too: a history kept apart, a clash or entries still to move beside a link (claudeHistory.ts), prompts of the
- * account's own and Codex's sessions, and the conversations of agents left on the account (stoppedToDefault.ts). The rest
+ * account's own, Codex's sessions and those kept apart (codexHistory.ts), and the conversations of agents left on the
+ * account (stoppedToDefault.ts). The rest
  * goes, bottom up, and the folder itself once it is empty.
  *
  * The walk stays on the folder's own disk: a folder on another, mounted in it, is kept as it is.
@@ -26,6 +27,7 @@ import { ADDING } from '../lib/addingAccount.js'
 import { within } from '../lib/pathContainment.js'
 import { answered, answeredAt, close } from './answered.js'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
+import { KEPT } from './codexHistory.js'
 import { onceFree } from './files.js'
 import { isOne, see } from './store.js'
 import type { AccountEngine } from './types.js'
@@ -67,10 +69,11 @@ const PROMPTS = 'history.jsonl'
  *  `<name>.harness-replaced[-N]` (claudeHistory.ts). They are conversations. */
 const WAITING = /\.harness-(merge|replaced)(-\d+)?(\.offset)?$/
 /** Each engine's history at the top of its folder, kept while it is no link. Not Claude Code's `sessions`: that is the live
- *  processes of the folder's engines. */
+ *  processes of the folder's engines. Codex's [KEPT]: the conversations its history step kept apart, as System default
+ *  has others of their names (codexHistory.ts). */
 const HISTORY: Record<AccountEngine, readonly string[]> = {
   claude: HISTORY_FOLDERS,
-  codex: [launch.resumeRepair!.sessions.folder, sessionStore.sessions.archived!],
+  codex: [launch.resumeRepair!.sessions.folder, sessionStore.sessions.archived!, KEPT],
 }
 
 /** A folder being walked: [id] is what it was when it was found, [entries] its entries while they are read. [holds]:

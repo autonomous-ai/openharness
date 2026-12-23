@@ -153,16 +153,19 @@ describe('removeFolder', () => {
     expect(tree(sd)).toEqual(before)
   })
 
-  it('Codex keeps sessions and archived_sessions', async () => {
+  // `harness-kept`: the conversations its history step kept apart as they differ from System default's (codexHistory.ts).
+  it('Codex keeps sessions, archived_sessions and harness-kept', async () => {
     const codex = join(root, 'codex-profiles', '1')
     put(join(codex, 'sessions', '2026', '12', '22', 'rollout-a.jsonl'), '{"a":1}\n')
     put(join(codex, 'archived_sessions', 'rollout-b.jsonl'), '{"b":1}\n')
+    put(join(codex, 'harness-kept', 'sessions', '2026', '12', '22', 'rollout-c.jsonl'), '{"c":1}\n')
     put(join(codex, 'auth.json'), '{}\n')
     put(join(codex, 'config.toml'), 'model = "gpt"\n')
-    expect(await removeFolder('codex', codex, null)).toEqual({ unlinked: 0, kept: 2 })
+    expect(await removeFolder('codex', codex, null)).toEqual({ unlinked: 0, kept: 3 })
     expect(tree(codex)).toEqual({
       'sessions/2026/12/22/rollout-a.jsonl': '{"a":1}\n',
       'archived_sessions/rollout-b.jsonl': '{"b":1}\n',
+      'harness-kept/sessions/2026/12/22/rollout-c.jsonl': '{"c":1}\n',
     })
   })
 
