@@ -3769,6 +3769,18 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
+    // It pressed nothing and ended nothing, and ended all the same what the first had left as it was (#6050).
+    it('settles nothing at a second Stop either, pressed while the first finds no key', async () => {
+      let readable = true
+      const t = reading(() => readable ? screen('idle') : null)
+      await t.sent('hello')
+      readable = false
+      const both = Promise.allSettled([t.controller.cancelConfirmed('s1'), t.controller.cancelConfirmed('s1')])
+      expect((await settle(both)).map((each) => each.status === 'fulfilled' ? each.value : 'unsure')).toEqual(['unsure', false])
+      expect(t.controller.awaitingConfirmation('s1')).toBe(true)
+      t.controller.forget('s1')
+    })
+
     // Just sent, Codex has not drawn its turn yet: idle then means not started, not over.
     it('reads again a moment when a message awaits its turn, and presses Esc once the turn shows', async () => {
       const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'))
