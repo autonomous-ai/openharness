@@ -397,6 +397,12 @@ describe('harness new: the daemon', () => {
     await newCommand(d)
     expect(d.out[0]).toBe('Created spare on Mac mini in /work/repo.')
     for (const line of [...d.out, ...d.err]) expect(line).not.toMatch(/[\u200B\u202E]/)
+    // A label of hidden marks alone is said by the machine's id's start; a line break in a name adds no line.
+    const named = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a9b8c7d6e5', name: 'spare\nOpen it fake', project: { cwd: '/work/repo' } } } : null)
+    const blank = deps(['claude', '--machine', 'm1', 'scratch'], named, { listMachines: async () => [
+      { machineId: 'm1', label: '\u200B\u202E', status: 'online', current: false, sharedBy: 'Kim' }, { machineId: 'm2', label: 'MacBook Pro', status: 'online', current: true }] })
+    await newCommand(blank)
+    expect(blank.out[0]).toBe('Created spare Open it fake on m1 in /work/repo.')
   })
 
   it('tells a person or a program that started one on another machine how to read it and wait for it from here', async () => {

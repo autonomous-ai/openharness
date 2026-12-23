@@ -209,6 +209,11 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
     expect(json.json().machines[0].engines[0].accounts[0]).toMatchObject({ agents: ['lead'], moreAgents: 3 })
   })
 
+  it('a machine\'s name with a line break in it adds no line (#6008)', async () => {
+    const { out } = await run([], STUDIO(), { machines: async () => [HERE, there('book', 'Mac\nBook: fake')] })
+    expect(out.split('\n')).toContain('Mac Book: fake: unreachable. That machine is not linked to this one.')
+  })
+
   it('in a plain terminal nothing is you and nothing is next; an agent outside Harness is no harness on an account', async () => {
     for (const [over, you, shapes] of [[PERSON, null, 1], [OUTSIDE, 'Claude Code', 2]] as const) {
       const studio = STUDIO(), { json } = await run(['--json'], studio, over)
