@@ -18,12 +18,15 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
+import { b64d, b64e, newIdentity, type Identity } from '../src/lib/e2ee/core.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until, type DaemonOptions } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import { harnessdProcesses } from './harness/endurance.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
 import type { FakeDial } from './harness/fakeDial.js'
+import { writeE2ee } from './harness/fleet.js'
+import { RelayPhone, type PhoneFrame } from './harness/relayPhone.js'
 import { atVersion, sha } from './harness/release.js'
 
 type Row = Record<string, any>
@@ -41,7 +44,7 @@ const opened: Array<() => unknown> = []
 afterEach(async () => { while (opened.length) await opened.pop()!() })
 
 /** [signedIn]: to a fake backend, which hears MESSAGE in whatever the dial records and has Agent Messages on. */
-async function boot(options: DaemonOptions = {}, signedIn = false, before?: (d: IsolatedDaemon) => void) {
+async function boot(options: DaemonOptions = {}, signedIn = false, before?: (d: IsolatedDaemon) => Promise<void> | void) {
   let backend: FakeBackend | undefined
   if (signedIn) {
     const relay = backend = await FakeBackend.start()
@@ -60,7 +63,7 @@ async function boot(options: DaemonOptions = {}, signedIn = false, before?: (d: 
     writeFileSync(join(d.root, 'auth', 'session.json'), JSON.stringify({ version: 1, accessToken: ME.token, autonomousEnv: 'prod',
       computerId: ME.computerId, machineId: ME.machineId, expiresAt: Date.now() + 24 * 3600_000, updatedAt: Date.now(), signInEpoch: 'e2e' }), { mode: 0o600 })
   }
-  before?.(d)
+  await before?.(d)
   await d.start()
   const clients: LocalClient[] = []
   const connect = async () => {
@@ -77,6 +80,13 @@ const rowOf = async (c: LocalClient, id: string): Promise<Row | undefined> =>
   (await c.request<{ agents: Row[] }>('agents_list', {}, 30_000)).agents.find((agent) => agent.id === id)
 const linesOf = (file: string): string[] =>
   existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as string) : []
+/** What the app that got [frames] was told became of its message. */
+const outcomesIn = (frames: Array<Frame | PhoneFrame>, messageId: string) => frames
+  .filter((f) => f.type === 'message_outcome' && f.payload?.messageId === messageId && f.payload.state !== 'waiting')
+  .map((f) => ({ state: f.payload!.state, ...(f.payload!.message ? { message: f.payload!.message } : {}) }))
+/** The agent's row as it is on disk now. */
+const storedRow = (d: IsolatedDaemon, id: string): Row | undefined =>
+  (JSON.parse(readFileSync(join(d.dataDir, 'registry.json'), 'utf8')) as Row[]).find((row) => row.agentId === id)
 const isTurn = (type: string, id: string) => (frame: Frame) => frame.type === type && frame.agentId === id
 
 /** What every rig does alike, whichever its engine. [submits]: each line sent to it, in order. */
@@ -90,9 +100,7 @@ function shared(b: Boot, id: string, pane: string, submits: () => string[]) {
       return messageId
     },
     /** What the app was told became of that message, over every connection it had. */
-    outcomes: (messageId: string) => clients.flatMap((c) => c.frames)
-      .filter((f) => f.type === 'message_outcome' && f.payload?.messageId === messageId && f.payload.state !== 'waiting')
-      .map((f) => ({ state: f.payload!.state, ...(f.payload!.message ? { message: f.payload!.message } : {}) })),
+    outcomes: (messageId: string) => outcomesIn(clients.flatMap((c) => c.frames), messageId),
     typed: (text: string) => until(`"${text}" sent to the engine`, () => submits().some((line) => line.includes(text)) || null, 45_000, 50),
     /** The app again, on the daemon that started, once the agent is back. */
     back: async () => {
@@ -108,12 +116,14 @@ function shared(b: Boot, id: string, pane: string, submits: () => string[]) {
 }
 
 /** The stand-in Antigravity, a turn of it open: working, or asking for a permission. Its prompt row is `›`:
- *  Harness reads no `>` of its as a prompt (kit/pane.ts `promptMarker`), and holds a teammate's message there. */
-async function agy(screen: 'busy' | 'permission', options: DaemonOptions = {}, signedIn = false) {
+ *  Harness reads no `>` of its as a prompt (kit/pane.ts `promptMarker`), and holds a teammate's message there.
+ *  [phone]: the key of a phone paired with the computer. */
+async function agy(screen: 'busy' | 'permission', options: DaemonOptions = {}, signedIn = false, phone?: Identity) {
   const sessionId = randomUUID()
   let screenFile = '', submitsFile = '', pidFile = '', path = '', cwd = ''
   const step = (type: string, index: number, content: string) => `${JSON.stringify({ type, step_index: index, status: 'DONE', content })}\n`
-  const b = await boot(options, signedIn, (d) => {
+  const b = await boot(options, signedIn, async (d) => {
+    if (phone) await writeE2ee(d, { 'paired.json': [{ identityPub: b64e(phone.pub), label: 'phone', pairedAt: Date.now(), role: 'web' }] })
     screenFile = join(d.root, 'agy.screen'); submitsFile = join(d.root, 'agy.submits'); pidFile = join(d.root, 'agy.pid')
     cwd = join(d.projectsDir, 'agy')
     d.env.AGY_PATH = join(d.root, 'bin', 'agy')
@@ -209,6 +219,15 @@ async function refusedOnce(rig: Awaited<ReturnType<typeof agy>>, restart: () => 
   expect(rig.outcomes(messageId), 'what the app was told became of its message').toEqual([REFUSED])
 }
 
+/** The update offered and taken, and the app back on the new core. */
+async function updated(rig: Awaited<ReturnType<typeof agy>>, offer: () => void) {
+  const from = rig.d.log().length, said = () => rig.d.log().slice(from)
+  offer()
+  await until('the core to leave for the update', () => said().includes('core exited (code 75) for an update') || null, 90_000, 100)
+  await until('the new core to finish starting', () => said().includes('[cli] ready') || null, 60_000, 100)
+  await rig.back()
+}
+
 describe('a message waiting for Antigravity when Harness restarts', () => {
   it.each([['a turn open', 'busy'], ['a permission open in its turn', 'permission']] as const)('agy, %s: is refused once, and never typed', async (_what, screen) => {
     const rig = await agy(screen)
@@ -218,14 +237,42 @@ describe('a message waiting for Antigravity when Harness restarts', () => {
   it('agy, an update instead of a stop: is refused once, and never typed', async () => {
     const release = await updates()
     const rig = await agy('busy', release.options)
-    await refusedOnce(rig, async () => {
-      const from = rig.d.log().length, said = () => rig.d.log().slice(from)
-      release.offer()
-      await until('the core to leave for the update', () => said().includes('core exited (code 75) for an update') || null, 90_000, 100)
-      await until('the new core to finish starting', () => said().includes('[cli] ready') || null, 60_000, 100)
-      await rig.back()
-    })
+    await refusedOnce(rig, () => updated(rig, release.offer))
   }, 300_000)
+
+  it('a phone over the relay, an update: its waiting message is refused once', async () => {
+    const release = await updates(), identity = newIdentity(), token = 'e2e-token-phone'
+    const rig = await agy('busy', release.options, true, identity), backend = rig.backend!
+    backend.addUser(token)
+    const onRelay = () => until('the computer on the relay', () => backend.nodeUp(ME.machineId) || null, 30_000)
+    await onRelay()
+    const machinePub = b64d(JSON.parse(readFileSync(join(rig.d.dataDir, 'e2e', 'identity.json'), 'utf8')).pub)
+    const phone = new RelayPhone({ backend, machineId: ME.machineId, identity, machinePub, token, keepSessionWhenOffline: true })
+    opened.push(() => phone.close())
+    await phone.open()
+    const messageId = randomUUID()
+    expect(phone.send('message', { agentId: rig.id, content: MESSAGE, messageId })).toBe(true)
+    await rig.queued()
+    await updated(rig, release.offer)
+    await onRelay()
+    await phone.open()
+    await rig.endTurn()
+    expect(phone.send('message', { agentId: rig.id, content: AFTER, messageId: randomUUID() })).toBe(true)
+    await rig.typed(AFTER)
+    expect(rig.submits()).toEqual([AFTER])
+    expect(outcomesIn(phone.frames, messageId), 'what the phone was told became of its message').toEqual([REFUSED])
+  }, 300_000)
+
+  it('a stop with messages waiting logs no word and no id', async () => {
+    const rig = await agy('busy')
+    const messageId = rig.send(MESSAGE)
+    await rig.queued()
+    await rig.restart()
+    const log = rig.d.log()
+    expect(log).toContain('refused=1')
+    // An id is cut to its first part where a log names one.
+    for (const kept of [MESSAGE, messageId.slice(0, 8)]) expect(log).not.toContain(kept)
+  })
 })
 
 describe.each(FAKES)('%s, when Harness restarts', (engine) => {
@@ -255,6 +302,14 @@ describe.each(FAKES)('%s, when Harness restarts', (engine) => {
     await neverJoined(rig)
   })
 
+  it(`${engine}, its Enter held back: the row says so without a word of it`, async () => {
+    const rig = await fake(engine), held = await enterHeld(rig)
+    await held.stop()
+    expect(Object.keys(storedRow(rig.d, rig.id)?.wordsInBox ?? {}).sort()).toEqual(['at', 'process'])
+    const file = readFileSync(join(rig.d.dataDir, 'registry.json'), 'utf8')
+    for (const words of ['the first ask', 'with many words', held.messageId]) expect(file).not.toContain(words)
+  })
+
   it(`${engine}, its Enter held back, then Harness killed: the next message is never joined to it`, async () => {
     const rig = await fake(engine), held = await enterHeld(rig)
     await held.kill()
@@ -264,7 +319,7 @@ describe.each(FAKES)('%s, when Harness restarts', (engine) => {
 
 const FIRST = `the first ask\n${'with many words '.repeat(40)}`.trim()
 /** FIRST typed and its Enter held back, as the engine's reader stopped in between (#5716), and its sender told it waits. */
-async function enterHeld({ d, clients: [c], engine, pane, send }: Awaited<ReturnType<typeof fake>>) {
+async function enterHeld({ d, clients: [c], engine, id, pane, send }: Awaited<ReturnType<typeof fake>>) {
   const worker = harnessdProcesses(d).get(`engine-${engine}`)!, core = d.corePid()!
   const messageId = send(FIRST)
   await until('the words in the box', async () => (await d.capture(pane)).includes('the first ask') || null, 15_000, 1)
@@ -284,6 +339,9 @@ async function enterHeld({ d, clients: [c], engine, pane, send }: Awaited<Return
     },
     /** Every process at once: a master killed alone has its core stop in order. */
     kill: async () => {
+      // The app hears that it waits a moment before the mark is on disk: killed in between, the words are there unmarked.
+      // That is a known limit (the spec's table), not what these tests are for.
+      await until('the mark on disk', () => storedRow(d, id)?.wordsInBox, 15_000, 10)
       const master = d.child!, exited = new Promise<void>((done) => master.once('exit', () => done()))
       IsolatedDaemon.killGroup(master)
       await exited
