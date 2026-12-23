@@ -145,23 +145,36 @@ async function restartedCodex(agent: AccountAgent): Promise<string[]> {
   return [...said]
 }
 
-/** Codex started by hand on [agent]'s thread in [a]'s folder, `codex resume <id> [args]`: what it says it runs. It is
- *  ended once it has said it, before any prompt. */
-async function resumedByHand(agent: AccountAgent, a: TestAccount, args: string[] = []): Promise<string[]> {
+/** [agent]'s engine started by hand on its conversation in [a]'s folder, through the daemon's own shim, with [argv]: what it
+ *  says it runs. It is ended once it has said it, before any prompt. */
+async function saidByHand(agent: AccountAgent, a: TestAccount, argv: string[]): Promise<string[]> {
   const { d } = on!
-  const codex = spawn(join(d.binDir, 'codex'), ['resume', agent.sessionId, ...args], { cwd: agent.cwd, env: { ...d.env, CODEX_HOME: a.home! }, stdio: 'pipe' })
-  const ended = new Promise((resolve) => codex.on('exit', resolve))
+  // An agent found by its name has no folder on its row (`AccountAgent.named`): its conversation names the one it began in,
+  // where Claude Code looks for it.
+  const cwd = agent.cwd ?? recordsIn(agent.transcript(a)!).find((record) => typeof record.cwd === 'string')?.cwd
+  const engine = spawn(join(d.binDir, agent.engine), argv, { cwd,
+    env: { ...d.env, [agent.engine === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: a.home! }, stdio: 'pipe' })
+  const ended = new Promise((resolve) => engine.on('exit', resolve))
   let said = ''
-  codex.stdout.on('data', (chunk) => { said += chunk })
-  codex.stderr.on('data', (chunk) => { said += chunk })
+  engine.stdout.on('data', (chunk) => { said += chunk })
+  engine.stderr.on('data', (chunk) => { said += chunk })
   try {
-    await until(`what codex resume ${args.join(' ')} runs`, () => /runs \S+ · \S+/.test(said), 30_000, 20)
+    await until(`what ${agent.engine} ${argv.join(' ')} runs`, () => /runs \S+ · \S+/.test(said), 30_000, 20)
   } finally {
-    codex.kill('SIGTERM')
+    engine.kill('SIGTERM')
     await ended
   }
   return said.match(/(?:subagent \S+ )?runs \S+ · \S+/g) ?? []
 }
+
+/** Codex started by hand on [agent]'s thread, `codex resume <id> [args]`: what it says it runs. */
+const resumedByHand = (agent: AccountAgent, a: TestAccount, args: string[] = []): Promise<string[]> =>
+  saidByHand(agent, a, ['resume', agent.sessionId, ...args])
+
+/** Claude Code started by hand on [agent]'s conversation, `claude --resume <id> [args]`: what it says it runs. These proofs are
+ *  of the CLI alone, with what it is passed: Harness's own restart now passes what the conversation runs (#6038). */
+const claudeResumedByHand = (agent: AccountAgent, a: TestAccount, args: string[] = []): Promise<string[]> =>
+  saidByHand(agent, a, ['--resume', agent.sessionId, ...args])
 
 /** A Codex agent on [a] whose thread has had no turn yet. */
 async function untouched(a: TestAccount): Promise<AccountAgent> {
@@ -228,14 +241,14 @@ describe('the fakes run as the real CLIs did on the stubs (#6038)', () => {
     on!.prefers(a, OPUS, 'low')
     const flagged = await launched(a, { effort: 'xhigh' })
     expect(lastReply(flagged.transcript(a)!)).toEqual({ model: OPUS, effort: 'xhigh' })
-    expect(await flagged.restarted()).toEqual([`runs ${OPUS} · xhigh`])
+    expect(await claudeResumedByHand(flagged, a, ['--effort', 'xhigh'])).toEqual([`runs ${OPUS} · xhigh`])
     const plain = await AccountAgent.begin(on!, a)
     expect(lastReply(plain.transcript(a)!)).toEqual({ model: OPUS, effort: 'low' })
-    expect(await plain.restarted()).toEqual([`runs ${OPUS} · low`])
+    expect(await claudeResumedByHand(plain, a)).toEqual([`runs ${OPUS} · low`])
     // The home's level alone, as an older Claude Code saved it: 2.1.357 never reads it.
     const file = join(a.settings, 'settings.json'), { model: _, modelSettings: __, ...rest } = JSON.parse(readFileSync(file, 'utf8'))
     writeFileSync(file, JSON.stringify({ ...rest, effortLevel: 'low' }))
-    expect(await plain.restarted()).toEqual([`runs ${OPUS} · medium`])
+    expect(await claudeResumedByHand(plain, a)).toEqual([`runs ${OPUS} · medium`])
   })
 
   it('claude: a resume keeps the last reply\'s model, takes --model over it, and loses a /model with no turn after', async () => {
@@ -248,14 +261,14 @@ describe('the fakes run as the real CLIs did on the stubs (#6038)', () => {
     expect(lastReply(agent.transcript(a)!)).toEqual({ model: SONNET, effort: 'high' })
     // The home now names another model, at its own level: the resume runs the conversation's, at the level saved for it (none).
     on!.prefers(a, HAIKU, 'high')
-    expect(await agent.restarted()).toEqual([`runs ${SONNET} · medium`])
+    expect(await claudeResumedByHand(agent, a)).toEqual([`runs ${SONNET} · medium`])
     await typed(agent, '/model haiku')
-    expect(await agent.restarted()).toEqual([`runs ${SONNET} · medium`])
+    expect(await claudeResumedByHand(agent, a)).toEqual([`runs ${SONNET} · medium`])
     const flagged = await launched(a, { model: HAIKU })
     await typed(flagged, '/model sonnet')
     await flagged.turn('on sonnet')
     expect(lastReply(flagged.transcript(a)!)?.model).toBe(SONNET)
-    expect(await flagged.restarted()).toEqual([`runs ${HAIKU} · high`])
+    expect(await claudeResumedByHand(flagged, a, ['--model', HAIKU])).toEqual([`runs ${HAIKU} · high`])
   })
 
   it('claude: each reply records its effort, an ultrathink turn runs at xhigh, and a second session keeps its own level', async () => {
@@ -307,8 +320,10 @@ describe('the fakes run as the real CLIs did on the stubs (#6038)', () => {
     const [context] = codexSettingsIn(agent, a)
     expect([context.payload.model, context.payload.effort, 'reasoning_effort' in context.payload]).toEqual(['gpt-5.5-codex', 'high', false])
     renamed(a, 'gpt-5.5-mini', 'low')
-    expect(await restartedCodex(agent)).toEqual(['runs gpt-5.5-mini · low'])
-    expect(launchesOf(on!.d).at(-1)!.args).toEqual(expect.arrayContaining(['resume', agent.sessionId, '-c', 'model_provider="openai"']))
+    // A provider named, as Harness's launch always names one: the home's config.toml.
+    expect(await resumedByHand(agent, a, ['-c', 'model_provider="openai"'])).toEqual(['runs gpt-5.5-mini · low'])
+    // So Harness's restart passes the thread's model and effort itself now (#6038).
+    expect(await restartedCodex(agent)).toEqual(['runs gpt-5.5-codex · high'])
     expect(await resumedByHand(agent, a)).toEqual(['runs gpt-5.5-codex · high'])
     expect(await resumedByHand(agent, a, ['-m', 'gpt-5.5-nano', '-c', 'model_reasoning_effort="xhigh"'])).toEqual(['runs gpt-5.5-nano · xhigh'])
     expect(await resumedByHand(agent, a, ['-m', 'gpt-5.5-nano'])).toEqual(['runs gpt-5.5-nano · low'])
