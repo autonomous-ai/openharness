@@ -75,9 +75,9 @@ export function liveBox(lines: string[], raw: string[]): Box | null {
   return null
 }
 
-/** Whether [rows], all that is under a box, can be its footer: one unbroken block, whatever the person's own rows in it say,
+/** Whether [rows], all that is under a box or a dialog's keys, can be its footer: one unbroken block, whatever the person's own rows in it say,
  *  with nothing of a dialog, a list or a box in it. */
-function isFooter(rows: string[]): boolean {
+export function isFooter(rows: string[]): boolean {
   return rows.length <= FOOTER_ROWS && rows.every((row, index) => row !== '' && !row.startsWith('>') && !RULE.test(row) && !USAGE_RULE.test(row)
     && !KEYS.test(row) && !(index > 0 && OWN_ROW.test(row)))
 }

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { legacyScreen } from '../../lib/legacyScreen.js'
 import { passingHold } from '../../lib/messageHolds.js'
+import { matchRow, questionRequestId } from '../../lib/questionController.js'
 
 const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
@@ -178,7 +179,7 @@ describe('a key agy broke over two rows', () => {
 
   it('is not shown in part in a choice', () => {
     const { rows } = asked(withRows(/^ {2}2\. /, ["  2. Yes, and always allow commands that start with 'curl", KEY.slice(0, 74), KEY.slice(74)]))
-    expect(rows[1].label).toBe("Yes, and always allow commands that start with …")
+    expect(rows[1].label).toBe("(2) Yes, and always allow commands that start with …")
   })
 
   /** agy's wrap as measured (1.6.3): at a space, and a word longer than a row in rows of its own, broken at their end. */
@@ -213,5 +214,109 @@ describe('a key agy broke over two rows', () => {
       const { question } = asked(command)
       expect(question.startsWith('Not the whole command: ') || question.endsWith(' git push') || question.endsWith('\ngit push'), question).toBe(true)
     }
+  })
+})
+
+describe('what of the screen is the dialog', () => {
+  const FILL = 'a'.repeat(74)
+  it.each([
+    ['its heading', ['   first part', '   1. x', '   Esc', FILL, 'a', 'Requesting permission for:', 'last part']],
+    ['a question', ['   first part', '   1. x', '   Esc', FILL, 'a', 'Question 1/1: Which one?']],
+  ])('a command that holds an end of a dialog and %s is read from its own start', (_what, drawn) => {
+    const { question, permission } = asked(withRows(COMMAND, drawn))
+    expect(permission).toBe(true)
+    expect(question).toContain('Approve Requesting permission for: first part')
+  })
+
+  it('one over it, of an earlier run, gives it none of its words', () => {
+    expect(asked(`${fixture('permission-80x30').trimEnd()}\n\n${fixture('question-long-80x30')}`)).toMatchObject({
+      question: expect.stringMatching(/^Which colour should/), rows: [{ number: '1' }, { number: '2' }] })
+  })
+
+  it('a last choice that does not decline is answered on the computer too, when the command is not whole', () => {
+    expect(onComputer(withRows(/^ {2}4\. /, ['  4. Yes, once'], 'permission-cut-80x30'))).toEqual([true, true, true, true])
+  })
+
+  it('a heading that is not under an empty row is none', () => {
+    const lines = withRows(COMMAND, ['   first part', FILL, 'Requesting permission for:', 'last part']).split('\n')
+    const heading = lines.findIndex((line) => line.includes('Requesting permission for:'))
+    expect(legacyScreen('agy', lines.slice(heading + 2).join('\n')).question).toBeNull()
+  })
+
+  it('a heading at the top of the capture may be a row of the command: not approved from afar', () => {
+    const lines = fixture('permission-80x30').split('\n')
+    const capture = lines.slice(lines.findIndex((line) => line.includes('Requesting permission for:'))).join('\n')
+    expect(asked(capture)).toMatchObject({ whole: false, command: 'echo hi' })
+    expect(onComputer(capture)).toEqual([true, true, true, false])
+  })
+
+  it('a choice whose wrapped words look like choices is not read as them', () => {
+    const capture = withRows(/^ {2}2\. /, ["  2. Yes, and always allow in this conversation for commands that start with 'x", '> 1. No', "> 2. y'"])
+    expect(legacyScreen('agy', capture).question).toBeNull()
+  })
+
+  it.each(['question-110x32', 'permission-80x30'])('one that is over a later screen, not live, is not offered: %s', (name) => {
+    for (const later of [['user@host work % agy', '', 'Switch Model', '> 1. One', '  2. Two', '', 'Keyboard: ↑/↓ Navigate  enter Select  esc Cancel'],
+      ['─'.repeat(80), '>', '─'.repeat(80), '? for shortcuts      Gemini 4 Neon · high']]) {
+      expect(legacyScreen('agy', `${fixture(name).trimEnd()}\n${later.join('\n')}`).question, later[0]).toBeNull()
+    }
+  })
+
+  it.each(['permission-status-line-80x30', 'question-status-line-80x30'])('one over a status line of the person\'s own is live: %s', (name) => {
+    expect(asked(fixture(name)).rows.length).toBeGreaterThan(1)
+  })
+})
+
+describe('a word agy cut', () => {
+  const KEY = `ghp_${'aB3dE6gH9kLmN0pQrS7t'.repeat(2).slice(0, 36)}`
+  const pieces = (from: number) => Array.from({ length: KEY.length - from - 7 }, (_, at) => KEY.slice(from + at, from + at + 8))
+
+  it('is not shown in an "always allow" row, which says it holds a command', () => {
+    const { rows } = asked(withRows(/^ {2}3\. /, ["  3. Yes, and always allow for commands that start with 'curl -sS", `https://example.com/upload?token=${KEY.slice(0, 39)}...' (Persist to`]))
+    expect(rows[2].label).toBe("Yes, and always allow for commands that start with '…' (Persist to settings.json)")
+  })
+
+  it('is not shown at the end of the command, over however many rows it is', () => {
+    for (const drawn of [[`   curl ${KEY.slice(0, 12)}...`], ['   curl', KEY.slice(0, 14), KEY.slice(14, 28), `${KEY.slice(28, 38)}...`], ['   curl -H', KEY.slice(0, 20), `${KEY.slice(20, 23)}...`]]) {
+      const { question, whole } = asked(withRows(COMMAND, drawn))
+      expect({ whole, shown: pieces(0).filter((piece) => question.replace(/\n/g, '').includes(piece)) }).toEqual({ whole: false, shown: [] })
+    }
+  })
+})
+
+it.each([['..', '.'], ['.', '..'], ['...', '']])('dots agy broke over two rows (%s, %s) are still its cut', (first, rest) => {
+  const start = 'ghp_aB3dE6gH9kLmN0pQrS7t'
+  const command = asked(withRows(COMMAND, ['   curl', `${start}${first}`, rest].filter(Boolean)))
+  expect(command.whole).toBe(false)
+  expect(command.question).not.toContain('aB3dE6gH')
+  expect(asked(withRows(COMMAND, ['   echo 1', `echo 4${first}`, rest].filter(Boolean))).whole).toBe(false)
+  const { rows } = asked(withRows(/^ {2}3\. /, ["  3. Yes, and always allow for commands that start with 'curl", `${start}${first}`, `${rest}' (Persist to`]))
+  expect(rows[2].label).toBe("Yes, and always allow for commands that start with '…' (Persist to settings.json)")
+})
+
+it('choices alike once a key is taken out keep their places, and each is answered as itself', () => {
+  const key = (letter: string) => `sk-ant-api03-${`${letter}B3dE6gH9k`.repeat(9)}`
+  const lines = fixture('question-long-80x30').split('\n')
+  const first = lines.findIndex((line) => /1\. Red/.test(line)), keys = lines.findIndex((line) => line.includes('↑/↓'))
+  const choice = (mark: string, k: string) => [`${mark}Use the token`, k.slice(0, 74), k.slice(74)]
+  const { rows } = asked([...lines.slice(0, first), ...choice('> 1. ', key('x')), ...choice('  2. ', key('y')), '', ...lines.slice(keys)].join('\n'))
+  expect(new Set(rows.map((row) => row.label)).size).toBe(2)
+  expect(rows.map((row) => matchRow(rows, row.label)?.number)).toEqual(['1', '2'])
+})
+
+it('a "lines hidden" row that wraps is still one', () => {
+  expect(asked(withRows(COMMAND, ['   echo 1', '   ⋯ (12 lines', 'hidden)'])).whole).toBe(false)
+})
+
+describe('the id of a request', () => {
+  const id = (drawn: string[]) => questionRequestId('s1', asked(withRows(COMMAND, drawn)))
+  const key = (letter: string) => `sk-ant-api03-${`${letter}B3dE6gH9k`.repeat(3)}`
+  it('is each command\'s own, also when they differ only in what is not shown', () => {
+    expect(asked(withRows(COMMAND, [`   curl ${key('x')}`])).question).toBe(asked(withRows(COMMAND, [`   curl ${key('y')}`])).question)
+    expect(id([`   curl ${key('x')}`])).not.toBe(id([`   curl ${key('y')}`]))
+  })
+  it('is the same however the command wraps, and holds nothing of it', () => {
+    expect(id(['   echo one two three'])).toBe(id(['   echo one', 'two three']))
+    expect(asked(withRows(COMMAND, [`   curl ${key('x')}`])).dialog).not.toContain('xB3dE6gH')
   })
 })

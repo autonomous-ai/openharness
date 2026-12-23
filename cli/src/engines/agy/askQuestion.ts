@@ -19,10 +19,11 @@
  * Selection is by digit: typing `3` on a live pane picked Blue immediately, with no Enter.
  */
 
+import { createHash } from 'node:crypto'
 import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.js'
-import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { screenLines } from '../kit/composer.js'
 import { permissionCard } from '../kit/questionPane.js'
+import { isFooter } from './pane.js'
 import { beforeKey, brokenKeyAt, joined, locateAgySubagentPermission } from './subagentPermission.js'
 
 /** `Question 1/1: <text>`: the `N/M` counter is what tells this dialog apart from an echoed prompt. */
@@ -36,9 +37,13 @@ const FOOTER = /^ {2}↑\/↓ Navigate\b/
 const DECLINES = /^No\b/
 /** agy hides a command's end: past four lines it says so, and past about a third of the pane's rows it ends the last one
  *  shown in dots alone. A command's own last dots look the same, so they count as agy's. */
-const HIDDEN = /^\s*⋯ \(\d+ lines? hidden\)$|\.\.\.$/
-
-const CUT_WORD = /(?<!\S)\S{16,}\.\.\.$/
+const HIDDEN = /⋯ \(\d+ lines? hidden\)$|\. ?\. ?\.$/
+/** The rows such an end can take in a narrow pane, its dots too. */
+const HIDDEN_ROWS = 4
+/** The fewest letters of a word agy cut that are taken for a part of a key. */
+const FRAGMENT = 8
+/** The command an "always allow" row starts with, when agy cut it: a key can be in it, and the card has the command. */
+const CUT_START = / '.*\. ?\. ?\. ?'/
 
 /**
  * Rows that open a free-text editor.
@@ -61,14 +66,26 @@ function locateOwnDialog(capture: string): FoundDialog | null {
   const { lines } = screenLines(capture)
   const footer = lines.findLastIndex((line) => FOOTER.test(line))
   if (footer < 0) return null
-  // Never past an earlier dialog's end: its heading is not this one's.
-  const floor = earlierDialogEnd(lines, footer, footer) + 1
+  // Live only with nothing but agy's footer under its keys, or a status line of the person's in its place.
+  const below = lines.slice(footer + 1, lines.findLastIndex((line) => line) + 1)
+  if (!isFooter(below)) return null
+  // Never past an older dialog of agy's. Only its keys end one: a command can hold any other dialog's words, but its rows
+  // start three spaces in or at the edge.
+  const floor = lines.slice(0, footer).findLastIndex((line) => FOOTER.test(line)) + 1
   const first = lines.slice(floor, footer).findLastIndex((line) => CHOICE.exec(line)?.[1] === '1') + floor
   if (first < floor) return null
   const rows = choices(lines.slice(first, footer))
   if (!rows) return null
   const above = lines.slice(floor, first)
-  const view = permission(above, rows) ?? question(above, rows)
+  // The heading is under an empty row, which no wrapped row of a command is. At the top of a low pane that row is not there
+  // to see, so what is read under it is not known to be the whole.
+  const under = above.findIndex((line, k) => k > 0 && !above[k - 1] && (line === PERMISSION || QUESTION.test(line)))
+  const at = under < 0 && above[0] === PERMISSION ? 0 : under
+  if (at < 0) return null
+  const said = above.slice(at)
+  // A choice above the first is the real one: what was read as the first is a choice's own words, wrapped.
+  if (said.some((line) => /^ {2}\d+\. /.test(line))) return null
+  const view = said[0] === PERMISSION ? permission(said.slice(1), rows, under === at) : question(said, rows)
   return view && { view, at: footer }
 }
 
@@ -84,44 +101,63 @@ function choices(lines: string[]): QuestionRow[] | null {
     } else if (/^\S/.test(line) && found.length) found.at(-1)!.push(line)
     else return null
   }
-  return found.length < 2 ? null : found.map((words, k) => ({ number: String(k + 1), label: joined(words), checked: false }))
+  return found.length < 2 ? null : found.map((words, k) => ({ number: String(k + 1), label: choiceWords(words, k + 1), checked: false }))
 }
 
-function question(above: string[], rows: QuestionRow[]): PaneView {
-  const at = above.findLastIndex((line) => QUESTION.test(line))
-  const words = above.slice(at).filter((line) => line)
+/** A choice's words. One that lost a key says its place, as a masked one does (lib/paneQuestionMask.ts): two that differed
+ *  in it alone would be answered as one. */
+function choiceWords(words: string[], place: number): string {
+  const label = joined(words)
+  return label === words.join(' ') ? label : `(${place}) ${label}`
+}
+
+function question(said: string[], rows: QuestionRow[]): PaneView {
+  const words = said.filter((line) => line)
   // What a long question wraps to is at the edge too.
-  if (at < 0 || words.some((line) => /^\s/.test(line))) return null
+  if (words.some((line) => /^\s/.test(line))) return null
   const offered = rows.filter((row) => !WRITE_IN.test(row.label))
   return offered.length < 2 ? null : { kind: 'question', question: joined(words).replace(QUESTION, ''), rows: offered, multi: false, typeRow: null }
 }
 
-function permission(above: string[], rows: QuestionRow[]): PaneView {
-  const at = above.indexOf(PERMISSION)
-  if (at < 0) return null
-  const asked = above.findLastIndex((line) => line)
-  const known = RUN_IT.test(above[asked])
-  const drawn = above.slice(at + 1, known ? asked : undefined)
+function permission(said: string[], choices: QuestionRow[], fromStart: boolean): PaneView {
+  const asked = said.findLastIndex((line) => line)
+  const known = RUN_IT.test(said[asked] ?? '')
+  const drawn = said.slice(0, known ? asked : undefined)
   while (drawn.at(-1) === '') drawn.pop()
   if (!drawn.some((line) => line)) return null
   const { text, cut } = command(drawn)
   // A command can hold the words it is read by: then where it starts and ends is not known.
-  const doubtful = !known || drawn.some((line) => line.trim() === PERMISSION || RUN_IT.test(line.trim()))
-  const whole = !cut && !doubtful && !HIDDEN.test(drawn.at(-1)!)
-  const card = permissionCard({ header: PERMISSION.slice(0, -1), command: text, rows, whole,
-    declineRow: rows.find((row) => DECLINES.test(row.label))?.number ?? null })
-  return { kind: 'question', permission: true, ...card, command: text, whole, multi: false, typeRow: null }
+  const doubtful = !fromStart || !known || drawn.some((line) => line.trim() === PERMISSION || RUN_IT.test(line.trim()))
+  const whole = !cut && !doubtful && !hidden(drawn)
+  const rows = choices.map((row) => ({ ...row, label: row.label.replace(CUT_START, " '…'") }))
+  const last = rows.at(-1)!
+  const card = permissionCard({ header: PERMISSION.slice(0, -1), command: text, rows, whole, declineRow: DECLINES.test(last.label) ? last.number : null })
+  // Two commands can read alike with a key taken out of each, and an answer to one must not be taken for the other: the id
+  // rests on `dialog`, which clients are sent, so it says which command this is and nothing of it.
+  const which = createHash('sha256').update([...drawn, ...choices.map((row) => row.label)].join('').replace(/\s/g, '')).digest('hex').slice(0, 8)
+  return { kind: 'question', permission: true, ...card, command: text, whole, multi: false, typeRow: null, dialog: `${PERMISSION} command-${which}` }
 }
 
-/** The command off its [drawn] rows, and whether it was cut before a key that agy broke over two of them. */
+const hidden = (drawn: string[]): boolean => HIDDEN.test(drawn.slice(-HIDDEN_ROWS).join(' '))
+
+/** The command off its [drawn] rows, and whether it ends before a key: one agy broke over two of them, or cut. */
 function command(drawn: string[]): { text: string; cut: boolean } {
-  const filled = drawn.filter((line) => line)
-  const broken = brokenKeyAt(filled.map((line) => line.trim()))
-  const shown = broken < 0 ? drawn : drawn.slice(0, drawn.indexOf(filled[broken]) + 1)
-  const text = shown.map((line, k) => k === 0 ? line.trim() : line.startsWith('   ') || !line ? `\n${line.slice(3)}`
-    : `${mayBeOneWord(shown[k - 1], line) ? '\n' : ' '}${line}`).join('')
-  // A long word agy cut can be a key too, whose start alone no shape matches.
-  return broken < 0 && !CUT_WORD.test(text) ? { text, cut: false } : { text: beforeKey(text), cut: true }
+  const filled = drawn.flatMap((line, k) => line ? [k] : [])
+  const broken = brokenKeyAt(filled.map((k) => drawn[k].trim()))
+  let last = broken < 0 ? drawn.length - 1 : filled[broken]
+  let cut = broken >= 0
+  if (!cut && drawn.slice(-HIDDEN_ROWS).join('').endsWith('...')) {
+    // The whole word goes, back over the rows it may take: its start alone is a part no shape matches.
+    let length = /\S*$/.exec(drawn[last])![0].length - '...'.length
+    while (last > 0 && !/\s/.test(drawn[last]) && !/^\s*$/.test(drawn[last - 1]) && mayBeOneWord(drawn[last - 1], drawn[last])) {
+      length += /\S*$/.exec(drawn[--last])![0].length
+    }
+    cut = length >= FRAGMENT
+    if (!cut) last = drawn.length - 1
+  }
+  const text = drawn.slice(0, last + 1).map((line, k) => k === 0 ? line.trim() : line.startsWith('   ') || !line ? `\n${line.slice(3)}`
+    : `${mayBeOneWord(drawn[k - 1], line) ? '\n' : ' '}${line}`).join('')
+  return { text: cut ? beforeKey(text) : text, cut }
 }
 
 /** Whether agy may have broken a word between two rows: it does so in one longer than a row, which it gives rows of its
