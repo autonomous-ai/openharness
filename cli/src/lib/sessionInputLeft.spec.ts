@@ -53,6 +53,23 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.forget('s1')
   })
 
+  it.each([true, false])('a turn of the same words is its own only when it begins as its Enter goes in (%s)', async (own) => {
+    const t = setup(), first = vi.fn()
+    t.controller.submit('s1', 'continue', undefined, first)
+    await pass(1_500)
+    // Queued before this one was typed, or entered by the person in the terminal.
+    if (!own) t.controller.onTurnStarted('s1', 'continue')
+    t.look.mockImplementationOnce(async () => {
+      if (own) t.controller.onTurnStarted('s1', 'continue')
+      return { end: 'sent', result: ok }
+    })
+    await pass(1_000)
+    expect(t.onSubmitted).toHaveBeenCalledTimes(1)
+    expect(first.mock.calls).toEqual(own ? [['started']] : [])
+    expect(t.controller.awaitingConfirmation('s1')).toBe(!own)
+    t.controller.forget('s1')
+  })
+
   it('is said to wait still after 3 minutes, and looked at again only when something happens', async () => {
     const t = setup()
     t.controller.submit('s1', 'first')

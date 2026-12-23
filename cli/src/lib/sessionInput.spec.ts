@@ -3735,6 +3735,29 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       warn.mockRestore()
       t.controller.forget('s1')
     })
+
+    // Sent after the Stop and typed past its hold, as the key goes in at last: that key is not this message's end.
+    it('a message whose write began after the Stop is not stopped by it, and awaits its turn', async () => {
+      vi.useFakeTimers()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      let written!: (ok: boolean) => void
+      const t = pressing({ inject: () => new Promise<boolean>(resolve => { written = resolve }) })
+      t.controller.cancel('s1')
+      await vi.advanceTimersByTimeAsync(1)
+      t.send('after stop')
+      await vi.advanceTimersByTimeAsync(6_000)
+      expect(t.typed).toEqual(['after stop'])
+      t.press()
+      await vi.advanceTimersByTimeAsync(1)
+      written(true)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.said).toEqual({})
+      expect(t.controller.awaitingConfirmation('s1')).toBe(true)
+      t.controller.onTurnStarted('s1', 'after stop')
+      expect(t.said).toEqual({ 'after stop': ['started'] })
+      warn.mockRestore()
+      t.controller.forget('s1')
+    })
   })
 
   it('reports the original legacy cancellation error for a vanished process', async () => {
