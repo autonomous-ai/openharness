@@ -102,7 +102,7 @@ Agent traffic never interrupts the person. Harness alerts only when the rate lim
 ```
 harness send <name>[,<name>…] "text"      # or --text-file PATH, a file in the temporary folder
 harness send                              # every harness of the account, by tab, the rules, your last messages
-harness send <name> --fyi "text"          # news no one must act on now: it waits for their next tool call
+harness send <name> --fyi "text"          # news no one must act on now: it starts no turn of theirs
 harness send <name> "text" --file PATH    # and one file, from the temporary folder (Files, below)
 ```
 

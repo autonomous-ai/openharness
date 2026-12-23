@@ -143,8 +143,8 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   harness send <name>[,<name>] "text"   message one or more harnesses, by name (api-1a2b)
   harness send <name> --text-file PATH  a longer message, from a file in the temporary folder
   harness send <name> "text" --file PATH  a file (up to {count} MB) with the message, from the temporary folder
-  harness send <name> --fyi "text"      news no one must act on now: it arrives at their next tool call
-                                        and never starts a turn of theirs
+  harness send <name> --fyi "text"      news no one must act on now: it arrives at their next tool call,
+                                        or when they read their messages, and never starts a turn of theirs
 
 Run it in your own harness pane. It reaches every harness of your account that is in a tab, on any of
 your computers, while Agent Messages are on (off by default: the person turns them on in Settings ▸ Experimental).
