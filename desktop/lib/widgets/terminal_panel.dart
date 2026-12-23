@@ -1953,20 +1953,17 @@ class _TerminalPanelState extends State<TerminalPanel>
     final selection = _controller.selection;
     if (selection == null) return;
     // The person may choose again while the write is under way. Told by the
-    // controller, not by the selection's cells: a row leaving a full
-    // scrollback moves the same selection to other cells.
-    var chosenAgain = false;
-    void choosing() => chosenAgain = true;
-    _controller.addListener(choosing);
+    // selection's revision, not by its cells, which a row leaving a full
+    // scrollback moves, nor by the controller's every notice, which Find's
+    // highlight gives too.
+    final chosen = _controller.selectionRevision;
     try {
       await Clipboard.setData(ClipboardData(text: _selectedText(selection)));
     } catch (error) {
       appLog.warn('terminal', 'copy failed', error: error);
       return;
-    } finally {
-      _controller.removeListener(choosing);
     }
-    if (!keepSelection && mounted && !chosenAgain) {
+    if (!keepSelection && mounted && _controller.selectionRevision == chosen) {
       _controller.clearSelection();
     }
   }

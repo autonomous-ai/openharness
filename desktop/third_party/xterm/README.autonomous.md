@@ -442,3 +442,11 @@ it if one is dropped.
   `RenderTerminal.extendSelection` keeps the end farther from the clicked cell
   and moves the nearer one onto it, both ends included; the pane calls it from
   its `onTapDown`. Regression: `test/terminal_shift_click_test.dart`.
+
+- **The controller counts its selections** (`lib/src/ui/controller.dart`).
+  Upstream tells a change of selection only by `notifyListeners`, which a
+  highlight's change gives too. `TerminalController.selectionRevision` goes up
+  with each set or clear, and not when output moves the selection, so the pane
+  tells a new choice made while its copy is written from the same one moved by
+  output or marked by Find (#6035). Regression:
+  `test/terminal_copy_paths_test.dart`.
