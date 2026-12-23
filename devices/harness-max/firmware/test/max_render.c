@@ -7,6 +7,7 @@
 //     migrate-db's and docs-pass's pages; page-working-start: auth-refactor's before its first step (no live step, no
 //     count);
 //     recap, recap-scrolled: flaky-e2e's page with frame 07's recap, and with eleven more lines after a 2-row drag;
+//     recap-resting: docs-pass's page, resting, with the same long recap from its top;
 //     talk-listening, talk-sending: Talk from auth-refactor's page, 8 s in, before and after the send tap;
 //     overview-1, overview-3, overview-7: the Overview of 1, 3 and 7 agents under Harness, nothing waiting;
 //     overview-ghostty: page 1 under Ghostty;
@@ -364,7 +365,7 @@ int main(int argc, char **argv)
         {"page-working", "auth-refactor"}, {"page-working-start", "auth-refactor"}, {"page-done", "flaky-e2e"},
         {"page-needs", "fix-login"},
         {"page-failed", "migrate-db"}, {"page-resting", "docs-pass"},
-        {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"},
+        {"recap", "flaky-e2e"}, {"recap-scrolled", "flaky-e2e"}, {"recap-resting", "docs-pass"},
         {"talk-listening", "auth-refactor"}, {"talk-sending", "auth-refactor"},
         {"card", NULL}, {"card-reply-alone", NULL}, {"card-answer-in", NULL}, {"card-kn", NULL},
         {"card-sending", NULL}, {"card-again", NULL}, {"card-not-sent", NULL}, {"card-reply-talk", NULL},
@@ -418,10 +419,12 @@ int main(int argc, char **argv)
         max_feed_turn(&f, "auth-refactor", "step", "Bash \xc2\xb7 npm test src/auth/session.test.ts", -1, NOW - 222000);
     }
     if (!strncmp(name, "recap", 5)) {
-        // Frame 07's recap; the scrolled one runs on past the box.
+        // Frame 07's recap; the scrolled and the resting ones run on past the box. A restored recap ends no turn: its
+        // agent rests.
         char recap[1024] = "Found it: the checkout test raced the cart request. It now waits for the response, and 50 "
                            "runs in a row pass on macOS and Linux. The fix is one line in checkout.spec.ts.";
-        if (!strcmp(name, "recap-scrolled"))
+        const bool resting = !strcmp(name, "recap-resting");
+        if (resting || !strcmp(name, "recap-scrolled"))
             strcat(recap, "\nThe other two flaky tests shared the same wait, so they pass now too.\nI left a note in "
                           "the test plan.\nNothing else changed in checkout.\nThe CI run on main is green.\nThe "
                           "retry wrapper that hid it is gone, so a flake shows at once.\nNext: the same wait in the "
@@ -431,7 +434,7 @@ int main(int argc, char **argv)
                           "sure, and the checkout, cart and payment tests passed every time.\nThe pull request has the "
                           "one-line fix, the removed retry wrapper and a note for the test plan, and it is ready for "
                           "review.");
-        max_feed_summary(&f, "flaky-e2e", "", recap, "", false, POD_TIER_SILENT, NOW - 120000);
+        max_feed_summary(&f, page, "", recap, "", resting, POD_TIER_SILENT, NOW - 120000);
     }
     if (!strcmp(name, "page2") && !max_feed_turn_page(&f, +1)) {
         fprintf(stderr, "max_render: no second page\n");
@@ -480,6 +483,7 @@ int main(int argc, char **argv)
         {"page-working", MAX_STATE_WORKING}, {"page-working-start", MAX_STATE_WORKING}, {"page-done", MAX_STATE_DONE},
         {"page-needs", MAX_STATE_NEEDS},
         {"page-failed", MAX_STATE_FAILED},   {"page-resting", MAX_STATE_RESTING},
+        {"recap-resting", MAX_STATE_RESTING},
     };
     for (unsigned i = 0; i < sizeof states / sizeof states[0]; i++)
         if (!strcmp(name, states[i].name) && screen.cell_state[0] != states[i].state) {

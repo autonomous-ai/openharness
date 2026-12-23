@@ -1065,8 +1065,8 @@ static max_talk_t talk;
 #define STATE_TOP 338
 #define PET_X 120
 #define ROW_TEXT mx_rg_32
-// #5975: the Done recap reads larger: Regular 38 in 54 px rows, five from y 104 (to y 374, above the hint row). The
-// question, the Failed and Resting recap and Working's sentence keep Regular 32 in 44 px rows.
+// #5975: a settled page's recap reads larger: Regular 38 in 54 px rows, five from y 104 (to y 374, above the hint row).
+// The question and Working's sentence keep Regular 32, the question in 44 px rows.
 #define RECAP_TEXT mx_rg_38
 #define RECAP_ROW 54
 #define RECAP_ROWS 5
@@ -1296,10 +1296,10 @@ static int rows_in(const ht_pro_font_t *font, int pitch, const ht_run_t *rows[],
     return n;
 }
 
-// The settled text's rows (Regular 32, 44 px apart): the question, the Failed and Resting recap.
+// The question's rows (Regular 32, 44 px apart).
 static int text_rows(const ht_run_t *rows[], int max) { return rows_in(&ROW_TEXT, ROW, rows, max); }
 
-// The Done recap's rows (Regular 38, 54 px apart).
+// The recap's rows (Regular 38, 54 px apart).
 static int recap_rows(const ht_run_t *rows[], int max) { return rows_in(&RECAP_TEXT, RECAP_ROW, rows, max); }
 
 // Nothing in the strip but the pet and its state word: every run that starts left of x 280 ends inside the strip, and
@@ -1557,11 +1557,18 @@ static void row_text(char out[128], int r)
     snprintf(out, 128, "%s %s", a, b);
 }
 
-// A Done agent with a recap of twenty one-word sentences, two to a row: ten rows, its page open.
-static pod_agent_t *ten_rows(void)
+// The pages that show a recap: every settled one but the question's.
+static const struct { pod_state_t pod; max_state_t max; } RECAP_PAGES[] = {
+    {POD_DONE, MAX_STATE_DONE}, {POD_IDLE, MAX_STATE_RESTING}, {POD_IDLE, MAX_STATE_FAILED},
+    {POD_OFFLINE, MAX_STATE_OFFLINE}};
+#define RECAP_PAGES_N (sizeof RECAP_PAGES / sizeof RECAP_PAGES[0])
+
+// An agent on RECAP_PAGES[k] with a recap of twenty one-word sentences, two to a row: ten rows, its page open.
+static pod_agent_t *ten_rows(unsigned k)
 {
     fresh();
-    pod_agent_t *d = agent(0, "flaky-e2e", "claude", POD_DONE);
+    pod_agent_t *d = agent(0, "flaky-e2e", "claude", RECAP_PAGES[k].pod);
+    d->failed = RECAP_PAGES[k].max == MAX_STATE_FAILED;
     d->has_act = true;
     d->act_ms = NOW - 120000;
     char text[20][64];
@@ -1571,7 +1578,7 @@ static pod_agent_t *ten_rows(void)
         lines[i] = text[i];
     }
     recap_n(d, 20, lines);
-    page(d, MAX_STATE_DONE);
+    page(d, RECAP_PAGES[k].max);
     return d;
 }
 
@@ -1589,65 +1596,88 @@ static void check_recap_rows(int first, bool dots_last)
     }
 }
 
-// The recap scrolls by whole rows; only the last stored row of a recap the model cut ends with dots, and only while it
-// is drawn.
+// The recap scrolls by whole rows, the same on every page that shows one; only the last stored row of a recap the model
+// cut ends with dots, and only while it is drawn.
 static void test_recap_scrolls(void)
 {
-    pod_agent_t *d = ten_rows();
+    CHECK(MAX_RECAP_PITCH == RECAP_ROW && MAX_RECAP_ROWS == RECAP_ROWS);   // max_feed_recap_drag's rows are these
+    for (unsigned k = 0; k < RECAP_PAGES_N; k++) {
+        pod_agent_t *d = ten_rows(k);
+        sc.recap_scroll = 3;
+        draw_page_at(NOW);
+        check_recap_rows(4, false);
+        CHECK(hits.recap_rows == 10);
+
+        d->recap_cut = true;
+        sc.recap_scroll = 5;
+        draw_page_at(NOW);
+        check_recap_rows(6, true);
+        sc.recap_scroll = 0;
+        draw_page_at(NOW);
+        check_recap_rows(1, false);
+    }
+}
+
+// The page turns from Done to Resting with the same recap (#5975): the same rows stay where they were.
+static void test_recap_stays_when_done_turns_to_resting(void)
+{
+    pod_agent_t *d = ten_rows(0);
     sc.recap_scroll = 3;
     draw_page_at(NOW);
     check_recap_rows(4, false);
-    CHECK(hits.recap_rows == 10);
-    CHECK(MAX_RECAP_PITCH == RECAP_ROW && MAX_RECAP_ROWS == RECAP_ROWS);   // max_feed_recap_drag's rows are these
-
-    d->recap_cut = true;
-    sc.recap_scroll = 5;
+    d->state = POD_IDLE;
+    sc.cell_state[0] = MAX_STATE_RESTING;
     draw_page_at(NOW);
-    check_recap_rows(6, true);
-    sc.recap_scroll = 0;
-    draw_page_at(NOW);
-    check_recap_rows(1, false);
+    check_recap_rows(4, false);
+    check_state_word("Resting", FAINT);
 }
 
 // A scroll past the end (a stale one, after a shorter recap) shows the last five rows, never blank ones.
 static void test_recap_scroll_clamps(void)
 {
-    ten_rows();
-    sc.recap_scroll = 99;
-    draw_page_at(NOW);
-    check_recap_rows(6, false);
+    for (unsigned k = 0; k < RECAP_PAGES_N; k++) {
+        ten_rows(k);
+        sc.recap_scroll = 99;
+        draw_page_at(NOW);
+        check_recap_rows(6, false);
+    }
 }
 
 // A vertical drag scrolls the text box of a recap longer than five rows, x 280..1880 and y 104..374, and nothing else.
 static void test_recap_touch(void)
 {
-    ten_rows();
-    draw_page_at(NOW);
-    const max_touch_t t = max_view_touch(&hits, 600, 200);
-    CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_PAGE && t.drag_ok);
-    CHECK(max_view_touch(&hits, TEXT_X, LINE_Y).drag_ok);
-    CHECK(max_view_touch(&hits, PAGE_RIGHT - 1, LINE_Y + RECAP_ROWS * RECAP_ROW - 1).drag_ok);   // the fifth row's foot
-    CHECK(!max_view_touch(&hits, 600, LINE_Y + RECAP_ROWS * RECAP_ROW).drag_ok);                 // under the box
-    CHECK(!max_view_touch(&hits, 600, LINE_Y - 1).drag_ok);                          // the name's row
-    CHECK(!max_view_touch(&hits, PAGE_RIGHT, 200).drag_ok);                          // right of the box, still the page
-    CHECK(!max_view_touch(&hits, TEXT_X - 1, 200).drag_ok);
-    const max_touch_t strip = max_view_touch(&hits, 120, 200);
-    CHECK(strip.hit->kind == MAX_HIT_BACK && !strip.drag_ok);
+    for (unsigned k = 0; k < RECAP_PAGES_N; k++) {
+        ten_rows(k);
+        draw_page_at(NOW);
+        const max_touch_t t = max_view_touch(&hits, 600, 200);
+        CHECK(t.hit != NULL && t.hit->kind == MAX_HIT_PAGE && t.drag_ok);
+        CHECK(max_view_touch(&hits, TEXT_X, LINE_Y).drag_ok);
+        CHECK(max_view_touch(&hits, PAGE_RIGHT - 1, LINE_Y + RECAP_ROWS * RECAP_ROW - 1).drag_ok);   // the fifth row's foot
+        CHECK(!max_view_touch(&hits, 600, LINE_Y + RECAP_ROWS * RECAP_ROW).drag_ok);                 // under the box
+        CHECK(!max_view_touch(&hits, 600, LINE_Y - 1).drag_ok);                          // the name's row
+        CHECK(!max_view_touch(&hits, PAGE_RIGHT, 200).drag_ok);                          // right of the box, still the page
+        CHECK(!max_view_touch(&hits, TEXT_X - 1, 200).drag_ok);
+        const max_touch_t strip = max_view_touch(&hits, 120, 200);
+        CHECK(strip.hit->kind == MAX_HIT_BACK && !strip.drag_ok);
 
-    // Three short sentences share one row: nothing to scroll.
-    recap_n(&m.agents[0], 3, (const char *const[]){"Line 1.", "Line 2.", "Line 3."});
-    draw_page_at(NOW);
-    CHECK(hits.recap_rows == 1);
-    for (int y = 0; y < 480; y += 40)
-        for (int x = 0; x < 1920; x += 40) CHECK(!max_view_touch(&hits, x, y).drag_ok);
+        // Three short sentences share one row: nothing to scroll.
+        recap_n(&m.agents[0], 3, (const char *const[]){"Line 1.", "Line 2.", "Line 3."});
+        draw_page_at(NOW);
+        CHECK(hits.recap_rows == 1);
+        for (int y = 0; y < 480; y += 40)
+            for (int x = 0; x < 1920; x += 40) CHECK(!max_view_touch(&hits, x, y).drag_ok);
 
-    // A page that is not Done holds no recap rows, though the last frame did.
-    ten_rows();
-    draw_page_at(NOW);
-    CHECK(hits.recap_rows == 10);
-    sc.cell_state[0] = MAX_STATE_RESTING;
-    draw_page_at(NOW);
-    CHECK(hits.recap_rows == 0 && !max_view_touch(&hits, 600, 200).drag_ok);
+        // The question's page and Working's show no recap, though the agent holds one and the last frame drew it.
+        static const max_state_t none[] = {MAX_STATE_NEEDS, MAX_STATE_WORKING};
+        for (unsigned i = 0; i < sizeof none / sizeof none[0]; i++) {
+            ten_rows(k);
+            draw_page_at(NOW);
+            CHECK(hits.recap_rows == 10);
+            sc.cell_state[0] = none[i];
+            draw_page_at(NOW);
+            CHECK(hits.recap_rows == 0 && !max_view_touch(&hits, 600, 200).drag_ok);
+        }
+    }
 }
 
 static void test_page_needs(void)
@@ -1715,15 +1745,22 @@ static void test_page_resting(void)
     recap(r, "Rewrote the setup guide.", "Second line.");
     page(r, MAX_STATE_RESTING);
     draw_page_at(NOW);
-    const ht_run_t *rows[ROWS];
-    CHECK(text_rows(rows, ROWS) == 2);
-    CHECK(!strcmp(rows[0]->text, "Rewrote the setup guide.") && !strcmp(rows[1]->text, "Second line."));
+    const ht_run_t *rows[RECAP_ROWS];
+    CHECK(recap_rows(rows, RECAP_ROWS) == 1 && !strcmp(rows[0]->text, "Rewrote the setup guide. Second line."));
     check_state_word("Resting", FAINT);
     check_age(NULL);
 
+    // No recap: the page alone, with nothing to drag.
     r->recap_lines = 0;
     draw_page_at(NOW);
     check_no_text();
+    CHECK(hits.recap_rows == 0 && !max_view_touch(&hits, 600, 200).drag_ok);
+    r->failed = true;
+    page(r, MAX_STATE_FAILED);
+    draw_page_at(NOW);
+    check_no_text();
+    check_state_word("Failed", FAIL);
+    CHECK(hits.recap_rows == 0 && !max_view_touch(&hits, 600, 200).drag_ok);
     agent(0, "away", "codex", POD_OFFLINE);
     page(&m.agents[0], MAX_STATE_OFFLINE);
     draw_page_at(NOW);
@@ -1731,7 +1768,7 @@ static void test_page_resting(void)
     check_state_word("Offline", FAINT);
 }
 
-// The hint row, under the sixth row (on Working under the right column's sentence): the reason the agent cannot talk
+// The hint row, under the text (on Working under the right column's sentence): the reason the agent cannot talk
 // (dim), or a notice for its 3 s (ink) over it.
 static void test_hint_row(void)
 {
@@ -1748,7 +1785,7 @@ static void test_hint_row(void)
         draw_page_at(NOW);
         const ht_run_t *why = text_at(&mx_sb_32, "See it in ChatGPT", x, y);
         CHECK(why != NULL && why->fg == ht_rgb(DIM) && why->x + why->w <= PAGE_RIGHT);
-        // Under the sixth row and the recap's fifth; on Working under the right column's sentence.
+        // Under the question's sixth row and the recap's fifth; on Working under the right column's sentence.
         CHECK(HINT_Y >= LINE_Y + ROWS * ROW && HINT_Y >= LINE_Y + RECAP_ROWS * RECAP_ROW);
         CHECK(WORK_HINT_Y >= SAYS_Y + 44 && WORK_HINT_Y + 44 <= SWEEP_Y);
 
@@ -1784,24 +1821,6 @@ static void test_page_no_next_column(void)
         CHECK(max_view_hit(&hits, 1900, 240)->kind == MAX_HIT_PAGE);
         for (int y = 0; y < SWEEP_Y; y += 3)
             for (int x = PAGE_RIGHT + 1; x < 1920; x++) CHECK(at(x, y) == ht_rgb(0x000000));
-    }
-}
-
-// A Failed or Resting recap of eight lines: six rows, each line its own, the sixth ending with dots.
-static void test_settled_recap_takes_six_rows(void)
-{
-    static const char *const eight[] = {"One.", "Two.", "Three.", "Four.", "Five.", "Six.", "Seven.", "Eight."};
-    for (int k = 0; k < 2; k++) {
-        fresh();
-        pod_agent_t *a = agent(0, "a", "codex", POD_IDLE);
-        a->failed = k == 0;
-        recap_n(a, 8, eight);
-        page(a, k == 0 ? MAX_STATE_FAILED : MAX_STATE_RESTING);
-        draw_page_at(NOW);
-        const ht_run_t *rows[ROWS + 1];
-        CHECK(text_rows(rows, ROWS + 1) == ROWS);
-        for (int r = 0; r < ROWS - 1; r++) CHECK(!strcmp(rows[r]->text, eight[r]));
-        CHECK(!strncmp(rows[ROWS - 1]->text, "Six.", 4) && ends_with_dots(rows[ROWS - 1]->text));
     }
 }
 
@@ -5320,6 +5339,7 @@ int main(int argc, char **argv)
     test_page_done();
     test_page_ages();
     test_recap_scrolls();
+    test_recap_stays_when_done_turns_to_resting();
     test_recap_scroll_clamps();
     test_recap_touch();
     test_page_needs();
@@ -5327,7 +5347,6 @@ int main(int argc, char **argv)
     test_page_resting();
     test_hint_row();
     test_page_no_next_column();
-    test_settled_recap_takes_six_rows();
     test_states_told_apart_without_the_rail();
     test_a_tap_anywhere_on_the_page_is_talk();
     test_stage_right_column();

@@ -107,14 +107,16 @@ class MaxFontTests(unittest.TestCase):
             self.assertTrue(ink(font, cp), 'U+%04X' % cp)
 
     def test_card_text_faces_draw_the_rounds_marks(self):
-        # The card's letter and line, the agent page's question and latest sentence (#5920), and the Done recap (#5975).
+        # The card's letter and line, the agent page's question and latest sentence (#5920), and the recap on every settled
+        # page but the question's (#5975).
         for name in ('mx_rg_36', 'mx_sb_32', 'mx_rg_32', 'mx_rg_38'):
             font = parse(self.text, name)
             for cp in (0x01a0, 0x2026, 0x2014, 0x2713):
                 self.assertTrue(ink(font, cp), '%s U+%04X' % (name, cp))
 
-    def test_done_recap_face_draws_what_the_page_face_draws(self):
-        # The Done recap moved from Regular 32 to Regular 38 (#5975): the same letters and marks, every one inked.
+    def test_recap_face_draws_what_the_page_face_draws(self):
+        # The recap, on every settled page but the question's, moved from Regular 32 to Regular 38 (#5975): the same letters
+        # and marks, every one inked.
         small, big = parse(self.text, 'mx_rg_32'), parse(self.text, 'mx_rg_38')
         self.assertEqual(big['codepoints'], small['codepoints'])
         self.assertEqual([cp for cp in big['codepoints'] if ink(big, cp)],
