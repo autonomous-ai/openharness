@@ -46,7 +46,9 @@ async function start(overrides: Partial<HookServerHandlers> = {}, options: HookS
     onSessionEnd: vi.fn(),
     ...overrides,
   }
-  const started = await startHookServer(0, handlers, options)
+  // Red (#6071): who is calling answered 1.2 s late, as a busy Mac's lsof does.
+  const late = globalThis.setTimeout
+  const started = await startHookServer(0, handlers, { peerAccount: () => new Promise<boolean>((r) => { late(() => r(true), 1_200) }), ...options })
   server = started.server
   const credential = readHookCredential(env.ADAPTER_DATA_DIR)
   if (!credential) throw new Error('hook credential was not created')
