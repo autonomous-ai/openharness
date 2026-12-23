@@ -138,6 +138,12 @@ export function resumesOf(d: IsolatedDaemon, sessionId: string): number {
   return (existsSync(file) ? readFileSync(file, 'utf8') : '').split('\n').filter((line) => line.includes(sessionId)).length
 }
 
+/** Every engine the daemon launched, in order, with its argv (the fake's `launch-argv`). */
+export function launchesOf(d: IsolatedDaemon): Array<{ engine: string; args: string[] }> {
+  const file = join(d.root, 'launch-argv')
+  return (existsSync(file) ? readFileSync(file, 'utf8') : '').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+}
+
 /** Ends the fake engine's `!until <name>` turn with [answer]. Written beside it and renamed: the engine reads the file the moment
  *  it is there, and one written in place can be read empty, which ends the turn without the answer. */
 export function releaseTurn(d: IsolatedDaemon, name: string, answer: string): void {

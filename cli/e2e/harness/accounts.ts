@@ -132,12 +132,13 @@ export class AccountsDaemon {
     if (account.engine === 'claude') this.set(account, { apiKeyHelper: '/usr/bin/true' })
     else this.set(account, { model_provider: 'another' })
   }
-  /** What its folder's settings have an agent run. */
+  /** What its folder's settings have an agent run. Claude Code 2.1.357 saves a level for each model, and reads no other
+   *  (#6038): `/effort` writes `modelSettings.<model>.effortLevel`. */
   prefers(account: TestAccount, model: string, effort = 'high'): void {
-    this.set(account, account.engine === 'claude' ? { model, effortLevel: effort } : { model, model_reasoning_effort: effort })
+    this.set(account, account.engine === 'claude' ? { model, modelSettings: { [model]: { effortLevel: effort } } } : { model, model_reasoning_effort: effort })
   }
   /** [values] above the rest of config.toml, or in settings.json beside what Harness has there. */
-  private set({ engine, settings }: TestAccount, values: Record<string, string>): void {
+  private set({ engine, settings }: TestAccount, values: Record<string, unknown>): void {
     const file = join(settings, engine === 'claude' ? 'settings.json' : 'config.toml')
     const before = existsSync(file) ? readFileSync(file, 'utf8') : ''
     writeFileSync(file, engine === 'claude' ? JSON.stringify({ ...JSON.parse(before || '{}'), ...values })

@@ -2,8 +2,10 @@
 // started in alone, so a test can tell from a resume whether all that decides them came with the conversation.
 //
 //   - The agent's: the command line's, else what its conversation ran last (Claude Code's transcript names the model, Codex's
-//     rollout both), else the home's settings (Claude Code's `settings.json`: `model`, `effortLevel`; Codex's `config.toml`:
-//     `model`, `model_reasoning_effort`).
+//     rollout both), else the home's settings (Claude Code's `settings.json`: `model`, and the level of the model it runs,
+//     `modelSettings.<model id>.effortLevel`; Codex's `config.toml`: `model`, `model_reasoning_effort`). Claude Code 2.1.357
+//     takes its effort from the home alone, else `medium`: never from the conversation, and never from a top-level
+//     `effortLevel` (#6038, the kit's runs on the stubs).
 //   - A `!spawn`ed one's: in Claude Code the model it was asked for, else its definition's (`agents/<name>.md`: `model`,
 //     `effort`), else the agent's; in Codex what its own rollout ran.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -12,11 +14,23 @@ import { basename, dirname, join } from 'node:path'
 const textOf = (file) => existsSync(file) ? readFileSync(file, 'utf8') : ''
 const recordsOf = (file) => textOf(file).split('\n').filter(Boolean).map((line) => JSON.parse(line))
 
-/** What [home]'s settings have an agent run, each undefined where they say nothing. */
-export function settingsRun(engine, home) {
+/** The model id Claude Code runs for [model]: an alias is the fake's model of that family, as 2.1.357 resolves `sonnet` to
+ *  `claude-sonnet-5-6` (its records and its `modelSettings` keys name the id, never the alias). */
+export const claudeModelId = (model) => /^(fable|opus|sonnet|haiku)$/.test(model) ? `claude-${model}-5-5` : model
+
+/** Claude Code's name for [model] in its `/model` line: `claude-sonnet-5-5` is `Sonnet 5.5`. */
+export const claudeDisplay = (model) => {
+  const family = /^claude-(fable|opus|sonnet|haiku)-(\d+)-(\d+)$/.exec(claudeModelId(model))
+  return family ? `${family[1][0].toUpperCase()}${family[1].slice(1)} ${family[2]}.${family[3]}` : model
+}
+
+/** What [home]'s settings have an agent run, each undefined where they say nothing. Claude Code's effort is the level saved for
+ *  the model it will run, [runs] (a resume's is its conversation's), else for the one the home names. */
+export function settingsRun(engine, home, runs) {
   if (engine === 'claude') {
-    const { model, effortLevel } = JSON.parse(textOf(join(home, 'settings.json')).replace(/^\uFEFF/, '') || '{}')
-    return { model, effort: effortLevel }
+    const { model, modelSettings } = JSON.parse(textOf(join(home, 'settings.json')).replace(/^\uFEFF/, '') || '{}')
+    const id = claudeModelId(runs ?? model)
+    return { model, effort: id ? modelSettings?.[id]?.effortLevel : undefined }
   }
   // The settings above the file's first table: a profile's are its own.
   const own = textOf(join(home, 'config.toml')).split(/^\[/m)[0]
@@ -31,9 +45,11 @@ export function lastRun(engine, transcript) {
     const turn = records.findLast((record) => record.type === 'turn_context')?.payload
     return { model: turn?.model, effort: turn?.reasoning_effort }
   }
-  // `<synthetic>`: a line Claude Code wrote itself, as a refusal.
-  const answered = (record) => record.type === 'assistant' && record.message.model !== '<synthetic>'
-  return { model: records.findLast(answered)?.message.model }
+  // `<synthetic>`: a line Claude Code wrote itself, as a refusal. A subagent's records are never the agent's. Each reply says the
+  // effort its turn ran at (2.1.357's top-level `effort`).
+  const answered = (record) => record.type === 'assistant' && !record.isSidechain && record.message.model !== '<synthetic>'
+  const last = records.findLast(answered)
+  return { model: last?.message.model, effort: last?.effort }
 }
 
 /** Claude Code's definition of the subagent [name] in [home]: null when there is none. */
@@ -42,6 +58,15 @@ export function definitionOf(home, name) {
   if (front === undefined) return null
   const said = (key) => new RegExp(`^${key}:\\s*(\\S+)`, 'm').exec(front)?.[1]
   return { model: said('model'), effort: said('effort') }
+}
+
+/** Claude Code's skill [name] in [home] (`skills/<name>/SKILL.md`): its folder, its text and the effort its frontmatter names,
+ *  as an agent's definition does. Null when there is none. */
+export function skillOf(home, name) {
+  const dir = join(home, 'skills', name), text = textOf(join(dir, 'SKILL.md'))
+  if (!text) return null
+  const [, front = '', body = text] = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text) ?? []
+  return { dir, body, effort: /^effort:\s*(\S+)/m.exec(front)?.[1] }
 }
 
 const subagentFile = (transcript, id, kind) => join(transcript.replace(/\.jsonl$/, ''), 'subagents', `agent-${id}.${kind}`)
