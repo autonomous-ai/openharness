@@ -586,15 +586,22 @@ export class SessionInputController {
    * from here ([firstTaskWaiting]), as the row no longer does once the task leaves it. Said from the paste, the agent
    * read idle with no ask between the two, about 350 ms (e2e/openclawShow.e2e.ts). A message sent from now waits behind
    * it until it is typing ([submitFirstTask]): pasted ahead of it, its turn was read as the task's. One done with before it
-   * was typed ([InputState.firstTaskDropped]) is expected no more.
+   * was typed ([InputState.firstTaskDropped]) is expected no more. False once the daemon stops ([isStopping]): its row keeps it.
    */
-  expectFirstTask(id: string): void {
+  expectFirstTask(id: string): boolean {
+    if (this.stopping) return false
     const state = this.state(id)
-    if (state.firstTaskDropped) return
+    if (state.firstTaskDropped) return true
     state.firstTaskAhead = true
-    if (state.firstTask) return
+    if (state.firstTask) return true
     state.firstTask = true
     this.deps.onWaitChanged?.(id)
+    return true
+  }
+
+  /** Whether the daemon's stop began ([answerWaiting]): a first task taken off its row now might not be back there in time. */
+  isStopping(): boolean {
+    return this.stopping
   }
 
   /**

@@ -105,7 +105,7 @@ function setup(over: Partial<BindDeps> = {}) {
     announceSession: vi.fn(),
     stoppedAgents: { save: vi.fn(), finishResume: vi.fn(), get: vi.fn(() => null) },
     syncRecapPool: vi.fn(),
-    input: { forget: vi.fn(), awaitingConfirmation: vi.fn(() => false), waitsForPane: vi.fn(() => false), firstTaskWaiting: vi.fn(() => false), typeCommand: vi.fn(async (): Promise<'typed' | 'refused' | 'unsure'> => 'typed'), expectFirstTask: vi.fn(), ownsBox: vi.fn(() => false), adoptTypedFirstTask: vi.fn(() => false), firstTaskConfirmed: vi.fn() },
+    input: { forget: vi.fn(), awaitingConfirmation: vi.fn(() => false), waitsForPane: vi.fn(() => false), firstTaskWaiting: vi.fn(() => false), typeCommand: vi.fn(async (): Promise<'typed' | 'refused' | 'unsure'> => 'typed'), expectFirstTask: vi.fn(() => true), isStopping: vi.fn(() => false), ownsBox: vi.fn(() => false), adoptTypedFirstTask: vi.fn(() => false), firstTaskConfirmed: vi.fn() },
     submitFirstTask: vi.fn(),
     deviceInput: { forget: vi.fn() },
     homes: { copilot: '/copilot', grok: '/grok', agy: '/agy' },
@@ -3303,7 +3303,7 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       // confirmation or a forget ends it, and none is adopted while one is.
       vi.mocked(run.deps.input.firstTaskWaiting).mockImplementation((id) => awaited.has(id))
       vi.mocked(run.deps.input.adoptTypedFirstTask).mockImplementation((id) => !awaited.has(id) && !!awaited.add(id))
-      vi.mocked(run.deps.input.expectFirstTask).mockImplementation((id) => { awaited.add(id) })
+      vi.mocked(run.deps.input.expectFirstTask).mockImplementation((id) => !!awaited.add(id))
       vi.mocked(run.deps.input.firstTaskConfirmed).mockImplementation((id) => { awaited.delete(id) })
       vi.mocked(run.deps.input.forget).mockImplementation((id) => { awaited.delete(id) })
       // As the registry does (registry.ts): the mark leaves the row once confirmed, only the one typed at [at] when given, or
