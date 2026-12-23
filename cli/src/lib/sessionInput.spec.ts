@@ -3977,14 +3977,14 @@ describe('optional lamp delivery preserves legacy behavior', () => {
   describe('a teammate\'s words not seen read, at a Stop', () => {
     const A = 'review 3f2a9c1', B = 'the build is red'
     /** An agent whose turn runs, with what the words left in its box ([left]) are told. [write]: what a teammate's write answers. */
-    const running = (engine: 'claude' | 'codex' | 'commandcode' = 'codex') => {
+    const running = (engine: 'claude' | 'codex' | 'commandcode' = 'codex', moveGate?: MoveGate) => {
       vi.useFakeTimers()
       const told: Array<string | readonly string[]> = [], events: string[] = []
       /** `kept`: words typed whose Enter was held back are in the box, which `look` looks at. */
       const t = { write: async (): Promise<boolean | TerminalActionResult> => true, key: async (): Promise<boolean | TerminalActionResult> => true, kept: false,
         look: async (): Promise<LeftEnd> => ({ end: 'waits', reason: LEFT_IN_BOX }) }
       let n = 0
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine),
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine), moveGate,
         validateRuntime: async () => true, beforeTeamWrite: async () => null, inject: async () => true, injectTeam: () => t.write(), onError: vi.fn(),
         onDelivery: ({ deliveryId, state, reason }) => { events.push([deliveryId, state, reason].filter(Boolean).join(' ')) },
         sendKey: async (_id, key) => { const done = await t.key(); told.push(key); return done },
@@ -4257,6 +4257,23 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         expect(r.events.at(-1)).toBe('team:2 unknown cancelled_after_paste')
         expect(r.told.filter((said) => typeof said !== 'string')).toEqual(kept)
         r.controller.forget('s1')
+      })
+
+      // It waited for the key's cancel, which a forgotten agent's no longer told: a move's hold behind it was never let go.
+      it('its agent forgotten as it waits for the Stop\'s key: its write ends, and the move that delivered it lets the agent go', async () => {
+        const gate = new MoveGate(), r = running('codex', gate)
+        await r.team(A)
+        gate.hold('h1')
+        r.t.key = () => new Promise<boolean>(() => {})
+        r.t.write = async () => { r.controller.cancel('s1'); return withheld(r, 'stopped') }
+        await r.team(B)
+        void gate.release('h1')
+        await r.tick(1_000)
+        expect(gate.holding('h1')).toBe(true)
+        r.controller.forget('s1')
+        await r.tick(6_000)
+        expect(r.events.at(-1)).toBe('team:2 unknown agent_gone')
+        expect(gate.holding('h1')).toBe(false)
       })
     })
   })
