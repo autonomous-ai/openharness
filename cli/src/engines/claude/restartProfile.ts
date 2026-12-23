@@ -34,11 +34,9 @@ const SET_EFFORT = new RegExp(`^Set effort level to (${LEVEL})(?=\\s|$)`)
 const SET_AUTO = /^Effort level set to auto$/
 const ULTRACODE = /^Ultracode on\b/
 const STAYS = new RegExp(`\\bEffort stays (${LEVEL})\\b`)
-/** The name a `/model` output quotes (``Set model to `Sonnet 5.6` and saved…``, 2.1.357). Read here alone for now: the
- *  runtime reader's normalizeClaudeDisplay takes no backticks yet, a finding held for the leader (#6038). */
-const QUOTED_MODEL = /^Set model to `([^`\n]+)`/
-/** A quoted name counts only whole: an alias, a model id, or a family and its version as the picker writes them. */
-const WHOLE_NAME = /^(?:(?:default|best|fable|opus|sonnet|haiku)(?:\[1m\])?|claude-[a-z0-9._:-]+(?:\[1m\])?|(?:Fable|Opus|Sonnet|Haiku) \d+(?:\.\d+)*(?: \(1M context\))?)$/i
+/** The name a `/model` output quotes, backticks and all (``Set model to `Sonnet 5.6` and saved…``, 2.1.357). Only a
+ *  quoted name is read, and normalizeClaudeDisplay counts it only whole, as the runtime reader does the same line. */
+const QUOTED_MODEL = /^Set model to (`[^`\n]+`)/
 const PICKED_EFFORT = new RegExp(`\\bwith \`(${LEVEL})\` effort$`)
 const COMMAND = /^<command-name>\/(effort|model)<\/command-name>\n[ \t]*<command-message>\1<\/command-message>\n[ \t]*<command-args>([^<\n]*)<\/command-args>$/
 const OUTPUT = /^<local-command-stdout>([^<]*)<\/local-command-stdout>$/
@@ -64,8 +62,8 @@ function most(levels: readonly string[]): string | null {
 
 /** A command's model, by its args, else by the name its output quotes when that maps whole; null for any other. */
 function modelOf(args: string, words: string): string | null {
-  const quoted = QUOTED_MODEL.exec(words)?.[1] ?? ''
-  const named = args.trim() || (WHOLE_NAME.test(quoted) ? normalizeClaudeDisplay(quoted) : null)
+  const quoted = QUOTED_MODEL.exec(words)?.[1]
+  const named = args.trim() || (quoted ? normalizeClaudeDisplay(quoted) : null)
   const model = named ? storedLaunchModel({ model: named, effort: null })?.model : null
   return model && model !== 'default' ? model : null
 }
