@@ -23,7 +23,15 @@ String terminalCopyText(
   // here is one row as the program wrote it. The rows are read in place, not
   // split: a copy is on the hot path, and most copies hold a row that starts
   // in column 0, which ends the search with nothing to drop.
-  final startColumn = range.normalized.begin.x;
+  //
+  // A choice that starts on a row the terminal wrapped starts past its
+  // line's first row: a drag begun mid-row, wherever on that row it began.
+  final begin = range.normalized.begin;
+  final wrapped =
+      begin.y >= 0 &&
+      begin.y < buffer.lines.length &&
+      buffer.lines[begin.y].isWrapped;
+  final startColumn = begin.x + (wrapped ? buffer.viewWidth : 0);
   int? margin;
   for (var start = 0; start <= text.length;) {
     final end = _rowEnd(text, start);
