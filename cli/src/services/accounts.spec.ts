@@ -1063,7 +1063,7 @@ describe('an account', () => {
       ["can't be read", { work: signedIn(X) }, { state: 'unknown' }, false],
       ['an added account that was signed out has', { work: { state: 'out' } }, signedIn(X), false],
     ])('whose sign-in is a login %s is refused and goes only when another added account has it', async (_, others, its, refused) => {
-      link('work')
+      await link('work')
       people = { ...others }
       const service = started()
       await list(service)
@@ -1082,7 +1082,7 @@ describe('an account', () => {
     })
 
     it('a sign-in in a folder no account being added has is never refused', async () => {
-      link('work')
+      await link('work')
       people = { work: signedIn(X) }
       const service = started()
       await list(service)
