@@ -271,11 +271,15 @@ export const PRODUCT_USAGE_CLONE_METRICS = ['clone_started', 'clone_ok', 'clone_
   'clone_ok_under_1m', 'clone_ok_1m_to_5m', 'clone_ok_5m_to_15m', 'clone_ok_over_15m',
   ...CLONE_FAILURE_KINDS.map(kind => `clone_failed_${kind}` as const),
   'clone_via_https', 'clone_via_ssh', 'clone_via_alias', 'clone_waited', 'clone_joined'] as const
+/** Why a switch did not go over (cli/src/accounts/types.ts `SwitchWhy`): the one list the CLI, the Desktop and the phone
+ * read from the daemon (#5993). */
+export const ACCOUNT_SWITCH_WHYS = ['draft', 'commands', 'other_copy', 'two_panes', 'signed_out', 'busy', 'waited', 'disk',
+  'went_back', 'lab_refused', 'unsure', 'stopped', 'no_room', 'history_apart', 'not_ready', 'paused', 'home_unknown'] as const
 /** Switches between the person's own accounts (#5661), counted by the accounts service: each switch once, by engine, by who
  * asked (the person's tap, an agent, the automatic setting) and by how it ended: `refused` before the agent was restarted,
- * `went_back` after it, `server_refused` by the lab in the new account, `no_account` with none to go to. And each stop at a
- * limit once: `offered` with another account offered, `all_limited` with every account at its own. Never an id, a
- * name, an email or a path. */
+ * `went_back` after it, `server_refused` by the lab in the new account, `no_account` with none to go to. One its agent's
+ * row says was refused is counted once more by why (#5993). And each stop at a limit once: `offered` with another account
+ * offered, `all_limited` with every account at its own. Never an id, a name, an email or a path. */
 export const PRODUCT_USAGE_ACCOUNT_METRICS = [
   'account_switch_claude_tap_done', 'account_switch_claude_tap_went_back', 'account_switch_claude_tap_refused',
   'account_switch_claude_tap_server_refused', 'account_switch_claude_tap_no_account',
@@ -289,6 +293,7 @@ export const PRODUCT_USAGE_ACCOUNT_METRICS = [
   'account_switch_codex_agent_server_refused', 'account_switch_codex_agent_no_account',
   'account_switch_codex_auto_done', 'account_switch_codex_auto_went_back', 'account_switch_codex_auto_refused',
   'account_switch_codex_auto_server_refused', 'account_switch_codex_auto_no_account',
+  ...ACCOUNT_SWITCH_WHYS.map((why) => `account_switch_refused_${why}` as const),
   'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex'] as const
 /** Account adds, sign-ins and removals (#5944), counted by the daemon once per attempt as it ends, by engine and by how
  * it ended. Add: `ok` when a new account folder was made, `too_many` at the account limit, `failed` otherwise. Sign-in
@@ -302,8 +307,10 @@ export const PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS = [
   'account_add_codex_ok', 'account_add_codex_too_many', 'account_add_codex_failed',
   'account_sign_in_claude_done', 'account_sign_in_claude_failed', 'account_sign_in_claude_refused',
   'account_sign_in_claude_expired', 'account_sign_in_claude_cancelled', 'account_sign_in_claude_not_started',
+  'account_sign_in_claude_already_added',
   'account_sign_in_codex_done', 'account_sign_in_codex_failed', 'account_sign_in_codex_refused',
   'account_sign_in_codex_expired', 'account_sign_in_codex_cancelled', 'account_sign_in_codex_not_started',
+  'account_sign_in_codex_already_added',
   'account_remove_claude_ok', 'account_remove_claude_in_use', 'account_remove_claude_failed',
   'account_remove_codex_ok', 'account_remove_codex_in_use', 'account_remove_codex_failed'] as const
 /** A Codex status run Harness ended (#5995): a `codex login status` still running a minute after its answer, counted once

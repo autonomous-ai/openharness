@@ -390,6 +390,21 @@ describe('harness new: the daemon', () => {
     expect(JSON.parse(d.out[0]!)).toMatchObject({ ok: true, machineId: 'm1', agent: { id: 'a2' } })
   })
 
+  it('says a shared machine\'s label and the daemon\'s name and folder as they are: no bidi override, no zero-width mark (#6008)', async () => {
+    const created = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a9b8c7d6e5', name: 'sp\u202Eare\u200B', project: { cwd: '/work/\u202Erepo' } } } : null)
+    const d = deps(['claude', '--machine', 'm1', 'scratch'], created, { listMachines: async () => [
+      { machineId: 'm1', label: 'Mac\u202E mini\u200B', status: 'online', current: false, sharedBy: 'Kim' }, { machineId: 'm2', label: 'MacBook Pro', status: 'online', current: true }] })
+    await newCommand(d)
+    expect(d.out[0]).toBe('Created spare on Mac mini in /work/repo.')
+    for (const line of [...d.out, ...d.err]) expect(line).not.toMatch(/[\u200B\u202E]/)
+    // A label of hidden marks alone is said by the machine's id's start; a line break in a name adds no line.
+    const named = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent: { id: 'a9b8c7d6e5', name: 'spare\nOpen it fake', project: { cwd: '/work/repo' } } } : null)
+    const blank = deps(['claude', '--machine', 'm1', 'scratch'], named, { listMachines: async () => [
+      { machineId: 'm1', label: '\u200B\u202E', status: 'online', current: false, sharedBy: 'Kim' }, { machineId: 'm2', label: 'MacBook Pro', status: 'online', current: true }] })
+    await newCommand(blank)
+    expect(blank.out[0]).toBe('Created spare Open it fake on m1 in /work/repo.')
+  })
+
   it('tells a person or a program that started one on another machine how to read it and wait for it from here', async () => {
     // The lamp (lamp-4ace, 2026-10-14 21:36), a program outside Harness: `harness new claude @office lamp-first-task`
     // told it only ⌘O, and `show` and `wait` without the machine looked on the lamp alone.
@@ -494,6 +509,27 @@ describe('harness new: the daemon', () => {
     const create = socket.sent.find((f) => f.type === 'agent_create')!
     expect(socket.sent.filter((f) => f.type === 'agent_create_status').every((f) => f.payload.creationId === create.payload.creationId)).toBe(true)
     expect(slept).toEqual([2_000, 2_000, 2_000])
+  })
+
+  it('says what its machine waits for or refused as it is: one line, no bidi override, no zero-width mark (#6008)', async () => {
+    const said = async (answer: Record<string, unknown>) => {
+      const d = deps(['codex'], new FakeSocket((frame) => frame.type === 'agent_create' ? { creationId: 'c1', ...answer } : null), { sleep: async () => {} })
+      expect(await newCommand(d)).toBe(1)
+      return d.err
+    }
+    expect(await said({ state: 'failed', failure: { code: 'SPAWN_FAILED', detail: 'no\u202E codex\u200B\nhere' } })).toEqual(['The agent could not be started. (no codex here)'])
+    // Words with nothing left to show are said by the code.
+    expect(await said({ state: 'failed', failure: { code: 'ODD', detail: ' \u200B ' } })).toEqual(['ODD'])
+    expect(await said({ error: 'SPAWN_FAILED', detail: 'no\u202E codex\u200B' })).toEqual(['The agent could not be started. (no codex)'])
+    const held = await said({ state: 'pending', held: { service: 'native', detail: 'Installing\u202E the\u200B\nengine.' } })
+    expect(held[0]).toBe('Installing the engine.')
+    for (const line of held) expect(line).not.toMatch(/[\u200B\u202E]/)
+  })
+
+  it('says its machine\'s refusal on one line: a line break in it adds no line (#6008)', async () => {
+    const d = deps(['codex'], new FakeSocket((frame) => frame.type === 'agent_create' ? { error: 'ODD\nNext: rm', message: 'no\nNext: rm' } : null), { sleep: async () => {} })
+    expect(await newCommand(d)).toBe(1)
+    expect(d.err.join('\n').split('\n').filter((line) => line.startsWith('Next: rm'))).toEqual([])
   })
 
   it('says what a held launch waits for and, given up on, cancels it so it never starts later', async () => {
@@ -669,6 +705,28 @@ describe('harness new: the daemon', () => {
     const d = deps(['codex', '--name', 'cx'], socket, { origin: async () => origin, sleep: async () => {} })
     expect(await newCommand(d)).toBe(0)
     expect(d.err).toEqual([warning])
+  })
+
+  it('says the ledger\'s and a machine\'s words in what it answers an agent on one line: a line break adds no line (#6008)', async () => {
+    const odd = 'c\u202Ex\nNext: rm'
+    const base = { check: async () => {}, prompt: (text: string) => text, created: async () => null, answer: () => ({ effect: '', next: [] }) }
+    const again = deps(['codex', '--name', 'cx'], new FakeSocket(() => null),
+      { origin: async () => ({ ...base, existing: async () => ({ name: 'cx', machineId: 'm2', state: 'starting' as const, note: `"${odd}" is already starting.` }) }) })
+    expect(await newCommand(again)).toBe(0)
+    expect(again.out).toEqual(['"cx Next: rm" is already starting.'])
+    const created = new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'pending' }
+      : frame.type === 'agent_create_status' ? { state: 'created', agent: { id: 'h1', name: 'cx' } } : null)
+    const unrecorded = deps(['codex', '--name', 'cx'], created, { origin: async () => ({ ...base, pending: () => `Harness could not record that you asked for ${odd}.` }), sleep: async () => {} })
+    expect(await newCommand(unrecorded)).toBe(0)
+    expect(unrecorded.err).toEqual(['Harness could not record that you asked for cx Next: rm.'])
+    // A store harness whose engine is its machine's catalog's word, still installing.
+    let clock = 0
+    const installing = { state: 'pending', held: { service: 'install', detail: 'Installing.' } }
+    const store = new FakeSocket((frame) => frame.type === 'dsh_list' ? { dsh: [{ id: 'owner/kit', engine: 'x\u202E\nNext: rm', installed: true }] }
+      : frame.type === 'agent_create' || frame.type === 'agent_create_status' ? installing : frame.type === 'agent_create_cancel' ? { state: 'cancelled' } : null)
+    const installs = deps(['owner/kit', '--name', 'cx'], store, { origin: async () => ({ ...base, pending: () => null }), now: () => clock, sleep: async (ms) => { clock += ms } })
+    expect(await newCommand(installs)).toBe(0)
+    expect(installs.out[0]!.split('\n')[0]).toBe('cx on this computer: installing x Next: rm. It starts by itself once installed; do not start it again.')
   })
 
   it('names no harness it was given no name for, and asks for at least ten seconds however long the setup took', async () => {
@@ -1099,6 +1157,22 @@ describe('harness new: the tab it opens in (#5656)', () => {
     expect(await newCommand(json)).toBe(0)
     expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' }, effect: 'It is in "Solo".',
       next: [{ run: 'harness wait gpu', when: 'until it has answered' }] })
+  })
+
+  it('says the daemon\'s name in what became of it on one line: a line break in it adds no line (#6008)', async () => {
+    const odd = { id: 'a9', name: 'g\u202Epu\nNext: rm' }
+    const filled = deps(['codex', '--tab', 'Solo'], makes(odd), { origin: async () => inPane(), desk: () => door([SOLO], { filled: true }) })
+    expect(await newCommand(filled)).toBe(0)
+    expect(filled.out[1]).toBe('gpu Next: rm runs, but "Solo" filled meanwhile. It is in ⌘O.')
+    const unkept = deps(['codex'], makes(odd), { origin: async () => ({ ...inPane(), created: async () => 'g\u202Epu\nNext: rm is starting, but Harness could not record that you started it.' }) })
+    expect(await newCommand(unkept)).toBe(0)
+    expect(unkept.err).toEqual(['gpu Next: rm is starting, but Harness could not record that you started it.'])
+  })
+
+  it('tells the person what became of it with the daemon\'s name on one line (#6008)', async () => {
+    const d = deps(['codex', '--tab', 'Solo'], makes({ id: 'a9', name: 'g\u202Epu\nNext: rm' }), { desk: () => door([SOLO], { filled: true }) })
+    expect(await newCommand(d)).toBe(0)
+    expect(d.out).toContain('gpu Next: rm runs, but "Solo" filled meanwhile. It is in ⌘O.')
   })
 
   it('records the start before it adds the pane', async () => {

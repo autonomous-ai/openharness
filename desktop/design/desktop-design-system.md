@@ -683,8 +683,8 @@ the page` with `Open page`, and `Copy link` beside it when there is a link;
 `Open the page and enter this code`, the code on one line with `Copy` and
 `Open page`; `Finishing…`, whose `Close` leaves it to the
 computer; a failure's line with `Try again` and `Close`, or `Close` alone
-where a second try from the phone ends the same (a removed account, `Update
-Harness on this phone.`, and Codex's System default whose redirect the phone
+where a second try from the phone ends the same (a removed account, `This
+account is already added.`, `Update Harness on this phone.`, and Codex's System default whose redirect the phone
 can't catch: `Couldn't sign in to Codex from this phone. Sign in on
 <computer>.`). The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
@@ -1333,9 +1333,12 @@ stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. 
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; `Work isn't ready yet. Try again.`
-(its history is linked at the next try) keeps `Switch to Work`; `Claude Code can't continue this conversation on Work` has `Go back to
-Personal`. A Codex agent is offered no switch yet
+disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; so has
+`Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell).
+`The agent is still working. Try again.` is said only of an agent at work. `Couldn't switch just now. Try again.`
+(something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
+`Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
+can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered no switch yet
 (`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
 computer says of a switch asked elsewhere still shows, with `Go back to Personal`
 where Codex refused it: the way out of that one, not an offer. `Switch to Work`
@@ -1470,7 +1473,10 @@ Close once it is finishing or failed. Escape does the same; a click outside does
 nothing, as the person comes back from the browser by one. Copy buttons read
 `Copied` in place. It closes by itself once signed in, and the row says who came.
 One closed while finishing goes on, and its row says how it ended. An account
-removed meanwhile is `That account was removed.` with Close alone. A folder whose
+removed meanwhile is `That account was removed.` with Close alone. A new account
+signed in as a login another added account has is not kept (its folder is taken
+away): `This account is already added.` with Close alone. One with System
+default's login is kept. A folder whose
 disk doesn't answer is `Couldn't reach Work's folder. Try again.`, and a shell
 that can't be read `Couldn't read your shell's setup. Try again.`, on another
 computer `Couldn't read your shell's setup on Mac Studio. Try again.` A page that

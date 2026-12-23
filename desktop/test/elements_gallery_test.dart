@@ -1757,6 +1757,7 @@ final _accountStates = () {
       'history_apart',
       'not_ready',
       'paused',
+      'home_unknown',
     ])
       why: state('refused', why: why),
     'refused-commands': state('refused', why: 'commands', commands: 1),

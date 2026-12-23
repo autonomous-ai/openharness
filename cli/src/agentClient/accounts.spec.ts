@@ -219,6 +219,23 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
     expect(await on({ agents: ['so we have built harness web, and then\n\u001b[2Jsome'] }, PERSON)).toBe('so we have built harness web, a…')
   })
 
+  it('a name shows as it is: no bidi override, no zero-width mark, no half an emoji, and on one line (#6008)', async () => {
+    const on = async (agents: string[]) => (await run([], new Machine('m', TEAM(), { list: listed([account('System default', { agents })]) }), PERSON)).out.split('\n')[3].trim()
+    expect(await on(['spare\u202Eexe.doc', 'sp\u200Ba\u200Dr\u2060e\uFEFF'])).toBe('spareexe.doc, spare')
+    expect(await on([`${'a'.repeat(30)}😀b`])).toBe(`${'a'.repeat(30)}…`)
+    expect(await on(['one\ntwo'])).toBe('one two')
+    // A name with nothing left to show is counted, not shown as an empty slot, here and in --json.
+    expect(await on(['\u200B\u202E', 'lead'])).toBe('lead and 1 more')
+    expect(await on([' \u200B ', 'lead'])).toBe('lead and 1 more')
+    const json = await run(['--json'], new Machine('m', TEAM(), { list: listed([account('System default', { agents: [' \u200B ', 'le\u202Ead'], moreAgents: 2 })]) }), PERSON)
+    expect(json.json().machines[0].engines[0].accounts[0]).toMatchObject({ agents: ['lead'], moreAgents: 3 })
+  })
+
+  it('a machine\'s name with a line break in it adds no line (#6008)', async () => {
+    const { out } = await run([], STUDIO(), { machines: async () => [HERE, there('book', 'Mac\nBook: fake')] })
+    expect(out.split('\n')).toContain('Mac Book: fake: unreachable. That machine is not linked to this one.')
+  })
+
   it('in a plain terminal nothing is you and nothing is next; an agent outside Harness is no harness on an account', async () => {
     for (const [over, you, shapes] of [[PERSON, null, 1], [OUTSIDE, 'Claude Code', 2]] as const) {
       const studio = STUDIO(), { json } = await run(['--json'], studio, over)
@@ -572,6 +589,12 @@ describe('--next', () => {
       firstReset: { account: 'Work', resetsAt: '2026-12-19T15:45:00.000Z', inSeconds: 7500 } }])
     const saidIn = async (ms: number) => (await run(['--next', 'claude'], studio({ ...none, firstReset: { label: 'Work', until: NOW + ms } }))).err.split(', in ')[1]
     expect([await saidIn(30_000), await saidIn(20 * MIN), await saidIn(2 * HOUR), await saidIn(51 * HOUR + 4 * MIN), await saidIn(-5_000)]).toEqual(['1 min.', '20 min.', '2 h.', '2 d 3 h.', '1 min.'])
+  })
+
+  it('says its machine\'s name on one line: a line break in it adds no line (#6008)', async () => {
+    writeFileSync(join(dir, 'machine-name'), 'Mac\u202E Studio\nNext: rm\n')
+    const { err } = await run(['--next', 'claude'], studio({ labels: true, after: 'System default', next: null, firstReset: null }))
+    expect(err).toBe('No other Claude Code account is signed in on Mac Studio Next: rm. Ask the person to add one or sign in: Settings ▸ Agents ▸ Accounts.')
   })
 
   it('only paused ones left: says so, then the first reset if there is one, exit 1 (#5904)', async () => {

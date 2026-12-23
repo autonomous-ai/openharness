@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createCoreDoor, type CoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
+import { createAccountStore } from '../accounts/store.js'
 import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
-import { isAdded, signInOver } from '../lib/addingAccount.js'
+import { isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -1068,6 +1069,41 @@ describe('an account', () => {
       const before = made()
       expect(await started().ask('accounts_add', { engine: 'claude', creationId: 'c1' })).toEqual({ error: 'TOO_MANY' })
       expect(made()).toEqual(before)
+    })
+
+    // Two added accounts of one login leave a switch between them nowhere to go: a second one is not kept (#5899).
+    it.each<[string, Record<string, Identity>, Identity, boolean]>([
+      ['another added account has', { work: signedIn(X) }, signedIn(X), true],
+      ['System default has', { 'claude default': signedIn(X), work: signedIn(Y) }, signedIn(X), false],
+      ['nobody else has', { work: signedIn(Y) }, signedIn(X), false],
+      ["can't be read", { work: signedIn(X) }, { state: 'unknown' }, false],
+      ['an added account that was signed out has', { work: { state: 'out' } }, signedIn(X), false],
+    ])('whose sign-in is a login %s is refused and goes only when another added account has it', async (_, others, its, refused) => {
+      link('work')
+      people = { ...others }
+      const service = started()
+      await list(service)
+      const { id, home: folder } = await adds(service)
+      people['1'] = its
+      // Its sign-out is folders.spec's: here its folder is gone, which wants none.
+      rmSync(folder!, { recursive: true })
+      expect(await isAnothers()!(folder!)).toBe(refused)
+      // Forgotten, as a store read afresh says.
+      const known = async (): Promise<boolean> => {
+        const fresh = createAccountStore(join(root, 'data'), { machineId: '', now: Date.now, home, env: async () => ({}) })
+        await fresh.look()
+        return fresh.list('claude').some((each) => each.id === id)
+      }
+      await vi.waitFor(async () => expect(await known()).toBe(!refused))
+    })
+
+    it('a sign-in in a folder no account being added has is never refused', async () => {
+      link('work')
+      people = { work: signedIn(X) }
+      const service = started()
+      await list(service)
+      expect(await isAnothers()!(join(places(), 'work'))).toBe(false)
+      expect(await isAnothers()!(join(root, 'nobody'))).toBe(false)
     })
 
     it('a Codex one cancelled: a status run of its look that Harness ended is counted, by name alone (#5995)', async () => {
@@ -2228,7 +2264,7 @@ describe('an agent that stops at its limit', () => {
         const id = await offeredOne({ ...reads(), identities: { read: async (account, fresh = false) =>
           fresh && nameOf(account) === 'spare' ? { state: 'unknown' } : people[nameOf(account)] ?? { state: 'out' } } })
         expect(await tap(id)).toEqual({ ok: true })
-        await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'busy', to: idOf('spare') }))
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'not_ready', to: idOf('spare') }))
         expect(restarts).toEqual([])
       })
 
@@ -2503,18 +2539,21 @@ describe('an agent that stops at its limit', () => {
         expect(ends()).toEqual(['account_switch_claude_tap_done'])
       })
 
-      it.each<[string, string, () => void]>([
-        ['refused', 'refused', () => { doing = { ...IDLE, state: 'draft' } }],
-        ['went back', 'went_back', () => { instead = [async () => { moves(join(places(), 'work')); return { ran: 'old', sessionId: SESSION } }] }],
-        ['the lab refused it', 'server_refused', () => {
+      // And by why it was refused, the same names on every engine and for whoever asked (#5993).
+      it.each<[string, string, string, () => void]>([
+        ['refused', 'refused', 'draft', () => { doing = { ...IDLE, state: 'draft' } }],
+        ['refused for nothing read', 'refused', 'not_ready', () => { doing = { ...IDLE, state: 'unknown' } }],
+        ['went back', 'went_back', 'went_back', () => { instead = [async () => { moves(join(places(), 'work')); return { ran: 'old', sessionId: SESSION } }] }],
+        ['the lab refused it', 'server_refused', 'lab_refused', () => {
           instead = [async () => { moves(join(places(), 'spare')); doing = { state: 'asks', dialog: 'account', commands: 0 }; return { ran: 'new', sessionId: SESSION } }]
         }],
-      ])('as it %s', async (_, end, happens) => {
+      ])('as it %s', async (_, end, why, happens) => {
         const id = await offeredOne()
         happens()
         await pick({ stop: id, action: 'switch', to: idOf('spare') })
-        await soon(() => expect(last()).toMatchObject({ show: 'refused' }))
-        await soon(() => expect(ends()).toEqual([`account_switch_claude_tap_${end}`]))
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', why }))
+        await soon(() => expect(ends()).toEqual([`account_switch_claude_tap_${end}`, `account_switch_refused_${why}`]))
+        for (const metric of ends()) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
       })
 
       it('a second tap while it is under way, a stale one and a Wait count nothing', async () => {
@@ -3169,11 +3208,11 @@ describe('an agent that stops at its limit', () => {
         ['signed out', {}, async () => { people.spare = { state: 'out' }; await named() }, { error: 'SIGNED_OUT', ...both }],
         ['its folder is gone', {}, async () => { people.spare = { state: 'missing' }; await named() }, { error: 'SIGNED_OUT', ...both }],
         ['on an API key', {}, async () => { people.spare = { state: 'apiKey' }; await named() }, { error: 'SIGNED_OUT', ...both }],
-        ['nobody can say who is signed in', {}, async () => { people.spare = { state: 'unknown' }; await named() }, { error: 'BUSY', ...both }],
+        ['nobody can say who is signed in', {}, async () => { people.spare = { state: 'unknown' }; await named() }, { error: 'NOT_READY', ...both }],
         ['at its limit', {}, () => named({ door: door({ usage: async () => ({ key: Y, windows: [room(100)] }) }) }), { error: 'NO_ROOM', ...both, resetsAt: expect.any(Number) }],
         ['unsent text', {}, () => asks(() => ({ ...IDLE, state: 'draft' })), { error: 'DRAFT', ...both }],
         ['background commands', {}, () => asks(() => ({ ...IDLE, commands: 2 })), { error: 'COMMANDS', ...both, commands: 2 }],
-        ['an agent that can\'t be read', {}, () => asks(() => ({ ...IDLE, state: 'unreadable' })), { error: 'BUSY', ...both }],
+        ['an agent that can\'t be read', {}, () => asks(() => ({ ...IDLE, state: 'unreadable' })), { error: 'NOT_READY', ...both }],
         ['its conversation in two panes', {}, () => named({ rows: async () => [agent, row({ agentId: 'two' })] }), { error: 'TWO_PANES', ...both }],
         ['another engine\'s', {}, async () => { agent = row({ engine: 'hermes' }); await named() }, { error: 'NO_ACCOUNTS' }],
         ['one on a local model', {}, async () => { agent = row({ grid: { model: 'qwen' } as never }); await named() }, { error: 'NO_ACCOUNTS' }],
@@ -3416,7 +3455,7 @@ describe('an agent that stops at its limit', () => {
         // Once is enough: the person chooses from here.
         await service.ask('accounts_list')
         await settled()
-        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused'])
+        expect(autoEnds()).toEqual(['account_switch_claude_auto_refused', `account_switch_refused_${String(says.why)}`])
       })
 
       it('its next account at its limit too is a new stop, and the chain ends there: none is picked again', async () => {
@@ -4035,7 +4074,7 @@ describe('a new agent on an account by its label', () => {
       const service = await named()
       people['planted-work'] = { state: 'unknown' }
       return service
-    }, { error: 'BUSY', account: 'Work' }],
+    }, { error: 'NOT_READY', account: 'Work' }],
     ['its folder is gone', {}, async () => {
       const service = await named()
       rmSync(join(places(), 'planted-work'), { recursive: true })

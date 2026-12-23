@@ -51,7 +51,12 @@ enum SwitchWhy {
   noRoom('no_room'),
   historyApart('history_apart'),
   notReady('not_ready'),
-  paused('paused');
+  paused('paused'),
+  homeUnknown('home_unknown'),
+
+  /// One only a newer Harness has: still a switch that was not made, so its row says that, never nothing (#5993). Its
+  /// code is none the daemon sends.
+  newer('');
 
   const SwitchWhy(this.code);
 
@@ -100,14 +105,22 @@ class AgentAccountState {
   /// Of [AgentAccountShow.none]: an account would have been offered but for the person's Pause.
   final bool paused;
 
-  /// Null also for a state or a reason that only a newer Harness knows: nothing is said then, and nothing is offered.
+  /// Null also for a state that only a newer Harness knows: nothing is said then, and nothing is offered. A reason it
+  /// knows only is [SwitchWhy.newer].
   static AgentAccountState? read(Object? value) {
     if (value is! Map) return null;
     final show = AgentAccountShow.values.asNameMap()[value['show']];
-    final why = SwitchWhy.values
-        .where((each) => each.code == value['why'])
+    final said = value['why'];
+    final known = SwitchWhy.values
+        .where((each) => each.code == said)
         .firstOrNull;
-    if (show == null || value['why'] != null && why == null) return null;
+    // Of a refused row it is still a switch that was not made. Of any other it may have gone through.
+    final why = said == null || known != null
+        ? known
+        : show == AgentAccountShow.refused
+        ? SwitchWhy.newer
+        : null;
+    if (show == null || said != null && why == null) return null;
     // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
     // release's daemon sends none; an older one's is none here too, wherever it runs.
     // One a Now made stays: the agent rests at its prompt, as its turn was stopped (#5869).
