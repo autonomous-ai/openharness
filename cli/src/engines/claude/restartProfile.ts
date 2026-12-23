@@ -54,8 +54,10 @@ const SKILL_COMMAND = /^(?:<command-message>[^<\n]*<\/command-message>\n)?<comma
  *  request records (`api-request-blob`, `api-request-route`), which hold the conversation's text, are passed over unread. */
 const MARKERS = ['"type":"user"', '"type":"assistant"', '"ultrathink_effort"', '"ultra_effort_exit"'].map((marker) => Buffer.from(marker))
 /** Once 5 levels are counted and the model is decided, only a command, its output and ultracode's end still matter. Parsing
- *  every reply and prompt took a 256 MiB walk 1.6-2.1 s, past the core's 2 s for four at once (Mac Studio, warm). */
-const LATE_MARKERS = ['<command-name>/', '<local-command-stdout>', '"ultra_effort_exit"'].map((marker) => Buffer.from(marker))
+ *  every reply and prompt took a 256 MiB walk 1.6-2.1 s, past the core's 2 s for four at once (Mac Studio, warm). Quoted
+ *  as an own record's `content` is: a request blob holds the same text as `"text":"<command-name>/…`, never as content. */
+const LATE_MARKERS = ['"content":"<command-name>/', '"content":"<local-command-stdout>', '"ultra_effort_exit"']
+  .map((marker) => Buffer.from(marker))
 
 interface Output { promptId: string; words: string }
 type Found = { effort: string | null; rule: RestartAnswer['rule'] }
