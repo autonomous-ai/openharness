@@ -8,12 +8,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import type { SessionInputDelivery } from '../lib/sessionInput.js'
-import { TERMINAL_LEASE_REFUSED, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { LEFT_UNSURE, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type ProcessIdentity,
+  type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
+import type { SubmissionPolicy } from '../engines/facets/submission.js'
 import { CLAUDE_REWIND_LIST, CODEX_BROWSING_SCROLLBACK } from '../lib/__fixtures__/rewindPickers.js'
 import { createInput, createKeyRequest, createMessageRequest, deviceInputDeps, messageWriter, sessionInputDeps, type InputDeps, type KeyRequestDeps } from './input.js'
 import { createShortTurnGuard } from './turns/shortTurnGuard.js'
 import { createScreens } from './engines/screens.js'
+import { createSubmissions } from './engines/submissions.js'
+import { LeftInBox } from './leftInBox.js'
 import { screenFor } from '../engines/screens.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import { agentStarting } from '../lib/agentFrame.js'
@@ -299,6 +303,7 @@ describe('the session input controller\'s dependencies', () => {
     agents.set('c1', { ...agents.get('a1')!, agentId: 'c1', engine: 'codex' })
     let read = 0, entered = false
     const write = messageWriter({
+      submission: inlineSubmission,
       readScreen: vi.fn(async (_session: unknown, capture: string | null) => ({ messageHold: null, pane: { draft: capture === 'pasted' } })) as unknown as InputDeps['readScreen'],
       resolve: (id) => agents.get(id),
       terminal: {
@@ -329,7 +334,7 @@ describe('the session input controller\'s dependencies', () => {
   it('reads the pane again right before the Enter, and gives the reason not to press it, a popup of the message\'s own aside', async () => {
     const screens = [READY_PANE, CLAUDE_PERMISSION, READY_PANE, null, READY_PANE, READY_PANE, `────────────\n❯ /mo\n────────────\n  /model   Set the AI model`]
     const answers: Array<string | null> = []
-    const write = messageWriter({ readScreen: deps().deps.readScreen,
+    const write = messageWriter({ submission: inlineSubmission, readScreen: deps().deps.readScreen,
       resolve: (id) => agents.get(id),
       terminal: {
         validateTerminal: vi.fn(async () => true),
@@ -357,7 +362,7 @@ describe('the session input controller\'s dependencies', () => {
     const order: string[] = []
     const promptTyped = vi.fn((session: { agentId: string }, capture: string | null) => { order.push(`prompt ${session.agentId} ${capture === READY_PANE}`) })
     const screens = [READY_PANE, CLAUDE_PERMISSION]
-    const write = messageWriter({ readScreen: deps().deps.readScreen,
+    const write = messageWriter({ submission: inlineSubmission, readScreen: deps().deps.readScreen,
       resolve: (id) => agents.get(id),
       terminal: {
         validateTerminal: vi.fn(async () => true),
@@ -378,7 +383,7 @@ describe('the session input controller\'s dependencies', () => {
     for (const screen of [null, '✻ Welcome to Claude Code\n> SECRET-SCREEN-MARKER']) {
       let reads = 0
       const answers: Array<string | null> = []
-      const write = messageWriter({ readScreen: deps().deps.readScreen,
+      const write = messageWriter({ submission: inlineSubmission, readScreen: deps().deps.readScreen,
         resolve: (id) => agents.get(id),
         terminal: {
           validateTerminal: vi.fn(async () => true),
@@ -437,7 +442,7 @@ describe('the session input controller\'s dependencies', () => {
       let looks = 0
       const screens = createScreens({ handles: () => false, transport: { read: vi.fn() }, resolve: () => current,
         inline: (engine, capture) => readerEngine(engine) && capture !== null ? screenFor(engine).inspect(capture) : undefined })
-      const write = messageWriter({ readScreen: screens.read,
+      const write = messageWriter({ submission: inlineSubmission, readScreen: screens.read,
         resolve: () => current,
         terminal: {
           validateTerminal: vi.fn(async () => true),
@@ -1091,6 +1096,277 @@ describe('every route a message takes to a pane', () => {
     expect(readFileSync(join(root, 'core/input.ts'), 'utf8').match(/submitTerminalAction\(/g)).toHaveLength(1)
     expect(messageWriter).toBeTypeOf('function')
   })
+
+  it('asks an engine for the key after an Enter in one place, in the message\'s own write', () => {
+    // Asked anywhere else (a timer, a poll of the pane, a turn event, a look in another message's write), a key could go to a
+    // row that is not the message's just typed.
+    const root = new URL('../', import.meta.url).pathname
+    const asking = sourceFiles(root).filter((file) => file.endsWith('.ts') && !file.endsWith('.spec.ts'))
+      .flatMap((file) => (readFileSync(join(root, file), 'utf8').match(/\.nextKey\(/g) ?? []).map(() => file))
+    expect(asking).toEqual(['core/input.ts'])
+  })
+})
+
+const ASKS: SubmissionPolicy = { typesWhileBusy: true, verifyMs: 1_000, busyInput: { mode: 'native_input' }, keyAfterEnter: true }
+
+/**
+ * An engine whose code names the key after a message's Enter, and the writer that asks it, over core's own fences and its own
+ * record of words left in a box. [shown] is what its pane shows at each look after the Enter, the last again from there, as
+ * words: `row`, the engine's row of our message, for which it names Alt+M; `ours`, our words in its box, for which it names
+ * Enter; `unread`, a pane with no reading; a hold by its own name; null, no capture. It names its key whatever is open over it.
+ */
+function afterEnter(shown: Array<string | null>, { idle = false, policy = ASKS, session = {}, submitted = ok }: {
+  idle?: boolean; policy?: SubmissionPolicy; session?: object; submitted?: TerminalActionResult
+} = {}) {
+  const t = {
+    session: { agentId: 'h1', engine: 'one', sessionId: 's1', boundAt: 1, active: true, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [], ...session } as unknown as RegisteredSession | undefined,
+    /** What was typed, and each key by when it was pressed after the message's Enter. */
+    typed: [] as string[], keys: [] as string[],
+    /** Each capture after the Enter, and which of them were read for a dialog and handed to the engine. */
+    looks: [] as Array<string | null>, read: [] as Array<string | null>, asked: [] as string[],
+    /** What happens as a look is captured, as it is read, as the engine is asked, and while a key waits for the pane's lease. */
+    onLook: undefined as (() => void) | undefined, onRead: undefined as (() => void) | undefined,
+    onAsk: undefined as (() => void) | undefined, leased: undefined as (() => void) | undefined,
+    keyResult: ok,
+  }
+  let enteredAt: number | null = null
+  const since = () => Date.now() - enteredAt!
+  const resolve = () => t.session
+  const submission = createSubmissions({ policy: () => policy, handles: () => false, transport: { read: vi.fn(), echo: vi.fn() }, resolve,
+    inline: () => ({ policy, echo: vi.fn(),
+      read: (capture) => ({ draft: capture.includes('ours'), composer: true, nativeDraft: 'clear', box: capture.includes('ours') ? 'own' : 'empty' }),
+      nextKey: (capture, text) => {
+        t.asked.push(capture); t.onAsk?.()
+        return text !== 'the ask' ? null : capture.includes('row') ? 'alt-m' : capture.includes('ours') ? 'enter' : null
+      } }) })
+  const terminal = {
+    validateTerminal: async () => true,
+    captureTerminal: vi.fn(async () => {
+      if (enteredAt === null) return 'before'
+      const look = shown[Math.min(t.looks.length, shown.length - 1)]!
+      // No two looks are one string, so that what was read and what was asked are told apart.
+      const capture = look && `${look} #${t.looks.length + 1}`
+      t.looks.push(capture); t.onLook?.()
+      return capture
+    }),
+    submitTerminalAction: vi.fn(async (_id: string, text: string, options?: SubmitOptions): Promise<TerminalActionResult> => {
+      t.typed.push(text)
+      const why = await options?.beforeEnter?.()
+      if (why) return terminalEnterWithheld(why)
+      t.typed.push('Enter'); enteredAt = Date.now()
+      return submitted
+    }),
+    keyTerminalAction: vi.fn(async (_id: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
+      // The pane's lease is waited for, then [allowed] is asked, as terminals/control.ts does.
+      await Promise.resolve(); t.leased?.()
+      if (allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+      if (t.keyResult.dispatch !== 'not_started') t.keys.push(`${key} at ${since()}`)
+      return t.keyResult
+    }),
+  }
+  const screens = createScreens({ handles: () => false, transport: { read: vi.fn() }, resolve, inline: (_engine, capture) => capture?.includes('unread')
+    ? undefined : { pane: { idle }, messageHold: capture?.match(/\w+_(?:open|hidden)/)?.[0] ?? null, teamHold: null } as never })
+  const readScreen: InputDeps['readScreen'] = async (session, capture) => {
+    if (enteredAt !== null) { t.read.push(capture); t.onRead?.() }
+    return screens.read(session, capture)
+  }
+  const run = { submission, resolve, readScreen, terminal: terminal as unknown as InputDeps['terminal'] }
+  const left = new LeftInBox(run)
+  const write = messageWriter(run, left)
+  /** Sends one message and gives a minute for anything that would still come after it: its answer, and when that came. */
+  const send = async (message = 'the ask') => {
+    let ended = 0
+    const written = write('h1', message).then((result) => { ended = enteredAt === null ? 0 : since(); return result })
+    await vi.advanceTimersByTimeAsync(60_000)
+    return { result: await written, ended }
+  }
+  return { t, left, run, write, send }
+}
+
+describe('the key an engine names after a message\'s Enter', () => {
+  const said = (to: 'log' | 'warn') => vi.mocked(console[to]).mock.calls.map(([line]) => String(line)).filter((line) => line.includes('next key'))
+  beforeEach(() => { vi.useFakeTimers(); for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {}) })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  const ours = ['ours', 'ours', 'ours', 'ours']
+  it.each<[string, { shown: string[]; idle?: boolean }, { keys: string[]; looks: number; ended: number; left?: true }]>([
+    ['presses it at once on the row, and looks no more', { shown: ['row'] }, { keys: ['M-m at 0'], looks: 1, ended: 0 }],
+    ['looks again for a row drawn late', { shown: ['empty', 'empty', 'row'] }, { keys: ['M-m at 200'], looks: 3, ended: 200 }],
+    ['presses it on a row under a list of suggestions, which holds nothing', { shown: ['row popup_open'] }, { keys: ['M-m at 0'], looks: 1, ended: 0 }],
+    ['looks for 0.3 s when no row comes, and presses nothing', { shown: ['empty'] }, { keys: [], looks: 4, ended: 300 }],
+    ['presses nothing once the turn ended and took the message, no row left', { shown: ['ours', 'empty'] }, { keys: [], looks: 4, ended: 300 }],
+    ['presses it once when the turn ends after the row was read', { shown: ['row', 'empty'] }, { keys: ['M-m at 0'], looks: 1, ended: 0 }],
+    ['presses nothing over what the person types', { shown: ['ours', 'theirs'] }, { keys: [], looks: 4, ended: 300 }],
+    ['looks once at an agent idle before the message, its box empty', { idle: true, shown: ['empty'] }, { keys: [], looks: 1, ended: 0 }],
+    // The Enter it has, drawn late: no second one.
+    ['presses nothing when an idle agent draws its Enter late', { idle: true, shown: ['ours', 'empty'] }, { keys: [], looks: 2, ended: 100 }],
+    ['takes a pane not read as no answer from an idle agent', { idle: true, shown: ['unread', 'ours', 'empty'] }, { keys: [], looks: 3, ended: 200 }],
+    ['presses a second Enter only at the last look, then looks for its row', { shown: [...ours, 'row'] }, { keys: ['Enter at 300', 'M-m at 300'], looks: 5, ended: 300 }],
+    ['looks 0.3 s more for the second Enter\'s row, drawn late', { shown: [...ours, 'ours', 'empty', 'row'] }, { keys: ['Enter at 300', 'M-m at 500'], looks: 7, ended: 500 }],
+    ['ends at once when the second Enter sent an idle agent\'s message', { idle: true, shown: [...ours, 'empty'] }, { keys: ['Enter at 300'], looks: 5, ended: 300 }],
+    ['never presses a third key, and keeps the words still in the box', { shown: ours }, { keys: ['Enter at 300'], looks: 8, ended: 600, left: true }],
+    // Last read in the box, and no look since says otherwise; an Enter goes only on a screen just read.
+    ['keeps the words in a box it can no longer read, pressing nothing', { shown: ['ours', 'unread'] }, { keys: [], looks: 4, ended: 300, left: true }],
+  ])('%s', async (_what, { shown, idle }, { keys, looks, ended, left }) => {
+    const a = afterEnter(shown, { idle })
+    expect(await a.send()).toEqual({ result: ok, ended })
+    expect(a.t.typed).toEqual(['the ask', 'Enter'])
+    expect(a.t.keys).toEqual(keys)
+    expect(a.t.looks).toHaveLength(looks)
+    expect([a.left.has('h1'), a.left.entered('h1'), a.left.stopped('h1')]).toEqual([left === true, left === true, false])
+    // One line a message: which keys, how many looks and how long, and nothing of the message or the screen.
+    expect(said('log')).toEqual([`[inject] h1 next key · ${keys.map((key) => key.startsWith('M-m') ? 'alt-m' : 'enter').join(' ') || 'none'} · looks=${looks} · ${ended} ms`])
+    expect(said('warn')).toEqual([])
+  })
+
+  it('reads what is open and asks the engine from one capture, at every look', async () => {
+    const a = afterEnter(['empty', 'empty', 'empty', 'ours', 'empty', 'row'])
+    await a.send()
+    expect(a.t.keys).toEqual(['Enter at 300', 'M-m at 400'])
+    expect(a.t.looks).toEqual(['empty #1', 'empty #2', 'empty #3', 'ours #4', 'empty #5', 'row #6'])
+    expect(a.t.read).toEqual(a.t.looks)
+    expect(a.t.asked).toEqual(a.t.looks)
+  })
+
+  // Opened between the row and the key, the row still on screen above it: the engine, which would name its key, is not asked.
+  it.each(['question_open', 'permission_open', 'menu_open', 'prompt_hidden', 'unread'])('presses nothing into a pane with %s, and presses once it is gone', async (hold) => {
+    const held = afterEnter([`row ${hold}`])
+    expect(await held.send()).toEqual({ result: ok, ended: 300 })
+    expect(held.t).toMatchObject({ keys: [], asked: [] })
+    expect(held.t.looks).toHaveLength(4)
+    const second = afterEnter([`ours ${hold}`])
+    await second.send()
+    expect(second.t).toMatchObject({ keys: [], asked: [] })
+    const closed = afterEnter([`row ${hold}`, `row ${hold}`, 'row'])
+    expect(await closed.send()).toEqual({ result: ok, ended: 200 })
+    expect(closed.t).toMatchObject({ keys: ['M-m at 200'], asked: ['row #3'] })
+  })
+
+  it('presses nothing behind a Stop: before a look, as the engine answers, or while the key waits for its lease', async () => {
+    const before = afterEnter(['empty', 'row'])
+    before.t.onLook = () => { setTimeout(() => before.left.stop('h1'), 50) }
+    expect(await before.send()).toEqual({ result: ok, ended: 100 })
+    expect(before.t).toMatchObject({ keys: [], looks: ['empty #1'] })
+    expect(before.left.has('h1')).toBe(false)
+    for (const at of ['onAsk', 'leased'] as const) {
+      const a = afterEnter(['row'])
+      a.t[at] = () => a.left.stop('h1')
+      expect(await a.send(), at).toEqual({ result: ok, ended: 0 })
+      expect(a.t, at).toMatchObject({ keys: [], looks: ['row #1'] })
+    }
+  })
+
+  it('leaves words a Stop found in the box unsent, by the next message too', async () => {
+    const a = afterEnter(['ours'])
+    a.t.leased = () => a.left.stop('h1')
+    expect(await a.send()).toEqual({ result: ok, ended: 300 })
+    expect(a.t.keys).toEqual([])
+    expect(a.left.stopped('h1')).toBe(true)
+    expect((await a.send('the next')).result).toMatchObject({ dispatch: 'not_started', reason: LEFT_UNSURE })
+    expect(a.t).toMatchObject({ keys: [], typed: ['the ask', 'Enter'] })
+  })
+
+  it('presses nothing for an agent gone or under another process, its row changed in place, or a lease refused', async () => {
+    const gone = afterEnter([null])
+    gone.t.onLook = () => { gone.t.session = undefined }
+    expect(await gone.send()).toEqual({ result: ok, ended: 300 })
+    expect(gone.t).toMatchObject({ keys: [], read: [], asked: [] })
+
+    const another = afterEnter(['row'])
+    another.t.onLook = () => { another.t.session!.processIdentity = { pid: 2, startMarker: 'two' } as ProcessIdentity }
+    expect(await another.send()).toEqual({ result: ok, ended: 300 })
+    expect(another.t).toMatchObject({ keys: [], asked: [] })
+
+    // Under another as the engine answers: what it said of the screen before is not an answer any more.
+    const meanwhile = afterEnter(['row'])
+    meanwhile.t.onAsk = () => { meanwhile.t.session!.processIdentity = { pid: 2, startMarker: 'two' } as ProcessIdentity }
+    expect(await meanwhile.send()).toEqual({ result: ok, ended: 300 })
+    expect(meanwhile.t).toMatchObject({ keys: [], asked: ['row #1'] })
+
+    const refused = afterEnter(['row'])
+    refused.t.keyResult = terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    expect(await refused.send()).toEqual({ result: ok, ended: 0 })
+    expect(refused.t).toMatchObject({ keys: [], looks: ['row #1'] })
+    expect(refused.left.has('h1')).toBe(false)
+    expect(said('log').at(-1)).toBe('[inject] h1 next key · none · looks=1 · 0 ms')
+  })
+
+  it('presses it for a message typed while its engine started, whose first conversation was bound since', async () => {
+    const a = afterEnter(['row'], { session: { sessionId: '', boundAt: null, launch: { state: 'ready' }, processIdentity: null } })
+    a.t.onLook = () => { a.t.session = { ...a.t.session!, launch: undefined, sessionId: 's9', boundAt: 2 } }
+    expect(await a.send()).toEqual({ result: ok, ended: 0 })
+    expect(a.t.keys).toEqual(['M-m at 0'])
+  })
+
+  it.each([
+    ['refused, it is not pressed again, and the words are kept', terminalActionRejected('no'), { keys: ['Enter at 300'], looks: 4, ended: 300 }],
+    ['one that may have gone in is looked at, not pressed again', terminalActionPossiblyExecuted('timed out'), { keys: ['Enter at 300'], looks: 8, ended: 600 }],
+  ])('a second Enter the terminal does not take: %s', async (_what, keyResult, { keys, looks, ended }) => {
+    const a = afterEnter(['ours'])
+    a.t.keyResult = keyResult
+    expect(await a.send()).toEqual({ result: ok, ended })
+    expect(a.t.keys).toEqual(keys)
+    expect(a.t.looks).toHaveLength(looks)
+    expect(a.left.entered('h1')).toBe(true)
+  })
+
+  // Read as a failed write, the message would be sent a second time.
+  it.each([['the capture', 'onLook'], ['the reading', 'onRead'], ['the key', 'leased']] as const)('answers for the message as written when %s throws after its Enter, and logs the kind alone', async (_what, at) => {
+    const a = afterEnter(['row'])
+    a.t[at] = () => { throw Object.assign(new Error('the ask, row #1'), { code: 'EPIPE' }) }
+    expect(await a.send()).toEqual({ result: ok, ended: 0 })
+    expect(a.t).toMatchObject({ typed: ['the ask', 'Enter'], keys: [] })
+    expect(said('warn')).toEqual(['[inject] h1 next key failed · EPIPE'])
+  })
+
+  it('does not look when the policy names no key after an Enter, or the message\'s Enter was not pressed', async () => {
+    const { keyAfterEnter: _asked, ...never } = ASKS
+    const cases: Array<[string, Parameters<typeof afterEnter>[1], TerminalActionResult]> = [
+      ['a policy without it', { policy: never }, ok],
+      ['no policy', { policy: null as never }, ok],
+      ['a submit refused', { submitted: terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }, terminalActionNotStarted(TERMINAL_LEASE_REFUSED)],
+      ['one that may have been pressed', { submitted: terminalActionPossiblyExecuted('timed out') }, terminalActionPossiblyExecuted('timed out')],
+    ]
+    for (const [name, over, result] of cases) {
+      const a = afterEnter(['row'], over)
+      expect(await a.send(), name).toEqual({ result, ended: 0 })
+      expect(a.t, name).toMatchObject({ keys: [], looks: [], asked: [] })
+      expect(said('log'), name).toEqual([])
+    }
+    // Withheld: a dialog opened as it was typed.
+    const withheld = afterEnter(['row'])
+    let captures = 0
+    withheld.run.terminal.captureTerminal = async () => ++captures === 1 ? 'before' : 'row permission_open'
+    const written = messageWriter(withheld.run, withheld.left)('h1', 'the ask')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await written).toEqual(terminalEnterWithheld('permission_open'))
+    expect(captures).toBe(2)
+    expect(withheld.t).toMatchObject({ typed: ['the ask'], keys: [], asked: [] })
+  })
+
+  it.each([
+    ['a1', '✻ Pondering… (12s · esc to interrupt)\n\n────────────\n❯ \n────────────\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt\n'],
+    ['cx', '◦ Working (5s • esc to interrupt)\n\n\u001b[1m›\u001b[0m \u001b[2mAsk Codex to do anything\u001b[0m\n\n  100% context left'],
+  ])('costs the engine of %s nothing: read before the paste and before its Enter alone, answered as its Enter is pressed', async (id, pane) => {
+    const nextKey = vi.fn(inlineSubmission.nextKey)
+    const run = deps({ submission: { ...inlineSubmission, nextKey } })
+    run.setPane(pane)
+    let enteredAt = -1
+    vi.mocked(run.deps.terminal.submitTerminalAction).mockImplementation(async (_id, _text, options) => {
+      await options!.beforeEnter!()
+      enteredAt = Date.now()
+      return ok
+    })
+    let endedAt = -2
+    const written = messageWriter(run.deps, new LeftInBox(run.deps))(id, 'the ask').then((result) => { endedAt = Date.now(); return result })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await written).toBe(ok)
+    expect(endedAt).toBe(enteredAt)
+    expect(run.deps.terminal.captureTerminal).toHaveBeenCalledTimes(2)
+    expect(run.deps.terminal.keyTerminalAction).not.toHaveBeenCalled()
+    expect(nextKey).not.toHaveBeenCalled()
+    expect(said('log')).toEqual([])
+  })
 })
 
 describe('keys a client presses (agent_keys)', () => {
@@ -1282,6 +1558,20 @@ describe('keys a client presses (agent_keys)', () => {
     expect(await pressed).toEqual({ ok: true, pressed: 3 })
     await retry
     expect(writes).toEqual(['h1 message: paste', 'h1 message: Enter', 'h1 C-c', 'h1 Down', 'h1 Enter', 'h1 retry: Enter'])
+  })
+
+  it('waits for the key an engine names after a message\'s Enter too, pressed in that message\'s write', async () => {
+    vi.useFakeTimers()
+    const lock = paneLock(), a = afterEnter(['empty', 'empty', 'row'])
+    const t = door({ lock, writes: a.t.keys })
+    const written = lock.legacyWrite('h1', () => a.write('h1', 'the ask'))
+    await vi.advanceTimersByTimeAsync(50)
+    expect(a.t.typed).toEqual(['the ask', 'Enter'])
+    const pressed = t.ask({ agentId: 'h1', keys: ['Down', 'Enter'] })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(await written).toBe(ok)
+    expect(await pressed).toEqual({ ok: true, pressed: 2 })
+    expect(a.t.keys).toEqual(['M-m at 200', 'h1 Down', 'h1 Enter'])
   })
 
   it('answers PANE_BUSY while a caller holds the pane (a question being answered, a picker), pressing nothing', async () => {

@@ -15,14 +15,18 @@ const screens = {
 }
 const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n')
 
-/** An agent whose box is what is typed into it: an Enter sends it, as an engine's does. */
-function agent(engine: 'claude' | 'codex') {
+/** An agent whose box is what is typed into it: an Enter sends it, as an engine's does. [asks]: its engine names the key after a
+ *  message's Enter, another Enter while the message is in its box. */
+function agent(engine: 'claude' | 'codex', asks = false) {
   const t = { box: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[],
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
     enterLease: true, deaf: false, leased: undefined as (() => void) | undefined }
   const press = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
+  const submission: InputDeps['submission'] = !asks ? inlineSubmission : { ...inlineSubmission,
+    policy: (name) => ({ ...inlineSubmission.policy(name)!, keyAfterEnter: true }),
+    nextKey: async (session, capture, text) => (await inlineSubmission.read(session, capture, text))?.box === 'own' ? 'enter' : null }
   const deps = {
-    readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
+    readScreen: readInlineScreen, submission, resolve: () => t.session,
     terminal: {
       validateTerminal: async () => true,
       captureTerminal: async () => !t.readable ? null : t.dialog ?? screens[engine](...t.box.split('\n')),
@@ -72,6 +76,39 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.t).toMatchObject({ box: '', sent: ['the first ask'] })
     expect(await a.write('a1', 'the second ask')).toEqual(ok)
     expect(a.t.sent).toEqual(['the first ask', 'the second ask'])
+  })
+
+  const stands = async (stopped: boolean) => {
+    vi.useFakeTimers()
+    try {
+      const a = agent(engine, true)
+      a.t.deaf = true
+      if (stopped) a.t.leased = () => a.left.stop('a1')
+      const written = a.write('a1', 'the first ask')
+      await vi.advanceTimersByTimeAsync(10_000)
+      // Written all the same: its Enter was pressed, and what is still in the box is finished or let go here.
+      expect(await written).toEqual(ok)
+      expect(a.t).toMatchObject({ box: 'the first ask', sent: [], keys: stopped ? [] : ['Enter'] })
+      a.t.deaf = false; a.t.leased = undefined
+      return a
+    } finally { vi.useRealTimers() }
+  }
+
+  it('keeps one whose second Enter was not taken either, sent once, alone, before the next message', async () => {
+    const a = await stands(false)
+    expect(a.left.entered('a1')).toBe(true)
+    expect(await a.write('a1', 'the second ask')).toMatchObject({ dispatch: 'not_started', reason: LEFT_IN_BOX })
+    expect(a.t).toMatchObject({ box: '', sent: ['the first ask'] })
+    expect(await a.write('a1', 'the second ask')).toEqual(ok)
+    expect(a.t.sent).toEqual(['the first ask', 'the second ask'])
+    expect(a.left.has('a1')).toBe(false)
+  })
+
+  it('never sends one a Stop came for before its second Enter', async () => {
+    const a = await stands(true)
+    expect(a.left.stopped('a1')).toBe(true)
+    expect(await a.write('a1', 'the second ask')).toMatchObject({ reason: LEFT_UNSURE })
+    expect(a.t).toMatchObject({ box: 'the first ask', sent: [], keys: [] })
   })
 
   it('waits for a dialog to close, pressing nothing into it', async () => {
