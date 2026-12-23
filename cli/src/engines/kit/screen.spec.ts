@@ -94,6 +94,18 @@ describe('Claude Code', () => {
     expect(claude.inspect(running.join('\n')).busy).toBe(true)
     expect(claude.inspect(ended.join('\n')).busy).toBe(false)
   })
+  // Claude Code 2.1.357's agent list under the prompt, a row selected with Down (the real run): the selected row's `❯` is
+  // at the edge, as the prompt's is.
+  const selected = (above: string, footer: string) => [above, '', RULE80, '❯', RULE80, footer,
+    "  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and re…", '  ● main',
+    '❯ ◯ general-purpose  Count to three                                         8s']
+  it('the real run: a row selected in the agent list under the prompt, while the sub-agent runs, is work', () => {
+    expect(claude.inspect(['● I wait for it.', '', ...selected('✻ Waiting for 1 background agent to finish',
+      '  enter to view · x to stop')].join('\n')).busy).toBe(true)
+  })
+  it('a count under the prompt is work with a row selected in a list below it', () => {
+    expect(claude.inspect([said('I wait for it.'), ...selected('', '  ⏸ manual mode on · 2 background tasks')].join('\n')).busy).toBe(true)
+  })
   // PM's point 4: where no prompt can be found, the screen can't be told, so the words still make it busy.
   it('with no prompt on the screen, the words still make it busy', () => {
     expect(claude.inspect([said('I ended the 2 background tasks.'), '', DONE].join('\n')).busy).toBe(true)
