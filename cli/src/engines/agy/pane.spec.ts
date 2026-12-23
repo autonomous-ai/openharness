@@ -132,6 +132,27 @@ describe('an idle agy', () => {
     expect(legacyScreen('agy', fixture('idle-after-turn-110x32'))).toMatchObject({ busy: false, activity: null })
   })
 
+  // Both made from a capture, by agy's own changelog: an opt-in setting writes the context used into the box's bottom rule,
+  // and the tray holds subagents and swarms as well as tasks.
+  it.each([' ctx 42% ', ' ctx 420k/1M '])('takes a message with the context used in its box\'s bottom rule (%s)', (used) => {
+    const gauge = (name: string) => redrawn(fixture(name), (rows, at) => {
+      const bottom = at(/^─+$/)
+      rows[bottom] = rows[bottom].replace(new RegExp(`─{${used.length + 2}}(?=[^─]*$)`), `${used}──`)
+      expect(plain(rows[bottom])).toBe(`${'─'.repeat(108 - used.length)}${used}──`)
+    })
+    expect(read(gauge('idle-after-turn-110x32'))).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
+    expect(read(gauge('draft-two-lines-110x32'))).toEqual({ pane: DRAFT, teamHold: 'team_waiting_draft', messageHold: null })
+    expect(read(gauge('idle-background-110x32'))).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
+  })
+
+  it.each(['  ● reviewer (Gemini 4 Neon) Generating', '  Swarm(tidy up) one post Done'])('takes a message over a tray that holds more than tasks (%s)', (row) => {
+    for (const besideTask of [true, false]) {
+      const screen = redrawn(fixture('idle-background-110x32'), (rows, at) => { rows.splice(at(/^ {2}● \[/), besideTask ? 0 : 1, row) })
+      expect(read(screen)).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
+      expect(legacyScreen('agy', screen)).toMatchObject({ busy: true, activity: { indicator: expect.stringContaining(row.trim()) } })
+    }
+  })
+
   // The capture's placeholder, in the colours other themes draw it in.
   it.each(['38;5;66', '38;5;109', '38;5;103', '38:5:66'])('reads its placeholder in a theme\'s colour (%s)', (colour) => {
     expect(read(redrawn(fixture('idle-plan-110x32'), (rows, at) => {
