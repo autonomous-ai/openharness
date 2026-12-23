@@ -745,8 +745,9 @@ describe('the account an agent is on', () => {
       expect(await on(service)).toEqual({ error: 'NOT_ANSWERING' })
       expect(await on(service, 'a2')).toEqual({ agentId: 'a2', account: idOf('claude default') })
     } finally { await answers() }
-    // The start's look at each account's history can meet that disk too, at its own time (folders.ts).
-    expect(logged.filter((line) => !line.includes(' setup '))).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
+    // The start's look at each account's history can meet that disk too, at its own time (folders.ts). That it was given up on
+    // is another line, of whichever asked it.
+    expect(logged.filter((line) => !line.includes(' setup ') && !line.includes('disk given up on'))).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
     expect(await on(service)).toEqual({ agentId: 'a1', account: idOf('work') })
   }, 15_000)
 
