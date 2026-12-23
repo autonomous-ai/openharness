@@ -446,6 +446,55 @@ void main() {
     await page.close();
   });
 
+  // #6018: Claude Code 2.1.357 ends its menu in another row, or draws two or four. It is known by its question and its
+  // first two rows, and Wait names every row as it was read; no row after the first two is ever offered here.
+  testWidgets("Wait with Claude Code's menu of usage credits open", (
+    tester,
+  ) async {
+    for (final rows in [
+      [...limitMenuRows.take(2), 'Switch to usage credits'],
+      [...limitMenuRows.take(2), 'Add funds to continue with usage credits'],
+      [...limitMenuRows.take(2)],
+      [
+        ...limitMenuRows.take(2),
+        'Switch to usage credits',
+        'Upgrade your plan',
+      ],
+    ]) {
+      final page = _Page(tester);
+      await page.open(choiceState);
+      await page.app.limitMenu(rows: rows);
+      await frames(tester);
+      expect(page.shown, endsWith('| Switch to Work | Wait'), reason: '$rows');
+      await page.tap('Wait');
+      expect(page.sent.single, {
+        'agentId': 'b',
+        'stop': 'stop-1',
+        'action': 'wait',
+        'menu': rows,
+      });
+      await page.close();
+    }
+  });
+
+  testWidgets(
+    "an agent's own question that only looks like the menu is Not now",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open(choiceState);
+      await page.app.limitMenu(
+        rows: const [
+          'Stop and wait for the build to finish',
+          'Wait here, then continue automatically once it passes',
+          'Switch to usage credits',
+        ],
+      );
+      await frames(tester);
+      expect(page.shown, endsWith('| Switch to Work | Not now'));
+      await page.close();
+    },
+  );
+
   testWidgets(
     'the press decides: an offer that changes under the finger goes nowhere',
     (tester) async {

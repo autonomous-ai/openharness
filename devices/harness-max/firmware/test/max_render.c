@@ -192,7 +192,7 @@ static const char *needs(const char *name)
     ht_need_t menu = need("u1", "firmware-pro", "claude", HT_NEED_PANE, HT_NEED_PICK, "",
                           "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
     menu.age_s = 1800;
-    static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+    static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Use credits"};
     for (int i = 0; i < 3; i++) {
         menu.opt[i].key = (uint8_t)i;
         strcpy(menu.opt[i].label, labels[i]);
@@ -207,7 +207,7 @@ static const char *needs(const char *name)
     else max_feed_needs(&f, &fix, 1, T_TAKE);
     if (!max_feed_card_tick(&f, T_TAKE)) return "the card did not take the glass";
     if (!strcmp(name, "card-kn") && !max_feed_card_turn(&f, +1, T_PRESS)) return "no second page";
-    if (menu_card && strcmp(name, "card-menu")) {   // a pick (Upgrade's for its line, else Wait), then its Send
+    if (menu_card && strcmp(name, "card-menu")) {   // a pick (the last choice's for its line, else Wait), then its Send
         const bool upgrade = !strcmp(name, "card-menu-upgrade");
         if (!max_feed_card_pick(&f, "u1", upgrade ? HT_PICK_UPGRADE : HT_PICK_WAIT, T_PRESS)) return "nothing picked";
         pod_out_t out;
@@ -216,7 +216,7 @@ static const char *needs(const char *name)
             return "the Send did not go out";
         if (strcmp(name, "card-menu-picked")) max_feed_pick_sent(&f, "u1", true);   // its frame went
         if (upgrade || !strcmp(name, "card-menu-closed")) {   // the list that answers it
-            strcpy(menu.text, upgrade ? "Upgrade on your computer." : "Not sent: the menu closed on your computer.");
+            strcpy(menu.text, upgrade ? "Choose on your computer." : "Not sent: the menu closed on your computer.");
             max_feed_needs(&f, &menu, 1, T_PRESS + 1000);
         }
     }

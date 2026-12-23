@@ -4018,6 +4018,10 @@ describe('cableQuestionFor a dialog (#5479)', () => {
     expect(cableQuestionFor(frame({ dialog }))).toBeNull()
   })
 
+  it('takes nothing for Codex\'s update prompt, which the apps alone say (#6016)', () => {
+    expect(cableQuestionFor(frame({ dialog: 'update' }))).toBeNull()
+  })
+
   it('a question has no dialog key', () => {
     expect(cableQuestionFor(frame({}))).not.toHaveProperty('dialog')
   })

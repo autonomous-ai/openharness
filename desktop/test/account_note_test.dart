@@ -445,6 +445,29 @@ void main() {
     },
   );
 
+  // #6018: Claude Code 2.1.357 ends its menu in another row, or draws two or four. It is known by its question and its
+  // first two rows, and Wait names every row as it was read; no row after the first two is ever offered here.
+  testWidgets(
+    "with Claude Code's menu of usage credits open it is Wait, and its answer names that menu's rows",
+    (tester) async {
+      for (final rows in [
+        [..._menu.take(2), 'Switch to usage credits'],
+        [..._menu.take(2), 'Add funds to continue with usage credits'],
+        [..._menu.take(2)],
+        [..._menu.take(2), 'Switch to usage credits', 'Upgrade your plan'],
+      ]) {
+        final pane = _Pane(tester);
+        await pane.open(_choice());
+        await pane.asks(rows);
+        expect(pane.buttons, ['Switch to Work', 'Wait'], reason: '$rows');
+        await pane.tap('Wait');
+        expect(pane.computer.switches, [
+          {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait', 'menu': rows},
+        ]);
+      }
+    },
+  );
+
   testWidgets('with any other question open it is Not now', (tester) async {
     final pane = _Pane(tester);
     await pane.open(_choice());
@@ -453,6 +476,17 @@ void main() {
       (_menuAsks, [_menu[0], 'Buy more', _menu[2]]),
       (_menuAsks, [_menu[0], _menu[2]]),
       ('Which one?', _menu),
+      // An agent's own question that only looks like it (#6018).
+      (
+        _menuAsks,
+        [
+          'Stop and wait for the build to finish',
+          'Wait here, then continue automatically once it passes',
+          'Switch to usage credits',
+        ],
+      ),
+      (_menuAsks, [_menu[1], _menu[0], 'Switch to usage credits']),
+      (_menuAsks, [_menu[0]]),
     ]) {
       await pane.asks(rows, q: q);
       expect(pane.buttons, ['Switch to Work', 'Not now'], reason: '$rows');

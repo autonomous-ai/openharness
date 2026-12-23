@@ -12,7 +12,7 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import type { SessionFiles } from './copy.js'
-import type { Look, Restarted } from './coreDoor.js'
+import { createCoreDoor, type Look, type Restarted } from './coreDoor.js'
 import { stopIn } from './stops.js'
 import { createAccountStore, type AccountStore } from './store.js'
 import { moveStoppedToDefault } from './stoppedToDefault.js'
@@ -1931,6 +1931,56 @@ describe("an agent that waits on the person's answer is none at work (#6023)", (
       expect([menusLogged(), menus]).toEqual([0, 0])
       switcher.cancel('agent-1')
     })
+  })
+})
+
+// #6018: at its limit Claude Code 2.1.357 draws its menu with another last row, and an account's switch was refused `busy`
+// behind it. The door closes it as the core's line has it (coreDoor.ts), by its first row alone.
+describe("Claude Code's limit menu of usage credits", () => {
+  const STOP_ROW = 'Stop and wait for limit to reset'
+  const MENUS: Array<[string, string[]]> = [
+    ["#6018's pane", [STOP_ROW, 'Wait here, then continue automatically at Dec 26 at 8am', 'Switch to usage credits']],
+    ['2.1.357 out of usage credits', [STOP_ROW, 'Wait here, then continue automatically at Dec 26 at 8am',
+      'Add funds to continue with usage credits']],
+  ]
+  /** The answers the core was asked to type into the agent's pane. */
+  let typed: unknown[]
+  /** The menu of [rows] in the agent's pane, as the core tells a line that opens; its answer closes it. */
+  const drawn = (rows: string[]): void => {
+    typed = []
+    const MENU: Look = { state: 'asks', dialog: null, commands: 0 }
+    does(MENU)
+    const { closeLimitMenu } = createCoreDoor(async (asked) => {
+      const asks = agents.get('agent-1')!.doing === MENU
+      if (asks) asked?.('agent-1', { requestId: 'q_1', questions: [{ key: 'What do you want to do?', q: 'What do you want to do?', options: rows, multi: false }] })
+      return { machineId: 'm1', close: () => {}, request: async (type: string, payload?: Record<string, unknown>) => {
+        if (type === 'agent_close') return { activity: agents.get('agent-1')!.doing === MENU ? 'needs_input' : 'idle' }
+        typed.push((payload as { answers?: unknown }).answers)
+        does(IDLE)
+        return { ok: true }
+      } }
+    })
+    vi.spyOn(door, 'closeLimitMenu').mockImplementation(async (row) => { did.calls.push('closeLimitMenu'); return closeLimitMenu(row) })
+  }
+
+  it.each(MENUS)('with automatic switching (%s): it moves by itself, the menu closed by its first row, and is told to go on', async (_, rows) => {
+    await start('b')
+    agent()
+    drawn(rows)
+    expect(await switched({ by: 'auto' })).toBe('done')
+    expect(typed).toEqual([{ 'What do you want to do?': STOP_ROW }])
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+    expect(said).toEqual([{ agentId: 'agent-1', text: MESSAGE, inputId: expect.any(String) }])
+  })
+
+  it.each(MENUS)('by hand (%s): it moves at once, the menu closed by its first row', async (_, rows) => {
+    await start('b')
+    agent()
+    drawn(rows)
+    expect(await switched()).toBe('done')
+    expect(typed).toEqual([{ 'What do you want to do?': STOP_ROW }])
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+    expect(said).toEqual([{ agentId: 'agent-1', text: MESSAGE, inputId: expect.any(String) }])
   })
 })
 

@@ -12,7 +12,7 @@ import { screenFor } from '../../engines/screens.js'
 import { commandOf } from '../../lib/processTable.js'
 import { BACK_OFF_MIN } from '../../lib/questionController.js'
 import type { RunningProcess } from '../../lib/sessionSearch/externals/types.js'
-import { dialogLine, isPersonDialog } from '../dialogLines.js'
+import { dialogLine, dialTakes, isPersonDialog } from '../dialogLines.js'
 import type { Pane } from './adapter.js'
 import { type DialogCandidate, dialogCandidates, listedHold } from './dialogCandidates.js'
 import { UNKNOWN_APP } from './hostDetect.js'
@@ -404,7 +404,8 @@ export class DialogLook implements HostSource {
   }
 
   /** A read's dialog: one with a line rings once, under a request id of its own, and is read every look; a kind no line
-   *  names (one a screen reader adds before dialogLines.ts does) rings nothing and is said once. */
+   *  names (one a screen reader adds before dialogLines.ts does) rings nothing and is said once. One the dial does not
+   *  take has no row, and is read every look as well, so the dialog after it rings at the next. */
   private seen(r: DialogRecord, kind: PersonDialog | null | undefined, start: number): void {
     const host = r.of === 'herdr' ? 'herdr' : r.terminal!.host
     if (kind === undefined) this.say(r, host, 'not read')
@@ -416,6 +417,10 @@ export class DialogLook implements HostSource {
     }
     r.misses = 0
     r.dueAt = start
+    if (!dialTakes(kind)) {
+      this.closeRow(r, 'read')
+      return
+    }
     if (r.row?.kind === kind) return
     r.shown++
     r.row = { kind, requestId: `${r.agentId}:${kind}:${r.shown}`, at: this.deps.now() }

@@ -11,3 +11,9 @@ export function dialogLine(kind: PersonDialog): string {
 export function isPersonDialog(value: unknown): value is PersonDialog {
   return typeof value === 'string' && Object.hasOwn(DIALOG_LINES, value)
 }
+
+/** Whether the dial tells of [kind]: the one rule for a Harness pane and a person's own terminal (#6016). Codex's update
+ *  prompt is not urgent enough for it, so the Desktop, the phone and `harness ps` alone say it. */
+export function dialTakes(kind: PersonDialog): boolean {
+  return kind !== 'update'
+}
