@@ -165,7 +165,8 @@ describe('what agy\'s box holds of a message', () => {
     ['a folded row whose end opens none, a space too many', label('1001 chars'), 'a'.repeat(1000), OTHER],
     ['a folded paste whose end opens the list', fixture('draft-long-110x40'), `${LINES} @sam`, MAYBE],
     ['a folded paste with words behind it', screen('draft-long-110x40', { box: ['> [Pasted text #1 +31 lines] also'] }), LINES, OTHER],
-    ['two rows of it, the box scrolled', screen('draft-42x18', { box: ['> line 2', '  line 3'] }), lines('line 1', 9), MAYBE],
+    // A box that scrolled says so in its first row.
+    ['two rows of it, none said to be over them', screen('draft-42x18', { box: ['> line 2', '  line 3'] }), lines('line 1', 9), OTHER],
     ['two rows, not of it', fixture('draft-two-lines-110x32'), SHORT, OTHER],
     ['it with more typed behind', screen('draft-42x18', { box: [`> ${SHORT} also`] }), SHORT, OTHER],
     ['it with more typed before', screen('draft-42x18', { box: [`> also ${SHORT}`] }), SHORT, OTHER],
@@ -236,11 +237,19 @@ describe('what a box shorter than its text holds of a message', () => {
     expect(holds(tall(9, []), lines('line 1', 9))).toBe('other')
   })
 
-  // Every row agy drew of these, whole, is where the reader has it break: scrolled, so that it is asked.
+  // Each proves a clause of agy's wrapping that no other does. What was typed for each is beside them.
+  const TYPED = Object.entries(JSON.parse(readFileSync(new URL('./__fixtures__/stopped-typed.json', import.meta.url), 'utf8')) as Record<string, string>)
+  it.each(TYPED)('%s: its rows are where agy breaks them', (name, message) => {
+    expect(submission.read(fixture(name), message)).toEqual({ box: 'own', draft: true, nativeDraft: 'pending', composer: true })
+    const fewer = message.split(/(?<=[ ，。])/).slice(12).join('')
+    for (const other of [`one row more\n${message}`, fewer, message.replace(/\S+$/, 'another')]) expect(holds(fixture(name), other)).toBe('other')
+  })
+
+  // Every row agy drew of these, whole: scrolled, so that its breaks are asked.
   it.each([
     ['stopped-wide-110x40', WORDS],
     ['draft-long-row-60x30', 'one long row without a break, '.repeat(24).trim()],
-  ])('%s: a row holds the words that fit in four columns less than the box', (name, message) => {
+  ])('%s: a row holds the words that fit, at another width', (name, message) => {
     for (const above of [1, 5, 9]) expect(holds(scrolled(name, above), message), String(above)).toBe('own')
   })
 
@@ -261,44 +270,44 @@ describe('what a box shorter than its text holds of a message', () => {
     expect(holds(tall(2, ['line 3', 'line 4 @sam']), `${lines('line 1', 4)} @sam`)).toBe('own')
   })
 
-  // 42 columns: 38 for the text.
+  // 42 columns: 39 for the text.
   const FILL = 'one two three four five six seven' // 33 columns
   it.each<[string, string[], string]>([
-    ['a row full to its last column', ['line 2', `${FILL} full`, 'then'], `line 1\nline 2\n${FILL} full then`],
-    ['a word one column too long for it', ['line 2', FILL, 'fulls then'], `line 1\nline 2\n${FILL} fulls then`],
-    ['a line that ends two columns short of the edge', ['line 2', `${FILL} fu`], `line 1\nline 2\n${FILL} fu`],
+    ['a word with its space up to the last column', ['line 2', `${FILL} full`, 'then'], `line 1\nline 2\n${FILL} full then`],
+    ['a word whose space has no column left', ['line 2', FILL, 'fulls then'], `line 1\nline 2\n${FILL} fulls then`],
+    ['a line\'s last word, which needs no space', ['line 2', `${FILL} fulls`], `line 1\nline 2\n${FILL} fulls`],
+    ['a line\'s last word, too long', ['line 2', FILL, 'fuller'], `line 1\nline 2\n${FILL} fuller`],
     ['a blank row', ['line 2', '', 'line 4'], 'line 1\nline 2\n\nline 4'],
-    ['a short line with spaces of its own', ['line 2', '  - two  three'], 'line 1\nline 2\n  - two  three'],
-    ['a short line of wide letters', ['line 2', '请等待部署完成'], 'line 1\nline 2\n请等待部署完成'],
-    // The same rows, whether `·` is drawn on one column or two.
-    ['a letter whose width decides nothing', ['[m1abc234 from Teammate-ab12 · Claude', 'Code]', 'line 3'], 'line 1\n[m1abc234 from Teammate-ab12 · Claude Code]\nline 3'],
-  ])('%s is told for sure', (_, rows, message) => {
+    ['wide spaces, which break and take two columns', ['line 2', `${FILL}　ab`, 'cd　请等待'], `line 1\nline 2\n${FILL}　ab　cd　请等待`],
+    ['a word longer than a row, behind a space', ['', '部'.repeat(19), '部部 then'], `line 1\n ${'部'.repeat(21)} then`],
+    ['a hard space, which does not break', ['line 2', FILL, '10 000 rows'], `line 1\nline 2\n${FILL} 10\u00a0000 rows`],
+  ])('%s', (_, rows, message) => {
     expect(holds(tall(1, rows), message)).toBe('own')
     expect(holds(tall(2, rows), message)).toBe('other')
   })
 
-  it.each<[string, string[], string]>([
-    // Where its cursor stands may take a row more.
-    ['a line that ends on the last column', ['line 2', `${FILL} full`], `line 1\nline 2\n${FILL} full`],
-    ['a line that ends one column short of it, where a space typed behind it would stand', ['line 2', `${FILL} ful`], `line 1\nline 2\n${FILL} ful`],
-    ['a line that ends one column behind it', ['line 2', FILL, 'fulls'], `line 1\nline 2\n${FILL} fulls`],
-    ['a word longer than a row', ['line 2', 'x'.repeat(38), 'xx'], `line 1\nline 2\n${'x'.repeat(40)}`],
-    ['a word with a sign it may break behind', ['line 2', FILL, 'on-off then'], `line 1\nline 2\n${FILL} on-off then`],
-    ['a path', ['line 2', FILL, 'src/lib then'], `line 1\nline 2\n${FILL} src/lib then`],
-    ['two spaces in a line too long for a row', ['line 2', 'one  two three four five six seven', 'eight'], 'line 1\nline 2\none  two three four five six seven eight'],
-    ['a line too long for a row, set in', ['line 2', '  - one two three four five six seven', 'eight'], 'line 1\nline 2\n  - one two three four five six seven eight'],
-    ['wide letters in a line too long for a row', ['line 2', '请等待 请等待 请等待 请等待 请等待', '请等待 请等待'], `line 1\nline 2\n${Array(7).fill('请等待').join(' ')}`],
-    ['a tab', ['line 2', 'line 3'], 'line\t1\nline 2\nline 3'],
-  ])('%s can\'t be told for sure, whatever the count', (_, rows, message) => {
-    for (const above of [1, 2, 9]) expect(holds(tall(above, rows), message), String(above)).toBe('maybe')
-    expect(holds(tall(1, [...rows, 'and mine']), message)).toBe('other')
+  it.each([
+    ['a thin space', 'a\u2009b'], ['a narrow hard space', 'a\u202fb'], ['letters of a script never tried', 'ทดสอบ'], ['another', 'مرحبا'],
+    ['a sign drawn as an emoji or not', '⚠'], ['an emoji newer than the widths known', '🫩'], ['a letter that is not drawn', 'a\u200bb'], ['half a flag', '🇻'],
+  ])('%s in a line longer than a row: not told for sure, whatever the count; in a short one it takes no row more', (_, sign) => {
+    const rows = ['line 2', 'line 3']
+    for (const above of [1, 2, 9]) expect(holds(tall(above, rows), `${FILL} ${sign} then\n${rows.join('\n')}`), String(above)).toBe('maybe')
+    expect(holds(tall(2, rows), `${sign} then\n1\n${rows.join('\n')}`)).toBe('own')
+    expect(holds(tall(2, [...rows, 'and mine']), `${FILL} ${sign} then\n${rows.join('\n')}`)).toBe('other')
   })
 
-  it('28 KB is read in one pass', () => {
+  it('a tab is four spaces, in a box that holds the whole text too', () => {
+    const own = { box: 'own', draft: true, nativeDraft: 'pending', composer: true }
+    expect(submission.read(screen('draft-42x18', { box: ['> if ready:', '      go    on'] }), 'if ready:\n\tgo\ton')).toEqual(own)
+    expect(submission.read(tall(1, ['if ready:', '    go    on']), 'line 1\nif ready:\n\tgo\ton')).toEqual(own)
+  })
+
+  // Far over a pass and under one that begins again at each row.
+  it.each([['28,000 lines', 'một dòng dài hơn một hàng của ô nhập này\n'.repeat(28_000)], ['28 KB in one word', '👩‍💻'.repeat(2_600)]])('%s are read in one pass', (_, message) => {
     const before = process.cpuUsage()
-    holds(tall(700, ['word word']), 'word '.repeat(28 * 1024 / 5))
+    expect(holds(tall(1, [message.slice(-10).trim()]), message)).toBe('other')
     const { user, system } = process.cpuUsage(before)
-    expect((user + system) / 1_000).toBeLessThan(200)
+    expect((user + system) / 1_000).toBeLessThan(5_000)
   })
 })
 
