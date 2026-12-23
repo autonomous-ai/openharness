@@ -178,7 +178,9 @@ export function createLaunchHelpers({ authority, prepareApiTools, launchOverride
    */
   const askRunning = async (session: RegisteredSession, launch?: Pick<LaunchOverrides, 'gridLaunchRecord'>): Promise<RestartAnswer | null> => {
     const { engine, sessionId, transcriptPath } = session
-    if (!readerEngine(engine) || !runningHosted(engine) || !sessionId || !transcriptPath || session.gridLaunch || launch?.gridLaunchRecord) return null
+    if (!readerEngine(engine) || !runningHosted(engine) || !sessionId || !transcriptPath) return null
+    // On grid as retarget counts it (retarget.ts onGrid): a row with `grid` and no `gridLaunch` runs the grid's model too.
+    if (session.grid || session.gridLaunch || launch?.gridLaunchRecord) return null
     const started = performance.now()
     const took = () => `${Math.round(performance.now() - started)} ms`
     try {
