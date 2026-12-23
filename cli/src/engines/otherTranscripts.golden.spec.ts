@@ -38,6 +38,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { DatabaseLike } from '../lib/sqliteBuiltin.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { AGY_WAIT_WATCH } from './agy/contract.js'
 import { fixtureStore } from '../testing/fixtureStore.js'
 
 const SRC = fileURLToPath(new URL('..', import.meta.url))
@@ -214,7 +215,7 @@ async function loadCore() {
   const { createStoreOf } = await import('../core/transcripts/stores.js')
   const { otherReaderRequests } = await import('./others/readerRequests.js')
   const { createSessionNormalizers } = await import('../core/transcripts/normalizers.js')
-  const { createAgyBackstop } = await import('../core/turns/agyBackstop.js')
+  const { createWaitBackstop } = await import('../core/turns/waitBackstop.js')
   const { createOtherStreams } = await import('../core/engines/otherStreams.js')
   const { createOtherStreams: createWorkerStreams } = await import('./others/streams.js')
   const { otherStreamRequests } = await import('./others/streamRequests.js')
@@ -224,7 +225,7 @@ async function loadCore() {
     JSON.parse(JSON.stringify(await requests[type](JSON.parse(JSON.stringify(payload)), { owner: true, local: true }))) })
   port.connected('engine-others')
   const reading = () => ({ readerFor: port.forEngine, storeOf: createStoreOf(dbs(), hermesDb) })
-  return { createAttach, createIngest, createHistory, createLastTurnReader, createSessionNormalizers, createAgyBackstop, createOtherStreams,
+  return { createAttach, createIngest, createHistory, createLastTurnReader, createSessionNormalizers, createWaitBackstop, createOtherStreams,
     createWorkerStreams, otherStreamRequests, createStoreOf, reading }
 }
 
@@ -466,24 +467,25 @@ describe('the other engines\' conversations, through the core', () => {
       const live = livePath(core, session, '? for shortcuts')
       await live.attach.attachSession(session)
       live.normalizers.stopPollers()
-      // The backstop: a check of the pane, once, with no wait.
-      const backstop = core.createAgyBackstop({
+      // The backstop: two checks of the pane, with no wait.
+      const backstop = core.createWaitBackstop({
         streams: live.streams, bySession: () => session,
-        captureTerminal: async () => '? for shortcuts', drain: async () => {}, emit: (sessionId, events) => { live.out.push(['backstop', sessionId, events]); live.events.push(...events) },
+        captureTerminal: async () => '? for shortcuts', drain: async () => {}, asks: () => false, emit: (sessionId, events) => { live.out.push(['backstop', sessionId, events]); live.events.push(...events) },
       })
       const busy = livePath(core, session, null)
       await busy.attach.attachSession(session)
-      const second = core.createAgyBackstop({
+      const second = core.createWaitBackstop({
         streams: busy.streams, bySession: () => session,
-        captureTerminal: async () => '? for shortcuts', drain: async () => {}, emit: (sessionId, events) => { live.out.push(['backstop', sessionId, events]); live.events.push(...events) },
+        captureTerminal: async () => '? for shortcuts', drain: async () => {}, asks: () => false, emit: (sessionId, events) => { live.out.push(['backstop', sessionId, events]); live.events.push(...events) },
       })
       vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'], now: NOW })
       try {
-        backstop.armAgyIdleWatch(session.sessionId)
-        second.armAgyIdleWatch(session.sessionId)
-        await vi.advanceTimersByTimeAsync(15_000)
-        backstop.clearAgyIdleWatch(session.sessionId)
-        second.clearAgyIdleWatch(session.sessionId)
+        backstop.armWaitWatch(session.sessionId, AGY_WAIT_WATCH)
+        second.armWaitWatch(session.sessionId, AGY_WAIT_WATCH)
+        // Two idle readings in a row, 15 s apart.
+        await vi.advanceTimersByTimeAsync(30_000)
+        backstop.clearWaitWatch(session.sessionId)
+        second.clearWaitWatch(session.sessionId)
       } finally { vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW }) }
       busy.stop()
       await check(`agy idle: ${transcript.id}`, live)
