@@ -42,6 +42,8 @@ describe('an agy that is not idle', () => {
     'draft-long-110x40', 'draft-long-80x16', 'draft-nine-rows-80x12',
     // Under a card.
     'draft-error-card-110x36', 'draft-side-card-110x40',
+    // The context used in the box's bottom rule, Vim's normal mode, and the person's own status line: under agy's, or alone.
+    'draft-gauge-110x30', 'draft-vim-normal-110x30', 'draft-stacked-statusline-110x30', 'draft-two-row-statusline-110x30',
     // Typed while a turn runs.
     'working-draft-60x24', 'working-draft-long-110x40',
   ])('%s holds a draft, its box found: the check before an Enter reads the same screen', (name) => {
@@ -50,6 +52,13 @@ describe('an agy that is not idle', () => {
 
   it.each(['popup-slash-110x32', 'popup-at-110x32'])('%s: an open list is a draft, and Enter would pick from it', (name) => {
     expect(read(fixture(name))).toEqual({ pane: DRAFT, teamHold: 'team_waiting_draft', messageHold: 'popup_open' })
+  })
+
+  // Made from the capture, by the rows of the person's own that the status line captures show: a `/` command typed from the
+  // app opens this list, and its Enter must go in.
+  it.each([['under agy\'s row', 0], ['in place of it', 1]])('an open list over a status line of the person\'s own, %s', (_where, own) => {
+    expect(read(redrawn(fixture('popup-slash-110x32'), (rows, at) => { rows.splice(at(/^esc to cancel/) + 1 - own, 1 + own, 'first own row', 'second own row') })))
+      .toEqual({ pane: DRAFT, teamHold: 'team_waiting_draft', messageHold: 'popup_open' })
   })
 
   it('shell mode is a draft, and nothing is typed into it: Enter would run it as a command', () => {
@@ -79,7 +88,7 @@ describe('an agy that is not idle', () => {
     // Its box empty, with no `esc to cancel` under it.
     'working-queued-110x32', 'working-two-queued-110x40',
     // The hint that tells an idle agy replaced: by the person's own status line, and for a second.
-    'idle-custom-statusline-90x20', 'idle-exit-hint-110x32',
+    'idle-custom-statusline-90x20', 'idle-two-row-statusline-110x30', 'idle-exit-hint-110x32',
   ])('%s waits, and the person can still type', (name) => {
     expect(read(fixture(name))).toEqual({ pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: null })
   })
@@ -120,6 +129,8 @@ describe('an idle agy', () => {
     'idle-first-110x32', 'idle-first-42x18', 'idle-first-30x24', 'idle-short-80x9', 'idle-after-turn-110x32', 'idle-after-cancel-110x32',
     'idle-after-skip-110x52', 'idle-after-quote-110x46', 'idle-error-card-110x36', 'idle-side-card-110x40', 'idle-esc-hint-110x40',
     'idle-plan-110x32', 'idle-background-110x32', 'background-focused-110x32',
+    // The context used in the box's bottom rule, Vim's normal mode, a sub-agent in the tray, a status line under agy's own.
+    'idle-gauge-110x30', 'idle-vim-normal-110x30', 'idle-subagent-110x30', 'idle-stacked-statusline-110x30',
   ])('%s takes a message', (name) => {
     expect(read(fixture(name))).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
   })
@@ -128,29 +139,22 @@ describe('an idle agy', () => {
     expect(legacyScreen('agy', fixture(name))).toMatchObject({ busy: true, activity: { label: 'background task', indicator: expect.stringMatching(/● \[\d\d:\d\d:\d\d\] sleep 4\d running$/) } })
   })
 
-  it('with no task running it is not busy', () => {
-    expect(legacyScreen('agy', fixture('idle-after-turn-110x32'))).toMatchObject({ busy: false, activity: null })
-  })
-
-  // Both made from a capture, by agy's own changelog: an opt-in setting writes the context used into the box's bottom rule,
-  // and the tray holds subagents and swarms as well as tasks.
-  it.each([' ctx 42% ', ' ctx 420k/1M '])('takes a message with the context used in its box\'s bottom rule (%s)', (used) => {
-    const gauge = (name: string) => redrawn(fixture(name), (rows, at) => {
-      const bottom = at(/^─+$/)
-      rows[bottom] = rows[bottom].replace(new RegExp(`─{${used.length + 2}}(?=[^─]*$)`), `${used}──`)
-      expect(plain(rows[bottom])).toBe(`${'─'.repeat(108 - used.length)}${used}──`)
+  it('its sub-agent is its activity too, picked in the tray or not', () => {
+    const agent = '● Agent(self: Reader) · Gemini 4 Neon  Long wait · 1s'
+    // Made from the capture: the row as the background task's own capture draws a picked one.
+    const picked = redrawn(fixture('idle-subagent-110x30'), (rows, at) => {
+      const row = at(/^ {2}● Agent/)
+      rows[row] = rows[row].replace('\u001b[39m  ', '\u001b[94m> ')
+      expect(plain(rows[row])).toBe(`> ${agent}`)
     })
-    expect(read(gauge('idle-after-turn-110x32'))).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
-    expect(read(gauge('draft-two-lines-110x32'))).toEqual({ pane: DRAFT, teamHold: 'team_waiting_draft', messageHold: null })
-    expect(read(gauge('idle-background-110x32'))).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
+    expect(read(picked)).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
+    for (const screen of [fixture('idle-subagent-110x30'), picked]) {
+      expect(legacyScreen('agy', screen)).toMatchObject({ busy: true, activity: { label: 'background task', indicator: agent } })
+    }
   })
 
-  it.each(['  ● reviewer (Gemini 4 Neon) Generating', '  Swarm(tidy up) one post Done'])('takes a message over a tray that holds more than tasks (%s)', (row) => {
-    for (const besideTask of [true, false]) {
-      const screen = redrawn(fixture('idle-background-110x32'), (rows, at) => { rows.splice(at(/^ {2}● \[/), besideTask ? 0 : 1, row) })
-      expect(read(screen)).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
-      expect(legacyScreen('agy', screen)).toMatchObject({ busy: true, activity: { indicator: expect.stringContaining(row.trim()) } })
-    }
+  it.each(['idle-after-turn-110x32', 'idle-stacked-statusline-110x30'])('with nothing in its tray it is not busy (%s)', (name) => {
+    expect(legacyScreen('agy', fixture(name))).toMatchObject({ busy: false, activity: null })
   })
 
   // The capture's placeholder, in the colours other themes draw it in.
@@ -217,11 +221,49 @@ describe('what only looks like agy\'s box', () => {
     expect(read([before, fixture(name)].join('\n'))).toEqual({ pane: DIALOG, teamHold: 'team_waiting_user', messageHold })
   })
 
-  it('a box or a dialog left on screen by an agy that ended, a shell prompt under it', () => {
-    const ended = { pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: 'prompt_hidden' }
-    const prompt = 'user@computer project % '
-    expect(read(redrawn(fixture('idle-first-110x32'), (rows, at) => { rows[at(/^\? for shortcuts/) + 1] = prompt }))).toEqual(ended)
-    expect(read(redrawn(fixture('draft-42x18'), (rows, at) => { rows[at(/^\s+Gemini.*high$/) + 1] = prompt }))).toEqual(ended)
-    expect(read(redrawn(fixture('trust-110x32'), (rows, at) => { rows[at(/^\s+Gemini.*high$/) + 1] = prompt }))).toEqual(ended)
+  // Made from the captured status line of the person's own: what else could be drawn under a box, agy's hint and all.
+  it.each([
+    ['a gap', ['', 'user@computer project % ']],
+    ['a rule', [WIDE, 'Command']],
+    ['a rule with the context used', [`${'─'.repeat(100)} ctx 42% ──`, 'Command']],
+    ['a row that starts with `>`', ['> 1. Yes, run command', '  2. No, cancel']],
+    ['a second hint of agy\'s', ['? for shortcuts']],
+    ['agy\'s row for a dialog', ['esc to cancel']],
+    ['more rows than a status line has', ['three', 'four', 'five', 'six']],
+  ])('a box over %s', (_what, more) => {
+    for (const name of ['idle-stacked-statusline-110x30', 'idle-two-row-statusline-110x30']) {
+      expect(read(redrawn(fixture(name), (rows, at) => { rows.splice(at(/own (?:line|row)$/) + 1, more.length, ...more) })))
+        .toEqual({ pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: 'prompt_hidden' })
+    }
+  })
+
+  it('a box over a key row of agy\'s: a dialog', () => {
+    expect(read(redrawn(fixture('idle-stacked-statusline-110x30'), (rows, at) => { rows.splice(at(/^my own line$/) + 1, 1, '  ↑/↓ Navigate · enter Select') })))
+      .toEqual({ pane: DIALOG, teamHold: 'team_waiting_user', messageHold: 'prompt_hidden' })
+  })
+
+  // The box stays, but never agy's own row under it. What tells the second from an agy with a status line of the person's own
+  // is its process, which core/input.ts asks for before it reads the screen: the person's own message is refused there.
+  it.each([
+    ['ended-quit-90x26', 'prompt_hidden'], ['ended-ctrl-c-90x26', null], ['ended-killed-90x26', 'prompt_hidden'],
+  ])('%s: a box an agy left above a shell prompt is never idle', (name, messageHold) => {
+    expect(read(fixture(name))).toEqual({ pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold })
+  })
+
+  it('types nothing at a box an agy left, its process gone', async () => {
+    const typed = vi.fn(), captured = vi.fn(async () => fixture('ended-ctrl-c-90x26'))
+    const write = messageWriter({
+      resolve: () => ({ agentId: 'a', sessionId: 's', engine: 'agy' }) as RegisteredSession,
+      readScreen: async (session, capture) => legacyScreen(session.engine, capture),
+      terminal: { validateTerminal: async () => false, captureTerminal: captured, submitTerminalAction: typed } as unknown as InputDeps['terminal'],
+    })
+    expect(await write('a', 'hello')).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    expect(captured).not.toHaveBeenCalled()
+    expect(typed).not.toHaveBeenCalled()
+  })
+
+  it('a dialog left by an agy that ended, a shell prompt under it', () => {
+    expect(read(redrawn(fixture('trust-110x32'), (rows, at) => { rows[at(/^\s+Gemini.*high$/) + 1] = 'user@computer project % ' })))
+      .toEqual({ pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: 'prompt_hidden' })
   })
 })
