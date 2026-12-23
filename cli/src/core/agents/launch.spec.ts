@@ -323,13 +323,15 @@ describe('a grid launch, as the core asks the models service for it', () => {
 describe('a restart asks the engine what the agent runs now (#6038)', () => {
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks() })
 
-  it('asks nothing for another engine, one its worker doesn\'t host, a grid row or launch, or a row with no conversation', async () => {
+  it('asks nothing for another engine, one its worker doesn\'t host, a grid row, assignment or launch, or a row with no conversation', async () => {
     const { deps } = setup()
     const helpers = createLaunchHelpers({ ...deps, runningHosted: engine => engine !== 'codex' })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const grid = { networkId: 'grid-1', networkName: 'Home grid' } as RegisteredSession['gridLaunch']
+    // A row on grid with no launch record yet is on grid too, as retarget counts it.
+    const assigned = { baseUrl: 'http://127.0.0.1:8080/v1', model: 'qwen3' }
     for (const row of [running({ engine: 'opencode' }), running({ engine: 'codex' }), running({ gridLaunch: grid }),
-      running({ sessionId: '' }), running({ transcriptPath: undefined })]) {
+      running({ grid: assigned }), running({ sessionId: '' }), running({ transcriptPath: undefined })]) {
       expect(await helpers.askRunning(row)).toBeNull()
     }
     expect(await helpers.askRunning(running(), { gridLaunchRecord: { override: grid, webSearch: 'on' } } as never)).toBeNull()
