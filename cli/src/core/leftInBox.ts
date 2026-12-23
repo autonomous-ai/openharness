@@ -95,12 +95,13 @@ export class LeftInBox {
     return none || (await box.read(texts.slice(0, -1).join('\n')))?.box === 'own' ? [] : null
   }
 
-  /** The person stopped the agent: what is in its box, or being typed there, is never sent by Harness. */
+  /** The person stopped the agent: what is in its box, or being typed there, is never sent by Harness. A teammate's words already
+   *  put [back] go only before a message sent after the Stop, so they stay as they are, whether or not its key goes in. */
   stop(agentId: string): void {
     const session = this.deps.resolve(agentId)
     if (session && this.deps.submission.policy(session.engine)) this.stops.set(agentId, {})
     const entry = this.left.get(agentId)
-    if (entry) entry.stopped = true
+    if (entry && !entry.back) entry.stopped = true
   }
 
   /** Whether no Stop came since this was asked: read last, right before each Enter. Always, for an engine not kept here. */
@@ -143,7 +144,7 @@ export class LeftInBox {
 
   /** One look at [agentId]'s box, and what came of the words left there. */
   async look(agentId: string): Promise<LeftEnd> {
-    const entry = this.left.get(agentId)
+    const entry = this.left.get(agentId), going = this.going(agentId)
     if (!entry) return { end: 'gone' }
     const now = this.deps.resolve(agentId)
     if (!now) return this.ended(agentId, { end: 'lost' }, 'agent gone')
@@ -173,7 +174,7 @@ export class LeftInBox {
     if (box === 'unreadable') return this.unread(agentId, entry, now)
     if (entry.stopped) return this.waits(agentId, entry, LEFT_UNSURE, 'stopped')
     if (box === 'maybe') return this.waits(agentId, entry, LEFT_UNSURE, 'not provably its own')
-    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && !entry.stopped)
+    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && going())
     if (result.dispatch === 'not_started') return this.waits(agentId, entry, LEFT_IN_BOX, 'terminal_lease')
     return this.ended(agentId, { end: 'sent', result }, 'sent')
   }
