@@ -23,8 +23,9 @@ type Switching = NonNullable<LabelledAgent['switching']>
 /** What the verbs say of an agent in JSON, with the reset as they give every time. */
 export interface AgentAccount extends Pick<LabelledAgent, 'account' | 'switching'> { limit?: Timed<Limit> }
 export type Timed<T extends LabelledLimit> = Omit<T, 'resetsAt'> & { resetsAt: string | null }
-/** `cursor`: the number of the last event there is. */
-export interface AccountsAnswer { cursor: number; agents: Map<string, LabelledAgent>; events: AccountEvent[] }
+/** `cursor`: the number of the last event there is. `unread`: the machine could not read what the named agents did last, so one with
+ *  no limit may stand at one. An older Harness doesn't say that. */
+export interface AccountsAnswer { cursor: number; agents: Map<string, LabelledAgent>; events: AccountEvent[]; unread?: true }
 
 /** How the limit of each window is called; a model's by its name, where it has one. */
 const LIMITS: Record<Limit['window'], string> = { '5h': '5-hour limit', week: 'weekly limit', model: 'model limit', other: 'usage limit' }
@@ -52,11 +53,12 @@ export async function accountsAnswer(daemon: Pick<Daemon, 'request'>, ask: { age
 export async function accountsAsked(daemon: Pick<Daemon, 'request'>, ask: { agents: 'all' | string[]; after?: number }, ms: number): Promise<AccountsAnswer | null | 'unanswered'> {
   const answer = await daemon.request('accounts_list', { labels: true, ...ask }, ms).catch(() => 'unanswered' as const)
   if (answer === 'unanswered') return answer
-  const { labels, cursor, agents, events } = answer
+  const { labels, cursor, agents, events, unread } = answer
   if (labels !== true || !Array.isArray(agents) || !isNumber(cursor)) return null
   return {
     cursor, agents: new Map(agents.flatMap((row) => agentIn(row) ?? []).map((agent) => [agent.id, agent])),
     events: Array.isArray(events) ? events.slice(-EVENTS_MAX).flatMap((row) => eventIn(row) ?? []) : [],
+    ...(unread === true ? { unread } : {}),
   }
 }
 

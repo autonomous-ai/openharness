@@ -386,9 +386,9 @@ What the other commands say of accounts, by label, where the machine's service a
   which account is next, `harness accounts --next <engine>`. One that is being switched is waited
   for until it is done on the other account; while the switch only waits, a question, a stop or a close ends the wait as
   ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`. When its machine
-  gives no answer in 10 s for the account of one that ended idle or with a question, whether it stopped at a limit is not
-  known: it ends on what it was told last, the wait says so on stderr, `--json` has `accountUnknown: true`, and one that ended
-  idle ends with exit 1, not 0.
+  gives no answer in 10 s for the account of one that ended idle or with a question, or could not read its conversation in
+  that time, whether it stopped at a limit is not known: it ends on what it was told last, the wait says so on stderr,
+  `--json` has `accountUnknown: true`, and one that ended idle ends with exit 1, not 0.
 - **`harness watch`** has three events more: `limit` (then `needs_person`, unless it is being switched), `switched` (`from`,
   `to`, `by`) and `not_switched` (the same, and `why`).
 

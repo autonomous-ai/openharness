@@ -9,6 +9,9 @@
  *
  * A stop and what follows it are one step: until it is worked, when the automatic setting has had its say, it is not told, and
  * nothing that was kept after it is. So the first answer that has the limit has the switch as well.
+ *
+ * A stop is known only once the agent's transcript was read. An answer about named agents, one of which could not be read in time,
+ * has `unread: true`: an agent in it with no limit may stand at one, and is asked for again (#6048).
  */
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
@@ -49,8 +52,8 @@ export interface EventDeps extends DefaultsDeps {
   /** Who was signed in when last read. Asks nobody, and no more does the next one. */
   identity(id: string): Identity
   candidates(engine: AccountEngine): Promise<Candidate[]>
-  /** Reads what the transcripts of those agents have gained. It never rejects. */
-  lookNow(agentIds: readonly string[]): Promise<void>
+  /** Reads what the transcripts of those agents have gained. Whether each was read. It never rejects. */
+  lookNow(agentIds: readonly string[]): Promise<boolean>
   now(): number
   log(line: string): void
 }
@@ -62,7 +65,7 @@ const AGENTS_MAX = 128
 const HELD_MAX = 64
 const HELD_MS = 25_000
 /** How long an ask waits for what is read first: a tool gives the whole answer 2 s. */
-const FRESH_MS = 1_500
+export const FRESH_MS = 1_500
 /** What an account is called that was taken off since, or that nobody could tell. */
 const UNKNOWN = 'Unknown account'
 const WINDOWS: Record<LimitWindow, LabelledLimit['window']> = { five_hour: '5h', seven_day: 'week', model: 'model' }
@@ -294,9 +297,11 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
       const isLost = after !== undefined && after as number > store.seq(), since = isLost ? 0 : after as number | undefined
       const news = (upTo: number): KeptEvent[] => since === undefined ? []
         : store.events(now()).filter(({ seq, agentId }) => seq > since && seq <= upTo && isNamed(agentId))
+      // Until its look is over, also one that takes longer than is waited for.
+      let isUnread = named !== 'all'
       const fresh = (gone?: AbortSignal): Promise<unknown> => inTime(FRESH_MS, async () => {
         const ids = asked().map(({ row }) => row.agentId)
-        if (named !== 'all') await lookNow(ids)
+        if (named !== 'all') isUnread = !await lookNow(ids)
         await Promise.all(asked().map((its) => homeNow(its).asked))
         // With `after` it follows as an event.
         if (named !== 'all' && after === undefined) await Promise.allSettled([...works].filter(({ agentId }) => isNamed(agentId)).map((each) => each.over))
@@ -315,7 +320,7 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
       const upTo = cursor(), events = news(upTo), kept = store.events(now()).filter(({ seq }) => seq <= upTo)
       return {
         labels: true, cursor: upTo, agents: asked().map((its) => shown(its, kept, offered, named !== 'all' && after === undefined)), events: events.map(told),
-        ...(mayHold && isFull && !events.length ? { held: false } : {}),
+        ...(mayHold && isFull && !events.length ? { held: false } : {}), ...(isUnread ? { unread: true } : {}),
       }
     },
   }
