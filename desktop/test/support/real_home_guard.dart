@@ -21,9 +21,9 @@ import 'package:path/path.dart' as p;
 /// * not one made by `fromRawPath`, nor one `Directory.list` or `listSync` returns: dart:io makes
 ///   those without asking [IOOverrides] (a TODO in the SDK);
 /// * not a Unix socket bound in the home;
-/// * not a link's target, nor, on a Mac, a home spelled in another case. A folder spelled through a
-///   link, or on Windows by its short name (`C:\Users\RUNNER~1`, which a runner's TEMP holds), is
-///   known by its resolved spelling as well as by its own (#6047);
+/// * not a link's target. A path is known by its resolved spelling as well as by its own (#6047):
+///   through links, on Windows by its long name (a runner's TEMP is `C:\Users\RUNNER~1`), on a Mac
+///   in the folders' own case;
 /// * and a rename or copy into the home only once it is done, by the [File] it returns.
 base class RealHomeGuard extends IOOverrides {
   /// [environment] names the person's folders: this process's own by default, which a test home
@@ -68,9 +68,10 @@ base class RealHomeGuard extends IOOverrides {
     if (_reaches(written) || (resolved != written && _reaches(resolved))) {
       // Kept as well as thrown: code may catch it (a read that falls back to nothing), and the test
       // must fail all the same.
-      _refused.add(written);
+      final path = resolved == written ? written : '$written ($resolved)';
+      _refused.add(path);
       throw StateError(
-        'A test reached the real home: $written. '
+        'A test reached the real home: $path. '
         "Use the test's own home or a temp folder, or inject a store.",
       );
     }
@@ -109,19 +110,22 @@ base class RealHomeGuard extends IOOverrides {
   String _resolved(String full) {
     var at = full;
     final rest = <String>[];
-    while (super.fseGetTypeSync(at, true) == FileSystemEntityType.notFound) {
+    while (true) {
+      // A folder that refuses to be resolved is passed like one that isn't there.
+      if (super.fseGetTypeSync(at, true) != FileSystemEntityType.notFound) {
+        try {
+          return p.joinAll([
+            super.createDirectory(at).resolveSymbolicLinksSync(),
+            ...rest.reversed,
+          ]);
+        } on FileSystemException {
+          /* Up a folder. */
+        }
+      }
       final parent = p.dirname(at);
       if (parent == at) return full;
       rest.add(p.basename(at));
       at = parent;
-    }
-    try {
-      return p.joinAll([
-        super.createDirectory(at).resolveSymbolicLinksSync(),
-        ...rest.reversed,
-      ]);
-    } on FileSystemException {
-      return full;
     }
   }
 }
