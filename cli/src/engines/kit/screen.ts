@@ -77,12 +77,12 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
     : modal ? HOLDS[modal] : composer === undefined || composer === 'ready' ? null : composer === 'popup' ? 'popup_open' : 'prompt_hidden'
   const rows = capture.split('\n').slice(-16)
   const footer = stripVTControlCharacters(rows.join('\n'))
-  // An engine whose submission policy says it takes typing while its turn runs (Claude Code, Codex) is typed into at
-  // work, as a person types (#4836): a delivery waited for the turn's end, or the hook's next tool call, up to the
-  // mailbox's 30 s retry. Its dialog, draft and missing composer still hold one. Its `esc to interrupt` over an empty
-  // prompt, which the team hold no longer reads, is read as work here: the close and purge checks read `busy`, and a
-  // spinner the engine's reader does not know (pushed up by a long todo list, say) left a working pane idle to them. A
-  // dialog's `Esc to cancel` stays the person's to answer.
+  // An engine whose submission policy says it takes typing while its turn runs (Claude Code, Codex; agy by its box,
+  // lib/legacyScreen.ts) is typed into at work, as a person types (#4836): a delivery waited for the turn's end, or the
+  // hook's next tool call, up to the mailbox's 30 s retry. Its dialog, draft and missing composer still hold one. Its
+  // `esc to interrupt` over an empty prompt, which the team hold no longer reads, is read as work here: the close and
+  // purge checks read `busy`, and a spinner the engine's reader does not know (pushed up by a long todo list, say) left a
+  // working pane idle to them. A dialog's `Esc to cancel` stays the person's to answer.
   const busy = !!activity || workGoesOn(engine, rows)
     || (typesWhileBusy && pane.idle && !question && atWork(footer))
   const dialog = question ? null : personDialogOf(modal)

@@ -18,7 +18,7 @@ export interface SubmissionDeps {
   handles(engine: AgentEngine): boolean
   transport: Pick<SubmissionTransport, 'read' | 'echo'>
   resolve(id: string): RegisteredSession | undefined
-  /** Explicit inline mode and older masters only; a failed worker never selects it. */
+  /** An engine no worker reads, explicit inline mode and older masters; a failed worker never selects it. */
   inline(engine: AgentEngine): EngineSubmission | undefined
 }
 

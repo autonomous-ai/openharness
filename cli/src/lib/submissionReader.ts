@@ -2,8 +2,8 @@ import type { NextKey, PromptSpan, SubmissionPolicy, SubmissionReading } from '.
 import type { RegisteredSession } from './registry.js'
 
 /**
- * An engine's reading of a prompt core typed, for the engines whose submissions their worker reads
- * (engines/submissionPolicies.ts). Null means no evidence: the worker unavailable, the session rebound
+ * An engine's reading of a prompt core typed, for the engines whose own code reads their submissions
+ * (engines/submissionPolicies.ts). Null means no evidence: that code unavailable, the session rebound
  * while it answered, or text past the bounds. It never means the prompt was taken, or that it was not.
  */
 export interface SubmissionReader {
