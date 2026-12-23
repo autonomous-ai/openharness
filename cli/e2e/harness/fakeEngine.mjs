@@ -988,7 +988,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
 
   /**
    * What runs in the background, by id, in the shape Claude Code 2.1.357 lists it in `background_tasks` (measured
-   * 2026-12-22, #6054): on every Stop and SubagentStop, empty when nothing runs, and on no other event. A subagent is
+   * 2026-12-23, #6054): on every Stop and SubagentStop, empty when nothing runs, and on no other event. A subagent is
    * still in it at its own SubagentStop, and gone from the next Stop. A workflow is one entry, its agents are not named.
    */
   const inBackground = new Map()
