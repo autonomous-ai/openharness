@@ -169,7 +169,9 @@ describe('CursorTranscriptDiscovery', () => {
     // many repos. The old recursive watcher registered every one of these with the OS.
     for (let i = 0; i < 1000; i++) mkdirSync(join(cursorHome, 'projects', `proj-${i}`, 'deep', 'er'), { recursive: true })
     const onFound = vi.fn()
-    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, POLL_MS)
+    // Red (#6071): a sweep that lands 2.1 s after the write, as one over these 1,000 folders does on a loaded machine
+    // (about 100 ms alone, ten times that under a full run). Nothing about the discovery is wrong; the test fails.
+    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, 2_100)
 
     const started = Date.now()
     await discovery.start()
