@@ -2754,6 +2754,8 @@ class Registry {
       if (this.writeBlocked || !terminal || !holder || isTerminalEngine(archived.engine)
         || this.agents.has(archived.agentId) || (archived.sessionId && this.bySession(archived.sessionId)) || !validProcessIdentity(identity)) return null
       const candidate: RegisteredSession = { ...archived, active: true, launch: { state: 'ready' }, processIdentity: identity,
+        // The terminal row's is the newer, when it adopted this engine: one box, and that row goes.
+        wordsInBox: terminal.wordsInBox ?? archived.wordsInBox,
         runtimes: structuredClone(terminal.runtimes), primaryRuntimeKey: terminal.primaryRuntimeKey, tmuxPane: terminal.tmuxPane, touchedAt: Date.now() }
       // Its own engine ran on: the first launch was delivered, and a later one never reads its receipt again.
       delete candidate.creationId
