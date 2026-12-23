@@ -851,6 +851,66 @@ static void draw_test_cell_2x_matches_definition(void)
     }
 }
 
+// The resampler as its definition reads (#5975): a glass pixel is unit x unit points, each the colour of the frame pixel (z points
+// wide) it falls in, an edge one softened toward the ground, a transparent one the ground itself; the pixel is their rounded mean.
+static void ref_cell_zoomed(const ht_cell_frame_t *f, const ht_run_t *r, int unit, int z, ht_rect_t c, uint16_t *out)
+{
+    const int cols = f->cols, rows = f->rows, n = unit * unit;
+    for (int y = c.y; y < c.y + c.h; y++)
+        for (int x = c.x; x < c.x + c.w; x++) {
+            if (x < r->x || x >= r->x + r->w || y < r->y || y >= r->y + r->pro_height) continue;
+            uint16_t *d = &out[(y - c.y) * c.w + x - c.x];
+            unsigned rr = 0, gg = 0, bb = 0;
+            for (int p = 0; p < n; p++) {
+                const int cx = ((x - r->x) * unit + p % unit) / z, cy = ((y - r->y) * unit + p / unit) / z;
+                const uint8_t *cell = &f->cells[cy * cols + cx];
+                uint16_t v = *d;
+                if (cx < cols && cy < rows && *cell) {
+                    const bool edge = cx == 0 || cx == cols - 1 || cy == 0 || cy == rows - 1 || !cell[-1] || !cell[1] ||
+                                      !cell[-cols] || !cell[cols];
+                    v = pod_palette_rgb(f->palette[*cell]);
+                    if (edge) v = ref_soften(v, *d);
+                }
+                rr += v >> 11; gg += (v >> 5) & 63; bb += v & 31;
+            }
+            *d = (uint16_t)((rr + n / 2) / n << 11 | (gg + n / 2) / n << 5 | (bb + n / 2) / n);
+        }
+}
+// Every zoom the resampler takes, in eighths and in odd sixteenths, over a ground no two pixels of which are alike: whole, in a clip
+// cut on all four sides, and in the 12-row strips the glass is drawn in. Odd frames are noise, even ones flat areas with
+// holes, as the pets are: the runs of one colour the resampler fills at once.
+static void draw_test_cell_zoomed_matches_definition(void)
+{
+    static uint16_t pal[16], a[W * H], b[W * H];
+    static uint8_t cells[24 * 24];
+    for (int n = 0; n < 24; n++)
+        for (unsigned z16 = 3; z16 <= 48; z16++) {
+            if (z16 == 16 || z16 == 32 || (z16 > 16 && z16 % 2)) continue;   // the exact zooms' own paths; an odd one above 1x rounds down
+            for (int k = 1; k < 16; k++) pal[k] = (uint16_t)rnd(0x10000);   // dark ones (they soften) and light ones
+            const int cols = 1 + (int)rnd(24), rows = 1 + (int)rnd(24);
+            for (int i = 0; i < cols * rows; i++) cells[i] = n % 2 ? (uint8_t)(rnd(4) ? 1 + rnd(15) : 0) : 1;
+            for (int k = 0; k < 4 && !(n % 2); k++) {   // a flat area of another colour, or a hole
+                const int x0 = (int)rnd((unsigned)cols), y0 = (int)rnd((unsigned)rows), v = (int)rnd(3);
+                for (int y = y0; y < rows && y < y0 + 8; y++)
+                    for (int x = x0; x < cols && x < x0 + 8; x++) cells[y * cols + x] = (uint8_t)v;
+            }
+            const ht_cell_frame_t f = {(uint16_t)cols, (uint16_t)rows, 1, pal, cells, NULL, NULL, NULL};
+            ht_scene_t s; ht_scene_clear(&s, 0);
+            CHECK(pod_cell16(&s, (int)rnd(16) - 8, (int)rnd(16) - 8, &f, z16));
+            const ht_run_t *r = &s.runs[0];
+            const int unit = z16 % 2 ? 16 : 8, z = z16 % 2 ? (int)z16 : (int)z16 / 2;
+            const ht_rect_t cut = {(int16_t)rnd(16), (int16_t)rnd(16), (int16_t)(1 + rnd(48)), (int16_t)(1 + rnd(48))};
+            for (int pass = 0; pass < 3; pass++) {
+                const ht_rect_t c = pass == 1 ? cut : clip;
+                for (int i = 0; i < c.w * c.h; i++) a[i] = b[i] = (uint16_t)(i * 40503u);
+                if (pass < 2) ht_pro_raster(r, c, a);
+                else for (int y = 0; y < H; y += 12) ht_pro_raster(r, (ht_rect_t){0, (int16_t)y, W, (int16_t)(H - y < 12 ? H - y : 12)}, a + y * W);
+                ref_cell_zoomed(&f, r, unit, z, c, b);
+                CHECK(!memcmp(a, b, (size_t)c.w * c.h * sizeof a[0]));
+            }
+        }
+}
+
 // Baked cells (pod_cell_flat): over the one colour it is told, a frame zoomed below 1x is the very picture pod_cell resamples, whole or in windows;
 // it is worked out once per (frame, zoom, ground) and kept; another ground, zoom or frame is another entry.
 static void draw_test_cell_flat_equals_resample(void)
@@ -1148,6 +1208,7 @@ int main(void)
     draw_test_arc();
     draw_test_arc_rows_equal_box();
     draw_test_cell_2x_matches_definition();
+    draw_test_cell_zoomed_matches_definition();
     draw_test_cell_flat_equals_resample();
     draw_test_cell16();
     draw_test_grad_aa_spans_equal_pixels();
