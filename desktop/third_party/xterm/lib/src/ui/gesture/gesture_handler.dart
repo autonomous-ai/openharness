@@ -158,6 +158,7 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     if (widget.terminalController.selection != null) {
       widget.terminalController.clearSelection();
     }
+    terminalView.focusForProgramPress();
     _programCell = _cellAt(event.position);
     _tellProgram(TerminalMouseButtonState.down, event.position);
   }
@@ -180,6 +181,9 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       renderTerminal.getOffset(_programCell!),
     );
     _tellProgram(TerminalMouseButtonState.up, at ?? last);
+    // Again as the button comes up: a field that had the keyboard, as the
+    // host's Find bar, gave it up at the press, after the request above.
+    terminalView.focusForProgramPress();
   }
 
   CellOffset _cellAt(Offset global) =>

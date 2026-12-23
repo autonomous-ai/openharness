@@ -426,6 +426,16 @@ class TerminalViewState extends State<TerminalView> {
     widget.onTapUp?.call(details, offset);
   }
 
+  /// A press that goes to the program in the view (#6037) still brings the
+  /// keyboard here, as a click does.
+  void focusForProgramPress() {
+    if (!widget.hardwareKeyboardOnly) {
+      _customTextEditKey.currentState?.requestKeyboard();
+    } else {
+      _focusNode.requestFocus();
+    }
+  }
+
   bool _onTapDown(TapDownDetails details) {
     final offset = renderTerminal.getCellOffset(
       renderTerminal.globalToLocal(details.globalPosition),

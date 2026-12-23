@@ -455,6 +455,7 @@ class _TerminalPanelState extends State<TerminalPanel>
   void initState() {
     super.initState();
     _viewTerminal = widget.session.terminal;
+    HardwareKeyboard.instance.addHandler(_onAnyKey);
     _viewTerminal.addListener(_scheduleLinkRefresh);
     _viewTerminal.addListener(_onPassageOutput);
     _scrollController.addListener(_onScrollChanged);
@@ -647,6 +648,7 @@ class _TerminalPanelState extends State<TerminalPanel>
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onAnyKey);
     for (final bookmark in _readingBookmarks.toList()) {
       bookmark.release();
     }
@@ -2012,6 +2014,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     // An extension is no click of the run before it: it starts a run, as
     // xterm's own double-click timer starts from it.
     _clicks = again && _extending == null ? _clicks + 1 : 1;
+    _programPressEnd = null;
     _selectPress = event;
     _selectTravel = 0;
     _selectionChanged = false;
@@ -2066,8 +2069,12 @@ class _TerminalPanelState extends State<TerminalPanel>
       _extending = null;
       if (!mounted) return;
       // The program in the pane had this press (#6037): the Desktop chooses no
-      // line and copies nothing.
-      if (_controller.pressIsPrograms) return;
+      // line and copies nothing. What the program copies of it is the
+      // person's own act here.
+      if (_controller.pressIsPrograms) {
+        _programPressEnd = event.localPosition;
+        return;
+      }
       if (extending != null) {
         // The tap-down hook extended it; one that changed nothing copies
         // nothing.
@@ -2134,6 +2141,17 @@ class _TerminalPanelState extends State<TerminalPanel>
       if (mounted) setState(() => _copiedAt = null);
     });
     setState(() => _copiedAt = at);
+  }
+
+  /// Where the button came up on a press the program in the pane was sent
+  /// (#6037), in the pane's stack, until the next press or key: where
+  /// `Copied` shows for what the program copies of it.
+  Offset? _programPressEnd;
+
+  /// Any key typed, in the pane, its composer or its Find bar, ends that.
+  bool _onAnyKey(KeyEvent event) {
+    if (event is KeyDownEvent) _programPressEnd = null;
+    return false;
   }
 
   /// Whether a program in this pane may write the clipboard now: the person
@@ -2206,9 +2224,12 @@ class _TerminalPanelState extends State<TerminalPanel>
     });
   }
 
-  /// The top of the text cursor, in the pane's stack, or the bottom centre
-  /// when the cursor is out of view.
+  /// Where the person's press in the program ended, as a copy on select is
+  /// shown; else the top of the text cursor, in the pane's stack, or the
+  /// bottom centre when the cursor is out of view.
   Offset _programCopiedAt() {
+    final pressEnd = _programPressEnd;
+    if (pressEnd != null) return pressEnd;
     final stack =
         _linkUnderlineKey.currentContext?.findRenderObject() as RenderBox?;
     if (stack == null) return Offset.zero;

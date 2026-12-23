@@ -1387,7 +1387,10 @@ there a Shift-click with nothing chosen does nothing. A pane that takes no
 input sends the program nothing. No setting. What the program chose is the
 program's to copy: Claude Code copies as the button comes up, or on Ctrl-C
 where its own copy-on-select is off. ⌘C and Ctrl-Shift-C copy what the Desktop
-chose, and send the program nothing.
+chose, and send the program nothing. A press that goes to the
+program brings the keyboard to its pane, as a click does, also from the pane's
+Find bar, so what the program then copies of it is written. Its `Copied` shows
+by the pointer, as a copy on select does; a key or a new press ends that.
 
 A program in the pane copies too, on this computer or another: Claude Code's and
 Codex's `/copy`, tmux, and an editor set up for it. The text goes to the
