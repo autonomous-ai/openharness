@@ -188,6 +188,18 @@ describe('what waits in agy\'s queue', () => {
     expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^▸ /), 0, row) })).toEqual([{ text, key: null }, OURS])
   })
 
+  // agy's spinner or tip is over every queue captured, so with neither, what is over ours can't be told from a message.
+  it('with no spinner and no tip over it, every row down from the blank one counts', () => {
+    const over = (...instead: string[]) => queueOf('working-queued-110x32', (rows, at) => {
+      const ran = at(/^● Ran /)
+      rows.splice(ran, at(/^▸ /) - ran, ...instead)
+    })
+    expect(over('▹ something')).toEqual([{ text: '▹ something', key: null }, OURS])
+    expect(over()).toEqual([OURS])
+    // The tool's rows, which stand over the spinner.
+    expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^⣻ /), 2) }).map(({ key }) => key)).toEqual([null, null, 'alt+m'])
+  })
+
   it('a message sent already is left out beside one that waits', () => {
     const sent = ['▸ the first of two', '  ⎿  Sending to agent...']
     expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^▸ /), 0, ...sent) })).toEqual([OURS])
