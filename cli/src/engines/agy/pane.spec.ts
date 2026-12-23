@@ -150,6 +150,11 @@ describe('what only looks like agy\'s box', () => {
       .toEqual({ pane: IDLE, teamHold: null, messageHold: null })
   })
 
+  it('a picker under a draft that would open a list: its Enter picks', () => {
+    expect(read(redrawn(fixture('model-picker-110x32'), (rows, at) => { rows[at(/^>$/)] = '\u001b[94m>\u001b[39m /btw' })))
+      .toEqual({ pane: DIALOG, teamHold: 'team_waiting_user', messageHold: 'prompt_hidden' })
+  })
+
   it('a box or a dialog left on screen by an agy that ended, a shell prompt under it', () => {
     const ended = { pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: 'prompt_hidden' }
     const prompt = 'user@computer project % '
