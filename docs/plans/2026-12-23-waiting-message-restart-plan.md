@@ -462,6 +462,9 @@ it('a stop with messages waiting logs no word and no id')
 
   Use the harness's own name for the data folder if it isn't `dataDir`.
 
+  And the committed "then Harness killed" tests wait for the row's mark in `registry.json` before the kill: the app hears
+  "it waits" a moment before the mark is on disk, and a crash in that moment stays a known limit.
+
 - [ ] **Step 2: Prove each can fail.** Undo one line at a time locally and see the test go red: Task 4's line in
   `updateTeardown` (the phone), Task 6's `settle` in `devices.ts` (the dial), Task 1's name in `load` (the committed
   "never joined" tests). Put each back, and record the results in the pull request.
