@@ -118,7 +118,8 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     if (left?.has(session.agentId)) {
       const again = left.again(session.agentId, text)
       const before = await left.look(session.agentId)
-      if (before.end === 'waits') return terminalActionNotStarted(before.reason)
+      // Not read at this look, the screen holds it as one not read below does: a delivery and the Device's wait for it.
+      if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && hold?.(session, null, null)) || before.reason)
       if (before.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
       if (before.end === 'sent') return again ? before.result : terminalActionNotStarted(LEFT_IN_BOX)
     }

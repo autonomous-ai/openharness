@@ -697,21 +697,25 @@ export class SessionInputController {
   ): Promise<boolean | TerminalActionResult> {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
-    const deadline = now() + LEASE_WAIT_MS
+    let deadline = now() + LEASE_WAIT_MS
     const attempt = (): Promise<boolean | TerminalActionResult> => { state.attempt = {}; return write() }
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
     let delivery = await attempt()
     let notReadySince = firstPaste
+    let told = false
+    const tell = (): void => { if (!told) behind?.(); told = true }
     try {
       for (;;) {
         if (behindLeft(delivery)) {
           delivery = await this.whileLeft(state, delivery, behindLeft, attempt,
-            () => current() && !held() && !state.firstTaskAhead, behind)
+            () => current() && !held() && !state.firstTaskAhead, tell)
           if (held()) return refused()
           if (!current()) break
           if (state.firstTaskAhead) return { state: 'failed', dispatch: 'not_started', reason: GAVE_WAY }
+          // The lease's wait begins now: used up behind those words, one capture that failed refused the message.
+          deadline = now() + LEASE_WAIT_MS
           continue
         }
         const notReady = paneNotReady(delivery) || boxNotEmpty(delivery)
@@ -2086,6 +2090,12 @@ export class SessionInputController {
     if (this.states.get(sessionId) !== state || state.turnOpen || !state.awaitingFingerprint) return true
     const hold = screen ? screen.messageHold : 'screen_unreadable'
     if (!hold) return false
+    // A capture that failed says nothing yet: looked at again, bounded, with no Enter. Not so once a write may have gone through.
+    if (capture === null && !state.ambiguousDispatch && state.observes < SUBMIT_MAX_OBSERVES) {
+      state.observes++
+      this.armSubmitCheck(sessionId, session, state)
+      return true
+    }
     if (state.deliveryId || (hold !== 'permission_open' && hold !== 'question_open')) {
       this.failAmbiguousSubmission(sessionId, state)
       return true
