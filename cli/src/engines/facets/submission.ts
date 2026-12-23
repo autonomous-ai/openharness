@@ -4,6 +4,9 @@
  * only reads text core passes it and reports what it sees.
  */
 
+/** The keys an engine may name after a message's Enter: a closed list, so no screen can make core press another. */
+export type NextKey = 'enter' | 'alt-m'
+
 /**
  * The declared facts that time core's own decisions on the input path. Data, not code: core reads them
  * synchronously as a message arrives, without loading an interpreter or waiting on a worker.
@@ -18,6 +21,8 @@ export interface SubmissionPolicy {
    * `steering` from the release `steeringSince` ([major, minor]) on.
    */
   readonly busyInput: { readonly mode: 'native_queue' | 'native_input'; readonly steeringSince?: readonly [number, number] }
+  /** Its code is asked, right after a message's Enter, which key comes next (`nextKey`). Absent: never asked, no wait. */
+  readonly keyAfterEnter?: true
 }
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */
@@ -45,4 +50,6 @@ export interface EngineSubmission {
   read(capture: string, prompt: string): SubmissionReading
   /** A turn's prompt as the engine recorded it. */
   echo(recorded: string): PromptSpan
+  /** The key to press now that [text] was typed and its Enter pressed, as [capture] shows the pane; null, none: unsure is none. */
+  nextKey?(capture: string, text: string): NextKey | null
 }

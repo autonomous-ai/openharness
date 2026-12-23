@@ -37,5 +37,8 @@ export function createSubmissions(deps: SubmissionDeps): SubmissionReader {
       : fenced(session, engine => deps.handles(engine) ? deps.transport.read(engine, capture, prompt) : deps.inline(engine)?.read(capture, prompt)),
     echo: (session, recorded) => !submissionText(recorded) ? Promise.resolve(null)
       : fenced(session, engine => deps.handles(engine) ? deps.transport.echo(engine, recorded) : deps.inline(engine)?.echo(recorded)),
+    // The worker's wire carries no key: an engine read there is never asked, and none is pressed.
+    nextKey: (session, capture, text) => !submissionCapture(capture) || !submissionText(text) ? Promise.resolve(null)
+      : fenced(session, engine => deps.handles(engine) ? null : deps.inline(engine)?.nextKey?.(capture, text)),
   }
 }

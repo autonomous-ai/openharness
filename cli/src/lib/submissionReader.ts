@@ -1,4 +1,4 @@
-import type { PromptSpan, SubmissionPolicy, SubmissionReading } from '../engines/facets/submission.js'
+import type { NextKey, PromptSpan, SubmissionPolicy, SubmissionReading } from '../engines/facets/submission.js'
 import type { RegisteredSession } from './registry.js'
 
 /**
@@ -12,4 +12,6 @@ export interface SubmissionReader {
   policy(engine: string): SubmissionPolicy | undefined
   read(session: RegisteredSession, capture: string, prompt: string): Promise<SubmissionReading | null>
   echo(session: RegisteredSession, recorded: string): Promise<PromptSpan | null>
+  /** The key the engine's code names after the Enter of [text], as [capture] shows the pane; null: press none. */
+  nextKey(session: RegisteredSession, capture: string, text: string): Promise<NextKey | null>
 }
