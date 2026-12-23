@@ -12,7 +12,7 @@ import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
-import { LOOK_MS } from './answered.js'
+import { answeredAt, LOOK_MS } from './answered.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
 import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore, type NewEvent } from './store.js'
 import type { AccountEngine, Batch, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
@@ -350,10 +350,16 @@ describe('the folders', () => {
       silent.answer()
       return asked
     }
-    /** The time a disk is waited for goes by before it answers. */
+    /** The time a disk is waited for goes by before it answers. It is over once the folder is given up on, not after a
+     *  fixed time: with the process's file threads busy it is waited for longer, and an answer then still counts (#6062). */
     async function late(folder: string, ask: () => Promise<unknown>): Promise<void> {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-      await asIts(folder, ask, () => vi.advanceTimersByTimeAsync(LOOK_MS))
+      await asIts(folder, ask, async () => {
+        let givenUp = false
+        // One more question about it has its turn after this one, and is refused as this one is given up on.
+        answeredAt(realpathSync(folder), async () => {}).catch(() => { givenUp = true })
+        while (!givenUp) await vi.advanceTimersByTimeAsync(LOOK_MS)
+      })
     }
 
     it('as its folder goes just then: it is still being added', async () => {
