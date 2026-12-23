@@ -3781,8 +3781,10 @@ describe('an agent that stops at its limit', () => {
       it.each<[string, () => Promise<Awaited<ReturnType<AccountsDeps['door']['restart']>>>, string]>([
         ['it did not start there', async () => ({ ran: 'old', sessionId: SESSION }), 'WENT_BACK'],
         ['no engine came back', async () => { agent = { ...agent, active: false }; return { ran: 'none' } }, 'STOPPED'],
+        // Its row names a folder of neither account. One whose engine is still on its way is waited for (accounts/switcher.ts
+        // LANDS_MS, #5985).
         ['nobody knows where it is', async () => {
-          agent = row({ launch: { state: 'ready', home: { home: null, transcriptPath: 'x' } } as never })
+          agent = row({ claudeHome: join(places(), 'neither') })
           throw Object.assign(new Error('x'), { code: 'RESTART_UNCONFIRMED' })
         }, 'UNSURE'],
         ['its lab refuses the conversation there', async () => {

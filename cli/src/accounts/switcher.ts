@@ -93,6 +93,10 @@ const USAGE_MS = 5_000
 const SCREEN_MS = 5_000
 /** How long Claude Code has to say which conversation it came back in, and how often its row is read for that. */
 const STARTS_MS = 5_000
+/** How long the row of a restarted agent is followed when the core could not say how its restart ended. Under load its
+ *  restart can be over before the engine it started has named itself to the row: seconds then (#5985). Past it the
+ *  switch is `unsure`, and the log says so. */
+export const LANDS_MS = 30_000
 const STARTS_EVERY_MS = 250
 /** That screen, as a look names it. */
 const ACCOUNT_SCREEN = 'account'
@@ -147,6 +151,8 @@ interface Job {
   following?: AbortController
   /** Something of its agent changed since it was last looked at: it is to be looked at again. */
   stirred?: boolean
+  /** Its restart is over and its row is followed (lands): told when the row changes. */
+  lands?: () => void
   /** Back to the account the agent came from, as its lab refused the conversation here: that one's limit doesn't count. */
   back: boolean
   /** The account it was found to go to. */
@@ -472,6 +478,7 @@ export function createSwitcher(deps: SwitchDeps): {
     jobs.delete(job.record.agentId)
     job.gone.abort()
     job.following?.abort()
+    job.lands?.()
     if (queue.includes(job)) queue.splice(queue.indexOf(job), 1)
     job.parked = false
     arm()
@@ -684,8 +691,9 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   /** Asks the core once to bring the agent back in [into], and says what came of it. When the core can't, its row does. */
-  async function restart({ row, record: { by, creationId } }: Job, into: Account, { from, to, launch }: Way, bytes: number, mayEnd: number):
+  async function restart(job: Job, into: Account, { from, to, launch }: Way, bytes: number, mayEnd: number):
     Promise<Landed | Extract<Restarted, { refused: string }>> {
+    const { row, record: { by, creationId } } = job
     const answer = await door.restart({
       row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd, creationId,
     }).catch((error: unknown): Restarted | null => {
@@ -700,7 +708,35 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     if (answer?.ran === 'new') return { on: into, gone: false }
     if (answer?.ran === 'old') return { on: into === to ? from : to, gone: false }
-    return { on: await settledOn(await rowOf(row.agentId), [from, to], launch), gone: answer !== null }
+    if (answer) return { on: await settledOn(await rowOf(row.agentId), [from, to], launch), gone: true }
+    return { on: await lands(job, [from, to], launch), gone: false }
+  }
+
+  /** A row whose engine was started, and has not named itself to it yet. */
+  const onItsWay = (row: AgentView | null): boolean =>
+    row?.launch?.state === 'starting' || row?.launch?.state === 'ready' && !!row.launch.home
+
+  /** The one of [accounts] the agent of [job] runs on, after a restart the core could not say the end of: its row is looked at
+   *  again as it changes, while its engine is on its way, until LANDS_MS. */
+  async function lands(job: Job, accounts: readonly Account[], launch: NodeJS.ProcessEnv): Promise<Account | null> {
+    const { record: { agentId, engine } } = job
+    let late = false
+    const timer = setTimeout(() => { late = true; job.lands?.() }, LANDS_MS)
+    try {
+      for (;;) {
+        const changed = new Promise<void>((resolve) => { job.lands = resolve })
+        const row = await rowOf(agentId)
+        if (!onItsWay(row) || job.gone.signal.aborted) return settledOn(row, accounts, launch)
+        if (late) {
+          log(`[accounts] ${engine} restart · no row of it in ${LANDS_MS / 1000} s`)
+          return null
+        }
+        await changed
+      }
+    } finally {
+      clearTimeout(timer)
+      job.lands = undefined
+    }
   }
 
   /** The one of [accounts] the agent of [row] runs on, once its launch is over. */
@@ -1261,12 +1297,14 @@ export function createSwitcher(deps: SwitchDeps): {
     },
     back(row) {
       const job = jobs.get(row.agentId), record = job ? undefined : store.switches(now()).find(({ agentId }) => agentId === row.agentId)
+      job?.lands?.()
       if (job?.away) wake(job)
       if (record) takeUp(record, row)
     },
     cancel,
     gone(agentId) {
       const job = jobs.get(agentId), was = states.get(agentId)
+      job?.lands?.()
       if (job) {
         if (job.record.named) job.away = true
         else cancel(agentId)
