@@ -320,6 +320,17 @@ describe('the next account by label', () => {
     expect(await answer({ next: 'claude', agentId: 'one' })).toEqual({ labels: true, after: 'Work', next: null, firstReset: null })
   })
 
+  // Nobody was ever read signed in to the one it is on: there is a next all the same, and never that one, though it reads signed
+  // in by the time the next is asked (#6005).
+  it('after an account nobody ever signed in to names the next, never that one', async () => {
+    const { its, answer } = world({
+      accounts: [standard(), added('work', { name: 'Work', key: null }), added('spare')], rows: [agent('one', 'work')],
+      identities: { 'id-default': { state: 'out' }, 'id-work': signedIn('key-work'), 'id-spare': signedIn('key-spare') },
+    }, { readNow: async () => ({ state: 'out' }) })
+    expect(await answer({ next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Work', next: { label: 'Account 3' } })
+    expect(its.asked.filter((each) => each.startsWith('next'))).toEqual(['next null null'])
+  })
+
   it('after an account that is signed out leaves that one out still', async () => {
     const { its, answer } = world({ rows: [agent('one', 'work')] })
     its.identities['id-work'] = { state: 'out' }
