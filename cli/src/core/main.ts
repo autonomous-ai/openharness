@@ -2688,7 +2688,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // task from them, a purge scrubs a deleted harness's request.
   const receipts = new AgentCreationReceipts(join(env.ADAPTER_DATA_DIR, 'agent-creations'))
   const restoreLaunch = createRestoreLaunch({
-    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts,
+    checkFolder, relaunchOverrides, prepareSessionResume, refreshGridWebSearch, receipts, askRunning: launchHelpers.askRunning,
     downgradedPermission: (entry, native) => downgradedPermission(entry, entry.bypassPermission === true, 'restore', native),
     launch: (entry, opts, overrides, permission) => {
       const { env: launchEnv, extraArgs, ownerArgs, clearEnv } = overrides

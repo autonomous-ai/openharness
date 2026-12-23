@@ -877,7 +877,7 @@ describe('restoreAgents — which agents get a pane back', () => {
       checkFolder: async () => 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
-      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
       receipts: { firstLaunchTask: () => null },
       launch: (entry) => {
         if (entry.agentId === 'agent-a') throw new WindowsBatchLaunchRefused('claude', 'C:\\tools\\claude.cmd')
@@ -898,7 +898,7 @@ describe('restoreAgents — which agents get a pane back', () => {
       checkFolder: async (path): Promise<FolderAnswer> => path === SHARE ? 'not-answering' : 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
-      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
       receipts: { firstLaunchTask: () => null },
       launch: (entry) => ({ argv: [entry.engine, '--resume', entry.sessionId] }),
     })
@@ -2211,7 +2211,7 @@ describe('the guard\'s hold: a launch it held starts again, first launch or conv
       checkFolder: async () => 'folder',
       relaunchOverrides: async () => ({ ok: true, overrides: { env: {}, extraArgs: [], clearEnv: [] } }),
       downgradedPermission: async () => ({ bypassPermission: false }),
-      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {},
+      prepareSessionResume: async () => {}, refreshGridWebSearch: () => {}, askRunning: async () => null,
       receipts: { firstLaunchTask: () => null },
       launch: (e, o) => ({ argv: [e.engine, ...(o.resumeSessionId ? ['--resume', o.resumeSessionId] : [])] }),
     })
