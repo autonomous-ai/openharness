@@ -17,8 +17,16 @@ import { holdPaste, holdStart, refuseResumes, releaseTurn, type HomeEngine } fro
 const ACCOUNT_SCREEN = 'This session belongs to another account'
 let on: AccountsDaemon | undefined
 
-/** One daemon for all, and a new one after a test that failed: what it left is nobody else's. */
+/** The most folders one test makes of an engine. */
+const HOMES_PER_TEST = 4
+
+/** One daemon for all, and a new one after a test that failed: what it left is nobody else's. A new one too before a test
+ *  could make more folders than its core can know (harness/accounts.ts `hasRoomFor`). */
 beforeEach(async () => {
+  if (on && !on.hasRoomFor(HOMES_PER_TEST)) {
+    await on.close()
+    on = undefined
+  }
   on ??= await AccountsDaemon.start()
   const from = on.d.log().length, { d } = on
   onTestFailed(() => {
@@ -374,6 +382,87 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
   })
 })
 
+// An agent whose account is gone goes back to System default, in its own conversation (#5895).
+describe.each<HomeEngine>(['claude', 'codex'])('%s: an account removed, with an agent on it', (engine) => {
+  it('stopped: the account goes, and the agent resumes on System default in the same conversation', async () => {
+    const standard = await on!.systemDefault(engine), a = await on!.account(engine), agent = await AccountAgent.begin(on!, a)
+    const { client } = on!, from = on!.d.log().length
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await until('the agent to stop', async () => (await agent.row())?.status === 'stopped', 60_000, 50)
+    expect(await on!.remove(a)).toEqual({ ok: true })
+    expect((await on!.list()).find((each) => each.engine === engine)!.accounts.map(({ id }: Json) => id)).not.toContain(a.id)
+    const resumed = await client.request('agent_resume', { agentId: agent.id }, 90_000)
+    expect(resumed.error, JSON.stringify(resumed)).toBeUndefined()
+    await agent.bound(from)
+    expect((await agent.row())[engine === 'claude' ? 'claudeHome' : 'codexHome']).toBeNull()
+    const { requestId: _, ...its } = await client.request('accounts_list', { agentId: agent.id }, 60_000)
+    expect(its).toEqual({ agentId: agent.id, account: standard.id })
+    await agent.turn('after it')
+    expect([agent.said(standard, 'before the limit'), agent.said(standard, 'after it')]).toEqual([1, 1])
+    expect(on!.d.log().slice(from)).toContain(`[accounts] ${engine} stopped agents to System default · 1`)
+  })
+
+  it('running and idle: it is switched to System default, as picked by name, and then the account goes', async () => {
+    const standard = await on!.systemDefault(engine), a = await on!.account(engine), agent = await AccountAgent.begin(on!, a)
+    const before = await agent.row()
+    expect(await on!.remove(a)).toEqual({ ok: true })
+    await runsOn(agent, standard, before)
+    await agent.turn('after it')
+    expect([agent.said(standard, 'before the limit'), agent.said(standard, 'after it'), agent.said(standard, GO_ON)]).toEqual([1, 1, 0])
+  })
+
+  it('running mid-turn: Remove stops, names it, and nothing changes', async () => {
+    await on!.systemDefault(engine)
+    const a = await on!.account(engine), agent = await AccountAgent.begin(on!, a), running = agent.engines(), { d } = on!
+    agent.send('!until removed')
+    await until('the turn', () => agent.said(a, '!until removed') === 1, 30_000, 20)
+    const kept = { agentId: agent.id, why: 'working' }
+    expect(await on!.remove(a)).toEqual({ error: 'AGENT_STAYS', agents: [kept] })
+    expect(agent.engines()).toEqual(running)
+    expect((await agent.row())[engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(a.home)
+    releaseTurn(d, 'removed', 'the whole answer')
+    await until('the turn to end', () => readFileSync(agent.transcript(a)!, 'utf8').includes('the whole answer'), 30_000, 20)
+    rmSync(join(d.root, 'removed.release'))
+  })
+})
+
+describe('claude: a home that is no longer listed (#5895)', () => {
+  // Remove keeps the folder: one is gone once it is taken away (#5896), or by hand.
+  it('its folder gone: a stopped agent resumes on System default in the same conversation', async () => {
+    const standard = await on!.systemDefault('claude'), a = await on!.account('claude'), agent = await AccountAgent.begin(on!, a)
+    const { client } = on!, from = on!.d.log().length
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await until('the agent to stop', async () => (await agent.row())?.status === 'stopped', 60_000, 50)
+    // Only ever a folder of this test's own home.
+    expect(a.home!.startsWith(`${on!.d.env.HOME!}/`)).toBe(true)
+    rmSync(a.home!, { recursive: true })
+    const resumed = await client.request('agent_resume', { agentId: agent.id }, 90_000)
+    expect(resumed.error, JSON.stringify(resumed)).toBeUndefined()
+    await agent.bound(from)
+    expect((await agent.row()).claudeHome).toBeNull()
+    await agent.turn('after it')
+    expect([agent.said(standard, 'before the limit'), agent.said(standard, 'after it')]).toEqual([1, 1])
+    expect(on!.d.log().slice(from)).toContain(`[resume] ${sid(agent.id)} · home · not listed · System default`)
+  })
+})
+
+// Background commands never hold Remove: the switch ends them, as Move all's does (#5820).
+describe('claude: an account removed, with an agent whose background command runs (#5895)', () => {
+  it('running and idle: it goes to System default, the command ends, and the account goes', async () => {
+    const standard = await on!.systemDefault('claude'), a = await on!.account('claude'), agent = await AccountAgent.begin(on!, a)
+    const before = await agent.row(), release = join(on!.d.root, `${agent.id}.release`)
+    try {
+      await agent.turn(`!background echo $$ > "${release}.pid"; while [ ! -e "${release}" ]; do sleep 0.2; done`)
+      const pid = await until('the command', () => existsSync(`${release}.pid`) && Number(readFileSync(`${release}.pid`, 'utf8')))
+      expect(await on!.remove(a)).toEqual({ ok: true })
+      await runsOn(agent, standard, before)
+      expect(IsolatedDaemon.alive(pid)).toBe(false)
+      await agent.turn('after it')
+      expect(agent.said(standard, 'after it')).toBe(1)
+    } finally { writeFileSync(release, '') }
+  })
+})
+
 describe.each<HomeEngine>(['claude', 'codex'])('%s: a folder that Harness made', (engine) => {
   it('has the person\'s own setup by the time an agent goes on there: a skill, an agent and an MCP server', async () => {
     const a = await on!.systemDefault(engine), b = await on!.account(engine)
@@ -479,7 +568,6 @@ describe('claude: an agent goes on under another account', () => {
   it("to System default from an added account of the same sign-in, as harness switch asks: it moves, and the account it left is removed", async () => {
     const engine = 'claude', sd = await on!.systemDefault(engine), a = await on!.account(engine, { as: sd }), agent = await AccountAgent.begin(on!, a)
     const before = await agent.row()
-    expect(await on!.remove(a)).toEqual({ error: 'IN_USE', agents: [agent.id] })
     const { answer } = await agent.tap({ label: 'System default', by: 'tap' })
     expect(answer).toMatchObject({ state: expect.stringMatching(/^(moving|done)$/), account: 'System default' })
     await until('it on System default', async () => (await agent.row()).claudeHome === null, 60_000, 100)

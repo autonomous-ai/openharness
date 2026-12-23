@@ -63,7 +63,7 @@ export async function accountInUse(daemon: Pick<Daemon, 'request'>, engine: stri
 export const unreadLine = (machine: string, name: string): string => `Couldn't read the accounts on ${machine}, so ${name} starts on System default.`
 
 /** What says that an account could not be read now, which another ask may. */
-const UNREAD: ReadonlySet<string> = new Set(['BUSY', 'SERVICE_UNAVAILABLE', 'SERVICE_FAILED', 'INTERNAL'])
+const UNREAD: ReadonlySet<string> = new Set(['BUSY', 'NOT_READY', 'SERVICE_UNAVAILABLE', 'SERVICE_FAILED', 'INTERNAL'])
 
 /**
  * The account of [engine] that is called [label] on [machine], read as it is now. Where it can't be that one it throws, with

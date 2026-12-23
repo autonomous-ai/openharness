@@ -1,11 +1,11 @@
 /**
  * The other Codex processes on this Mac, while a run holds a login: two that refresh it at once can end it. They are read
  * from the process list and waited for, and none is ever signalled. One whose home is none the login is refreshed from
- * cannot refresh it, and is passed by.
+ * cannot refresh it, and is passed by, as is one in the login's own folder, which shares it by the person's choice.
  */
 import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Refused } from './codex.js'
 import { seam, type Seam } from './codexSeam.js'
 
@@ -25,9 +25,9 @@ export interface Proc {
   home?: string
 }
 
-/** Where a run's login is refreshed from: the homes a Codex that can refresh it has, by path, and any home whose auth.json is
- *  `auth`, the login's real path (null on a stub). `out` says once of each codex* with another home, by its pid and start in
- *  `told`, that it is passed by. */
+/** Where a run's login is refreshed from: `homes`, by path (the eval's home, and on a stub the account's ~/.codex), and any
+ *  home whose auth.json is `auth`, the login's real path (null on a stub). The login's own folder is none of them: a Codex
+ *  there is passed by (homeFault). `out` says once of each codex* passed by, by its pid and start in `told`. */
 export interface Login { homes: string[]; auth: string | null; out(line: string): void; told: Set<string> }
 
 /** A `codex app-server` the person told the pass to go on beside, as it was when the pass began. */
@@ -43,6 +43,8 @@ const PS_TIMEOUT_MS = 10_000
 const PS_MAX_BYTES = 64 << 20
 
 const ORCA = '/Applications/Orca.app/Contents/MacOS/Orca'
+/** The name of Harness's own daemon on this Mac. */
+export const HARNESS = 'harnessd-edge'
 
 /** All a brief codex* is given: it prints and ends, and reads no login. */
 const BRIEF = new Set(['--version', '-V', '--help', '-h'])
@@ -173,7 +175,8 @@ export function pinIgnored(pids: number[], table: Proc[]): Ignored[] {
 
 /** The processes no run that holds a login may start beside. `own` is the run's Codex, while one runs: neither it nor a
  *  codex* that its parents lead to it is another Codex. It runs some itself, its patches too, in its shell and sandbox. With
- *  the `login`, a codex* whose home is none of its homes is passed by, and said so of. */
+ *  the `login`, a codex* blocks where its home is one of `homes`, links the login though it is none of them, or cannot be
+ *  told; any other is passed by, and said so of, the login's own folder too though it holds the login. */
 export function blocking(table: Proc[], ignored: Ignored[], own: Pick<Proc, 'pid' | 'start'> | null = null, login: Login | null = null): Proc[] {
   const passed = new Set(table.filter((p) => ignored.some((i) => same(i, p) && i.command === p.command && p.name === 'codex')))
   const run = own && table.find((p) => same(own, p))
@@ -184,16 +187,19 @@ export function blocking(table: Proc[], ignored: Ignored[], own: Pick<Proc, 'pid
     // An ignored pid that is now another process blocks whatever its name is, and whatever its home.
     if (ignored.some((i) => i.pid === p.pid)) return true
     const elsewhere = login && isCodex(p) ? homeFault(p, login) : null
-    if (elsewhere !== null) tell(login!, p, elsewhere)
+    if (elsewhere !== null) tell(login!, p, `Codex passed by · pid ${p.pid} · ${p.path ?? p.name} · ${elsewhere}`)
     return isCodex(p) && elsewhere === null
   })
 }
 
-/** Why a codex* cannot refresh the login, or null: its home is one of the login's, holds the login, or is not known. A spec's
- *  stand-in for Codex, its home a temp folder, stopped a pass (pid 46310). */
+/** Why a codex* is passed by, or null: its home is one of the login's, holds the login, or is not known. A spec's stand-in for
+ *  Codex, its home a temp folder, stopped a pass (pid 46310). One whose home is the login's own folder shares the login by the
+ *  person's choice: the climb runs on the account's own, which its Codex app, the daemon's usage read and the person's
+ *  sessions use too (#5468). */
 function homeFault({ home }: Proc, { homes, auth }: Login): string | null {
-  if (home === undefined || !isAbsolute(home)) return null
-  return homes.some((one) => sameFolder(home, one)) || holds(home, auth) ? null : `its home is ${home}`
+  if (home === undefined || !isAbsolute(home) || homes.some((one) => sameFolder(home, one))) return null
+  if (auth !== null && sameFolder(home, dirname(auth))) return `its home is the login's folder, ${home}`
+  return holds(home, auth) ? null : `its home is ${home}`
 }
 
 /** Whether the home's auth.json is the login: each pass, probe and check has a home of its own that links it. Where that
@@ -221,19 +227,32 @@ function sameFolder(a: string, b: string): boolean {
   return x && y ? x.dev === y.dev && x.ino === y.ino : resolve(a) === resolve(b)
 }
 
-function tell(login: Login, p: Proc, why: string): void {
+/** Says this line of a codex* passed by, once: by its pid and start in `told`. */
+export function tell(login: Login, p: Proc, line: string): void {
   if (login.told.has(`${p.pid} ${p.start}`)) return
   login.told.add(`${p.pid} ${p.start}`)
-  login.out(`Codex passed by · pid ${p.pid} · ${p.path ?? p.name} · ${why}`)
+  login.out(line)
 }
 
 /** Whether `p` is a codex* that Orca's app itself started: it starts one for a second or two now and then. One whose parent
  *  is anything under Orca is none, nor is one the person named, which has rules of its own. */
 export function ofOrca(table: Proc[], p: Proc, ignored: Ignored[]): boolean {
+  return startedBy(table, p, ignored, (parent) => parent.orca === true)
+}
+
+/** Whether `p` is a codex* that Harness's own daemon on this Mac started, by the daemon's name alone: its usage read runs one
+ *  for a moment in the account's own login, which it shares by the person's choice, as the terminal app does (#5468). It is
+ *  passed by only within the daemon's own bound on it (codexExec.ts HARNESS_MS): one that lives on is another Codex. */
+export function ofHarness(table: Proc[], p: Proc, ignored: Ignored[]): boolean {
+  return startedBy(table, p, ignored, ({ name }) => name === HARNESS)
+}
+
+/** Whether `p` is a codex* whose parent is the one `is` says, and not one the person named. */
+function startedBy(table: Proc[], p: Proc, ignored: Ignored[], is: (parent: Proc) => boolean): boolean {
   const [parent, ...more] = table.filter(({ pid }) => pid === p.ppid)
   if (!isCodex(p) || ignored.some((i) => i.pid === p.pid)) return false
   // A pid used again is no parent: it is on the list twice, or is younger than its child.
-  return parent?.orca === true && more.length === 0 && startOf(parent) <= startOf(p)
+  return parent !== undefined && is(parent) && more.length === 0 && startOf(parent) <= startOf(p)
 }
 
 /** Whether `p` is a codex* that only prints its version or help: Multica's daemon runs `codex --version` every 6 to 10 minutes,

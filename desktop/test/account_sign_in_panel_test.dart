@@ -430,6 +430,25 @@ void main() {
       expect(desk.signedIn, isFalse);
     });
 
+    // A login another added account has: its folder is taken away, so there is nothing to try again (#5899).
+    testWidgets(
+      'a login another added account has: said so, with nothing to try again',
+      (tester) async {
+        final desk = _Desk()..machine = (_) => _claude;
+        await desk.show(tester);
+        desk.machine = (_) => const {
+          'error': 'ALREADY_ADDED',
+          'detail': 'This account is already added.',
+        };
+        await _look(tester);
+        expect(find.text('This account is already added.'), findsOneWidget);
+        expect(_buttons(tester), ['Close']);
+        await _press(tester, 'Close');
+        expect(find.byType(SignInPanel), findsNothing);
+        expect(desk.signedIn, isFalse);
+      },
+    );
+
     testWidgets('no answer', (tester) async {
       final desk = _Desk()..machine = (_) => const {'error': 'UNAVAILABLE'};
       await desk.show(tester);

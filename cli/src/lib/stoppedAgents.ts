@@ -168,10 +168,11 @@ export class StoppedAgentStore {
     this.forgetCatalogRecord(session.agentId)
   }
 
-  /** Correct one field of an archive in place — the folder a Claude row drifted out of (cwdRepair.ts).
+  /** Correct fields of an archive in place: the folder a Claude row drifted out of (cwdRepair.ts), or its home and
+   *  conversation as its account is taken off (core/agents/lifecycle.ts `createSavedHomeRequest`).
    *  Not `save`: that recomputes the name and stamps `touchedAt`, and a patch must not reorder the
    *  catalog or rename anything. Nothing else on the row changes. */
-  patch(agentId: string, patch: Partial<Pick<RegisteredSession, 'cwd'>>): boolean {
+  patch(agentId: string, patch: Partial<Pick<RegisteredSession, 'cwd' | 'claudeHome' | 'codexHome' | 'transcriptPath'>>): boolean {
     const saved = this.get(agentId)
     if (!saved) return false
     secureStateDirectory(dirname(this.directory))

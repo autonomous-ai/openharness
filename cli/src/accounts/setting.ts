@@ -32,3 +32,31 @@ export function readSwitchAccounts({ fetch, port, headers }: SettingDeps): () =>
     }
   }
 }
+
+const UNREACHED = 'Harness could not reach your account. Try again in a moment.'
+
+/** Writes the setting to the account, as Settings ▸ Accounts does (`harness settings switch-accounts`, through the service's
+ *  `accounts_update`): the account's id first, then its switch_accounts. Null once written, else why it was not. Never rejects. */
+export function writeSwitchAccounts({ fetch, port, headers }: SettingDeps): (enabled: boolean) => Promise<string | null> {
+  const ask = async (method: 'GET' | 'PATCH', body?: Record<string, unknown>): Promise<{ ok: boolean; data?: { accountId?: unknown }; why?: string }> => {
+    const answer = await fetch(`http://127.0.0.1:${port}/api/experimental-settings`, {
+      method, signal: AbortSignal.timeout(ASK_MS),
+      headers: { 'x-adapter-local': '1', ...headers(), ...body ? { 'content-type': 'application/json' } : {} },
+      ...body ? { body: JSON.stringify(body) } : {},
+    })
+    const read = await answer.json().catch(() => ({})) as { success?: unknown; data?: { accountId?: unknown } | null; error?: { message?: unknown } }
+    const why = typeof read.error?.message === 'string' ? read.error.message : UNREACHED
+    return answer.status === 200 && read.success === true ? { ok: true, data: read.data ?? {} } : { ok: false, why }
+  }
+  return async (enabled) => {
+    try {
+      const account = await ask('GET')
+      const accountId = account.data?.accountId
+      if (!account.ok || typeof accountId !== 'string' || !accountId) return account.why ?? UNREACHED
+      const written = await ask('PATCH', { accountId, feature: 'switch_accounts', enabled })
+      return written.ok ? null : written.why ?? UNREACHED
+    } catch {
+      return UNREACHED
+    }
+  }
+}

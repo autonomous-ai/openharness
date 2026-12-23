@@ -395,12 +395,27 @@ class _ComputerAccounts extends StatelessWidget {
                   const SizedBox(height: 8),
                   SettingsGroup(
                     children: [
-                      for (final account in engine.accounts)
+                      for (final account in engine.accounts) ...[
                         _row(context, engine, account),
+                        if (engine.moving case final moving?
+                            when moving.to == account.id)
+                          _MoveLine(
+                            moving: moving,
+                            to: accountName(account),
+                            nameOf: (agentId) =>
+                                accounts.agentNameOf(_id, agentId),
+                            onStop: () => unawaited(
+                              accounts.stopMoving(_id, engine.engine),
+                            ),
+                          ),
+                      ],
                       for (final account in engine.notHere)
                         MergeSemantics(child: _elsewhere(engine, account)),
                     ],
                   ),
+                  // What a removal left in the account's folder (#5895).
+                  if (accounts.staysNote(_id, engine.engine) case final note?)
+                    _Line(note),
                 ],
               ),
         ],
@@ -546,11 +561,86 @@ class _ComputerAccounts extends StatelessWidget {
         context,
         title: removeTitle(account),
         detail: _name,
-        message: kRemoveLine,
+        message: removeLine(account),
         confirmLabel: kRemove,
         icon: LucideIcons.trash2300,
         run: () => accounts.remove(_id, account),
         working: kRemoving,
+        refused: _Held(accounts: accounts, machineId: _id, account: account),
+      ),
+    );
+  }
+
+  /// Use, asking first whether the agents running on other accounts go too (#5820). With none, or a Harness too old to
+  /// name them, it asks nothing.
+  Future<void> _use(
+    BuildContext context,
+    EngineAccounts engine,
+    EngineAccount account,
+  ) async {
+    final count = engine.toMove(account).length;
+    final move = count == 0
+        ? false
+        : await _ask(
+            context,
+            title: useOnTitle(account, _name),
+            line: runningElsewhereLine(count, account),
+            choices: const [(kNewOnly, false), (kMoveAll, true)],
+          );
+    if (move == null) return;
+    await accounts.use(_id, account);
+    if (move) await accounts.moveAllHere(_id, account);
+  }
+
+  Future<void> _moveAll(
+    BuildContext context,
+    EngineAccounts engine,
+    EngineAccount account,
+  ) async {
+    final ids = engine.toMove(account);
+    final working = accounts.workingOf(_id, ids);
+    final now = await _ask(
+      context,
+      title: moveAllTitle(ids.length, account),
+      line: workingLine(working),
+      choices: working == 0
+          ? const [(kMove, false)]
+          : const [(kWhenIdle, false), (kNow, true)],
+    );
+    if (now == null) return;
+    await accounts.moveAllHere(_id, account, now: now);
+  }
+
+  /// Null: Cancel.
+  Future<bool?> _ask(
+    BuildContext context, {
+    required String title,
+    required String line,
+    required List<(String, bool)> choices,
+  }) async {
+    // Its computer may have left the account under the sheet.
+    if (!context.mounted) return null;
+    return showAppDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(line),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text(kCancel),
+          ),
+          for (final (i, (label, value)) in choices.indexed)
+            i == choices.length - 1
+                ? FilledButton(
+                    onPressed: () => Navigator.of(context).pop(value),
+                    child: Text(label),
+                  )
+                : TextButton(
+                    onPressed: () => Navigator.of(context).pop(value),
+                    child: Text(label),
+                  ),
+        ],
       ),
     );
   }
@@ -562,12 +652,22 @@ class _ComputerAccounts extends StatelessWidget {
     EngineAccount account,
   ) {
     final place = engine.accounts.indexOf(account);
+    final limit = limitLine(account, DateTime.now());
     return [
       if (account.canUse && account.id != engine.newAgents)
         PhoneSheetAction(
           icon: LucideIcons.check300,
           label: useOnLabel(_name),
-          onTap: () => unawaited(accounts.use(_id, account)),
+          onTap: () => unawaited(_use(context, engine, account)),
+        ),
+      if (account.canUse && engine.toMove(account).isNotEmpty)
+        PhoneSheetAction(
+          icon: LucideIcons.arrowRightLeft300,
+          label: kMoveAllHere,
+          // At its limit it is dimmed, with its reset.
+          enabled: limit == null,
+          value: limit,
+          onTap: () => unawaited(_moveAll(context, engine, account)),
         ),
       if (!account.isDefault)
         PhoneSheetAction(
@@ -618,6 +718,141 @@ class _ComputerAccounts extends StatelessWidget {
           ),
       ],
     ];
+  }
+}
+
+/// Move all's progress to one account, under its row, with Stop; once it ended, what it came to, with each agent that
+/// stayed and why (#5820).
+class _MoveLine extends StatelessWidget {
+  const _MoveLine({
+    required this.moving,
+    required this.to,
+    required this.nameOf,
+    required this.onStop,
+  });
+
+  final MoveAll moving;
+  final String to;
+  final String? Function(String agentId) nameOf;
+  final VoidCallback onStop;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    final style = TextStyle(color: AppPalette.textSecondary, fontSize: 13);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 12, 6),
+      child: moving.ended
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  movedLine(moving.moved.length, moving.stayed.length),
+                  style: style,
+                ),
+                for (final (:agentId, :why) in moving.stayed)
+                  Text(
+                    '${nameOf(agentId) ?? kAnAgent}: ${stayedWhy(why, to)}',
+                    style: style,
+                  ),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(movingLeft(moving.left), style: style),
+                  ),
+                ),
+                TextButton(onPressed: onStop, child: const Text(kStop)),
+              ],
+            ),
+    );
+  }
+}
+
+/// The agents that held [account] as its removal was refused (#5895), as the Desktop's Remove has them: each with what
+/// stands in the way and a Switch to System default, the agent's own: it ends no background command, and waits for a turn
+/// that runs. Remove is pressed again once they are off it.
+class _Held extends StatefulWidget {
+  const _Held({
+    required this.accounts,
+    required this.machineId,
+    required this.account,
+  });
+
+  final AccountsController accounts;
+  final String machineId;
+  final EngineAccount account;
+
+  @override
+  State<_Held> createState() => _HeldState();
+}
+
+class _HeldState extends State<_Held> {
+  /// What came of each Switch pressed: null while it is asked.
+  final _pressed = <String, HeldSwitch?>{};
+
+  Future<void> _switch(String agentId) async {
+    setState(() => _pressed[agentId] = null);
+    final came = await widget.accounts.switchHeld(
+      widget.machineId,
+      widget.account,
+      agentId,
+    );
+    if (mounted) setState(() => _pressed[agentId] = came);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.accounts,
+    builder: (context, _) {
+      final held = widget.accounts.held(widget.machineId, widget.account.id);
+      // A new refusal is a new list: what was pressed before says nothing of it.
+      _pressed.removeWhere((id, _) => !held.any((each) => each.agentId == id));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (final agent in held) _row(context, agent)],
+      );
+    },
+  );
+
+  Widget _row(BuildContext context, HeldAgent agent) {
+    AppTheme.watch(context);
+    final style = TextStyle(
+      color: AppPalette.textSecondary,
+      fontSize: 13,
+      height: 1.4,
+    );
+    final pressed = _pressed.containsKey(agent.agentId);
+    final came = _pressed[agent.agentId];
+    // Asked, or on its way: its row says the rest.
+    final switching = pressed && came?.error == null && came?.said == null;
+    final line =
+        came?.error ??
+        heldLine(
+          came?.said ?? agent.said,
+          widget.account,
+          (id) => widget.accounts.agentNameOf(widget.machineId, id),
+          now: DateTime.now(),
+          h24: MediaQuery.alwaysUse24HourFormatOf(context),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Expanded(child: Text(line, style: style)),
+          if (agent.switches)
+            switching
+                ? Text(kSwitching, style: style)
+                : TextButton(
+                    onPressed: () => unawaited(_switch(agent.agentId)),
+                    child: const Text(kSwitch),
+                  ),
+        ],
+      ),
+    );
   }
 }
 

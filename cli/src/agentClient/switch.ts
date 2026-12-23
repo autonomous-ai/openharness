@@ -121,7 +121,8 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   DISK: ({ name }) => notSwitched(name, 'not enough disk space to switch.'),
   OTHER_COPY: ({ name, to }) => to && notSwitched(name, `${to} already has another copy of this conversation.`),
   HISTORY_APART: ({ name, to }) => to && notSwitched(name, `${to} keeps its history on another disk.`),
-  NOT_READY: ({ name, to }) => to && notSwitched(name, `${to} isn't ready yet. Try again.`),
+  NOT_READY: ({ name }) => `${name} did not switch just now. Try again.`,
+  HOME_UNKNOWN: ({ name }) => notSwitched(name, "Harness can't tell which account it is on. Ask the person to restart it."),
   CODEX_STAYS: ({ anew }) => anew && `${CODEX_STAYS}. Start a new one there: ${anew}`,
   CANCELLED: ({ name }) => notSwitched(name, 'it was cancelled.'),
   // It may be on either.

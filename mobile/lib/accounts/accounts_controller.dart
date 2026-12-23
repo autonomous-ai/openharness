@@ -36,6 +36,19 @@ typedef _AgentId = ({String machine, String agent});
 /// the rest.
 typedef SwitchAnswer = ({AgentAccountState? refused, String? error});
 
+/// An agent that holds an account its removal was refused for (#5895), as the Desktop has it: what the refusal [said] of it
+/// (account_lines.dart `heldLine` says it), and whether a Switch can take it to System default, which can't take one while
+/// it is signed out.
+typedef HeldAgent = ({
+  String agentId,
+  Map<String, dynamic> said,
+  bool switches,
+});
+
+/// What came of a Switch in Remove: [error], or what holds the agent still, [said] as a refusal's entry; neither: it went
+/// on, and its row says the rest.
+typedef HeldSwitch = ({String? error, Map<String, dynamic>? said});
+
 /// Of a computer's list. [unsupported]: its Harness is from before accounts. [failed]: the last read got no list.
 enum AccountsStatus { reading, read, unsupported, failed }
 
@@ -47,6 +60,7 @@ class AccountsController extends ChangeNotifier {
     required this._computers,
     this._now = DateTime.now,
     this._agentName,
+    this._agentWorking,
   });
 
   final AccountsAsk _ask;
@@ -61,6 +75,9 @@ class AccountsController extends ChangeNotifier {
 
   /// What the phone calls an agent, or null for one it doesn't list.
   final String? Function(String machineId, String agentId)? _agentName;
+
+  /// Whether an agent works now, as its frames say.
+  final bool Function(String machineId, String agentId)? _agentWorking;
 
   /// Before each further try of a request whose service did not answer: it may have started a moment after the daemon, or,
   /// for an add, be copying a large setup for longer than the daemon waits for it. The same add again answers that same
@@ -85,6 +102,15 @@ class AccountsController extends ChangeNotifier {
 
   /// Each agent's switch asked for by hand, until it is answered.
   final _picks = <_AgentId, Map<String, dynamic>>{};
+
+  /// The most agents a refusal of a removal names: its computer names at most 16.
+  static const _heldMost = 16;
+
+  /// The agents that held an account as its removal was refused, by computer and account.
+  final _held = <({String machine, String account}), List<HeldAgent>>{};
+
+  /// What the last removal of an account left in its folder, by computer and engine.
+  final _stays = <({String machine, AccountEngine engine}), String>{};
 
   /// The computers that have no accounts service, until they reconnect: they may run another Harness then.
   final _unsupported = <String>{};
@@ -231,6 +257,92 @@ class AccountsController extends ChangeNotifier {
     isItsAlone: true,
     (engine, _) => engine.startingOn(account.id),
   );
+
+  /// The agents running on [machineId] on other accounts move to [account], one after another (#5820): each once its
+  /// turn ended, or with [now] at once, its turn stopped. The move's id makes one that is sent twice one move.
+  Future<void> moveAllHere(
+    String machineId,
+    EngineAccount account, {
+    bool now = false,
+  }) => _change(
+    machineId,
+    account.engine,
+    {
+      'action': 'move',
+      'id': account.id,
+      'moveId': _newMoveId(),
+      if (now) 'now': true,
+    },
+    target: (machineId, account.engine, 'move all'),
+    isItsAlone: true,
+    (engine, _) => engine,
+  );
+
+  /// Move all on [machineId] stops: the agents not asked for yet stay where they are.
+  Future<void> stopMoving(String machineId, AccountEngine engine) => _change(
+    machineId,
+    engine,
+    {'action': 'stop'},
+    target: (machineId, engine, 'move all'),
+    isItsAlone: true,
+    (engine, _) => engine,
+  );
+
+  /// What [machineId] calls its agent [agentId], or null when it has none of that id.
+  String? agentNameOf(String machineId, String agentId) =>
+      _agentName?.call(machineId, agentId);
+
+  /// The agents that held [accountId] of [machineId] as its removal was last refused; empty once it is asked again.
+  List<HeldAgent> held(String machineId, String accountId) =>
+      _held[(machine: machineId, account: accountId)] ?? const [];
+
+  /// What the last removal of an account of [engine] on [machineId] left in its folder; null once another is asked.
+  String? staysNote(String machineId, AccountEngine engine) =>
+      _stays[(machine: machineId, engine: engine)];
+
+  /// The Switch of [agentId], which held [account]: to System default, as the agent's own Switch, ending no background
+  /// command.
+  Future<HeldSwitch> switchHeld(
+    String machineId,
+    EngineAccount account,
+    String agentId,
+  ) async {
+    final standard = of(machineId)
+        .where((each) => each.engine == account.engine)
+        .expand((each) => each.accounts)
+        .where((each) => each.isDefault)
+        .firstOrNull;
+    if (standard == null) {
+      return (error: switchError(null, _nameOf(machineId)), said: null);
+    }
+    final answer = await switchAgent(machineId, agentId, to: standard);
+    final refused = answer.refused, why = refused?.why;
+    // Said as Remove said what holds it: a switch's own line has its background commands stop, and this one ends none.
+    return (
+      error: why == null ? answer.error : null,
+      said: why == null
+          ? null
+          : {
+              'agentId': agentId,
+              'why': why.code,
+              'commands': refused!.commands,
+              'resetsAt': ?refused.resetsAt?.millisecondsSinceEpoch,
+            },
+    );
+  }
+
+  /// How many of [agentIds] work on [machineId] now.
+  int workingOf(String machineId, List<String> agentIds) => agentIds
+      .where((id) => _agentWorking?.call(machineId, id) ?? false)
+      .length;
+
+  static String _newMoveId() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
 
   /// [name] null takes the person's name off.
   Future<void> rename(String machineId, EngineAccount account, String? name) {
@@ -397,31 +509,51 @@ class AccountsController extends ChangeNotifier {
   }
 
   /// Takes [account] out of Harness on [machineId], signed out first when Harness made its folder. New agents start on
-  /// System default there when it was theirs. Null once it is gone, else the line to show.
+  /// System default there when it was theirs. Null once it is gone, else the line to show; the agents that held it are
+  /// [held], and what stays in its folder [staysNote] (#5895).
   Future<String?> remove(String machineId, EngineAccount account) async {
+    final key = (machine: machineId, account: account.id);
+    final left = (machine: machineId, engine: account.engine);
+    final hadHeld = _held.remove(key) != null;
+    if (_stays.remove(left) != null || hadHeld) notifyListeners();
     final answer = await _askIfReachable(machineId, 'accounts_remove', {
       'id': account.id,
     });
+    if (_disposed) return null;
     // One that is gone already is what was asked for.
     if (answer['ok'] != true && answer['error'] != 'NOT_FOUND') {
       _readIfUnsure(machineId, answer);
-      return removeError(
-        answer,
-        account,
-        _nameOf(machineId),
-        (agentId) => _agentName?.call(machineId, agentId),
-      );
+      final agents = answer['agents'];
+      if (answer['error'] == 'AGENT_STAYS' && agents is List) {
+        _held[key] = [
+          for (final each in agents.take(_heldMost))
+            if (each is Map && each['agentId'] is String)
+              (
+                agentId: each['agentId'] as String,
+                said: Map<String, dynamic>.from(each),
+                switches: each['why'] != 'signed_out',
+              ),
+        ];
+        notifyListeners();
+      }
+      return removeError(answer, account, _nameOf(machineId));
+    }
+    // Stopped agents never hold it: those whose conversation couldn't go stay in its folder.
+    final stays = answer['stays'];
+    if (stays is List && stays.isNotEmpty) {
+      _stays[left] = staysLine(stays.length, account);
     }
     final computer = _lists[machineId];
-    if (_disposed || computer == null) return null;
-    computer
-      // A list asked for until now may have it still.
-      ..asked = ++_asked
-      ..engines = [
-        for (final engine in computer.engines) engine.without(account.id),
-      ];
+    if (computer != null) {
+      computer
+        // A list asked for until now may have it still.
+        ..asked = ++_asked
+        ..engines = [
+          for (final engine in computer.engines) engine.without(account.id),
+        ];
+      unawaited(_readAfresh(machineId));
+    }
     notifyListeners();
-    unawaited(_readAfresh(machineId));
     return null;
   }
 
@@ -648,7 +780,7 @@ class AccountsController extends ChangeNotifier {
     final engines = [
       for (final each in computer.engines)
         switch (left[each.engine]) {
-          final count? => each.withLeft(count),
+          final left? => each.withLeft(left),
           null => each,
         },
     ];
@@ -968,6 +1100,8 @@ class AccountsController extends ChangeNotifier {
     _agents.removeWhere((id, _) => id.machine == machineId);
     _switching.removeWhere((id, _) => id.machine == machineId);
     _picks.removeWhere((id, _) => id.machine == machineId);
+    _held.removeWhere((id, _) => id.machine == machineId);
+    _stays.removeWhere((id, _) => id.machine == machineId);
     _letSignInsGo(machineId);
   }
 
@@ -980,6 +1114,8 @@ class AccountsController extends ChangeNotifier {
     _agents.clear();
     _switching.clear();
     _picks.clear();
+    _held.clear();
+    _stays.clear();
     _reading.clear();
     _unsupported.clear();
   }

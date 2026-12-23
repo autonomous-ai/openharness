@@ -367,7 +367,7 @@ the middle three after `--now` stopped a turn, with `result` one of `switched`,
 | `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
 | `NOW_ON_SELF` | `--now` for the agent that asks | 2 |
 | `WENT_BACK`, `LAB_REFUSED` | The account did not start, so it is where it was; or the engine's maker refused the conversation there | 1 |
-| `BUSY`, `DISK`, `OTHER_COPY`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why | 1 |
+| `BUSY`, `WAITED`, `DISK`, `OTHER_COPY`, `HISTORY_APART`, `NOT_READY`, `HOME_UNKNOWN`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why. `BUSY`: it is at work. `NOT_READY`: something couldn't be read just now, so try again. `HOME_UNKNOWN`: no account lists its folder, so the person restarts it | 1 |
 | `UNSUPPORTED` | The machine's Harness is too old | 1 |
 
 What the other commands say of accounts, by label, where the machine's service answers in 2 s:
@@ -379,9 +379,13 @@ What the other commands say of accounts, by label, where the machine's service a
   `switching` (`{"to", "by": "tap" | "agent" | "auto", "waits"?: "turn" | "queue"}`, `waits` until the agent is touched: for
   its turn to end, or in the queue behind other switches), each only where there is one.
 - **`harness wait`** ends with exit 3 for a harness that stopped at a limit, with the next step: `harness switch`, or for
-  Codex `harness new codex --account <label>`, or the first reset to tell the person. One that is being switched is waited
+  Codex `harness new codex --account <label>`, or the first reset to tell the person, or, where its machine did not say
+  which account is next, `harness accounts --next <engine>`. One that is being switched is waited
   for until it is done on the other account; while the switch only waits, a question, a stop or a close ends the wait as
-  ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`.
+  ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`. When its machine
+  gives no answer in 10 s for the account of one that ended idle or with a question, whether it stopped at a limit is not
+  known: it ends on what it was told last, the wait says so on stderr, `--json` has `accountUnknown: true`, and one that ended
+  idle ends with exit 1, not 0.
 - **`harness watch`** has three events more: `limit` (then `needs_person`, unless it is being switched), `switched` (`from`,
   `to`, `by`) and `not_switched` (the same, and `why`).
 
@@ -585,6 +589,12 @@ environment, no sign-in starts in a folder the person linked (`SHELL_NOT_READ`):
 a login there would take the place of the person's. A folder whose disk doesn't answer within 2 s is as it was last known,
 never gone: its account reads as unknown, the account in use stays so, and a request for it answers `NOT_ANSWERING`. The
 same holds for all of an engine's added accounts while its list of linked folders can't be read.
+
+`harness settings switch-accounts on|off` (`harness_settings`) turns the automatic switch on or off: agents at a usage
+limit move to the account whose limit resets soonest. It is the same account setting as Settings ▸ Accounts, written
+through the accounts service. As for the other settings, an agent turns it on only after asking the person, and the
+question says the labs may treat it as avoiding their limits and lock the account; with `--person-said-yes` the service
+logs that an agent did. Turning it off needs no one's yes (#5953).
 
 | In Harness's data folder | What it holds |
 |---|---|

@@ -12,6 +12,7 @@ import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { transcriptIn } from '../lib/engineHomes.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
 import { answered, leadsTo } from './answered.js'
@@ -22,7 +23,7 @@ import { copySession, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
-import { agentsUsing } from './folders.js'
+import { rowsOn } from './folders.js'
 import { prepareSetup } from './setup.js'
 import { askedSince, isOrganizations, stopIn, type FoundStop } from './stops.js'
 import { defaultFolders, type AccountStore } from './store.js'
@@ -56,7 +57,7 @@ export interface SwitchDeps {
   log(line: string): void
   /** That agent's `state` is another. */
   changed(agentId: string): void
-  ended(engine: AccountEngine, by: SwitchBy, end: SwitchEnd): void
+  ended(engine: AccountEngine, by: SwitchBy, end: SwitchEnd, refused?: SwitchWhy): void
   /** The background commands the agent of [row] runs now, and later how many of those still run. Null: that can't be told. */
   background(row: AgentView): Promise<Background | null>
   /** What an agent that asked for itself is told when it stays on [from], as it was not switched to [to] for that reason.
@@ -174,6 +175,8 @@ interface Shown { state: AccountState; by: SwitchBy; awaits?: boolean }
 
 /** The two accounts of a switch, and what a session launches with. */
 interface Way { from: Account; to: Account; launch: NodeJS.ProcessEnv }
+/** An account as a copy of a conversation knows it: its engine and its folder, null for System default's. */
+type Place = Pick<Account, 'engine' | 'home'>
 /** After a restart: the account the agent runs on. Null: none, when its engine is `gone`, else it can't be told yet. */
 interface Landed { on: Account | null; gone: boolean }
 
@@ -216,6 +219,10 @@ interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: Swit
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
   check(row: AgentView, to: Account, mayEnd: number, by: SwitchBy): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
+  /** The conversation of a stopped agent's [row], from [from] into [to], as a switch finds it there: the one file, by the
+   *  accounts' links. `path`: where its transcript is there, or would be for one never written; null for one with no conversation.
+   *  Nothing of the agent is closed, nor its record written. */
+  carry(row: AgentView, from: Place, to: Place): Promise<{ path: string | null } | { why: SwitchWhy }>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
    *  automatic one; so does a tap that names another account, of an earlier tap. [to]: for a tap, the account its button named,
    *  which it goes to or nowhere; null for an automatic one, which takes the next. `named`: [to] or nothing, with the reason, and
@@ -384,7 +391,7 @@ export function createSwitcher(deps: SwitchDeps): {
     log(`[accounts] ${engine} switch · ${by} · ${end}${state?.why ? ` · ${state.why}` : ''}`)
     if (!open) {
       await forget(agentId)
-      deps.ended(engine, by, end)
+      deps.ended(engine, by, end, state?.show === 'refused' ? state.why : undefined)
     }
     job.finish(end)
     const moved = states.get(agentId)
@@ -488,8 +495,8 @@ export function createSwitcher(deps: SwitchDeps): {
   async function begin(job: Job): Promise<void> {
     const { engine, to } = job.record
     await store.look()
-    const from = await whichOf(store.list(engine), job.row, await deps.env())
-    if (!from) throw refused(job, 'busy')
+    const from = await placeOf(store.list(engine), job.row, await deps.env())
+    if (typeof from === 'string') throw refused(job, from)
     job.record.from = from.id
     await save(job, 'waiting', { to: to || from.id })
   }
@@ -500,8 +507,8 @@ export function createSwitcher(deps: SwitchDeps): {
     await isIdle(job)
     const launch = await deps.env()
     await store.look()
-    const from = await whichOf(store.list(engine), job.row, launch)
-    if (!from) throw refused(job, 'busy')
+    const from = await placeOf(store.list(engine), job.row, launch)
+    if (typeof from === 'string') throw refused(job, from)
     const to = await destination(job, from)
     job.gone.signal.throwIfAborted()
     job.to = to.id
@@ -514,7 +521,7 @@ export function createSwitcher(deps: SwitchDeps): {
       if (account.home === null) continue
       const { home: folder } = account
       // A Codex account's conversations move only while no agent that runs uses it (codexHistory.ts): this one does, on [from].
-      const inUse = async (): Promise<boolean> => (await agentsUsing({ ...account, home: folder }, await live())).length > 0
+      const inUse = async (): Promise<boolean> => (await rowsOn({ ...account, home: folder }, await live())).length > 0
       await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch, homes, inUse })
     }
     const way = { from, to, launch }, key = await keyOf(to)
@@ -536,7 +543,9 @@ export function createSwitcher(deps: SwitchDeps): {
       if (identity.state === 'out' || identity.state === 'missing' || !store.list(engine).some(({ id }) => id === to.id) || deps.leaving(to.id)) {
         throw refused(job, 'signed_out')
       }
-      if (identity.state !== 'in' || identity.key !== key) throw refused(job, 'busy')
+      // A key there takes no agent. Another login, or one that can't be read just now, is the account's as it is by now: another
+      // try goes there.
+      if (identity.state !== 'in' || identity.key !== key) throw refused(job, identity.state === 'apiKey' ? 'signed_out' : 'not_ready')
       await save(job, 'restarting', { creationId: randomUUID(), at: now() })
       job.closing = true
       const noted = job.record.now ? await background(job.row) : null
@@ -568,8 +577,8 @@ export function createSwitcher(deps: SwitchDeps): {
     if (step === 'waiting' || step === 'copying') {
       // It was told already that it stays.
       if (!named || said) throw new Over('refused', null)
-      // One that was copying had seen its turn end.
-      if (now() - at >= WAIT_MS) throw refused(job, step === 'waiting' ? 'waited' : 'busy')
+      // One that was copying had seen its turn end: it is no longer busy, and it may be asked for again.
+      if (now() - at >= WAIT_MS) throw refused(job, step === 'waiting' ? 'waited' : 'not_ready')
       return move(job)
     }
     if (!from || !to) throw refused(job, 'unsure')
@@ -593,20 +602,28 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   const defaultFolder = (engine: AccountEngine, launch: NodeJS.ProcessEnv): string => defaultFolders(engine, home, launch)[0]
-  const folderOf = ({ engine, home }: Account, launch: NodeJS.ProcessEnv): string => home ?? defaultFolder(engine, launch)
+  const folderOf = ({ engine, home }: Place, launch: NodeJS.ProcessEnv): string => home ?? defaultFolder(engine, launch)
 
-  /** The one of [accounts] that the agent of [row] runs on. Null too when that can't be told, as while a folder doesn't answer:
-   *  that is never taken for another account. */
-  const whichOf = (accounts: readonly Account[], row: AgentView, launch: NodeJS.ProcessEnv): Promise<Account | null> =>
-    accountOf(row, accounts, { home, env: async () => launch }).catch((error: unknown) => {
+  /** The one of [accounts] that the agent of [row] runs on. `home_unknown`: none of them, which another try won't change.
+   *  `not_ready`: it can't be told just now, as while a folder doesn't answer. Neither is ever taken for another account. */
+  async function placeOf(accounts: readonly Account[], row: AgentView, launch: NodeJS.ProcessEnv): Promise<Account | 'home_unknown' | 'not_ready'> {
+    // A new agent has neither a folder nor a conversation yet (services/accounts.ts `accountOn`): its account is told once it has.
+    if (((row.engine === 'codex' ? row.codexHome : row.claudeHome) ?? null) === null && !row.transcriptPath) return 'not_ready'
+    return accountOf(row, accounts, { home, env: async () => launch }).then((account) => account ?? 'home_unknown', (error: unknown) => {
       log(`[accounts] ${row.engine} agent's account not found · ${errorKind(error)}`)
-      return null
+      return 'not_ready' as const
     })
+  }
+  /** The same, null where it is none or can't be told. */
+  const whichOf = async (accounts: readonly Account[], row: AgentView, launch: NodeJS.ProcessEnv): Promise<Account | null> => {
+    const account = await placeOf(accounts, row, launch)
+    return typeof account === 'string' ? null : account
+  }
 
   /** A conversation's files: its transcript alone, under [to]'s folder as under [from]'s. Its folder is System default's for
    *  every account, Claude Code's project of `projects` (claudeHistory.ts) and Codex's `sessions` or `archived_sessions`
    *  (codexHistory.ts), so the copy finds it there. */
-  const filesOf = async ({ engine, transcriptPath }: AgentView, from: Account, to: Account, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
+  const filesOf = async ({ engine, transcriptPath }: AgentView, from: Place, to: Place, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
     const there = engine === 'codex' ? codexPlace(transcriptPath!, folderOf(from, launch), folderOf(to, launch))
       : join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
     return { transcript: { from: transcriptPath!, to: there } }
@@ -618,7 +635,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Copies the conversation as it is now. `path`: where its transcript is there. It is there already, as every account's
    *  history is System default's (#5844, #5900): the copy finds the same file and writes nothing. One whose history is apart
    *  is no switch. */
-  async function copy(row: AgentView, { from, to, launch }: Way) {
+  async function copy(row: AgentView, { from, to, launch }: { from: Place; to: Place; launch: NodeJS.ProcessEnv }) {
     const files = await filesOf(row, from, to, launch)
     if (!await isSameFile(files.transcript.to, files.transcript.from)) {
       // Its history is its own: for good, as on another disk than System default's, or until a later try links it. A Codex
@@ -767,7 +784,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const isLabs = engine === 'claude' ? isOrganizations(lines) : !stopIn('codex', agentId, lines, model) && codexError(lines) !== 'server_overloaded'
     if (!isLabs) return show({ agentId, by }, null)
     show({ agentId, by }, { ...state, show: 'refused', why: 'lab_refused' })
-    deps.ended(engine as AccountEngine, by, 'server_refused')
+    deps.ended(engine as AccountEngine, by, 'server_refused', 'lab_refused')
   }
 
   /** The engine started and can't go on: sends the agent back to the account it came from, once, with its conversation as the
@@ -848,9 +865,14 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     if (state === 'draft') throw refused(job, 'draft')
     if (state !== 'idle') {
-      // It doesn't come to rest, or it is no longer the agent of that row.
+      // It doesn't come to rest, or it is no longer the agent of that row. At work it is busy; one whose screen can't be told
+      // is not, and another try may read it (#5993).
       await here(job)
-      throw refused(job, 'busy')
+      const last = look ?? await door.look(job.row).catch((error: unknown) => {
+        log(`[accounts] ${job.record.engine} switch · not looked at · ${errorKind(error)}`)
+        return null
+      })
+      throw refused(job, last?.state === 'working' || last?.state === 'asks' ? 'busy' : 'not_ready')
     }
     job.rested = now()
     if (look && look.commands > mayEnd) {
@@ -934,8 +956,17 @@ export function createSwitcher(deps: SwitchDeps): {
   /** [account]'s key as it is signed in now, else the last one that was read: the agent runs on it still. Null: nobody's that
    *  is known, and then no account can be told from it. */
   async function keyOf(account: Account): Promise<string | null> {
+    const login = await loginOf(account)
+    return 'key' in login ? login.key : null
+  }
+
+  /** Who is signed in to [account]: the last one read there while it can't be read now. With nobody ever read there, `not_ready`
+   *  where the read failed just now, as another try may read it; `home_unknown` where it says nobody is signed in (#5993). */
+  async function loginOf(account: Account): Promise<{ key: string } | { why: 'home_unknown' | 'not_ready' }> {
     const identity = await who(account)
-    return identity.state === 'in' ? identity.key : account.key
+    if (identity.state === 'in') return { key: identity.key }
+    if (account.key) return { key: account.key }
+    return { why: identity.state === 'unknown' ? 'not_ready' : 'home_unknown' }
   }
 
   const who = (account: Account, fresh?: boolean): Promise<Identity> => identities.read(account, fresh).catch((error: unknown) => {
@@ -946,8 +977,9 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Where the agent goes: the one that was picked by name, or the next one, which for a tap has to be the one it named. Its last
    *  turn may have ended at the limit since it was asked for. */
   async function destination(job: Job, from: Account): Promise<Account> {
-    const { engine } = from, key = await keyOf(from)
-    if (!key) throw refused(job, 'busy')
+    const { engine } = from, login = await loginOf(from)
+    if ('why' in login) throw refused(job, login.why)
+    const { key } = login
     const last = await lastTurn(job.row), stop = standsAt(last)
     // Back on an account at its limit there is nothing to go on with.
     if (!job.back && !job.stop && stop) {
@@ -967,7 +999,7 @@ export function createSwitcher(deps: SwitchDeps): {
     // Work that reached an account it was not meant for can't be taken back. So the row has its choice again, as it is by now.
     // Where that still offers the same one, which only didn't answer just now, the row says that nothing was switched.
     if (by === 'tap' && next.to?.id !== to) {
-      throw await deps.offers(job.row, to) ? refused(job, 'busy') : new Over(next.to ? 'refused' : 'no_account', null)
+      throw await deps.offers(job.row, to) ? refused(job, 'not_ready') : new Over(next.to ? 'refused' : 'no_account', null)
     }
     if (next.to) return next.to
     const its = job.stop?.resetsAt ?? null
@@ -1010,7 +1042,9 @@ export function createSwitcher(deps: SwitchDeps): {
     const to = store.list(engine).find((account) => account.id === id)
     if (!to || deps.leaving(id)) return { no: { why: 'signed_out' }, spent: [] }
     const it = await afresh(to), { identity } = it, spent = limitsOf(it)
-    if (identity.state !== 'in') return { no: { why: identity.state === 'out' || identity.state === 'missing' ? 'signed_out' : 'busy' }, spent }
+    // A key has no limits to go by, so it takes no agent: it is signed in to a subscription for that. One that can't be read
+    // just now may be on another try.
+    if (identity.state !== 'in') return { no: { why: identity.state === 'unknown' ? 'not_ready' : 'signed_out' }, spent }
     // The same sign-in in another folder is another account: the agent moves there, as from an account that is removed
     // (#5893). Its limit is the login's, so one at its limit is refused below.
     // The person keeps a paused account for other work, so no agent picks it; the person still may (#5904).
@@ -1045,17 +1079,38 @@ export function createSwitcher(deps: SwitchDeps): {
       try {
         const { state, commands } = await door.look(row)
         if (state === 'draft') return { why: 'draft' }
-        if (state === 'unknown' || state === 'unreadable') return { why: 'busy' }
+        if (state === 'unknown' || state === 'unreadable') return { why: 'not_ready' }
         if (commands > mayEnd) return { why: 'commands', commands }
         if (isOpenTwice(row, await live())) return { why: 'two_panes' }
         await store.look()
-        const launch = await deps.env(), from = await whichOf(store.list(to.engine), row, launch), key = from && await keyOf(from)
-        if (!key) return { why: 'busy' }
+        const launch = await deps.env(), from = await placeOf(store.list(to.engine), row, launch)
+        if (typeof from === 'string') return { why: from }
+        const login = await loginOf(from)
+        if ('why' in login) return login
+        const { key } = login
         if (await isOpenElsewhere(row, { from, to, launch })) return { why: 'two_panes' }
         return (await fits(to.id, { key, model: modelOf(row, await lastTurn(row)) }, to.engine, isBack(row.agentId, to.id), by)).no
       } catch (error) {
         log(`[accounts] ${to.engine} switch not checked · ${errorKind(error)}`)
-        return { why: 'busy' }
+        return { why: 'not_ready' }
+      }
+    },
+    async carry(row, from, to) {
+      const { transcriptPath } = row
+      if (!transcriptPath || !row.sessionId) return { path: transcriptPath ?? null }
+      try {
+        const launch = await deps.env()
+        // An engine writes a conversation's file at its first turn: one stopped before that has nothing to copy, and goes
+        // where it would be there. A folder that doesn't answer is no such one.
+        if (!await orNothing(answered(transcriptPath, () => stat(transcriptPath)))) {
+          return { path: transcriptIn(transcriptPath, folderOf(from, launch), folderOf(to, launch)) }
+        }
+        const copied = await copy(row, { from, to, launch })
+        // A copy that failed for no reason it names leaves the agent where it was.
+        return copied.ok ? { path: copied.path } : { why: copied.why === 'failed' ? 'unsure' : copied.why }
+      } catch (error) {
+        log(`[accounts] ${row.engine} conversation not carried · ${errorKind(error)}`)
+        return { why: 'unsure' }
       }
     },
     takesNew: async (to, by) => (await fits(to.id, { key: null, model: null }, to.engine, false, by)).no,

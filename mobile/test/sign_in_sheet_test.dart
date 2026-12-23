@@ -386,6 +386,12 @@ void main() {
         'That account was removed.',
         again: false,
       );
+      // Its new folder was taken away there (#5899): nothing is left to sign in to again.
+      await fails(
+        {'error': 'ALREADY_ADDED', 'detail': 'This account is already added.'},
+        'This account is already added.',
+        again: false,
+      );
       await fails({
         'error': 'NOT_ANSWERING',
       }, "Couldn't reach Work's folder. Try again.");

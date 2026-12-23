@@ -4,6 +4,8 @@
  * or an organization is only ever read to show it, and is in no file, log or frame between computers.
  */
 
+import type { ACCOUNT_SWITCH_WHYS } from '../lib/productUsageContract.js'
+
 export type AccountEngine = 'claude' | 'codex'
 
 /** One account folder. `home` null: System default, the engine's normal login here. `id`: `profileId`, opaque. `made`:
@@ -84,9 +86,10 @@ export interface Heard {
   accounts: { engine: AccountEngine; key: string; windows: UsageWindow[] }[]
 }
 
-/** Why an agent was not switched, or what to know about its switch. */
-export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'signed_out' | 'busy' | 'waited' | 'disk' | 'went_back'
-  | 'lab_refused' | 'unsure' | 'stopped' | 'no_room' | 'history_apart' | 'not_ready' | 'paused'
+/** Why an agent was not switched, or what to know about its switch. Each one is a thing the person can do: `busy`, the agent is
+ *  at work; `not_ready`, something couldn't be read just now, so try again; `home_unknown`, no account lists the folder the
+ *  agent runs in, or nobody was ever read signed in there, which another try won't change (#5993). */
+export type SwitchWhy = typeof ACCOUNT_SWITCH_WHYS[number]
 
 /** Who asked, the first in this order going first: the person, an agent, the automatic setting. */
 export type SwitchBy = 'tap' | 'agent' | 'auto'
@@ -143,3 +146,11 @@ export interface SwitchRecord {
 }
 
 export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'no_account'
+
+/** A Move all as it is kept, so that a daemon that restarts goes on with it (store.ts, automatic.ts). [to]: the account's id.
+ *  [waiting]: those not asked for yet, in order. [asked]: the one whose switch is under way. */
+export interface Batch {
+  /** [now]: the person said Now, and a working agent's turn is stopped rather than waited for. */
+  engine: AccountEngine; moveId: string; to: string; at: number; now: boolean
+  waiting: string[]; asked: string | null; moved: string[]; stayed: { agentId: string; why: SwitchWhy }[]
+}
