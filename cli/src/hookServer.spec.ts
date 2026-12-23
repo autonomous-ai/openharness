@@ -677,6 +677,30 @@ describe('process-owned hook server', () => {
       expect(resolveHookAgent).not.toHaveBeenCalled()
     })
 
+    // In headers, as every fact a daemon of an older build does not know: it refuses a body with a field it does not list,
+    // and would lose the hook during an update.
+    it('a subagent hook names its subagent, and a Stop what runs; what is not one is as if absent', async () => {
+      const onSubagent = vi.fn(), onTurnStop = vi.fn()
+      const { base, headers } = await start({ onSubagent, onTurnStop, resolveHookAgent: bound() })
+      const started = async (id: string) => {
+        expect((await hook(base, { ...headers, 'x-harness-hook-subagent': id }, '/api/hook/subagent', { hookEvent: 'SubagentStart' })).status).toBe(200)
+        return onSubagent.mock.lastCall![0]
+      }
+      expect(await started('a0f1')).toStrictEqual({ sessionId: 'real-session', started: true, subagentId: 'a0f1' })
+      for (const bad of ['', '../x', 'x'.repeat(65)]) expect(await started(bad), bad).toStrictEqual({ sessionId: 'real-session', started: true })
+      const stopped = async (list: string) => {
+        expect((await hook(base, { ...headers, 'x-harness-hook-running': list }, '/api/hook/turn-stop')).status).toBe(200)
+        return onTurnStop.mock.lastCall![0].running
+      }
+      expect(await stopped('{"ids":["a0f1","wf"],"unnamed":true,"command":"x"}')).toStrictEqual({ ids: ['a0f1', 'wf'], unnamed: true })
+      expect(await stopped('{"ids":[]}')).toStrictEqual({ ids: [] })
+      const many = JSON.stringify({ ids: Array.from({ length: 65 }, (_, i) => `a${i}`) })
+      for (const bad of ['', 'a0f1', '[]', '{"ids":["../x"]}', '{"ids":[],"unnamed":1}', many]) expect(await stopped(bad), bad).toBeUndefined()
+      // The longest list there is fits Node's limit for a request's headers.
+      const most = { ids: Array.from({ length: 64 }, (_, i) => `${i}`.padStart(64, 'x')), unnamed: true }
+      expect(await stopped(JSON.stringify(most))).toEqual(most)
+    })
+
     // What the person is asked is theirs: a wait says only that the engine waits, and when.
     it('refuses a wait that carries a tool\'s input or a prompt', async () => {
       const onPersonWait = vi.fn()

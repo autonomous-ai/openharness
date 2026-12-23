@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,8 +24,19 @@ it('declares each engine\'s hooks once, for the full engine interface and the ho
 
 // A Codex Stop closes nothing: Codex waits for it before it writes the turn's end (core/turns/turnHooks.ts).
 it('composes only what a contract declares: Claude Code corrects transcripts and its Stop closes turns, Codex admits', () => {
-  expect(Object.keys(engineHooks.claude).sort()).toEqual(['install', 'installIn', 'onStop', 'transcriptFor'])
+  expect(Object.keys(engineHooks.claude).sort()).toEqual(['install', 'installIn', 'onStop', 'subagentsWroteAt', 'transcriptFor'])
   expect(Object.keys(engineHooks.codex).sort()).toEqual(['admit', 'install', 'installIn'])
+})
+
+it('reads when Claude Code\'s subagents last wrote where it keeps their transcripts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'subagent-writes-'))
+  try {
+    mkdirSync(join(dir, 's1', 'subagents'), { recursive: true })
+    const file = join(dir, 's1', 'subagents', 'agent-a1.jsonl')
+    writeFileSync(file, '{}\n')
+    utimesSync(file, 100, 100)
+    expect(await engineHooks.claude.subagentsWroteAt!(join(dir, 's1.jsonl'), ['a1'])).toBe(100_000)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 // The turn's end, its interrupt and its waits on the person (facts-codex §2). No SubagentStart or SubagentStop: Codex's
