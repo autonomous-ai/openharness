@@ -414,9 +414,18 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
     const b = restarted()
     b.t.box = ''
     expect(b.left.has('a1')).toBe(true)
+    vi.setSystemTime(start + 4_000)
     expect(await b.left.look('a1')).toEqual({ end: 'gone' })
     expect(b.t.session.wordsInBox).toBeUndefined()
     expect(b.left.has('a1')).toBe(false)
+  })
+
+  it('after a restart, a box empty because the words are not drawn yet makes the next message wait', async () => {
+    const b = restarted()
+    b.t.box = ''
+    vi.setSystemTime(start + 3_999)
+    expect(await b.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(b.t.session.wordsInBox).toBeDefined()
   })
 
   it('after a restart, another process ends the mark', async () => {
@@ -478,6 +487,46 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
     expect(await restarted(a).left.look('a1')).toEqual({ end: 'gone' })
   })
 
+  it('a clock moved back while the daemon runs holds words no longer than 24 hours from then', async () => {
+    const a = left()
+    a.left.stop('a1')
+    vi.setSystemTime(start - 7 * MARK_MAX_MS)
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    expect(a.t.session.wordsInBox).toMatchObject({ at: start - 7 * MARK_MAX_MS })
+    vi.setSystemTime(start - 6 * MARK_MAX_MS)
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+  })
+
+  it.each<[string, (t: ReturnType<typeof agent>['t'], on: boolean) => void]>([
+    ['a dialog', (t, on) => { t.dialog = on ? permission : null }],
+    ['a blank capture', (t, on) => { t.readable = !on }],
+    ['a refused lease', (t, on) => { t.enterLease = !on }],
+  ])('own words behind %s for over a day are still sent, alone, once it is gone', async (_what, obstacle) => {
+    const a = left()
+    obstacle(a.t, true)
+    vi.setSystemTime(start + MARK_MAX_MS + 1)
+    expect(await a.left.look('a1')).toMatchObject({ end: 'waits' })
+    expect(a.t.session.wordsInBox).toBeDefined()
+    obstacle(a.t, false)
+    expect(await a.write('a1', 'the next ask')).toMatchObject({ reason: LEFT_IN_BOX })
+    expect(await a.write('a1', 'the next ask')).toEqual(ok)
+    expect(a.t.sent).toEqual(['go on', 'the next ask'])
+  })
+
+  it.each<[string, (a: ReturnType<typeof agent>) => void]>([
+    ['stopped', (a) => a.left.stop('a1')],
+    ['not provably its own', (a) => { a.t.box = 'go' }],
+  ])('own words that Harness may not send, %s, are over after 24 hours', async (_what, happens) => {
+    const a = left()
+    happens(a)
+    vi.setSystemTime(start + MARK_MAX_MS - 1)
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+    vi.setSystemTime(start + MARK_MAX_MS)
+    expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+    expect(a.t.session.wordsInBox).toBeUndefined()
+    expect(a.t.keys).toEqual([])
+  })
+
   it('own words that can be sent are sent, however old', async () => {
     const a = left()
     vi.setSystemTime(start + 2 * MARK_MAX_MS)
@@ -493,7 +542,7 @@ describe.each(['claude', 'codex'] as const)('%s: the mark that words may be in t
   })
 
   it('an old look that ends late leaves the mark of words typed since', async () => {
-    const a = left()
+    const a = restarted()
     a.t.dialog = permission
     vi.setSystemTime(start + MARK_MAX_MS)
     const looking = a.left.look('a1')
