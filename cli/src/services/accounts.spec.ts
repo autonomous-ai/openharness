@@ -1225,6 +1225,41 @@ describe('an account', () => {
         expect(await isRefused(second.home!)).toBe(true)
       })
 
+      // Off a Mac its login is a file in its folder. On Windows a file another process has open can't be removed.
+      describe.each<NodeJS.Platform>(['linux', 'win32'])('on %s, its folder only half taken away', (on) => {
+        it.each([
+          ['a file that comes after its login', ['z-held']],
+          ['a file that comes before its login', ['a-held']],
+          ['more than one file', ['a-held', 'z-held']],
+          ['the folder itself', []],
+        ] as [string, string[]][])('as %s is held: it is in no list, is still being added, and goes once it can', async (_, names) => {
+          // Read as the service starts, and only then set: this computer's paths stay its own.
+          const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+          Object.defineProperty(process, 'platform', { ...platform, value: on })
+          onTestFinished(() => { Object.defineProperty(process, 'platform', platform) })
+          const service = started({ identities: createIdentities({ env: async () => ({}), readText: async () => null, run: async (_engine, _args, env) => ({
+            code: 0, stdout: JSON.stringify(existsSync(join(env.CLAUDE_CONFIG_DIR ?? root, 'login.json'))
+              ? { loggedIn: true, authMethod: 'claude.ai', email: 'ada@example.invalid', orgId: 'org-1' } : { loggedIn: false }),
+          }), codex: async () => { throw new Error('no Codex is asked here') } }) })
+          Object.defineProperty(process, 'platform', platform)
+          writeFileSync(join(places(), 'work', 'login.json'), '')
+          await list(service)
+          const { home: folder } = await adds(service)
+          for (const file of ['login.json', 'a-held', 'z-held']) writeFileSync(join(folder!, file), '')
+          silentDisk.held = names.length ? Object.fromEntries(names.map((name, i) => [join(folder!, name), i ? 'EPERM' : 'EBUSY'])) : { [folder!]: 'EBUSY' }
+          stands = 'ended'
+          expect(await isRefused(folder!)).toBe(true)
+          await vi.waitFor(() => expect(logged).toContain('[accounts] claude folder not taken away · EBUSY'))
+          for (let i = 0; i < 2; i++) expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+          expect(readdirSync(folder!)).toEqual([ADDING, ...names])
+          silentDisk.held = {}
+          // As accounts/adding.ts asks for it again.
+          stands = 'left'
+          signInOver(folder!)
+          await vi.waitFor(() => expect(made()).toEqual(['work']))
+        })
+      })
+
       it("is refused by the login the other is known by, though it can't be read now: its engine is not asked", async () => {
         const service = started()
         await list(service)
