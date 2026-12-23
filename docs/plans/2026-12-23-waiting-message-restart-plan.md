@@ -34,21 +34,18 @@ a Claude Code or Codex box are not joined to the next message after a restart.
 - Rebase on #6057 before Tasks 2, 3 and 4. Line numbers below are from before it and will move.
 - Commits carry the `Harness-Agent` trailer.
 
-## What this plan assumes of #6057
+## What this plan uses of #6057
 
-Read from its issue; no code was available. Check each name when it lands, and correct the tasks before starting them.
+Checked in its core part, `review/6057` at `07eb3fce87`. Check again on its final head.
 
-| Assumed | Used by |
+| Name | Used by |
 |---|---|
-| `message` takes `payload.messageId` | T7 |
-| The frame `message_outcome`, `payload: { messageId, state, message? }`, broadcast by the core | T3, T7 |
-| States `sent`, `refused`, `unknown`, `in_prompt`, `cancelled`, once per message; `waiting` any number of times before | T3, T7 |
-| The id and its outcome travel in `MessageReceipt`, which now takes the words too: `(outcome: MessageOutcome, text?: string) => void` | T3 |
-| `MessageOutcome` maps `held` to `refused`, `withheld` to `in_prompt`, `ambiguous` to `unknown` | T3 |
-| A receipt answers once, and its words are not said again by `onError` to the same app | T3 |
-| A message typed into Claude Code's or Codex's running turn says `sent` at once | T3 |
-| `message_outcome` is sealed for the relay (`SEALED_FOR_WEB`, `cli/src/lib/e2ee/manager.ts`) | T7 |
-| Ids live in the controller's state only, never in a log or on a row | T3, T7 |
+| `message` takes `payload.messageId`; without a UUID there, nothing is told | T7 |
+| The frame `message_outcome`, `payload: { messageId, state, message? }`, sealed for the relay (`SEALED_FOR_WEB`) | T7 |
+| `MessageReceipt` (`lib/sessionInput.ts`): called with `(outcome, words?)`; also `waits`, `took` and `id`. `take()` wraps it, says it once, and keeps the unanswered ids on the controller, not on an agent's state | T3 |
+| `OUTCOME_STATES` (`core/input.ts`): `held` is `refused`, `withheld` is `in_prompt`, `ambiguous` is `unknown`. This plan needs no new outcome | T3 |
+| A message typed into Claude Code's or Codex's running turn says `took()` at once. A later outcome reaches the count, not the app | T3 |
+| A refusal is said both ways, to the receipt and through `onError`, with the same words, as `error` stays for older apps | T3 |
 
 ## Every reader of a registry row, and the mark
 
