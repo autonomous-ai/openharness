@@ -91,6 +91,7 @@ import '../ws/ws_conn.dart';
 import '../ws/ws_pool.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
+import 'sent_messages.dart';
 import 'session_content_search.dart';
 import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
@@ -620,6 +621,32 @@ class AppNotifier extends ChangeNotifier {
       );
     },
   );
+
+  /// What became of each message sent from this phone, and the text that came back (#6057).
+  late final sentMessages = SentMessages(
+    answers: (machineId) =>
+        stateOf(machineId)?.messageOutcomeAvailable ?? false,
+    readEnd: _readConversationEnd,
+    now: () => syncClock(),
+  );
+
+  Future<ConversationEnd?> _readConversationEnd(
+    String machineId,
+    String agentId,
+  ) async {
+    final sessionId = stateOf(machineId)?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull
+        ?.sessionId;
+    if (sessionId == null) return null;
+    final reply = await _conn(machineId).request(
+      'session_tail',
+      // As much as it gives: a long answer would push the question looked for off the end.
+      payload: {'sessionId': sessionId, 'maxChars': 64000},
+      timeout: const Duration(seconds: 4),
+    );
+    return conversationEnd(reply, syncClock());
+  }
 
   /// What a finished turn or a question is worth — a tap, an unread mark, a
   /// system notice — decided by the dial's rules (`notify/`).
@@ -2380,6 +2407,7 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_machineCache?.clear());
     sessionPreviews.clear();
     chatConversations.clear();
+    sentMessages.clear();
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();
@@ -2722,6 +2750,7 @@ class AppNotifier extends ChangeNotifier {
     _keptScreenStore?.clear();
     sessionPreviews.clear();
     chatConversations.clear();
+    sentMessages.clear();
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();
@@ -3636,8 +3665,8 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   static const staleProbesBeforeRedial = 2;
 
-  /// The clock the agent list's tick and the silence watch read: a field only so a test under a
-  /// fake clock moves it.
+  /// The clock the agent list's tick, the silence watch and [sentMessages] read: a field only so a
+  /// test under a fake clock moves it.
   @visibleForTesting
   DateTime Function() syncClock = DateTime.now;
 
@@ -6306,6 +6335,7 @@ class AppNotifier extends ChangeNotifier {
       (agent) => !nextIds.contains(agent.id),
     )) {
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
+      sentMessages.agentGone(machine.machine.machineId, old.id);
       // Gone from its machine's list: its kept screen is a terminal nobody can open again.
       _keptScreenStore?.remove('${machine.machine.machineId}/${old.id}');
     }
@@ -10295,6 +10325,7 @@ class AppNotifier extends ChangeNotifier {
       _pool?[machineId]?.wake('reported online');
       if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
         _accounts?.machineConnected(machineId);
+        sentMessages.reconnected(machineId);
       }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {
@@ -11106,7 +11137,7 @@ class AppNotifier extends ChangeNotifier {
         if (machine == null) return;
         _attachPendingPanes(machine, intent: AttachIntent.automatic);
       },
-    );
+    )..sent = sentMessages;
     // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
     // restored at launch claims the terminal, from anyone but a guest. What no person caused — a
     // machine coming back, the dial, a push, and the warm tile the pager builds ahead of the thumb,
@@ -11350,7 +11381,7 @@ class AppNotifier extends ChangeNotifier {
       onOpenStalled: window.forceReconnect,
       lastHeardFromMachine: () => window.lastHeardAt,
       onLeaseLapsed: () => _reopenSharedPane(pane),
-    );
+    )..sent = sentMessages;
     pane.session = terminal;
     // Built in a pocket: no beat until the way back, as every other session ([handleAppPaused]).
     if (_pausedAt != null) _pocketTerminal(pane);
@@ -12434,7 +12465,13 @@ class AppNotifier extends ChangeNotifier {
         break;
       case 'agent_deleted':
         final agentId = _eventAgentId(machine, event, payload);
-        if (agentId != null) await _removeAgent(machine, agentId);
+        if (agentId != null) {
+          await _removeAgent(machine, agentId);
+          // A stopped one's text waits for it to be resumed.
+          if (payload['retained'] != true) {
+            sentMessages.agentGone(machineId, agentId);
+          }
+        }
         // ⚠️ **`retained` is a stop, not a deletion — the desktop's rule.** The
         // daemon's `forgetSession` ends the live agent and keeps its work as a
         // stopped harness in the same breath, and says only this; the stopped
@@ -12526,6 +12563,7 @@ class AppNotifier extends ChangeNotifier {
             );
             // Live work, not a reconnect's replay: a harness resumed from here is back.
             if (event['replay'] != true) {
+              sentMessages.turnStarted(machineId, agentId);
               agentNotices.turnStarted((
                 machineId: machine.machine.machineId,
                 agentId: agentId,
@@ -12545,6 +12583,9 @@ class AppNotifier extends ChangeNotifier {
         // agent first becomes busy. Expiry and turn end publish separately.
         if (!changed) return;
         break;
+      case 'message_outcome':
+        sentMessages.outcome(machineId, payload);
+        return;
       case 'turn_ended':
         onTurnEnded?.call(machine.machine.machineId);
         final agentId = _eventAgentId(machine, event, payload);
@@ -12620,7 +12661,7 @@ class AppNotifier extends ChangeNotifier {
       id: _nextPaneId++,
       machineId: session.machineId,
       agentId: session.agentId,
-    )..session = session;
+    )..session = (session..sent = sentMessages);
     panes.add(pane);
     focusedPaneId = pane.id;
     session.addListener(notifyListeners);
@@ -13226,6 +13267,7 @@ class AppNotifier extends ChangeNotifier {
       swarm.panes.clear();
     }
     sessionPreviews.dispose();
+    sentMessages.dispose();
     agentNotices.dispose();
     _accounts?.dispose();
     _automaticSwitch?.dispose();

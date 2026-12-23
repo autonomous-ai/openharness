@@ -8,6 +8,10 @@ import 'package:harness_mobile/core/agent_command.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
+import 'package:harness_mobile/state/sent_messages.dart';
+
+/// Whose message box a composer is, among the [sent] messages.
+typedef ComposerAgent = ({SentMessages sent, String machineId, String agentId});
 
 /// Chat UI's input: one rounded card with the message on top and a row of controls under it —
 /// attach, the agent's model, the turn's spinner, the mic, and Send (Stop while the agent works and
@@ -28,6 +32,7 @@ class ChatComposer extends StatefulWidget {
     this.mic,
     this.commands,
     this.sheetCommands = const {},
+    this.agent,
   });
 
   /// Sends the text; false when it did not go, and the text is kept.
@@ -60,6 +65,10 @@ class ChatComposer extends StatefulWidget {
   /// instead. The agent's picker would open in the terminal Chat UI hides, and wait there for a key nobody sees.
   final Set<String> sheetCommands;
 
+  /// The agent whose text this is: what did not go comes back into it. Null for a shared agent's, whose chat answers
+  /// each message itself.
+  final ComposerAgent? agent;
+
   @override
   State<ChatComposer> createState() => _ChatComposerState();
 }
@@ -69,6 +78,7 @@ final _typingCommand = RegExp(r'^/(\S*)$');
 
 class _ChatComposerState extends State<ChatComposer> {
   final _text = TextEditingController();
+  SentBox? _box;
   bool _sending = false;
   List<AgentCommand> _commands = const [];
   bool _askedCommands = false;
@@ -80,6 +90,22 @@ class _ChatComposerState extends State<ChatComposer> {
       if (_typingCommand.hasMatch(_text.text)) _askCommands();
       setState(() {});
     });
+    _follow();
+  }
+
+  @override
+  void didUpdateWidget(ChatComposer old) {
+    super.didUpdateWidget(old);
+    _follow();
+  }
+
+  void _follow() {
+    if (widget.agent case final agent?) {
+      (_box ??= SentBox(
+        agent.sent,
+        _text,
+      )).follow(agent.machineId, agent.agentId);
+    }
   }
 
   void _askCommands() {
@@ -114,6 +140,7 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   void dispose() {
+    _box?.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -127,11 +154,24 @@ class _ChatComposerState extends State<ChatComposer> {
       sheet();
       return;
     }
+    final agent = widget.agent;
     setState(() => _sending = true);
     final sent = await widget.onSend(text);
-    if (!mounted) return;
-    setState(() => _sending = false);
-    if (sent) _text.clear();
+    if (mounted) setState(() => _sending = false);
+    if (mounted && widget.agent == agent) {
+      if (sent) _box == null ? _text.clear() : _box!.took(text);
+    } else if (agent != null && !sent) {
+      _putBack(agent, text);
+    }
+  }
+
+  /// [text] did not go, and the field that held it is gone or another agent's: it waits in its agent's box, unless
+  /// [SentMessages.notSent] put it there.
+  void _putBack(ComposerAgent agent, String text) {
+    final (:sent, :machineId, :agentId) = agent;
+    final box = sent.box(machineId, agentId);
+    if (box.contains(text.trimRight())) return;
+    sent.edited(machineId, agentId, box.isEmpty ? text : '$text\n\n$box');
   }
 
   @override

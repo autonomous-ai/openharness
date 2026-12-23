@@ -21,10 +21,15 @@ typedef VoiceMicAction = ({
 /// fills `onPressed` and the hold mode fills the two hold callbacks. The face is
 /// worked out the same way for both — it describes the STATE, and only the
 /// button knows which gesture reaches it.
+///
+/// [resend] sends what came back to this agent, on a page with no message box to show it in.
 VoiceMicAction voiceMicAction(
   VoiceInputController voice,
-  TerminalSession session,
-) => micHoldsToTalk ? _holdAction(voice, session) : _tapAction(voice, session);
+  TerminalSession session, {
+  VoidCallback? resend,
+}) => micHoldsToTalk
+    ? _holdAction(voice, session)
+    : _tapAction(voice, session, resend);
 
 /// Tap to talk, tap Send — [VoiceMicMode.tapToToggle].
 ///
@@ -44,7 +49,11 @@ VoiceMicAction voiceMicAction(
 /// ⚠️ Tapping while the microphone is still OPENING calls it off rather than
 /// sending: there is no take yet, and leaving the recording to start behind
 /// the person's back is worse than asking for one more tap.
-VoiceMicAction _tapAction(VoiceInputController voice, TerminalSession session) {
+VoiceMicAction _tapAction(
+  VoiceInputController voice,
+  TerminalSession session,
+  VoidCallback? resend,
+) {
   final canSend = session.acceptsInput;
   void send() =>
       unawaited(voice.submit(session.voiceDeliver ?? session.sendComposerText));
@@ -76,6 +85,11 @@ VoiceMicAction _tapAction(VoiceInputController voice, TerminalSession session) {
             )
           : null,
     ),
+    // A message that did not go: as a kept take, the tap sends it and a swipe down deletes it.
+    _ when resend != null => _face(
+      VoiceMicFace.retry,
+      onPressed: canSend ? resend : null,
+    ),
     VoiceInputStatus.unavailable => _face(
       VoiceMicFace.off,
       onPressed: () =>
@@ -91,14 +105,35 @@ VoiceMicAction _tapAction(VoiceInputController voice, TerminalSession session) {
 }
 
 /// A swipe down on a mic: drops a take being recorded or heard again, or deletes the kept take
-/// the mic's tap would send. Null when there is nothing to throw away.
-VoidCallback? voiceSwipeDown(VoiceInputController voice) {
+/// the mic's tap would send, or the message that came back ([drop]). Null when there is nothing to
+/// throw away.
+VoidCallback? voiceSwipeDown(VoiceInputController voice, {VoidCallback? drop}) {
   if (voice.status == VoiceInputStatus.listening || voice.tryingAgain) {
     return voice.clear;
   }
   // Not under words held from a failed send: the tap sends those.
-  if (voice.kept != null && voice.transcript.isEmpty) return voice.deleteKept;
-  return null;
+  if (voice.transcript.isNotEmpty) return null;
+  if (voice.kept != null) return voice.deleteKept;
+  // Not while the mic is busy with a take: it doesn't show the message then.
+  return voice.isIdle ? drop : null;
+}
+
+/// What came back to [session]'s agent and is still there, for the mic to send again.
+String? returnedTo(TerminalSession session) =>
+    session.sent?.returned(session.machineId, session.agentId);
+
+/// Deletes what came back to [session]'s agent. What the person typed under it in Chat stays.
+void dropReturned(TerminalSession session) {
+  final TerminalSession(:sent, :machineId, :agentId) = session;
+  final returned = returnedTo(session);
+  if (sent == null || returned == null) return;
+  final typed = sent
+      .box(machineId, agentId)
+      .replaceFirst(returned, '')
+      .trimLeft();
+  sent
+    ..edited(machineId, agentId, '')
+    ..edited(machineId, agentId, typed);
 }
 
 /// Hold to talk, release to send — [VoiceMicMode.holdToTalk].

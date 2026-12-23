@@ -9,6 +9,7 @@ import 'package:xterm/xterm.dart';
 
 import '../core/crash_log.dart';
 import '../logging/typing_trace.dart';
+import '../state/sent_messages.dart';
 import 'control_chord.dart';
 import 'keyframe_write.dart';
 import 'screen_snapshot.dart';
@@ -1759,17 +1760,39 @@ class TerminalSession extends ChangeNotifier {
   /// (`phone/terminal_page.dart`); null the rest of the time.
   VoidCallback? onLineSent;
 
+  /// Hears of each message this pane sends, to tell what became of it. Set by the app as it makes the session.
+  SentMessages? sent;
+
+  /// Put in the agent's own prompt since the last line went: the next message goes with it.
+  Attached? _attached;
+
+  void _lineSent() {
+    _attached = null;
+    onLineSent?.call();
+  }
+
   Future<bool> sendComposerText(String text) async {
     if (!acceptsInput) return false;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
-    final sent = await send('message', {
+    final messageId = sent?.begin(
+      machineId,
+      agentId,
+      content,
+      attached: _attached,
+    );
+    final left = await send('message', {
       'content': content,
       'agentId': agentId,
       'mode': 'auto',
+      'messageId': ?messageId,
     });
-    if (sent) onLineSent?.call();
-    return sent;
+    if (left) {
+      _lineSent();
+    } else if (messageId != null) {
+      sent?.notSent(messageId);
+    }
+    return left;
   }
 
   /// First-task suggestions replace the prompt rather than appending to it.
@@ -1839,12 +1862,14 @@ class TerminalSession extends ChangeNotifier {
   /// at all, so sending it there would silently go nowhere.
   Future<bool> pasteImage(Uint8List pngBytes) async {
     if (pngBytes.isEmpty) return false;
-    return _uploadBytes(
+    final pasted = await _uploadBytes(
       uploadKind: 'image',
       filename: null,
       bytes: pngBytes,
       binaryKind: TerminalBinaryKind.imagePaste,
     );
+    if (pasted) _attached = Attached.picture;
+    return pasted;
   }
 
   /// A dropped (non-image) FILE — sent as a chunked upload (see [_uploadBytes]) so the daemon can
@@ -1858,12 +1883,14 @@ class TerminalSession extends ChangeNotifier {
   /// at all, so sending it there would silently go nowhere.
   Future<bool> pasteFile(String filename, Uint8List content) async {
     if (filename.isEmpty || content.isEmpty) return false;
-    return _uploadBytes(
+    final pasted = await _uploadBytes(
       uploadKind: 'file',
       filename: filename,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
     );
+    if (pasted) _attached = Attached.file;
+    return pasted;
   }
 
   /// Cancels whatever image/file upload is currently in flight on this pane, if any — the user's
@@ -2063,7 +2090,7 @@ class TerminalSession extends ChangeNotifier {
       );
     }
     if (!acceptsInput || data.isEmpty) return;
-    if (data.contains('\r')) onLineSent?.call();
+    if (data.contains('\r')) _lineSent();
     data = _spendArmedControl(data);
     final bytes = utf8.encode(data);
     final isBoundary =

@@ -2,6 +2,7 @@ import '../measurement/product_measurement.dart';
 import '../measurement/task_feedback.dart';
 
 import 'dart:async';
+import 'dart:math' show max;
 import 'dart:ui' as ui;
 
 // `defaultTargetPlatform` — the navigation bar this page keeps clear of is
@@ -43,6 +44,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/sent_messages.dart' show SentLine;
 import 'package:harness_mobile/terminal/image_transcode.dart';
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
 import 'package:harness_mobile/terminal/terminal_look.dart';
@@ -93,6 +95,7 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'question_keys.dart';
 import 'voice_bar_line.dart';
+import 'voice_mic_action.dart' show dropReturned, returnedTo;
 import 'voice_mic_button.dart';
 import 'phone_navigation.dart';
 import 'phone_shell_scope.dart';
@@ -934,12 +937,18 @@ class _TerminalPageState extends State<TerminalPage>
     setState(() => _facts = facts);
   }
 
+  /// What is said of a message moves the open question clear of it: [_clearAboveMic].
+  void _onSentMessages() {
+    if (mounted && _questionWatcher?.view != null) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     if (kTypingTrace) typingEvent('switch: terminal page mounted');
     WidgetsBinding.instance.addObserver(this);
     widget.notifier.addListener(_onNotifier);
+    widget.notifier.sentMessages.addListener(_onSentMessages);
     chatViewStore.addListener(_onChatView);
     HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
@@ -993,7 +1002,9 @@ class _TerminalPageState extends State<TerminalPage>
     if (kTypingTrace) typingCount('page.update');
     if (!identical(oldWidget.notifier, widget.notifier)) {
       oldWidget.notifier.removeListener(_onNotifier);
+      oldWidget.notifier.sentMessages.removeListener(_onSentMessages);
       widget.notifier.addListener(_onNotifier);
+      widget.notifier.sentMessages.addListener(_onSentMessages);
     }
     if (oldWidget.isActive && !widget.isActive) {
       // ⚠️ Parked pages come back with their chrome shown. A page swiped away
@@ -1048,6 +1059,7 @@ class _TerminalPageState extends State<TerminalPage>
     _dropFindBack();
     _find?.dispose();
     widget.notifier.removeListener(_onNotifier);
+    widget.notifier.sentMessages.removeListener(_onSentMessages);
     _daemon?.noteQuestion(
       this,
       machineId: widget.machineId,
@@ -1225,8 +1237,25 @@ class _TerminalPageState extends State<TerminalPage>
   double get _clearAboveMic => _facts?.accountSaid ?? false
       ? _statusBottom + AccountChoiceCard.height(context)
       : _questionWatcher?.view != null
-      ? _statusBottom + 22
+      ? _statusBottom + max(22, 8 + _sentLineHeight)
       : _windowBottomInset;
+
+  /// How tall [_sentLine]'s words stand over the mic, which take the lines they need.
+  double get _sentLineHeight {
+    final said = _sentLine;
+    if (said == null) return 0;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: said.text,
+        style: Tty.of(context).style(size: TtySize.meta),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: MediaQuery.sizeOf(context).width - 2 * Tty.origin);
+    final height = painter.height;
+    painter.dispose();
+    return height;
+  }
 
   /// What is said of this agent's account, with its buttons: over the mic, or over the input while that is up.
   Widget _accountCard() => AccountChoiceCard(
@@ -1237,8 +1266,8 @@ class _TerminalPageState extends State<TerminalPage>
   );
 
   /// The line above the mic, highest first: a two-second message (`✓ 1 yes`, or an error in red),
-  /// what a take is doing, the guest who controls a read-only pane, how to answer the question
-  /// open, the sample's next step. Null when there is nothing to say.
+  /// what a take is doing, what became of a message sent from here, the guest who controls a
+  /// read-only pane, how to answer the question open, the sample's next step. Null when there is nothing to say.
   ///
   /// ⚠️ **The two-second message outranks the take.** The take's line was first, and a take the
   /// question refused — `✗ no match — tap an answer` — never showed its reason: the refusal also
@@ -1257,6 +1286,13 @@ class _TerminalPageState extends State<TerminalPage>
     if (_shared) return _sharedStatusLine(tty);
     if (voiceStatus(widget.voice, tty) case final said?) {
       return _StatusLine(text: said.text, color: said.color);
+    }
+    if (_sentLine case final said?) {
+      return _StatusLine(
+        text: said.text,
+        color: said.error ? tty.red : tty.faint,
+        maxLines: null,
+      );
     }
     // Before the question lines: an answer read off a kept screen cannot be given until the stream
     // it stands in for is up. The facts this page last built from, not a fresh read: the page
@@ -1847,6 +1883,10 @@ class _TerminalPageState extends State<TerminalPage>
     return refused == null;
   }
 
+  /// What is said of the messages sent to this agent (#6057).
+  SentLine? get _sentLine =>
+      widget.notifier.sentMessages.line(widget.machineId, widget.agentId);
+
   String? _chatModelOnScreen(Agent? agent) =>
       chatModelChip(agent, _opencodeOnScreen);
 
@@ -2034,6 +2074,8 @@ class _TerminalPageState extends State<TerminalPage>
     }
     final key = questionKeys(view).firstWhere((k) => k.number == match.number);
     _answer(view, key);
+    // The mic was sending again what came back: it has gone, as the answer.
+    if (returnedTo(session) == text) dropReturned(session);
     // "no, use dist/ instead": the rest goes to the agent once its question has closed.
     if (match.rest case final rest?) {
       Timer(const Duration(milliseconds: 900), () {
@@ -3759,22 +3801,36 @@ class _TerminalPageState extends State<TerminalPage>
                                   ),
                                   sheetCommands:
                                       _sheetCommands[agent?.engine] ?? const {},
+                                  agent: (
+                                    sent: widget.notifier.sentMessages,
+                                    machineId: widget.machineId,
+                                    agentId: widget.agentId,
+                                  ),
                                 );
-                                if (session == null || blocked) return composer;
-                                // Chat's mic is the same take as the terminal's: its line stands
-                                // over the composer (#5723).
                                 return Column(
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
+                                    // Chat's mic is the same take as the terminal's: its line stands
+                                    // over the composer (#5723).
+                                    if (session != null && !blocked)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                        ),
+                                        child: VoiceStatusText(
+                                          voice: widget.voice,
+                                        ),
                                       ),
-                                      child: VoiceStatusText(
-                                        voice: widget.voice,
-                                      ),
+                                    ListenableBuilder(
+                                      listenable: widget.notifier.sentMessages,
+                                      builder: (context, _) =>
+                                          switch (_sentLine) {
+                                            null => const SizedBox.shrink(),
+                                            (:final text, :final error) =>
+                                              ChatFlash(text, error: error),
+                                          },
                                     ),
                                     composer,
                                   ],
@@ -3932,6 +3988,7 @@ class _TerminalPageState extends State<TerminalPage>
                             _barMessage,
                             _scrollback,
                             _keysIgnored,
+                            widget.notifier.sentMessages,
                             ?session,
                           ]),
                           builder: (context, _) {
@@ -6071,9 +6128,13 @@ class _StatusLine extends StatelessWidget {
     this.detail,
     this.color,
     this.dot = false,
+    this.maxLines = 2,
   });
 
   final String text;
+
+  /// How many lines [text] may take; null for all it needs.
+  final int? maxLines;
 
   /// A second line under [text], as the Desktop's control band puts its detail under its title.
   final String? detail;
@@ -6119,8 +6180,9 @@ class _StatusLine extends StatelessWidget {
                     Text(
                       text,
                       textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: maxLines,
+                      // With no limit an ellipsis would cut it to one line.
+                      overflow: maxLines == null ? null : TextOverflow.ellipsis,
                       style: tty.style(
                         size: TtySize.meta,
                         color: color ?? tty.text,

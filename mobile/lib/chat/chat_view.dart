@@ -167,12 +167,13 @@ class ChatNotice extends StatelessWidget {
   );
 }
 
-/// What went wrong, for a moment, at the chat's foot over its composer (a shared agent's send refused): Chat's own
-/// line, never the terminal's.
+/// What is said of a message, at the chat's foot over its composer: what went wrong, or, not an [error], that it waits.
+/// Chat's own line, never the terminal's, and never cut: what to do comes last.
 class ChatFlash extends StatelessWidget {
-  const ChatFlash(this.text, {super.key});
+  const ChatFlash(this.text, {super.key, this.error = true});
 
   final String text;
+  final bool error;
 
   @override
   Widget build(BuildContext context) {
@@ -189,9 +190,9 @@ class ChatFlash extends StatelessWidget {
           child: Text(
             text,
             textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: AppType.caption(color: AppPalette.dangerFill),
+            style: AppType.caption(
+              color: error ? AppPalette.dangerFill : AppPalette.textSecondary,
+            ),
           ),
         ),
       ),

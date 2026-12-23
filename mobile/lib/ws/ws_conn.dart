@@ -975,9 +975,11 @@ class WsConn {
   /// What only the machine says of a shared window (`cli/src/sharing/remoteWindows.ts`, whose owner
   /// never names one): that it opened, and that it ended. One that arrived in the clear, which the relay could have
   /// written, is heard only as the refusal of an open: a daemon from before them refuses in the clear.
+  /// And what became of a message (#6057): the relay's word for it is no word.
   static const _sealedOnly = {
     'shared_window_open_result',
     'shared_window_closed',
+    'message_outcome',
   };
 
   /// What a shared window acts on itself, on the connection of its own that carries it
@@ -1146,6 +1148,11 @@ class WsConn {
     'observer_chat_send',
     'observer_chat_send_result',
     'observer_chat_gap',
+    // Harness's words for a message name what the agent was doing, and the end of a conversation, read to look for a
+    // message, is what was asked and answered.
+    'message_outcome',
+    'session_tail',
+    'session_tail_result',
     'ping',
     'pong',
     // Every agent's live chat, pushed to every client selecting the machine
