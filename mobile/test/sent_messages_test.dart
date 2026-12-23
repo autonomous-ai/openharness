@@ -97,6 +97,10 @@ class _Box {
     return _app.sent.begin('m', _agent, this.text.trimRight());
   }
 
+  /// Send in Chat, which may take the terminal back first: [send] is the page's.
+  void press(Future<bool> Function(String text) send) =>
+      unawaited(_box.send(send));
+
   void close() {
     _box.dispose();
     field.dispose();
@@ -858,23 +862,26 @@ void main() {
 
       // No row has a time: the last ask is as old as the conversation's last word.
       const last = {'turn': 4, 'at': null, 'ask': 'four'};
-      for (final rows in [
-        [
-          {'turn': 3, 'at': null, 'ask': 'three'},
+      const above = {'turn': 5, 'at': null, 'ask': 'five'};
+      for (final (ask, rows) in [
+        (
           last,
-        ],
+          [
+            {'turn': 3, 'at': null, 'ask': 'three'},
+            last,
+          ],
+        ),
         // A long turn leaves its ask above the rows.
-        [
-          {'turn': 5, 'at': null, 'ask': ''},
-        ],
+        (
+          above,
+          [
+            {'turn': 6, 'at': null, 'ask': ''},
+          ],
+        ),
       ]) {
-        app.hear(app.send('four'), 'unknown');
+        app.hear(app.send(ask['ask']! as String), 'unknown');
         app.after(1000);
-        reply(
-          rows,
-          lastAsk: last,
-          lastAt: app.now.millisecondsSinceEpoch - 100,
-        );
+        reply(rows, lastAsk: ask, lastAt: app.now.millisecondsSinceEpoch - 100);
         expect(app.sent.returned('m', 'a'), 'two');
       }
       // An ask before the last can't be placed.
@@ -1132,6 +1139,123 @@ void main() {
     app.sent.dropReturned('m', 'a');
     look('this row', '[Image #1] this row');
     expect(app.sent.returned('m', 'a'), 'this row');
+  });
+
+  _run(
+    'an ask with no time is that of the last that went, not of the same words sent since',
+    (app) {
+      void reply(String ask) => app.read(
+        conversationEnd({
+          'now': app.now.millisecondsSinceEpoch,
+          'rows': [
+            {'turn': 1, 'at': null, 'ask': ask},
+          ],
+          'lastAsk': {'turn': 1, 'at': null, 'ask': ask},
+          'lastAt': app.now.millisecondsSinceEpoch,
+        }, app.now),
+      );
+
+      // The turn of the first ends after the second was sent, which the agent never took.
+      app.hear(app.send('continue'), 'sent');
+      app.after(60000);
+      app.hear(app.send('continue'), 'unknown', _words);
+      app.after(1000);
+      reply('continue');
+      expect(app.sent.returned('m', 'a'), 'continue');
+      expect(app.line, (text: _words, error: true));
+      app.hear(app.send('continue'), 'sent');
+      expect(app.sent.returned('m', 'a'), isNull);
+
+      // Nor one that was found, its outcome never heard.
+      app.send('go on');
+      app.sent.reconnected('m');
+      reply('go on');
+      expect(app.sent.returned('m', 'a'), isNull);
+      app.after(60000);
+      app.send('go on');
+      app.sent.reconnected('m');
+      reply('go on');
+      expect(app.sent.returned('m', 'a'), 'go on');
+      app.hear(app.send('go on'), 'sent');
+
+      // It stays its own: Harness has it after all, and nobody hears it go.
+      final found = app.send('ok');
+      app.sent.reconnected('m');
+      reply('ok');
+      app.hear(found, 'waiting');
+      app.sent.reconnected('m');
+      reply('ok');
+      expect(app.sent.returned('m', 'a'), isNull);
+    },
+  );
+
+  _run('one that went gives way to the next, heard or not, before one back', (
+    app,
+  ) {
+    app.hear(app.send('one'), 'refused', _words);
+    for (var i = 0; i < SentMessages.maxPerAgent; i++) {
+      app.send('$i');
+      app.sent.reconnected('m');
+      app.read([app.asked('$i')]);
+    }
+    expect(app.sent.returned('m', 'a'), 'one');
+    expect(app.line, (text: _words, error: true));
+  });
+
+  for (final (what, back, waits, typed, left) in [
+    ('the same words', null, 'yes', 'yes', 'yes'),
+    ('words that hold it', null, 'say yes', 'yes', 'say yes'),
+    ('one sent after what goes again', 'one', 'two', '\n\nnext', 'two'),
+  ]) {
+    _run('back while Send takes the terminal back, it stays: $what', (app) {
+      final box = _Box(app);
+      final first = back == null ? null : box.send(back);
+      final second = box.send(waits);
+      if (first != null) app.hear(first, 'refused', _words);
+      box.type(typed);
+      final terminal = Completer<void>();
+      String? id;
+      box.press((text) async {
+        await terminal.future;
+        id = app.send(text);
+        return true;
+      });
+      final goes = box.text;
+      app.hear(second, 'refused', 'The second.');
+      expect(box.text, '$left\n\n$goes');
+
+      terminal.complete();
+      app._time.flushMicrotasks();
+      expect(box.text, left);
+      expect(app.sent.returned('m', 'a'), left);
+      expect(app.line, (text: 'The second.', error: true));
+      app.hear(id!, 'sent');
+      expect(box.text, left);
+    });
+  }
+
+  _run('a send that returns late leaves the next one alone', (app) {
+    final socket = Completer<bool>(), terminal = Completer<bool>();
+    _Box(app)
+      ..type('one')
+      ..press((text) {
+        app.send(text);
+        return socket.future;
+      })
+      ..close();
+    final box = _Box(app)
+      ..type('two')
+      ..press((_) => terminal.future);
+    socket.complete(true);
+    app._time.flushMicrotasks();
+    expect(app.sent.sending('m', 'a'), isTrue);
+    // Its page goes too: the text waits in its agent's box.
+    box.close();
+    expect(app.sent.box('m', 'a'), 'two');
+    terminal.complete(false);
+    app._time.flushMicrotasks();
+    expect(app.sent.sending('m', 'a'), isFalse);
+    expect(app.sent.box('m', 'a'), 'two');
   });
 
   _run('typing rebuilds nothing', (app) {

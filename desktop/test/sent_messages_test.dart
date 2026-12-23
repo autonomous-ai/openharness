@@ -858,23 +858,26 @@ void main() {
 
       // No row has a time: the last ask is as old as the conversation's last word.
       const last = {'turn': 4, 'at': null, 'ask': 'four'};
-      for (final rows in [
-        [
-          {'turn': 3, 'at': null, 'ask': 'three'},
+      const above = {'turn': 5, 'at': null, 'ask': 'five'};
+      for (final (ask, rows) in [
+        (
           last,
-        ],
+          [
+            {'turn': 3, 'at': null, 'ask': 'three'},
+            last,
+          ],
+        ),
         // A long turn leaves its ask above the rows.
-        [
-          {'turn': 5, 'at': null, 'ask': ''},
-        ],
+        (
+          above,
+          [
+            {'turn': 6, 'at': null, 'ask': ''},
+          ],
+        ),
       ]) {
-        app.hear(app.send('four'), 'unknown');
+        app.hear(app.send(ask['ask']! as String), 'unknown');
         app.after(1000);
-        reply(
-          rows,
-          lastAsk: last,
-          lastAt: app.now.millisecondsSinceEpoch - 100,
-        );
+        reply(rows, lastAsk: ask, lastAt: app.now.millisecondsSinceEpoch - 100);
         expect(app.sent.returned('m', 'a'), 'two');
       }
       // An ask before the last can't be placed.
@@ -1127,6 +1130,67 @@ void main() {
     expect(app.sent.returned('m', 'a'), 'row');
     look('this row', '[Image #1] this row', attached: false);
     expect(app.sent.returned('m', 'a'), 'row\n\nthis row');
+  });
+
+  _run(
+    'an ask with no time is that of the last that went, not of the same words sent since',
+    (app) {
+      void reply(String ask) => app.read(
+        conversationEnd({
+          'now': app.now.millisecondsSinceEpoch,
+          'rows': [
+            {'turn': 1, 'at': null, 'ask': ask},
+          ],
+          'lastAsk': {'turn': 1, 'at': null, 'ask': ask},
+          'lastAt': app.now.millisecondsSinceEpoch,
+        }, app.now),
+      );
+
+      // The turn of the first ends after the second was sent, which the agent never took.
+      app.hear(app.send('continue'), 'sent');
+      app.after(60000);
+      app.hear(app.send('continue'), 'unknown', _words);
+      app.after(1000);
+      reply('continue');
+      expect(app.sent.returned('m', 'a'), 'continue');
+      expect(app.line, (text: _words, error: true));
+      app.hear(app.send('continue'), 'sent');
+      expect(app.sent.returned('m', 'a'), isNull);
+
+      // Nor one that was found, its outcome never heard.
+      app.send('go on');
+      app.sent.reconnected('m');
+      reply('go on');
+      expect(app.sent.returned('m', 'a'), isNull);
+      app.after(60000);
+      app.send('go on');
+      app.sent.reconnected('m');
+      reply('go on');
+      expect(app.sent.returned('m', 'a'), 'go on');
+      app.hear(app.send('go on'), 'sent');
+
+      // It stays its own: Harness has it after all, and nobody hears it go.
+      final found = app.send('ok');
+      app.sent.reconnected('m');
+      reply('ok');
+      app.hear(found, 'waiting');
+      app.sent.reconnected('m');
+      reply('ok');
+      expect(app.sent.returned('m', 'a'), isNull);
+    },
+  );
+
+  _run('one that went gives way to the next, heard or not, before one back', (
+    app,
+  ) {
+    app.hear(app.send('one'), 'refused', _words);
+    for (var i = 0; i < SentMessages.maxPerAgent; i++) {
+      app.send('$i');
+      app.sent.reconnected('m');
+      app.read([app.asked('$i')]);
+    }
+    expect(app.sent.returned('m', 'a'), 'one');
+    expect(app.line, (text: _words, error: true));
   });
 
   _run('typing rebuilds nothing', (app) {
