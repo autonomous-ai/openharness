@@ -22,6 +22,10 @@ export function legacyScreen(engine: AgentEngine, capture: string | null) {
   // `● … | ◯ …` bar), so two of their questions alike once masked still read as one.
   // A boxed dialog is masked off the text it was read from, its border peeled, as its rows' lines are there.
   const view = parseEngineQuestionPane(engine, capture)
-  return assembleScreen(engine, capture, (openclaw ?? agy)?.pane ?? inspectPane(engine, capture),
+  const reading = assembleScreen(engine, capture, (openclaw ?? agy)?.pane ?? inspectPane(engine, capture),
     maskPaneView(view, questionText(engine, capture), questionCounter(capture, view)), null, agy?.composer, (openclaw ?? agy)?.activity ?? null)
+  // agy takes typing whenever its box is there: at work, or where its idle hint can't be read. A dialog, a question and a
+  // draft have holds of their own, so they still hold. That it works is then said by `busy`.
+  if (agy?.composer !== 'ready' || reading.teamHold !== 'team_waiting_idle') return reading
+  return { ...reading, teamHold: null, busy: reading.busy || agy.working }
 }
