@@ -66,7 +66,7 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
 
   /// The callback that is called when the terminal receives a unrecognized
   /// escape sequence.
-  void Function(String code, List<String> args)? onPrivateOSC;
+  void Function(String code, List<String> args, {bool wrapped})? onPrivateOSC;
 
   /// Flag to toggle os specific behaviors.
   final TerminalTargetPlatform platform;
@@ -947,7 +947,7 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
   }
 
   @override
-  void unknownOSC(String ps, List<String> pt) {
-    onPrivateOSC?.call(ps, pt);
+  void unknownOSC(String ps, List<String> pt, {bool wrapped = false}) {
+    onPrivateOSC?.call(ps, pt, wrapped: wrapped);
   }
 }

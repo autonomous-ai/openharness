@@ -34,6 +34,7 @@ import 'terminal_edit_actions.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import 'terminal_find_bar.dart';
+import '../terminal/program_copy.dart';
 import '../terminal/terminal_search.dart';
 import '../terminal/terminal_passage.dart';
 import 'terminal_text_action.dart';
@@ -316,7 +317,8 @@ class _TerminalPanelState extends State<TerminalPanel>
         TerminalPassageViewport,
         TerminalPassageSearchViewport,
         TerminalReadingViewport,
-        TerminalLatestViewport {
+        TerminalLatestViewport,
+        TerminalCopyViewport {
   static const _dialScale = 2.5;
   static const _dialStopVelocity = 40.0;
   static const _dialDecayPerSecond = 0.002;
@@ -393,6 +395,10 @@ class _TerminalPanelState extends State<TerminalPanel>
   int _clicks = 0;
   Offset? _copiedAt;
   Timer? _copiedTimer;
+
+  /// The newest copy a program asked for while one was being written.
+  String? _nextProgramCopy;
+  bool _copyingForProgram = false;
 
   bool _followTail = true;
   TerminalStyle _terminalFont = terminalFontStore.value;
@@ -549,6 +555,7 @@ class _TerminalPanelState extends State<TerminalPanel>
       oldWidget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
       oldWidget.session.pastesTooLong.removeListener(_onPasteTooLong);
       oldWidget.session.detachViewport(this);
+      _nextProgramCopy = null;
       widget.session.attachViewport(this);
       widget.session.addListener(_onSessionChanged);
       widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
@@ -2058,12 +2065,85 @@ class _TerminalPanelState extends State<TerminalPanel>
       appLog.warn('terminal', 'copy on select failed', error: error);
       return;
     }
-    if (!mounted) return;
+    if (mounted) _showCopied(at);
+  }
+
+  void _showCopied(Offset at) {
     _copiedTimer?.cancel();
     _copiedTimer = Timer(const Duration(seconds: 1), () {
       if (mounted) setState(() => _copiedAt = null);
     });
     setState(() => _copiedAt = at);
+  }
+
+  /// Whether a program in this pane may write the clipboard now: the person is
+  /// at this pane, in the window in front, and has control of it.
+  bool get _copiesForProgram {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return mounted &&
+        widget.focused &&
+        _onScreen &&
+        !widget.readOnly &&
+        widget.session.acceptsInput &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+  }
+
+  @override
+  void copyForProgram(String payload, {required bool wrapped}) {
+    if (!_copiesForProgram) return;
+    // A program on this computer has copied already, Codex with formatting
+    // that this plain text would replace.
+    if (wrapped &&
+        widget.notifier.stateOf(widget.session.machineId)?.isLocalMachine ==
+            true) {
+      return;
+    }
+    _nextProgramCopy = payload;
+    if (!_copyingForProgram) unawaited(_writeProgramCopies());
+  }
+
+  /// One write at a time, then the newest request that came meanwhile, so a
+  /// program that copies in a loop floods neither the clipboard nor the pane.
+  Future<void> _writeProgramCopies() async {
+    _copyingForProgram = true;
+    try {
+      while (_nextProgramCopy != null && _copiesForProgram) {
+        final text = programCopyText(_nextProgramCopy!);
+        _nextProgramCopy = null;
+        if (text == null) continue;
+        final size = '${utf8.encode(text).length} bytes';
+        try {
+          await Clipboard.setData(ClipboardData(text: text));
+        } catch (error) {
+          appLog.warn('terminal', 'program copy failed, $size', error: error);
+          continue;
+        }
+        appLog.debug('terminal', 'program copy, $size');
+        if (mounted) _showCopied(_programCopiedAt());
+      }
+    } finally {
+      _nextProgramCopy = null;
+      _copyingForProgram = false;
+    }
+  }
+
+  /// The top of the text cursor, in the pane's stack, or the bottom centre
+  /// when the cursor is out of view.
+  Offset _programCopiedAt() {
+    final stack =
+        _linkUnderlineKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stack == null) return Offset.zero;
+    final render = _laidOutTerminalView()?.renderTerminal;
+    if (render != null) {
+      final cursor = render.cursorOffset;
+      if (cursor.dy >= 0 &&
+          cursor.dy + render.cellSize.height <= render.size.height) {
+        return stack.globalToLocal(
+          render.localToGlobal(cursor + Offset(render.cellSize.width / 2, 0)),
+        );
+      }
+    }
+    return stack.size.bottomCenter(Offset.zero);
   }
 
   /// Paste — including the kinds of clipboard this app cannot fully read.

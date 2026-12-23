@@ -395,3 +395,11 @@ it if one is dropped.
   Regression:
   `test/terminal_sgr_and_limits_test.dart`, a table of each sequence with the
   style or screen tmux gave, also written one character at a time.
+
+18. **A copy request wrapped for tmux is read** (`lib/src/core/escape/parser.dart`).
+    Upstream hands a plain OSC 52 to `onPrivateOSC` and swallows every DCS. A
+    program that finds itself in tmux, as Codex does, sends its copy as
+    `ESC P tmux;` with the OSC 52 inside, its ESCs doubled. That one content is
+    handed to `onPrivateOSC` too, with `wrapped: true`; all other wrapped content
+    is swallowed as before. It is bounded as a plain OSC is, and each byte is read
+    once. Regression: `test/terminal_sgr_and_limits_test.dart`.
