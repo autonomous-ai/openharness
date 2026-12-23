@@ -48,9 +48,9 @@ function boxHolds(text: string, message: string): SubmissionReading['box'] {
   const folded = FOLDED.exec(text)
   if (folded) {
     const [, lines, chars] = folded
-    // Measured on plain letters only, where its characters and its bytes are as many.
-    const same = lines ? Number(lines) === message.split('\n').length : [[...message].length, Buffer.byteLength(message)].includes(Number(chars))
-    return same ? 'maybe' : 'other'
+    // Whole characters are counted, and the space typed after a message whose end opens the list, which a folded paste keeps.
+    const spaces = AGY_SUBMISSION.opensList!.test(message) ? 1 : 0
+    return (lines ? Number(lines) === message.split('\n').length : Number(chars) === [...message].length + spaces) ? 'maybe' : 'other'
   }
   // A box that scrolled shows some of its rows. One row alone could be anybody's few words.
   return text.includes('\n') && ours.includes(shown) ? 'maybe' : 'other'

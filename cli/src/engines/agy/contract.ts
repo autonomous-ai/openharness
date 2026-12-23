@@ -35,6 +35,10 @@ export const AGY_SUBMISSION: SubmissionPolicy = {
   verifyMs: 8_000,
   busyInput: { mode: 'native_input' },
   keyAfterEnter: true,
+  // An `@` with no letter or digit before it opens agy's list of files, and the message's Enter then picks its first row
+  // instead of sending: `thanks @sam` became `thanks @docs/plan.md` (1.6.3). Not a space after every message: `/model ` takes
+  // the current model instead of opening its list.
+  opensList: /(?:^|[^\p{L}\p{N}])@[^@\s]*$/u,
 }
 
 /** Hooks live in the shared customization root. Pre/PostToolUse can deny tools, so omit them; PostInvocation is a model round, not a turn. Only our named block is replaced. */
