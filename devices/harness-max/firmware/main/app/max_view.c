@@ -98,11 +98,11 @@
 #define NAME_FACE mx_sb_44
 #define CORNER_GAP 40      // between the name and what ends its row: the age, or the Working page's right column
 #define LINE_TOP 104       // settled: the question or the recap
-#define TEXT_FACE mx_rg_32 // the question, the Failed and Resting recap, and Working's latest sentence
+#define TEXT_FACE mx_rg_32 // the question, and Working's latest sentence
 #define TEXT_STEP 44
 #define TEXT_ROWS 6        // the sixth ends by y 368, above the hint row
-// The Done recap, larger to read (#5975, Diego's pick A of the mockup's section 14): Regular 38 in 54 px rows, the
-// fifth ending by y 374. The other pages keep Regular 32 in 44 px rows, so the recap has its own face, pitch and rows.
+// The recap, on every settled page but the question's, larger to read (#5975, Diego's pick A of the mockup's section
+// 14): Regular 38 in 54 px rows, the fifth ending by y 374. The question keeps Regular 32 in 44 px rows.
 #define RECAP_FACE mx_rg_38
 #define RECAP_STEP 54
 #define RECAP_ROWS 5
@@ -1044,7 +1044,7 @@ static int recap_rows(const char *text, int first, char kept[RECAP_ROWS][POD_ROW
     return r;
 }
 
-// The Done recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, RECAP_ROWS (five)
+// The recap's box (frame 07): the recap as one paragraph, its sentences joined with one space, RECAP_ROWS (five)
 // rows from the scroll, held so the box never runs past the last row; that row ends with dots when the model cut the
 // recap, and a row the box reaches by scrolling gets none. The page redraws every pet frame, so the rows are counted and
 // kept in one walk; a scroll past the end (a stale one, after a shorter recap) walks again for the last five. Returns
@@ -1065,9 +1065,8 @@ static int recap_box(ht_scene_t *s, const pod_agent_t *a, int scroll)
     return total;
 }
 
-// The header with the turn's age at the end of its row (Done, Failed), and the text: the question; on Done the recap's
-// box; else (Failed, Resting) the recap's lines, each starting a row, the last row taking the rest of its line and
-// ending with dots when lines follow it or the recap was cut. Returns the Done recap's rows, else 0.
+// The header with the turn's age at the end of its row (Done, Failed), and the text: the question, else the recap's box
+// (Done, Resting, Failed, Offline). Returns the recap's rows, 0 on the question's page.
 static int page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms)
 {
     const pod_agent_t *a = screen->cell[0];
@@ -1077,20 +1076,11 @@ static int page_settled(ht_scene_t *s, const max_screen_t *screen, uint32_t now_
     const int age_x = age[0] ? TEXT_RIGHT - ht_pro_width(&NAME_FACE, age) : TEXT_RIGHT;
     header(s, screen->app_id, a->name, age_x);
     if (age[0]) ht_pro_text(s, age_x, NAME_TOP, TEXT_RIGHT - age_x, &NAME_FACE, ht_rgb(DIM), age);
-    if (st == MAX_STATE_DONE) return recap_box(s, a, screen->recap_scroll);
+    if (st != MAX_STATE_NEEDS) return recap_box(s, a, screen->recap_scroll);
 
     char rows[TEXT_ROWS][POD_ROW_MAX];
-    int n = 0;
-    if (st == MAX_STATE_NEEDS) {
-        const char *q = pod_model_asks(screen->model, a);
-        n = wrap(q ? q : "", &TEXT_FACE, WIDE_W, TEXT_ROWS, rows);
-    } else {
-        int i = 0;
-        for (; i < a->recap_lines && n < TEXT_ROWS; i++)
-            n += wrap(a->recap + a->line_at[i], &TEXT_FACE, WIDE_W, TEXT_ROWS - n, rows + n);
-        // Lines the six rows leave out (then n is TEXT_ROWS), or a recap the model cut (pod_agent_t.recap_cut).
-        if (n && (i < a->recap_lines || a->recap_cut)) ellipsis(rows[n - 1]);
-    }
+    const char *q = pod_model_asks(screen->model, a);
+    const int n = wrap(q ? q : "", &TEXT_FACE, WIDE_W, TEXT_ROWS, rows);
     for (int r = 0; r < n; r++)
         ht_pro_text(s, TEXT_X, LINE_TOP + r * TEXT_STEP, WIDE_W, &TEXT_FACE, ht_rgb(WORDS), rows[r]);
     return 0;
@@ -1751,7 +1741,7 @@ max_touch_t max_view_touch(const max_hits_t *hits, int x, int y)
     t.band_x0 = hits->band_x0;
     t.band_x1 = hits->band_x1;
     t.drag_ok = hits->kind == MAX_SCREEN_CARD && t.hit && t.hit->kind == MAX_HIT_NEED_OPEN;
-    // A Done recap longer than its box scrolls by a drag on the box.
+    // A recap longer than its box scrolls by a drag on the box.
     if (hits->kind == MAX_SCREEN_AGENT && hits->recap_rows > RECAP_ROWS && x >= TEXT_X && x < TEXT_X + WIDE_W &&
         y >= LINE_TOP && y < LINE_TOP + RECAP_ROWS * RECAP_STEP)
         t.drag_ok = true;
