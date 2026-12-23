@@ -352,8 +352,8 @@ a message. A command that didn't stop is said by its count. A switch of it alrea
 a Now pressed meanwhile is the same one. One that started more commands since, or whose pane didn't take the Esc, goes on
 waiting. It is never for the agent that asks: its own switch happens when its turn ends.
 
-`--json` answers `{"agent", "result", "from", "account", "stoppedTurn"?, "commands"?, "survivors"?, "code"?, "detail"?, "next"?}`,
-the middle three after `--now` stopped a turn, with `result` one of `switched`,
+`--json` answers `{"agent", "result", "from", "account", "asks"?: true, "stoppedTurn"?, "commands"?, "survivors"?, "code"?, "detail"?, "next"?}`,
+`asks` for one that waits on a choice in its terminal, the three after it once `--now` stopped a turn, with `result` one of `switched`,
 `already_there`, `waiting`, `switching`, `went_back` and `refused`. The last two have the `code`:
 
 | `code` | When | Exit |

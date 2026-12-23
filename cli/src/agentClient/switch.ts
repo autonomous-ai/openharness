@@ -37,6 +37,8 @@ interface Said {
   /** Why not. */
   code?: string
   next?: NextStep[]
+  /** One that waits does so for the person's answer in its terminal. */
+  asks?: true
   /** What `--now` stopped: the turn, the background commands, and those of them that ran on. */
   stopped?: { stoppedTurn: true; commands?: number; survivors?: number }
 }
@@ -229,9 +231,9 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
       return { ...its, result: 'waiting', line: `Switches to ${account} when this turn ends, in the same conversation. Then you are told to go on.` }
     }
     switch (state) {
-      case 'waiting': return { ...its, result: 'waiting', next, line: answer.asks === true
-        ? `${called} waits on a choice in its terminal. It switches to ${account} once the person answers it, within 30 minutes. ${hear}`
-        : `${called} switches to ${account} when its turn ends, within 30 minutes. ${hear}` }
+      case 'waiting': return answer.asks === true
+        ? { ...its, result: 'waiting', asks: true, next, line: `${called} waits on a choice in its terminal. It switches to ${account} once the person answers it, within 30 minutes. ${hear}` }
+        : { ...its, result: 'waiting', next, line: `${called} switches to ${account} when its turn ends, within 30 minutes. ${hear}` }
       case 'moving': return { ...its, result: 'switching', next, line: `${called} is still switching to ${account}. ${hear}` }
       case 'done': {
         const stopped = stoppedIn(answer)
@@ -261,8 +263,8 @@ const isRefusal = (code: string): code is keyof typeof REFUSALS => Object.hasOwn
 /** Another machine's word is taken for a label only where it can be one. */
 export const labelIn = (value: unknown): string | null => typeof value === 'string' && isName(value) && !value.includes('@') ? value : null
 
-function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next, stopped }: Said): number {
-  if (json) s.out(JSON.stringify({ agent, result, from, account, ...stopped, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
+function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next, asks, stopped }: Said): number {
+  if (json) s.out(JSON.stringify({ agent, result, from, account, asks, ...stopped, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
   // A refusal's line names the harness as sent (`detail`): in text, on one line as it is.
   else if (code) s.err(shownOneLine(line))
   else s.out(line)

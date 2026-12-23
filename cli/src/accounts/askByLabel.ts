@@ -45,10 +45,11 @@ const MINUTE_MS = 60_000
 
 type Answer = Record<string, unknown>
 interface Asked { agentId: string; label: string; by: 'agent' | 'tap'; self: boolean; now: boolean }
-/** A switch that is under way, for this ask or one before it. */
-interface Going { to: Account; from: Account | undefined }
+interface Way { to: Account; from: Account | undefined }
+/** A switch of the agent of [row] that is under way, for this ask or one before it. */
+interface Going extends Way { row: AgentView }
 
-const labelled = ({ to, from }: Going): Answer => ({ account: labelOf(to), ...(from ? { from: labelOf(from) } : {}) })
+const labelled = ({ to, from }: Way): Answer => ({ account: labelOf(to), ...(from ? { from: labelOf(from) } : {}) })
 
 export function createAskByLabel({ store, switcher, door, commands, rows, identity, readNow, canMove, now, ...defaults }: AskByLabelDeps): {
   /** It never waits longer than HELD_MS, nor past [closed], when the connection that asked is gone. */
@@ -102,7 +103,7 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     // One that is being restarted is on neither of the two: its row says which it left. Where nobody can tell, the check says so.
     const left = met && switcher.state(agentId)?.from
     const from = accounts.find(({ id }) => id === left) ?? await accountOf(row, accounts, defaults).catch(() => null) ?? undefined
-    const its = { to, from }, both = labelled(its)
+    const its = { to, from, row }, both = labelled(its)
     if (met === 'same') {
       if (hurried) await switcher.hurry(agentId, mayEnd)
       going(its)
@@ -129,7 +130,7 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     return waits && !hurried ? { state: 'waiting', ...both, ...(doing === 'asks' ? { asks: true } : {}) } : null
   }
 
-  function refusal(its: Going, why: SwitchWhy, { resetsAt, commands }: { resetsAt?: number; commands?: number }): Answer {
+  function refusal(its: Way, why: SwitchWhy, { resetsAt, commands }: { resetsAt?: number; commands?: number }): Answer {
     return {
       error: why.toUpperCase(), ...labelled(its),
       ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}),
@@ -169,6 +170,12 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     })
   }
 
+  /** [answer], and of one that waits whether its agent asks the person now (#6023). One that can't be looked at isn't known to. */
+  async function asking(answer: Answer | null, { row }: Going): Promise<Answer | null> {
+    const asks = answer?.state === 'waiting' && await door.look(row).then(({ state }) => state === 'asks', () => false)
+    return asks ? { ...answer, asks } : answer
+  }
+
   return {
     async answer({ agentId, label, by, self = false, now: hurried = false, to, stop, action, mayEnd }, closed) {
       if (typeof agentId !== 'string' || !agentId || typeof label !== 'string' || typeof self !== 'boolean' || typeof hurried !== 'boolean') return INVALID
@@ -181,7 +188,7 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
       let its = null as Going | null
       const answer = await inTime(HELD_MS, async (signal) =>
         await inTurn(agentId, () => ask({ agentId, label, by, self, now: hurried }, (going) => { its = going }, signal))
-          ?? (its && !signal.aborted ? heard(agentId, its, signal) : null), closed)
+          ?? (its && !signal.aborted ? asking(await heard(agentId, its, signal), its) : null), closed)
       return answer ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
     },
     async start({ engine, start: label, by = 'tap' }, closed) {
