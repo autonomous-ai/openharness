@@ -18,6 +18,7 @@ EngineAccount _account({
   AccountState state = AccountState.signedIn,
   DateTime? limitedUntil,
   bool usageUnavailable = false,
+  String? unknownLine,
 }) => EngineAccount(
   id: 'a',
   engine: AccountEngine.claude,
@@ -30,6 +31,7 @@ EngineAccount _account({
   state: state,
   limitedUntil: limitedUntil,
   usageUnavailable: usageUnavailable,
+  unknownLine: unknownLine,
 );
 
 AccountUsage _usage(
@@ -188,6 +190,15 @@ void main() {
         'Folder not found',
         "Couldn't check the sign-in",
       ],
+    );
+    // Why its computer couldn't check it is its computer's to say, word for word (#6006).
+    const why =
+        "Codex may be waiting for keychain access. Allow it, then refresh.";
+    expect(line(_account(state: AccountState.unknown, unknownLine: why)), why);
+    expect(
+      line(_account(unknownLine: why), _usage(4)),
+      '4% used',
+      reason: 'it is signed in',
     );
   });
 
