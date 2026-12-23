@@ -655,7 +655,8 @@ class AccountsController extends ChangeNotifier {
       codex: agent.codex,
       // An offer is its computer's: it takes no switch before it says so.
       signsIn:
-          state.why == SwitchWhy.signedOut &&
+          (state.why == SwitchWhy.signedOut ||
+              state.why == SwitchWhy.loginExpired) &&
           (state.isOffer || !(to?.hasLogin ?? false)),
       busy: agent.held || _isSwitching(id),
       error: agent.error,

@@ -145,6 +145,9 @@ export interface SwitchRecord {
   interrupted?: true
   /** The message was left for the core. */
   said: boolean
+  /** It goes on from an account whose login no longer works (#6030): the accounts that stop has been on, which it goes to
+   *  none of. */
+  tried?: string[]
   creationId: string
   inputId: string
   at: number

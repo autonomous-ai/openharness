@@ -1207,7 +1207,7 @@ describe('what happened to the agents', () => {
     expect([store.events(now), store.seq(), store.limits(now), store.pickedAt('agent-1')]).toEqual([[], 0, [cooldown(W)], NOW])
     await store.happened([happened()])
     // An older version finds all it had as it was, and leaves out what it doesn't know with its next change.
-    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, moves: [], events: [{ seq: 1, ...happened() }], seq: 1 })
+    expect(JSON.parse(readFileSync(file(STATE), 'utf8'))).toEqual({ ...before, moves: [], events: [{ seq: 1, ...happened() }], seq: 1, signIns: [] })
     write(before)
     expect([opened().events(now), opened().seq()]).toEqual([[], 0])
   })
@@ -1383,6 +1383,91 @@ describe('what the switch keeps', () => {
   it.each([true, -1, 'two', undefined])('a switch in the file whose count of commands that may end is %s ends none', async (mayEnd) => {
     writeFileSync(file('accounts-state.json'), JSON.stringify({ switches: [{ ...switching(), mayEnd }] }), { mode: 0o600 })
     expect((await started()).switches(now)).toEqual([switching({ mayEnd: 0 })])
+  })
+})
+
+describe('the accounts whose login no longer works here (#6030)', () => {
+  // Accounts, not logins: two accounts may share one login, each with its own renewal (#5899).
+  const K = 'account-k', L = 'account-l'
+  const DAY = 24 * HOUR
+  const switching = (over: Partial<SwitchRecord> = {}): SwitchRecord => ({
+    agentId: 'agent-1', engine: 'claude', stop: 'stop-1', from: 'from', to: 'to', by: 'auto', named: false, self: false,
+    mayEnd: 0, step: 'waiting', said: false, creationId: 'creation', inputId: 'input', at: NOW, ...over,
+  })
+  const kept = () => JSON.parse(readFileSync(file('accounts-state.json'), 'utf8'))
+
+  it('are marked by engine and account, over a restart too, until a sign-in there', async () => {
+    const store = await started()
+    await store.loginExpired('claude', K, 'agent-1', null)
+    for (const each of [store, opened()]) expect([[...each.needsSignIn('claude')], [...each.needsSignIn('codex')]]).toEqual([[K], []])
+    expect(kept().signIns).toEqual([{ engine: 'claude', id: K, at: NOW }])
+    expect(await store.signedIn('claude', K)).toBe(true)
+    expect(await store.signedIn('claude', K)).toBe(false)
+    for (const each of [store, opened()]) expect([...each.needsSignIn('claude')]).toEqual([])
+  })
+
+  it('in one write with the switch the agent goes on with, which takes the place of the one it had', async () => {
+    const store = await started()
+    await store.saveSwitch(switching({ step: 'saying', said: true }))
+    await store.saveSwitch(switching({ agentId: 'agent-2' }))
+    const before = written('accounts-state.json')
+    const next = switching({ from: 'to', to: 'to', tried: ['from', 'to'], creationId: 'next' })
+    await store.loginExpired('claude', K, 'agent-1', next)
+    const after = kept()
+    expect(written('accounts-state.json')).not.toBe(before)
+    expect([after.signIns.map((each: { id: string }) => each.id), after.switches]).toEqual([[K], [switching({ agentId: 'agent-2' }), next]])
+    expect(opened().switches(now)).toEqual([switching({ agentId: 'agent-2' }), next])
+    // None to go on with: the agent's switch is over.
+    await store.loginExpired('claude', L, 'agent-2', null)
+    expect(opened().switches(now)).toEqual([next])
+  })
+
+  it('a write that fails keeps neither', async () => {
+    const store = await started()
+    await store.saveSwitch(switching())
+    const back = unreadable(file('accounts-state.json'))
+    await expect(store.loginExpired('claude', K, 'agent-1', switching({ tried: ['from'] }))).rejects.toThrow()
+    back()
+    for (const each of [store, opened()]) expect([[...each.needsSignIn('claude')], each.switches(now)]).toEqual([[], [switching()]])
+  })
+
+  it('32 at most, the newest; one marked again is newer', async () => {
+    const store = await started()
+    const account = (i: number): string => `account-${i}`
+    for (let i = 0; i < 33; i++) {
+      now = NOW + i
+      await store.loginExpired('claude', account(i), 'agent-1', null)
+    }
+    now = NOW + 40
+    await store.loginExpired('claude', account(1), 'agent-1', null)
+    expect([...opened().needsSignIn('claude')]).toEqual([...Array.from({ length: 31 }, (_, i) => account(i + 2)), account(1)])
+    expect(kept().signIns).toHaveLength(32)
+  })
+
+  it('none older than 30 days, as the file is read', async () => {
+    const store = await started()
+    await store.loginExpired('claude', K, 'agent-1', null)
+    now = NOW + 10 * DAY
+    await store.loginExpired('codex', L, 'agent-1', null)
+    now = NOW + 30 * DAY
+    for (const each of [store, opened()]) expect([[...each.needsSignIn('claude')], [...each.needsSignIn('codex')]]).toEqual([[], [L]])
+  })
+
+  it.each<[string, object]>([
+    ['another engine', { engine: 'gemini' }], ['an account that is none', { id: '' }], ['a login key in place of its account', { id: undefined, key: K }], ['no time', { at: 'noon' }],
+    ['a time far ahead', { at: NOW + 40 * DAY }],
+  ])('a mark in the file with %s is dropped, its neighbors stay', async (_, over) => {
+    const mark = { engine: 'claude', id: K, at: NOW }
+    writeFileSync(file('accounts-state.json'), JSON.stringify({ signIns: [{ ...mark, ...over }, { ...mark, id: L }, 'nonsense'] }), { mode: 0o600 })
+    expect([...(await started()).needsSignIn('claude')]).toEqual([L])
+  })
+
+  it('the accounts a switch has been on, over a restart too; one that is none is dropped', async () => {
+    const store = await started()
+    await store.saveSwitch(switching({ tried: ['from', 'to'] }))
+    expect(opened().switches(now)).toEqual([switching({ tried: ['from', 'to'] })])
+    writeFileSync(file('accounts-state.json'), JSON.stringify({ switches: [{ ...switching(), tried: ['from', 7, ''] }, { ...switching({ agentId: 'agent-2' }), tried: 'from' }] }), { mode: 0o600 })
+    expect((await started()).switches(now)).toEqual([switching({ tried: ['from'] }), switching({ agentId: 'agent-2' })])
   })
 })
 

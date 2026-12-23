@@ -214,9 +214,10 @@ const WHY: Record<SwitchWhy, (its: Switch) => string> = {
   not_ready: () => "it couldn't be switched just now",
   home_unknown: () => "Harness can't tell which account it is on",
   paused: ({ to }) => `${to ?? 'the other account'} is paused`,
+  login_expired: ({ to }) => `${to ?? 'the other account'} has to be signed in to again`,
 }
 /** After these it isn't where it was, or nobody can tell. */
-const LEFT: ReadonlySet<SwitchWhy | undefined> = new Set(['lab_refused', 'unsure', 'stopped'])
+const LEFT: ReadonlySet<SwitchWhy | undefined> = new Set(['lab_refused', 'unsure', 'stopped', 'login_expired'])
 
 /** The account as far as a person with one account alone has one: that is always System default, with no other to go to. */
 const placeOf = (account: string | null | undefined, next: string | null): string | undefined =>
