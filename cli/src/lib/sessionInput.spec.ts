@@ -16,7 +16,7 @@ import { screenFor } from '../engines/screens.js'
 import { submissionFor } from '../engines/submissions.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 
-function session(engine: 'claude' | 'codex' | 'cursor' | 'commandcode' | 'openclaw' = 'codex'): RegisteredSession {
+function session(engine: 'claude' | 'codex' | 'cursor' | 'commandcode' | 'openclaw' | 'agy' = 'codex'): RegisteredSession {
   return {
     schemaVersion: 2,
     active: true,
@@ -33,6 +33,8 @@ function session(engine: 'claude' | 'codex' | 'cursor' | 'commandcode' | 'opencl
  */
 const claudeBox = (draft: string, above = '') => `${above}${'─'.repeat(40)}\n❯ ${draft}\n${'─'.repeat(40)}\n  ? for shortcuts`
 const codexComposer = (draft: string, footer = '  ? for shortcuts') => `\n\u001b[1m›\u001b[0m ${draft}\n\n${footer}`
+/** agy's own screens, captured. */
+const agyScreen = (name: string) => readFileSync(new URL(`../engines/agy/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
 
 describe('SessionInputController', () => {
   afterEach(() => vi.useRealTimers())
@@ -2914,7 +2916,7 @@ describe('a delivery sent while the agent works', () => {
 
   const held = (reason: string): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason })
 
-  function setup(engine: 'claude' | 'codex' | 'commandcode', overrides: Partial<ConstructorParameters<typeof SessionInputController>[0]> = {}) {
+  function setup(engine: 'claude' | 'codex' | 'commandcode' | 'agy', overrides: Partial<ConstructorParameters<typeof SessionInputController>[0]> = {}) {
     const onDelivery = vi.fn(), onError = vi.fn(), sendKey = vi.fn(async () => true)
     const inject = vi.fn(async (_target: string, _text: string): Promise<boolean | TerminalActionResult> => true)
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
@@ -2927,7 +2929,7 @@ describe('a delivery sent while the agent works', () => {
       sendKey: (overrides.sendKey ?? sendKey) as typeof sendKey, inject: (overrides.inject ?? inject) as typeof inject }
   }
 
-  it.each(['claude', 'codex'] as const)('%s: types it at once, queues nothing, and settles it as the turn\'s follow-up', async engine => {
+  it.each(['claude', 'codex', 'agy'] as const)('%s: types it at once, queues nothing, and settles it as the turn\'s follow-up', async engine => {
     vi.useFakeTimers()
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     try {
@@ -2947,6 +2949,23 @@ describe('a delivery sent while the agent works', () => {
       expect(t.events('team:service:messages:A')).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
       t.controller.forget('s1')
     } finally { log.mockRestore() }
+  })
+
+  it('agy: one read inside the running turn, the turn its record then begins, gets no key and no error (#6050)', async () => {
+    vi.useFakeTimers()
+    const t = setup('agy', { capture: async () => agyScreen('working-sent-now-1.6.3-110x40') })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'from a builder', 'team:service:messages:A')
+    await vi.advanceTimersByTimeAsync(1)
+    // agy's record of a message it reads ends the turn read so far and begins the next, while the agent works on.
+    t.controller.onTurnEnded('s1')
+    t.controller.onTurnStarted('s1', 'from a builder')
+    t.controller.submit('s1', 'another', 'team:service:messages:B')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(t.inject.mock.calls.map(([, text]) => text)).toEqual(['from a builder', 'another'])
+    for (const id of ['A', 'B']) expect(t.events(`team:service:messages:${id}`), id).toEqual(['queued', 'delivered', 'unknown typed_mid_turn'])
+    for (const never of [t.sendKey, t.onError]) expect(never).not.toHaveBeenCalled()
+    t.controller.forget('s1')
   })
 
   it('types two in a row at once, in order, the second\'s write after the first\'s', async () => {
@@ -3830,6 +3849,69 @@ describe('what became of a person\'s message, for its measurement', () => {
     expect(said).toEqual(['taken'])
     controller.onTurnEnded('s1')
     expect(later).toEqual(['taken'])
+    controller.forget('s1')
+  })
+
+  /** An agy showing [screen], its keys counted. */
+  const agy = (screen: string) => {
+    const sendKey = vi.fn(async () => true)
+    return { sendKey, ...setup({ getSession: () => session('agy'), capture: async () => agyScreen(screen), sendKey }) }
+  }
+
+  it('typed at once into a working agy, it is taken when that turn ends, and its own turn says nothing more (#6050)', async () => {
+    vi.useFakeTimers()
+    const { controller, inject, sendKey, onError, said, receipt } = agy('working-queued-1.6.3-110x32')
+    controller.setTurnOpen('s1', true)
+    controller.submit('s1', 'Note typed what is this?', undefined, receipt)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(inject).toHaveBeenCalledExactlyOnceWith('h1', 'Note typed what is this?')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(said).toEqual([])
+    controller.onTurnEnded('s1')
+    controller.onTurnStarted('s1', 'Note typed what is this?')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(said).toEqual(['taken'])
+    for (const never of [sendKey, onError]) expect(never).not.toHaveBeenCalled()
+    controller.forget('s1')
+  })
+
+  it('one agy reads joined to the person\'s own leaves it unknown, with no key and no error, and the next goes at once (#6050)', async () => {
+    vi.useFakeTimers()
+    const { controller, inject, sendKey, onError, said, receipt } = agy('working-tool-1.6.3-110x32')
+    controller.submit('s1', 'from the app', undefined, receipt)
+    await vi.advanceTimersByTimeAsync(1)
+    controller.onTurnStarted('s1', 'mine, queued\nfrom the app')
+    controller.submit('s1', 'the next')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(said).toEqual(['prompt_mismatch'])
+    expect(inject.mock.calls.map(([, text]) => text)).toEqual(['from the app', 'the next'])
+    for (const never of [sendKey, onError]) expect(never).not.toHaveBeenCalled()
+    controller.forget('s1')
+  })
+
+  // Two blind Enters went to an agy whose turn was not seen in 8 s, which sent whatever the person had typed there since.
+  it('no turn of agy\'s seen, and the person\'s new draft in its box: no Enter and no error (#6050)', async () => {
+    vi.useFakeTimers()
+    const { controller, sendKey, onError, said, receipt } = agy('draft-1.6.3-42x18')
+    controller.submit('s1', 'from the app', undefined, receipt)
+    await vi.advanceTimersByTimeAsync(120_000)
+    for (const never of [sendKey, onError]) expect(never).not.toHaveBeenCalled()
+    expect(said).toEqual(['taken'])
+    controller.forget('s1')
+  })
+
+  it('no turn of agy\'s seen, and the message still in its box: two Enters, 8 s apart, then the person is told (#6050)', async () => {
+    vi.useFakeTimers()
+    const { controller, sendKey, onError, said, receipt } = agy('draft-1.6.3-42x18')
+    controller.submit('s1', 'half a thought', undefined, receipt)
+    await vi.advanceTimersByTimeAsync(7_900)
+    expect(sendKey).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    expect(sendKey).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(sendKey.mock.calls).toEqual([['h1', 'Enter', expect.any(Function)], ['h1', 'Enter', expect.any(Function)]])
+    expect(onError).toHaveBeenCalledExactlyOnceWith('s1', 'The agent did not accept the message. Please try again.')
+    expect(said).toEqual(['not_submitted'])
     controller.forget('s1')
   })
 

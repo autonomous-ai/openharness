@@ -287,6 +287,7 @@ dsh/viewer.spec.ts
 dsh/wire.spec.ts
 e2e/gridSwitchDriver.spec.ts
 e2e/harnessLocal.spec.ts
+engines/agy/messages.spec.ts
 engines/agy/pane.spec.ts
 engines/agy/submission.spec.ts
 engines/claude/backgroundCommands.spec.ts

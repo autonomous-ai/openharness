@@ -3,6 +3,7 @@ import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { CodexNormalizer } from '../engines/codex/normalizer.js'
 import { lineToEvents, newTurnState, type LiveEvent } from '../lib/normalize.js'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, isDeviceInputBoundary, type DeviceInputDeps } from './deviceInput.js'
 import { SessionInputController, type LeftEnd } from '../lib/sessionInput.js'
@@ -19,7 +20,7 @@ function makeDevice(overrides: Partial<DeviceInputDeps>): AutonomousDeviceInput 
   })
 }
 
-function fixture(engine: 'claude' | 'codex' | 'commandcode' = 'codex') {
+function fixture(engine: 'claude' | 'codex' | 'commandcode' | 'agy' = 'codex') {
   let available = true
   const session = { agentId: 'agent', engine, cliVersion: '0.106.0' } as RegisteredSession
   const inject = vi.fn(async (_target: string, _text: string): Promise<TerminalActionResult> => ({ state: 'succeeded', dispatch: 'executed' }))
@@ -131,6 +132,28 @@ describe('in-flight input through the Autonomous Device contract', () => {
     expect(f.receipt('C').state).toBe('delivered')
     f.start('C'); f.end()
     expect(f.receipt('C').state).toBe('unknown')
+    f.controller.forget('agent')
+  })
+
+  it.each([
+    // No engine turn id in agy's records says which request a turn answers (docs/in-flight-agent-input.md).
+    ['inside the running turn', false, { state: 'unknown', error: { code: 'OVERLAPPING_INPUTS' } }],
+    ['as the next turn', true, { state: 'completed', error: null }],
+  ])('types into a working agy at once, told as native input, and settles one read %s', async (_read, ended, settled) => {
+    vi.useFakeTimers()
+    const f = fixture('agy')
+    f.capture.mockResolvedValue(readFileSync(new URL('../engines/agy/__fixtures__/working-queued-1.6.3-110x32.txt', import.meta.url), 'utf8'))
+    f.start('existing task')
+    await f.send('B', 'Note typed what is this?')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.inject).toHaveBeenCalledExactlyOnceWith('agent', 'Note typed what is this?')
+    expect(f.receipt('B')).toMatchObject({ state: 'delivered', input: { mode: 'native_input', phase: 'accepted' } })
+    if (ended) f.end()
+    f.start('Note typed what is this?')
+    f.end()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.receipt('B')).toMatchObject({ ...settled, input: { mode: 'native_input', phase: 'accepted' } })
+    expect(f.sendKey).not.toHaveBeenCalled()
     f.controller.forget('agent')
   })
 

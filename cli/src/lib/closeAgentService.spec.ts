@@ -514,13 +514,15 @@ it('reads Codex browsing its transcript as someone at the pane, not as idle', ()
   expect(inspectCloseActivity(row, browsing, false, false)).toBe('needs_input')
 })
 
+const agyScreen = (name: string) => readFileSync(join(import.meta.dirname, '..', 'engines', 'agy', '__fixtures__', `${name}.txt`), 'utf8')
 const unusedScreens = {
+  agy: agyScreen('idle-first-1.6.3-110x32'),
   // Prompt/footer styling observed in the unused Companions terminal; path redacted.
   codex: '\u001b[1m\u001b[38;5;215m›\u001b[0m\u001b[48;5;234m \u001b[2mAsk Codex to do anything\u001b[0m\n\n  GPT-6-Astra max · /tmp/companions\n  ? for shortcuts · 1 warning · f2 to view',
   claude: '────────────\n❯\u00a0\u001b[2mAsk about the codebase\u001b[0m\n────────────\n  ? for shortcuts',
 }
 
-it.each(['claude', 'codex'] as const)('closes an unused %s chat only after saving its screen', async engine => {
+it.each(['claude', 'codex', 'agy'] as const)('closes an unused %s chat only after saving its screen', async engine => {
   Object.assign(row, { engine, sessionId: '', transcriptPath: null, launch: { state: 'ready' } })
   const screen = unusedScreens[engine]
   const directory = join(env.ADAPTER_DATA_DIR, 'unused-checkpoints', row.agentId)
@@ -593,6 +595,23 @@ it('reads Claude Code\'s wait for a limit\'s reset as idle by its hold, before i
 it.each(ENGINES)('reads an unused %s at its idle prompt as idle exactly when Harness reads its box', engine => {
   expect(inspectCloseReading({ ...unused, engine }, quiet(true), undefined, false)).toBe(submissionPolicy(engine) ? 'idle' : 'unknown')
   expect(inspectCloseReading({ ...unused, engine }, quiet(true), false, false)).toBe('idle')
+})
+
+// An unused agy read `unknown` whatever it showed, and could be closed only with --now (#6050).
+it.each([
+  ['idle-first-1.6.3-110x32', 'idle'],
+  ['idle-first-1.6.3-42x18', 'idle'],
+  ['trust-1.6.3-110x32', 'needs_input'],
+  ['sign-in-1.6.3-110x32', 'needs_input'],
+  ['draft-1.6.3-42x18', 'draft'],
+  // The person's own status line in place of agy's idle hint: nothing says it is idle.
+  ['idle-custom-statusline-1.6.3-90x20', 'unknown'],
+] as const)('reads an unused agy showing %s as %s', (screen, activity) => {
+  expect(inspectCloseActivity({ ...unused, engine: 'agy' }, agyScreen(screen), undefined, false)).toBe(activity)
+})
+
+it.each([{ sessionId: 'a-conversation' }, { launch: { state: 'starting' as const } }])('reads an idle agy with %j and no turn known as unknown', change => {
+  expect(inspectCloseActivity({ ...unused, engine: 'agy', ...change }, unusedScreens.agy, undefined, false)).toBe('unknown')
 })
 
 /** Every screen the repository has: the engines' fixtures, and the panes the other engines' golden holds whole. */
