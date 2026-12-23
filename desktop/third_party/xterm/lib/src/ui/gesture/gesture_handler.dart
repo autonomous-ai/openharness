@@ -79,7 +79,7 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   @override
   void dispose() {
     _endDragScroll();
-    _dragStart?.dispose();
+    _releaseDragStart();
     super.dispose();
   }
 
@@ -96,7 +96,7 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       onTertiaryTapUp: onSecondaryTapUp,
       onLongPressStart: onLongPressStart,
       onLongPressMoveUpdate: onLongPressMoveUpdate,
-      // onLongPressUp: onLongPressUp,
+      onLongPressUp: onLongPressUp,
       onDragStart: onDragStart,
       onDragUpdate: onDragUpdate,
       onDragEnd: onDragEnd,
@@ -211,7 +211,7 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     );
   }
 
-  // void onLongPressUp() {}
+  void onLongPressUp() => _releaseDragStart();
 
   void onDragStart(DragStartDetails details) {
     _keepDragStart(details.localPosition);
@@ -227,9 +227,14 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     _scrollPastEdge();
   }
 
-  void onDragEnd(DragEndDetails details) => _endDragScroll();
+  void onDragEnd(DragEndDetails details) => _endDrag();
 
-  void onDragCancel() => _endDragScroll();
+  void onDragCancel() => _endDrag();
+
+  void _endDrag() {
+    _endDragScroll();
+    _releaseDragStart();
+  }
 
   /// Selects from the drag's start to the cell under the pointer. Past the
   /// top or bottom edge that is the edge row: the rows out of sight join the
@@ -302,6 +307,14 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
     _dragStart = terminalView.widget.terminal.buffer.createAnchorFromOffset(
       renderTerminal.getCellOffset(local),
     );
+    _dragPointer = null;
+  }
+
+  /// Lets go of the start once its gesture is over: the anchor holds its row,
+  /// and the row its whole buffer, a terminal a keyframe replaced included.
+  void _releaseDragStart() {
+    _dragStart?.dispose();
+    _dragStart = null;
     _dragPointer = null;
   }
 
