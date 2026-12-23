@@ -1038,6 +1038,19 @@ void main() {
     expect(app.line, isNull);
   });
 
+  _run('changed while it is looked for, and found: its line goes', (app) {
+    final box = _Box(app);
+    final id = box.send('one');
+    app.sent.reconnected('m');
+    app.read([]);
+    app.hear(id, 'unknown', _words);
+    box.type(' more');
+    expect(app.line, (text: _words, error: true));
+    app.read([app.asked('one')]);
+    expect(app.line, isNull);
+    expect(box.text, 'one more');
+  });
+
   _run("left in the agent's prompt is said, though its text was deleted", (
     app,
   ) {

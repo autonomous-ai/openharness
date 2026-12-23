@@ -656,6 +656,16 @@ void main() {
             '',
           ),
           (
+            'what it was changed from had gone: it goes',
+            'one more',
+            (sending) => sending.event('message_outcome', {
+              'messageId': sending.messages.single['messageId'],
+              'state': 'sent',
+            }),
+            ['one more'],
+            '',
+          ),
+          (
             'its first copy waits: it is not sent again',
             'one\n\nnext',
             (sending) => sending.event('message_outcome', {
