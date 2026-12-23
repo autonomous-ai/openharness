@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest'
+import { screen as claude } from '../claude/screen.js'
+import { screen as codex } from '../codex/screen.js'
+import { OTHER_ENGINES } from '../otherEngines.js'
+import { legacyScreen } from '../../lib/legacyScreen.js'
+import { terminalScreen } from './screen.js'
+
+// #6045: the words for work that goes on with no turn running ("N background tasks", "goal active", "pursuing goal") are
+// read where the agent draws its state now, never in what was said above it.
+
+const RULE = '─'.repeat(100)
+const PROMPT = [`\x1b[38;5;244m${RULE}`, '\x1b[39m❯ ', `\x1b[38;5;244m${RULE}`, '',
+  '\x1b[39m  \x1b[38;5;211m⏵⏵ bypass permissions on\x1b[38;5;248m (shift+tab to cycle)\x1b[39m']
+const WAIT = '\x1b[38;5;248m✻\x1b[39m \x1b[38;5;248mWaiting for \x1b[1m1\x1b[0m\x1b[38;5;248m background agent to finish\x1b[39m'
+const DONE = '\x1b[38;5;248m✻\x1b[39m \x1b[38;5;248mSautéed for 15s · done 5:36 PM\x1b[39m'
+const said = (text: string) => `\x1b[38;5;231m⏺\x1b[39m ${text}`
+const busy = (...rows: string[]) => claude.inspect([...rows, ...PROMPT].join('\n')).busy
+
+// The live screen's last rows (0.7.85, Claude Code), every name and sentence replaced: same rows, same colours. The wait
+// line is 14 rows from the end.
+const LIVE = [
+  said('The list is fixed.'), '',
+  '  Nothing else is left to do.', '',
+  WAIT, '',
+  '\x1b[38;5;114m⏺\x1b[39m Agent "Fix the list" finished\x1b[38;5;248m · 21h 54m 4s\x1b[39m', '',
+  said('The agent sent a last note: its report stands. Nothing changes, and nothing of mine is'),
+  '  running.', '',
+  DONE,
+  `${' '.repeat(63)}\x1b[38;5;114m✔ Update installed · /restart to apply\x1b[39m`,
+]
+
+describe('Claude Code', () => {
+  it('a wait for a background agent that has ended is no work', () => {
+    expect(busy(...LIVE)).toBe(false)
+  })
+  it('an answer that names background tasks is no work', () => {
+    expect(busy(said('I ended the 2 background tasks.'), '', DONE)).toBe(false)
+  })
+  it('an answer that names its goal is no work', () => {
+    expect(busy(said('The /goal active line is gone: the goal is met.'), '', DONE)).toBe(false)
+  })
+
+  // Controls.
+  it('the live screen without its wait line is no work', () => {
+    expect(busy(...LIVE.map((row) => row === WAIT ? '' : row))).toBe(false)
+  })
+  it('the wait is work while it is the last thing said', () => {
+    expect(busy(said('I wait for it.'), '', WAIT, '')).toBe(true)
+  })
+  it('the wait is work under a line that says nothing, such as a tip', () => {
+    expect(busy(said('I wait for it.'), '', WAIT, '  Tip: Use /btw for a quick question', '')).toBe(true)
+  })
+  it('a count under the prompt is work', () => {
+    expect(claude.inspect('❯\n  2 background tasks').busy).toBe(true)
+    expect(claude.inspect([said('Nothing runs.'), '', ...PROMPT, '  1 background agent'].join('\n')).busy).toBe(true)
+  })
+  it('a goal under the prompt is work', () => {
+    expect(claude.inspect([said('On it.'), '', ...PROMPT, '  ◎ /goal active (41m)'].join('\n')).busy).toBe(true)
+  })
+  // PM's point 4: where no prompt can be found, the screen can't be told, so the words still make it busy.
+  it('with no prompt on the screen, the words still make it busy', () => {
+    expect(claude.inspect([said('I ended the 2 background tasks.'), '', DONE].join('\n')).busy).toBe(true)
+    expect(claude.inspect([said('Done.'), '', '  ◎ /goal active (41m)'].join('\n')).busy).toBe(true)
+  })
+})
+
+describe('Codex', () => {
+  const composer = '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m'
+  const status = (goal = '') => `  gpt-5.6-sol default · /tmp/project                      \x1b[35m${goal}\x1b[0m`
+  const read = (...rows: string[]) => codex.inspect(rows.join('\n')).busy
+
+  it('an answer that names a goal is no work', () => {
+    expect(read('• The goal active flag is off now.', '', composer, '', status())).toBe(false)
+    expect(read('• I stopped pursuing goal one: it is met.', '', composer, '', status('Goal achieved (41m)'))).toBe(false)
+  })
+  it('an answer that names background tasks is no work', () => {
+    expect(read('• I ended the 2 background tasks.', '', composer, '', status())).toBe(false)
+  })
+
+  // Controls.
+  it('a goal pursued on the status line is work', () => {
+    expect(read('• On it.', '', composer, '', status('Pursuing goal (41m)'))).toBe(true)
+    expect(read('• On it.', '', composer, '', '  ◎ goal active (41m)')).toBe(true)
+  })
+  it('with no prompt on the screen, the words still make it busy', () => {
+    expect(read('• I stopped pursuing goal one: it is met.', '')).toBe(true)
+  })
+})
+
+describe('every other engine, and a terminal', () => {
+  const readers = [...OTHER_ENGINES.map((engine) => [engine, (capture: string) => legacyScreen(engine, capture)] as const),
+    ['terminal', terminalScreen] as const]
+
+  it.each(readers)('%s: words above its prompt are no work', (_, read) => {
+    for (const words of ['I ended the 2 background tasks.', 'The goal active flag is off.', 'I stopped pursuing goal one.']) {
+      expect(read(`${words}\n\n❯ \n`).busy, words).toBe(false)
+    }
+  })
+  it.each(readers)('%s: with no prompt on the screen, the words still make it busy', (_, read) => {
+    expect(read('I ended the 2 background tasks.\n').busy).toBe(true)
+  })
+})
