@@ -19,7 +19,7 @@ unchanged.
 | Codex >= 0.106 | Native Enter; steering is always enabled in these versions | `steering` |
 | Claude Code | Native Enter; message appears in Claude's editable queue | `native_queue` |
 | Older/unknown-version Codex | Existing native Enter path; precise semantics are not certified by the adapter | `native_input` (never claim confirmed steering) |
-| Antigravity (`agy`) | Enter queues it; Alt+M, the key its own row names, then sends it: read at its next step. No Alt+M, read when the turn ends: the person has a message queued, the key is bound elsewhere, the pane is too narrow for the hint, or on Windows | `native_input` |
+| Antigravity (`agy`) | Enter queues it; Alt+M, the key its own row names, then sends it: read at its next step. Read when the turn ends instead where Harness can't tell that its message waits alone (the person has one queued, the key is bound elsewhere, the pane is too narrow or too short to show it), after an Enter a dialog held back, and on Windows | `native_input` |
 | Other current adapters | No verified non-interrupting busy-input implementation in Harness | `daemon_queue`, released at turn end |
 
 Codex's visible pending steer may wait for the next tool boundary. Claude may consume a

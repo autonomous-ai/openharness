@@ -42,7 +42,8 @@ Three conditions hold for every engine that answers:
   same pane lock. A timer, a turn event or another message's write never asks, so no key lands on a screen
   that has moved on to something else.
 - **Only on the capture just read.** One capture gives both what holds the pane and the engine's answer. With a
-  question, a permission or a dialog open the engine is not asked, and after a Stop no key is pressed.
+  question, a permission or a dialog open the engine is not asked, and after a Stop no key is pressed. Nor is one
+  that a slow check of the lease would bring a second after its capture: the person may have typed there since.
 - **Only a closed list of keys.** The answer is `alt-m` or none, so no screen can make core press another. It is
   pressed at most once.
 
