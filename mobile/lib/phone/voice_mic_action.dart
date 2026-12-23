@@ -31,10 +31,29 @@ VoiceMicAction voiceMicAction(
     ? _holdAction(voice, session)
     : _tapAction(voice, session, resend);
 
-/// Where a take's words go, meant for the engine in [session]'s pane at this press: it can end while they are heard out.
-Future<bool> Function(String text) _deliver(TerminalSession session) {
+/// A take begins, or a first task goes the way one does: meant for what runs in [session]'s pane now. Words still held
+/// stay meant for theirs, with what is said on top.
+void beginWords(VoiceInputController voice, TerminalSession session) {
+  if (voice.transcript.isNotEmpty) return;
+  voice.begunAt = (
+    machineId: session.machineId,
+    agentId: session.agentId,
+    engine: session.engineId ?? '',
+  );
+}
+
+/// Where a take's words go. They name what they were begun for: it can end before they go, and the mic never shows
+/// them, so a terminal must not run them. Begun at another agent, they are for what runs here at this press.
+Future<bool> Function(String text) _deliver(
+  VoiceInputController voice,
+  TerminalSession session,
+) {
   final deliver = session.voiceDeliver ?? session.sendComposerText;
-  final engine = session.engineId ?? '';
+  final begun = voice.begunAt;
+  final engine =
+      begun?.machineId == session.machineId && begun?.agentId == session.agentId
+      ? begun!.engine
+      : session.engineId ?? '';
   return (text) => deliver(text, engine: engine);
 }
 
@@ -62,7 +81,12 @@ VoiceMicAction _tapAction(
   VoidCallback? resend,
 ) {
   final canSend = session.acceptsInput;
-  void send() => unawaited(voice.submit(_deliver(session)));
+  void send() => unawaited(voice.submit(_deliver(voice, session)));
+  void start() {
+    beginWords(voice, session);
+    unawaited(voice.startListening(pretend: session.voicePretend));
+  }
+
   if (voice.isSending) return _face(VoiceMicFace.sending);
   return switch (voice.status) {
     VoiceInputStatus.transcribing => _face(VoiceMicFace.busy),
@@ -86,7 +110,7 @@ VoiceMicAction _tapAction(
     _ when voice.kept != null => _face(
       VoiceMicFace.retry,
       onPressed: canSend
-          ? () => unawaited(voice.retryKept(_deliver(session)))
+          ? () => unawaited(voice.retryKept(_deliver(voice, session)))
           : null,
     ),
     // A message that did not go: as a kept take, the tap sends it and a swipe down deletes it.
@@ -94,16 +118,10 @@ VoiceMicAction _tapAction(
       VoiceMicFace.retry,
       onPressed: canSend ? resend : null,
     ),
-    VoiceInputStatus.unavailable => _face(
-      VoiceMicFace.off,
-      onPressed: () =>
-          unawaited(voice.startListening(pretend: session.voicePretend)),
-    ),
+    VoiceInputStatus.unavailable => _face(VoiceMicFace.off, onPressed: start),
     VoiceInputStatus.idle => _face(
       VoiceMicFace.talk,
-      onPressed: canSend
-          ? () => unawaited(voice.startListening(pretend: session.voicePretend))
-          : null,
+      onPressed: canSend ? start : null,
     ),
   };
 }
@@ -181,9 +199,15 @@ VoiceMicAction _holdAction(
         : VoiceMicFace.talk,
     onPressed: live ? _live : null,
     onHoldStart: live
-        ? () => unawaited(
-            voice.startHold(_deliver(session), pretend: session.voicePretend),
-          )
+        ? () {
+            beginWords(voice, session);
+            unawaited(
+              voice.startHold(
+                _deliver(voice, session),
+                pretend: session.voicePretend,
+              ),
+            );
+          }
         : null,
     onHoldFinish: live ? _release(voice, session) : null,
   );
@@ -210,7 +234,7 @@ void Function({required bool cancelled}) _release(
     voice.cancelHold();
     return;
   }
-  unawaited(voice.finishHold(_deliver(session)));
+  unawaited(voice.finishHold(_deliver(voice, session)));
 };
 
 /// Marks the button live in hold mode without giving it anything to do on tap.

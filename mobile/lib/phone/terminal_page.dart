@@ -95,7 +95,7 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'question_keys.dart';
 import 'voice_bar_line.dart';
-import 'voice_mic_action.dart' show returnedTo;
+import 'voice_mic_action.dart' show beginWords, returnedTo;
 import 'voice_mic_button.dart';
 import 'phone_navigation.dart';
 import 'phone_shell_scope.dart';
@@ -1347,6 +1347,7 @@ class _TerminalPageState extends State<TerminalPage>
                   if (_firstSessionLine() == null) return;
                   final now = _firstTask(session);
                   if (now == null) return;
+                  beginWords(widget.voice, session);
                   unawaited(
                     widget.voice.submitText(
                       now,
