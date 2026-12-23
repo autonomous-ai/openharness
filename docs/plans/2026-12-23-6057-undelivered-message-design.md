@@ -59,7 +59,8 @@ As agreed on the issue:
 
 - `message` gets an optional `messageId`, a random UUID.
 - `message_outcome` `{ messageId, state, message? }`, once, with `sent`, `refused`, `in_prompt`, `unknown` or `cancelled`.
-  `in_prompt` is today's `withheld` alone: typed, its Enter not pressed, and the text still in the agent's prompt.
+  `refused`: nothing of it was typed. `in_prompt`: typed, and still in the agent's own prompt, whether its Enter was not
+  pressed or was not taken; Harness or the next Enter there may still send it. `unknown`: typed, and not seen taken.
 - `terminal_capabilities` says `messageOutcome: true`. Without it the app does as today.
 - Over the relay it is sealed, and the apps drop one that comes in the clear.
 - `error` stays for older apps and for turns. An app that has `message_outcome` shows nothing for it.
