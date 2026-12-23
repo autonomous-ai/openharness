@@ -202,8 +202,11 @@ Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)`)
     expect(await on(['spare\u202Eexe.doc', 'sp\u200Ba\u200Dr\u2060e\uFEFF'])).toBe('spareexe.doc, spare')
     expect(await on([`${'a'.repeat(30)}😀b`])).toBe(`${'a'.repeat(30)}…`)
     expect(await on(['one\ntwo'])).toBe('one two')
-    // A name with nothing left to show is counted, not shown as an empty slot.
+    // A name with nothing left to show is counted, not shown as an empty slot, here and in --json.
     expect(await on(['\u200B\u202E', 'lead'])).toBe('lead and 1 more')
+    expect(await on([' \u200B ', 'lead'])).toBe('lead and 1 more')
+    const json = await run(['--json'], new Machine('m', TEAM(), { list: listed([account('System default', { agents: [' \u200B ', 'le\u202Ead'], moreAgents: 2 })]) }), PERSON)
+    expect(json.json().machines[0].engines[0].accounts[0]).toMatchObject({ agents: ['lead'], moreAgents: 3 })
   })
 
   it('in a plain terminal nothing is you and nothing is next; an agent outside Harness is no harness on an account', async () => {

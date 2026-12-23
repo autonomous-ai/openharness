@@ -496,6 +496,21 @@ describe('harness new: the daemon', () => {
     expect(slept).toEqual([2_000, 2_000, 2_000])
   })
 
+  it('says what its machine waits for or refused as it is: one line, no bidi override, no zero-width mark (#6008)', async () => {
+    const said = async (answer: Record<string, unknown>) => {
+      const d = deps(['codex'], new FakeSocket((frame) => frame.type === 'agent_create' ? { creationId: 'c1', ...answer } : null), { sleep: async () => {} })
+      expect(await newCommand(d)).toBe(1)
+      return d.err
+    }
+    expect(await said({ state: 'failed', failure: { code: 'SPAWN_FAILED', detail: 'no\u202E codex\u200B\nhere' } })).toEqual(['The agent could not be started. (no codex here)'])
+    // Words with nothing left to show are said by the code.
+    expect(await said({ state: 'failed', failure: { code: 'ODD', detail: ' \u200B ' } })).toEqual(['ODD'])
+    expect(await said({ error: 'SPAWN_FAILED', detail: 'no\u202E codex\u200B' })).toEqual(['The agent could not be started. (no codex)'])
+    const held = await said({ state: 'pending', held: { service: 'native', detail: 'Installing\u202E the\u200B\nengine.' } })
+    expect(held[0]).toBe('Installing the engine.')
+    for (const line of held) expect(line).not.toMatch(/[\u200B\u202E]/)
+  })
+
   it('says what a held launch waits for and, given up on, cancels it so it never starts later', async () => {
     const held = (detail: string) => ({ state: 'pending', held: { service: 'native', detail } })
     let asks = 0

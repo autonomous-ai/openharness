@@ -425,6 +425,29 @@ describe('harness show', () => {
     expect(JSON.parse(json.out.join('\n'))).toMatchObject({ name: 'long', state: 'needs-input', answer: 'xxxx…', truncated: true, ask: 'go' })
   })
 
+  it('text output shows every line as it is, an answer of several lines line by line, and --json keeps it as sent (#6008)', async () => {
+    const d = new FakeDaemon()
+    const answer = 'line one\n\u001b[2Jline\ttwo\u202E\u200B'
+    d.frames = [frame('lead'), { ...frame('k1'), name: 'sp\u202Eare' }, { ...frame('a1'), name: 'tw\u200Bin one' }, { ...frame('a2'), name: 'tw\u200Bin two' }]
+    d.pages.set('s-k1', [{ events: [ev('user_message', { content: 'go\u202E' }), ev('text_delta', { content: answer })], hasMore: false }])
+    const h = harness(d)
+    expect(await showCommand(['sp\u202Eare', '--chars', '200'], h.deps)).toBe(EXIT.ok)
+    expect(h.out).toContain('asked: go')
+    expect(h.out).toContain('line one\n[2Jline two')
+    // Cut short, the rest is asked for by the name the verbs take: its id's start, as the name is no word.
+    const cut = harness(d)
+    expect(await showCommand(['sp\u202Eare', '--chars', '5'], cut.deps)).toBe(EXIT.ok)
+    expect(cut.out).toContain(`… ${answer.length - 5} more characters: harness show k1 --chars ${answer.length}`)
+    // An error's words: the daemon's names in them too.
+    const ambiguous = harness(d)
+    expect(await showCommand(['tw'], ambiguous.deps)).toBe(EXIT.failed)
+    expect(ambiguous.err[0]).toMatch(/^"tw" could be twin one \(a1, idle\), twin two \(a2, idle\)\./)
+    for (const text of [h, cut, ambiguous].flatMap((r) => [...r.out, ...r.err])) expect(text).not.toMatch(/[\u001b\u200B\u202E\u2060]/)
+    const json = harness(d)
+    expect(await showCommand(['sp\u202Eare', '--json', '--chars', '200'], json.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(json.out.join('\n'))).toMatchObject({ name: 'sp\u202Eare', answer })
+  })
+
   it('says needs you and the dialog\'s line, never idle (#5479)', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead'), frame('kid', { engine: 'claude' })]
@@ -945,6 +968,12 @@ describe('harness wait', () => {
     expect(h.out).toEqual(['kid: closed (you closed it)'])
     expect(await waitCommand(['kid', '--json'], h.deps)).toBe(EXIT.ok)
     expect(JSON.parse(h.out[1])).toEqual({ harnesses: [{ name: 'kid', id: 'kid', state: 'closed', next: [] }] })
+    // As it is (#6008): no bidi override or zero-width mark in its name.
+    const named = new FakeDaemon()
+    named.frames = [frame('lead'), frame('kid', { status: 'stopped', name: 'k\u202Eid\u200B' })]
+    const shown = harness(named)
+    expect(await waitCommand(['kid'], shown.deps)).toBe(EXIT.ok)
+    expect(shown.out).toEqual(['kid: closed (you closed it)'])
     // Gone from the list after it closed it: still its close.
     h.ledger.append({ at: NOW, by: { machineId: 'm', agentId: 'lead' }, closed: { machineId: 'm', agentId: 'gone' } })
     let n = 0
@@ -1324,7 +1353,8 @@ describe('a harness starting, or whose launch failed here', () => {
     const hidden = { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'It did\u202E not\u200B start.\nClose it.' } as const
     const name = 'sp\u202Eare\u200B'
     const d = new FakeDaemon()
-    d.frames = [{ ...failed('kid', hidden), name, project: { cwd: '/work/\u202Ekid', branch: 'ma\u2060in' } }, { ...failed('ghost'), name: '\u200B\u202E' }]
+    d.frames = [{ ...failed('kid', hidden), name, project: { cwd: '/work/\u202Ekid', branch: 'ma\u2060in' } }, { ...failed('ghost'), name: ' \u200B\u202E ' },
+      { ...failed('blank', { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: ' \u200B ' }), name: 'blank' }]
     const said = () => {
       const h = harness(d, { pane: undefined })
       h.ledger.append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: 'lead', name: 'le\u202Ead', engine: 'claude' }, child: { machineId: 'm', agentId: 'kid', name } })
@@ -1336,6 +1366,8 @@ describe('a harness starting, or whose launch failed here', () => {
     expect(out).toMatch(/^spare +OpenClaw +failed +lead +.*\/work\/kid \(main\)\n  failed: It did not start\. Close it\.$/m)
     // A name with nothing left to show is said by its id's start, as one with no name.
     expect(out).toMatch(/^ghost +OpenClaw/m)
+    // Words with nothing left to show are said by the failure's code.
+    expect(out).toMatch(/^blank .*\n  failed: ENGINE_DID_NOT_START$/m)
     const show = said()
     expect(await showCommand([name], show.deps)).toBe(EXIT.ok)
     expect(show.out[0]).toMatch(/^spare on studio: .* · started by lead$/)
@@ -1347,7 +1379,7 @@ describe('a harness starting, or whose launch failed here', () => {
     const watch = said()
     expect(await watchCommand([name, '--timeout', '10s'], watch.deps)).toBe(EXIT.timeout)
     expect(watch.out[0]).toMatch(/Z spare: failed: It did not start\. Close it\.$/)
-    for (const text of [ps, show, wait, watch].flatMap((h) => h.out)) expect(text).not.toMatch(/[\u200B\u202E\u2060]/)
+    for (const text of [ps, show, wait, watch].flatMap((h) => [...h.out, ...h.err])) expect(text).not.toMatch(/[\u200B\u202E\u2060]/)
     const json = said()
     expect(await watchCommand([name, '--json', '--timeout', '10s'], json.deps)).toBe(EXIT.timeout)
     expect(lines(json.out)[0]).toMatchObject({ name, failure: { detail: hidden.detail } })
@@ -2518,6 +2550,7 @@ describe('a harness asked for that has not started (its engine still installing)
     expect(held('Installing\u202E Codex.\u200B\nIt starts\u2060 soon.\uFEFF')).toBe('Installing Codex. It starts soon.')
     expect(held(`${'x'.repeat(499)}😀`)).toBe('x'.repeat(499))
     expect(said({ state: 'failed', failure: { detail: 'Codex could not\u202E be installed:\u200B offline' } })).toBe('Codex could not be installed: offline')
+    expect(said({ state: 'failed', failure: { code: 'ENGINE_INSTALL_FAILED', detail: ' \u200B\u202E ' } })).toBe('ENGINE_INSTALL_FAILED')
   })
 })
 
@@ -4382,6 +4415,11 @@ describe('harness show --work (the result in facts, read on the machine that own
       const json = harness(d)
       expect(await showCommand(['api-fix', '--work', '--json'], json.deps)).toBe(EXIT.ok)
       expect(JSON.parse(json.out.join('\n')).work).toEqual({ branch: 'fix-login', pullRequest })
+      // As it is (#6008): no bidi override or zero-width mark in its name, maker or branch.
+      d.frames = d.frames.map((f) => f.id === 'api-fix' ? { ...f, name: 'api\u202E-fix', project: { cwd: '/work/api', branch: 'fix\u200B-login' } } : f)
+      const shown = harness(d)
+      expect(await showCommand(['api-fix', '--work'], shown.deps)).toBe(EXIT.ok)
+      expect(shown.out.slice(0, 2)).toEqual(['api-fix on studio: idle · Codex · started by person', said])
     }
     // A machine whose read fails or never answers is the same as unavailable.
     const failing = owning({ git_pull_request: () => { throw new AgentClientError('TIMEOUT', 'slow') } })
