@@ -122,20 +122,6 @@ VoidCallback? voiceSwipeDown(VoiceInputController voice, {VoidCallback? drop}) {
 String? returnedTo(TerminalSession session) =>
     session.sent?.returned(session.machineId, session.agentId);
 
-/// Deletes what came back to [session]'s agent. What the person typed under it in Chat stays.
-void dropReturned(TerminalSession session) {
-  final TerminalSession(:sent, :machineId, :agentId) = session;
-  final returned = returnedTo(session);
-  if (sent == null || returned == null) return;
-  final typed = sent
-      .box(machineId, agentId)
-      .replaceFirst(returned, '')
-      .trimLeft();
-  sent
-    ..edited(machineId, agentId, '')
-    ..edited(machineId, agentId, typed);
-}
-
 /// Hold to talk, release to send — [VoiceMicMode.holdToTalk].
 ///
 /// The whole cycle is one gesture, so there is no state the person can be left

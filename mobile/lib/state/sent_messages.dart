@@ -344,6 +344,19 @@ class SentMessages extends ChangeNotifier {
   String? returned(String machineId, String agentId) =>
       _agents[(machineId: machineId, agentId: agentId)]?.returned;
 
+  /// The person deletes what came back. What they typed beside it stays.
+  void dropReturned(String machineId, String agentId) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null) return;
+    final back = agent.back;
+    for (final message in back) {
+      _gone(agent, message);
+    }
+    // Never sent, so no line in the conversation is theirs.
+    agent.messages.removeWhere(back.contains);
+    _changed(agent);
+  }
+
   bool needsBox(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     return agent != null && (agent.errors.isNotEmpty || agent.back.isNotEmpty);

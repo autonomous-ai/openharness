@@ -95,7 +95,7 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'question_keys.dart';
 import 'voice_bar_line.dart';
-import 'voice_mic_action.dart' show dropReturned, returnedTo;
+import 'voice_mic_action.dart' show returnedTo;
 import 'voice_mic_button.dart';
 import 'phone_navigation.dart';
 import 'phone_shell_scope.dart';
@@ -2075,7 +2075,12 @@ class _TerminalPageState extends State<TerminalPage>
     final key = questionKeys(view).firstWhere((k) => k.number == match.number);
     _answer(view, key);
     // The mic was sending again what came back: it has gone, as the answer.
-    if (returnedTo(session) == text) dropReturned(session);
+    if (returnedTo(session) == text) {
+      widget.notifier.sentMessages.dropReturned(
+        widget.machineId,
+        widget.agentId,
+      );
+    }
     // "no, use dist/ instead": the rest goes to the agent once its question has closed.
     if (match.rest case final rest?) {
       Timer(const Duration(milliseconds: 900), () {

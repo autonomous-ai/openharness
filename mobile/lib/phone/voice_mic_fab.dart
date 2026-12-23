@@ -163,7 +163,10 @@ class _VoiceMicFabState extends State<VoiceMicFab>
         voice,
         drop: returnedTo(widget.session) == null
             ? null
-            : () => dropReturned(widget.session),
+            : () => widget.session.sent?.dropReturned(
+                widget.session.machineId,
+                widget.session.agentId,
+              ),
       ),
     );
   }
