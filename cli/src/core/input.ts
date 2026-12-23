@@ -18,7 +18,8 @@ import type { CloudResult } from './api.js'
 import { adaptSlashCommand } from '../lib/goalCommand.js'
 import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
-import { isTerminalEngine } from '../engines/types.js'
+import { ENGINES, isTerminalEngine, type AgentEngine } from '../engines/types.js'
+import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
 import { BOX_NOT_EMPTY, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
@@ -387,8 +388,8 @@ export function createInput(deps: InputDeps) {
   }
   const terminalMessage = createTerminalMessage(deps, { take: (id, receipt) => input.take(id, receipt), error: inputDeps.onError,
     alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
-  /** [person]: from a `message` frame, the only words typed into a plain Terminal. */
-  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt, person = false): void => {
+  /** [seen]: the engine a person's `message` frame says its sender saw there. No other words are typed into a plain Terminal. */
+  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt, seen?: AgentEngine): void => {
     const record = resolve(id)
     const sessionId = record?.sessionId ?? id
     const engine = record?.engine ?? 'claude'
@@ -403,7 +404,7 @@ export function createInput(deps: InputDeps) {
     }
     if (log) console.log(`[msg] ${sid(sessionId)} recv · engine=${engine} · bytes=${Buffer.byteLength(adapted, 'utf8')}`)
     const target = record?.agentId ?? sessionId
-    if (person && isTerminalEngine(engine)) terminalMessage(target, adapted, receipt)
+    if (seen && isTerminalEngine(engine)) terminalMessage(target, adapted, seen, receipt)
     else input.submit(target, adapted, deliveryId, receipt)
   }
   /** Tells the apps what became of the message [messageId] sent to [target], where `onError` tells them why it did not go. */
@@ -413,7 +414,7 @@ export function createInput(deps: InputDeps) {
       deps.clients.send({ type: 'message_outcome', agentId: deps.agentIdFor(id), dbSessionId: id, payload: { messageId, state, ...(words ? { message: words } : {}) } })
     }
   }
-  const messageRequest = createMessageRequest((id, content, receipt) => submitAgent(id, content, undefined, receipt, true), deps.typed, told)
+  const messageRequest = createMessageRequest((id, content, receipt, seen) => submitAgent(id, content, undefined, receipt, seen), deps.typed, told)
   return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest, told }
 }
 
@@ -432,6 +433,7 @@ const OUTCOME_STATES: Record<MessageOutcome, OutcomeState> = {
 }
 const NOT_DELIVERED = 'The message could not be delivered to the agent.'
 const SHELL_ENDED = 'Not sent: this terminal has ended. Open a new one.'
+const agentEnded = (engine: AgentEngine): string => `Not sent: ${engineName(engine)} has ended. This is a terminal now, so it would run as a command.`
 const MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** [usage] itself without a UUID in [messageId]; else a receipt that tells the apps once and [usage] as before. */
@@ -500,7 +502,7 @@ function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
     if (isMessageHold(hold)) return typed ? ['withheld', messageWithheldText(engine, hold)] : ['held', messageHoldText(engine, hold)]
     return typed ? ['ambiguous', NOT_CONFIRMED] : ['paste_failed', NOT_DELIVERED]
   }
-  return (agentId: string, text: string, receipt?: MessageReceipt): void => {
+  return (agentId: string, text: string, seen: AgentEngine, receipt?: MessageReceipt): void => {
     const said = take(agentId, receipt)
     if (said === null) return
     const end = (outcome: MessageOutcome, words?: string): void => {
@@ -508,6 +510,8 @@ function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
       said?.(outcome, words)
       if (words) error(agentId, words)
     }
+    // Its row becomes a Terminal's as an agent ends: words meant for it would run in the shell.
+    if (!isTerminalEngine(seen)) { end('runtime_gone', agentEnded(seen)); return }
     if (!line.join(agentId)) { end('queue_full', QUEUE_FULL); return }
     const deliver = async (): Promise<void> => {
       const done = await alone(agentId, Date.now() + KEYS_WAIT_MS, () => write(agentId, text))
@@ -531,10 +535,12 @@ function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
  * Takes a `message` frame: text a person typed for an agent, into its pane. Nothing is answered but what became of one that
  * carries a `messageId` (`message_outcome`): the transcript lines the text produces drive the turn back to every window
  * (mirror-all), with no synthetic events here. A `tabId` an older window still sends is not read.
+ * `engine` is what its sender saw in that pane, as `agent_keys` has it. Only a plain Terminal's row asks for it: one no engine
+ * here goes by, or none (an older app, a guest's chat), is refused there as before a Terminal took any message.
  *
  * Moved verbatim out of the socket's request switch (docs/design/2026-10-03-harnessd.md).
  */
-export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt) => void, typed?: (id: string) => void,
+export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt, seen?: AgentEngine) => void, typed?: (id: string) => void,
   told?: (target: string, messageId: unknown) => TellOutcome) {
   // [usage]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`).
   return (payload: Record<string, unknown>, usage?: MessageReceipt): void => {
@@ -547,7 +553,7 @@ export function createMessageRequest(submit: (id: string, content: string, recei
     typed?.(target)
     // From the relay this is only reached sealed: text typed into an agent is never taken from the relay
     // in the clear.
-    submit(target, content, receipt)
+    submit(target, content, receipt, ENGINES.find((engine) => engine === payload.engine))
   }
 }
 
