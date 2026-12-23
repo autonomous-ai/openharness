@@ -160,8 +160,7 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
   if (view?.kind !== 'question') return view
   const shown = maskQuestion(view, capture, place)
   if (!view.permission && !offersApproval(view.rows)) return shown
-  const words = ({ question, command, rows }: QuestionView) => JSON.stringify([question, command, rows.map((row) => row.label)])
-  return words(shown) === words(view) ? shown : { ...shown, mark: requestMark(words(view)) }
+  return { ...shown, mark: requestMark(JSON.stringify([view.question, view.command, view.rows.map((row) => row.label), view.mark])) }
 }
 
 function maskQuestion(view: QuestionView, capture: string, place: number | null): QuestionView {

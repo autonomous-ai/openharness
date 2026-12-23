@@ -1386,7 +1386,9 @@ describe('every captured dialog keeps its requestId', () => {
   // Pinned from this parser before the sweep below: main's fingerprint and the dialog's signature. Bounding
   // a dialog by the one above it only ever cuts what an EARLIER dialog left on the pane, so no capture of a
   // single dialog may change id: a moved id is a question re-announced to every client, and an answer in
-  // flight refused as stale. A new fixture is pinned here by being added to the folder.
+  // flight refused as stale. A new fixture is pinned here by being added to the folder. An approval's mark is another
+  // in each process (engines/kit/requestMark.ts), so its id is pinned without it.
+  const pinnedIn = (file: string, pane: string): string => questionRequestId('s1', { ...viewIn(file, pane), mark: undefined })
   const PINNED: Record<string, string> = {
     'permission-agy.txt': 'q_bca21c05',
     'permission-claude-edit.txt': 'q_1e726361',
@@ -1429,14 +1431,15 @@ describe('every captured dialog keeps its requestId', () => {
   })
 
   it.each(OPEN)('%s: alone, and under an answered prompt in scrollback', (file) => {
-    expect(idIn(file, paneOf(file))).toBe(PINNED[file])
-    expect(idIn(file, [...answered, paneOf(file)].join('\n'))).toBe(PINNED[file])
+    expect(pinnedIn(file, paneOf(file))).toBe(PINNED[file])
+    expect(pinnedIn(file, [...answered, paneOf(file)].join('\n'))).toBe(PINNED[file])
+    expect(idIn(file, [...answered, paneOf(file)].join('\n'))).toBe(idIn(file, paneOf(file)))
   })
 
   it('reads muse\'s approval, not the answered question above it (regression)', () => {
     const pane = [paneOf('question-muse.txt'), paneOf('permission-muse.txt')].join('\n')
     expect(viewIn('permission-muse.txt', pane)).toMatchObject({ question: '$ curl -s https://example.com', rows: [{ label: 'Yes, proceed (y)' }, { label: expect.stringMatching(/^Yes, don't ask again/) }, { label: expect.stringMatching(/^No/) }] })
-    expect(idIn('permission-muse.txt', pane)).toBe(PINNED['permission-muse.txt'])
+    expect(idIn('permission-muse.txt', pane)).toBe(idIn('permission-muse.txt', paneOf('permission-muse.txt')))
   })
 
   it('reads Command Code\'s footer-less question, not the answered question above it (regression)', () => {

@@ -1,5 +1,6 @@
 import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets/screen.js'
 import { cellAdvance } from '../../lib/cellAdvance.js'
+import { requestMark } from './requestMark.js'
 import { earlierDialogEnd, HINT_START_RE, PERMISSION_FOOTER_RE, QUESTION_FOOTER_RE } from '../../lib/dialogEnd.js'
 
 // Rows that exist in every dialog but can never BE an answer.
@@ -667,7 +668,45 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   const raw = stripAnsi(capture).split('\n')
   const lines = raw.map((line) => line.replace(/\u00a0/g, ' '))
   const found = findDialog(lines, raw, engine)
-  return found && engine ? placeApproval(found, lines, engine) : found && { view: found.view, at: found.at }
+  if (!found || !engine) return found && { view: found.view, at: found.at }
+  const { view, at } = placeApproval(found, lines, engine)
+  const rows = exactRows(found, lines, raw, engine)
+  return { view: rows === null || view.kind !== 'question' ? view : { ...view, mark: requestMark(rows) }, at }
+}
+
+const CURSOR_RE = /^\s*[❯›>↑↓]?\s*(?=\d+\. )/
+const CLOCK_RE = /(⚠ [^⚠\n]*(?:\n[^⚠\n]*)?\bin)\s+\d+(?::\d\d){1,2}\b/g
+
+/**
+ * An approval of Claude Code or Codex as it is drawn, every row of it from its own top, or null for a question (one with boxes to tick too), and where
+ * its top is not on the pane (its yes is the computer's then). What a pane draws of its own accord is left out: its cursor,
+ * the width of its rules, where it wraps a choice, and in the engine's notes under Claude Code's last dashed rule, where
+ * they wrap and the clock of `⚠ Claude Code will automatically block this request in 1:55, …`.
+ */
+function exactRows({ view, at, start }: FoundDialog & { start?: number }, lines: string[], raw: string[], engine: PlacedEngine): string | null {
+  if (start === undefined || view.kind !== 'question' || view.multi || !(isApprovalDialog(view) || offersApproval(view.rows))) return null
+  const top = engine === 'codex' ? lines.slice(0, start).findLastIndex((line) => CODEX_TITLE_RE.test(line)) : claudeTop(lines, start)
+  if (top < 0) return null
+  // Its choices end at its footer, or at the empty row over it.
+  let end = start
+  while (end < lines.length && lines[end].trim() && !(at > start && end >= at) && !PERMISSION_FOOTER_RE.test(lines[end])) end++
+  const rule = engine === 'claude' ? lines.slice(top, start).findLastIndex((line) => DASHED_RULE_RE.test(line)) : -1
+  const notes = rule < 0 ? start : top + rule + 1
+  const asked = raw.slice(top, notes).map((row) => /^[─━═▔╌]{6,}\s*$/.test(row) ? row[0] : row.replace(/ +$/, ''))
+  const noted = raw.slice(notes, start).map((row) => row.replace(/^\s*│(?= )/, '')).join(' ').replace(/\s+/g, ' ').replace(CLOCK_RE, '$1')
+  const choices = raw.slice(start, end).map((row) => row.replace(CURSOR_RE, '').trim()).join(' ')
+  // A dialog of before 2.1.347 draws no dashed rule: its yes is the computer's, but for a plan's.
+  return [rule < 0 ? asked.join('\n').replace(CLOCK_RE, '$1') : asked.join('\n'), noted, choices].join('\n')
+}
+
+/** The frame of the Claude Code dialog whose first row is at `start`, or -1: a plan ready to run has its question under a
+ *  frame of its own, below the plan's. */
+function claudeTop(lines: string[], start: number): number {
+  const above = (end: number) => lines.slice(0, Math.max(0, end)).findLastIndex((line) => CLAUDE_FRAME_RE.test(line) || CLAUDE_PLAN_FRAME_RE.test(line))
+  const top = above(start)
+  if (top < 0 || !CLAUDE_READY_RE.test(lines[top + 1])) return top
+  const plan = above(top)
+  return plan < 0 ? top : plan
 }
 
 /** The live dialog, with the line of its first row where it has one. */
