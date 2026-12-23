@@ -20,13 +20,15 @@ interface Hold {
   done?: Promise<void>
 }
 
-/** Why held input was not delivered: its agent stays refused until the daemon restarts, or no engine runs to read it. */
-export type HoldRefusal = 'held' | 'stopped'
+/** Why held input was not delivered: its agent stays refused until the daemon restarts, no engine runs to read it, or the
+ *  daemon stops, or restarts for an update, while it waits (lib/sessionInput.ts `answerWaiting`). */
+export type HoldRefusal = 'held' | 'stopped' | 'restarting'
 
 /** What the sender of refused input is told. */
 export const HOLD_REFUSAL_TEXT: Record<HoldRefusal, string> = {
   held: 'This harness is held until the daemon restarts.',
   stopped: 'Not sent: this harness is not running.',
+  restarting: 'Harness restarted before this message was sent. Send it again.',
 }
 
 export class MoveGate {
