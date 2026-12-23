@@ -4316,6 +4316,20 @@ describe('what became of a person\'s message, for its measurement', () => {
     controller.forget('s1')
   })
 
+  // One look, 8 s after its Enter, met a capture that failed: a message agy had taken was said to be lost.
+  it.each(['agy', 'claude', 'codex'] as const)('its pane not read once: %s is looked at again, no Enter, and nobody is told (#6050)', async (engine) => {
+    vi.useFakeTimers()
+    const sendKey = vi.fn(async () => true)
+    const empty = { agy: agyScreen('idle-after-turn-1.6.3-110x32'), claude: claudeBox(''), codex: codexComposer('') }[engine]
+    const capture = vi.fn(async (): Promise<string | null> => empty).mockResolvedValueOnce(null)
+    const { controller, onError, said, receipt } = setup({ getSession: () => session(engine), capture, sendKey })
+    controller.submit('s1', 'from the app', undefined, receipt)
+    await vi.advanceTimersByTimeAsync(120_000)
+    for (const never of [sendKey, onError]) expect(never).not.toHaveBeenCalled()
+    expect(said).toEqual(['taken'])
+    controller.forget('s1')
+  })
+
   it('no turn of agy\'s seen, and the message still in its box: two Enters, 8 s apart, then the person is told (#6050)', async () => {
     vi.useFakeTimers()
     const { controller, sendKey, onError, said, receipt } = agy('draft-1.6.3-42x18')

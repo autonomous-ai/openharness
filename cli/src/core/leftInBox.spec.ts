@@ -843,6 +843,42 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     })
   })
 
+  // A capture can fail once, around a re-attach say. With nothing left there these waited; behind a teammate's words each was lost.
+  it('a screen not read once loses no message from the dial, nor a delivery (#6050)', async () => {
+    for (const from of ['dial', 'delivery'] as const) {
+      const r = atWork('agy')
+      await r.send('review 3f2a9c1')
+      await r.stop()
+      let looks = 0
+      // The dial looks for a dialog first: the second look is the one at the words.
+      Object.defineProperty(r.t, 'readable', { get: () => ++looks !== (from === 'dial' ? 2 : 1) })
+      if (from === 'dial') r.deviceInput.submit('a1', 'go on', 'd9')
+      else r.input.submit('a1', 'go on', 'd9')
+      await pass(10_000)
+      expect(r.t, from).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
+      expect(r.events, from).not.toContain('d9 rejected')
+      r.done()
+    }
+  })
+
+  it('a screen not read once does not refuse a message that already waited long behind them', async () => {
+    const r = atWork('agy')
+    r.whileTyping(() => { r.t.box = '[Pasted text #1 +32 lines]'; r.input.cancel('a1') })
+    await r.send(Array.from({ length: 32 }, (_, row) => `row ${row}`).join('\n'))
+    r.whileTyping()
+    await r.send('go on', 'app')
+    await pass(60_000)
+    r.t.readable = false
+    await pass(1_000)
+    r.t.readable = true
+    await pass(5_000)
+    expect(r.said).toEqual([messageBehindText('agy')])
+    r.t.box = ''
+    await pass(2_000)
+    expect(r.t.sent).toEqual(['go on'])
+    r.done()
+  })
+
   // Waited for in the agent's own line of messages, it held up the person's for good, and nobody was told.
   it('folded past proof, they hold up no other teammate\'s: it goes back to its mailbox, and the person\'s next is told at once', async () => {
     const r = atWork('agy')
