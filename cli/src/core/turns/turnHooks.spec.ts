@@ -1423,6 +1423,13 @@ describe.each(['claude', 'codex'] as const)('%s: turns end by hook', (engine) =>
       run.stopped('a', 5); run.prompt(6); await run.stop(7, []); ended(run)
     })
 
+    it('a prompt that lands after its own turn\'s subagent started, with no list: open until that subagent stops', async () => {
+      const run = await leading()
+      run.start('a', 2); run.prompt(1)
+      await run.stop(3); open(run)
+      run.stopped('a', 4); await run.stop(5); ended(run)
+    })
+
     it('two subagents, the first one\'s notice, then the Stop: open while the second works', async () => {
       const run = await leading()
       run.start('a', 1); run.start('b', 2); await run.stop(3, ['a', 'b'])
