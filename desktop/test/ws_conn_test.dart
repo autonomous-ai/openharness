@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:harness/core/models.dart' show Agent, ConnectionStatus;
+import 'package:harness/ws/relay_codec.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:harness/ws/ws_pool.dart';
 import 'package:harness/logging/app_log.dart';
@@ -160,6 +162,37 @@ class FakeHub {
   }
 
   Future<void> close() => server.close(force: true);
+}
+
+/// A seal that opens: what is under `__e2e` is what the machine said, and a frame without it passes as it came, as
+/// `RelaySessionCrypto` does it.
+class _OpenSeal implements RelayCodec {
+  @override
+  Map<String, dynamic> helloFrame() => {'type': 'e2e_hello', 'payload': {}};
+
+  @override
+  Future<bool> handleWelcome(Map<String, dynamic> payload) async => true;
+
+  @override
+  bool handleRekey(Map<String, dynamic> payload) => true;
+
+  @override
+  int get terminalP2pVersion => 1;
+
+  @override
+  Map<String, dynamic>? encodeFrame(Map<String, dynamic> frame) => frame;
+
+  @override
+  Map<String, dynamic>? decodeFrame(Map<String, dynamic> frame) {
+    final sealed = (frame['payload'] as Map?)?['__e2e'];
+    return sealed == null ? frame : {...frame, 'payload': sealed};
+  }
+
+  @override
+  Uint8List? encodeBinary(Uint8List localFrame) => localFrame;
+
+  @override
+  Uint8List? decodeBinary(Uint8List wireFrame) => wireFrame;
 }
 
 void main() {
@@ -359,6 +392,61 @@ void main() {
       expect(text, isNot(contains('zebra-orchard')));
     },
   );
+
+  test('a message_outcome in the clear over the relay is dropped, and no line names more than its type', () async {
+    final previousLog = appLog;
+    final stream = LogStream();
+    appLog = StreamAppLog(stream);
+    addTearDown(() => appLog = previousLog);
+    hub = await FakeHub.start();
+    final ready = Completer<void>(), last = Completer<void>();
+    final heard = <Map<String, dynamic>>[];
+    conn = WsConn(
+      wsBaseUrl: 'ws://127.0.0.1:${hub.port}',
+      autonomousEnv: 'test',
+      machineId: 'fixture',
+      accessTokenProvider: (_, _) async => 'fixture-token',
+      onAuthFailure: (_) {},
+      onStatus: (status) {
+        if (status == ConnectionStatus.connected && !ready.isCompleted) {
+          ready.complete();
+        }
+      },
+      onEvent: (frame) {
+        if (frame['type'] == 'message_outcome') heard.add(frame['payload']);
+        if (frame['type'] == 'node_status') last.complete();
+      },
+      relayCodecs: (_) async => _OpenSeal(),
+    );
+    await conn!.connect();
+    void push(String type, Map<String, dynamic> payload) => hub.clients.single
+        .add(jsonEncode({'type': type, 'payload': payload}));
+    while (hub.machineSelected.isEmpty) {
+      await pumpEventQueue();
+    }
+    push('e2e_welcome', const {});
+    await ready.future.timeout(const Duration(seconds: 5));
+
+    const forged = {'messageId': 'zebra-1', 'state': 'sent'};
+    const real = {
+      'messageId': 'zebra-2',
+      'state': 'refused',
+      'message': 'zebra words',
+    };
+    push('message_outcome', forged);
+    push('message_outcome', {'__e2e': real});
+    push('node_status', const {'online': true});
+    await last.future.timeout(const Duration(seconds: 5));
+
+    expect(heard, [real]);
+    final lines = stream.entries.where(
+      (e) => '${e.message}${e.error}'.contains('message_outcome'),
+    );
+    expect(lines.single.level, AppLogLevel.warn);
+    for (final entry in stream.entries) {
+      expect('${entry.message}${entry.error}', isNot(contains('zebra')));
+    }
+  });
 
   // Browser settings carry a proxy's host, its login and its exit address.
   test('no agent_browser request or its failure is logged', () async {

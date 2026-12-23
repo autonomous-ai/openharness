@@ -13,6 +13,8 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/attached_task_delivery.dart';
+import 'package:harness/state/harness_attachments.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
@@ -173,11 +175,16 @@ class _Desk {
   /// Every `message` the computer was sent, in order.
   final sent = <_Json>[];
 
-  Future<void> open({String? firstTask, double width = 900}) async {
+  /// While set, a message is still on its way out.
+  Completer<bool>? leaving;
+
+  Future<void> open({
+    String? firstTask,
+    double width = 900,
+    bool boxOpen = true,
+  }) async {
     for (final id in ['a1', 'a2']) {
-      final session = _session(id);
-      _panes[id] = app.adoptSessionForTest(session)..composerVisible = true;
-      await session.open();
+      await openPane(id, boxOpen: boxOpen);
     }
     _panes['a1']!.firstTask = firstTask;
     await tester.pumpWidget(
@@ -212,6 +219,15 @@ class _Desk {
     expect(_panes['a1']!.session!.acceptsInput, isTrue);
   }
 
+  Future<void> openPane(String agentId, {bool boxOpen = true}) async {
+    final session = _session(agentId);
+    _panes[agentId] = app.adoptSessionForTest(session)
+      ..composerVisible = boxOpen;
+    await session.open();
+  }
+
+  TerminalSession get session => _panes[_shown.value]!.session!;
+
   /// A terminal whose computer answers each open at once with a screen, so the box takes a message.
   TerminalSession _session(String agentId) {
     late final TerminalSession session;
@@ -222,13 +238,33 @@ class _Desk {
       engineId: 'claude',
       client: const TerminalClientDescriptor(kind: 'desktop', name: 'Fixture'),
       send: (type, payload) async {
-        if (type == 'message') sent.add(Map.of(payload));
+        if (type == 'message') {
+          sent.add(Map.of(payload));
+          return await leaving?.future ?? true;
+        }
         if (type == 'terminal_open') {
           scheduleMicrotask(() => _answerOpen(session, payload));
         }
+        if (type == 'terminal_chunked_upload_begin') {
+          scheduleMicrotask(
+            () => session.handleFrame('terminal_chunked_upload_begin_result', {
+              'streamId': payload['streamId'],
+              'accepted': true,
+            }),
+          );
+        }
         return true;
       },
-      sendBinary: (_) async => true,
+      sendBinary: (frame) async {
+        if (frame.kind == TerminalBinaryKind.pasteFile) {
+          scheduleMicrotask(
+            () => session.handleFrame('terminal_paste_file_result', {
+              'streamId': frame.streamId,
+            }),
+          );
+        }
+        return true;
+      },
     );
     return session;
   }
@@ -745,6 +781,129 @@ void main() {
     expect(desk.box, task);
     await desk.close();
   });
+
+  testWidgets("a new agent's first task with files, on this computer", (
+    tester,
+  ) async {
+    const task = 'What is wrong in this picture?';
+    final desk = _Desk(tester, local: true);
+    await desk.open(boxOpen: false);
+    expect(find.byType(TerminalComposer), findsNothing);
+    String? problem = 'pending';
+    unawaited(
+      deliverAttachedTask(
+        desk.app,
+        machineId: 'm1',
+        agentId: 'a1',
+        files: [
+          HarnessAttachment('shot.png', Uint8List.fromList([1, 2, 3])),
+        ],
+        task: task,
+      ).then((value) => problem = value),
+    );
+    await desk.wait(kAttachedTaskSettle.inMilliseconds);
+    expect(problem, isNull);
+    expect(desk.sent.single['content'], task);
+    expect(find.byType(TerminalComposer), findsNothing);
+
+    await desk.outcome(desk.sent.single, 'refused', _refusal);
+    desk.expectLine(_refusal);
+    expect(desk.box, task);
+
+    // Sent from there, the pane is a terminal alone again.
+    await desk.enter();
+    expect(desk.sent, hasLength(2));
+    expect(desk.sent.last['content'], task);
+    await desk.outcome(desk.sent.last, 'sent');
+    expect(find.byType(TerminalComposer), findsNothing);
+    desk.expectNoLine();
+    await desk.close();
+  });
+
+  testWidgets('a box this computer opened stays while text is in it', (
+    tester,
+  ) async {
+    final desk = _Desk(tester, local: true);
+    await desk.open(boxOpen: false);
+    expect(await desk.session.sendComposerText(_text), isTrue);
+    await desk.outcome(desk.sent.single, 'in_prompt', _inPrompt);
+    desk.expectLine(_inPrompt);
+    expect(desk.box, '');
+
+    await desk.type('next');
+    await desk.event('turn_started', 'a1', const {});
+    desk.expectNoLine();
+    expect(desk.box, 'next');
+    await desk.close();
+  });
+
+  testWidgets('a pane opened after the refusal has it', (tester) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    final message = await desk.send(_text);
+    await desk.look('a2');
+    desk.app.panes.remove(desk._panes['a1']);
+    await desk.outcome(message, 'refused', _refusal);
+
+    desk.app.stateOf('m1')!.terminalCapabilityAvailable = true;
+    unawaited(desk.app.addAgentToSwarm('m1', 'a1'));
+    await desk.settle();
+    desk._panes['a1'] = desk.app.panes.last;
+    expect(desk._panes['a1']!.agentId, 'a1');
+    await desk.look('a1');
+    desk.expectLine(_refusal);
+    expect(desk.box, _text);
+    await desk.close();
+  });
+
+  testWidgets('a paused agent keeps its text; one that is gone takes it', (
+    tester,
+  ) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    await desk.outcome(await desk.send(_text), 'refused', _refusal);
+
+    Future<void> deleted({required bool retained}) async {
+      await desk.look('a2');
+      await desk.event('agent_deleted', 'a1', {
+        'agentId': 'a1',
+        'retained': retained,
+      });
+      await desk.openPane('a1');
+      await desk.look('a1');
+    }
+
+    await deleted(retained: true);
+    desk.expectLine(_refusal);
+    expect(desk.box, _text);
+
+    await deleted(retained: false);
+    desk.expectNoLine();
+    expect(desk.box, '');
+    await desk.close();
+  });
+
+  testWidgets(
+    'text typed for another agent while a message leaves stays there',
+    (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      desk.leaving = Completer();
+      await desk.type(_text);
+      await desk.enter();
+      expect(desk.sent.single['content'], _text);
+
+      await desk.look('a2');
+      await desk.type(_text);
+      desk.leaving!.complete(true);
+      await desk.settle();
+      expect(desk.box, _text);
+
+      await desk.look('a1');
+      expect(desk.box, '');
+      await desk.close();
+    },
+  );
 
   testWidgets('the longest words are not cut', (tester) async {
     final desk = _Desk(tester);
