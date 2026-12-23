@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { messageWriter, type InputDeps } from '../../core/input.js'
 import { legacyScreen } from '../../lib/legacyScreen.js'
 import type { RegisteredSession } from '../../lib/registry.js'
+import { inlineSubmission } from '../../testing/inlineSubmission.js'
 import { agyPaneIdle } from './contract.js'
 import { agyBox, readAgyPane } from './pane.js'
 
@@ -23,6 +24,9 @@ const read = (capture: string) => {
   const { pane, teamHold, messageHold } = legacyScreen('agy', capture)
   return { pane, teamHold, messageHold }
 }
+/** For a message that must be refused: an engine asked for the key after an Enter, which names one whatever its pane shows. */
+const namesKey = () => ({ ...inlineSubmission, nextKey: vi.fn(async () => 'alt-m' as const),
+  policy: () => ({ typesWhileBusy: true, verifyMs: 8_000, busyInput: { mode: 'native_input' as const }, keyAfterEnter: true as const }) })
 /** A turn runs, the box empty: with nothing queued, with messages queued, with one just sent. */
 const WORKING = [
   'working-tool-110x32', 'working-42x21', 'working-queued-110x32', 'working-two-queued-110x40', 'working-queued-42x21',
@@ -238,15 +242,16 @@ describe('an agy whose prompt is not on screen', () => {
   })
 
   it.each(screens)('types no digit into %s', async (_what, screen) => {
-    const typed = vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const }))
+    const typed = vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const })), pressed = vi.fn(), submission = namesKey()
     const write = messageWriter({
+      submission,
       resolve: () => ({ agentId: 'a', sessionId: 's', engine: 'agy' }) as RegisteredSession,
       readScreen: async (session, capture) => legacyScreen(session.engine, capture),
-      terminal: { validateTerminal: async () => true, captureTerminal: async () => screen, submitTerminalAction: typed } as unknown as InputDeps['terminal'],
+      terminal: { validateTerminal: async () => true, captureTerminal: async () => screen, submitTerminalAction: typed, keyTerminalAction: pressed } as unknown as InputDeps['terminal'],
     })
     expect(await write('a', '1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'prompt_hidden' })
     expect(await write('a', '1', (_session, reading) => reading!.teamHold)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
-    expect(typed).not.toHaveBeenCalled()
+    for (const never of [typed, submission.nextKey, pressed]) expect(never).not.toHaveBeenCalled()
   })
 })
 
@@ -387,15 +392,15 @@ describe('what only looks like agy\'s box', () => {
   })
 
   it('types nothing at a box an agy left, its process gone', async () => {
-    const typed = vi.fn(), captured = vi.fn(async () => fixture('ended-ctrl-c-90x26'))
+    const typed = vi.fn(), pressed = vi.fn(), captured = vi.fn(async () => fixture('ended-ctrl-c-90x26')), submission = namesKey()
     const write = messageWriter({
+      submission,
       resolve: () => ({ agentId: 'a', sessionId: 's', engine: 'agy' }) as RegisteredSession,
       readScreen: async (session, capture) => legacyScreen(session.engine, capture),
-      terminal: { validateTerminal: async () => false, captureTerminal: captured, submitTerminalAction: typed } as unknown as InputDeps['terminal'],
+      terminal: { validateTerminal: async () => false, captureTerminal: captured, submitTerminalAction: typed, keyTerminalAction: pressed } as unknown as InputDeps['terminal'],
     })
     expect(await write('a', 'hello')).toMatchObject({ state: 'failed', dispatch: 'not_started' })
-    expect(captured).not.toHaveBeenCalled()
-    expect(typed).not.toHaveBeenCalled()
+    for (const never of [captured, typed, submission.nextKey, pressed]) expect(never).not.toHaveBeenCalled()
   })
 
   it('a dialog left by an agy that ended, a shell prompt under it', () => {
