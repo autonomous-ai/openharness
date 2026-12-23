@@ -214,10 +214,86 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(
-        find.text('Harness is reconnecting to the agent. Try again.'),
+        find.text(
+          'Harness is reconnecting to the agent. Try again in a moment.',
+        ),
         findsOneWidget,
       );
       expect(find.text('Clear prompt'), findsNothing);
+    },
+  );
+
+  /// The one model ticked.
+  void expectTicked(String name) {
+    final tick = find.byIcon(LucideIcons.check);
+    expect(tick, findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.ancestor(of: find.text(name), matching: find.byType(InkWell)),
+        matching: tick,
+      ),
+      findsOneWidget,
+      reason: name,
+    );
+  }
+
+  testWidgets(
+    'a pick cut off by a restart leaves the tick to the agent\'s row, never to the pick before',
+    (tester) async {
+      final connection = _ModelsConn(catalog: catalog);
+      final notifier = app(connection);
+      await open(tester, notifier);
+
+      await tester.tap(find.text('Haiku 4.5'));
+      await tester.pump();
+      await tester.pump();
+      expectTicked('Haiku 4.5');
+
+      connection.refusal = 'ENGINE_RESTARTING';
+      await tester.tap(find.text('Fable 5.1'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.text(
+          'Harness is reconnecting to the agent. Try again in a moment.',
+        ),
+        findsOneWidget,
+      );
+      expectTicked('Opus 5.5');
+
+      // It took after all: the row says so.
+      await notifier.handleEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {
+          'agent': {
+            'id': 'a',
+            'name': 'a',
+            'engine': 'claude',
+            'selectedModel': 'runtime-v1:a:claude:claude-fable-5-1@auto',
+            'terminalAvailable': true,
+          },
+        },
+      });
+      await tester.pump();
+      expectTicked('Fable 5.1');
+    },
+  );
+
+  testWidgets(
+    'any other refusal keeps the last pick that went through ticked',
+    (tester) async {
+      final connection = _ModelsConn(catalog: catalog);
+      await open(tester, app(connection));
+
+      await tester.tap(find.text('Haiku 4.5'));
+      await tester.pump();
+      await tester.pump();
+      connection.refusal = 'MODEL_UNAVAILABLE';
+      await tester.tap(find.text('Fable 5.1'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text("That model isn't available here."), findsOneWidget);
+      expectTicked('Haiku 4.5');
     },
   );
 

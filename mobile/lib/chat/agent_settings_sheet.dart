@@ -154,6 +154,8 @@ class _AgentSettingsSheetState extends State<AgentSettingsSheet> {
     if (!mounted) return;
     setState(() {
       if (error == null) _picked = _applying;
+      // This change may have been made all the same: only the agent's row knows, so no earlier pick may outrank it.
+      if (error == AppNotifier.agentModelRestarting) _picked = null;
       _refused = error == AppNotifier.agentModelBusy ? (model, effort) : null;
       _applying = null;
       _error = error;
