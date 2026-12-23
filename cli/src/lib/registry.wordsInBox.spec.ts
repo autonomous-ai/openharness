@@ -148,6 +148,18 @@ it('is there when an archived agent is brought back with its engine running', as
   expect(disk()[0]).toMatchObject({ agentId: id, wordsInBox: mark })
 })
 
+// The row that kept the pane may have taken the running engine for its own, and had words typed into it since.
+it.each(['an older one', 'none'])('is the pane\'s last holder\'s when an archived agent is brought back with %s', async had => {
+  const { registry, saved, shell } = await archived()
+  if (had === 'none') delete saved.wordsInBox
+  expect(await registry.adoptEngine(shell, 'claude', identity)).toBeTruthy()
+  const newer = { process: identity, at: 2_000 }
+  expect(registry.setWordsInBox(shell, newer)).toBe(true)
+  expect((await registry.reinstateArchived(shell, saved, identity))?.wordsInBox).toEqual(newer)
+  expect(disk()).toHaveLength(1)
+  expect(disk()[0]).toMatchObject({ agentId: id, wordsInBox: newer })
+})
+
 it('goes when an archived agent is brought back with another process', async () => {
   const { registry, saved, shell } = await archived()
   const back = await registry.reinstateArchived(shell, saved, another)
