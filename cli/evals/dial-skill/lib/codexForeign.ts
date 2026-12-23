@@ -29,10 +29,11 @@ const DIAL = `${SKILLS}/dial`
 /** Codex's own skills, which it writes, with the folder they are in, where there are none. */
 const SYSTEM = `${SKILLS}/.system`
 
-/** What the runner makes in a home, and 0.172.0 itself: the names its runs left. */
+/** What the runner makes in a home, and Codex itself: the names 0.172.0's runs left, and the database of turn records 0.180.0
+ *  makes beside them (app-server/src/turn_metadata.rs:18 at rust-v0.180.0). */
 const FOLDERS = [SKILLS, THREADS, 'thread-writer-locks', 'tmp']
 const FILES = [CONFIG, HOOKS, 'installation_id', '.home-mark', '.sandbox_migration', 'auth.lock', 'auth.json.lock']
-const DATABASE = /^(goals_1|logs_2|memories_1|queue_1|state_5|thread_history_1)\.sqlite(-(wal|shm|journal))?$/
+const DATABASE = /^(goals_1|logs_2|memories_1|queue_1|state_5|thread_history_1|turn_metadata_1)\.sqlite(-(wal|shm|journal))?$/
 const AUTH_TEMP = '.auth-'
 /** What 0.172.0 makes later, where it was seen to, with the most MiB each may have: the lock 60 s into any run, the cache once
  *  the server answers for its models, whose list is the server's and may grow past Codex's own, and what a login is written in
