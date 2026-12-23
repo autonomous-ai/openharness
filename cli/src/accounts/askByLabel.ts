@@ -186,10 +186,12 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
       if (!canBeLabel(label)) return { error: 'UNKNOWN_ACCOUNT' }
       // Set as it is queued: the time can be over, or the connection closed, at that very moment.
       let its = null as Going | null
+      // What its row said, for when the time is over as its agent is still looked at.
+      let told = null as Answer | null
       const answer = await inTime(HELD_MS, async (signal) =>
         await inTurn(agentId, () => ask({ agentId, label, by, self, now: hurried }, (going) => { its = going }, signal))
-          ?? (its && !signal.aborted ? asking(await heard(agentId, its, signal), its) : null), closed)
-      return answer ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
+          ?? (its && !signal.aborted ? asking(told = await heard(agentId, its, signal), its) : null), closed)
+      return answer ?? told ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
     },
     async start({ engine, start: label, by = 'tap' }, closed) {
       if (engine !== 'claude' && engine !== 'codex' || typeof label !== 'string' || by !== 'agent' && by !== 'tap') return INVALID

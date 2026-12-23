@@ -21,7 +21,7 @@ import { codexFiles } from './codexFiles.js'
 import { copySession, dropParts, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { linesFrom } from './files.js'
-import { blocked, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
+import { blocked, counts, fromReading, newest, nextAccount, untilOf, type Candidate } from './rules.js'
 import { prepareSetup } from './setup.js'
 import { askedSince, isOrganizations, stopIn, type FoundStop } from './stops.js'
 import { defaultFolders, type AccountStore } from './store.js'
@@ -917,9 +917,9 @@ export function createSwitcher(deps: SwitchDeps): {
     }
   }
 
-  /** Closes the limit's menu, and says whether it did. Where the conversation ends at a stop, answered on its row or not, a menu
-   *  that no form knows is told of, once a stop: more than one switch can meet it. Elsewhere it may be any menu of the engine's,
-   *  also after the stop the switch was asked at. */
+  /** Closes the limit's menu, and says whether it did. Where the conversation ends at a stop whose reset is ahead, answered on its
+   *  row or not, a menu that no form knows is told of, once a stop: more than one switch can meet it. Elsewhere it may be any menu
+   *  of the engine's, also after the stop the switch was asked at. */
   async function closeMenu({ row }: Job): Promise<boolean> {
     const menu = await door.closeLimitMenu(row)
     if (menu !== 'unknown') return menu === 'closed'
@@ -927,7 +927,7 @@ export function createSwitcher(deps: SwitchDeps): {
       log(`[accounts] ${row.engine} turn not read · ${errorKind(error)}`)
       return null
     })
-    if (!stop || unknownAt.has(stop.id)) return false
+    if (!stop || untilOf(stop) <= now() || unknownAt.has(stop.id)) return false
     unknownAt.add(stop.id)
     if (unknownAt.size > STATES_MAX) unknownAt.delete(unknownAt.values().next().value!)
     log(`[accounts] ${row.engine} limit menu · not known`)
