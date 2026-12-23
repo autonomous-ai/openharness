@@ -330,6 +330,31 @@ describe('a conversation discovery binds itself', () => {
     expect.soft(run.deps.settled).not.toHaveBeenCalled()
     expect.soft(spy.mock.calls).toEqual([[expect.objectContaining({ sessionId: SID }), true, false, true]])
   })
+
+  it.each(['with no hook', 'with its SessionStart landing while discovery looks'] as const)(
+    'a resumed conversation stays history %s: read once, told never', async (hook) => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      // The resume marked its conversation before its engine started (lib/resumeAgentService.ts): what is there is history.
+      const marks = createRelaunchMarks(), transcriptPath = transcript([CLAUDE_PROMPT, ANSWER])
+      marks.note(SID, statSync(transcriptPath).size, true)
+      const run = setup({ settled: vi.fn(), relaunchMarks: marks })
+      const spy = vi.fn<Attach>((row, reset, cursor, fromStart) => run.attach.attachSession(row, reset, cursor, fromStart))
+      const row = session('claude', transcriptPath, starting({ sessionId: SID, boundAt: null, resumeOnly: true }))
+      let followed: Promise<void> | undefined
+      const { discover, store } = compose(row, spy, { stopped: { sessionId: SID } as RegisteredSession,
+        // What the hook server does with the resume's SessionStart (hookServer.ts → bind.ts `handleRegistered`).
+        beforeBind: hook === 'with no hook' ? undefined : (bind) => {
+          const stored = store({ ...bindings.get(row.agentId)!, boundAt: Date.now(), launch: { state: 'ready' } })
+          followed = bind.handleRegistered(structuredClone(stored), { isNew: false, evicted: null, rebound: null, hookEvent: 'SessionStart' })
+        } })
+      await discover.onObserved(seen, row)
+      await followed
+      await Promise.all(spy.mock.results.map((result) => result.value))
+      expect.soft(run.deps.emit).not.toHaveBeenCalled()
+      expect.soft(run.deps.settled).toHaveBeenCalledExactlyOnceWith(SID)
+      expect.soft(spy.mock.calls).toEqual(hook === 'with no hook' ? [[expect.objectContaining({ sessionId: SID })]]
+        : [[expect.objectContaining({ sessionId: SID }), true, false, false]])
+    })
 })
 
 it('keeps an already held binding without starting a terminal probe or reader', async () => {
