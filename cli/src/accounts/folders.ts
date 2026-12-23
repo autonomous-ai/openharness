@@ -92,7 +92,7 @@ export interface Folders {
    *  `stays`: as one that is not being added, one a Remove takes off now, one somebody signed in to since, another folder in
    *  its place, or one whose first sign-out failed. `later`: it could not go yet, as while a file in it is open. It may be asked
    *  for [again] then, with every agent's row as in [takeUnused]: `later` also when one of them uses it, a sign-in into it
-   *  runs or its sign-out fails. */
+   *  runs as it is asked for, or its sign-out fails. */
   takeTwin(id: string, again?: readonly AgentView[]): Promise<TwinEnd>
   /** Whether that account is being taken off now, from the moment [remove] was asked until its sign-out is over, also one
    *  that answered as failed before that. */

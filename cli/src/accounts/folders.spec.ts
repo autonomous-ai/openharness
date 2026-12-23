@@ -1985,6 +1985,18 @@ describe('a folder made whose login is another added account\'s, taken away', ()
     expect([signedIn(account.home), ends, logged.at(-1)]).toEqual([true, after, '[accounts] claude folder not taken away · somebody signed in'])
   })
 
+  // Its mark is off before it is over: looked at the other way round, it would be neither running nor kept.
+  it('one whose new sign-in ends well as it is asked about stays, and no sign-in is ended', async () => {
+    await kept('claude')
+    const account = await adding('claude')
+    signIn(account.home)
+    let ends = 0
+    expect(await folders({ platform: 'linux', door: {
+      signInStands: async () => { isAdded(account.home); return 'done' }, endSignIn: async (id) => { await endSignIn(id); ends++ },
+    } }).takeTwin(account.id, [])).toBe('stays')
+    expect([signedIn(account.home), ends]).toEqual([true, 0])
+  })
+
   it('a link put in its place as it is asked for again stays, and is not asked for once more', async () => {
     const other = await kept('claude'), account = await adding('claude')
     // Its path is looked at before the shell is asked.
