@@ -446,6 +446,27 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     );
   }
 
+  /// Moves the end of the selection nearer to [cell] onto it, both ends
+  /// included; the farther end stays, so a Shift-click before a chosen word
+  /// keeps the word and a Shift-click inside shrinks from the nearer end
+  /// (#6035). False when nothing is selected.
+  bool extendSelection(CellOffset cell) {
+    final selection = _controller.selection?.normalized;
+    if (selection == null) return false;
+    final width = _terminal.viewWidth;
+    int index(CellOffset c) => c.y * width + c.x;
+    final first = selection.begin;
+    // The end is exclusive (it may be `viewWidth`): the last chosen cell is
+    // the one before it.
+    final end = index(selection.end) - 1;
+    final last =
+        end > index(first) ? CellOffset(end % width, end ~/ width) : first;
+    final keepFirst =
+        (index(cell) - index(first)).abs() >= (index(cell) - index(last)).abs();
+    selectCells(keepFirst ? first : last, cell);
+    return true;
+  }
+
   /// Send a mouse event at [offset] with [button] being currently in [buttonState].
   bool mouseEvent(
     TerminalMouseButton button,

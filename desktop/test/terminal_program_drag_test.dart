@@ -166,6 +166,54 @@ void main() {
   );
 
   testWidgets(
+    'a Shift-click extends the Desktop\'s choice only with the Desktop\'s '
+    'key: Option+Shift on a Mac, Shift alone on Windows and Linux',
+    (tester) async {
+      final (_, frames) = await pane(tester, '$drags$text');
+      final mac = defaultTargetPlatform == TargetPlatform.macOS;
+      // The Desktop's own choice, with its key held.
+      await tester.sendKeyDownEvent(desktopKey());
+      await dragMouse(
+        tester,
+        cellCenter(tester, 0, 0),
+        cellCenter(tester, 4, 0),
+      );
+      expect(clipboard.text, 'alpha');
+      await tester.pump(const Duration(milliseconds: 400));
+      if (mac) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tapAt(
+        cellCenter(tester, 9, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      if (mac) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(desktopKey());
+      await tester.pump();
+      expect(await sent(tester, frames), '');
+      expect(clipboard.text, 'alpha beta');
+      await tester.pump(const Duration(seconds: 2));
+    },
+    variant: desktops,
+  );
+
+  testWidgets('on a Mac a Shift-click with no Option is the program\'s, and '
+      'the Desktop\'s choice is over', (tester) async {
+    final (_, frames) = await pane(tester, '$drags$text');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await dragMouse(tester, cellCenter(tester, 0, 0), cellCenter(tester, 4, 0));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pump(const Duration(seconds: 2));
+    expect(paneController(tester).selection, isNotNull);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tapAt(cellCenter(tester, 9, 0), kind: PointerDeviceKind.mouse);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(await sent(tester, frames), '\x1b[<4;10;1M\x1b[<4;10;1m');
+    expect(paneController(tester).selection, isNull);
+    expect(clipboard.text, 'alpha');
+    await tester.pump(const Duration(milliseconds: 400));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets(
     'a double and a triple click go to the program: the Desktop chooses no '
     'word and no line',
     (tester) async {
