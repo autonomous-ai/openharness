@@ -9,6 +9,7 @@ import 'package:harness/logging/app_log.dart';
 import 'package:harness/screens/swarm_menu_bus.dart';
 import 'package:harness/shared/theme/app_theme.dart';
 import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/terminal/terminal_viewport.dart';
 import 'package:harness/widgets/in_window_menu_bar.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:xterm/xterm.dart';
@@ -17,6 +18,7 @@ import 'keymap_host_test.dart' show key;
 import 'support/terminal_pane_gestures.dart';
 import 'swarm_state_test.dart' show createApp;
 import 'terminal_clipboard_test.dart' show input, liveSession, mount;
+import 'terminal_find_test.dart' show findField, finishFind;
 
 /// One copy path (#6035): copy on select, the platform's copy keys, a
 /// right-click and Edit ▸ Copy give the same text, an agent's margin left out.
@@ -230,6 +232,39 @@ void main() {
       kind: PointerDeviceKind.mouse,
     );
     await tester.pump();
+    session.terminal.write('\r\nrow 10000');
+    await tester.pump();
+    hold.complete();
+    await tester.pump();
+    expect(clipboard.text, 'row 9998\nrow 9999');
+    expect(paneController(tester).selection, isNull);
+    await tester.pump(kDoubleTapTimeout);
+  }, variant: desktops);
+
+  testWidgets('a copy clears its selection while Find marks new output', (
+    tester,
+  ) async {
+    final session = await openPane(
+      tester,
+      [for (var i = 0; i < 10000; i++) 'row $i'].join('\r\n'),
+    );
+    (tester.state(find.byType(TerminalPanel)) as TerminalViewport).find(
+      TerminalFindAction.open,
+    );
+    await tester.pump();
+    await tester.enterText(findField, 'row 9999');
+    await finishFind(tester);
+    final last = session.terminal.buffer.lines.length - 1;
+    final hold = holdWrites();
+    choose(tester, 0, last - 1, 8, last);
+    await tester.tapAt(
+      cellCenter(tester, 2, last),
+      buttons: kSecondaryMouseButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    // The row leaving the full scrollback moves Find's match, and the pane
+    // marks it again: its own change, not a choice.
     session.terminal.write('\r\nrow 10000');
     await tester.pump();
     hold.complete();
