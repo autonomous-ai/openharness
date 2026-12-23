@@ -186,9 +186,15 @@ Promise<RegisteredSession | 'not-answering'> {
   if (standard === null) return session
   if (!await answers(standard)) return 'not-answering'
   // System default's own home, moved by the login shell (CODEX_HOME, CLAUDE_CONFIG_DIR), is no account's: it is never listed.
-  const at = real(named)
-  if (at !== null && at === real(standard)) return session
-  const { transcriptPath } = session, path = transcriptPath ? transcriptIn(transcriptPath, named, standard) : null
+  // It launches by the shell's text, never a link's: Claude Code keys its sign-in to that text.
+  const at = real(named), { transcriptPath } = session
+  if (at !== null && at === real(standard)) {
+    if (named === standard) return session
+    return transcriptPath
+      ? rowWith(session, { home: standard, transcriptPath: transcriptIn(transcriptPath, named, standard) ?? transcriptPath })
+      : { ...session, [session.engine === 'codex' ? 'codexHome' : 'claudeHome']: standard }
+  }
+  const path = transcriptPath ? transcriptIn(transcriptPath, named, standard) : null
   if (transcriptPath && (path === null || real(path) === null)) {
     console.log(`[${what}] ${sid(session.agentId)} · home · not listed · conversation not on System default`)
     return session
