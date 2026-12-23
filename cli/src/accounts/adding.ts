@@ -2,8 +2,8 @@
  * The accounts that are being added (lib/addingAccount.ts): when a folder that `Add account` made, and nobody signed in
  * to, is taken away again (#5798). As its sign-in's process ends, when the person left it. Else 5 minutes after one that
  * came to nothing, as `Try again` needs its folder, or after no sign-in was seen, as when Harness was closed in the middle
- * of it. What stays then, for whatever reason (folders.ts), is asked for again every 5 minutes. With no account being
- * added there is no timer.
+ * of it. What stays then, for whatever reason (folders.ts), is asked for again every 5 minutes, and so is one refused as
+ * another's login whose folder could not go yet (services/accounts.ts, #6033). With no account being added there is no timer.
  */
 import { onSignInOver } from '../lib/addingAccount.js'
 import { errorKind } from '../lib/log.js'

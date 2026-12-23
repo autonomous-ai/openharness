@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { appMessage } from '../testing/appMessage.js'
@@ -34,6 +37,9 @@ function setup(over: Partial<SessionInputDeps> = {}) {
   return { ...t, controller, typed: () => t.inject.mock.calls.map((call) => call[1]), told: () => t.onError.mock.calls.map((call) => call[1]) }
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+// Codex's turn going on, as its Stop reads before its Esc (#6069).
+const working = async () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', 'codex', '__fixtures__',
+  'stop-working-command-0.180.0-80x24.txt'), 'utf8')
 
 describe('a message typed whose Enter waits (#5716)', () => {
   beforeEach(() => { vi.useFakeTimers() })
@@ -108,7 +114,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
   })
 
   it('is cancelled by a Stop with what waits behind it, and what is sent after the Stop goes on', async () => {
-    const t = setup(), first = vi.fn(), second = vi.fn()
+    const t = setup({ capture: working }), first = vi.fn(), second = vi.fn()
     t.controller.submit('s1', 'first', undefined, first)
     t.controller.submit('s1', 'second', undefined, second)
     await pass(1_500)
@@ -125,7 +131,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
   })
 
   it('a teammate\'s is over at the Stop, and its mailbox cannot take it back from then on', async () => {
-    const t = setup()
+    const t = setup({ capture: working })
     t.controller.submit('s1', 'first', 'team:1')
     await pass(1_500)
     t.controller.cancel('s1')
@@ -141,7 +147,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
   })
 
   it('a teammate\'s behind words left there goes back to its mailbox at a Stop (#6050)', async () => {
-    const t = setup()
+    const t = setup({ capture: working })
     t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValue(ok)
     t.controller.submit('s1', 'next', 'team:1')
     await pass(500)
@@ -155,13 +161,13 @@ describe('a message typed whose Enter waits (#5716)', () => {
 
   it('is stopped before the Stop\'s key goes in, so that no look under way sends it meanwhile', async () => {
     const order: string[] = []
-    const t = setup({ sendKey: async (_id, key) => { order.push(key); return true } })
+    const t = setup({ capture: working, sendKey: async (_id, key) => { order.push(key); return true } })
     t.stop.mockImplementation(() => { order.push('stop') })
     t.controller.submit('s1', 'first')
     await pass(1_500)
     t.controller.cancel('s1')
     await pass(1_000)
-    expect(order.slice(0, 2)).toEqual(['stop', 'C-c'])
+    expect(order.slice(0, 2)).toEqual(['stop', 'Escape'])
     t.controller.forget('s1')
   })
 

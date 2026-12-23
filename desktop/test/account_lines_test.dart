@@ -466,6 +466,7 @@ void main() {
       bool stoppedTurn = false,
       int survivors = 0,
       bool paused = false,
+      bool back = false,
       AccountEngine engine = AccountEngine.claude,
       bool h24 = false,
       bool asks = false,
@@ -480,6 +481,7 @@ void main() {
         stoppedTurn: stoppedTurn,
         survivors: survivors,
         paused: paused,
+        back: back,
       ),
       engine: engine,
       computer: 'Mac Studio',
@@ -529,11 +531,19 @@ void main() {
       );
     });
 
-    test('a Codex limit is said alone: no switch is offered yet', () {
-      for (final (why, commands) in [
-        (null, 0),
-        (null, 2),
-        (SwitchWhy.signedOut, 0),
+    test('a Codex limit says what Claude Code\'s does', () {
+      for (final (why, commands, said) in [
+        (null, 0, 'Personal hit its limit (resets 3:45 pm)'),
+        (
+          null,
+          2,
+          'Personal hit its limit (resets 3:45 pm) · 2 background commands will stop',
+        ),
+        (
+          SwitchWhy.signedOut,
+          0,
+          'Personal hit its limit (resets 3:45 pm) · Sign in to Work on Mac Studio',
+        ),
       ]) {
         expect(
           line(
@@ -543,7 +553,7 @@ void main() {
             resetsAt: resets,
             engine: AccountEngine.codex,
           ),
-          'Personal hit its limit (resets 3:45 pm)',
+          said,
         );
       }
     });
@@ -722,11 +732,23 @@ void main() {
               "Can't tell which account it's on. Restart the agent.",
           SwitchWhy.newer: "Couldn't switch. Try again.",
           SwitchWhy.paused: 'Work is paused',
+          // Its login there no longer works (#6030): as one signed out.
+          SwitchWhy.loginExpired: 'Sign in to Work on Mac Studio',
         },
       );
       expect(
         refused(SwitchWhy.labRefused, engine: AccountEngine.codex),
         "Codex can't continue this conversation on Work",
+      );
+      // Codex refused it there, and Harness took it back where it was (#5900).
+      expect(
+        line(
+          AgentAccountShow.refused,
+          why: SwitchWhy.labRefused,
+          back: true,
+          engine: AccountEngine.codex,
+        ),
+        "Codex can't continue this conversation on Work. Still on Personal.",
       );
       expect(line(AgentAccountShow.refused), isNull);
     });
@@ -796,11 +818,37 @@ void main() {
 
   // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).
   test('why an agent stayed, in a few words', () {
-    expect(stayedWhy(SwitchWhy.busy, 'Work'), 'Still working');
-    expect(stayedWhy(SwitchWhy.asks, 'Work'), 'Asking you');
-    expect(stayedWhy(SwitchWhy.notReady, 'Work'), 'Not ready just now');
-    expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
-    expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");
-    expect(stayedWhy(null, 'Work'), "Couldn't switch");
+    String? why(
+      SwitchWhy? why, {
+      AccountEngine engine = AccountEngine.claude,
+      String? back,
+    }) => stayedWhy(why, 'Work', engine: engine, back: back);
+    expect(why(SwitchWhy.busy), 'Still working');
+    expect(why(SwitchWhy.asks), 'Asking you');
+    expect(why(SwitchWhy.notReady), 'Not ready just now');
+    expect(
+      why(SwitchWhy.notReady, engine: AccountEngine.codex),
+      'Not ready just now',
+    );
+    expect(
+      why(SwitchWhy.twoPanes, engine: AccountEngine.codex),
+      'Open in two places',
+    );
+    expect(why(SwitchWhy.homeUnknown), "Can't tell its account");
+    expect(why(SwitchWhy.newer), "Couldn't switch");
+    expect(why(null), "Couldn't switch");
+    // The lab's own refusal, in its engine's name, as the agent's line says it; back where it was, also where (#5900).
+    expect(
+      why(SwitchWhy.labRefused),
+      "Claude Code can't continue this conversation on Work",
+    );
+    expect(
+      why(SwitchWhy.labRefused, engine: AccountEngine.codex),
+      "Codex can't continue this conversation on Work",
+    );
+    expect(
+      why(SwitchWhy.labRefused, engine: AccountEngine.codex, back: 'Personal'),
+      "Codex can't continue this conversation on Work. Still on Personal.",
+    );
   });
 }

@@ -33,7 +33,7 @@ export interface ClosingDeps {
   stopAgent: CloseAgentServiceDeps['stop']
   announceSession: CloseAgentServiceDeps['changed']
   /** Once the engine's worker is linked again, or the wait is over (core/engines/engineLinks.ts). */
-  engineReady: (engine: string, ms: number) => Promise<void>
+  engineReady: (engine: string, ms: number) => Promise<unknown>
   /** The agents stopped and kept: a close of one already closed is answered closed. */
   stoppedAgents?: Pick<StoppedAgentStore, 'get' | 'resumeReservedAt'>
   /** How many background commands an idle agent still runs, as core/main.ts hands it in; absent, none is read. */
@@ -43,9 +43,11 @@ export interface ClosingDeps {
 
 /** Close's own idle check, for another caller that stops an engine only while it is idle. */
 export interface IdleCheck {
-  activity(s: RegisteredSession): Promise<{ activity: CloseActivity; dialog: string | null }>
-  /** Cheap, for each step after the last `activity` read: false once a turn, a question or a hold began. */
-  current(s: RegisteredSession): boolean
+  /** [refusesConversation]: the dialog is one by which the engine refused to open its conversation (#5900). */
+  activity(s: RegisteredSession): Promise<{ activity: CloseActivity; dialog: string | null; refusesConversation?: true }>
+  /** Cheap, for each step after the last `activity` read: false once a turn, a question or a hold began. [refusing]: the
+   *  read was a refusal of the conversation, whose dialog is the question open (#5900). */
+  current(s: RegisteredSession, refusing?: boolean): boolean
   /** `null` when Harness cannot know: none is read, or the read failed. */
   backgroundCommands(s: RegisteredSession): Promise<number | null>
 }
@@ -113,9 +115,11 @@ export function createAgentClosing({
       if (!current()) return unknown
       const activity = inspectCloseActivity(s, reading, sessionTurnState(s.sessionId), openQuestions.has(s.sessionId))
       // The dialog's kind, a code and never its words, for `harness show` and `ps` to say needs you (#5479).
-      return { activity, dialog: activity === 'needs_input' ? reading?.dialog ?? null : null }
+      const dialog = activity === 'needs_input' ? reading?.dialog ?? null : null
+      return { activity, dialog, ...dialog && reading?.refusesConversation ? { refusesConversation: true } : {} }
     },
-    current: s => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false) && !openQuestions.has(s.sessionId),
+    current: (s, refusing) => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false)
+      && (refusing === true || !openQuestions.has(s.sessionId)),
     backgroundCommands: async s => {
       try { return await backgroundCommands?.(s) ?? null } catch { return null }
     },

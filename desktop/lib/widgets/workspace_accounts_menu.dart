@@ -134,6 +134,7 @@ class _WorkspaceAccountsMenuState extends State<WorkspaceAccountsMenu> {
           child: MoveProgress(
             moving: moving,
             to: accountName(account),
+            engine: engine,
             nameOf: (agentId) =>
                 widget.accounts.agentNameOf(computer.id, agentId),
             onStop: () => unawaited(

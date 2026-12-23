@@ -10,6 +10,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { admitHook, hooksFor, startsNewConversation } from './engines/hooks.js'
 import { HERMES_HOMES, HERMES_SESSION_PANE, HERMES_SOURCE } from './engines/hermes/contract.js'
+import { isSubagentId, runningList, type RunningList } from './engines/kit/runningSubagents.js'
 import { readStorePool } from './engines/kit/storePool.js'
 import { homeIsAbsolute } from './engines/kit/homeAdoption.js'
 import { isInteractiveSource, rowSessionSource, storeSourceQuery } from './engines/kit/storeSource.js'
@@ -140,6 +141,8 @@ export interface HookServerHandlers {
     transcriptPath?: string
     /** When the engine ran the hook; absent from a hook client too old to say. */
     firedAt?: number
+    /** What runs as a Claude Code session stops. */
+    running?: RunningList
   }) => void
   /** The engine waits on the person: a permission, a question. */
   onPersonWait?: (body: { sessionId: string; firedAt?: number }) => void
@@ -150,8 +153,8 @@ export interface HookServerHandlers {
   /** The questions of a Codex session's call that asks without stopping its turn, as its PostToolUse hook masked and
    *  bounded them, with the call's id (#5520). */
   onQueuedQuestion?: (body: { sessionId: string; callId: string; questions: HookQuestion[] }) => void
-  /** A subagent of the session started, or stopped, and when its engine ran the hook. */
-  onSubagent?: (body: { sessionId: string; started: boolean; firedAt?: number }) => void
+  /** A subagent of the session started, or stopped, which one, and when its engine ran the hook. */
+  onSubagent?: (body: { sessionId: string; started: boolean; subagentId?: string; firedAt?: number }) => void
   /** For the end-to-end suite only: how long a Stop hook is held before it is acted on, as the hook's own
    *  verification can take under load (`HARNESSD_TEST_STOP_HOOK_DELAY_MS`). */
   stopHookDelayMs?: number
@@ -228,6 +231,17 @@ export function hookFacts(req: Pick<http.IncomingMessage, 'headers'>, platform?:
     else facts.refused.push(CODEX_HOME_HEADER)
   }
   return facts
+}
+
+/**
+ * What a hook says of its session's subagents: a subagent hook which one, a Stop which run. In headers, as `hookFacts`,
+ * and checked here; one that is not what it should be is as if absent.
+ */
+function hookSubagents(req: Pick<http.IncomingMessage, 'headers'>): { subagentId?: string; running?: RunningList } {
+  const subagentId = req.headers['x-harness-hook-subagent']
+  let running: RunningList | undefined
+  try { running = runningList(JSON.parse(String(req.headers['x-harness-hook-running']))) } catch { /* None, or no JSON. */ }
+  return { ...(isSubagentId(subagentId) ? { subagentId } : {}), ...(running ? { running } : {}) }
 }
 
 function validHookBody(value: unknown): value is BoundHookBody {
@@ -606,7 +620,8 @@ export function startHookServer(
   }
   /** A follow-up hook bound to its session's process, and its effect: one code for a hook as it arrives and as it runs
    *  once its session's admission settled, with the time its engine ran it. */
-  const followUp = async (route: WaitingRoute, body: BoundHookBody, firedAt: number | undefined): Promise<{ status: number; body: unknown }> => {
+  const followUp = async (route: WaitingRoute, body: BoundHookBody, firedAt: number | undefined,
+    { subagentId, running }: ReturnType<typeof hookSubagents>): Promise<{ status: number; body: unknown }> => {
     const owner = await verifiedBoundMutation(body, handlers)
     if (!owner) return unbound(body.sessionId, route)
     const { sessionId } = owner
@@ -632,7 +647,7 @@ export function startHookServer(
         // Claude Code's own kinds alone reach the core; any other text a hook sends, as `unknown`.
         const reason = body.reason === undefined ? undefined : CLAUDE_STOP_FAILURE_KINDS.includes(body.reason) ? body.reason : 'unknown'
         console.log(`[hooks] ${sid(sessionId)} turn-stop${body.status ? ` · status=${body.status}` : ''}${reason ? ` · reason=${reason}` : ''}`)
-        const stop = { sessionId, status: body.status, reason, transcriptPath: body.transcriptPath, ...at }
+        const stop = { sessionId, status: body.status, reason, transcriptPath: body.transcriptPath, ...at, ...(running ? { running } : {}) }
         if (handlers.stopHookDelayMs) setTimeout(() => {
           if (paneReadIdentity(registry.byAgent(owner.agentId)) === identity) handlers.onTurnStop?.(stop)
         }, handlers.stopHookDelayMs)
@@ -649,7 +664,8 @@ export function startHookServer(
         handlers.onPersonWait?.({ sessionId, ...at })
         break
       case 'subagent':
-        handlers.onSubagent?.({ sessionId, started: body.hookEvent === 'SubagentStart', ...at })
+        handlers.onSubagent?.({ sessionId, started: body.hookEvent === 'SubagentStart', ...at,
+          ...(subagentId ? { subagentId } : {}) })
         break
     }
     return { status: 200, body: { ok: true } }
@@ -1166,7 +1182,7 @@ export function startHookServer(
           body = parsed
           bytes = Buffer.byteLength(text)
         } catch { json(400, { error: 'bad json' }); return }
-        const firedAt = hookFiredAt(req)
+        const firedAt = hookFiredAt(req), subagents = hookSubagents(req)
         // The Stop a Cursor or Command Code registration carries keeps its registration's path, ahead of any wait.
         const delivery = route === 'turn-stop' ? req.headers['x-harness-hook-delivery-id'] : undefined
         if (typeof delivery === 'string') {
@@ -1185,10 +1201,10 @@ export function startHookServer(
         // a hook once. Bound or not, behind its session's hooks still waiting or running, which it would overtake.
         const { engine, sessionId } = body
         if (engine && sessionId && waits.hold(sessionKey(engine, sessionId), { route, sessionId, bytes,
-          bound: registry.bySession(sessionId)?.engine === engine, run: async () => { await followUp(route, body, firedAt) } })) {
+          bound: registry.bySession(sessionId)?.engine === engine, run: async () => { await followUp(route, body, firedAt, subagents) } })) {
           json(200, { pending: true }); return
         }
-        const reply = await followUp(route, body, firedAt)
+        const reply = await followUp(route, body, firedAt, subagents)
         json(reply.status, reply.body)
         return
       }

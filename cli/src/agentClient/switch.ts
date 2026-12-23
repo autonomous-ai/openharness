@@ -19,8 +19,8 @@ import type { NextStep } from './next.js'
 
 export const SWITCH_USAGE = `Usage: harness switch [<name>] --account <label> [--now] [--machine <name>] [--json]
 
-Moves a Claude Code agent to another of the person's accounts on its machine: same pane, same conversation. With no
-name, you: it happens when this turn ends. Labels: harness accounts. Codex agents can't be switched yet.
+Moves a Claude Code or Codex agent to another of the person's accounts on its machine: same pane, same conversation.
+With no name, you: it happens when this turn ends. Labels: harness accounts.
 --now stops another agent's turn, and its background commands, to switch it at once; it then waits for a message.
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`
 
@@ -58,13 +58,9 @@ interface Facts extends LabelFacts {
   from: string | null
   /** The command that moves it back. */
   back: string
-  /** The command that starts a new one on `to`. */
-  anew: string | null
 }
 
 export const people = 'Settings ▸ Agents ▸ Accounts'
-/** Said wherever a switch would be, had its agent another engine (accounts/shared.ts `switchesAgents`). */
-export const CODEX_STAYS = "Codex agents can't be switched yet"
 const notSwitched = (name: string, why: string): string => `${name} did not switch: ${why}`
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
 export const positive = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
@@ -100,7 +96,7 @@ export const LABEL_REFUSALS: Record<'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'SIGNED_O
 }
 
 /** The line of each refusal, as above. */
-const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO_SOON' | 'ALREADY' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED' | 'CODEX_STAYS',
+const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO_SOON' | 'ALREADY' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED',
   (facts: Facts) => string | null> = {
   ...LABEL_REFUSALS,
   DRAFT: ({ name }) => `${name} has unsent text. Ask the person to send or clear it.`,
@@ -118,7 +114,8 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   NOT_YOURS: ({ name }) => CANT_MOVE.NOT_YOURS(name),
   NOT_RUNNING: ({ name }) => CANT_MOVE.NOT_RUNNING(name),
   WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
-  LAB_REFUSED: ({ engine, to, back }) => to && `${engine} can't continue this conversation on ${to}. Go back: ${back}`,
+  LAB_REFUSED: ({ name, engine, to, from, back, answer }) => to && `${engine} can't continue this conversation on ${to}. ${answer.back === true
+    ? `${name} is still on ${from ?? 'the account it was on'}, same conversation.` : `Go back: ${back}`}`,
   BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
   // The person, never the agent that reads this: a limit's menu can hold a paid choice.
   ASKS: ({ name }) => notSwitched(name, 'it waits on a choice in its terminal. Ask the person to answer it.'),
@@ -128,7 +125,8 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   HISTORY_APART: ({ name, to }) => to && notSwitched(name, `${to} keeps its history on another disk.`),
   NOT_READY: ({ name }) => `${name} did not switch just now. Try again.`,
   HOME_UNKNOWN: ({ name }) => notSwitched(name, "Harness can't tell which account it is on. Ask the person to restart it."),
-  CODEX_STAYS: ({ anew }) => anew && `${CODEX_STAYS}. Start a new one there: ${anew}`,
+  // Its first turn there was refused as that login could not be renewed (#6030).
+  LOGIN_EXPIRED: ({ to, machine }) => to && `${to} has to be signed in to again on ${machine}. Ask the person: ${people}.`,
   CANCELLED: ({ name }) => notSwitched(name, 'it was cancelled.'),
   // It may be on either.
   UNSURE: ({ name, to }) => to && `Couldn't switch ${name} to ${to}. Check the agent.`,
@@ -201,10 +199,6 @@ function commandsFor(s: Setup, t: Target, typed: string | undefined, away: Away 
 export const accountOption = (label: string | null): Command => label === null ? { flag: '--account <label>', arg: 'account: "<label>"' }
   : { flag: `--account ${shellWord(label)}`, arg: `account: ${JSON.stringify(label)}` }
 
-/** A new agent of [engine] on the account [label], [there] if that is on another machine. */
-export const startOn = (env: NodeJS.ProcessEnv, engine: string, label: string, there: readonly Command[]): string =>
-  optioned(env, 'new', '', [{ flag: engine, arg: `agent: ${JSON.stringify(engine)}` }, accountOption(label), ...there])
-
 const NOW_ON_SELF = '--now is for another agent: your own switch happens when your turn ends.'
 
 /** What `--now` stopped, as the answer says it. Null: it stopped no turn, as of one at rest by then. */
@@ -241,7 +235,7 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
         const { commands, survivors } = stopped
         return { ...its, result: 'switched', stopped, line: [
           `${called}: stopped its turn, now on ${account} · same conversation${commands ? ` · stopped ${counted(commands, 'command')}` : ''}`,
-          '  It waits; send it a message to go on.',
+          '  It is told to go on.',
           ...survivors ? [`  ${counted(survivors, 'command')} didn't stop.`] : [],
         ].join('\n') }
       }
@@ -250,7 +244,7 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
   }
   const facts: Facts = {
     name, engine: engineName(t.frame.engine ?? ''), machine: t.machine, to: account, from, answer, now: s.now(), env: s.env,
-    back: command('switch', accountOption(from)), anew: account && startOn(s.env, 'codex', account, there),
+    back: command('switch', accountOption(from)),
   }
   const code = SAID_AS.get(String(error)) ?? String(error), line = isRefusal(code) ? REFUSALS[code](facts) : null
   // A Harness from before labels knows no such request, or refuses its shape and moves nothing.

@@ -372,6 +372,7 @@ engines/kit/processFacts.spec.ts
 engines/kit/projectFolder.spec.ts
 engines/kit/questionPane.spec.ts
 engines/kit/resumeRepair.spec.ts
+engines/kit/runningSubagents.spec.ts
 engines/kit/runtime.spec.ts
 engines/kit/screen.spec.ts
 engines/kit/sessionIdentity.spec.ts

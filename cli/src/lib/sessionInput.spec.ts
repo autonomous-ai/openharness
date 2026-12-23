@@ -3628,7 +3628,234 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     controller.forget('s1')
   })
 
-  // Seen once in seven Codex Stop runs (2026-11-10): a message sent within a second of Stop was typed while the
+  // The app's Stop on a real Codex 0.175.0 and 0.180.0, by their screens through Harness (#6069): Ctrl-C quits a Codex that is
+  // idle, so a Stop that lands as its turn ends lost the agent; Esc ends the turn, and presses nothing on an idle one.
+  describe.each(['0.175.0', '0.180.0'])("Codex %s's Stop (#6069)", (version) => {
+    const screen = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "engines", "codex", "__fixtures__", `stop-${name}-${version}-80x24.txt`), "utf8")
+    // Each key moves the pane on to its next screen, as Codex redraws after it.
+    const stopping = (screens: Array<string | null>) => {
+      const keys: string[] = [], onError = vi.fn()
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        // As the terminal does: a key whose [allowed] says no is not pressed.
+        sendKey: async (_id, key, allowed) => { if (allowed && !allowed()) return false; keys.push(key); return true },
+        capture: async () => screens[Math.min(keys.length, screens.length - 1)], onError })
+      return { controller, keys, onError }
+    }
+
+    it.each(['working-command', 'working-answer', 'approval', 'question'])('presses Esc once, never Ctrl-C, on %s', async (name) => {
+      const t = stopping([screen(name), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    it.each(['idle', 'interrupted-command-left'])('presses nothing on %s: its turn is over, and Ctrl-C would quit Codex', async (name) => {
+      const t = stopping([screen(name)])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(t.keys).toEqual([])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it('closes a list open in the box with its first Esc, the words in it kept, then ends the turn with one more', async () => {
+      const t = stopping([screen('list-open-working'), screen('list-closed-working'), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+    })
+
+    // Ctrl-C there only clears the person's words and the turn goes on (Tester02, 22 of 22 on 0.180.0); Esc ends it, the
+    // words kept in the box, where nothing types them.
+    it('presses Esc once with the person\'s words in the box, which stay there', async () => {
+      const t = stopping([screen('words-in-box-working'), screen('words-in-box-interrupted')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    // Esc sends a message waiting under the working line at once, as a new turn; Ctrl-C ends the turn and puts it back.
+    it('presses Ctrl-C, not Esc, while a message waits under the working line', async () => {
+      const t = stopping([screen('message-waiting'), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+    })
+
+    // Ctrl-C there only clears the person's words, and the turn goes on; Esc would send the waiting message.
+    it('presses nothing with a message waiting and words in the box, and says how to stop it', async () => {
+      const t = stopping([screen('message-waiting-words-in-box')])
+      t.controller.cancel('s1')
+      await vi.waitFor(() => expect(t.onError).toHaveBeenCalledWith('s1',
+        "Codex didn't stop: its prompt has unsent text. Clear it in Codex's terminal, then press Stop again."))
+      expect(t.keys).toEqual([])
+    })
+
+    // Where no key is known to be right, none is pressed, and the person is told the Stop did not reach the agent.
+    it.each([
+      ['the pane cannot be captured', { capture: async () => { throw new Error('no pane') } }],
+      ['its reader fails', { readScreen: async () => { throw new Error('reader gone') } }],
+    ] as const)('presses nothing when %s', async (_why, over) => {
+      const onError = vi.fn(), keys: string[] = []
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return true }, capture: async () => screen('working-command'), onError, ...over })
+      controller.cancel('s1')
+      await vi.waitFor(() => expect(onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.'))
+      expect(keys).toEqual([])
+    })
+
+    it.each([
+      ['is not pressed', false],
+      ['may not have gone in', { state: 'unknown', dispatch: 'possibly_executed', reason: 'lost' } as const],
+    ])('ends nothing when the key that closes a list over the box %s', async (_why, answer) => {
+      const onError = vi.fn(), keys: string[] = []
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return answer }, capture: async () => screen('list-open-working'), onError })
+      controller.cancel('s1')
+      await vi.waitFor(() => expect(onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.'))
+      expect(keys).toEqual(['Escape'])
+    })
+
+    it('ends nothing when the list over the box stays after its key, read again five times', async () => {
+      const t = stopping([screen('list-open-working')])
+      t.controller.cancel('s1')
+      await vi.waitFor(() => expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.'))
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    it('presses nothing for a second Stop while the first finds no key', async () => {
+      const t = stopping([null])
+      const both = Promise.allSettled([t.controller.cancelConfirmed('s1'), t.controller.cancelConfirmed('s1')])
+      expect((await both).map((each) => each.status === 'fulfilled' ? each.value : 'unsure')).toEqual(['unsure', false])
+      expect(t.keys).toEqual([])
+    })
+
+    it('presses Esc once for a Stop pressed twice', async () => {
+      const t = stopping([screen('working-command'), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    afterEach(() => vi.useRealTimers())
+    // A pane read as the app reads it now, on the test's clock: [shown] gives the screen for the time since the test began.
+    const reading = (shown: (ms: number) => string | null, over: Partial<SessionInputDeps> = {}) => {
+      vi.useFakeTimers()
+      const keys: string[] = [], typed: string[] = [], onError = vi.fn(), begun = Date.now()
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true,
+        inject: async (_id, text) => { typed.push(text); return true },
+        sendKey: async (_id, key, allowed) => { if (allowed && !allowed()) return false; keys.push(key); typed.push(key); return true },
+        capture: async () => shown(Date.now() - begun), onError, ...over })
+      const sent = async (text: string) => {
+        controller.submit('s1', text)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(controller.awaitingConfirmation('s1')).toBe(true)
+      }
+      return { controller, keys, typed, onError, sent }
+    }
+    const settle = async <T>(running: Promise<T>, ms = 5_000) => { await vi.advanceTimersByTimeAsync(ms); return running }
+
+    it('presses nothing on a screen it cannot read, says the Stop did not reach the agent, and settles nothing', async () => {
+      let readable = true
+      const t = reading(() => readable ? screen('idle') : null)
+      await t.sent('hello')
+      readable = false
+      t.controller.cancel('s1')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.')
+      expect(t.keys).toEqual([])
+      expect(t.controller.awaitingConfirmation('s1')).toBe(true)
+      const confirmed = t.controller.cancelConfirmed('s1').catch((error: Error) => error.name)
+      expect(await settle(confirmed, 1)).toBe('StopUnsure')
+      expect(t.controller.awaitingConfirmation('s1')).toBe(true)
+      t.controller.forget('s1')
+    })
+
+    // Just sent, Codex has not drawn its turn yet: idle then means not started, not over.
+    it('reads again a moment when a message awaits its turn, and presses Esc once the turn shows', async () => {
+      const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'))
+      await t.sent('hello')
+      expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      t.controller.forget('s1')
+    })
+
+    it('reads again while a message is still being typed, its Enter not yet back', async () => {
+      let typing!: () => void
+      const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'), {
+        inject: () => new Promise<boolean>((resolve) => { typing = () => resolve(true) }) })
+      t.controller.submit('s1', 'hello')
+      await vi.advanceTimersByTimeAsync(1)
+      const stopped = t.controller.cancelConfirmed('s1')
+      await vi.advanceTimersByTimeAsync(300)
+      typing()
+      expect(await settle(stopped)).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      t.controller.forget('s1')
+    })
+
+    it('presses nothing when no turn shows within its start time, and reads no more with none awaited', async () => {
+      const t = reading(() => screen('idle'))
+      await t.sent('hello')
+      let answered = false
+      const stopped = t.controller.cancelConfirmed('s1').then((ok) => { answered = true; return ok })
+      await vi.advanceTimersByTimeAsync(1_400)
+      expect(answered).toBe(false)
+      expect(await settle(stopped)).toBe(false)
+      expect(t.keys).toEqual([])
+      const idle = reading(() => screen('idle'))
+      let idleAnswered = false
+      void idle.controller.cancelConfirmed('s1').then(() => { idleAnswered = true })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(idleAnswered).toBe(true)
+      expect(idle.keys).toEqual([])
+      t.controller.forget('s1')
+    })
+
+    // A long draft can push the working line out of the screen read: a turn open by this record is not let run unsaid.
+    it('says the Stop did not reach the agent when its turn is open by this record and the screen shows none', async () => {
+      const t = reading(() => screen('idle'))
+      t.controller.setTurnOpen('s1', true)
+      t.controller.cancel('s1')
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.')
+      expect(t.keys).toEqual([])
+      t.controller.forget('s1')
+    })
+
+    it('presses its key once for two Stops at once', async () => {
+      const t = reading((ms) => ms < 1 ? screen('message-waiting') : screen('interrupted-command-left'))
+      const both = Promise.all([t.controller.cancelConfirmed('s1'), t.controller.cancelConfirmed('s1')])
+      expect(await settle(both)).toEqual([true, false])
+      expect(t.keys).toEqual(['C-c'])
+      t.controller.forget('s1')
+    })
+
+    it('presses nothing on a screen read too slowly, before held messages could be typed under the key', async () => {
+      const t = reading(() => screen('working-command'), { capture: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 3_100))
+        return screen('working-command')
+      } })
+      t.controller.cancel('s1')
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.')
+      expect(t.keys).toEqual([])
+      t.controller.forget('s1')
+    })
+
+    it('types a message sent while it reads the screen after its key, and keeps it', async () => {
+      const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'))
+      await t.sent('first')
+      const stopped = t.controller.cancelConfirmed('s1')
+      await vi.advanceTimersByTimeAsync(100)
+      t.controller.submit('s1', 'second')
+      expect(await settle(stopped)).toBe(true)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(t.typed).toEqual(['first', 'Escape', 'second'])
+      t.controller.forget('s1')
+    })
+  })
+
+  // Seen once in seven Codex Stop runs (2026-11-10), kept on Claude Code, whose Stop is still Ctrl-C whatever its screen shows
+  // (Codex's is Esc, read from its screen first: #6069): a message sent within a second of Stop was typed while the
   // Ctrl-C was still on its way, then the cancel's bookkeeping, done after the key, settled it as cancelled and
   // dropped its submit check, so it was received and never typed into a turn.
   it.each(['cancel', 'cancelConfirmed'] as const)('types a message sent while %s is still pressing Ctrl-C after the key, and keeps it', async (how) => {
@@ -3636,7 +3863,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     let pressed!: (ok: boolean) => void
     const keys: string[] = [], typed: string[] = [], said: string[] = []
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-      getSession: () => session('codex'), validateRuntime: async () => true,
+      getSession: () => session('claude'), validateRuntime: async () => true,
       inject: async (_id, text) => { typed.push(text); return true },
       sendKey: (_id, key) => { keys.push(key); return key === 'C-c' ? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true) },
       capture: async () => codexComposer(''), onError: vi.fn() })
@@ -3662,7 +3889,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       let pressed!: (ok: boolean) => void
       const typed: string[] = [], said: Record<string, string[]> = {}, onError = vi.fn()
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-        getSession: () => session('codex'), validateRuntime: over.validateRuntime ?? (async () => true),
+        getSession: () => session('claude'), validateRuntime: over.validateRuntime ?? (async () => true),
         inject: async (_id, text) => { typed.push(text); return over.inject ? over.inject(text) : true },
         sendKey: (_id, key) => key === 'C-c' ? over.key?.() ?? new Promise<boolean>(resolve => { pressed = resolve }) : Promise.resolve(true),
         capture: async () => codexComposer(''), onError })
@@ -3796,10 +4023,10 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     const onDelivery = vi.fn(), onError = vi.fn(), keys: string[] = [], checks = [checked.done]
     const write = async () => { await written.done; return true }
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-      getSession: () => session('codex'), validateRuntime: async () => { await checks.shift(); return true },
+      getSession: () => session('claude'), validateRuntime: async () => { await checks.shift(); return true },
       beforeTeamWrite: async () => null, injectTeam: write, inject: write,
       sendKey: async (_id, pressed) => { keys.push(pressed); if (pressed === 'C-c') await key.done; return true },
-      capture: async () => codexComposer('a delivery'), onError, onDelivery })
+      capture: async () => claudeBox('a delivery'), onError, onDelivery })
     controller.submit('s1', 'a delivery', id)
     if (when === 'as') checked.go()
     await vi.advanceTimersByTimeAsync(1)
@@ -3830,12 +4057,12 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const t = { running: true, hold: null as string | null, asked: [] as string[], onError: vi.fn(), onDelivery: vi.fn() }
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       let checks = 0
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('codex'),
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('claude'),
         // The Stop checks the process too, and never waits here.
         validateRuntime: async () => { if (checks++) return true; await gates.get('process')?.done; return t.running },
         beforeTeamWrite: async () => { await gates.get('look')?.done; return t.hold },
         injectTeam: async (_id, text) => { t.asked.push(text); await gates.get('write')?.done; return (writes.length > 1 ? writes.shift() : writes[0]) ?? true },
-        inject: async () => true, capture: async () => codexComposer(''), onError: t.onError, onDelivery: t.onDelivery,
+        inject: async () => true, capture: async () => claudeBox(''), onError: t.onError, onDelivery: t.onDelivery,
         ...(read ? { left: nothingLeft() } : {}),
         sendKey: async (_id, key) => { if (key === 'C-c') await gates.get('key')?.done; return true } })
       const tick = (ms = 1) => vi.advanceTimersByTimeAsync(ms)
@@ -4002,8 +4229,8 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const gate = new MoveGate(), typed: string[] = [], onError = vi.fn(), events: string[] = []
       const t = { checked: async (): Promise<unknown> => null, write: async (): Promise<boolean | TerminalActionResult> => true, key: async (): Promise<boolean | TerminalActionResult> => true }
       const write = async (_id: string, text: string) => { const answer = await t.write(); if (answer === true && text !== 'another') typed.push(text); return answer }
-      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('codex'), moveGate: gate,
-        validateRuntime: async () => { await t.checked(); return true }, beforeTeamWrite: async () => null, inject: write, injectTeam: write, capture: async () => codexComposer(''), onError,
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('claude'), moveGate: gate,
+        validateRuntime: async () => { await t.checked(); return true }, beforeTeamWrite: async () => null, inject: write, injectTeam: write, capture: async () => claudeBox(''), onError,
         onDelivery: ({ deliveryId, state, reason }) => { events.push([deliveryId, state, reason].filter(Boolean).join(' ')) },
         sendKey: async (_id, key) => key === 'C-c' ? t.key() : true, left: nothingLeft() })
       controller.setTurnOpen('s1', true)
@@ -4080,7 +4307,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     // An agent's input is kept by what it was addressed to: its id, or its session's.
     it('one sent to the session of the agent the Stop names is told so too', async () => {
-      const r = setup(), told = vi.fn(), { agentId } = session('codex')
+      const r = setup(), told = vi.fn(), { agentId } = session('claude')
       r.controller.submit(agentId, 'typed before', undefined)
       await r.tick(3_000)
       const release = r.controller.acquireControl('s1', { forAnswer: true })!
@@ -4116,8 +4343,9 @@ describe('optional lamp delivery preserves legacy behavior', () => {
   // person's next message was typed behind them (#6050).
   describe('a teammate\'s words not seen read, at a Stop', () => {
     const A = 'review 3f2a9c1', B = 'the build is red'
-    /** An agent whose turn runs, with what the words left in its box ([left]) are told. [write]: what a teammate's write answers. */
-    const running = (engine: 'claude' | 'codex' | 'commandcode' = 'codex', moveGate?: MoveGate) => {
+    /** An agent whose turn runs, with what the words left in its box ([left]) are told. [write]: what a teammate's write answers.
+     *  Never Codex: its Stop's key is read from its screen first (#6069). */
+    const running = (engine: 'claude' | 'commandcode' = 'claude', moveGate?: MoveGate) => {
       vi.useFakeTimers()
       const told: Array<string | readonly string[]> = [], events: string[] = [], typed: string[] = []
       /** `kept`: words typed whose Enter was held back are in the box, which `look` looks at. `holds`: which of them it still holds
@@ -4208,7 +4436,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     })
 
     it('read inside the engine\'s own envelope: it was read', async () => {
-      const r = running('claude')
+      const r = running()
       await r.team(A)
       await r.team(B)
       r.controller.onTurnStarted('s1', `<pasted_content id="04e3">\n${A}\n</pasted_content id="04e3">`)
@@ -4549,7 +4777,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
       // It waited for the key's cancel, which a forgotten agent's no longer told: a move's hold behind it was never let go.
       it('its agent forgotten as it waits for the Stop\'s key: its write ends, and the move that delivered it lets the agent go', async () => {
-        const gate = new MoveGate(), r = running('codex', gate)
+        const gate = new MoveGate(), r = running('claude', gate)
         await r.team(A)
         gate.hold('h1')
         r.t.key = () => new Promise<boolean>(() => {})

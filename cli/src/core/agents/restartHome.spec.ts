@@ -1240,6 +1240,13 @@ describe('the hold', () => {
       expectUntouched(agent)
     })
 
+    it('one at a dialog that waits on the person and is no refusal of its conversation, its kind named or not', async () => {
+      const agent = await running('codex')
+      agent.idle.activity.mockImplementation(async () => ({ activity: 'needs_input', dialog: 'resume' }) as never)
+      expect(await agent.run()).toMatchObject({ ok: false, error: 'SESSION_NOT_IDLE', reason: 'needs_input' })
+      expectUntouched(agent)
+    })
+
     it('one whose activity cannot be read', async () => {
       const agent = await running('claude')
       agent.idle.activity.mockRejectedValue(Error('fixture'))
@@ -1433,6 +1440,17 @@ describe('the hold', () => {
     agent.deps.paneSwapDeps = (...args) => { ends.push(args[5]?.endTree); return paneSwapDeps(...args) }
     expect(await agent.run({ endBackground: 2 })).toMatchObject({ ok: true })
     expect(ends).toEqual([true])
+  })
+
+  // Codex 0.175 at a conversation another app writes, or another account made: it waits on the person, with no work under
+  // way, and another home is the way out of it. The reading's flag alone says so; nothing is typed at it (#5900).
+  it('goes on for an engine that refused to open its conversation, as its screen waits on the person', async () => {
+    const agent = await running('codex')
+    agent.idle.activity.mockImplementation(async () => ({ activity: 'needs_input', dialog: 'open_elsewhere', refusesConversation: true }) as never)
+    // Its dialog is the question open: the look's refusal stands in for it, and for nothing else.
+    agent.idle.current.mockImplementation((_, refusing) => refusing === true)
+    expect(await agent.run()).toMatchObject({ ok: true })
+    expect(agent.row()).toMatchObject({ codexHome: agent.b })
   })
 
   it('goes on when the old engine writes as it exits', async () => {

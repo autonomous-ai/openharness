@@ -3,6 +3,7 @@
  * prompt as it recorded it. Core keeps the writer, the lease, every Enter and every verdict; an engine
  * only reads text core passes it and reports what it sees.
  */
+import type { MessageHold } from './screen.js'
 
 /** The key an engine may name after a message's Enter: a closed list, of one, so no screen can make core press another. */
 export type NextKey = 'alt-m'
@@ -28,6 +29,22 @@ export interface SubmissionPolicy {
    * would take instead of sending. Such a message is typed with one space after it, which keeps the list shut.
    */
   readonly opensList?: RegExp
+  /** How the app's Stop ends a turn, where Ctrl-C does not; absent, Ctrl-C, whatever the screen shows. */
+  readonly stop?: StopPolicy
+}
+
+/**
+ * The app's Stop as a key pressed only while the screen reads a turn going on (`busy`), or one of [over] open, which the
+ * key ends with the turn. A hold in [closes] takes the key for itself: pressed once for it, then the screen is read again.
+ * While messages wait for the turn's next step (`waiting`), [waitingKey] in its place, which gives them back to the box;
+ * with words in the box as well, where it would only clear them, nothing, and the person reads [unsentText].
+ */
+export interface StopPolicy {
+  readonly key: 'Escape'
+  readonly waitingKey: 'C-c'
+  readonly unsentText: string
+  readonly over: readonly MessageHold[]
+  readonly closes: readonly MessageHold[]
 }
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */

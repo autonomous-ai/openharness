@@ -6,6 +6,8 @@ import { openclawBoxExactly, openclawBoxHolds, openclawClearKeys, readOpenclawSc
 import { launchBound } from '../core/engines/sessionBinding.js'
 import { adaptSlashCommand } from './goalCommand.js'
 import type { RegisteredSession } from './registry.js'
+import type { StopPolicy } from '../engines/facets/submission.js'
+import type { ScreenReading } from '../engines/facets/screen.js'
 import { errorKind, sid } from './log.js'
 import { isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
 import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
@@ -19,6 +21,19 @@ const MAX_IDS = 256
 const MAX_AHEAD = 16
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
+/** A declared Stop that cannot read the engine's screen, or reads one no key stops: it pressed nothing, and settles nothing
+ *  (#6069). */
+class StopUnsure extends Error {
+  /** [told]: the engine's own words for why, which the person reads in place of the general line. */
+  constructor(readonly told?: string) { super('no key stops this turn as its screen stands'); this.name = 'StopUnsure' }
+}
+/** How often, and how far apart, a declared Stop reads the screen again: after its key closed a list over the box, and
+ *  while a turn just sent may not show yet. */
+const STOP_REDRAW_READS = 5
+const STOP_REDRAW_MS = 100
+/** The longest a declared Stop reads the screen before its key: well inside [CANCEL_HOLD_MS], whose end lets held messages
+ *  be typed under it, with one read's own time (a reader answers within a second) to spare. */
+const STOP_READ_MS = 3_000
 const ITEM_TTL_MS = 5 * 60_000
 // The window for an engine with none here and none in its submission policy (engines/submissionPolicies.ts).
 const SUBMIT_VERIFY_MS = 1_500
@@ -253,6 +268,8 @@ interface InputState {
   paneWait: boolean
   /** That message is being written while its pane is read again: it is typed if the pane can send it. */
   pasting: boolean
+  /** The declared Stop reading the screen and pressing its key now ([pressStop]): a second waits for it, and presses nothing. */
+  stopping?: Promise<boolean | TerminalActionResult>
   /** The message typed whose Enter waits ([finishTyped]), until it is finished; another once the person stopped the agent. */
   typedHeld?: object
   /** Has a message waiting on words left in the box look again now ([whileLeft]), once it no longer looks each second. */
@@ -1387,7 +1404,7 @@ export class SessionInputController {
   cancel(sessionId: string): void {
     void this.interrupt(sessionId, true).catch((error) => {
       console.warn(`[inject] ${sid(sessionId)} cancel failed · ${errorKind(error)}`)
-      this.deps.onError(sessionId, 'Stop did not reach this agent.')
+      this.deps.onError(sessionId, (error instanceof StopUnsure && error.told) || 'Stop did not reach this agent.')
     })
   }
 
@@ -1439,7 +1456,7 @@ export class SessionInputController {
         if (reportGone) this.deps.onError(sessionId, 'This agent process is no longer running.')
         return false
       }
-      const result = await this.deps.sendKey(session.agentId, 'C-c')
+      const result = await this.pressStop(session, state)
       // One that throws never reached the pane: the terminals answer for a key they wrote.
       const key = typeof result !== 'boolean' ? result.dispatch : result ? 'executed' : 'possibly_executed'
       // Refused, it moved nothing: what waits in the box stays kept as it was.
@@ -1450,6 +1467,79 @@ export class SessionInputController {
       this.interrupted(sessionId, state)
       return key === 'executed'
     } finally { release() }
+  }
+
+  /**
+   * The Stop's key: Ctrl-C, or the engine's declared one, read from its screen first (#6069). Nothing is pressed where the
+   * screen shows nothing going on, as the turn ended meanwhile and a key would reach the engine's box: that reads as not
+   * pressed. Where no key is known to be right (the screen unreadable, or read too late, or one no key stops) it throws, and
+   * nothing is settled, as nothing was stopped. One declared Stop at a time: a second, pressed meanwhile, presses nothing,
+   * as two Ctrl-C would clear the message the first put back in the box, or quit Codex.
+   */
+  private async pressStop(session: RegisteredSession, state: InputState): Promise<boolean | TerminalActionResult> {
+    const policy = this.deps.submission.policy(session.engine)
+    const stop = policy?.stop
+    if (!policy || !stop) return this.deps.sendKey(session.agentId, 'C-c')
+    if (state.stopping) {
+      await state.stopping.catch(() => {})
+      return terminalActionNotStarted('a Stop is pressing')
+    }
+    const pressing = (async () => {
+      const key = await this.stopKey(session, stop, state, policy.verifyMs)
+      return key === null ? terminalActionNotStarted('nothing goes on') : this.deps.sendKey(session.agentId, key)
+    })()
+    state.stopping = pressing
+    try { return await pressing } finally { if (state.stopping === pressing) state.stopping = undefined }
+  }
+
+  /**
+   * The key an engine's declared Stop presses now, by its screen, or null when nothing on it goes on. It throws when no key
+   * is known to be right: the screen unreadable, read past [STOP_READ_MS], a list over the box that stays, a turn this
+   * record holds open that the screen does not show, or one no key stops as the screen stands, with the engine's words for it.
+   * [startMs]: how long a turn being sent, just sent, or open by this record may take to show, which the screen is read
+   * again for before nothing going on is believed.
+   */
+  private async stopKey(session: RegisteredSession, stop: StopPolicy, state: InputState, startMs: number): Promise<string | null> {
+    const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    const now = this.deps.now ?? Date.now
+    const deadline = now() + STOP_READ_MS
+    const read = async (): Promise<ScreenReading> => {
+      const capture = await this.deps.capture?.(session.agentId).catch(() => null) ?? null
+      const screen = capture === null ? null : await this.deps.readScreen(this.readingSession(session), capture).catch(() => null)
+      // Past the deadline the held messages may be typed under the key: a key chosen now is not known to be right.
+      if (!screen || now() > deadline) throw new StopUnsure()
+      return screen
+    }
+    const goesOn = (screen: ScreenReading) => screen.busy || (!!screen.messageHold && stop.over.includes(screen.messageHold))
+    let screen = await read()
+    if (screen.messageHold && stop.closes.includes(screen.messageHold)) {
+      const closed = await this.deps.sendKey(session.agentId, stop.key)
+      if (closed === false || (typeof closed !== 'boolean' && closed.dispatch !== 'executed')) throw new StopUnsure()
+      for (let reads = 1; ; reads++) {
+        screen = await read()
+        if (!screen.messageHold || !stop.closes.includes(screen.messageHold)) break
+        if (reads === STOP_REDRAW_READS) throw new StopUnsure()
+        await sleep(STOP_REDRAW_MS)
+      }
+    }
+    // Being sent or just sent, a turn may not show yet: idle then means not started, not over. A message being sent as the
+    // Stop came is typed on, its Enter too, though the Stop settles it: its turn is waited for as well.
+    const until = now() + startMs
+    const sending = state.writes !== undefined && !waitingUntyped(state)
+    const awaited = () => sending || state.awaitingFingerprint !== null || state.turnOpen
+    while (!goesOn(screen) && awaited() && now() < until) {
+      await sleep(STOP_REDRAW_MS)
+      screen = await read()
+    }
+    if (!goesOn(screen)) {
+      // Open by this record all that time, its turn may be drawn out of the screen read (a long draft under it): pressing
+      // nothing would leave it running, unsaid.
+      if (state.turnOpen) throw new StopUnsure()
+      return null
+    }
+    if (!screen.waiting) return stop.key
+    if (screen.pane.draft) throw new StopUnsure(stop.unsentText)
+    return stop.waitingKey
   }
 
   /** Whether no Stop came to [agentId] since this was asked; always, for an engine whose box is not read (core/leftInBox.ts). */

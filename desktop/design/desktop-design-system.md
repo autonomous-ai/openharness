@@ -657,9 +657,9 @@ value the account's name and what is used of it (`Work · 37% used`), with a
 chevron. Only for the person's own Claude Code and Codex agents, on a computer
 with two or more accounts of that engine. It is asked once as the menu opens
 (`accounts_list {agentId}`), never on a timer; with no answer, or one that
-names no account, there is no row. A Codex agent's opens Settings ▸ Accounts.
-A Claude Code agent's opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
-#5897): a sheet titled `Account`, `Claude Code · Mac Studio` under it, one row
+names no account, there is no row. A Codex agent's opens Settings ▸ Accounts where its computer's list doesn't say its
+Codex agents switch (#5982). Else it opens its accounts (`mobile/lib/phone/agent_accounts_sheet.dart`,
+#5897): a sheet titled `Account`, `Claude Code · Mac Studio` (or `Codex · Mac Studio`) under it, one row
 per account of the engine there with its usage line, the one it runs on saying
 `In use`, then `All accounts`, the door to Settings ▸ Accounts. A tap on
 another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
@@ -733,8 +733,9 @@ an account.` as the row's note.
 **Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
 automatically`, first on Settings ▸ Accounts, in its own group: a `SettingsRow` with
-the same line, the amber `Beta` tag and the platform's own switch at the right, and
-the warning under it in warning ink after a 14-point triangle mark. The same
+the same line, the amber `Beta` tag and the platform's own switch at the right, the
+Desktop's second line in secondary ink, and the warning under it in warning ink after
+a 14-point triangle mark. The same
 `switch_accounts` experiment, read straight from the backend as the page comes in
 front, on a pull, and at `desk_changed` while the page is open. A tap shows the new
 state at once; a refused write turns it back, with the Desktop's words in error ink
@@ -746,7 +747,7 @@ An account's sheet has `Move all agents here` while agents run there on other ac
 on Mac Studio` asks first as on the Desktop: the platform's alert, with the Desktop's
 words and buttons, the last one filled (#5820). Under the account's row, `Moving · 7
 left` with `Stop`; once it ends, `10 moved · 1 stayed` and a line for each that stayed,
-`Builder03: Unsent text`.
+`Builder03: Unsent text`, a lab's refusal as on the Desktop.
 
 **Phone's Pause** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/account_lines.dart`, #5904): as on the Desktop. A paused account's
@@ -1341,9 +1342,9 @@ while a question is open in the agent's terminal (a menu, a permission, a dialog
 answer`, with the same two;
 `Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
 that went through asks nothing, so the line goes, but for one made by `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
-commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent then waits at its
-prompt, as Harness types nothing for it: `On Work · stopped its turn to switch`, with ` · 1 command didn't
-stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. A switch that was not made says why, such as `Send or clear your
+commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent is then told to go
+on, with the background commands that stopped named: `On Work · stopped its turn to switch`, with ` · 1 command didn't
+stop` where one outlived it. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
@@ -1353,11 +1354,18 @@ disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch
 on the person, so trying again alone never helps: `The agent is asking you something. Answer it first.`, with
 `Switch to Work` and `Not now`, also where a switch waited 30 minutes for that answer. `Couldn't switch just now. Try again.`
 (something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
-`Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
-can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered no switch yet
-(`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
-computer says of a switch asked elsewhere still shows, with `Go back to Personal`
-where Codex refused it: the way out of that one, not an offer. `Switch to Work`
+`Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. Where Claude
+Code's first turn on the account was refused as that login could not be renewed, the line is the signed-out one,
+`Sign in to Work on Mac Studio` with `Sign in` and `Not now`, and the account reads `Signed out` on that computer
+alone; the agent goes on by itself once it is signed in there. `Claude Code
+can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered the switch as Claude Code is, with the same
+lines and buttons in its own name (`Codex can't continue this conversation on Work`). Where Harness took it back
+after that, the line goes on `. Still on Personal.` and has `Not now` alone: it is where it was. That is only where
+the computer's list says its Codex agents switch (`switchesAgents`, #5982); on one that doesn't, as Harness 0.7.85,
+which would copy the conversation, a Codex agent is offered none: its limit's line has `Not now` alone, a waiting
+switch `Cancel` alone, and what that computer says of a switch asked elsewhere still shows, with `Go back to Personal`
+where Codex refused it, the way out of that one, not an offer. A switch asked there anyway (the `Switch` of an agent
+that holds an account being removed) sends nothing and says `Update Harness on Mac Studio.` `Switch to Work`
 comes once the account's name was read, not before. A tap dims the buttons until the
 agent's next frame, and one that was not taken says why in the line's place. An
 account is named as on the Accounts page, never by an email. On someone else's
@@ -1391,14 +1399,58 @@ never for a message that waits; it takes neither the keyboard nor the reader's
 place in the terminal. A pane on this computer, which has no box, shows one then,
 until its text is sent.
 
-**Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
-a terminal pane (a drag, a double-click word, a triple-click line with its
-wrapped rows) goes to the clipboard as the button comes up, and stays selected.
-A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's surface, shows
-8 points above the pointer, kept inside the pane, for 1 second; no motion. One
-click, even one that slips inside a letter, a selection the app makes (Find,
-select all, a restored selection) and touch copy nothing; a failed copy shows
-no chip. ⌘C and the platform's copy keys work as before.
+**Selecting and copying** (`CopiedChip`; gallery `copied-chip`) — a mouse
+selection in a terminal pane (a drag, a double-click word, a triple-click line
+with its wrapped rows) goes to the clipboard as the button comes up, and stays
+selected. A chip, 16-point `AppIcons.check` and `Copied` on the tooltip's
+surface, shows 8 points above the pointer, kept inside the pane, for 1 second;
+no motion. One click, even one that slips inside a letter, a selection the app
+makes (Find, select all, a restored selection) and touch copy nothing; a failed
+copy shows no chip.
+
+- A double-click takes a whole path, link or `file:line`. Spaces, brackets,
+  quotes, backticks and box-drawing lines part words. A full stop, comma or
+  colon at the end is left out. A word is one across rows only where the pane
+  wrapped it: a path wrapped before the pane opened or reconnected is taken in
+  pieces.
+- A drag takes both end letters, whichever way it goes. Its start stays on its
+  text while output scrolls.
+- A drag past the top or bottom edge, or the wheel during a drag, scrolls and
+  goes on choosing.
+- A Shift-click extends the choice from its far end, also after scrolling away,
+  and copies.
+- In an agent's pane a copy drops the margin all chosen rows share; a plain
+  terminal copies exactly as shown.
+- Every way to copy gives the same text. ⌘C and Ctrl+Shift+C keep the
+  selection. A right-click, Windows Ctrl+C and Edit ▸ Copy clear it once the
+  text is on the clipboard. A failed copy keeps it.
+- A right-click copies a selection, else pastes. No menu.
+
+**A program's own mouse** — a pane whose program asked for drags (Claude
+Code's fullscreen view, vim or tmux with the mouse on) gives it the press, each
+cell the pointer enters with the button down and the release, with Shift. The
+program draws its own choice; the Desktop chooses and copies nothing there, and
+shows no selection of its own. Option on a Mac, or Shift on Windows and Linux,
+held as the button goes down, keeps the whole gesture the Desktop's, as above;
+there a Shift-click with nothing chosen does nothing. A pane that takes no
+input sends the program nothing. No setting. What the program chose is the
+program's to copy: Claude Code copies as the button comes up, or on Ctrl-C
+where its own copy-on-select is off. ⌘C and Ctrl-Shift-C copy what the Desktop
+chose, and send the program nothing. A press that goes to the
+program brings the keyboard to its pane, as a click does, also from the pane's
+Find bar, so what the program then copies of it is written. Its `Copied` shows
+by the pointer, as a copy on select does; a key or a new press ends that.
+
+A program in the pane copies too, on this computer or another: Claude Code's and
+Codex's `/copy`, tmux, and an editor set up for it. The text goes to the
+clipboard of the computer the person sits at, and the same chip shows for 1
+second above the text cursor, or at the pane's bottom centre when the cursor is
+out of view. Only the pane the person types in copies, in the window in front,
+for the person who has control of it: nothing does under a dialog, Models or New
+Harness. It copies only as the program asks, never from a screen drawn again,
+and at most four times a second, the newest text. It is text alone, its control
+characters left out but for tabs and line breaks. A program can't read the
+clipboard or clear it.
 
 **Connections card** (Settings ▸ Connectors, `ConnectorsSection`; gallery
 `connections-card`) — one card per service: its mark, its name, its state and
@@ -1434,8 +1486,10 @@ sign-in begun; one that could not begin says why beside `Add account`.
 **Switch accounts automatically** (`SwitchAccountsToggle`; gallery `accounts`) — the
 first thing on Settings ▸ Accounts: a raised `SettingRow` with an amber `Beta` tag,
 `At a usage limit, agents move to the account whose limit resets soonest, and carry on.`,
-its switch, and under them the warning `The labs may treat this as avoiding their
-limits and lock the account.` in warning ink after a 14-point triangle mark. It is
+its switch, then a second line in the detail's style, `A switch restarts the agent:
+its background commands stop, and it is told to start them again.` (#5926), and under
+them the warning `The labs may treat this as avoiding their limits and lock the
+account.` in warning ink after a 14-point triangle mark. It is
 the account's `switch_accounts` experiment, one choice for all its computers, and is
 not listed in Settings ▸ Experimental. A click shows the new state at once; a
 refused write turns it back, with the reason in error ink and `Refresh`. Until the
@@ -1490,7 +1544,9 @@ asks `Move 6 agents to Work?`, the computer, `2 are working. Background commands
 them again.` and `Cancel`, `When idle` and, filled, `Now`; with none working, the line alone and `Move`. Return
 cancels. Under the account, in its row and in the accounts menu, `Moving · 7 left` in secondary tabular figures with
 `Stop`; once it ends, `10 moved · 1 stayed`, whose tooltip names each agent that stayed and why (`Unsent text`, `Work
-hit its limit`), one per line. The other computers are folded
+hit its limit`; a lab's refusal as its agent's line says it, `Codex can't continue this conversation on Work. Still on
+Personal.`), one per line. Codex's Move all moves Codex agents to a Codex account, with the same words, where the
+computer's list says its Codex agents switch; elsewhere `Use` asks nothing and there is no `Move all agents here`. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.
@@ -1588,7 +1644,8 @@ machine's colours turned round. The percent has the footer's colours; with no re
 tooltip has the windows and resets, as a subscription icon's has; a screen reader hears `Work, 65% used`, then
 the tooltip.
 A click opens the Models picker for that pane. Only for the person's own Claude Code or Codex pane whose
-computer has 2 or more accounts of that engine; a Codex one only shows, as no switch is offered yet. Nothing
+computer has 2 or more accounts of that engine; a Codex one only shows where its computer's list doesn't say its
+Codex agents switch. Nothing
 for other engines, a terminal, someone else's agent, an older Harness, or before its computer has said which
 account it is: never the previous pane's. It is asked once as a pane gets the focus and again only when the
 pane's folder or conversation changes, as after a switch; the Models picker uses the same answer. A computer
@@ -1624,7 +1681,8 @@ on a row selects it, and Return does what its button says. Who opened the picker
   conversation is found, and its folder is no account's, no row has `●` and no switch is offered; the way
   back is a row of its own, `Its own account`. Once it is said, the buttons are there and that row is
   selected, if the person has chosen none. The other engine's accounts are not
-  listed, and a Codex pane's have no button until `AccountEngine.switchesAgents` allows it. A pane on someone else's computer
+  listed. A Codex pane's chip offers the same as Claude Code's where its computer's list says its Codex agents
+  switch; elsewhere its rows have no button, and `&` lists a row per Codex account, each a new conversation. A pane on someone else's computer
   lists no accounts.
 - **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
   start on, and `Use` picks another, with the picker still open.
