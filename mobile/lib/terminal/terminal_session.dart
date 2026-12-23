@@ -167,7 +167,9 @@ class TerminalSession extends ChangeNotifier {
   final String machineId;
   final String agentId;
   String agentName;
-  final String? engineId;
+
+  /// Follows the daemon's re-labels — see [setEngineId].
+  String? engineId;
 
   /// What the view's scroll mirror knows of this agent's rows — kept by the app
   /// for the agent, not the session, so it outlives every keyframe and every
@@ -642,6 +644,13 @@ class TerminalSession extends ChangeNotifier {
   /// (`sendScrollCommand`/`terminal_scroll`) instead of the raw `mouseInput` path every other
   /// engine already uses correctly.
   bool get scrollViaTmuxCopyMode => engineId == 'grok';
+
+  /// The daemon re-labelled this pane's engine: one started in a terminal, or ended there. The stream stays open.
+  void setEngineId(String? engine) {
+    if (engine == engineId) return;
+    engineId = engine;
+    notifyListeners();
+  }
 
   void renameAgent(String name) {
     final cleanName = name.trim();
@@ -1785,6 +1794,8 @@ class TerminalSession extends ChangeNotifier {
       left = await send('message', {
         'content': content,
         'agentId': agentId,
+        // Left out, a terminal refuses the words: it would run them.
+        'engine': ?engineId,
         'mode': 'auto',
         if (sent?.answers(machineId) ?? false) 'messageId': messageId,
       });

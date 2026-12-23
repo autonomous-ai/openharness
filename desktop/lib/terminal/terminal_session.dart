@@ -1292,6 +1292,8 @@ class TerminalSession extends ChangeNotifier {
       left = await send('message', {
         'content': content,
         'agentId': agentId,
+        // Left out, a terminal refuses the words: it would run them.
+        'engine': ?engineId,
         'mode': 'auto',
         if (sent?.answers(machineId) ?? false) 'messageId': messageId,
         if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',

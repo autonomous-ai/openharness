@@ -13593,6 +13593,12 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
+  void _syncAgentEngine(MachineState machine, Agent agent) {
+    for (final pane in panesFor(machine.machine.machineId)) {
+      if (pane.agentId == agent.id) pane.session?.setEngineId(agent.engine);
+    }
+  }
+
   void _syncAgentName(MachineState machine, Agent agent) {
     for (final pane in panesFor(machine.machine.machineId)) {
       if (pane.agentId == agent.id) {
@@ -13660,6 +13666,7 @@ class AppNotifier extends ChangeNotifier {
         _recordAgentName(machine, agent);
       }
       _syncAgentName(machine, agent);
+      _syncAgentEngine(machine, agent);
     }
     final pending = machine.pendingOfflineAgentId;
     if (pending != null && !nextIds.contains(pending)) {
@@ -13780,9 +13787,7 @@ class AppNotifier extends ChangeNotifier {
     // attached to it keep their stream and change their face. The dial's
     // tile list changes with it — a terminal is not on it, its engine is.
     if (previous != null && previous.engine != agent.engine) {
-      for (final pane in panesFor(machine.machine.machineId)) {
-        if (pane.agentId == agent.id) pane.session?.setEngineId(agent.engine);
-      }
+      _syncAgentEngine(machine, agent);
       _announceOpenPanesToDial();
     }
     if (agent.launchState == 'failed' && previous?.launchState != 'failed') {
