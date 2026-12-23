@@ -9,5 +9,9 @@ agy's queue, over the box: `working-queued` holds one short message, whole or cu
 `working-two-queued` holds two, the key on the last. In `working-sent-now` the key was pressed: at 42 columns the row says it is being
 sent, at 110 the agent has read it.
 
+`stopped-*` is the box after Ctrl+C in a turn, when agy puts what waited in its queue back into it, several joined by a newline:
+`-two` holds two messages, `-theirs` one the person queued, `-at` one typed with a space behind it. A text taller than the box, `-wide`
+(1,182 letters in one line) and `-many-lines` (31), shows its last rows under `↑ N more lines`, which counts rows as wrapped.
+
 Paths, ids and the conversation's words were written over with neutral ones of the same length. Every escape sequence, rule,
 blank row and agy's own words are as captured.

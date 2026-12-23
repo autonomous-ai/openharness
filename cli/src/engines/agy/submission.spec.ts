@@ -185,6 +185,123 @@ describe('what agy\'s box holds of a message', () => {
   })
 })
 
+describe('what a box shorter than its text holds of a message', () => {
+  const [ONE, TWO] = ['[m1abc234 from Teammate-ab12 · Claude Code]\nWhich port does the daemon serve?', '[m2def567 from Teammate-cd34 · Codex]\nAnd which one does the app use?']
+  const MANY = ['[m1abc234 from Teammate-ab12 · Claude Code]', ...Array.from({ length: 30 }, (_, index) => `row ${index + 2} of a long message with some words to fill it`)].join('\n')
+  const WORDS = `one long row ${Array.from({ length: 160 }, (_, index) => `word${index}`).join(' ')}`
+  const holds = (capture: string, message: string) => submission.read(capture, message).box
+  const marker = (above: number) => `\u001b[94m>\u001b[39m \u001b[90m↑ ${above} more lines\u001b[39m`
+  /** Made: a box [columns] wide that shows [rows] under agy's own row for the [above] over them. */
+  const tall = (above: number, rows: string[], columns = 42) => screen('draft-42x18', { columns, box: [marker(above), ...rows.map((row) => `  ${row}`)] })
+  /** Made from the capture [name]: its box scrolled by [above] rows, or its own scrolled box with [change] made to its rows. */
+  const redrawn = (name: string, change: (rows: string[]) => string[]) => {
+    const rows = fixture(name).split('\n')
+    const bottom = rows.findLastIndex((row) => /^─{8,}$/.test(plain(row)))
+    const top = rows.findLastIndex((row, index) => index < bottom && /^─{8,}$/.test(plain(row)))
+    return screen(name, { box: change(rows.slice(top + 1, bottom)) })
+  }
+  const scrolled = (name: string, above: number) => redrawn(name, (rows) => [marker(above), ...rows.slice(above)])
+
+  const TALL: [name: string, message: string][] = [
+    ['stopped-many-lines-110x40', MANY], ['stopped-many-lines-80x24', MANY], ['stopped-wide-80x24', WORDS], ['stopped-wide-42x24', WORDS],
+  ]
+  it.each(TALL)('%s: its last rows and the count of those over them are its own', (name, message) => {
+    expect(submission.read(fixture(name), message)).toEqual({ box: 'own', draft: true, nativeDraft: 'pending', composer: true })
+    expect(holds(fixture(name), `${message}\n`)).toBe('own')
+  })
+
+  it.each(TALL)('%s: a count one off is another\'s, or ours with the person\'s words above it', (name, message) => {
+    const above = Number(/↑ (\d+) more lines/.exec(fixture(name))![1])
+    for (const other of [above - 1, above + 1]) expect(holds(redrawn(name, ([, ...rows]) => [marker(other), ...rows]), message), String(other)).toBe('other')
+  })
+
+  it.each(TALL)('%s: words behind ours, a row more or less, or an edit in a row shown', (name, message) => {
+    const above = Number(/↑ (\d+) more lines/.exec(fixture(name))![1])
+    const changed: [string, (rows: string[]) => string[]][] = [
+      ['a row behind', ([, , ...rows]) => [marker(above + 1), ...rows, '  and mine']],
+      ['a word behind', (rows) => [...rows.slice(0, -1), `${rows.at(-1)!.trimEnd()} mine`]],
+      ['a blank row behind', ([, , ...rows]) => [marker(above + 1), ...rows, '']],
+      ['its last row gone', (rows) => rows.slice(0, -1)],
+      ['a letter changed', (rows) => rows.map((row, index) => index === 3 ? row.replace('wo', 'wa') : row)],
+      ['a space added', (rows) => rows.map((row, index) => index === 3 ? row.replace(' wo', '  wo') : row)],
+    ]
+    for (const [what, change] of changed) expect(holds(redrawn(name, change), message), what).toBe('other')
+  })
+
+  it.each(TALL)('%s: agy\'s row written by a person proves nothing', (name, message) => {
+    expect(holds(redrawn(name, ([first, ...rows]) => [plain(first), ...rows]), message)).toBe('other')
+  })
+
+  it('a box that shows nothing under that row is not told by its count', () => {
+    expect(holds(tall(9, []), lines('line 1', 9))).toBe('other')
+  })
+
+  // Every row agy drew of these, whole, is where the reader has it break: scrolled, so that it is asked.
+  it.each([
+    ['stopped-wide-110x40', WORDS],
+    ['draft-long-row-60x30', 'one long row without a break, '.repeat(24).trim()],
+  ])('%s: a row holds the words that fit in four columns less than the box', (name, message) => {
+    for (const above of [1, 5, 9]) expect(holds(scrolled(name, above), message), String(above)).toBe('own')
+  })
+
+  it('several messages that came back, joined by a newline, and neither one alone', () => {
+    const [name, both] = ['stopped-two-110x40', `${ONE}\n${TWO}`]
+    expect(holds(fixture(name), both)).toBe('own')
+    expect(holds(scrolled(name, 2), both)).toBe('own')
+    for (const alone of [ONE, TWO]) for (const capture of [fixture(name), scrolled(name, 1), scrolled(name, 2)]) expect(holds(capture, alone), alone).toBe('other')
+  })
+
+  it.each(['stopped-theirs-then-one-110x40', 'stopped-one-then-theirs-110x40'])('%s: the person\'s words with ours', (name) => {
+    expect(holds(fixture(name), ONE)).toBe('other')
+    expect(holds(scrolled(name, 1), ONE)).toBe('other')
+  })
+
+  it('a message whose end opens the list, without the space typed after it', () => {
+    expect(holds(fixture('stopped-at-110x40'), 'thanks @sam')).toBe('own')
+    expect(holds(tall(2, ['line 3', 'line 4 @sam']), `${lines('line 1', 4)} @sam`)).toBe('own')
+  })
+
+  // 42 columns: 38 for the text.
+  const FILL = 'one two three four five six seven' // 33 columns
+  it.each<[string, string[], string]>([
+    ['a row full to its last column', ['line 2', `${FILL} full`, 'then'], `line 1\nline 2\n${FILL} full then`],
+    ['a word one column too long for it', ['line 2', FILL, 'fulls then'], `line 1\nline 2\n${FILL} fulls then`],
+    ['a line that ends two columns short of the edge', ['line 2', `${FILL} fu`], `line 1\nline 2\n${FILL} fu`],
+    ['a blank row', ['line 2', '', 'line 4'], 'line 1\nline 2\n\nline 4'],
+    ['a short line with spaces of its own', ['line 2', '  - two  three'], 'line 1\nline 2\n  - two  three'],
+    ['a short line of wide letters', ['line 2', '请等待部署完成'], 'line 1\nline 2\n请等待部署完成'],
+    // The same rows, whether `·` is drawn on one column or two.
+    ['a letter whose width decides nothing', ['[m1abc234 from Teammate-ab12 · Claude', 'Code]', 'line 3'], 'line 1\n[m1abc234 from Teammate-ab12 · Claude Code]\nline 3'],
+  ])('%s is told for sure', (_, rows, message) => {
+    expect(holds(tall(1, rows), message)).toBe('own')
+    expect(holds(tall(2, rows), message)).toBe('other')
+  })
+
+  it.each<[string, string[], string]>([
+    // Where its cursor stands may take a row more.
+    ['a line that ends on the last column', ['line 2', `${FILL} full`], `line 1\nline 2\n${FILL} full`],
+    ['a line that ends one column short of it, where a space typed behind it would stand', ['line 2', `${FILL} ful`], `line 1\nline 2\n${FILL} ful`],
+    ['a line that ends one column behind it', ['line 2', FILL, 'fulls'], `line 1\nline 2\n${FILL} fulls`],
+    ['a word longer than a row', ['line 2', 'x'.repeat(38), 'xx'], `line 1\nline 2\n${'x'.repeat(40)}`],
+    ['a word with a sign it may break behind', ['line 2', FILL, 'on-off then'], `line 1\nline 2\n${FILL} on-off then`],
+    ['a path', ['line 2', FILL, 'src/lib then'], `line 1\nline 2\n${FILL} src/lib then`],
+    ['two spaces in a line too long for a row', ['line 2', 'one  two three four five six seven', 'eight'], 'line 1\nline 2\none  two three four five six seven eight'],
+    ['a line too long for a row, set in', ['line 2', '  - one two three four five six seven', 'eight'], 'line 1\nline 2\n  - one two three four five six seven eight'],
+    ['wide letters in a line too long for a row', ['line 2', '请等待 请等待 请等待 请等待 请等待', '请等待 请等待'], `line 1\nline 2\n${Array(7).fill('请等待').join(' ')}`],
+    ['a tab', ['line 2', 'line 3'], 'line\t1\nline 2\nline 3'],
+  ])('%s can\'t be told for sure, whatever the count', (_, rows, message) => {
+    for (const above of [1, 2, 9]) expect(holds(tall(above, rows), message), String(above)).toBe('maybe')
+    expect(holds(tall(1, [...rows, 'and mine']), message)).toBe('other')
+  })
+
+  it('28 KB is read in one pass', () => {
+    const before = process.cpuUsage()
+    holds(tall(700, ['word word']), 'word '.repeat(28 * 1024 / 5))
+    const { user, system } = process.cpuUsage(before)
+    expect((user + system) / 1_000).toBeLessThan(200)
+  })
+})
+
 it('agy takes typing in a turn, and names the key after an Enter', () => {
   expect(AGY_SUBMISSION).toEqual({ typesWhileBusy: true, verifyMs: 8_000, busyInput: { mode: 'native_input' }, keyAfterEnter: true, opensList: expect.any(RegExp) })
   expect(submission.policy).toBe(AGY_SUBMISSION)
