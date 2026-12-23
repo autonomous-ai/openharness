@@ -80,10 +80,8 @@ describe("Claude Code's usage-limit menu (#5326)", () => {
     ['plan upgrade', ['Upgrade your plan'], [{ key: 'upgrade', label: 'Upgrade' }]],
     ['usage credits', ['Switch to usage credits'], [{ key: 'upgrade', label: 'Use credits' }]],
     ['funds for usage credits', ['Add funds to continue with usage credits'], [{ key: 'upgrade', label: 'Add funds' }]],
-    ['a row no form of ours knows, in its own words', ['Request usage credits from your admin'],
-      [{ key: 'upgrade', label: 'Request usage credits from your admin' }]],
-    ['a row no form of ours knows, too long for the Pro', ['Ask the owner of this organization to raise its monthly limit'],
-      [{ key: 'upgrade', label: 'Other choices' }]],
+    // A button is one or two words (AGENTS.md): a row no form of ours knows is not drawn in its own.
+    ['a row no form of ours knows', ['Request usage credits from your admin'], [{ key: 'upgrade', label: 'Other choices' }]],
     ['two rows: none', [], []],
     ['four rows: one choice for both', ['Switch to usage credits', 'Upgrade your plan'], [{ key: 'upgrade', label: 'Other choices' }]],
   ])('its card for %s', (_, others, last) => {
