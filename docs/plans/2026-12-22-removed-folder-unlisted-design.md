@@ -233,6 +233,9 @@ agent uses is left for the next start.
   - a made folder that is gone: its path leaves the list and its record is dropped;
   - a made folder that is another folder now: its path leaves the list, nothing is walked;
   - a folder of the person's whose path is still listed: its Harness links are unlinked and its path leaves the list.
+- **Ids an earlier release stored with a machine id** (#5962): the look before the removals gives each folder it finds
+  its id now, a removed record's too, with its setup record. One whose folder isn't found keeps the stored id, and its
+  record and setup record go by it. The highest number is kept through both.
 - Idempotent: a second start finds nothing to do.
 - One log line per engine for the removals: `[accounts] <engine> old removals finished · N · kept M`.
 

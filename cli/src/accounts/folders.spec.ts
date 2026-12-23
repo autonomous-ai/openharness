@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
@@ -655,6 +656,40 @@ describe('at a start, what an earlier release left (#5896)', () => {
     expect([listed('claude', account.home), store.removedFolders()]).toEqual([false, []])
     expect(logged).toEqual(['[accounts] claude old removals finished · 1 · kept 0'])
   }, SLOW)
+
+  // An earlier release in the core's process, as on Windows, stored each id with the core's machine id (#5962): the look
+  // before a start's removals gives each folder it finds its id now, a removed one's too, and one it doesn't find keeps
+  // the stored id, by which its record goes all the same. A setup record goes by whichever id the account had.
+  describe.each<[string, (folder: string) => void, string[]]>([
+    ['its folder there', () => {}, ['[accounts] account ids moved · 3', '[accounts] claude old removals finished · 1 · kept 0']],
+    ['its folder left under its private name', (folder) => renameSync(folder, join(dirname(folder), '.removing-1-0123456789abcdef')),
+      ['[accounts] claude old removals back at their path · 1', '[accounts] account ids moved · 3', '[accounts] claude old removals finished · 1 · kept 0']],
+    ['its folder gone', (folder) => rmSync(folder, { recursive: true }),
+      ['[accounts] account ids moved · 2', '[accounts] claude old removals finished · 1 · kept 0']],
+  ])('a removed record stored under an id with a machine id, %s', (_, leave, said) => {
+    it('is finished whole, and its number is not given again', async () => {
+      const account = await made()
+      rmSync(join(account.home, 'fake-account.json'))
+      const record = setupRecord(account)
+      mkdirSync(dirname(record))
+      writeFileSync(record, '{"files":{},"merged":{}}')
+      await store.remove(account.id)
+      leave(account.home)
+      // As that release wrote them: every id with the machine id, and no number of its own.
+      const old = (engine: AccountEngine, path: string) => createHash('sha256').update(`machine-1:${engine}:${path}`).digest('hex').slice(0, 16)
+      const file = join(data, 'accounts.json'), { lastNumbers: _numbers, ...kept } = JSON.parse(readFileSync(file, 'utf8'))
+      for (const folder of kept.folders) folder.id = old(folder.engine, folder.home ?? 'default')
+      writeFileSync(file, JSON.stringify(kept), { mode: 0o600 })
+      renameSync(record, setupRecord({ ...account, id: old('claude', account.home) }))
+      store = newStore()
+      logged = []
+      await folders().finishRemovals(NONE, STAYS)
+      expect(logged).toEqual(said)
+      expect([there('claude'), listed('claude', account.home), store.removedFolders(), readdirSync(dirname(record))]).toEqual([[], false, [], []])
+      const next = await folders().make('claude', 'next')
+      expect(next).toMatchObject({ account: { home: join(places('claude'), '2') } })
+    }, SLOW)
+  })
 
   // A link put in its place: beside it, still in Harness's folder, it is one Harness made; elsewhere, it is the person's now.
   it.each<[string, () => string]>([['beside it', () => join(places('claude'), 'moved')], ['elsewhere', () => join(root, 'moved')]])(
