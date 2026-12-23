@@ -5229,11 +5229,16 @@ describe('a message the app gave an id', () => {
 
     it.each<[string, Parameters<typeof session>[0], string, Partial<SessionInputDeps>, unknown[]]>([
       ['its menu is open', 'codex', '/model', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
+      ['its menu is open below an empty box', 'agy', '/model', { capture: async () => agyScreen('model-picker-1.6.3-110x32') }, ['ambiguous', NOT_CONFIRMED]],
       ['a view took the box\'s place', 'claude', '/config', { capture: async () => SETTINGS }, ['ambiguous', NOT_CONFIRMED]],
       ['it left a screen that shows no box', 'commandcode', '/model', { capture: async () => 'Pick a model' }, ['ambiguous', NOT_CONFIRMED]],
       ['a plugin\'s, with words after it', 'codex', '/my-plugin:check_all the build', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
-    ])('whose Enter went in is sent, and counted as before: %s', async (_how, engine, content, over, counted) => {
-      expect(await run(engine, content, over)).toEqual([['sent'], counted])
+    ])('whose Enter went in is sent, and counted as before; no other word is said, and it is not kept as left in the box: %s', async (_how, engine, content, over, counted) => {
+      const onError = vi.fn(), keep = vi.fn()
+      const left = { look: vi.fn(), has: () => false, keep, stop: vi.fn(), back: vi.fn(), turnStarted: async () => {}, stopped: () => false, entered: () => false, forget: vi.fn() }
+      expect(await run(engine, content, { ...over, onError, left })).toEqual([['sent'], counted])
+      expect(onError).not.toHaveBeenCalled()
+      expect(keep).not.toHaveBeenCalled()
     })
 
     it('typed into a running turn it is told so once', async () => {

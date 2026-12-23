@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
@@ -953,6 +954,24 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     await pass(2_000)
     expect(next.told().slice(1)).toEqual([['sent']])
     r.done()
+  })
+
+  // On a real agy its list stayed open, as asked, and 10 s later the app was told that it could not be confirmed.
+  it('agy opens the list a slash command asks for: it is sent, and the next is refused only while the list is open', async () => {
+    const r = build('agy')
+    r.t.began = () => { r.t.dialog = readFileSync(new URL('../engines/agy/__fixtures__/model-picker-1.6.3-110x32.txt', import.meta.url), 'utf8') }
+    const command = await r.ask('/model')
+    await pass(60_000)
+    expect(command.told()).toEqual([['sent']])
+    expect(r.said).toEqual([])
+    const next = await r.ask('go on')
+    await pass(20_000)
+    expect(next.told()).toEqual([['refused', messageHoldText('agy', 'prompt_hidden')]])
+    expect(r.t).toMatchObject({ box: '', sent: ['/model'], keys: [] })
+    Object.assign(r.t, { dialog: null, began: undefined })
+    await r.ask('go on')
+    expect(r.t).toMatchObject({ sent: ['/model', 'go on'], keys: [] })
+    r.input.forget('a1'); r.deviceInput.forget('a1')
   })
 
   // A capture can fail once, around a re-attach say. With nothing left there these waited; behind a teammate's words each was lost.
