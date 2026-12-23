@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { boundaryChanged } from '../../lib/transcriptBoundary.js'
 import { scanRecordsBackward } from '../../lib/transcriptTail.js'
-import { claudeRestartArgs, READ_BYTES, RECORD_BYTES } from './restartProfile.js'
+import { READ_BYTES, RECORD_BYTES } from '../worker/restartProtocol.js'
+import { claudeRestartArgs } from './restartProfile.js'
 
 type Rec = Record<string, any>
 const SID = '7c6e2f10-6038-4000-8000-000000000001'

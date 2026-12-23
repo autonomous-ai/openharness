@@ -19,15 +19,9 @@ import { scanRecordsBackward } from '../../lib/transcriptTail.js'
 import { storedLaunchModel } from '../../lib/launchModel.js'
 import { transcriptStat } from '../kit/transcriptOpen.js'
 import { flattenContent, record, text, versionAtLeast } from '../kit/runtime.js'
-import type { RestartAnswer, RestartAsk } from '../worker/restartProtocol.js'
+import { READ_BYTES, RECORD_BYTES, type RestartAnswer, type RestartAsk } from '../worker/restartProtocol.js'
 import { CLAUDE_ULTRACODE_MIN_VERSION, normalizeClaudeDisplay } from './runtimeProfile.js'
 
-/** How far back from the end the walk reads. This Mac's agents' files were 0.2 to 250 MB, most over 88 MB, so a file over
- *  the bound is decided by its newest part rather than passing nothing. 256 MiB walked in about 430 ms (Mac Studio, warm). */
-export const READ_BYTES = 256 * 1024 * 1024
-/** A record longer than this is passed over unread: a command's output or a reply is a few hundred bytes, and a long tool
- *  result holds nothing this reads. So a walk holds at most about 2 MiB. */
-export const RECORD_BYTES = 1024 * 1024
 /** Outputs kept aside until their command is met. Claude Code writes the command just before its output, so a real one
  *  waits one record; what stays longer is a prompt with an output's words, and the longest-waiting goes first. */
 const PENDING_OUTPUTS = 8
