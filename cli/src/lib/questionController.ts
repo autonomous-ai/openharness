@@ -1257,7 +1257,7 @@ export class QuestionWatcher {
   private rekey(from: string, to: string): void {
     this.unwatch(from)
     this.unread.delete(from)
-    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered] as Map<string, unknown>[]) {
+    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered, this.wholeDialog] as Map<string, unknown>[]) {
       const value = held.get(from)
       held.delete(from)
       if (value !== undefined) held.set(to, value)
@@ -1881,10 +1881,16 @@ export class QuestionWatcher {
     if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
-    if (this.last.get(sessionId) === fingerprint) return
-    // The same dialog, its command no longer known whole: the engine's record couldn't be read this once. The card stays; an
-    // answer reads both again before a key is typed.
-    if (view.whole === false && view.dialog && this.lastId.has(sessionId) && this.wholeDialog.get(sessionId) === view.dialog) return
+    if (this.last.get(sessionId) === fingerprint) {
+      if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
+      return
+    }
+    // The same dialog, its command no longer known whole: the engine's record may not have been readable this once, so the
+    // card stays for one read (an answer reads both again before a key is typed). The next one that can't say so is announced.
+    if (view.whole === false && view.dialog && this.last.has(sessionId) && this.wholeDialog.get(sessionId) === view.dialog) {
+      this.wholeDialog.delete(sessionId)
+      return
+    }
     const seen = this.last.has(sessionId)
     this.last.set(sessionId, fingerprint)
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
@@ -1944,6 +1950,7 @@ export class QuestionWatcher {
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
     // Not a question: no answer may keep its id by words.
     this.lastWords.delete(sessionId)
+    this.wholeDialog.delete(sessionId)
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
     this.deps.onDialog?.(sessionId, requestId, dialog)
