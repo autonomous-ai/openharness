@@ -412,15 +412,33 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         _terminal.buffer.createAnchorFromOffset(fromPosition),
       );
     } else {
-      var toPosition = getCellOffset(to);
-      if (toPosition.x >= fromPosition.x) {
-        toPosition = CellOffset(toPosition.x + 1, toPosition.y);
-      }
-      _controller.setSelection(
-        _terminal.buffer.createAnchorFromOffset(fromPosition),
-        _terminal.buffer.createAnchorFromOffset(toPosition),
-      );
+      selectCells(fromPosition, getCellOffset(to));
     }
+  }
+
+  /// Selects every cell from [a] to [b], both included, whichever comes first
+  /// in reading order. A wide character at either end is taken whole.
+  ///
+  /// The base is the first cell and the extent the cell after the last (it
+  /// may be `viewWidth`). Comparing columns alone, as upstream did, lost the
+  /// end letter of a drag that went down and left or up (#6035).
+  void selectCells(CellOffset a, CellOffset b) {
+    final (first, last) = a.isBeforeOrSame(b) ? (a, b) : (b, a);
+    final lines = _terminal.buffer.lines;
+    final firstLine = lines[first.y];
+    final lastLine = lines[last.y];
+    // A wide character's second half holds no character of its own.
+    final begin = first.x > 0 && firstLine.getWidth(first.x - 1) == 2
+        ? CellOffset(first.x - 1, first.y)
+        : first;
+    final end = CellOffset(
+      last.x + (lastLine.getWidth(last.x) == 2 ? 2 : 1),
+      last.y,
+    );
+    _controller.setSelection(
+      _terminal.buffer.createAnchorFromOffset(begin),
+      _terminal.buffer.createAnchorFromOffset(end),
+    );
   }
 
   /// Send a mouse event at [offset] with [button] being currently in [buttonState].
