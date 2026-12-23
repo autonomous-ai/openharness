@@ -191,9 +191,9 @@ export function createLabels(deps: LabelDeps): {
     const whose = (identity: Identity | null): Parameters<typeof nextAccount>[0] | { error: string } => {
       if (!identity) return { key: null, model: null }
       if (identity.state === 'apiKey') return { error: 'NO_ACCOUNTS' }
-      // Signed out, it is still the account the agent runs on.
+      // Signed out, it is still the account the agent runs on. Nobody ever read signed in there: it has no login to leave (#6005).
       const key = identity.state === 'in' ? identity.key : leaves!.account.key
-      return key === null ? { error: 'BUSY' } : { key, model: leaves!.model }
+      return key === null && identity.state !== 'out' ? { error: 'BUSY' } : { key, model: leaves!.model, on: leaves!.account.id }
     }
     const afresh = async () => {
       await deps.renew()
