@@ -66,13 +66,18 @@ A message sent before the Stop and typed nowhere yet (in its checks, waiting for
 whether or not the Stop's key goes in: the person's goes back to the app's box, a teammate's to its mailbox (#6050).
 
 **A teammate's words at a Stop** (#6050). Typed into a running turn, they may still be in the engine's queue, which a Stop
-puts back in the box (Antigravity; Codex, once its menu is answered). Nobody took them back, so they are kept too. What
-becomes of one whose Enter the Stop held back is each engine's own (Antigravity puts its queue in its place, Codex clears
-it, Claude Code leaves it there), so the box is read once the Stop's key is in, for about a second, three while it does
-not say: not there, it was never sent and goes back to its mailbox; still there, or the box not read, it is kept. Nothing
-is sent until a message comes, whoever it is from: they go first, on their own, and it after them. While a dialog is open
-or the screen cannot be read, that message is refused with the reason, as with nothing kept, and they stay. Another teammate's message never waits behind words that only the person can send or
-clear: it goes back to its mailbox. The person's own words, a program's `harness reply` included, stay stopped.
+puts back in the box (Antigravity, and Codex, which is pressed Ctrl-C while messages wait). Nobody took them back, so they
+are kept too. What becomes of one whose Enter the Stop held back is each engine's own (Antigravity puts its queue in its
+place, Claude Code and Codex leave it there), so the box is read once the Stop's key is in, for about a second, three while
+it does not say: not there, it was never sent and goes back to its mailbox; still there, or the box not read, it is kept.
+Nothing is sent until a message comes, whoever it is from: they go first, on their own, and it after them. While a dialog is
+open or the screen cannot be read, that message is refused with the reason, as with nothing kept, and they stay. Another
+teammate's message never waits behind words that only the person can send or clear: it goes back to its mailbox. The
+person's own words, a program's `harness reply` included, stay stopped.
+
+A Stop may stop nothing: on Codex with nothing going on, with messages waiting and words in the box, or with its screen not
+read (#6069), and on any engine whose terminal refuses its key. Nothing moved then, so what the engine queued stays there,
+for a later Stop to find, and a teammate's words alone in the box are kept in the same way, to go first.
 
 **Dropping one.** Clear the box in the terminal, or Stop. Once typed, a message is not taken back with Cancel, on the dial's
 route as on the app's: its words are in the box already.
