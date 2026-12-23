@@ -343,4 +343,6 @@ export function cloudTurn(messages: ReadonlyArray<{ from?: unknown; text?: unkno
  *  as for one with no name. Only for what is read: a name is matched and addressed as it was sent. */
 export const shownName = (name: string | null | undefined, id: string): string => shownOneLine(name ?? '') || id.slice(0, 8)
 
+/** [value] at most [max] long, its end an ellipsis when cut. The cut never splits a surrogate pair (`cutText`): half of
+ *  one is no text. */
 export const clip = (value: string, max: number): string => (value.length > max ? `${cutText(value, max - 1)}…` : value)

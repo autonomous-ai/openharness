@@ -6,12 +6,12 @@
  * - Claude Code at its trust screen (`trustPrompt`): trusted in the pane, its SessionStart binds it.
  * - Codex at its update screen (`updateAvailable`): skipped in the pane, its session starts and binds.
  */
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
-import { CLI_ROOT, IsolatedDaemon, until } from './harness/daemon.js'
+import { IsolatedDaemon, until } from './harness/daemon.js'
+import { updateWaiting } from './harness/updateWaiting.js'
 
 type Engine = 'claude' | 'codex'
 
@@ -28,15 +28,6 @@ const RUNG_MS = 30_000
 const rows = async (client: LocalClient): Promise<Array<Record<string, any>>> =>
   (await client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents
 const row = async (client: LocalClient, agentId: string) => (await rows(client)).find((agent) => agent.id === agentId)
-
-/** The fake Codex as a newer release is out: it asks whether to update before its session starts. */
-function updateWaiting(d: IsolatedDaemon): void {
-  const module = pathToFileURL(join(CLI_ROOT, 'e2e', 'harness', 'fakeEngine.mjs')).href
-  const wrapper = join(d.root, 'bin', 'codex')
-  const config = { ...d.engineConfig, updateAvailable: '0.999.0' }
-  writeFileSync(`${wrapper}.new`, `#!${process.execPath}\nimport(${JSON.stringify(module)}).then((m) => m.run("codex", ${JSON.stringify(config)}))\n`, { mode: 0o755 })
-  renameSync(`${wrapper}.new`, wrapper)
-}
 
 describe('a launch screen in a Harness pane', () => {
   let daemon: IsolatedDaemon | undefined

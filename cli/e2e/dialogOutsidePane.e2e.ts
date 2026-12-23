@@ -6,22 +6,26 @@
  * - At its trust dialog: one row in the dialog's fixed line and one ring, its count, read again at the next look with no
  *   second ring; answered in the pane, its SessionStart lists it and the row goes.
  * - A hooked idle Claude Code beside one at its dialog: the look reads the one at its dialog alone.
+ * - Codex at its update prompt, in a Harness pane and in the person's own tmux (#6016): the window is told, and no dial has
+ *   a row, one plugged in again meanwhile neither; the trust prompt that follows it rings from both.
  * The dialog look runs after each open scan of an attached dial (its attach, then every 60 s): a test that wants one waits
  * for it. Its line says what it found and read, in fixed words, which this file reads for the look's bounds. None of the
  * screen's words reach a dial's frame or the daemon's log.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { dialogLine } from '../src/cable/dialogLines.js'
 import { agentPlaceName, UNKNOWN_APP } from '../src/cable/hosts/hostDetect.js'
 import { DIAL_USAGE_FILE } from '../src/lib/dialUsageContract.js'
+import { LocalClient, payloadOf } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { Desk } from './harness/desk.js'
 import { acrossDays } from './harness/dialUsageDays.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
 import type { DialMessage, FakeDial } from './harness/fakeDial.js'
 import { InOwnTmux } from './harness/ownTmux.js'
+import { updateWaiting } from './harness/updateWaiting.js'
 
 type Engine = 'claude' | 'codex'
 type Row = Record<string, unknown>
@@ -99,8 +103,8 @@ describe('a startup dialog outside a pane', () => {
     return d
   }
   /** A dial that says `needs`, welcomed and given its first list, which comes after the attach's open scan. */
-  const plugged = async (): Promise<FakeDial> => {
-    const dial = await desk!.plug('E2E-A', 'e2:e0:00:00:00:2a', ROUND)
+  const plugged = async (serial = 'E2E-A', mac = 'e2:e0:00:00:00:2a'): Promise<FakeDial> => {
+    const dial = await desk!.plug(serial, mac, ROUND)
     await dial.next((m) => m.t === 'welcome', SEEN_MS, 'a welcome')
     await dial.next((m) => m.t === 'agents.end', SEEN_MS, 'the first list')
     return dial
@@ -157,6 +161,47 @@ describe('a startup dialog outside a pane', () => {
     expect(rings(dial, row.id)).toBe(1)
     expect(counted(d, 'dial_needs_dialog_trust')).toBe(1)
     keptInside(d, dial, MARKER[engine])
+  }, 300_000)
+
+  it('Codex at its update prompt, in a Harness pane and in a person\'s own tmux, is on no dial, one plugged in again neither, while the window is told; the trust prompt after it rings from both (#6016)', async () => {
+    const d = await fresh()
+    updateWaiting(d)
+    const dial = await plugged()
+    await plugged('E2E-B', 'e2:e0:00:00:00:2b')
+    const window = await LocalClient.connect(d, { machineId: ME.machineId })
+    try {
+      const cwd = join(d.projectsDir, 'in-harness')
+      mkdirSync(cwd, { recursive: true })
+      const created = await window.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
+      expect(created.error, JSON.stringify(created)).toBeUndefined()
+      const agentId = String(created.agent.id)
+      const told = await window.waitFor((frame) => frame.type === 'commander_question' && frame.agentId === agentId, LOOK_MS, 'the window told')
+      expect(payloadOf(told)).toMatchObject({ dialog: 'update', line: dialogLine('update') })
+      const own = await InOwnTmux.atDialog(d, 'person', 'in-own-tmux', 'codex')
+      await until('a look that read it at its prompt', () => looks(d).some((look) => look.found > 0) || null, LOOK_MS, 200)
+
+      // Plugged in again while both wait: its first list has none either.
+      await desk!.unplug('E2E-B')
+      const again = await plugged('E2E-B', 'e2:e0:00:00:00:2b')
+      await again.next((m) => m.t === 'needs', SEEN_MS, 'its rows')
+      for (const each of [dial, again]) {
+        expect(each.messages.filter((m) => m.t === 'needs' && rowsOf(m).length > 0)).toEqual([])
+        expect(each.messages.filter((m) => m.t === 'question')).toEqual([])
+      }
+
+      // Skipped in each pane, Codex asks to trust the folder: another dialog, which rings.
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list', { includeStopped: true }, 30_000)
+      const pane = String(agents.find((agent) => agent.id === agentId)?.tmuxPane)
+      for (const each of [pane, own]) await d.tmux.run('send-keys', '-t', each, 'Escape')
+      const both = await dial.next((m) => m.t === 'needs' && rowsOf(m).length === 2, LOOK_MS, 'both trust rows')
+      expect(rowsOf(both).map(({ text, engine }) => [text, engine])).toEqual([[LINE, 'codex'], [LINE, 'codex']])
+      expect(rowsOf(both).map((each) => each.agentId)).toContain(agentId)
+      for (const { id } of rowsOf(both)) expect(rings(dial, id)).toBe(1)
+      expect(counted(d, 'dial_needs_dialog_update')).toBe(0)
+      keptInside(d, dial, 'Update available', MARKER.codex)
+    } finally {
+      window.close()
+    }
   }, 300_000)
 
   it('a hooked idle Claude Code in a person\'s own tmux is never read: the look reads the one at its dialog beside it alone', async () => {
