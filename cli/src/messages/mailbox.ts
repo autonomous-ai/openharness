@@ -119,7 +119,7 @@ const WAITING: Readonly<Record<string, DeliveryCode>> = {
   [TERMINAL_LEASE_REFUSED]: 'PANE_LEASE',
 }
 /** The codes the core holds a delivery by as it refuses a typed attempt, and the next waits (#5747). */
-const HELD: ReadonlySet<string> = new Set([...Object.values(WAITING), 'AGENT_IN_TURN', 'NO_TOOL_CALL', 'PANE_NOT_READY'])
+const HELD: ReadonlySet<string> = new Set([...Object.values(WAITING), 'AGENT_IN_TURN', 'NO_TOOL_CALL', 'PANE_NOT_READY', 'PROMPT_UNREAD'])
 /** A held delivery's log lines: the engine, the code its last line named and when, and the newest code. It is held
  *  since its own `heldAt`, which is kept with it through a restart. */
 interface Hold { engine: string; logged: string; loggedAt: number; newest: string }
@@ -295,8 +295,8 @@ export class Mailbox {
   }
 
   /**
-   * A pane that does not read as ready for a typed message: a working agent's (`idleReason`), unless the
-   * core says its turn is closed. Then no tool call may come before the agent runs again: an idle target's messages
+   * A pane that does not read as ready for a typed message: a working agent's, unless the core says its turn is closed
+   * (`idleReason`). Then no tool call may come before the agent runs again: an idle target's messages
    * read "arrives at its next tool call" for 10-12 hours on one reporter's computer (#5747). Told once the core answers,
    * and only while that refusal is still the delivery's last word: no later attempt began, nothing ended it, and no other
    * reason came meanwhile (its tab let go of it). [held]: the refusal is the core's hold, logged (`report`).
@@ -305,7 +305,7 @@ export class Mailbox {
     const { tries, reason } = delivery
     void this.turnClosed(delivery.agentId).then((closed) => {
       if (delivery.state !== 'queued' || delivery.attempt || delivery.tries !== tries || delivery.reason !== reason) return
-      this.report(delivery, why(closed ? 'PANE_NOT_READY' : this.idleReason(delivery)), held)
+      this.report(delivery, why(this.idleReason(delivery, closed)), held)
       this.save()
     })
     this.save()
@@ -457,10 +457,12 @@ export class Mailbox {
   }
 
   /** Why a message waits for a working agent: its next tool call, until that has not come for a long while; its turn's end
-   *  where its engine has no messages hook, however long that is (#6050). */
-  private idleReason(delivery: LocalDelivery): DeliveryCode {
+   *  where its engine has no messages hook, however long that is (#6050). With its turn known to be [closed], its next run,
+   *  whose hook takes the message, or without that hook its reading its messages. */
+  private idleReason(delivery: LocalDelivery, closed = false): DeliveryCode {
     const engine = this.deps.agent(delivery.agentId)?.engine
-    if (engine !== undefined && !takesAtToolCall(engine)) return 'AGENT_IN_TURN'
+    if (engine !== undefined && !takesAtToolCall(engine)) return closed ? 'PROMPT_UNREAD' : 'AGENT_IN_TURN'
+    if (closed) return 'PANE_NOT_READY'
     return this.now() - delivery.at >= HOOKLESS_MS ? 'NO_TOOL_CALL' : 'AGENT_WORKING'
   }
 

@@ -67,6 +67,7 @@ const CODE_OF = {
   is_owner_leave: 'IS_OWNER', too_large_for_tab: 'TOO_LARGE', computer_no_answer: 'UNCONFIRMED',
   computer_not_in_tab: 'NOT_IN_TAB', own_refused: 'REFUSED', delivery_expired: 'EXPIRED',
   delivery_working: 'AGENT_WORKING', delivery_in_turn: 'AGENT_IN_TURN', delivery_pane_not_ready: 'PANE_NOT_READY',
+  delivery_prompt_unread: 'PROMPT_UNREAD',
   delivery_no_tool_call: 'NO_TOOL_CALL', delivery_news: 'NEWS_WAITS', delivery_news_until_read: 'NEWS_UNTIL_READ', delivery_draft: 'PANE_DRAFT',
   delivery_dialog: 'PANE_DIALOG', delivery_pane_unavailable: 'PANE_UNAVAILABLE', delivery_write_waiting: 'PANE_WRITE_WAITING',
   delivery_withheld: 'ENTER_WITHHELD', delivery_unconfirmed: 'PANE_UNCONFIRMED', delivery_lease: 'PANE_LEASE', delivery_stopped: 'STOPPED',
@@ -100,6 +101,8 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   // Its pane does not read as ready for a typed message while the core says its turn is closed: the next tool call that
   // working's line promises may never come (#5747).
   delivery_pane_not_ready: "idle, but its pane isn't ready: arrives when it next runs",
+  // The same for an engine with no messages hook: running again takes nothing, only its reading them does (#6050).
+  delivery_prompt_unread: "idle, but its prompt can't be read: arrives when it reads its messages",
   delivery_no_tool_call: 'working, and no tool call has taken it: it may have started before Agent Messages. It reads its messages with `harness send`; restarting it gives it them at once',
   delivery_news: 'news: arrives at its next tool call, or when it reads its messages; it starts no turn',
   delivery_news_until_read: 'news: arrives when it reads its messages; it starts no turn',
@@ -370,6 +373,7 @@ export function kindOfCode(code: string): MessageLineKind {
  *  too: no receiving computer sends either, and pushed by one they would tell the person a false thing about their own
  *  disk or their own request; only an old status saved before the mark loses its line. */
 export const DELIVERY_CODES = ['EXPIRED', 'FILE_EXPIRED', 'NOT_IN_TAB', 'TOO_LARGE', 'FILE_CORRUPT', 'AGENT_WORKING', 'AGENT_IN_TURN', 'PANE_NOT_READY',
+  'PROMPT_UNREAD',
   'NO_TOOL_CALL', 'NEWS_WAITS', 'NEWS_UNTIL_READ', 'PANE_DRAFT', 'PANE_DIALOG', 'PANE_UNAVAILABLE', 'PANE_WRITE_WAITING', 'ENTER_WITHHELD', 'PANE_UNCONFIRMED', 'PANE_LEASE',
   'STOPPED', 'OFF_THERE', 'OFF_HELD', 'OFF_ENDED', 'NO_TAB', 'NO_TAB_HELD', 'NO_TAB_ENDED'] as const
 export type DeliveryCode = typeof DELIVERY_CODES[number]
@@ -379,6 +383,7 @@ export type DeliveryCode = typeof DELIVERY_CODES[number]
 const DELIVERY_KIND_OF_CODE: Readonly<Record<DeliveryCode, MessageLineKind>> = {
   EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
   FILE_CORRUPT: 'FILE_CORRUPT', AGENT_WORKING: 'delivery_working', AGENT_IN_TURN: 'delivery_in_turn', PANE_NOT_READY: 'delivery_pane_not_ready',
+  PROMPT_UNREAD: 'delivery_prompt_unread',
   NO_TOOL_CALL: 'delivery_no_tool_call', NEWS_WAITS: 'delivery_news', NEWS_UNTIL_READ: 'delivery_news_until_read',
   PANE_DRAFT: 'delivery_draft', PANE_DIALOG: 'delivery_dialog', PANE_UNAVAILABLE: 'delivery_pane_unavailable',
   PANE_WRITE_WAITING: 'delivery_write_waiting', ENTER_WITHHELD: 'delivery_withheld', PANE_UNCONFIRMED: 'delivery_unconfirmed',

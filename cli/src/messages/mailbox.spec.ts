@@ -975,6 +975,8 @@ describe('a held delivery is logged on the computer it waits on (#5747)', () => 
 describe('an agent whose engine has no messages hook (#6050)', () => {
   const IN_TURN = { state: 'queued', reason: 'working: arrives when its turn ends', code: 'AGENT_IN_TURN' }
   const WORKING = { state: 'queued', reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' }
+  const UNREAD = { state: 'queued', reason: "idle, but its prompt can't be read: arrives when it reads its messages", code: 'PROMPT_UNREAD' }
+  const NOT_READY = { state: 'queued', reason: "idle, but its pane isn't ready: arrives when it next runs", code: 'PANE_NOT_READY' }
   const at = (engine: string, over: Partial<MailboxDeps> = {}) => {
     const t = setup(over)
     t.setAgent({ pane: '%3', session: 's1', available: true, engine })
@@ -1025,18 +1027,42 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
     }
   })
 
-  it('its turn known to be closed, its pane is what is not ready; the core\'s other reasons stay', async () => {
-    const t = at('agy', { turnClosed: async () => true })
+  it.each(['agy', 'copilot'])('%s, its turn known to be closed: arrives when it reads its messages, however long it waits; the core\'s other reasons stay', async (engine) => {
+    // No run of its own takes it: "arrives when it next runs" is the messages hook's promise.
+    const lines: string[] = []
+    const t = at(engine, { turnClosed: async () => true, log: (line) => { lines.push(line) } })
     const delivery = t.accept()
     t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
     await settled()
-    expect(last(t)).toEqual({ state: 'queued', reason: deliveryLine('PANE_NOT_READY'), code: 'PANE_NOT_READY' })
+    expect(last(t)).toEqual(UNREAD)
+    expect(lines).toEqual([`[agent-messages] held · PROMPT_UNREAD · engine=${engine}`])
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(UNREAD)
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(UNREAD)
     for (const [refusal, code] of [['team_waiting_draft', 'PANE_DRAFT'], ['team_waiting_user', 'PANE_DIALOG']] as const) {
       t.tick(MAX_BACKOFF_MS)
       t.mailbox.pump()
       t.event(delivery.attempt!.id, 'rejected', refusal)
       expect(last(t)).toEqual({ state: 'queued', reason: deliveryLine(code), code })
     }
+  })
+
+  it.each(['claude', 'codex'])('%s, its turn known to be closed, keeps its words: arrives when it next runs', async (engine) => {
+    const t = at(engine, { turnClosed: async () => true })
+    t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(NOT_READY)
+  })
+
+  it('an agent gone before the core answers has no engine to tell by: its pane is not ready', async () => {
+    const t = at('agy', { turnClosed: async () => true })
+    t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+    t.setAgent(null)
+    await settled()
+    expect(last(t)).toEqual(NOT_READY)
   })
 
   it('news to it arrives only as it reads its messages, and is never typed', () => {
