@@ -12969,9 +12969,34 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           const { id } = menuRow()!
           expect(host().needsPick(id, 'upgrade')).toBe(true)
           await vi.advanceTimersByTimeAsync(0)
-          expect(menuRow()).toMatchObject({ id, text: 'Upgrade on your computer.' })
+          expect(menuRow()).toMatchObject({ id, text: 'Choose on your computer.' })
           expect([core.questions.answerReviewed, core.questions.answer, core.turns.send].map((fn) => vi.mocked(fn).mock.calls)).toEqual([[], [], []])
           expect(menuLines()).toEqual(['[device] limit menu · upgrade'])
+        })
+
+        // #6018: Claude Code 2.1.357 ends the menu in another row. Its card's last choice says what that row says, and a
+        // pick of it spends nothing from the dial: it sends the person to the computer, as Upgrade does.
+        it.each<[string, string, string]>([
+          ['usage credits', 'Switch to usage credits', 'Use credits'],
+          ['funds for usage credits', 'Add funds to continue with usage credits', 'Add funds'],
+        ])('the menu of %s: its last choice in its row\'s meaning, which answers nothing; stop answers its first row', async (_, last, label) => {
+          const core = bound()
+          vi.mocked(core.questions.answerReviewed).mockResolvedValue(true)
+          const { port } = withNeeds({ core })
+          const MENU = { ...MENU_Q, options: [MENU_Q.options[0], MENU_Q.options[1], last] }
+          port.card(question('m1', [MENU]))
+          const { id, opts } = menuRow()!
+          expect(opts).toEqual([{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: expect.stringMatching(/^Wait, then continue at /) },
+            { key: 'upgrade', label }])
+          expect(host().needsPick(id, 'upgrade')).toBe(true)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(menuRow()).toMatchObject({ id, text: 'Choose on your computer.' })
+          expect([core.questions.answerReviewed, core.questions.answer, core.turns.send].map((fn) => vi.mocked(fn).mock.calls)).toEqual([[], [], []])
+          expect(host().needsPick(id, 'stop')).toBe(true)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(vi.mocked(core.questions.answerReviewed).mock.calls).toEqual([[{ agentId: 'h1', requestId: 'm1', questions: [MENU],
+            answers: { [MENU.key]: 'Stop and wait for limit to reset' }, selections: { [MENU.key]: ['Stop and wait for limit to reset'] } }]])
+          expect(menuLines()).toEqual(['[device] limit menu · upgrade', '[device] limit menu · stop · sent'])
         })
 
         // Drawn after its turn stopped on the limit (#5682), and answered in its pane: the core has it no more.
