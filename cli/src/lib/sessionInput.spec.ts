@@ -3761,28 +3761,194 @@ describe('optional lamp delivery preserves legacy behavior', () => {
   })
 
   // Told how it ended, a delivery awaited after that would be taken for the person's own, its Enter pressed again.
-  it.each(['before', 'as'] as const)('a delivery a Stop settled %s it is written is awaited no more', async (when) => {
+  it.each([['before', 'feature:1'], ['as', 'feature:1'], ['as', 'team:1']] as const)('a delivery a Stop settled %s it is written is awaited no more (%s)', async (when, id) => {
     vi.useFakeTimers()
     const wait = () => { let go!: () => void; const done = new Promise<void>(resolve => { go = resolve }); return { done, go } }
     const checked = wait(), key = wait(), written = wait()
-    const onDelivery = vi.fn(), onError = vi.fn(), keys: string[] = []
+    const onDelivery = vi.fn(), onError = vi.fn(), keys: string[] = [], checks = [checked.done]
+    const write = async () => { await written.done; return true }
     const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-      getSession: () => session('codex'), validateRuntime: async () => true,
-      beforeTeamWrite: async () => { await checked.done; return null },
-      injectTeam: async () => { await written.done; return true }, inject: async () => true,
+      getSession: () => session('codex'), validateRuntime: async () => { await checks.shift(); return true },
+      beforeTeamWrite: async () => null, injectTeam: write, inject: write,
       sendKey: async (_id, pressed) => { keys.push(pressed); if (pressed === 'C-c') await key.done; return true },
-      capture: async () => codexComposer('a team turn'), onError, onDelivery })
-    controller.submit('s1', 'a team turn', 'team:1')
+      capture: async () => codexComposer('a delivery'), onError, onDelivery })
+    controller.submit('s1', 'a delivery', id)
+    if (when === 'as') checked.go()
     await vi.advanceTimersByTimeAsync(1)
     controller.cancel('s1')
     await vi.advanceTimersByTimeAsync(1)
-    for (const step of when === 'before' ? [key, checked, written] : [checked, key, written]) { step.go(); await vi.advanceTimersByTimeAsync(1) }
+    for (const step of [key, checked, written]) { step.go(); await vi.advanceTimersByTimeAsync(1) }
     expect(controller.awaitingConfirmation('s1')).toBe(false)
     await vi.advanceTimersByTimeAsync(60_000)
     expect(keys).toEqual(['C-c'])
     expect(onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'unknown'])
     expect(onError).not.toHaveBeenCalled()
     controller.forget('s1')
+  })
+
+  // Settled at the Stop as if it had been typed, its mailbox refused the write that had typed nothing yet, and it was lost,
+  // its sender sent to look at a pane that held nothing (a real agy, a Stop 0.1 s after the send, #6050).
+  describe('a teammate\'s message a Stop meets on its way', () => {
+    type Step = 'process' | 'look' | 'write' | 'key'
+    const refused = (reason: string): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason })
+    /** Its checks (the process, the look at the pane), its writes and the Stop's key: one in [held] ends once [go] says so.
+     *  [writes]: what each write answers, the last one again. */
+    const meet = (held: Step[], ...writes: Array<boolean | TerminalActionResult>) => {
+      vi.useFakeTimers()
+      const gate = () => { let open!: () => void; const done = new Promise<void>(resolve => { open = resolve }); return { done, open } }
+      const gates = new Map(held.map(step => [step, gate()] as const))
+      const t = { running: true, hold: null as string | null, asked: [] as string[], onError: vi.fn(), onDelivery: vi.fn() }
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      let checks = 0
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session('codex'),
+        // The Stop checks the process too, and never waits here.
+        validateRuntime: async () => { if (checks++) return true; await gates.get('process')?.done; return t.running },
+        beforeTeamWrite: async () => { await gates.get('look')?.done; return t.hold },
+        injectTeam: async (_id, text) => { t.asked.push(text); await gates.get('write')?.done; return (writes.length > 1 ? writes.shift() : writes[0]) ?? true },
+        inject: async () => true, capture: async () => codexComposer(''), onError: t.onError, onDelivery: t.onDelivery,
+        sendKey: async (_id, key) => { if (key === 'C-c') await gates.get('key')?.done; return true } })
+      const tick = (ms = 1) => vi.advanceTimersByTimeAsync(ms)
+      return { ...t, controller, tick,
+        answer: (next: Partial<Pick<typeof t, 'running' | 'hold'>>) => { Object.assign(t, next) },
+        send: async (id = 'team:1') => { controller.submit('s1', id, id); await tick() },
+        stop: async () => { controller.cancel('s1'); await tick() },
+        go: async (step: Step) => { gates.get(step)!.open(); await tick() },
+        events: (id = 'team:1') => t.onDelivery.mock.calls.map(([event]) => event).filter(event => event.deliveryId === id)
+          .map(event => event.reason ? `${event.state} ${event.reason}` : event.state),
+        logged: () => warn.mock.calls.map(([line]) => String(line)).filter(line => line.includes('a Stop came first')) }
+    }
+    afterEach(() => vi.restoreAllMocks())
+
+    it.each(['process', 'look'] as const)('in its checks (%s): it goes on once the key is in, typed and said as any other', async (step) => {
+      const t = meet([step])
+      await t.send()
+      await t.stop()
+      await t.go(step)
+      expect(t.asked).toEqual(['team:1'])
+      t.controller.onTurnStarted('s1', 'team:1')
+      expect(t.events()).toEqual(['queued', 'delivered', 'started'])
+      t.controller.forget('s1')
+    })
+
+    // Typed ahead of that key, it could be cleared from the box unread.
+    it.each(['process', 'look'] as const)('in its checks (%s), its key still on its way as they end: it is not typed, and goes back; the next is typed after the key', async (step) => {
+      const t = meet([step, 'key'])
+      await t.send()
+      await t.send('team:2')
+      await t.stop()
+      await t.go(step)
+      expect(t.events()).toEqual(['queued', 'rejected team_waiting_control'])
+      expect(t.logged()).toHaveLength(1)
+      await t.tick(1_000)
+      expect(t.asked).toEqual([])
+      await t.go('key')
+      await t.tick(250)
+      expect(t.asked).toEqual(['team:2'])
+      expect(t.events('team:2')).toEqual(['queued', 'delivered'])
+      expect(t.events()).toHaveLength(2)
+      t.controller.forget('s1')
+    })
+
+    it.each<[string, Step, string]>([
+      ['its look at the pane', 'look', 'team_waiting_draft'],
+      ['its write', 'write', 'team_waiting_user'],
+    ])('and that %s refuses then: it goes back with that reason, logged, and nobody is told', async (_what, step, reason) => {
+      const t = meet([step], refused(reason))
+      await t.send()
+      await t.stop()
+      if (step === 'look') t.answer({ hold: reason })
+      await t.go(step)
+      expect(t.events()).toEqual(['queued', `rejected ${reason}`])
+      expect(t.logged()).toEqual([expect.stringContaining(reason)])
+      expect(t.onError).not.toHaveBeenCalled()
+      t.controller.forget('s1')
+    })
+
+    it('in its checks, its process gone since: it goes back', async () => {
+      const t = meet(['process'])
+      await t.send()
+      await t.stop()
+      t.answer({ running: false })
+      await t.go('process')
+      expect(t.events()).toEqual(['queued', 'rejected runtime_gone_pre_paste'])
+      expect(t.asked).toEqual([])
+      t.controller.forget('s1')
+    })
+
+    describe('as it waits for the pane\'s lease', () => {
+      const unleased = refused(TERMINAL_LEASE_REFUSED)
+
+      it('it is typed once it has it, and said as any other', async () => {
+        const t = meet([], unleased, unleased, true)
+        await t.send()
+        await t.stop()
+        await t.tick(500)
+        expect(t.asked).toHaveLength(3)
+        t.controller.onTurnStarted('s1', 'team:1')
+        expect(t.events()).toEqual(['queued', 'delivered', 'started'])
+        t.controller.forget('s1')
+      })
+
+      it('it is not asked for again while the key is on its way, and goes back', async () => {
+        const t = meet(['key'], unleased, true)
+        await t.send()
+        await t.stop()
+        await t.tick(250)
+        expect(t.asked).toHaveLength(1)
+        expect(t.events()).toEqual(['queued', 'rejected team_waiting_control'])
+        expect(t.logged()).toHaveLength(1)
+        await t.go('key')
+        t.controller.forget('s1')
+      })
+
+      it.each([['after a Stop', true], ['with no Stop', false]])('it goes back when it never has it, and nobody is told (%s)', async (_when, stop) => {
+        const t = meet([], unleased)
+        await t.send()
+        if (stop) await t.stop()
+        await t.tick(16_000)
+        expect(t.events()).toEqual(['queued', `rejected ${TERMINAL_LEASE_REFUSED}`])
+        expect(t.onError).not.toHaveBeenCalled()
+        t.controller.forget('s1')
+      })
+    })
+
+    // Its write may have typed it ahead of the key: that is as it was.
+    it.each<[string, boolean | TerminalActionResult]>([
+      ['typed', true], ['typed or not', false], ['perhaps typed', { state: 'unknown', dispatch: 'possibly_executed', reason: 'timeout' }],
+      ['typed, its Enter not pressed', { state: 'unknown', dispatch: 'possibly_executed', reason: 'enter_withheld:permission_open' }],
+    ])('%s by its write as the key went in, it is over, and never typed again', async (_what, answer) => {
+      const t = meet(['write'], answer)
+      await t.send()
+      await t.stop()
+      await t.go('write')
+      await t.tick(60_000)
+      expect(t.events()).toEqual(['queued', 'unknown cancelled_after_paste'])
+      expect(t.controller.awaitingConfirmation('s1')).toBe(false)
+      t.controller.forget('s1')
+    })
+
+    it.each<[string, Step, string[], (controller: SessionInputController) => void]>([
+      ['a second Stop', 'look', ['queued', 'delivered'], (controller) => controller.cancel('s1')],
+      ['another conversation in the pane', 'look', ['queued', 'delivered'], (controller) => controller.rebound('s1')],
+      ['its mailbox taking it back', 'look', ['queued', 'rejected cancelled'], (controller) => { expect(controller.cancelDelivery('team:1')).toBe(true) }],
+      ['its agent forgotten in its checks', 'look', ['queued', 'rejected agent_gone'], (controller) => controller.forget('s1')],
+      ['its agent forgotten in its write', 'write', ['queued', 'unknown agent_gone'], (controller) => controller.forget('s1')],
+    ])('then %s: it ends once, and what comes next is typed', async (_what, step, events, then) => {
+      const t = meet([step])
+      await t.send()
+      await t.stop()
+      then(t.controller)
+      await t.tick()
+      await t.go(step)
+      await t.tick(1_000)
+      expect(t.events()).toEqual(events)
+      t.controller.onTurnStarted('s1', 'team:1')
+      t.controller.onTurnEnded('s1')
+      await t.send('team:2')
+      expect(t.asked.at(-1)).toBe('team:2')
+      expect(t.events('team:2')).toEqual(['queued', 'delivered'])
+      t.controller.forget('s1')
+    })
   })
 
   it('reports the original legacy cancellation error for a vanished process', async () => {

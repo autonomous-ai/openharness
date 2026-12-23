@@ -119,6 +119,34 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.forget('s1')
   })
 
+  it('a teammate\'s is over at the Stop, and its mailbox cannot take it back from then on', async () => {
+    const t = setup()
+    t.controller.submit('s1', 'first', 'team:1')
+    await pass(1_500)
+    t.controller.cancel('s1')
+    await pass(0)
+    const events = ['queued', 'queued enter_withheld', 'unknown cancelled_after_paste']
+    const said = () => t.onDelivery.mock.calls.map(([event]) => event.reason ? `${event.state} ${event.reason}` : event.state)
+    expect(said()).toEqual(events)
+    expect(t.controller.cancelDelivery('team:1')).toBe(false)
+    await pass(10_000)
+    expect(said()).toEqual(events)
+    t.controller.forget('s1')
+  })
+
+  it('a teammate\'s behind words left there waits on through a Stop, and is delivered once they are gone (#6050)', async () => {
+    const t = setup()
+    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE)).mockResolvedValue(ok)
+    t.controller.submit('s1', 'next', 'team:1')
+    await pass(500)
+    t.controller.cancel('s1')
+    await pass(5_000)
+    expect(t.typed()).toEqual(['next', 'next', 'next'])
+    expect(t.onDelivery.mock.calls.map(([event]) => event.state)).toEqual(['queued', 'delivered'])
+    expect(t.told()).toEqual([])
+    t.controller.forget('s1')
+  })
+
   it('is stopped before the Stop\'s key goes in, so that no look under way sends it meanwhile', async () => {
     const order: string[] = []
     const t = setup({ sendKey: async (_id, key) => { order.push(key); return true } })

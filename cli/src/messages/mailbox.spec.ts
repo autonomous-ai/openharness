@@ -2,10 +2,14 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createInput } from '../core/input.js'
 import { hookContracts } from '../engines/hooks.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 import { PROCESS_ENGINES } from '../engines/types.js'
-import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
+import type { RegisteredSession } from '../lib/registry.js'
+import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { readInlineScreen } from '../testing/inlineScreen.js'
+import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { PaneInbox } from './inbox.js'
 import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOLD_LOG_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, TURN_FRESH_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
 import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
@@ -1119,5 +1123,94 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
     const t = at(engine, { log: (line) => { lines.push(line) } })
     t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
     expect(lines).toEqual([`[agent-messages] held · ${code} · engine=${engine}`])
+  })
+})
+
+// Through the core's whole input path (core/input.ts), into an agent at work. On a real one a Stop 0.1 s after the send lost
+// the message: never typed, nothing logged, and its sender read it delivered, unconfirmed (#6050).
+describe('a Stop while a message is on its way into the pane', () => {
+  type Moment = 'its process is checked' | 'its pane is looked at' | 'the pane\'s lease is refused' | 'it is typed' | 'its Enter is in' | 'it is over'
+  const TEXT = '[m0000001] review 3f2a9c1', rule = '─'.repeat(40)
+  const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+  /** What became of one message with a Stop at [moment], whose key goes in [keyMs] after its own check of the process: the box a
+   *  second later, what the agent read in the half minute after, once its turn was over, and what the sender read. Each check,
+   *  look and paste takes 10 ms. The Ctrl-C puts what the engine queued back in its box, which some engines empty first. */
+  async function stopped(moment: Moment, keyMs: number, clears: boolean) {
+    vi.useFakeTimers()
+    const pane = { box: '', queued: '', working: true, read: [] as string[] }
+    const seen = { checks: 0, looks: 0, asked: 0 }
+    const at = (now: Moment, first: boolean): void => { if (first && now === moment) void input.cancel('api') }
+    const enter = (): void => {
+      if (pane.working) pane.queued = pane.box
+      else if (pane.box) { const read = pane.box; pane.read.push(read); void wait(10).then(() => input.onTurnStarted('api', read)) }
+      pane.box = ''
+    }
+    const session = { agentId: 'api', sessionId: 's1', engine: 'claude' } as RegisteredSession
+    const { input } = createInput({
+      readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => session, byAgent: () => session,
+      terminal: {
+        validateTerminal: async () => { at('its process is checked', seen.checks++ === 0); await wait(10); return true },
+        captureTerminal: async () => {
+          const look = ++seen.looks
+          at('its pane is looked at', look === 1)
+          await wait(10)
+          return ['● Done.', '', rule, `❯ ${pane.box}`, rule, '  ? for shortcuts'].join('\n')
+        },
+        submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions) => {
+          if (moment === 'the pane\'s lease is refused' && seen.asked++ === 0) { at(moment, true); return terminalActionNotStarted(TERMINAL_LEASE_REFUSED) }
+          await wait(10)
+          pane.box += text
+          at('it is typed', true)
+          await wait(10)
+          const why = await options?.beforeEnter?.()
+          if (why) return terminalEnterWithheld(why)
+          enter()
+          at('its Enter is in', true)
+          await wait(300)
+          return ok
+        },
+        keyTerminalAction: async (_id: string, key: string) => {
+          if (key === 'Enter') { enter(); return ok }
+          await wait(keyMs)
+          pane.box = (clears ? '' : pane.box) + pane.queued
+          Object.assign(pane, { queued: '', working: false })
+          return ok
+        },
+        pinTerminalControl: () => () => {},
+      },
+      deliveries: { settled: (event) => { t.mailbox.observe(event); at('it is over', event.reason === 'typed_mid_turn') }, canWrite: (id) => t.mailbox.canWrite(id) },
+      device: () => undefined, clients: { send: vi.fn(), sendCommander: vi.fn() }, agentIdFor: () => 'api', openTurn: async () => [], emit: vi.fn(),
+    })
+    const t = setup({ now: () => Date.now(), deliver: (agentId, text, id) => input.submit(agentId, text, id) })
+    for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {})
+    input.setTurnOpen('api', true)
+    t.accept()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const box = pane.box
+    for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(1_000); t.mailbox.pump() }
+    input.forget('api')
+    return { box, read: pane.read, sender: t.statuses.map(({ state, code }) => code ? `${state} ${code}` : state) }
+  }
+  afterEach(() => vi.restoreAllMocks())
+
+  const WAITS = ['queued PANE_WRITE_WAITING', 'delivered']
+  const UNCONFIRMED = ['delivered PANE_UNCONFIRMED']
+  describe.each([['keeps', false], ['clears', true]] as const)('whose Ctrl-C %s the box', (_what, clears) => {
+    it.each<[Moment, number, { box: string; read: string[]; sender: string[] }]>([
+      ['its process is checked', 5, { box: '', read: [TEXT], sender: ['delivered'] }],
+      ['its process is checked', 200, { box: '', read: [TEXT], sender: WAITS }],
+      ['its pane is looked at', 5, { box: '', read: [TEXT], sender: WAITS }],
+      ['its pane is looked at', 200, { box: '', read: [TEXT], sender: WAITS }],
+      ['the pane\'s lease is refused', 5, { box: '', read: [TEXT], sender: ['delivered'] }],
+      ['the pane\'s lease is refused', 400, { box: '', read: [TEXT], sender: WAITS }],
+      // Typed, it is not sent again: what the box still holds is the person's to send.
+      ['it is typed', 200, { box: clears ? '' : TEXT, read: [], sender: UNCONFIRMED }],
+      ['its Enter is in', 200, { box: TEXT, read: [], sender: UNCONFIRMED }],
+      ['it is over', 200, { box: TEXT, read: [], sender: ['delivered'] }],
+    ])('as %s, its key in after %i ms', async (moment, keyMs, expected) => {
+      expect(await stopped(moment, keyMs, clears)).toEqual(expected)
+    })
   })
 })
