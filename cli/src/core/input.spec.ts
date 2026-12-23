@@ -503,6 +503,21 @@ describe('the session input controller\'s dependencies', () => {
     expect(await wired.inject('a1', 'from the app')).toBe(ok)
   })
 
+  // Refused as a draft before its write, a teammate's message never came to the look that sends those words first (#6050).
+  it('lets a team turn come to its write past a teammate\'s words a Stop put back in the box, and past nothing else there', async () => {
+    const run = deps(), left = new LeftInBox(run.deps), a1 = agents.get('a1')!
+    const wired = sessionInputDeps(run.deps, () => lock([]), left)
+    const box = (text: string) => ['────────────', `❯ ${text}`, '────────────', '  ? for shortcuts', ''].join('\n')
+    run.setPane(box('review 3f2a9c1'))
+    expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBe('team_waiting_draft')
+    left.typed(a1, 'review 3f2a9c1', { stopped: true })
+    expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBe('team_waiting_draft')
+    wired.left!.back(a1, ['review 3f2a9c1'])
+    expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBeNull()
+    run.setPane(null)
+    expect(await wired.beforeTeamWrite!(a1, 'team:1')).toBe('team_waiting_unavailable')
+  })
+
   // #4836: `harness send` to a Claude Code at work was refused here as `team_waiting_idle`, and waited for its next
   // tool call or the turn's end. Claude Code and Codex take typing while a turn runs, as a person's.
   it('writes a team turn into a working Claude Code or Codex with an empty composer at once', async () => {

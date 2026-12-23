@@ -1130,18 +1130,19 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
 // the message: never typed, nothing logged, and its sender read it delivered, unconfirmed (#6050).
 describe('a Stop while a message is on its way into the pane', () => {
   type Moment = 'its process is checked' | 'its pane is looked at' | 'the pane\'s lease is refused' | 'its write reads the pane' | 'it is typed' | 'its Enter is in' | 'it is over'
-  const TEXT = '[m0000001] review 3f2a9c1', rule = '─'.repeat(40)
+  const TEXT = '[m0000001] review 3f2a9c1', NEXT = 'go on', rule = '─'.repeat(40)
   const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
   /** What became of one message with a Stop at [moment], whose key goes in [keyMs] after its own check of the process: the box a
-   *  second later, what the agent read in the half minute after, once its turn was over, and what the sender read. Each check,
-   *  look and paste takes 10 ms. The Ctrl-C puts what the engine queued back in its box, which some engines empty first. */
+   *  second later, what the agent read in the half minute after, once its turn was over, what it read once the person sent it one
+   *  more message, and what the sender read. Each check, look and paste takes 10 ms. The Ctrl-C puts what the engine queued back
+   *  in its box, which some engines empty first. */
   async function stopped(moment: Moment, keyMs: number, clears: boolean) {
     vi.useFakeTimers()
     const pane = { box: '', queued: '', working: true, read: [] as string[] }
-    const seen = { checks: 0, looks: 0, asked: 0 }
-    const at = (now: Moment, first: boolean): void => { if (first && now === moment) void input.cancel('api') }
+    const seen = { checks: 0, looks: 0, asked: 0, stops: 0 }
+    const at = (now: Moment, first: boolean): void => { if (first && now === moment && seen.stops++ === 0) void input.cancel('api') }
     const enter = (): void => {
       if (pane.working) pane.queued = pane.box
       else if (pane.box) { const read = pane.box; pane.read.push(read); void wait(10).then(() => input.onTurnStarted('api', read)) }
@@ -1190,27 +1191,33 @@ describe('a Stop while a message is on its way into the pane', () => {
     await vi.advanceTimersByTimeAsync(1_000)
     const box = pane.box
     for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(1_000); t.mailbox.pump() }
+    const read = [...pane.read]
+    input.submit('api', NEXT)
+    await vi.advanceTimersByTimeAsync(5_000)
     input.forget('api')
-    return { box, read: pane.read, sender: t.statuses.map(({ state, code }) => code ? `${state} ${code}` : state) }
+    return { box, read, then: pane.read.slice(read.length), sender: t.statuses.map(({ state, code }) => code ? `${state} ${code}` : state) }
   }
   afterEach(() => vi.restoreAllMocks())
 
   const WAITS = ['queued PANE_WRITE_WAITING', 'delivered']
   const UNCONFIRMED = ['delivered PANE_UNCONFIRMED']
   describe.each([['keeps', false], ['clears', true]] as const)('whose Ctrl-C %s the box', (_what, clears) => {
-    it.each<[Moment, number, { box: string; read: string[]; sender: string[] }]>([
-      ['its process is checked', 5, { box: '', read: [TEXT], sender: ['delivered'] }],
-      ['its process is checked', 200, { box: '', read: [TEXT], sender: WAITS }],
-      ['its pane is looked at', 5, { box: '', read: [TEXT], sender: WAITS }],
-      ['its pane is looked at', 200, { box: '', read: [TEXT], sender: WAITS }],
-      ['the pane\'s lease is refused', 5, { box: '', read: [TEXT], sender: ['delivered'] }],
-      ['the pane\'s lease is refused', 400, { box: '', read: [TEXT], sender: WAITS }],
-      ['its write reads the pane', 5, { box: '', read: [TEXT], sender: WAITS }],
-      ['its write reads the pane', 200, { box: '', read: [TEXT], sender: WAITS }],
-      // Typed, it is not sent again: what the box still holds is the person's to send.
-      ['it is typed', 200, { box: clears ? '' : TEXT, read: [], sender: UNCONFIRMED }],
-      ['its Enter is in', 200, { box: TEXT, read: [], sender: UNCONFIRMED }],
-      ['it is over', 200, { box: TEXT, read: [], sender: ['delivered'] }],
+    it.each<[Moment, number, { box: string; read: string[]; then: string[]; sender: string[] }]>([
+      ['its process is checked', 5, { box: '', read: [TEXT], then: [NEXT], sender: ['delivered'] }],
+      ['its process is checked', 200, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
+      ['its pane is looked at', 5, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
+      ['its pane is looked at', 200, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
+      ['the pane\'s lease is refused', 5, { box: '', read: [TEXT], then: [NEXT], sender: ['delivered'] }],
+      ['the pane\'s lease is refused', 400, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
+      ['its write reads the pane', 5, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
+      ['its write reads the pane', 200, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
+      // Typed, it is not typed again: what the box still holds goes first, on its own, once a message comes.
+      ['it is typed', 5, { box: clears ? '' : TEXT, read: [], then: clears ? [NEXT] : [TEXT, NEXT], sender: UNCONFIRMED }],
+      ['it is typed', 200, { box: clears ? '' : TEXT, read: [], then: clears ? [NEXT] : [TEXT, NEXT], sender: UNCONFIRMED }],
+      ['its Enter is in', 5, { box: TEXT, read: [], then: [TEXT, NEXT], sender: UNCONFIRMED }],
+      ['its Enter is in', 200, { box: TEXT, read: [], then: [TEXT, NEXT], sender: UNCONFIRMED }],
+      ['it is over', 5, { box: TEXT, read: [], then: [TEXT, NEXT], sender: ['delivered'] }],
+      ['it is over', 200, { box: TEXT, read: [], then: [TEXT, NEXT], sender: ['delivered'] }],
     ])('as %s, its key in after %i ms', async (moment, keyMs, expected) => {
       expect(await stopped(moment, keyMs, clears)).toEqual(expected)
     })

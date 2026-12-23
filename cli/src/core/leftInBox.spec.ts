@@ -12,15 +12,23 @@ const rule = '─'.repeat(60)
 const screens = {
   claude: (...rows: string[]) => ['● Done.', '', rule, `❯ ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  ? for shortcuts'].join('\n'),
   codex: (...rows: string[]) => ['• Done.', '', rule, `\u001b[1m›\u001b[22m ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  gpt-5.2 default · ~/work'].join('\n'),
+  agy: (...rows: string[]) => ['  Done.', '', rule, `> ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, ...rows[0] ? [] : ['? for shortcuts      Gemini 4 Neon · high']].join('\n'),
 }
 const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n')
 
-/** An agent whose box is what is typed into it: an Enter sends it, as an engine's does. */
-function agent(engine: 'claude' | 'codex') {
+/** An agent whose box is what is typed into it: an Enter sends it, as an engine's does, or queues it behind the turn it works on. */
+function agent(engine: 'claude' | 'codex' | 'agy') {
   const t = { box: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[],
+    working: false, queue: [] as string[], began: undefined as ((text: string) => void) | undefined, stopped: undefined as (() => void) | undefined,
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
     enterLease: true, deaf: false, leased: undefined as (() => void) | undefined }
-  const press = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
+  const press = (): void => {
+    if (t.deaf) return
+    const { box } = t
+    t.box = ''
+    if (box && t.working) t.queue.push(box)
+    else if (box) { t.sent.push(box); t.began?.(box) }
+  }
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
     terminal: {
@@ -30,7 +38,7 @@ function agent(engine: 'claude' | 'codex') {
         // The pane's lease is waited for, then [allowed] is asked, as terminals/control.ts does.
         if (key === 'Enter') t.leased?.()
         if (!t.enterLease || allowed?.() === false) return { state: 'failed', dispatch: 'not_started', reason: 'lease' } as never
-        t.keys.push(key); if (key === 'Enter') press(); return ok
+        t.keys.push(key); if (key === 'Enter') press(); else t.stopped?.(); return ok
       },
       submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions): Promise<TerminalActionResult> => {
         t.box += text
@@ -324,18 +332,19 @@ it('keeps nothing for an engine whose box is not read', () => {
 })
 
 /** Both routes over one memory, as the core builds them: the person's messages and the dial's. */
+const build = (engine: 'claude' | 'codex' | 'agy' = 'codex') => {
+  const a = agent(engine)
+  const said: string[] = [], events: string[] = []
+  const { input, deviceInput } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
+    byAgent: () => a.t.session, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
+    device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { events.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
+    clients: { send: (f: { payload: { message: string } }) => { said.push(f.payload.message) }, sendCommander: () => {} },
+  } as unknown as InputDeps)
+  return { ...a, input, deviceInput, said, events }
+}
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
 describe('the two routes into one box', () => {
-  const build = (engine: 'claude' | 'codex' = 'codex') => {
-    const a = agent(engine)
-    const said: string[] = [], events: string[] = []
-    const { input, deviceInput } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
-      byAgent: () => a.t.session, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
-      device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { events.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
-      clients: { send: (f: { payload: { message: string } }) => { said.push(f.payload.message) }, sendCommander: () => {} },
-    } as unknown as InputDeps)
-    return { ...a, input, deviceInput, said, events }
-  }
-  const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 
@@ -565,5 +574,303 @@ describe('the two routes into one box', () => {
     await pass(5_000)
     expect(r.t.sent).toEqual(['never taken', 'the next one'])
     r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+})
+
+// Told it was typed into the running turn, nobody remembered a teammate's message that a Stop put back in the box: the person's
+// next one was typed behind it, and sent joined to it (a real agy, a Stop 0.8 s after the send, #6050).
+describe('a teammate\'s words a Stop leaves in the box', () => {
+  type From = 'app' | 'teammate' | 'dial'
+  /** An agent in a turn, whose engine queues what it is sent meanwhile. Its Ctrl-C, unless [stopped] says otherwise, puts the
+   *  queue back in the box, as agy and Codex do. */
+  const atWork = (engine: 'claude' | 'codex' | 'agy', stopped?: (r: ReturnType<typeof build>) => void) => {
+    const r = build(engine)
+    let sent = 0
+    const turn = (text: string): void => { r.input.onTurnStarted('a1', text); r.deviceInput.onTurnStarted('a1', text) }
+    const send = async (text: string, from: From = 'teammate') => {
+      if (from === 'dial') r.deviceInput.submit('a1', text, `d${++sent}`)
+      else r.input.submit('a1', text, from === 'teammate' ? `team:${++sent}` : undefined)
+      await pass(1_000)
+    }
+    Object.assign(r.t, { working: true, began: (text: string) => { r.t.working = true; setTimeout(turn, 50, text) },
+      stopped: () => {
+        if (stopped) { stopped(r); return }
+        r.t.working = false
+        if (r.t.queue.length) r.t.box = r.t.queue.splice(0).join('\n')
+      } })
+    r.input.setTurnOpen('a1', true)
+    return { ...r, turn, send, stop: async () => { r.input.cancel('a1'); await pass(1_000) },
+      done: () => { r.input.forget('a1'); r.deviceInput.forget('a1') } }
+  }
+  beforeEach(() => { vi.useFakeTimers(); for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {}) })
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  describe.each(['agy', 'codex'] as const)('%s', (engine) => {
+    it.each<[string, string[], string]>([
+      ['one', ['review 3f2a9c1'], 'review 3f2a9c1'],
+      ['two', ['review 3f2a9c1', 'the build is red\nsee the log'], 'review 3f2a9c1\nthe build is red\nsee the log'],
+    ])('%s: nothing is typed or pressed until a message comes; then they go first, on their own, and it after them', async (_what, words, left) => {
+      const r = atWork(engine)
+      for (const text of words) await r.send(text)
+      expect(r.t.queue).toEqual(words)
+      await r.stop()
+      await pass(30 * 60_000)
+      expect(r.t).toMatchObject({ box: left, sent: [], keys: ['C-c'] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: [left], queue: ['go on'], keys: ['C-c', 'Enter'] })
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it.each(['app', 'teammate', 'dial'] as const)('the next message is from the %s: they go before it', async (from) => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      await r.stop()
+      await r.send('go on', from)
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1'], queue: ['go on'], keys: ['C-c', 'Enter'] })
+      r.done()
+    })
+
+    it('the first was read, the second not: only the second goes first', async () => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      await r.send('the build is red')
+      r.turn(r.t.queue.shift()!)
+      await r.stop()
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['the build is red'], queue: ['go on'] })
+      r.done()
+    })
+
+    it('two read as one turn are over: the next one a Stop puts back goes first', async () => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      await r.send('the build is red')
+      r.input.onTurnEnded('a1')
+      r.turn(r.t.queue.splice(0).join('\n'))
+      await r.send('it is green')
+      await r.stop()
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['it is green'], queue: ['go on'] })
+      r.done()
+    })
+
+    it.each([['before', ['app', 'teammate']], ['after', ['teammate', 'app']]] as const)('the person\'s own was queued %s them: the box is left as it is', async (_when, froms) => {
+      const r = atWork(engine)
+      for (const from of froms) await r.send(`from the ${from}`, from)
+      await r.stop()
+      const box = froms.map((from) => `from the ${from}`).join('\n')
+      expect(r.t.box).toBe(box)
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: [`${box}go on`], keys: ['C-c'] })
+      r.done()
+    })
+
+    it.each(['app', 'dial'] as const)('the person\'s own from the %s is never sent for them', async (from) => {
+      const r = atWork(engine)
+      await r.send('from the person', from)
+      await r.stop()
+      await r.send('the build is red')
+      await pass(60_000)
+      expect(r.t).toMatchObject({ box: 'from the person', sent: [], keys: ['C-c'] })
+      r.done()
+    })
+
+    it('the person changed them: they are the person\'s', async () => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      await r.stop()
+      r.t.box = 'review 3f2a9c1 later. '
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1 later. go on'], keys: ['C-c'] })
+      r.done()
+    })
+
+    it('a second Stop before that leaves them so', async () => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      await r.send('the build is red')
+      await r.stop()
+      await r.stop()
+      await pass(60_000)
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1\nthe build is red', sent: [], keys: ['C-c', 'C-c'] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1\nthe build is red'], queue: ['go on'] })
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it.each(['app', 'teammate'] as const)('the same words sent again from the %s are sent twice', async (from) => {
+      const r = atWork(engine)
+      await r.send('continue')
+      await r.stop()
+      await r.send('continue', from)
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['continue'], queue: ['continue'] })
+      r.done()
+    })
+
+    it('the same words queued twice, the first read: the second goes first', async () => {
+      const r = atWork(engine)
+      await r.send('continue')
+      await r.send('continue')
+      r.turn(r.t.queue.shift()!)
+      await r.stop()
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['continue'], queue: ['go on'] })
+      r.done()
+    })
+
+    /** One message whose Enter a Stop held back, by when that Stop came. */
+    const held: Array<[string, (r: ReturnType<typeof atWork>, text: string, from: From) => Promise<void>]> = [
+      ['came as it was typed', async (r, text, from) => { r.whileTyping(() => { r.input.cancel('a1') }); await r.send(text, from); r.whileTyping() }],
+      ['came while its Enter waited for a dialog', async (r, text, from) => {
+        r.whileTyping(() => { r.t.dialog = permission })
+        await r.send(text, from)
+        r.whileTyping()
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: text, keys: [] })
+        await r.stop()
+        r.t.dialog = null
+      }],
+    ]
+    it.each(held)('one whose Enter a Stop held back, which %s, goes first too', async (_what, hold) => {
+      const r = atWork(engine)
+      await hold(r, 'review 3f2a9c1', 'teammate')
+      await pass(60_000)
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], queue: [], keys: ['C-c'] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it.each(held)('the person\'s own whose Enter a Stop held back, which %s, still waits for them, a teammate\'s before it or not', async (_what, hold) => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      r.t.queue = []
+      await hold(r, 'from the person', 'app')
+      await r.send('go on', 'app')
+      await pass(60_000)
+      expect(r.t).toMatchObject({ box: 'from the person', sent: [], keys: ['C-c'] })
+      expect(r.said.at(-1)).toContain('prompt still holds an earlier one')
+      r.done()
+    })
+
+    it('a menu the Stop opened keeps the next message waiting, and closed they go first', async () => {
+      const r = atWork(engine, ({ t }) => { t.dialog = permission })
+      await r.send('review 3f2a9c1')
+      await r.stop()
+      await r.send('go on', 'app')
+      await pass(60_000)
+      expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: ['C-c'] })
+      Object.assign(r.t, { dialog: null, working: false, queue: [], box: 'review 3f2a9c1' })
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
+      r.done()
+    })
+
+    describe('never once the agent is another', () => {
+      const other = { processIdentity: { pid: 2, startMarker: 'two' } }
+      const cleared = { sessionId: 's2', boundAt: 2 }
+      // In place, as the registry changes its records.
+      const become = (r: ReturnType<typeof atWork>, now: object): void => {
+        Object.assign(r.t.session, now)
+        if (now === cleared) { r.input.rebound('a1'); r.deviceInput.rebound('a1') }
+      }
+      it.each([['process', other], ['conversation', cleared]])('another %s since the Stop: the same words there are the person\'s', async (_what, now) => {
+        const r = atWork(engine)
+        await r.send('review 3f2a9c1')
+        await r.stop()
+        become(r, now)
+        await r.send('. go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: ['C-c'] })
+        r.done()
+      })
+
+      it.each([['process', other], ['conversation', cleared]])('another %s before the Stop: so are they', async (_what, now) => {
+        const r = atWork(engine)
+        await r.send('review 3f2a9c1')
+        become(r, now)
+        await r.stop()
+        await r.send('. go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: ['C-c'] })
+        r.done()
+      })
+
+      it('its agent forgotten: so are they', async () => {
+        const r = atWork(engine)
+        await r.send('review 3f2a9c1')
+        await r.stop()
+        r.done()
+        await r.send('. go on', 'app')
+        await pass(5_000)
+        expect(r.t).toMatchObject({ sent: ['review 3f2a9c1. go on'], keys: ['C-c'] })
+        r.done()
+      })
+    })
+  })
+
+  it('codex: the menu it asks with, what to do with the task, keeps the next message waiting', async () => {
+    const r = atWork('codex', ({ t }) => {
+      t.dialog = ['• Done.', '', '  Task is still running', '  Choose what happens to the current task.', '', '› 1. Cancel task        Stop the current task and stay in Codex',
+        '  2. Run in background  Exit Codex and leave the task running', '  3. Exit               Stop the current task and exit Codex', '',
+        '  Press enter to confirm or esc to go back', ''].join('\n')
+    })
+    await r.send('review 3f2a9c1')
+    await r.stop()
+    await r.send('go on', 'app')
+    await pass(60_000)
+    expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: ['C-c'] })
+    // Its first row picked, they are back in the box.
+    Object.assign(r.t, { dialog: null, working: false, queue: [], box: 'review 3f2a9c1' })
+    await pass(5_000)
+    expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
+    r.done()
+  })
+
+  describe('claude, which runs them itself', () => {
+    const runs = ({ t }: ReturnType<typeof build>): void => {
+      const queued = t.queue.splice(0).join('\n')
+      t.working = false
+      if (queued) { t.sent.push(queued); t.began!(queued) }
+      // Stopped before it said anything, a prompt is put back in the box.
+      else t.box = t.sent.at(-1) ?? ''
+    }
+
+    it('lets them go: the next message is typed once, alone', async () => {
+      const r = atWork('claude', runs)
+      await r.send('review 3f2a9c1')
+      await r.send('the build is red')
+      await r.stop()
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1\nthe build is red'] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1\nthe build is red'], queue: ['go on'], keys: ['C-c'] })
+      r.done()
+    })
+
+    it('a second Stop, of the turn they began: the next message waits for nobody\'s hand', async () => {
+      const r = atWork('claude', runs)
+      await r.send('review 3f2a9c1')
+      await r.stop()
+      await r.stop()
+      await r.send('. go on', 'app')
+      await pass(5_000)
+      expect(r.t.sent).toEqual(['review 3f2a9c1', 'review 3f2a9c1. go on'])
+      expect(r.said).toEqual([])
+      r.done()
+    })
   })
 })

@@ -3951,6 +3951,148 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     })
   })
 
+  // Settled as they were typed, nothing remembered the words an engine queued: at a Stop it put them back in its box, and the
+  // person's next message was typed behind them (#6050).
+  describe('a teammate\'s words not seen read, at a Stop', () => {
+    const A = 'review 3f2a9c1', B = 'the build is red'
+    /** An agent whose turn runs, with what the words left in its box ([left]) are told. [write]: what a teammate's write answers. */
+    const running = (engine: 'claude' | 'codex' | 'commandcode' = 'codex') => {
+      vi.useFakeTimers()
+      const told: Array<string | readonly string[]> = []
+      const t = { write: async (): Promise<boolean | TerminalActionResult> => true, key: async () => true }
+      let n = 0
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => session(engine),
+        validateRuntime: async () => true, beforeTeamWrite: async () => null, inject: async () => true, injectTeam: () => t.write(), onError: vi.fn(),
+        sendKey: async (_id, key) => { const done = await t.key(); told.push(key); return done },
+        left: { look: async () => ({ end: 'gone' }), has: () => false, keep: () => {}, stop: () => { told.push('stop') }, back: (_session, texts) => { told.push(texts) },
+          turnStarted: async () => {}, stopped: () => false, entered: () => false, forget: () => {} } })
+      controller.setTurnOpen('s1', true)
+      const tick = (ms = 300) => vi.advanceTimersByTimeAsync(ms)
+      return { t, told, controller, tick,
+        team: async (text: string) => { controller.submit('s1', text, `team:${++n}`); await tick() },
+        stop: async () => { controller.cancel('s1'); await tick() } }
+    }
+    type Running = ReturnType<typeof running>
+    afterEach(() => vi.restoreAllMocks())
+
+    it.each<[string, (r: Running) => Promise<void>, string[]]>([
+      ['one', async (r) => { await r.team(A) }, [A]],
+      ['two, in their order', async (r) => { await r.team(A); await r.team(B) }, [A, B]],
+      ['the first read since', async (r) => { await r.team(A); await r.team(B); r.controller.onTurnStarted('s1', A) }, [B]],
+      ['the same twice, one read since', async (r) => { await r.team(A); await r.team(A); r.controller.onTurnStarted('s1', A) }, [A]],
+      ['a later one read since, and so those before it', async (r) => { await r.team(A); await r.team(B); await r.team('c'); r.controller.onTurnStarted('s1', B) }, ['c']],
+      ['two read as one since', async (r) => { await r.team(A); await r.team(B); await r.team('c'); r.controller.onTurnStarted('s1', `${A}\n${B}`) }, ['c']],
+      ['another turn begun since', async (r) => { await r.team(A); r.controller.onTurnStarted('s1', 'something else') }, [A]],
+      ['typed with no turn open, after one never seen read', async (r) => { await r.team(A); r.controller.onTurnEnded('s1'); await r.team(B) }, [B]],
+      ['typed as its turn changed to the next', async (r) => {
+        await r.team(A)
+        r.controller.onTurnEnded('s1')
+        r.t.write = async () => { r.controller.onTurnStarted('s1', 'something else'); return true }
+        await r.team(B)
+      }, [A, B]],
+      ['with the person\'s own and a dial\'s between them', async (r) => {
+        await r.team(A)
+        r.controller.submit('s1', 'the person\'s')
+        r.controller.submit('s1', 'the dial\'s', 'd1')
+        await r.tick()
+        await r.team(B)
+      }, [A, B]],
+      ['nine: the last eight', async (r) => { for (const text of '123456789') await r.team(text) }, [...'23456789']],
+      ['one whose Enter was held back', async (r) => {
+        r.t.write = async () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'enter_withheld:permission_open' })
+        await r.team(A)
+      }, [A]],
+    ])('%s: told once its key is in', async (_what, before, texts) => {
+      const r = running()
+      await before(r)
+      expect(r.told).toEqual([])
+      await r.stop()
+      expect(r.told).toEqual(['stop', 'C-c', texts])
+      // A second Stop before a message came says them again.
+      await r.stop()
+      expect(r.told).toEqual(['stop', 'C-c', texts, 'stop', 'C-c', texts])
+      r.controller.forget('s1')
+    })
+
+    it.each<[string, (r: Running) => Promise<void>]>([
+      ['nothing was sent', async () => {}],
+      ['they were read', async (r) => { await r.team(A); r.controller.onTurnStarted('s1', A) }],
+      ['the person\'s own alone', async (r) => { r.controller.submit('s1', A); await r.tick() }],
+      ['a dial\'s alone', async (r) => { r.controller.submit('s1', A, 'd1'); await r.tick() }],
+      ['the person\'s own was typed with no turn open since', async (r) => { await r.team(A); r.controller.onTurnEnded('s1'); r.controller.submit('s1', 'go on'); await r.tick() }],
+      ['a dial\'s was typed with no turn open since', async (r) => { await r.team(A); r.controller.onTurnEnded('s1'); r.controller.submit('s1', 'go on', 'd1'); await r.tick() }],
+      ['another conversation is in the pane', async (r) => { await r.team(A); r.controller.rebound('s1') }],
+      ['its agent was forgotten', async (r) => { await r.team(A); r.controller.forget('s1') }],
+      ['its write was refused', async (r) => { r.t.write = async () => ({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_draft' }); await r.team(A) }],
+    ])('%s: nothing is told', async (_what, before) => {
+      const r = running()
+      await before(r)
+      await r.stop()
+      expect(r.told).toEqual(['stop', 'C-c'])
+      r.controller.forget('s1')
+    })
+
+    it('read inside the engine\'s own envelope: it was read', async () => {
+      const r = running('claude')
+      await r.team(A)
+      await r.team(B)
+      r.controller.onTurnStarted('s1', `<pasted_content id="04e3">\n${A}\n</pasted_content id="04e3">`)
+      await r.tick()
+      await r.stop()
+      expect(r.told).toEqual(['stop', 'C-c', [B]])
+      r.controller.forget('s1')
+    })
+
+    it('an engine never typed into at work queues nothing', async () => {
+      const r = running('commandcode')
+      r.controller.onTurnEnded('s1')
+      await r.team(A)
+      await r.stop()
+      expect(r.told).toEqual(['stop', 'C-c'])
+      r.controller.forget('s1')
+    })
+
+    it.each<[string, boolean | TerminalActionResult]>([
+      ['typed', true], ['its Enter held back', { state: 'unknown', dispatch: 'possibly_executed', reason: 'enter_withheld:stopped' }],
+    ])('its write ends once the key is in (%s): told then', async (_what, answer) => {
+      const r = running()
+      await r.team(A)
+      let done!: () => void
+      r.t.write = async () => { await new Promise<void>((resolve) => { done = resolve }); return answer }
+      await r.team(B)
+      await r.stop()
+      expect(r.told).toEqual(['stop', 'C-c', [A]])
+      done()
+      await r.tick()
+      expect(r.told.slice(3)).toEqual([[A, B]])
+      r.controller.forget('s1')
+    })
+
+    it.each(['key', 'write'] as const)('its agent forgotten with the %s on its way: nothing is told', async (step) => {
+      const r = running()
+      await r.team(A)
+      let done!: () => void
+      const held = async () => { await new Promise<void>((resolve) => { done = resolve }); return true }
+      r.t[step] = held
+      if (step === 'write') await r.team(B)
+      await r.stop()
+      const before = [...r.told]
+      r.controller.forget('s1')
+      done()
+      await r.tick()
+      expect(r.told.slice(before.length)).toEqual(step === 'key' ? ['C-c'] : [])
+    })
+
+    it('its key never went in: nothing is told', async () => {
+      const r = running()
+      await r.team(A)
+      r.t.key = async () => { throw new Error('the terminal is gone') }
+      expect(await r.controller.cancelConfirmed('s1').catch(() => 'threw')).toBe('threw')
+      expect(r.told).toEqual(['stop'])
+      r.controller.forget('s1')
+    })
+  })
+
   it('reports the original legacy cancellation error for a vanished process', async () => {
     const onError = vi.fn()
     const sendKey = vi.fn(async () => true)
