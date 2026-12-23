@@ -63,6 +63,14 @@ describe('harness computer-use', () => {
     expect(lines.err.join('\n')).not.toMatch(/[\u200B\u202E]/)
   })
 
+  it('says why a file it cannot read is not read on one line: a line break in a server\'s name adds no line (#6008)', () => {
+    writeFileSync(join(dataDir, 'mcp-servers.json'), JSON.stringify({ servers: { 'x\u202E\nNext: rm': { command: 'y' } } }), { mode: 0o600 })
+    expect(run([])).toBe(1)
+    expect(run(['on'])).toBe(1)
+    expect(lines.err).toHaveLength(2)
+    for (const line of lines.err) expect(line).toMatch(/^(Not read, so no agent gets them|Fix or remove it first): [^\n\u202E]*x Next: rm: a name is a-z[^\n]*$/)
+  })
+
   it('says a computer without them has none', () => {
     expect(run(['on'], { exists: () => false })).toBe(1)
     expect(lines.err.join('\n')).toContain('Harness OS')

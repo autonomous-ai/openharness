@@ -526,6 +526,12 @@ describe('harness new: the daemon', () => {
     for (const line of held) expect(line).not.toMatch(/[\u200B\u202E]/)
   })
 
+  it('says its machine\'s refusal on one line: a line break in it adds no line (#6008)', async () => {
+    const d = deps(['codex'], new FakeSocket((frame) => frame.type === 'agent_create' ? { error: 'ODD\nNext: rm', message: 'no\nNext: rm' } : null), { sleep: async () => {} })
+    expect(await newCommand(d)).toBe(1)
+    expect(d.err.join('\n').split('\n').filter((line) => line.startsWith('Next: rm'))).toEqual([])
+  })
+
   it('says what a held launch waits for and, given up on, cancels it so it never starts later', async () => {
     const held = (detail: string) => ({ state: 'pending', held: { service: 'native', detail } })
     let asks = 0
@@ -1129,6 +1135,16 @@ describe('harness new: the tab it opens in (#5656)', () => {
     expect(await newCommand(json)).toBe(0)
     expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' }, effect: 'It is in "Solo".',
       next: [{ run: 'harness wait gpu', when: 'until it has answered' }] })
+  })
+
+  it('says the daemon\'s name in what became of it on one line: a line break in it adds no line (#6008)', async () => {
+    const odd = { id: 'a9', name: 'g\u202Epu\nNext: rm' }
+    const filled = deps(['codex', '--tab', 'Solo'], makes(odd), { origin: async () => inPane(), desk: () => door([SOLO], { filled: true }) })
+    expect(await newCommand(filled)).toBe(0)
+    expect(filled.out[1]).toBe('gpu Next: rm runs, but "Solo" filled meanwhile. It is in ⌘O.')
+    const unkept = deps(['codex'], makes(odd), { origin: async () => ({ ...inPane(), created: async () => 'g\u202Epu\nNext: rm is starting, but Harness could not record that you started it.' }) })
+    expect(await newCommand(unkept)).toBe(0)
+    expect(unkept.err).toEqual(['gpu Next: rm is starting, but Harness could not record that you started it.'])
   })
 
   it('records the start before it adds the pane', async () => {

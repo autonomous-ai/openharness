@@ -17,6 +17,9 @@ describe('cleanText', () => {
     expect(shownOneLine('one\ntwo')).toBe('one two')
     expect(shownOneLine(' \u200B ')).toBe('')
     expect(shownOneLine(' a \u200B b\u2028c ')).toBe('a b c')
+    // Its own plain spaces stay: a step's command and its "  (when)".
+    expect(shownOneLine('harness wait kid  (until it ends)\nNext: rm')).toBe('harness wait kid  (until it ends) Next: rm')
+    expect(shownOneLine('sp\u202Eare\u200B \u200B kid')).toBe('spare kid')
     expect(statusWords(`${' \u202E'.repeat(300)}${'x'.repeat(600)}`)).toBe('x'.repeat(500))
     expect(statusWords(7)).toBe('')
   })

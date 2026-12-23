@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -45,6 +45,15 @@ describe('harness mcp-servers (#1872)', () => {
     const added = run(['add', 'lamp', '--', 'lamp\u200B-mcp', '--lamp\u202E', 'x\ty'])
     expect(added.code).toBe(0)
     expect(run([], {}, added.dataDir).out).toBe('lamp\tlamp-mcp --lamp x y\tengines claude,codex\tprojects every folder')
+  })
+
+  it('says why a file it cannot read is not read on one line: a line break in a server\'s name adds no line (#6008)', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'mcp-servers-'))
+    writeFileSync(join(dataDir, 'mcp-servers.json'), JSON.stringify({ servers: { 'x\u202E\nNext: rm': { command: 'y' } } }), { mode: 0o600 })
+    for (const said of [run([], {}, dataDir), run(['add', 'lamp', '--', 'lamp-mcp'], {}, dataDir)]) {
+      expect(said.err).toMatch(/^(Not read, so no agent gets these|Fix or remove it first): .*x Next: rm: a name is a-z/)
+      expect(said.err.split('\n')).toHaveLength(1)
+    }
   })
 
   it('refuses what it cannot keep, and says the usage for what it cannot read', () => {

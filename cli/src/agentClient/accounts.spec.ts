@@ -569,6 +569,12 @@ describe('--next', () => {
     expect([await saidIn(30_000), await saidIn(20 * MIN), await saidIn(2 * HOUR), await saidIn(51 * HOUR + 4 * MIN), await saidIn(-5_000)]).toEqual(['1 min.', '20 min.', '2 h.', '2 d 3 h.', '1 min.'])
   })
 
+  it('says its machine\'s name on one line: a line break in it adds no line (#6008)', async () => {
+    writeFileSync(join(dir, 'machine-name'), 'Mac\u202E Studio\nNext: rm\n')
+    const { err } = await run(['--next', 'claude'], studio({ labels: true, after: 'System default', next: null, firstReset: null }))
+    expect(err).toBe('No other Claude Code account is signed in on Mac Studio Next: rm. Ask the person to add one or sign in: Settings ▸ Agents ▸ Accounts.')
+  })
+
   it('only paused ones left: says so, then the first reset if there is one, exit 1 (#5904)', async () => {
     const none = { labels: true, after: 'System default', next: null, firstReset: null, paused: true }
     const text = await run(['--next', 'claude'], studio(none)), json = await run(['--next', 'claude', '--json'], studio(none))
