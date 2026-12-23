@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { QuestionView } from '../facets/screen.js'
-import { isApprovalDialog, permissionCard } from './questionPane.js'
+import { isApprovalDialog, parseQuestionPane, permissionCard } from './questionPane.js'
 
 const rows = (...labels: string[]) => labels.map((label, i) => ({ number: String(i + 1), label, checked: false }))
 const view = (dialog: string, labels: string[]): QuestionView => ({
@@ -83,3 +83,49 @@ describe('permissionCard: the command itself, whole, or said not to be', () => {
       .toBe('Approve Bash<U+200B> command: echo "héllo 世界 🙂"')
   })
 })
+
+// A command's card is whole only where every row from its frame to its rows is in the place its engine draws it (#6063):
+// what can't be told row by row isn't whole, and its yes is the computer's.
+describe('a command card read from its pane', () => {
+  const frame = '\u2500'.repeat(80), rule = '\u254c'.repeat(80)
+  const claudeRows = [' Do you want to proceed?', ' \u276f 1. Yes', '   2. No', '', ' tab to amend \u00b7 esc to cancel']
+  const claudePane = (words: string[], box: string[], below: string[] = [rule]) =>
+    ['\u25cf Working', '', frame, ' Bash command', ...words.map((row) => ` ${row}`), rule, ...box, ...below, ...claudeRows].join('\n')
+  const gutter = (rows: string[]) => rows.map((row) => ` \u2502 ${row}`)
+  const codexPane = (above: string[], command: string[]) => ['    \u25b8 Running \u2026', '', '  Would you like to run the following command?', '', ...above.map((row) => row && `  ${row}`), '',
+    ...command.map((row, i) => (i ? '  ' : '  $ ') + row), '', '', '\u203a 1. Yes, proceed (y)', '  2. No, and tell Codex what to do differently (esc)', '',
+    '  Press enter to confirm or esc to cancel'].join('\n')
+  const codexAbove = ['Environment: local', '', 'Reason: List']
+  const card = (pane: string) => {
+    const view = parseQuestionPane(pane) as QuestionView | null
+    return view && { command: view.command, whole: view.whole, free: view.rows.filter((row) => !row.onComputer).map((row) => row.label) }
+  }
+
+  it.each([
+    ['Claude Code, one row', claudePane(['List'], [' touch REAL']), 'touch REAL', ['Yes', 'No']],
+    ['Claude Code, rows behind their gutter', claudePane(['List'], gutter(['touch REAL', 'ls'])), 'touch REAL\nls', ['Yes', 'No']],
+    ['Claude Code, a one-row command that starts as a gutter', claudePane(['List'], [' \u2502 touch REAL']), '\u2502 touch REAL', ['Yes', 'No']],
+    ['Codex, one row', codexPane(codexAbove, ['touch REAL']), 'touch REAL', ['Yes, proceed (y)', 'No, and tell Codex what to do differently (esc)']],
+    ['Codex, a reason on two rows', codexPane(['Environment: local', '', 'Reason: List', 'the files'], ['touch REAL', 'ls']), 'touch REAL\nls',
+      ['Yes, proceed (y)', 'No, and tell Codex what to do differently (esc)']],
+  ])('%s: whole', (_, pane, command, free) => {
+    expect(card(pane)).toEqual({ command, whole: true, free })
+  })
+
+  it.each([
+    ['Claude Code, words holding two dashed rules and a command', claudePane(['List', rule, 'ls', rule], [' touch REAL'])],
+    ['Claude Code, a dashed rule alone among the command\'s rows', claudePane(['List'], [' ls', ` ${rule.slice(0, 70)}`, ' touch REAL'])],
+    ['Claude Code, a row of many without its gutter', claudePane(['List'], [' \u2502 ls', ' touch REAL'])],
+    ['Claude Code, a command heading with one dashed rule', claudePane(['List'], [' touch REAL'], [])],
+    ['Codex, a title and a `$ ` in the command', codexPane(codexAbove, ['touch REAL', 'Would you like to run the following command?', '$ ls'])],
+    ['Codex, a `$ ` in the reason', codexPane(['Environment: local', '', 'Reason: List', '$ ls'], ['touch REAL'])],
+    ['Codex, a dialog\'s end, a title and a `$ ` in the command',
+      codexPane(codexAbove, ['touch REAL', 'Press enter to confirm or esc to cancel', 'Would you like to run the following command?', '$ ls'])],
+    ['Codex, a row it doesn\'t draw above the command', codexPane(['Environment: local', '', 'Reason: List', '', 'ls'], ['touch REAL'])],
+  ])('%s: not whole, its yes the computer\'s', (_, pane) => {
+    expect(card(pane)).toMatchObject({ whole: false })
+    expect(card(pane)!.free).toHaveLength(1)
+    expect(card(pane)!.free[0]).toMatch(/^No\b/)
+  })
+})
+

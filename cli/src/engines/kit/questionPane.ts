@@ -285,14 +285,14 @@ function commandCard(read: ReadCommand | null, rows: QuestionRow[], question: st
   return permissionCard({ ...read, rows, declineRow })
 }
 
-// Claude Code draws a command's box under its heading and the model's words: the command between two dashed rules,
-// a row each, behind a `│ ` gutter when it has more than one (2.1.357, engines/claude/__fixtures__/permission-*).
+// Claude Code draws a command's dialog as its frame, its heading on the next row, the model's words, a dashed rule, the
+// command, a dashed rule, its notes and `Do you want to proceed?`: the command a row behind one space, or every row of it
+// behind a `\u2502 ` gutter when it has more than one (2.1.357, engines/claude/__fixtures__/permission-*). A command card is
+// whole only where each of those rows is in its place: what can't be told row by row isn't (#6063).
 const DASHED_RULE_RE = /^\s*\u254c{6,}\s*$/
 const COMMAND_HEADER_RE = /^\S+ command\b/
 const PROCEED_RE = /^\s*Do you want to proceed\?\s*$/
-
-const boxRows = (lines: string[], from: number, to: number): string[] =>
-  lines.slice(from, to).map((line) => line.replace(/^ (?:\u2502 )?/, '').trimEnd())
+const GUTTER_RE = /^ \u2502(?: |$)/
 
 const trimmedRows = (rows: string[]): string[] => {
   let a = 0, b = rows.length
@@ -301,33 +301,59 @@ const trimmedRows = (rows: string[]): string[] => {
   return rows.slice(a, b)
 }
 
+/** The command in a box's rows as Claude Code draws them, or null where a row isn't. */
+function claudeBox(rows: string[]): string | null {
+  if (rows.length === 1) return rows[0].startsWith(' ') ? rows[0].slice(1).trimEnd() : null
+  if (rows.length === 0 || !rows.every((row) => GUTTER_RE.test(row))) return null
+  return rows.map((row) => row.replace(GUTTER_RE, '').trimEnd()).join('\n')
+}
+
 /** The command of a Claude Code command dialog whose first row is at `start`, or null for any other dialog. */
 function claudeCommand(lines: string[], start: number, raw: string[]): ReadCommand | null {
   const floor = earlierDialogEnd(lines, start, 25)
-  const rules: number[] = []
-  for (let i = floor + 1; i < start; i++) if (DASHED_RULE_RE.test(lines[i])) rules.push(i)
-  if (rules.length === 0) return null
   const top = frameTop(lines, start, floor)
+  const rules: number[] = []
+  for (let i = Math.max(top, floor) + 1; i < start; i++) if (DASHED_RULE_RE.test(lines[i])) rules.push(i)
+  // Claude Code before 2.1.347 draws no dashed rule: its dialog is read as any other (until the hook's command joins it).
+  if (rules.length === 0) return null
   if (top >= 0) {
-    const header = lines.slice(top + 1, rules[0]).map((line) => line.trim()).find(Boolean) ?? ''
-    if (!COMMAND_HEADER_RE.test(header) || rules.length < 2) return null
-    const rows = trimmedRows(boxRows(raw, rules[0] + 1, rules[1]))
-    return { header, command: rows.join('\n'), whole: rows.length > 0 && !rows.at(-1)!.endsWith('\u2026') }
+    const header = lines[top + 1].trim()
+    if (!COMMAND_HEADER_RE.test(header)) return null
+    const asked = lines.slice(0, start).findLast((line) => line.trim())
+    const command = rules.length === 2 ? claudeBox(raw.slice(rules[0] + 1, rules[1])) : null
+    if (command === null || !asked || !PROCEED_RE.test(asked)) return { header, command: command ?? '\u2026', whole: false }
+    return { header, command, whole: !command.endsWith('\u2026') }
   }
   // The heading is out of the pane, and with it the command's start: what shows is its tail, never the command. A
   // dialog that asks to proceed is a tool's; called a command here, its approving rows go to the computer either way.
   const closing = rules.at(-1)!
   if (!lines.slice(closing + 1, start).some((line) => PROCEED_RE.test(line))) return null
   const opening = rules.length > 1 ? rules.at(-2)! + 1 : floor + 1
-  return { header: 'Bash command', command: trimmedRows(boxRows(raw, opening, closing)).join('\n'), whole: false }
+  const tail = trimmedRows(raw.slice(opening, closing)).map((row) => (GUTTER_RE.test(row) ? row.replace(GUTTER_RE, '') : row.replace(/^ /, '')).trimEnd())
+  return { header: 'Bash command', command: tail.join('\n'), whole: false }
 }
 
-// Codex asks `Would you like to run the following command?` over the reason and `$ <command>`, its rows indented two;
-// a command taller than the pane is drawn `$ <first row>` and `[… 12 lines] ^a view all` (0.180.0).
+// Codex asks `Would you like to run the following command?`, then its environment and the reason (the reason's own rows
+// following it), each after a blank row, then `$ <command>` to its rows, indented two; a command taller than the pane is
+// drawn `[\u2026 12 lines] ^a view all` (0.180.0). Whole only with one title in the pane, one `$ `, and nothing else above it.
 const CODEX_RUN_RE = /^\s*Would you like to run the following command\?\s*$/
 const CODEX_HIDDEN_RE = /^\s*\[\u2026 \d+ lines?\]/
+const CODEX_DOLLAR_RE = /^\s*\$ /
 // Codex names no heading for a command.
 const CODEX_HEADER = 'Shell command'
+
+/** Whether the rows between a Codex title and its `$ ` are only those Codex draws there. */
+function codexAbove(rows: string[]): boolean {
+  let environment = false, reason = false, inReason = false
+  for (const row of rows.map((line) => line.trim())) {
+    if (!row) inReason = false
+    else if (inReason) continue
+    else if (!environment && !reason && row.startsWith('Environment: ')) environment = true
+    else if (!reason && row.startsWith('Reason: ')) reason = inReason = true
+    else return false
+  }
+  return true
+}
 
 /** The command of a Codex command approval whose first row is at `start`, or null for any other dialog. */
 function codexCommand(lines: string[], start: number, raw: string[]): ReadCommand | null {
@@ -335,12 +361,14 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
   let title = -1
   for (let i = start - 1; i > floor && start - i <= 25; i--) if (CODEX_RUN_RE.test(lines[i])) { title = i; break }
   if (title < 0) return null
-  const dollar = lines.findIndex((line, i) => i > title && i < start && /^\s*\$ /.test(line))
-  if (dollar < 0) return { header: CODEX_HEADER, command: '\u2026', whole: false }
-  let whole = true
-  const rows = trimmedRows(raw.slice(dollar, start).map((line, i) => {
+  const dollars = lines.slice(title + 1, start).flatMap((line, i) => CODEX_DOLLAR_RE.test(line) ? [title + 1 + i] : [])
+  const sure = lines.slice(0, start).filter((line) => CODEX_RUN_RE.test(line)).length === 1 && dollars.length === 1
+    && codexAbove(lines.slice(title + 1, dollars[0]))
+  if (dollars.length === 0) return { header: CODEX_HEADER, command: '\u2026', whole: false }
+  let whole = sure
+  const rows = trimmedRows(raw.slice(dollars[0], start).map((line, i) => {
     if (CODEX_HIDDEN_RE.test(line)) { whole = false; return '\u2026' }
-    return (i === 0 ? line.replace(/^\s*\$ /, '') : line.replace(/^ {2}/, '')).trimEnd()
+    return (i === 0 ? line.replace(CODEX_DOLLAR_RE, '') : line.replace(/^ {2}/, '')).trimEnd()
   }))
   return { header: CODEX_HEADER, command: rows.join('\n'), whole: whole && rows.length > 0 }
 }

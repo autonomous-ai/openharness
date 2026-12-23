@@ -60,6 +60,18 @@ describe('a Codex command card reads the command from its `$ ` to its rows', () 
 
 // The same dialogs in panes too short for them (Claude Code shrunk after it drew the dialog; Codex drawn short): the
 // screen shows a harmless tail, or Codex's `[… 12 lines]`. Never an approving row away from the computer then.
+// Line breaks in the model's words and its reason, as each engine draws them: Claude Code puts words of many rows behind a
+// gutter, so a dashed row there is never one of the box's rules; Codex draws the reason on one row.
+describe('a command card whose words hold line breaks, dashed rows and a `$ `', () => {
+  it('Claude Code: the command under the words', () => {
+    expect(asked('claude', 'permission-breaks-2.1.357-100x30.txt')).toMatchObject({ question: 'Approve Bash command: touch real.txt', command: 'touch real.txt', whole: true })
+  })
+
+  it('Codex: the command under the reason', () => {
+    expect(asked('codex', 'approval-command-breaks-0.180.0-100x30.txt')).toMatchObject({ question: 'Approve Shell command: touch real.txt', command: 'touch real.txt', whole: true })
+  })
+})
+
 describe('a command card cut by its pane says so, and its yes is the computer\'s', () => {
   const approvesOnComputer = (view: { rows: { label: string; onComputer?: true }[] }) => {
     for (const row of view.rows) expect([row.label, row.onComputer === true]).toEqual([row.label, !/^No\b/.test(row.label)])

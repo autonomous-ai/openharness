@@ -349,3 +349,18 @@ Real captures, taken in a throwaway tmux of a real account at its weekly limit, 
 answered. Plain text, no SGR. The banner's folder is written `/tmp/work` and the time zone `Europe/Oslo`. The
 `Switch to usage credits` form of #6018 has no capture: no account here drew it, and 2.1.357's binary holds that row
 in no string of its own, so its words come from the issue's pane and are pinned in `cli/src/cable/limitMenu.spec.ts`.
+
+## Claude Code 2.1.357 command dialogs (#6063)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-ordinary-2.1.357-{100x30,80x24}.txt | 100 × 30, 80 × 24 | `touch ordinary.txt`, no description: the command a row between two dashed rules |
+| permission-described-2.1.357-{100x30,80x24}.txt | the same | `touch described.txt` under its description, a row of its own above the box |
+| permission-teammate-2.1.357-{100x30,80x24}.txt | the same | a teammate's, headed `Bash command · from the worker agent` |
+| permission-rows-2.1.357-{100x30,80x24}.txt | the same | a command of six rows, each behind a `│ ` gutter, and a note under the box |
+| permission-long-2.1.357-{100x30,80x24}.txt | the same | one line of 459 letters wrapped by the pane, every row behind the gutter |
+| permission-{rows,long}-cut-2.1.357-{100x12,80x10}.txt | 100 × 12, 80 × 10 | the same two after the window shrank: the heading and the box's start out of the pane |
+| permission-breaks-2.1.357-100x30.txt | 100 × 30 | `touch real.txt` under a description of four rows, two of them dashed: words of many rows go behind the gutter too |
+
+Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
+that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
