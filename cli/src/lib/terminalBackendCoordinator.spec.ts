@@ -315,7 +315,6 @@ describe('TerminalBackendCoordinator', () => {
     expect(submit.mock.calls.map((call) => (call as unknown[])[2])).toEqual([options, options, options])
   })
 
-  // What Harness types can start or stop an engine in a pane nobody views: discovery looks within 5 s (#5674).
   // #6067: `validate` looks for an engine, and a plain Terminal has none.
   it('leases a plain Terminal\'s shell by its pane alone, and types through it', async () => {
     const native = backend('tmux:default', submitBy({ state: 'succeeded', dispatch: 'executed' }))
@@ -340,13 +339,25 @@ describe('TerminalBackendCoordinator', () => {
     expect(native.validate).not.toHaveBeenCalled()
   })
 
-  it('leases no shell of an agent that has an engine, nor of one whose backend is not there', async () => {
-    const native = backend('tmux:default', vi.fn())
-    expect(await new TerminalBackendCoordinator([native], ['tmux']).leaseShell(session())).toBe('unknown')
+  it('leases no shell of an agent that has an engine, of a dormant row, nor of one whose backend is not there', async () => {
+    const native = backend('tmux:default', vi.fn()), coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    expect(await coordinator.leaseShell(session())).toBe('unknown')
+    expect(await coordinator.leaseShell({ ...session(), engine: 'terminal', active: false })).toBe('unknown')
     expect(native.paneState).not.toHaveBeenCalled()
     expect(await new TerminalBackendCoordinator([], ['tmux']).leaseShell({ ...session(), engine: 'terminal' })).toBe('unknown')
   })
 
+  it('leases the shell in the pane its screen is read from: the primary one', async () => {
+    const native = backend('tmux:default', vi.fn()), coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    vi.mocked(native.paneState).mockResolvedValue({ dead: false, exitStatus: null, command: 'zsh', engineExit: null })
+    vi.mocked(native.capture).mockResolvedValue({ state: 'succeeded', value: '$ ' })
+    const row: RegisteredSession = { ...session(), engine: 'terminal', processIdentity: null, primaryRuntimeKey: terminalRouteKey(second) }
+    await coordinator.capture(row)
+    expect(native.capture).toHaveBeenCalledExactlyOnceWith(second, undefined)
+    expect(await coordinator.leaseShell(row)).toMatchObject({ runtime: second })
+  })
+
+  // What Harness types can start or stop an engine in a pane nobody views: discovery looks within 5 s (#5674).
   it('tells onWrite before each write it dispatches, and not for a read', async () => {
     const log: string[] = []
     const dispatched = (op: string) => vi.fn(async () => {

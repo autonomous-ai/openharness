@@ -1248,7 +1248,7 @@ describe('a person\'s message to a plain Terminal', () => {
     const t = {
       row: { agentId: 'sh', sessionId: '', active: true, engine: 'terminal', ...at(pane1) } as RegisteredSession | undefined,
       pane: { dead: false, exitStatus: null, command: 'zsh', engineExit: null } as TerminalPaneRead,
-      screen: '$ ls\nREADME.md\n$ ',
+      screen: '$ ls\nREADME.md\n$ ' as string | null,
       refused: false,
       writes: [] as string[],
       /** Between the text and its Enter. */
@@ -1260,7 +1260,7 @@ describe('a person\'s message to a plain Terminal', () => {
       name: 'tmux', instanceId: 'tmux:default',
       validate: async () => ({ state: 'gone', reason: 'no engine in it' }),
       paneState: vi.fn(async () => t.pane),
-      capture: async () => ({ state: 'succeeded', value: t.screen }),
+      capture: async () => t.screen === null ? { state: 'failed', reason: 'timed out' } : { state: 'succeeded', value: t.screen },
       submitText: async (runtime: TerminalRuntimeRef, text: string, options?: SubmitOptions) => {
         if (t.pasting instanceof Error) throw t.pasting
         if (t.pasting) return t.pasting
@@ -1404,6 +1404,32 @@ describe('a person\'s message to a plain Terminal', () => {
     await minute()
     expect(t.writes).toEqual(['%1 ls'])
     expect(t.told()).toEqual([outcome('in_prompt', words), error(words)])
+  })
+
+  // Nothing says a dialog is not open there, which its Enter would answer.
+  it('is not typed on a screen that could not be read, nor its Enter pressed on one', async () => {
+    const before = terminal(), UNREAD = 'Terminal\'s screen could not be read, so the message was not typed. Send it again in a moment.'
+    before.screen = null
+    before.send('ls')
+    await minute()
+    expect(before.writes).toEqual([])
+    expect(before.told()).toEqual([outcome('refused', UNREAD), error(UNREAD)])
+    const after = terminal(), words = 'Not sent: Terminal\'s screen could not be read. Press Enter in its terminal to send your message, or clear it there.'
+    after.pasted = async () => { after.screen = null }
+    after.send('ls')
+    await minute()
+    expect(after.writes).toEqual(['%1 ls'])
+    expect(after.told()).toEqual([outcome('in_prompt', words), error(words)])
+  })
+
+  // From the core's start until its pane is found again, a row's pane id may be another's: a new tmux numbers from %0.
+  it('is not typed while its row is dormant, though a pane of its id is there', async () => {
+    const t = terminal()
+    t.row!.active = false
+    t.send('ls')
+    await minute()
+    expect(t.writes).toEqual([])
+    expect(t.told()).toEqual([outcome('refused', NOT_DELIVERED), error(NOT_DELIVERED)])
   })
 
   it.each<[string, TerminalPaneRead, string]>([
