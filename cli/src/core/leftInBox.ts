@@ -8,7 +8,8 @@
 import type { RegisteredSession } from '../lib/registry.js'
 import { sid } from '../lib/log.js'
 import type { ScreenReader } from '../lib/screenReader.js'
-import { passingHold } from '../lib/messageHolds.js'
+import { passingHold, type MessageHold } from '../lib/messageHolds.js'
+import type { SubmissionReading } from '../engines/facets/submission.js'
 import { fingerprint, LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd } from '../lib/sessionInput.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { TerminalControl } from './terminals/control.js'
@@ -69,11 +70,29 @@ export class LeftInBox {
 
   /** A Stop left a teammate's [texts], queued by the engine or typed and not entered, in the box, joined by a newline as engines
    *  join them: nobody took them back, so the next message sends them first. [session]: the record they were typed under. Words
-   *  of a person's kept there stay the ones kept. */
-  back(session: RegisteredSession, texts: readonly string[]): void {
+   *  of a person's kept there stay the ones kept. [unsent]: the one typed last, its Enter never in, which gives way to [texts], or to
+   *  none, where the box let it go ([holds]). */
+  back(session: RegisteredSession, texts: readonly string[], unsent = texts.at(-1)): void {
     const entry = this.left.get(session.agentId)
-    if (entry && !entry.back && entry.text !== texts.at(-1)) return
-    this.typed(session, texts.join('\n'), { entered: true, back: true })
+    if (entry && !entry.back && entry.text !== unsent) return
+    if (texts.length) this.typed(session, texts.join('\n'), { entered: true, back: true })
+    else this.left.delete(session.agentId)
+  }
+
+  /** Which of [texts] [agentId]'s box holds, the last of them typed there and not entered: that one alone, all of them joined, or none.
+   *  Null when it does not say: not read, or holding that one past proof, or among the person's own words. Nothing is pressed or let go. */
+  async holds(agentId: string, texts: readonly string[]): Promise<readonly string[] | null> {
+    const now = this.deps.resolve(agentId)
+    const box = now ? await this.box(now) : null
+    if (!box || box.hold) return null
+    let none = true
+    for (const held of [texts.slice(-1), texts]) {
+      const reading = await box.read(held.join('\n'))
+      if (reading?.box === 'own') return held
+      none &&= reading?.box === 'empty' || (reading?.box === 'other' && !reading.draft)
+    }
+    // The others alone read as a part of them all.
+    return none || (await box.read(texts.slice(0, -1).join('\n')))?.box === 'own' ? [] : null
   }
 
   /** The person stopped the agent: what is in its box, or being typed there, is never sent by Harness. */
@@ -137,16 +156,13 @@ export class LeftInBox {
     // An engine that runs its queue itself has these words in a turn, whose own Stop may put them in the box again: the person's.
     if (entry.back && entry.taken) return this.ended(agentId, { end: 'gone' }, 'its turn began')
     if (entry.back && entry.session.sessionId !== now.sessionId) return this.ended(agentId, { end: 'gone' }, 'another conversation')
-    const capture = await this.deps.terminal.captureTerminal(agentId)
-    const screen = capture === null ? null : await this.deps.readScreen(now, capture)
-    const hold = screen ? screen.messageHold : 'screen_unreadable'
-    // A list of suggestions the words opened themselves is no reason, as before their first Enter (input.ts).
-    if (hold && hold !== 'popup_open') {
+    const { hold, read } = await this.box(now)
+    if (hold) {
       // Nobody waits for a teammate's: the message that would follow them is told what holds it, as with nothing left there.
       if (entry.back) return this.waits(agentId, entry, hold, hold)
       return passingHold(hold) ? this.unread(agentId, entry, now) : this.waits(agentId, entry, LEFT_IN_BOX, hold)
     }
-    const box = (await this.deps.submission.read(now, capture!, entry.text).catch(() => null))?.box ?? 'unreadable'
+    const box = (await read(entry.text))?.box ?? 'unreadable'
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
     if (box === 'empty') {
       const undrawn = !entry.entered && !entry.drawn && entry.session.sessionId !== now.sessionId && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
@@ -160,6 +176,15 @@ export class LeftInBox {
     const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && !entry.stopped)
     if (result.dispatch === 'not_started') return this.waits(agentId, entry, LEFT_IN_BOX, 'terminal_lease')
     return this.ended(agentId, { end: 'sent', result }, 'sent')
+  }
+
+  /** One capture of [now]'s pane: what holds its box from being read, and the box as its engine's code reads it against a text. */
+  private async box(now: RegisteredSession): Promise<{ hold: MessageHold | null; read: (text: string) => Promise<SubmissionReading | null> }> {
+    const capture = await this.deps.terminal.captureTerminal(now.agentId)
+    const screen = capture === null ? null : await this.deps.readScreen(now, capture)
+    const hold = screen ? screen.messageHold : 'screen_unreadable'
+    // A list of suggestions the words opened themselves is no reason, as before their first Enter (input.ts).
+    return { hold: hold === 'popup_open' ? null : hold, read: (text) => this.deps.submission.read(now, capture!, text).catch(() => null) }
   }
 
   /**
