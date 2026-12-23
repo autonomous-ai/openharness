@@ -293,7 +293,7 @@ describe('the fake', () => {
   it('leaves a run that is whole, and goes on in the same rollout when it is resumed', async () => {
     const one = await ran({ text: 'One.', steps: [{ exec: 'harness device notify Q --waiting' }, { js: "await tools.exec_command({ cmd: 'echo nested' })", ran: ['echo nested'] },
       { call: 'send_message_to_user_async', args: { message: 'words' } }] })
-    expect(one.read()).toMatchObject({ status: 'ok', fault: null, answer: 'One.', model: MODEL, codex_version: '0.172.0', thread: one.thread, served: null, tool_calls: 3,
+    expect(one.read()).toMatchObject({ status: 'ok', fault: null, answer: 'One.', model: MODEL, codex_version: '0.180.0', thread: one.thread, served: null, tool_calls: 3,
       asked: { request_user_input_async: 0, send_message_to_user_async: 1 }, usage: { input_tokens: 2400, cache_read_input_tokens: 1600, output_tokens: 200 } })
     expect(readFileSync(join(one.run.root, 'rings'), 'utf8')).toBe('device notify Q --waiting\n')
     const two = await ran({ text: 'Two.' }, { thread: one.thread, prompt: 'And now?' })

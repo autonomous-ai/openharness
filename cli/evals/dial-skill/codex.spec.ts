@@ -1153,7 +1153,7 @@ describe('--version', () => {
     expect(readdirSync(join(dir, 'temp'))).toEqual([])
   })
 
-  it.each([['exit 1', 'it fails'], ['echo codex-cli 0.172.0; exit 1', 'it fails after it'], ['echo hello', 'it says something else']])(
+  it.each([['exit 1', 'it fails'], ['echo codex-cli 0.180.0; exit 1', 'it fails after it'], ['echo hello', 'it says something else']])(
     'is null when %s', async (text) => {
       const door = await pinned()
       mkdirSync(join(dir, 'temp'))
@@ -1217,7 +1217,7 @@ describe('--version', () => {
     vi.doMock('./lib/codexProbe.js', () => ({ layerFault: (rollout: null) => rollout ?? layer }))
     onTestFinished(() => { vi.doUnmock('./lib/codexProbe.js') })
     const { realCodex } = await import('./testing/realCodex.js')
-    body('echo codex-cli 0.172.0')
+    body('echo codex-cli 0.180.0')
     expect(await realCodex()).toEqual({ ok: false, why: layer })
     expect(starts()).toEqual([])
   })
@@ -1232,9 +1232,9 @@ describe('--version', () => {
     chmodSync(join(cask, 'codex-exec-server'), 0o000)
     expect(await realCodex()).toEqual({ ok: false, why: 'the folder codex lies in cannot be read whole' })
     chmodSync(join(cask, 'codex-exec-server'), 0o755)
-    body('echo codex-cli 0.171.0')
-    expect(await realCodex()).toEqual({ ok: false, why: 'Codex is 0.171.0, not 0.172.0' })
     body('echo codex-cli 0.172.0')
+    expect(await realCodex()).toEqual({ ok: false, why: 'Codex is 0.172.0, not 0.180.0' })
+    body('echo codex-cli 0.180.0')
     expect(await realCodex()).toEqual({ ok: true, why: '' })
   })
 })

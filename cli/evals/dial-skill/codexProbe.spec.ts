@@ -440,7 +440,7 @@ const bare = (q: Exec): CodexRun => codexRun('', null, { ...q.run.expected, turn
 /** 0.180.0 lists a skill by its name and path alone. */
 const DIAL_CHARS = '- dial:'.length
 const GOOD = {
-  at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/), codex_version: '0.172.0', model: 'gpt-6.2-sol', base_instructions_sha256: INSTRUCTIONS_SHA,
+  at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/), codex_version: '0.180.0', model: 'gpt-6.2-sol', base_instructions_sha256: INSTRUCTIONS_SHA,
   tools_sha256: TOOLS_SHA, usage: expect.objectContaining({ input_tokens: 600, output_tokens: 50, cache_read_input_tokens: 400 }), start_line: true, failure: null,
 }
 
@@ -837,7 +837,7 @@ describe('the preflight', () => {
     expect(Object.keys(seen.compiled!.env!).sort()).toEqual(['DEVELOPER_DIR', 'HOME', 'PATH', 'TMPDIR'])
   })
 
-  it('a version other than 0.172.0 stops before anything is staged', async () => {
+  it('a version other than 0.180.0 stops before anything is staged', async () => {
     expect(await flight({}, { version: '0.173.0' })).toEqual(['version'])
     expect([execs(), seen.stub, seen.made.size]).toEqual([[], null, 0])
   })

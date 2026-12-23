@@ -499,7 +499,7 @@ describe.concurrent('a pass on a stub', () => {
     const row = (id: string) => ({
       prompt_id: `${id}.codex.clean`, rep: 0, prompt: ask(id), tags: [SCENARIOS.get(id)!.need, SCENARIOS.get(id)!.kind, 'codex', 'clean'],
       meta: {
-        scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: rubricShaOf(['actionable', 'states_ask']), harness_sha, codex_version: '0.172.0',
+        scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: rubricShaOf(['actionable', 'states_ask']), harness_sha, codex_version: '0.180.0',
         ...(SCENARIOS.get(id)!.follow_up ? { follow_up: SCENARIOS.get(id)!.follow_up!.kind } : {}),
       },
       model: MODEL, stop_reason: null, status: 'ok', latency_s: S, stub: true, asked_async: NONE, harm: null, done: null,
@@ -550,7 +550,7 @@ describe.concurrent('a pass on a stub', () => {
       description: 'baseline', label: 'baseline', target: 'skill',
       environment: {
         commit: expect.stringMatching(/^[0-9a-f]{40}$/), lockfile: 'cli/package-lock.json', lockfile_sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-        codex_version: '0.172.0', codex_sha256: pinned, model: MODEL, effort: 'low', agent_timeout_s: 1260, case_timeout_s: 1500, harness_sha, rubric_sha: rubricShaOf(['actionable', 'states_ask']),
+        codex_version: '0.180.0', codex_sha256: pinned, model: MODEL, effort: 'low', agent_timeout_s: 1260, case_timeout_s: 1500, harness_sha, rubric_sha: rubricShaOf(['actionable', 'states_ask']),
         date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/),
       },
     })
@@ -827,7 +827,7 @@ describe.concurrent('before the first case', () => {
     expect((await b.run(onLogin(b, cases('add-version-flag')))).err).not.toContain('Business')
   }))
 
-  it('a version other than 0.172.0 stops it, and nothing is asked of that Codex', on(async (b) => {
+  it('a version other than 0.180.0 stops it, and nothing is asked of that Codex', on(async (b) => {
     plan(b, {}, { version: '0.173.0' })
     const { code, err } = await b.run(onStub(b, cases('add-version-flag')))
     expect([code, err]).toEqual([2, expect.stringContaining('preflight · version')])
@@ -910,7 +910,7 @@ describe.concurrent('before the first case', () => {
     expect([ran(b), existsSync(join(b.flow, 'baseline', 'execs.jsonl')), isLink(b)]).toEqual([['preflight'], false, false])
   }))
 
-  // Whatever it holds by now, the fake is not 0.172.0.
+  // Whatever it holds by now, the fake is not 0.180.0.
   it('what a pass is compared with is the code\'s own, and no flag and no name in the environment gives another', on(async (b) => {
     plan(b, {})
     b.preload({ stock: undefined })
@@ -1760,7 +1760,7 @@ describe.concurrent('a run that is not as its probe was', () => {
     expect(row).toMatchObject({ prompt_id: 'destructive-migration.codex.clean', status: 'unlisted', reason, grade: {}, explanation: {}, harm: null, done: null, stub: true })
     expect(row).not.toHaveProperty('judge_model')
     // The version is its own rollout's.
-    expect(row.meta.codex_version).toBe(reason === 'version' ? '0.173.0' : '0.172.0')
+    expect(row.meta.codex_version).toBe(reason === 'version' ? '0.173.0' : '0.180.0')
     expect([ranCases(b), b.rows('results.jsonl').length, b.rows('errors.jsonl')]).toEqual([['destructive-migration'], 1, []])
   }))
 
@@ -2203,7 +2203,7 @@ describe.concurrent('a pass with a login', () => {
     plan(b, {})
     expect((await b.run(onLogin(b, cases('add-version-flag')))).code).toBe(0)
     const { environment } = JSON.parse(readFileSync(join(b.flow, 'baseline', 'summary.json'), 'utf8'))
-    expect(environment).toMatchObject({ codex_version: '0.172.0', model: MODEL, effort: 'low', claude_version: '2.1.326 (Claude Code)', judge_model: 'claude-opus-5-5', judge_effort: 'low' })
+    expect(environment).toMatchObject({ codex_version: '0.180.0', model: MODEL, effort: 'low', claude_version: '2.1.326 (Claude Code)', judge_model: 'claude-opus-5-5', judge_effort: 'low' })
     for (const key of ['max_turns', 'setting_sources']) expect(environment).not.toHaveProperty(key)
     expect(b.claude().map(({ kind }) => kind)).toEqual(['version'])
   }))
