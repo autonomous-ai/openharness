@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createCoreDoor, type CoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
+import { createAccountStore } from '../accounts/store.js'
 import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
-import { isAdded, signInOver } from '../lib/addingAccount.js'
+import { isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -1047,6 +1048,41 @@ describe('an account', () => {
       const before = made()
       expect(await started().ask('accounts_add', { engine: 'claude', creationId: 'c1' })).toEqual({ error: 'TOO_MANY' })
       expect(made()).toEqual(before)
+    })
+
+    // Two added accounts of one login leave a switch between them nowhere to go: a second one is not kept (#5899).
+    it.each<[string, Record<string, Identity>, Identity, boolean]>([
+      ['another added account has', { work: signedIn(X) }, signedIn(X), true],
+      ['System default has', { 'claude default': signedIn(X), work: signedIn(Y) }, signedIn(X), false],
+      ['nobody else has', { work: signedIn(Y) }, signedIn(X), false],
+      ["can't be read", { work: signedIn(X) }, { state: 'unknown' }, false],
+      ['an added account that was signed out has', { work: { state: 'out' } }, signedIn(X), false],
+    ])('whose sign-in is a login %s is refused and goes only when another added account has it', async (_, others, its, refused) => {
+      link('work')
+      people = { ...others }
+      const service = started()
+      await list(service)
+      const { id, home: folder } = await adds(service)
+      people['1'] = its
+      // Its sign-out is folders.spec's: here its folder is gone, which wants none.
+      rmSync(folder!, { recursive: true })
+      expect(await isAnothers()!(folder!)).toBe(refused)
+      // Forgotten, as a store read afresh says.
+      const known = async (): Promise<boolean> => {
+        const fresh = createAccountStore(join(root, 'data'), { machineId: '', now: Date.now, home, env: async () => ({}) })
+        await fresh.look()
+        return fresh.list('claude').some((each) => each.id === id)
+      }
+      await vi.waitFor(async () => expect(await known()).toBe(!refused))
+    })
+
+    it('a sign-in in a folder no account being added has is never refused', async () => {
+      link('work')
+      people = { work: signedIn(X) }
+      const service = started()
+      await list(service)
+      expect(await isAnothers()!(join(places(), 'work'))).toBe(false)
+      expect(await isAnothers()!(join(root, 'nobody'))).toBe(false)
     })
 
     it('a Codex one cancelled: a status run of its look that Harness ended is counted, by name alone (#5995)', async () => {
