@@ -230,7 +230,8 @@ agent uses is left for the next start.
   never waits for this. Only a folder on the list as the service starts is taken: one linked since, also during the first
   look, stays until the next start. `setUpAll` keeps the setups, and brings none to a folder
   Harness didn't make, nor to an account a Remove takes off or took off since.
-- **A record marked `removed`:**
+- **A record marked `removed`**, unless its folder was linked again since the service started, which waits for the next
+  start as above, what is in it untouched:
   - a made folder that is still there and its own: the Remove walk from step 1 on, under the same checks (the sign-out
     was done when it was removed); its path leaves the list and its record is dropped once the folder is gone;
   - a made folder that is gone: its path leaves the list and its record is dropped;

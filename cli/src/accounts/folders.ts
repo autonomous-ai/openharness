@@ -95,7 +95,7 @@ export interface Folders {
    *  start (#5896). First each folder a walk left under its private name as the service went (folderRemoval.ts
    *  `removeLeftovers`): back at its path while a record or an agent of [rows] names it, for the steps below, else
    *  walked. Then a folder of the person's that was on the list as the service started is removed as [remove] does it,
-   *  its agents given to [leave] first; then each folder marked removed whose path is still listed, or whose record is
+   *  its agents given to [leave] first; then each folder marked removed whose path was listed then too, or whose record is
    *  kept while its folder is gone, is finished as Remove finishes one, but for the sign-out, done as it was removed.
    *  [leave] moves the stopped agents on a folder to System default before anything of it goes, and never moves a
    *  running one: a folder an agent runs in, one with agents to move `later`, and one of the person's that any agent
@@ -149,6 +149,8 @@ export function createFolders({
   /** The texts on each list as this service starts, read before it answers any request: a folder by none of them was linked
    *  since, also during the first look, and is not an earlier run's to finish ([finishRemovals]). */
   const listedBefore = { claude: textsOf('claude'), codex: textsOf('codex') }
+  /** Whether [place] is listed by one of those texts. By any it is listed by: its record may name it by one linked since. */
+  const wasListed = ({ id, engine, home: own }: Place): boolean => [own, ...store.listedAs(id)].some((text) => listedBefore[engine].has(text))
   let last: Promise<unknown> = Promise.resolve()
 
   /** One account added at a time, so that two at once are counted as two. */
@@ -436,10 +438,7 @@ export function createFolders({
     // Taken first: a folder of the person's that leaves the lists below is finished already.
     const removed = store.removedFolders()
     for (const engine of ENGINES) {
-      // One linked since the service started stays until the next start. By any text it is listed by: its record may name it
-      // by one linked since.
-      for (const account of added(engine).filter(({ id, home: own, made }) =>
-        !made && [own, ...store.listedAs(id)].some((text) => listedBefore[engine].has(text)))) {
+      for (const account of added(engine).filter((each) => !each.made && wasListed(each))) {
         const answer = await removeAs(account.id, rows, leave, true).catch((error: unknown) => notRemoved(account, errorKind(error)))
         if ('error' in answer && answer.error === 'IN_USE') notRemoved(account, answer.error)
       }
@@ -483,12 +482,13 @@ export function createFolders({
   }
 
   /** Finishes the removal of [place], marked removed while its path stayed listed, by an earlier release or by a Remove with
-   *  agents still to move. Null: nothing was left to do, or that agent is still to move. Throws when it stops part way. */
+   *  agents still to move. Null: nothing was left to do, that agent is still to move, or the person linked it again since
+   *  the service started. Throws when it stops part way. */
   async function finishOne(place: Place & { linked: boolean }, rows: () => Promise<readonly AgentView[]>,
     leave: Leave<Place, never>): Promise<Removal | null> {
     // Off the list, it was finished: one Harness made holds only what stays, or is another folder now, and one of the
     // person's is theirs alone. One Harness made whose folder is gone still has its record to drop.
-    if (!place.linked && (!place.made || await isThere(place.home))) return null
+    if (place.linked ? !wasListed(place) : !place.made || await isThere(place.home)) return null
     const off = await agentsOff(place, rows, leave)
     if (!('stays' in off)) throw Object.assign(new Error('in use'), { code: off.error })
     if (staysAtStart(place, off.stays)) return null
