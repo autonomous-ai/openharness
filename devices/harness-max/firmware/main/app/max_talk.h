@@ -68,6 +68,7 @@ typedef struct {
     char host[16];                                 // the agent's app (pod_agent_t.host), "" unknown: the header's icon
     uint32_t mic_ms;                               // LISTENING began (the mic opened)
     uint32_t clock_s;                              // the clock, frozen at the send
+    uint32_t sent_ms;                              // SENDING began: its pet's scene plays from here
     uint8_t wave[MAX_TALK_WAVE]; int wave_head; uint32_t wave_ms;   // levels, 0..MAX_TALK_LEVELS - 1
     uint32_t level_n, level_min, level_max;        // this session's samples, kept after it ends for its log lines
     uint8_t series[MAX_TALK_SERIES];               // its first samples' levels, as many as level_n counts up to this

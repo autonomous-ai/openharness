@@ -123,14 +123,16 @@ whose folder is there:
    - The walk goes into real folders only.
    - It reads nothing behind a link. The tests count the files behind each link before and after (see Tests).
    - On Windows, `history.jsonl` is a hard link to System default's. It is a file, not a link: deleting it takes this
-     name away and leaves System default's copy.
+     name away and leaves the other.
 2. **Keep what isn't shared.**
    - For Claude, a history folder (`CLAUDE_HISTORY_FOLDERS`) that is still a real folder (the folder's history was
      `keptApart`, or never linked) stays.
    - Every `<name>.harness-merge` and `.harness-replaced` entry stays, also beside a link: it holds a clash or
      entries still to move, which are conversations (`claudeHistory.ts`).
-   - `history.jsonl` stays unless it is a link, or on Windows a hard link to System default's file (the same identity
-     as System default's `history.jsonl`, as `sharePrompts` compares them).
+   - `history.jsonl` stays unless it is a link, or a file with another name (`nlink` over 1): then nothing is lost with
+     this one, wherever System default is by now. Of accounts that share a file, the last one keeps it. With one name, or
+     on a disk that gives no count, it stays. Harness itself leaves no second name of it in what the walk deletes: one
+     moved aside beside it (`.harness-merge`, `.harness-replaced`) stays.
    - For Codex, `sessions` and `archived_sessions` stay, and `harness-kept`: the conversations #5930's history step keeps
      apart, as System default has others of their names. They are nowhere else.
    - What stays is counted in the log line.

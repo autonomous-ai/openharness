@@ -565,7 +565,7 @@ void main() {
         MaterialApp(home: WorkspaceWelcome(onCommand: (_) {})),
       );
       expect(find.byKey(const ValueKey('welcome-sessions')), findsNothing);
-      expect(find.text('Harness like a boss.'), findsOneWidget);
+      expect(find.text('Tmux IMproved'), findsOneWidget);
     },
   );
 

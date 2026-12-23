@@ -13,8 +13,8 @@ Writes, into `store/google-play/`:
     Play crops and overlays that banner differently on every surface.
 
 Needs Pillow. The icon is `docs/branding/tim/build_icons.py`'s iOS square, the drawing the launcher slots are,
-not a second rendering of the art that could drift from them. The files here are the store listing's, which waits for
-Diego's word (#5407): run this when the listing is renamed, and upload what it writes then.
+not a second rendering of the art that could drift from them. Run this when the icon, the name or the line changes, and
+put what it writes on the listing.
 """
 
 from __future__ import annotations
@@ -31,8 +31,8 @@ REPO = MOBILE.parent
 OUT = MOBILE / "store" / "google-play"
 
 APP_NAME = "Tim"
-# The App Store subtitle (`RELEASE.md`), so both stores say the same thing.
-TAGLINE = "Your coding agents, anywhere"
+# Diego's line for the banner (2026-12-23, #5407): the rest of the stores' name, `TIM — Tmux IMproved`.
+TAGLINE = "Tmux IMproved"
 
 # Geist — the brand face the dial draws its whole UI in.
 FONTS = REPO / "devices" / "harness-device" / "firmware" / "fonts"

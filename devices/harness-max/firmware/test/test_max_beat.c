@@ -106,8 +106,8 @@ static void test_line(void)
     CHECK(strstr(line, " raster_max_us=0 frame_max_us=0 ") != NULL);
 }
 
-// The screens on the glass in the line's window (#5906), so a Needs you card or a Done recap shows in the log: the one
-// on at the window's start, then each other one painted, in the order first painted, each once.
+// The screens on the glass in the line's window (#5906), so a Needs you card or a done agent's recap shows in the log:
+// the one on at the window's start, then each other one painted, in the order first painted, each once.
 static void test_screens(void)
 {
     max_beat_t b = {0};

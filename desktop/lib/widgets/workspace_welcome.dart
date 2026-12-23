@@ -313,7 +313,7 @@ class _WorkspaceWelcomeState extends State<WorkspaceWelcome>
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              'Harness like a boss.',
+                              'Tmux IMproved',
                               key: const ValueKey('welcome-tagline'),
                             ),
                             SizedBox(height: line * 2),

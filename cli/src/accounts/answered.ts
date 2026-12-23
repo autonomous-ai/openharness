@@ -13,11 +13,17 @@ import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
 import { systemRoot } from '../lib/windows/powershell.js'
 
-/** How long a disk is waited for. */
+/** How long a disk is waited for, with the event loop free. */
 export const LOOK_MS = 2_000
-/** How long at most where the process's file threads are all taken, as right after a start: its wait for one is not the
- *  disk's. */
+/** That wait is this many short ones in a row: a hold of the loop, in which no answer can be read, uses up one of them
+ *  and not the disk's whole time. */
+const TICK_MS = 100
+/** A disk is waited for longer while the process's file threads are all taken, as right after a start: the wait for a
+ *  thread is not the disk's. This long in all, counted by the short waits, so a hold of the loop hardly counts. */
 const BUSY_MS = 10_000
+/** By the clock, holds and all, no longer wait begins after this: a loop held again and again would stretch `BUSY_MS` to
+ *  minutes. Over `BUSY_MS`, so that one long hold still leaves the disk its longer wait. */
+const LAST_LOOK_MS = 15_000
 /** The computer's own disk answers within this when a thread is free. */
 const AT_ONCE_MS = 100
 /** More links than this on one way are a circle. */
@@ -45,14 +51,26 @@ export async function answeredAt<T>(place: string, ask: () => Promise<T>, late?:
 async function inTime<T>(question: Question, ask: () => Promise<T>, late?: (answer: T) => void): Promise<T> {
   const asked = started(ask).finally(() => over(question))
   const began = performance.now()
+  let ticks = 0
   let timer: NodeJS.Timeout | undefined
+  const look = (done: () => void, left = LOOK_MS / TICK_MS): void => {
+    timer = setTimeout(() => {
+      ticks++
+      if (left > 1) look(done, left - 1)
+      else done()
+    }, TICK_MS)
+  }
   const tooLong = new Promise<never>((_, reject) => {
     // Judged once the loop has polled: held past the time, it runs its timers before it sees an answer that is there.
-    const wait = (): void => { timer = setTimeout(() => setImmediate(() => { void judge() }), LOOK_MS) }
+    const wait = (): void => look(() => setImmediate(() => { void judge() }))
     const judge = async (): Promise<void> => {
-      const busy = held.has(question) && performance.now() - began < BUSY_MS && await isBusy()
+      const busy = held.has(question) && ticks * TICK_MS < BUSY_MS && performance.now() - began < LAST_LOOK_MS && await isBusy(look)
+      clearTimeout(timer)
       if (!held.has(question)) return
       if (busy) return wait()
+      const waited = performance.now() - began
+      // Held is how late the timers were: a computer that slept meanwhile counts too.
+      console.log(`[accounts] disk given up on · waited ${Math.round(waited)} ms · loop held ${Math.round(waited - ticks * TICK_MS)} ms`)
       question.silent = true
       letGo()
       asked.then(late, () => {})
@@ -74,12 +92,11 @@ function started<T>(ask: () => Promise<T>): Promise<T> {
 }
 
 /** Whether the process's file threads are all taken. They are given in turn, so once the computer's own disk, asked now,
- *  has answered, whatever was asked before had its thread. */
-async function isBusy(): Promise<boolean> {
+ *  has answered, whatever was asked before had its thread. Waited for by [look], so its time counts to `BUSY_MS`. A hold
+ *  of the loop meanwhile reads as taken, each time: the disk is then waited for again. */
+async function isBusy(look: (done: () => void) => void): Promise<boolean> {
   const began = performance.now()
-  let timer: NodeJS.Timeout | undefined
-  await Promise.race([stat(process.platform === 'win32' ? systemRoot() : '/').catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, LOOK_MS) })])
-  clearTimeout(timer)
+  await Promise.race([stat(process.platform === 'win32' ? systemRoot() : '/').catch(() => {}), new Promise<void>((done) => look(done))])
   return performance.now() - began > AT_ONCE_MS
 }
 
