@@ -141,6 +141,47 @@ void main() {
     variant: desktops,
   );
 
+  testWidgets(
+    'the same with the keyboard in the pane already, and nothing drawn '
+    'between the press and the field that opens',
+    (tester) async {
+      final session = await pane(tester, 'alpha beta\r\nsecond row\r\n');
+      await says(tester, session, 'typed here');
+      expect(clipboard.text, 'typed here');
+      await tester.pump(const Duration(seconds: 2));
+      final gesture = await tester.startGesture(
+        cellCenter(tester, 0, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      final field = FocusNode();
+      addTearDown(field.dispose);
+      final entry = OverlayEntry(
+        builder: (_) => Align(
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(
+            width: 200,
+            child: Material(child: TextField(focusNode: field)),
+          ),
+        ),
+      );
+      addTearDown(() {
+        entry.remove();
+        entry.dispose();
+      });
+      Overlay.of(tester.element(find.byType(TerminalPanel))).insert(entry);
+      await tester.pump();
+      field.requestFocus();
+      await tester.pump();
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(field.hasFocus, isTrue);
+      await says(tester, session, 'swapped');
+      expect(clipboard.text, 'typed here');
+    },
+    variant: desktops,
+  );
+
   testWidgets('Copied shows by the pointer after a drag in the program, and by '
       'the text cursor again once a key is typed', (tester) async {
     final session = await pane(tester, 'alpha beta\r\n${'row\r\n' * 12}');

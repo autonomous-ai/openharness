@@ -159,13 +159,18 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
       widget.terminalController.clearSelection();
     }
     // A field that has the keyboard, as the host's Find bar, gives it up at
-    // this press, after the request: so once more right after it. Never at
-    // the release, when something may have opened over the view and taken
-    // the keyboard since.
+    // this press, after the request: so once more in the frame right after
+    // it, asked for here, and only while nobody has the keyboard. Never from
+    // a field that took it meanwhile, and never at the release: something may
+    // have opened over the view since.
     terminalView.focusForProgramPress();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) terminalView.focusForProgramPress();
+      final has = FocusManager.instance.primaryFocus;
+      if (mounted && (has == null || has is FocusScopeNode)) {
+        terminalView.focusForProgramPress();
+      }
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
     _programCell = _cellAt(event.position);
     _tellProgram(TerminalMouseButtonState.down, event.position);
   }
@@ -260,10 +265,17 @@ class _TerminalGestureHandlerState extends State<TerminalGestureHandler> {
   }
 
   void onTapDown(TapDownDetails details) {
+    // The program has this press (#6037). A click settles as a tap only at
+    // its release: the host's hook would then take the keyboard back from
+    // whatever opened over the view since the press.
+    if (_isPrograms) {
+      _hostHandlesTap = false;
+      return;
+    }
     // Give host actions (e.g. Cmd-click a link) first refusal. Neither half
     // of a consumed click may also reach a mouse-tracking TUI.
     _hostHandlesTap = widget.onTapDown?.call(details) ?? false;
-    if (_hostHandlesTap || _isPrograms) return;
+    if (_hostHandlesTap) return;
     _tapDown(
       null,
       details,
