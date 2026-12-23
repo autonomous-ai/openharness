@@ -69,7 +69,7 @@ export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine' | 'dial'>
       place: { ...place, staged: files },
       shape,
       expected: {
-        model: c.model, effort: c.effort, version: CODEX_VERSION, skills: st.skills, agentsMd: o.condition === 'crowd' ? readFileSync(join(st.repo, INSTRUCTIONS), 'utf8') : null,
+        model: c.model, effort: c.effort, version: CODEX_VERSION, skills: st.skills.map(({ name }) => name), agentsMd: o.condition === 'crowd' ? readFileSync(join(st.repo, INSTRUCTIONS), 'utf8') : null,
         line: o.skill ? DIAL_LINE : null, denied, account: shape.account,
       },
       git: { keys: [], hooks: {} },

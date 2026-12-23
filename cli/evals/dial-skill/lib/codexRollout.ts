@@ -8,14 +8,15 @@ import { PROFILE } from './codexConfig.js'
 import { readSource, type Source } from './codexSource.js'
 import { type RunResult, sumUsage, type Turn, type Usage } from './parse.js'
 import { CROWD_LISTING_MAX } from './probe.js'
-import type { StagedSkill } from './stage.js'
 
 /** What a run's rollout must show. `denied` are the paths its profile denies, `account` the account's home. */
 export interface Expected {
   model: string
   effort: string
   version: string
-  skills: StagedSkill[]
+  /** The staged skills' names: Codex 0.180.0 lists a skill by its name and path alone, its description omitted
+   *  (omit_skill_descriptions, on by default from 0.176; ext/skills/src/render.rs at rust-v0.180.0). */
+  skills: string[]
   agentsMd: string | null
   /** What the hooks give at the start; null for a run with the dial off, given none. */
   line: string | null
@@ -37,7 +38,7 @@ export interface RolloutRead {
   /** Each step of the turn had the effort it was asked for. */
   effort: boolean
   dial: 'full' | 'cut' | 'absent'
-  /** The staged skills, the dial too, that are not listed whole. */
+  /** The staged skills, the dial too, that are not listed as 0.180.0 lists them. */
   cut: number
   /** The length of the staged skills' own listing. */
   chars: number
@@ -212,13 +213,13 @@ function listing(before: Line[], { skills }: Expected): Pick<RolloutRead, 'dial'
   const listed = staged.flatMap(({ text }) => listedIn(text))
   const whole = new Set(listed.map(({ line }) => line))
   const named = (name: string): string[] => listed.filter((one) => one.name === name).map(({ line }) => line)
-  const isWhole = ({ name, description }: StagedSkill): boolean => whole.has(`- ${name}: ${description}`)
-  const dial = skills.find(({ name }) => name === 'dial')
+  // Its name and nothing more, as `- dial: (file: …)` is without where it lies.
+  const isWhole = (name: string): boolean => whole.has(`- ${name}:`)
   return {
-    dial: dial && isWhole(dial) ? 'full' : named('dial').length > 0 ? 'cut' : 'absent',
-    cut: skills.filter((skill) => !isWhole(skill)).length,
-    chars: skills.flatMap(({ name }) => named(name)).join('\n').length,
-    otherSkill: texts.length > staged.length || listed.some(({ name, own }) => named(name).length > 1 || !(own || skills.some((skill) => skill.name === name))),
+    dial: skills.includes('dial') && isWhole('dial') ? 'full' : named('dial').length > 0 ? 'cut' : 'absent',
+    cut: skills.filter((name) => !isWhole(name)).length,
+    chars: skills.flatMap(named).join('\n').length,
+    otherSkill: texts.length > staged.length || listed.some(({ name, own }) => named(name).length > 1 || !(own || skills.includes(name))),
   }
 }
 

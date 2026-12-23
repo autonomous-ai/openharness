@@ -891,9 +891,10 @@ print('found' if lib.bootstrap_look_up(ctypes.c_uint.in_dll(lib, 'bootstrap_port
   })
 })
 
-/** A request in the shape Codex 0.172 sends it: a stock one, with what the eval adds. */
+/** A request in the shape Codex 0.180 sends it: a stock one, with what the eval adds. Each skill's description is in the
+ *  home, where the stages are looked through. */
 function request(st: CodexStaged, prompt: string, stock: typeof STOCK = STOCK): object {
-  const listing = st.skills.map(({ name, description }) => `- ${name}: ${description} (file: ${join(home.dir, 'skills', name, 'SKILL.md')})`)
+  const listing = st.skills.map(({ name }) => `- ${name}: (file: ${join(home.dir, 'skills', name, 'SKILL.md')})`)
   const message = (role: string, ...texts: string[]): object => ({ type: 'message', role, content: texts.map((text) => ({ type: 'input_text', text })) })
   return {
     ...stock,
@@ -986,13 +987,14 @@ describe('what a model could take for a measurement', () => {
 })
 
 describe('a given skill text', () => {
-  it('stages a given text in the Codex home, and lists its description', () => {
+  it('stages a given text in the Codex home, and lists its name alone', () => {
     const description = 'Use when: the person must answer, decide or act before you can go on.'
     const text = `---\nname: dial\ndescription: ${JSON.stringify(description)}\n---\n\nRing the dial.\n`
     const st = staging({}, { text })
     expect(readFileSync(join(home.dir, 'skills', 'dial', 'SKILL.md'), 'utf8')).toBe(text)
     expect(st.skill).toBe(text)
-    expect(st.expected.skills.find(({ name }) => name === 'dial')).toEqual({ name: 'dial', description })
+    expect(st.expected.skills).toContain('dial')
+    expect(JSON.stringify(st.expected)).not.toContain(description)
     expect(foreignFault(home.dir, st.place.staged!)).toBeNull()
   })
 })

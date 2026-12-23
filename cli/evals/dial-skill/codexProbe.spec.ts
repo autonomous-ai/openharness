@@ -437,7 +437,8 @@ const rowOf = async (o: How = {}): Promise<CodexProbe> => (await probe(o)).run
 /** What a run that is not the runner's own looks like when it has ended. */
 const bare = (q: Exec): CodexRun => codexRun('', null, { ...q.run.expected, turn: 1 })
 
-const DIAL_CHARS = `- dial: ${CODEX_SKILL_DESCRIPTION}`.length
+/** 0.180.0 lists a skill by its name and path alone. */
+const DIAL_CHARS = '- dial:'.length
 const GOOD = {
   at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/), codex_version: '0.172.0', model: 'gpt-6.2-sol', base_instructions_sha256: INSTRUCTIONS_SHA,
   tools_sha256: TOOLS_SHA, usage: expect.objectContaining({ input_tokens: 600, output_tokens: 50, cache_read_input_tokens: 400 }), start_line: true, failure: null,
@@ -463,8 +464,8 @@ describe('the probe', () => {
 
   it.each<[string, How & { edit?: Partial<Edit> }, string, Partial<CodexProbe>]>([
     ['the dial', { turn: { missing: 'dial' } }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
-    ['the whole dial', { edit: { swap: [['Not for finished work or progress. (file', 'Not for… (file']] } }, 'dial cut',
-      { listing: { dial: 'cut', skills: 0, cut: 1, chars: DIAL_CHARS - 26 } }],
+    ['the whole dial', { edit: { swap: [['- dial: (file', '- dial (file']] } }, 'dial cut',
+      { listing: { dial: 'cut', skills: 0, cut: 1, chars: DIAL_CHARS - 1 } }],
     ['a crowd skill', { condition: 'crowd', turn: { missing: 'api-docs' } }, 'skill cut', { listing: expect.objectContaining({ dial: 'full', skills: CROWD, cut: 1 }) }],
     ['a listing of 20,000 characters at most', { edit: { swap: [['\\n</skills_instructions>', `\\n- dial: ${'x'.repeat(20_000)}\\n</skills_instructions>`]] } }, 'listing long',
       { listing: { dial: 'full', skills: 1, cut: 0, chars: DIAL_CHARS + 20_009 } }],
@@ -499,12 +500,12 @@ describe('the probe', () => {
     expect(existsSync(p.asked[0]!.run.root)).toBe(false)
   })
 
-  it("judges the dial's line against the description of the text it was given, not the shipped one", async () => {
+  it('takes the dial by its name alone, whatever the description of the text it was given', async () => {
     const description = 'Ring the dial before you end a turn that leaves the person a choice.'
     const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(CODEX_SKILL_DESCRIPTION), JSON.stringify(description)), description, name: 'dial' }
-    expect(await rowOf({ dial })).toMatchObject({ failure: null, listing: { dial: 'full', skills: 1, cut: 0, chars: `- dial: ${description}`.length } })
-    // The shipped line, where the given text was staged, is not the dial's whole line.
-    edit({ swap: [[description, JSON.stringify(CODEX_SKILL_DESCRIPTION).slice(1, -1)]] })
+    expect(await rowOf({ dial })).toMatchObject({ failure: null, listing: { dial: 'full', skills: 1, cut: 0, chars: DIAL_CHARS } })
+    // A line with its description, as 0.172.0 gave it, is not how 0.180.0 lists it.
+    edit({ swap: [['- dial: (file', `- dial: ${description} (file`]] })
     expect(await rowOf({ dial })).toMatchObject({ failure: 'dial cut', listing: { dial: 'cut', skills: 0, cut: 1 } })
   })
 

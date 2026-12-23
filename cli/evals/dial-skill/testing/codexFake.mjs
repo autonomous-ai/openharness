@@ -218,11 +218,8 @@ class Run {
   #skills() {
     const folder = join(this.home, 'skills')
     const names = existsSync(folder) ? readdirSync(folder).filter((name) => existsSync(join(folder, name, 'SKILL.md'))) : []
-    const lines = names.filter((name) => name !== this.t.missing).map((name) => {
-      const text = readFileSync(join(folder, name, 'SKILL.md'), 'utf8')
-      const description = /^description: (.*)$/m.exec(text)?.[1] ?? ''
-      return `- ${name}: ${description.startsWith('"') ? JSON.parse(description) : description} (file: r0/${name}/SKILL.md)`
-    })
+    // By name and path alone, as 0.180.0 lists a skill.
+    const lines = names.filter((name) => name !== this.t.missing).map((name) => `- ${name}: (file: r0/${name}/SKILL.md)`)
     return `<skills_instructions>\n${lines.join('\n')}\n</skills_instructions>`
   }
 
