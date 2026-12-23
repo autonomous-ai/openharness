@@ -240,16 +240,19 @@ class _Pane {
   bool get working => app.stateOf(on)!.processingAgentIds.contains('a1');
 
   /// The agent's pane shows [rows] under [q].
-  Future<void> asks(List<String> rows, {String q = _menuAsks}) async {
+  Future<void> asks(List<String> rows, {String q = _menuAsks}) => asked({
+    'requestId': 'q',
+    'questions': [
+      {'key': q, 'q': q, 'options': rows},
+    ],
+  });
+
+  /// The core tells of a question of the agent's, whichever kind.
+  Future<void> asked(_Json payload) async {
     await app.handleEventForTest(on, {
       'type': 'commander_question',
       'agentId': 'a1',
-      'payload': {
-        'requestId': 'q',
-        'questions': [
-          {'key': q, 'q': q, 'options': rows},
-        ],
-      },
+      'payload': payload,
     });
     await settle();
   }
@@ -448,6 +451,29 @@ void main() {
     },
   );
 
+  // #6018: Claude Code 2.1.357 ends its menu in another row, or draws two or four. It is known by its question and its
+  // first two rows, and Wait names every row as it was read; no row after the first two is ever offered here.
+  testWidgets(
+    "with Claude Code's menu of usage credits open it is Wait, and its answer names that menu's rows",
+    (tester) async {
+      for (final rows in [
+        [..._menu.take(2), 'Switch to usage credits'],
+        [..._menu.take(2), 'Add funds to continue with usage credits'],
+        [..._menu.take(2)],
+        [..._menu.take(2), 'Switch to usage credits', 'Upgrade your plan'],
+      ]) {
+        final pane = _Pane(tester);
+        await pane.open(_choice());
+        await pane.asks(rows);
+        expect(pane.buttons, ['Switch to Work', 'Wait'], reason: '$rows');
+        await pane.tap('Wait');
+        expect(pane.computer.switches, [
+          {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait', 'menu': rows},
+        ]);
+      }
+    },
+  );
+
   testWidgets('with any other question open it is Not now', (tester) async {
     final pane = _Pane(tester);
     await pane.open(_choice());
@@ -456,6 +482,17 @@ void main() {
       (_menuAsks, [_menu[0], 'Buy more', _menu[2]]),
       (_menuAsks, [_menu[0], _menu[2]]),
       ('Which one?', _menu),
+      // An agent's own question that only looks like it (#6018).
+      (
+        _menuAsks,
+        [
+          'Stop and wait for the build to finish',
+          'Wait here, then continue automatically once it passes',
+          'Switch to usage credits',
+        ],
+      ),
+      (_menuAsks, [_menu[1], _menu[0], 'Switch to usage credits']),
+      (_menuAsks, [_menu[0]]),
     ]) {
       await pane.asks(rows, q: q);
       expect(pane.buttons, ['Switch to Work', 'Not now'], reason: '$rows');
@@ -773,6 +810,79 @@ void main() {
     expect(pane.computer.switches, [
       {'agentId': 'a1', 'action': 'cancel'},
     ]);
+  });
+
+  // It waits on the person, not on the turn, for as long as the question is open (#6023): the pane's own question says so.
+  group('a switch that waits while the agent asks', () {
+    const waiting = {'show': 'waiting', 'from': 'default', 'to': 'work'};
+    const onTurn = 'Switches to Work when this turn ends | Now | Cancel';
+    const onChoice = 'Switches to Work once you answer | Now | Cancel';
+
+    testWidgets('says so as a menu opens, and no more once it is answered', (
+      tester,
+    ) async {
+      final pane = _Pane(tester);
+      await pane.open(waiting);
+      expect(pane.shown, onTurn);
+      await pane.asks(const [
+        'Stop and wait for limit to reset',
+        "Don't continue automatically",
+        'Switch to usage credits',
+      ]);
+      expect(pane.shown, onChoice);
+      await pane.closes();
+      expect(pane.shown, onTurn);
+      await pane.asks(const ['Yes', 'No']);
+      expect(pane.shown, onChoice);
+    });
+
+    testWidgets('says so of a permission and of a dialog, open before it', (
+      tester,
+    ) async {
+      final pane = _Pane(tester);
+      await pane.asked({
+        'requestId': 'q',
+        'permission': true,
+        'questions': [
+          {
+            'key': 'Do you want to proceed?',
+            'q': 'Do you want to proceed?',
+            'options': ['Yes', 'No'],
+          },
+        ],
+      });
+      await pane.open(waiting);
+      expect(pane.shown, onChoice);
+      await pane.closes();
+      expect(pane.shown, onTurn);
+      await pane.asked(const {
+        'requestId': 'q',
+        'questions': <Object>[],
+        'dialog': 'trust',
+        'line': 'Do you trust this folder?',
+      });
+      expect(pane.shown, onChoice);
+    });
+  });
+
+  // Trying again never helped an agent that waits on the person (#6023).
+  testWidgets('a switch refused as the agent asks says to answer it first', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.open(_choice());
+    await pane.tap('Switch to Work');
+    await pane.frame(_refused('asks', stop: 'stop-1'));
+    expect(
+      pane.shown,
+      'The agent is asking you something. Answer it first. | Switch to Work | Not now',
+    );
+    await pane.tap('Switch to Work');
+    expect(pane.computer.switches, hasLength(2));
+    // Refused again: until its computer says so, the buttons wait.
+    await pane.frame(_refused('asks', stop: 'stop-1'));
+    await pane.tap('Not now');
+    expect(pane.computer.switches.last['action'], 'dismiss');
   });
 
   testWidgets('why it was not switched, with what can be done', (tester) async {

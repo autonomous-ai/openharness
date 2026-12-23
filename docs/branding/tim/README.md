@@ -58,8 +58,8 @@ One rule draws every size from 16 px to 1024 px, so each edge stays sharp:
 - **Devices** (`.github/assets/apps/harness.png`): the macOS 256 with no ancillary PNG chunk, as every icon in that
   folder (`test_app_icons.py`). The Harness Max bakes it as the Desktop app's icon with
   `devices/harness-pro/firmware/scripts/gen_app_icons.py --max`; rerun that after a change here.
-- **The Play listing** (`mobile/scripts/build_play_graphics.py`) draws from the iOS square. Its files are rewritten
-  when the listing is renamed, which waits for Diego's word.
+- **The Play listing** (`mobile/scripts/build_play_graphics.py`) draws from the iOS square, into
+  `mobile/store/google-play/`. Rerun it after a change here, and put the two files on the listing.
 
 The website and the repository's README still wear the Harness logo, from `../app-logo/render-app-icon.swift`.
 

@@ -31,7 +31,7 @@ typedef struct { max_hit_kind_t kind; int16_t x, y, w, h; char agent[ID_MAX]; ui
 typedef struct { max_hit_t hit[MAX_VIEW_HITS]; int n; int16_t band_x0, band_x1;
                  max_screen_kind_t kind;   // the screen drawn: the touch task's dispatch (replaces M2's band test)
                  int16_t letter_lines;     // CARD: the letter's lines as drawn, for the drag's clamp; else 0
-                 int16_t recap_rows;       // AGENT, a Done page: all the recap's rows as drawn (the drag's clamp); else 0
+                 int16_t recap_rows;       // AGENT, settled: all the recap's rows as drawn (the drag's clamp); else 0
 } max_hits_t;
 #define MAX_BAND_CELLS_X0 340   // the Overview (and Not connected, No agents yet): right of the app column's line, the
 #define MAX_BAND_CELLS_X1 1920  // cells to the glass's edge
@@ -56,7 +56,7 @@ void max_view_bake(void);
 // The first hit holding (x, y), or NULL: read from the frame drawn, never the list now.
 const max_hit_t *max_view_hit(const max_hits_t *hits, int x, int y);
 // A contact's touch-down at (x, y) on the frame drawn: its hit (max_view_hit's), the swipe band it may page in (0, 0:
-// none) and whether a vertical drag scrolls (the card's letter, or the text box of a Done recap longer than its six
+// none) and whether a vertical drag scrolls (the card's letter, or the text box of a recap longer than its five
 // rows). A contact that starts on the toast belongs to it, as the Pro's toast takes the whole contact: it only taps,
 // and its swipe or drag reaches nothing under it.
 typedef struct { const max_hit_t *hit; int16_t band_x0, band_x1; bool drag_ok; } max_touch_t;

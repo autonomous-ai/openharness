@@ -701,6 +701,35 @@ void main() {
     });
 
     testWidgets(
+      'a Codex account its computer couldn\'t check says why, as its computer does',
+      (tester) async {
+        const why =
+            "Codex may be waiting for keychain access. Allow it, then refresh.";
+        final studio = _studio()
+          ..codex.addAll([
+            {
+              ..._account(
+                'stuck',
+                engine: 'codex',
+                number: 5,
+                state: 'unknown',
+              ),
+              'unknownLine': why,
+            },
+            _account('plain', engine: 'codex', number: 6, state: 'unknown'),
+          ]);
+        final window = _Window(tester, [studio]);
+        await window.show();
+        await window.openModels();
+        expect(window.said('stuck', engine: 'codex').last, why);
+        expect(
+          window.said('plain', engine: 'codex').last,
+          "Couldn't check the sign-in",
+        );
+      },
+    );
+
+    testWidgets(
       'an account\'s newest reading counts, whichever computer took it',
       (tester) async {
         final studio = _Computer('studio', [

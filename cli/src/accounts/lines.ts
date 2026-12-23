@@ -52,6 +52,7 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
     two_panes: () => 'This conversation is open somewhere else · Close it first',
     signed_out: (_, to) => signIn(to),
     busy: () => "The agent is still working · Try when it's done",
+    asks: () => 'The agent is asking you something · Answer it first',
     waited: () => "Its turn didn't end in 30 minutes · Try again",
     disk: () => 'Not enough disk space to switch',
     went_back: (from, to) => `${to || 'The other account'} did not start · Still on ${from || 'this account'}`,

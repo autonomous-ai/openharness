@@ -61,6 +61,9 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
+/** How long a new account's login waits, in all, for whose the others not known yet are: the person's sheet waits for it. An
+ *  engine that doesn't answer is given up on after 5 s (lib/engineAccount.ts), one of its accounts after another. */
+const OTHERS_WAIT_MS = 20_000
 /** How long a tool's list does: an agent waits for it at its prompt. */
 const LABELS_WAIT_MS = 5_000
 /** When the dials are told again after they did not hear, twice as long each time, up to the longest. */
@@ -139,17 +142,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     keep: store.added,
   })
-  // A sign-in into a new account's folder whose login another added account has is not kept: two added accounts of one
-  // login leave a switch between them nowhere to go (#5899). One with System default's login is kept.
-  whetherAnothers(async (folder) => {
-    await store.look()
-    const account = all().find((each) => each.adding && each.home === folder)
-    if (!account) return false
-    const identity = await identities.read(account, true)
-    if (identity.state !== 'in') return false
-    const twin = store.list(account.engine).some((other) => other.id !== account.id && other.home !== null && !other.adding && whose(other) === identity.key)
-    if (twin) void folders.takeTwin(account.id)
-    return twin
+  // One at a time: of two signed in to one login at once, the second finds the first.
+  let checked: Promise<unknown> = Promise.resolve()
+  whetherAnothers((folder) => {
+    const answer = checked.then(() => isTwin(folder))
+    checked = answer.catch(() => {})
+    return answer
   })
   const exchange = createExchange({
     store, machines, linked, open, now, signedIn: async () => { store.requireRead(); return ENGINES.flatMap(signedIn) },
@@ -235,6 +233,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       core.count?.(`account_switch_${engine}_${by}_${end}`)
       if (refused) core.count?.(`account_switch_refused_${refused}`)
     },
+    unknownMenu: () => { core.count?.('account_limit_menu_unknown') },
     background,
     stays: stillOn,
   })
@@ -287,10 +286,44 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const elsewhere = (engine: AccountEngine) => store.elsewhere().flatMap(({ machineId, accounts }) =>
     accounts.filter((each) => each.engine === engine).map((each) => ({ ...each, machineId })))
 
+  /** The new accounts being taken away as another's login. */
+  const taking = new Set<string>()
+
+  /** At the end of a sign-in into the new account's [folder]: whether another added account has that login. Then it is taken
+   *  away, as two added accounts of one login leave a switch between them nowhere to go (#5899). Else it is one from here
+   *  on, also with System default's login. Nothing but this takes a folder with a login in it away: an agent may work in one
+   *  that was found later. */
+  async function isTwin(folder: string): Promise<boolean> {
+    await store.look()
+    const account = all().find((each) => each.adding && each.home === folder)
+    if (!account) return false
+    const { id, engine } = account, identity = await identities.read(account, true)
+    if (identity.state !== 'in') return false
+    const others = (): Account[] => store.list(engine).filter((other) => other.id !== id && other.home !== null && !other.adding)
+    // One in which nobody is known to be signed in: somebody may have since it was read (#6013).
+    const unread = others().filter((other) => whose(other) === null && store.isThere(other.id))
+    await within(OTHERS_WAIT_MS, Promise.all(unread.map((other) => readNow(other, true))))
+    const twin = others().some((other) => whose(other) === identity.key)
+    if (!twin) await store.added(id)
+    else {
+      taking.add(id)
+      void folders.takeTwin(id).catch((error: unknown) => { log(`a login added already not taken away · ${errorKind(error)}`) })
+        .finally(() => { taking.delete(id) })
+    }
+    return twin
+  }
+
   /** Who is signed in to [account]'s folder, now known here and in the store. `changed`: the records, for the others. */
   async function whoIs(account: Account, fresh: boolean, failures: Failures): Promise<{ identity: Identity; changed: SharedAccount[] }> {
     const { id } = account
-    const identity = await failures.of('identity not read', identities.read(account, fresh)) ?? { state: 'unknown' }
+    let identity = await failures.of('identity not read', identities.read(account, fresh)) ?? { state: 'unknown' }
+    if (account.adding && identity.state === 'in') {
+      // While its sign-in runs or is asked about, that one's end says whether it is kept (#6013). Asked only now, as one may
+      // have begun while the engine was, and [taking] after it, as a refusal sets that before its sign-in is over.
+      const stands = await failures.of('sign-in not asked about', door.signInStands(id)) ?? 'running'
+      if (stands === 'running' || taking.has(id)) identity = { state: 'unknown' }
+      else await failures.of('not kept as added', store.added(id))
+    }
     const before = whose(account), kept = seen.get(id)?.windows ?? []
     // Nobody's, or unknown: the store keeps whose it was, so that the row still shows which account to sign in to.
     if (identity.state !== 'in') {
@@ -298,7 +331,6 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return { identity, changed: [] }
     }
     const { key } = identity
-    if (account.adding) await failures.of('not kept as added', store.added(id))
     seen.set(id, before === key ? { identity, windows: kept, read: seen.get(id)?.read } : { identity, windows: [] })
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
@@ -652,6 +684,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           usage,
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
           ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
+          // The daemon's own words for an unknown one, which the apps show in place of theirs (#6006).
+          ...(identity.state === 'unknown' && identity.unknownLine ? { unknownLine: identity.unknownLine } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
           // A key two rows share is counted on its first.
           ...(running ? { agents: key !== null && first === i ? running.get(key) ?? [] : [] } : {}),
@@ -789,7 +823,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const row of running) {
       if (kept.length === HELD_MOST) break
       const { state, commands } = await door.look(row)
-      if (state === 'working' || state === 'asks') { kept.push(held(row, 'busy')); continue }
+      if (state === 'working' || state === 'asks') { kept.push(held(row, state === 'asks' ? 'asks' : 'busy')); continue }
       going.push([row, commands])
       const may = await mayPick(row, standard.id, commands)
       if ('error' in may && may.error === 'UNSUPPORTED') return { error: 'UNSUPPORTED' }
@@ -799,14 +833,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const asked: [AgentView, Promise<SwitchEnd>][] = []
     for (const [row, mayEnd] of going) {
       const taken = switcher.ask({ row, stop: null, to: standard, by: 'tap', mayEnd, named: true })
-      if ('error' in taken) return cancelled(asked, row, 'busy')
+      if ('error' in taken) {
+        cancelAll(asked)
+        return stays([held(row, 'busy')])
+      }
       asked.push([row, taken.ended])
     }
     const until = now() + MOVES_MS
     for (const [i, [row, ended]] of asked.entries()) {
       if (await inTime(Math.max(0, until - now()), () => ended) === 'done') continue
       const was = switcher.state(row.agentId)
-      return cancelled(asked.slice(i), row, was?.why ?? (was?.show === 'waiting' ? 'busy' : 'unsure'), { ...was })
+      cancelAll(asked.slice(i))
+      return stays([held(row, was?.why ?? (was?.show === 'waiting' ? await waitsOn(row) : 'unsure'), { ...was })])
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
     const { stays: left } = await moveStoppedToDefault(
@@ -814,12 +852,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return { stays: left }
   }
 
-  /** Ends the switches [asked] that are still under way, as the removal stops for [row], with what its switch said of it. */
-  function cancelled(asked: readonly [AgentView, unknown][], row: AgentView, why: SwitchWhy,
-    { resetsAt, commands }: Pick<AccountState, 'resetsAt' | 'commands'> = {}): { error: string } {
-    for (const [each] of asked) switcher.cancel(each.agentId)
-    return stays([held(row, why, { resetsAt, commands })])
+  /** Ends the switches [asked] that are still under way, as the removal stops. */
+  function cancelAll(asked: readonly [AgentView, unknown][]): void {
+    for (const [{ agentId }] of asked) switcher.cancel(agentId)
   }
+
+  /** What the agent of [row], whose switch waited, does now: it may have begun to ask the person since (#6023). */
+  const waitsOn = (row: AgentView): Promise<'asks' | 'busy'> => door.look(row).then(({ state }) => state === 'asks' ? 'asks' : 'busy', (error: unknown) => {
+    log(`agent not looked at · ${errorKind(error)}`)
+    return 'busy'
+  })
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
   const canMove = (): Promise<boolean> => door.moves().catch(() => true)

@@ -84,6 +84,7 @@ class _AccountNoteState extends State<AccountNote> {
           to: choice.to,
           now: clock.now(),
           h24: MediaQuery.alwaysUse24HourFormatOf(context),
+          asks: machine.blockedAgents.containsKey(agent.id),
         );
     if (line == null) return const SizedBox.shrink();
     final note = PaneNote(

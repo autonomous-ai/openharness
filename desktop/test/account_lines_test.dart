@@ -21,6 +21,7 @@ EngineAccount _account({
   AccountState state = AccountState.signedIn,
   DateTime? limitedUntil,
   bool usageUnavailable = false,
+  String? unknownLine,
 }) => EngineAccount(
   id: 'a',
   engine: AccountEngine.claude,
@@ -33,6 +34,7 @@ EngineAccount _account({
   state: state,
   limitedUntil: limitedUntil,
   usageUnavailable: usageUnavailable,
+  unknownLine: unknownLine,
 );
 
 AccountUsage _usage(
@@ -191,6 +193,15 @@ void main() {
         'Folder not found',
         "Couldn't check the sign-in",
       ],
+    );
+    // Why its computer couldn't check it is its computer's to say, word for word (#6006).
+    const why =
+        "Codex may be waiting for keychain access. Allow it, then refresh.";
+    expect(line(_account(state: AccountState.unknown, unknownLine: why)), why);
+    expect(
+      line(_account(unknownLine: why), _usage(4)),
+      '4% used',
+      reason: 'it is signed in',
     );
   });
 
@@ -371,6 +382,10 @@ void main() {
         of('working'),
         "Fix the login is still working. Try when it's done.",
       );
+      expect(
+        of('asks'),
+        'Fix the login is asking you something. Answer it first.',
+      );
       expect(of('signed_out'), 'System default is signed out.');
       expect(of('draft'), 'Fix the login: Send or clear your text first.');
       // Its background commands are never ended for it.
@@ -457,6 +472,7 @@ void main() {
       bool paused = false,
       AccountEngine engine = AccountEngine.claude,
       bool h24 = false,
+      bool asks = false,
     }) => agentAccountLine(
       AgentAccountState(
         show: show,
@@ -475,6 +491,7 @@ void main() {
       to: to,
       now: now,
       h24: h24,
+      asks: asks,
     );
 
     test('when a limit resets, in 12 and 24 hours', () {
@@ -612,6 +629,27 @@ void main() {
       );
     });
 
+    // It waits on the person then, not on the turn (#6023).
+    test(
+      'a switch that waits while a question is open says what it waits for',
+      () {
+        expect(
+          line(AgentAccountShow.waiting, asks: true),
+          'Switches to Work once you answer',
+        );
+        expect(
+          line(AgentAccountShow.waiting, to: null, toId: null, asks: true),
+          'Switches once you answer',
+        );
+        // Of no other state is that the line.
+        expect(line(AgentAccountShow.moving, asks: true), 'Switching to Work…');
+        expect(
+          line(AgentAccountShow.refused, why: SwitchWhy.busy, asks: true),
+          "The agent is still working. Try when it's done.",
+        );
+      },
+    );
+
     test('a switch made at once: its button, and the line after (#5869)', () {
       expect(nowLabel(0), 'Now');
       expect(nowLabel(1), 'Now · stops 1 command');
@@ -669,6 +707,7 @@ void main() {
               'This conversation is open somewhere else. Close it first.',
           SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
           SwitchWhy.busy: "The agent is still working. Try when it's done.",
+          SwitchWhy.asks: 'The agent is asking you something. Answer it first.',
           SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
           SwitchWhy.disk: 'Not enough disk space to switch',
           SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
@@ -762,6 +801,7 @@ void main() {
   // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).
   test('why an agent stayed, in a few words', () {
     expect(stayedWhy(SwitchWhy.busy, 'Work'), 'Still working');
+    expect(stayedWhy(SwitchWhy.asks, 'Work'), 'Asking you');
     expect(stayedWhy(SwitchWhy.notReady, 'Work'), 'Not ready just now');
     expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
     expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");

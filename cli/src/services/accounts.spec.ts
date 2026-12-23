@@ -6,12 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createCoreDoor, type CoreDoor, type Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
+import { createIdentities } from '../accounts/identity.js'
 import { createAccountStore } from '../accounts/store.js'
 import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
-import { isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
+import { ADDING, isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
+import type { EngineAccountDeps } from '../lib/engineAccount.js'
 import type { SignInStands } from '../lib/engineSignIn.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -32,9 +34,25 @@ const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] 
   /** Codex's own status read, which a case may stand in for. */
   codex: undefined as ((deps?: { statusEndedByHarness?: () => void }) => Promise<boolean | null>) | undefined }))
 vi.mock('node:fs/promises', async (original) => (await import('../testing/silentDisk.js')).withSilentDisk(await original()))
+/** What the services ask of a disk and have no answer to yet. */
+const questions = vi.hoisted(() => new Set<Promise<unknown>>())
+vi.mock('../accounts/answered.js', async (original) => {
+  const actual = await original<typeof import('../accounts/answered.js')>()
+  return { ...actual, answered: (path: string, ask: () => Promise<unknown>) => {
+    const question = actual.answered(path, ask), over = (): void => { questions.delete(question) }
+    questions.add(question)
+    question.then(over, over)
+    return question
+  } }
+})
 vi.mock('../lib/engineAccount.js', async (original) => ({
   ...await original<typeof import('../lib/engineAccount.js')>(),
-  claudeStatus: async () => { real.status++; return { loggedIn: false } },
+  // A case that gives its own run has that one's answer read.
+  claudeStatus: async (env: NodeJS.ProcessEnv, deps?: EngineAccountDeps) => {
+    if (deps?.run) return (await original<typeof import('../lib/engineAccount.js')>()).claudeStatus(env, deps)
+    real.status++
+    return { loggedIn: false }
+  },
   codexSignedIn: async (_env: NodeJS.ProcessEnv, deps?: { statusEndedByHarness?: () => void }) => {
     if (!real.codex) throw new Error('no Codex is asked here')
     return real.codex(deps)
@@ -116,9 +134,13 @@ beforeEach(() => {
   other = { sent: [], answer: null }
   for (const level of LEVELS) vi.spyOn(console, level).mockImplementation((...line) => { if (!isLate()) logged.push(line.map(String).join(' ')) })
 })
-afterEach(() => {
+afterEach(async () => {
   own.over = true
   vi.useRealTimers()
+  // Its service is never stopped, and the removal below holds the loop: what it asks a disk by then would be taken for a
+  // disk that doesn't answer, and the next case's list and add refused (accounts/answered.ts, #6013).
+  await answers()
+  while (questions.size) await Promise.allSettled(questions)
   vi.restoreAllMocks()
   // A choice still being made as its case ends may write once more.
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })
@@ -159,7 +181,7 @@ const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', agents: them })
 const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
   toDefault: async () => 'done',
-  moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
+  moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => null, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
   restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', interrupt: async () => 'rejected',
@@ -309,6 +331,7 @@ const rows = (engine: Json, ...fields: string[]) => engine.accounts.map((row: Js
 /** Once it has started: a change waits for the look it starts with, and takes longer than what follows that. */
 const isUp = (service: Service) => service.ask('accounts_update', { engine: 'claude', action: 'dismiss' })
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20))
+const loopTurn = () => new Promise((resolve) => { setImmediate(resolve) })
 
 describe('the list', () => {
   it('has System default and each added account with who is signed in there, its usage and whether it is in use', async () => {
@@ -471,6 +494,27 @@ describe('an account whose usage was read and said nothing (#5819)', () => {
     expect(unavailable(await late)[idOf('work')]).toBeUndefined()
     vi.useRealTimers()
     held()
+  })
+})
+
+describe("an account whose sign-in Codex didn't answer (#6006)", () => {
+  const LINE = "Codex may be waiting for keychain access. Allow it, then refresh."
+  const shown = (engine: Json) => engine.accounts.map((row: Json) => [row.state, 'unknownLine' in row ? row.unknownLine : 'none'])
+
+  it('carries its identity\'s line to the apps, and nothing where there is none', async () => {
+    people = { 'claude default': { state: 'unknown' }, 'codex default': { state: 'unknown', unknownLine: LINE } }
+    const service = started()
+    const { engines } = await service.ask('accounts_list', {})
+    expect([shown(engines[0]), shown(engines[1])]).toEqual([[['unknown', 'none']], [['unknown', LINE]]])
+    people['codex default'] = { state: 'out' }
+    expect(shown((await service.ask('accounts_list', { refresh: idOf('codex default') })).engines[1])).toEqual([['out', 'none']])
+  })
+
+  it('carries it to the tools\' list by label', async () => {
+    people = { 'codex default': { state: 'unknown', unknownLine: LINE } }
+    const { engines } = await started().ask('accounts_list', { labels: true })
+    expect(engines[1].accounts).toMatchObject([{ label: 'System default', state: 'unknown', unknownLine: LINE }])
+    expect('unknownLine' in engines[0].accounts[0]).toBe(false)
   })
 })
 
@@ -701,8 +745,9 @@ describe('the account an agent is on', () => {
       expect(await on(service)).toEqual({ error: 'NOT_ANSWERING' })
       expect(await on(service, 'a2')).toEqual({ agentId: 'a2', account: idOf('claude default') })
     } finally { await answers() }
-    // The start's look at each account's history can meet that disk too, at its own time (folders.ts).
-    expect(logged.filter((line) => !line.includes(' setup '))).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
+    // The start's look at each account's history can meet that disk too, at its own time (folders.ts). That it was given up on
+    // is another line, of whichever asked it.
+    expect(logged.filter((line) => !line.includes(' setup ') && !line.includes('disk given up on'))).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
     expect(await on(service)).toEqual({ agentId: 'a1', account: idOf('work') })
   }, 15_000)
 
@@ -1023,14 +1068,30 @@ describe('an account', () => {
   })
 
   describe('being added', () => {
-    const adds = async (service: Service): Promise<Account> => (await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })).account
+    const adds = async (service: Service, creationId = 'c1'): Promise<Account> => {
+      const answer = await service.ask('accounts_add', { engine: 'claude', creationId })
+      if (!answer.account) throw new Error(`accounts_add gave no account: ${JSON.stringify(answer)}`)
+      return answer.account
+    }
+    /** What the end of a sign-in into [folder] is told: whether it is refused. Asked as the service's own, as what it does
+     *  after its case is none of the next one's. */
+    const isRefused = (folder: string): Promise<boolean> => serving.run(own, () => isAnothers()!(folder))
     const made = () => existsSync(harnessPath('claude-profiles', home)) ? readdirSync(harnessPath('claude-profiles', home)) : []
+    /** As a store read afresh says. */
+    const isKnown = async (id: string): Promise<boolean> => {
+      const fresh = createAccountStore(join(root, 'data'), { now: Date.now, home, env: async () => ({}) })
+      await fresh.look()
+      return fresh.list('claude').some((each) => each.id === id)
+    }
 
-    it('is in no list until somebody is signed in to it', async () => {
+    it('is in no list until its sign-in ended well', async () => {
       const service = started(), { id } = await adds(service)
       stands = 'running'
       expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')]])
+      // Its login is there before the end of its sign-in has said whether it is kept (#6013).
       people['1'] = signedIn(W)
+      expect(rows(await list(service, { refresh: id }), 'id')).toEqual([[idOf('claude default')]])
+      stands = 'done'
       expect(rows(await list(service, { refresh: id }), 'id', 'number', 'state')).toContainEqual([id, 1, 'in'])
       // Signed out later, it is an account to sign in to again.
       people['1'] = { state: 'out' }
@@ -1067,14 +1128,200 @@ describe('an account', () => {
       people['1'] = its
       // Its sign-out is folders.spec's: here its folder is gone, which wants none.
       rmSync(folder!, { recursive: true })
-      expect(await isAnothers()!(folder!)).toBe(refused)
-      // Forgotten, as a store read afresh says.
-      const known = async (): Promise<boolean> => {
-        const fresh = createAccountStore(join(root, 'data'), { now: Date.now, home, env: async () => ({}) })
-        await fresh.look()
-        return fresh.list('claude').some((each) => each.id === id)
+      expect(await isRefused(folder!)).toBe(refused)
+      await vi.waitFor(async () => expect(await isKnown(id)).toBe(!refused))
+    })
+
+    // Whatever was read before it: a second account of one login is never kept (#6013).
+    describe('whose login another added account has', () => {
+      /** One being added beside `work`, both signed in as X, its folder gone, as above. */
+      async function twin(service: Service): Promise<{ id: string; folder: string }> {
+        const { id, home: folder } = await adds(service)
+        people['1'] = signedIn(X)
+        rmSync(folder!, { recursive: true })
+        return { id, folder: folder! }
       }
-      await vi.waitFor(async () => expect(await known()).toBe(!refused))
+      /** With these its sign-out fails before any engine is asked, and [endSignIn] is that sign-out's first step. */
+      const notSignedOut = (endSignIn: CoreDoor['endSignIn']): Partial<AccountsDeps> => ({ shellAnswers: async () => false, door: {
+        ...CORE, link: async (_engine, path) => { linkClaudeProfile(path); return { path } }, usage: async () => null, signInStands: async () => stands, endSignIn,
+      } })
+      beforeEach(() => { link('work'); people = { work: signedIn(X) } })
+
+      it('is refused also when a list read it as its sign-in ran', async () => {
+        const service = started()
+        await list(service)
+        const { folder } = await twin(service)
+        stands = 'running'
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        expect(await isRefused(folder)).toBe(true)
+      })
+
+      // As when Harness was closed in the middle of it. Only the end of a sign-in takes a folder away: an agent may work in
+      // this one by now.
+      it.each<SignInStands>(['none', 'ended', 'left', 'done'])('is kept by the lists that find it, its last sign-in %s, and nothing in it is touched', async (how) => {
+        const endSignIn = vi.fn(async () => {}), service = started(notSignedOut(endSignIn))
+        await list(service)
+        const { id, home: folder } = await adds(service), file = join(folder!, 'session.jsonl')
+        writeFileSync(file, 'kept')
+        people['1'] = signedIn(X)
+        stands = how
+        asked = []
+        for (let i = 0; i < 3; i++) expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'in'])
+        expect(asked.filter(([name]) => name === '1')).toHaveLength(3)
+        expect([readFileSync(file, 'utf8'), existsSync(join(folder!, ADDING)), endSignIn.mock.calls]).toEqual(['kept', false, []])
+      })
+
+      it('is refused also when nobody had read the other', async () => {
+        const { folder } = await twin(started())
+        expect(await isRefused(folder)).toBe(true)
+      })
+
+      it('is refused also when the other could not be read before: it is asked afresh', async () => {
+        people.work = { state: 'unknown' }
+        link('gone')
+        const service = started()
+        await list(service)
+        const { folder } = await twin(service)
+        people.work = signedIn(X)
+        rmSync(join(places(), 'gone'), { recursive: true })
+        asked = []
+        expect(await isRefused(folder)).toBe(true)
+        expect(asked).toEqual([['1', true], ['work', true]])
+      })
+
+      it('is refused also when the other was signed out as it was last read, and is signed in again', async () => {
+        const service = started()
+        await list(service)
+        people.work = { state: 'out' }
+        await list(service)
+        const { folder } = await twin(service)
+        people.work = signedIn(X)
+        asked = []
+        expect(await isRefused(folder)).toBe(true)
+        expect(asked).toEqual([['1', true], ['work', true]])
+      })
+
+      // Off a Mac, Claude Code's sign-in goes with its folder, and the next one is made at the same place.
+      it('is refused again, and is in no list before its sign-in, when it is added again at once', async () => {
+        const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+        Object.defineProperty(process, 'platform', { ...platform, value: 'linux' })
+        onTestFinished(() => { Object.defineProperty(process, 'platform', platform) })
+        /** The folders somebody is signed in to, all by one login. */
+        const logins = new Set(['work'])
+        const service = started({ identities: createIdentities({ env: async () => ({}), readText: async () => null, run: async (_engine, _args, env) => ({
+          code: 0, stdout: JSON.stringify(logins.has(basename(env.CLAUDE_CONFIG_DIR ?? ''))
+            ? { loggedIn: true, authMethod: 'claude.ai', email: 'ada@example.invalid', orgId: 'org-1' } : { loggedIn: false }),
+        }), codex: async () => { throw new Error('no Codex is asked here') } }) })
+        await list(service)
+        const first = await adds(service)
+        logins.add('1')
+        stands = 'ended'
+        expect(await isRefused(first.home!)).toBe(true)
+        await vi.waitFor(() => expect(made()).toEqual(['work']))
+        logins.delete('1')
+        const second = await adds(service, 'c2')
+        expect(second.home).toBe(first.home)
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        logins.add('1')
+        expect(await isRefused(second.home!)).toBe(true)
+      })
+
+      it("is refused by the login the other is known by, though it can't be read now: its engine is not asked", async () => {
+        const service = started()
+        await list(service)
+        people.work = { state: 'unknown' }
+        await list(service)
+        const { folder } = await twin(service)
+        asked = []
+        expect(await isRefused(folder)).toBe(true)
+        expect(asked).toEqual([['1', true]])
+      })
+
+      // The Desktop lists after each add, so that each is read as signed out before either is signed in to.
+      it('is refused when two are signed in at once: the second one', async () => {
+        const service = started(notSignedOut(async () => {})), first = await adds(service)
+        await list(service)
+        const second = await adds(service, 'c2')
+        await list(service)
+        people = { 1: signedIn(Y), 2: signedIn(Y) }
+        expect(await Promise.all([first, second].map((each) => isRefused(each.home!)))).toEqual([false, true])
+      })
+
+      it('that could not be told of holds up no later one', async () => {
+        const service = started({ identities: { read: async (account) => {
+          if (nameOf(account) === '1') throw new Error('EIO')
+          return people[nameOf(account)] ?? { state: 'out' }
+        } } })
+        const first = await adds(service), second = await adds(service, 'c2')
+        people['2'] = signedIn(X)
+        rmSync(second.home!, { recursive: true })
+        await expect(isRefused(first.home!)).rejects.toThrow('EIO')
+        expect(await isRefused(second.home!)).toBe(true)
+      })
+
+      it('waits 20 s in all for the others not read yet, then goes by those that answered; a later answer takes nothing away', async () => {
+        for (const name of ['silent-1', 'silent-2']) link(name)
+        const late: ((identity: Identity) => void)[] = []
+        const service = started({ identities: { read: (account) => nameOf(account).startsWith('silent')
+          ? new Promise((resolve) => { late.push(resolve) }) : Promise.resolve(people[nameOf(account)] ?? { state: 'out' }) } })
+        const { id, home: folder } = await adds(service), other = await adds(service, 'c2')
+        people = { ...people, 1: signedIn(Y), 2: signedIn(X) }
+        rmSync(other.home!, { recursive: true })
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        for (const [each, refused] of [[folder!, false], [other.home!, true]] as const) {
+          const before = late.length, answers: boolean[] = []
+          void isRefused(each).then((answer) => { answers.push(answer) })
+          // Not by `waitFor`, which moves a fake clock on.
+          while (late.length < before + 2 && !answers.length) await loopTurn()
+          await vi.advanceTimersByTimeAsync(19_999)
+          expect(answers).toEqual([])
+          await vi.advanceTimersByTimeAsync(1)
+          while (!answers.length) await loopTurn()
+          expect(answers).toEqual([refused])
+        }
+        vi.useRealTimers()
+        for (const answer of late) answer(signedIn(Y))
+        stands = 'done'
+        expect(rows(await list(service), 'id')).toContainEqual([id])
+      })
+
+      it('is in no list while it is taken away, and in the next one when it could not be: that is not tried again', async () => {
+        let ends!: () => void
+        const ending = new Promise<void>((resolve) => { ends = resolve }), endSignIn = vi.fn(() => ending)
+        const service = started(notSignedOut(endSignIn))
+        await list(service)
+        const { id, home: folder } = await adds(service)
+        people['1'] = signedIn(X)
+        expect(await isRefused(folder!)).toBe(true)
+        stands = 'ended'
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        expect(existsSync(join(folder!, ADDING))).toBe(true)
+        ends()
+        await vi.waitFor(() => expect(logged).toContain('[accounts] claude folder not taken away · already added, not signed out'))
+        for (let i = 0; i < 3; i++) expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'in'])
+        expect(endSignIn).toHaveBeenCalledTimes(1)
+      })
+
+      it('says so when it could not be taken away as the accounts can not be written', async () => {
+        const service = started()
+        await list(service)
+        const { folder } = await twin(service)
+        expect(await isRefused(folder)).toBe(true)
+        // Its first look has this to write, over a folder.
+        rmSync(join(places(), 'work'), { recursive: true })
+        const file = join(root, 'data', 'accounts.json')
+        rmSync(file)
+        mkdirSync(join(file, 'in-its-place'), { recursive: true })
+        await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] a login added already not taken away · '))).toHaveLength(1))
+      })
+
+      it('is in no list that is not told how its sign-in stands', async () => {
+        const service = started({ door: { ...notSignedOut(async () => {}).door!, signInStands: async () => { throw new Error('EIO') } } })
+        const { home: folder } = await adds(service)
+        people['1'] = signedIn(X)
+        expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')], [idOf('work')]])
+        expect(existsSync(join(folder!, ADDING))).toBe(true)
+      })
     })
 
     it('a sign-in in a folder no account being added has is never refused', async () => {
@@ -1082,8 +1329,8 @@ describe('an account', () => {
       people = { work: signedIn(X) }
       const service = started()
       await list(service)
-      expect(await isAnothers()!(join(places(), 'work'))).toBe(false)
-      expect(await isAnothers()!(join(root, 'nobody'))).toBe(false)
+      expect(await isRefused(join(places(), 'work'))).toBe(false)
+      expect(await isRefused(join(root, 'nobody'))).toBe(false)
     })
 
     it('a Codex one cancelled: a status run of its look that Harness ended is counted, by name alone (#5995)', async () => {
@@ -1338,9 +1585,9 @@ describe('an account removed, with agents on it', () => {
   })
 
   it.each<[string, Look, Json]>([
-    // #6005: an agent at work is `busy`, the daemon's one name for it, as its switch says.
+    // #6005: an agent at work is `busy`, the daemon's one name for it, as its switch says; one asking the person is `asks` (#6023).
     ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'busy' }],
-    ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'busy' }],
+    ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'asks' }],
     ['with unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
   ])('a running one %s stops it, named, and nothing changes: not the stopped ones either', async (_, look, said) => {
     const row = onWork('one', { active: true })
@@ -1456,18 +1703,25 @@ describe('an account removed, with agents on it', () => {
     go()
   })
 
-  it.each<[string, Look, string]>([
+  it.each<[string, Look | Error, string]>([
     ['began a turn, and waits for its end', { state: 'working', dialog: null, commands: 0 }, 'busy'],
+    ['asks, and waits for its answer (#6023)', { state: 'asks', dialog: null, commands: 0 }, 'asks'],
+    ["waits, and can't be looked at by then", new Error('planted'), 'busy'],
     ['is still being restarted', IDLE, 'unsure'],
   ])('one whose switch is not over in 2 minutes stops it: it %s', async (_, after, why) => {
-    let clock = Date.now()
+    let clock = Date.now(), reads = 0
     const first = onWork('one', { active: true }), second = onWork('second', { active: true })
     service = started({
       now: () => clock, rows: async () => all,
       door: {
         ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, signInStands: async () => 'none', endSignIn: async () => {},
         // The second is idle as it is checked, and then as its own switch says.
-        look: async ({ agentId }) => agentId === 'second' && restarts.length ? after : IDLE,
+        look: async ({ agentId }) => {
+          if (agentId !== 'second' || !restarts.length) return IDLE
+          // It works as its switch comes to it, and is read once more for why it waits.
+          if (after instanceof Error && reads++) throw after
+          return after instanceof Error ? { ...IDLE, state: 'working' } : after
+        },
         settled: async () => IDLE,
         restart: async ({ row, home: to, sessionId }) => {
           restarts.push([row.agentId, to])
@@ -2523,6 +2777,7 @@ describe('an agent that stops at its limit', () => {
       // And by why it was refused, the same names on every engine and for whoever asked (#5993).
       it.each<[string, string, string, () => void]>([
         ['refused', 'refused', 'draft', () => { doing = { ...IDLE, state: 'draft' } }],
+        ['refused as it asks (#6023)', 'refused', 'asks', () => { doing = { ...IDLE, state: 'asks', dialog: 'permission' } }],
         ['refused for nothing read', 'refused', 'not_ready', () => { doing = { ...IDLE, state: 'unknown' } }],
         ['went back', 'went_back', 'went_back', () => { instead = [async () => { moves(join(places(), 'work')); return { ran: 'old', sessionId: SESSION } }] }],
         ['the lab refused it', 'server_refused', 'lab_refused', () => {
@@ -2535,6 +2790,16 @@ describe('an agent that stops at its limit', () => {
         await soon(() => expect(last()).toMatchObject({ show: 'refused', why }))
         await soon(() => expect(ends()).toEqual([`account_switch_claude_tap_${end}`, `account_switch_refused_${why}`]))
         for (const metric of ends()) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
+      })
+
+      it('at a limit menu that no form knows: the menu once more, by one fixed name (#6023)', async () => {
+        const asks = async (): Promise<Look> => ({ ...IDLE, state: 'asks' })
+        const id = await offeredOne({ door: door({ closeLimitMenu: async () => 'unknown', look: asks, settled: asks }) })
+        await pick({ stop: id, action: 'switch', to: idOf('spare') })
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'asks' }))
+        await soon(() => expect(ends()).toHaveLength(2))
+        expect(counted.filter((metric) => metric.includes('limit_menu'))).toEqual(['account_limit_menu_unknown'])
+        expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain('account_limit_menu_unknown')
       })
 
       it('a second tap while it is under way, a stale one and a Wait count nothing', async () => {
@@ -4000,7 +4265,7 @@ describe('a new agent on an account by its label', () => {
     return service
   }
 
-  it('that is being added is in no tool\'s list, is none to start on or to go to, and is never the next, until somebody is signed in to it', async () => {
+  it('that is being added is in no tool\'s list, is none to start on or to go to, and is never the next, until its sign-in ended well', async () => {
     const service = await named(), { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
     stands = 'running'
     const labels = async () => claude(await service.ask('accounts_list', { labels: true })).accounts.map(({ label }: Json) => label)
@@ -4009,6 +4274,8 @@ describe('a new agent on an account by its label', () => {
     expect(await ask(service, { start: label })).toEqual({ error: 'UNKNOWN_ACCOUNT' })
     expect(await service.ask('accounts_list', { labels: true, next: 'claude' })).toMatchObject({ next: { label: expect.not.stringContaining(label) } })
     people[basename(account.home)] = signedIn('key-new')
+    expect(await labels()).toEqual(['System default', 'Work', 'Spare'])
+    stands = 'done'
     expect(await labels()).toEqual(['System default', 'Work', 'Spare', label])
     expect(await ask(service, { start: label })).toEqual({ labels: true, account: label, claudeHome: account.home })
   })

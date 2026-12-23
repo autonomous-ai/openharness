@@ -42,6 +42,7 @@ enum SwitchWhy {
   twoPanes('two_panes'),
   signedOut('signed_out'),
   busy('busy'),
+  asks('asks'),
   waited('waited'),
   disk('disk'),
   wentBack('went_back'),
@@ -378,6 +379,7 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.unknownLine,
     this.sameAs,
     this.agents,
     this.paused = false,
@@ -422,6 +424,10 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// Why its computer couldn't check the sign-in, in that computer's words, while [state] is unknown (#6006). Null: it has
+  /// no reason to give, or a CLI too old to say one.
+  final String? unknownLine;
+
   /// The first account in the list that is the same one.
   final String? sameAs;
 
@@ -459,6 +465,7 @@ class EngineAccount {
     limitedUntil: limitedUntil,
     usage: usage,
     usageUnavailable: usageUnavailable,
+    unknownLine: unknownLine,
     sameAs: sameAs,
     agents: agents,
     paused: paused ?? this.paused,
@@ -493,6 +500,7 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage.listFrom(value['usage']),
       usageUnavailable: value['usageUnavailable'] == true,
+      unknownLine: _text(value['unknownLine']),
       sameAs: _text(value['sameAs']),
       agents: value['agents'] is List
           ? [for (final id in _list(value['agents'], _agentsMost)) ?_text(id)]

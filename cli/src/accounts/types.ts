@@ -27,7 +27,9 @@ export interface Account {
 /** Who a folder is signed in as. `apiKey`: not a subscription, by its login or its own settings. */
 export type Identity =
   | { state: 'in'; key: string; email: string | null; organization: string | null; plan: string | null }
-  | { state: 'out' | 'apiKey' | 'unknown' | 'missing' }
+  | { state: 'out' | 'apiKey' | 'missing' }
+  /** [unknownLine]: why, as the apps show it where the daemon knows more than they do (accounts/identity.ts). */
+  | { state: 'unknown'; unknownLine?: string }
 
 /** The account's two limits, and a model's own weekly one. */
 export type LimitWindow = 'five_hour' | 'seven_day' | 'model'
@@ -87,9 +89,10 @@ export interface Heard {
 }
 
 /** Why an agent was not switched, or what to know about its switch. Each one is a thing the person can do: `busy`, the agent is
- *  at work; `not_ready`, something couldn't be read just now, so try again; `home_unknown`, no account lists the folder the
- *  agent runs in, or a key takes the place of a login there, which another try won't change (#5993). One where nobody was
- *  ever signed in goes where it is sent (#6005). */
+ *  at work; `asks`, it waits on the person's answer in its terminal, a menu or a permission, so trying again won't help before
+ *  that (#6023); `not_ready`, something couldn't be read just now, so try again; `home_unknown`, no account lists the folder
+ *  the agent runs in, or a key takes the place of a login there, which another try won't change (#5993). One where nobody
+ *  was ever signed in goes where it is sent (#6005). */
 export type SwitchWhy = typeof ACCOUNT_SWITCH_WHYS[number]
 
 /** Who asked, the first in this order going first: the person, an agent, the automatic setting. */

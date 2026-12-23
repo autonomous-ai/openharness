@@ -82,6 +82,7 @@ describe('what a switch comes to', () => {
   const WAIT = 'harness wait reviewer'
   it.each<[string, Json, string, string, boolean]>([
     ['it works still', { state: 'waiting', ...BOTH }, `reviewer switches to Work when its turn ends, within 30 minutes. To hear how it ended: ${WAIT}`, 'waiting', true],
+    ['it asks the person', { state: 'waiting', asks: true, ...BOTH }, `reviewer waits on a choice in its terminal. It switches to Work once the person answers it, within 30 minutes. To hear how it ended: ${WAIT}`, 'waiting', true],
     ['it is over', { state: 'done', ...BOTH }, 'reviewer is on Work now, same conversation.', 'switched', false],
     ['it is not over', { state: 'moving', ...BOTH }, `reviewer is still switching to Work. To hear how it ended: ${WAIT}`, 'switching', true],
     ['it is there', { state: 'already', account: 'Work' }, 'reviewer is already on Work.', 'already_there', false],
@@ -90,7 +91,7 @@ describe('what a switch comes to', () => {
     expect([text.code, text.out, text.err]).toEqual([EXIT.ok, line, ''])
     expect([json.code, json.err]).toEqual([EXIT.ok, ''])
     expect(json.json()).toEqual({
-      agent: 'reviewer', result, from: answer.from ?? null, account: 'Work', ...(waits ? { next: [{ run: WAIT, when: 'to hear how it ended' }] } : {}),
+      agent: 'reviewer', result, from: answer.from ?? null, account: 'Work', ...(answer.asks ? { asks: true } : {}), ...(waits ? { next: [{ run: WAIT, when: 'to hear how it ended' }] } : {}),
     })
   })
 
@@ -128,6 +129,8 @@ describe('what a switch comes to', () => {
     ['the lab refused, with a label a shell would run', stays('LAB_REFUSED', { from: '$(x) "`' }), 'Claude Code can\'t continue this conversation on Work. Go back: harness switch reviewer --account "\\$(x) \\"\\`"', 1],
     ['the lab refused, and nobody can tell where it was', { error: 'LAB_REFUSED', account: 'Work' }, "Claude Code can't continue this conversation on Work. Go back: harness switch reviewer --account <label>", 1],
     ['still working', stays('BUSY'), 'reviewer did not switch: still working. Try when it\'s done.', 1],
+    // Never told to answer it itself: a limit's menu can hold a paid choice (#6023).
+    ['it asks the person', stays('ASKS'), 'reviewer did not switch: it waits on a choice in its terminal. Ask the person to answer it.', 1],
     ['nobody could look in time', { error: 'BUSY' }, 'reviewer did not switch: still working. Try when it\'s done.', 1],
     ['its turn did not end in 30 minutes', stays('WAITED'), "reviewer did not switch: its turn didn't end in 30 minutes. Try again.", 1],
     ['no disk space', stays('DISK'), 'reviewer did not switch: not enough disk space to switch.', 1],

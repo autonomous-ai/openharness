@@ -114,14 +114,17 @@ extension AccountFrames on AppNotifier {
     'payload': payload,
   });
 
-  /// Claude Code's own menu at its limit opens in the pane of [id].
-  Future<void> limitMenu({String requestId = 'menu', String id = 'b'}) =>
-      question(
-        requestId,
-        id: id,
-        prompt: 'What do you want to do?',
-        options: limitMenuRows,
-      );
+  /// Claude Code's own menu at its limit opens in the pane of [id], with [rows].
+  Future<void> limitMenu({
+    String requestId = 'menu',
+    String id = 'b',
+    List<String> rows = limitMenuRows,
+  }) => question(
+    requestId,
+    id: id,
+    prompt: 'What do you want to do?',
+    options: rows,
+  );
 
   Future<void> question(
     String requestId, {

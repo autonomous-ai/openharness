@@ -491,23 +491,25 @@ Future<Future<void> Function()> _show(
       },
     });
   }
-  await accountsApp.handleEventForTest('m', {
-    'type': 'commander_question',
-    'agentId': _atMenu,
-    'payload': {
-      'requestId': 'menu',
-      'questions': [
-        {
-          'q': 'What do you want to do?',
-          'options': [
-            'Stop and wait for limit to reset',
-            'Wait here, then continue automatically at 3:45pm',
-            'Upgrade your plan',
-          ],
-        },
-      ],
-    },
-  });
+  for (final agent in const [_atMenu, _waitsAtMenu]) {
+    await accountsApp.handleEventForTest('m', {
+      'type': 'commander_question',
+      'agentId': agent,
+      'payload': {
+        'requestId': 'menu',
+        'questions': [
+          {
+            'q': 'What do you want to do?',
+            'options': [
+              'Stop and wait for limit to reset',
+              'Wait here, then continue automatically at 3:45pm',
+              'Upgrade your plan',
+            ],
+          },
+        ],
+      },
+    });
+  }
   await accountsApp.handleEventForTest('m', {
     'type': 'agent_synced',
     'payload': {
@@ -1595,7 +1597,8 @@ class _Gallery extends StatelessWidget {
             'Accounts: Switch accounts automatically, on, with agents left to '
                 'move; System default in use, one with its usage, one signed '
                 'out, one read with nothing said and paused, one at its limit, one that is System default\'s too, and '
-                'one signed in on another computer only; an old figure; the sign-in panel\'s '
+                'one signed in on another computer only; an old figure; a Codex one its Mac '
+                'couldn\'t check, in its Mac\'s words; the sign-in panel\'s '
                 'steps; Remove held by an agent that can\'t go to System default now, '
                 'and what a removal left in its folder; '
                 'the status bar\'s subscriptions, each account\'s percent, and the menu a click '
@@ -1697,9 +1700,11 @@ class _Gallery extends StatelessWidget {
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
 /// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit, or the others
-/// paused; a switch that waits, with commands its Now stops or can't count, goes on, may not have gone on (one that went
-/// through says nothing, #5852), or was made by a Now, also with a command that outlived it; and each reason for none.
+/// paused; a switch that waits, for the turn or for an open question ([_waitsAtMenu]), with commands its Now stops or
+/// can't count, goes on, may not have gone on (one that went through says nothing, #5852), or was made by a Now, also with
+/// a command that outlived it; and each reason for none.
 const _atMenu = 'at-menu';
+const _waitsAtMenu = 'waiting-at-menu';
 final _accountStates = () {
   // Within a day, and the same words whenever it runs.
   final now = DateTime.now();
@@ -1733,6 +1738,7 @@ final _accountStates = () {
     'none': state('none', to: 'full'),
     'none-paused': {...state('none', to: null), 'paused': true},
     'waiting': state('waiting', stop: null),
+    _waitsAtMenu: state('waiting', stop: null),
     'waiting-commands': state('waiting', stop: null, commands: 2),
     'waiting-uncounted': {...state('waiting', stop: null), 'uncounted': true},
     'moving': state('moving'),
@@ -1748,6 +1754,7 @@ final _accountStates = () {
       'other_copy',
       'two_panes',
       'busy',
+      'asks',
       'disk',
       'went_back',
       'lab_refused',
@@ -1871,7 +1878,7 @@ class _AccountsElements extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SizedBox(width: 720, height: 1200, child: AccountsScreen(notifier: app)),
+      SizedBox(width: 720, height: 1340, child: AccountsScreen(notifier: app)),
       // Use's question, Move all's with agents working and with none, and what a Move all came to (#5820).
       ExcludeFocus(
         child: Wrap(
@@ -2333,6 +2340,13 @@ class _AccountsDaemon extends WsConn {
               used: 84,
               read: const Duration(hours: 2, minutes: 10),
             ),
+            // A status run its Mac ended (#6006).
+            _account(
+              'stuck',
+              number: 1,
+              state: 'unknown',
+              unknownLine: 'Codex may be waiting for keychain access. Allow it, then refresh.',
+            ),
           ],
         },
       ],
@@ -2351,6 +2365,7 @@ class _AccountsDaemon extends WsConn {
     Duration read = Duration.zero,
     bool unavailable = false,
     bool paused = false,
+    String? unknownLine,
   }) {
     final now = DateTime.now();
     // Not a whole minute ahead, nor [read] a whole hour ago, so that a slow run reads the same.
@@ -2371,6 +2386,7 @@ class _AccountsDaemon extends WsConn {
       'sameAs': sameAs,
       if (unavailable) 'usageUnavailable': true,
       if (paused) 'paused': true,
+      'unknownLine': ?unknownLine,
       'usage': [
         if (used != null)
           {

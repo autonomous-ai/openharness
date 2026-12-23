@@ -321,13 +321,15 @@ for a harness that stands at a limit. `--next <claude|codex>` gives the one acco
 limit (below), for you, for the harness `--for` names, or for a new one. It moves nothing and keeps no place; with none
 that has room it says the first reset and exits 1. An account the person paused says `paused` first on its line, and
 `--next` never gives one: where only paused ones are left, it says so, with the first reset if there is one, and exits 1.
+An account whose sign-in is unknown says the machine's own reason when it has one (`unknownLine`): on a Mac, a Codex
+check that Harness ended says it may be waiting for keychain access.
 `harness accounts --help` ends with the guide for agents: heavy work, a limit, every account spent, a paused account,
 several agents. The skill has the same.
 
 ```
 {"you", "machines": [{"machine", "current", "state": "ok" | "unreachable" | "unsupported" | "refused" | "failed" | "not_asked",
   "detail"?, "engines"?: [{"engine", "accounts": [{"label", "state", "fiveHour", "week", "readAt", "limited", "limitedModels",
-  "agents", "moreAgents", "newAgents", "yours", "paused"?: true}]}]}], "otherMachines"?, "next"}
+  "agents", "moreAgents", "newAgents", "yours", "paused"?: true, "unknownLine"?}]}]}], "otherMachines"?, "next"}
 {"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM", "paused"?: true}     with --next
 ```
 
@@ -339,7 +341,8 @@ agents can't be switched yet: nobody has seen a real one go on with a conversati
 starts there with `harness new codex --account <label>`.
 
 An agent that works is moved when its turn ends, within 30 minutes, and an answer comes within 25 s: `harness wait` says how
-it ended. It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
+it ended. One that waits on a choice in its terminal is moved once the person answers it, and the line says so.
+It ends no background commands and touches no unsent text: either refuses it. An agent may move one agent once in 10 minutes,
 unless that one is at its limit. The person always may, and their switch goes first.
 
 `--now` (`now: true`) stops another agent's turn, as Esc does, with the background commands it runs as it is asked, and
@@ -349,8 +352,8 @@ a message. A command that didn't stop is said by its count. A switch of it alrea
 a Now pressed meanwhile is the same one. One that started more commands since, or whose pane didn't take the Esc, goes on
 waiting. It is never for the agent that asks: its own switch happens when its turn ends.
 
-`--json` answers `{"agent", "result", "from", "account", "stoppedTurn"?, "commands"?, "survivors"?, "code"?, "detail"?, "next"?}`,
-the middle three after `--now` stopped a turn, with `result` one of `switched`,
+`--json` answers `{"agent", "result", "from", "account", "asks"?: true, "stoppedTurn"?, "commands"?, "survivors"?, "code"?, "detail"?, "next"?}`,
+`asks` for one that waits on a choice in its terminal, the three after it once `--now` stopped a turn, with `result` one of `switched`,
 `already_there`, `waiting`, `switching`, `went_back` and `refused`. The last two have the `code`:
 
 | `code` | When | Exit |
@@ -367,7 +370,7 @@ the middle three after `--now` stopped a turn, with `result` one of `switched`,
 | `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
 | `NOW_ON_SELF` | `--now` for the agent that asks | 2 |
 | `WENT_BACK`, `LAB_REFUSED` | The account did not start, so it is where it was; or the engine's maker refused the conversation there | 1 |
-| `BUSY`, `WAITED`, `DISK`, `OTHER_COPY`, `HISTORY_APART`, `NOT_READY`, `HOME_UNKNOWN`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why. `BUSY`: it is at work. `NOT_READY`: something couldn't be read just now, so try again. `HOME_UNKNOWN`: no account lists its folder, so the person restarts it | 1 |
+| `BUSY`, `ASKS`, `WAITED`, `DISK`, `OTHER_COPY`, `HISTORY_APART`, `NOT_READY`, `HOME_UNKNOWN`, `CANCELLED`, `UNSURE`, `STOPPED` | It did not go through: the line says why. `BUSY`: it is at work. `ASKS`: it waits on a choice in its terminal, which the person answers. `NOT_READY`: something couldn't be read just now, so try again. `HOME_UNKNOWN`: no account lists its folder, so the person restarts it | 1 |
 | `UNSUPPORTED` | The machine's Harness is too old | 1 |
 
 What the other commands say of accounts, by label, where the machine's service answers in 2 s:

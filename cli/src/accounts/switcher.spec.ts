@@ -3,6 +3,7 @@ import { HISTORY_FOLDERS } from './claudeHistory.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { limitMenuAnswer } from '../cable/limitMenu.js'
 import { harnessRoot } from '../config/harnessHome.js'
 import type { AgentView } from '../core/api.js'
 import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
@@ -11,7 +12,7 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import type { SessionFiles } from './copy.js'
-import type { Look, Restarted } from './coreDoor.js'
+import { createCoreDoor, type Look, type Restarted } from './coreDoor.js'
 import { stopIn } from './stops.js'
 import { createAccountStore, type AccountStore } from './store.js'
 import { moveStoppedToDefault } from './stoppedToDefault.js'
@@ -78,6 +79,8 @@ let changed: string[]
 /** How each agent's switch was told to stand as it changed, each once in a row. */
 let stands: string[]
 let ends: [AccountEngine, SwitchBy, string][]
+/** The limit menus that no form knows, as they were counted. */
+let menus: number
 /** Each record as it was saved. One whose step is in [unsaved] isn't: that disk is full, or fails as it says. */
 let saved: SwitchRecord[]
 let unsaved: Map<string, Error>
@@ -250,7 +253,7 @@ const door: SwitchDeps['door'] = {
     return follow(row, signal, ({ state }) => !['working', 'unreadable'].includes(state))
   },
   rested: (row, signal) => follow(row, signal, ({ state }) => state === 'idle' || state === 'draft'),
-  closeLimitMenu: async () => { did.calls.push('closeLimitMenu'); return false },
+  closeLimitMenu: async () => { did.calls.push('closeLimitMenu'); return null },
   restart: async (ask) => {
     did.calls.push('restart')
     restarts.push(ask)
@@ -356,6 +359,7 @@ async function open(): Promise<void> {
       if (its !== stands.at(-1)) stands.push(its)
     },
     ended: (engine, by, end) => { ends.push([engine, by, end]) },
+    unknownMenu: () => { menus++ },
     background: async ({ agentId }) => {
       const count = commands.get(agentId)
       return count === null ? null : { count: count ?? 0, left: async () => surviving }
@@ -414,7 +418,7 @@ beforeEach(() => {
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined, listing: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
-  pressed = []; escaping = []; commands = new Map(); surviving = 0
+  pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -479,7 +483,7 @@ describe('an agent at its limit', () => {
   it.each<[string, Look, object]>([
     ['unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
     ['background commands', { state: 'idle', dialog: null, commands: 2 }, { why: 'commands', commands: 2, resetsAt: stopOf().resetsAt }],
-    ['a question', { state: 'asks', dialog: 'permission', commands: 0 }, { why: 'busy' }],
+    ['a question', { state: 'asks', dialog: 'permission', commands: 0 }, { why: 'asks' }],
     // Its screen can't be told: that is no turn at work, and trying again may find it (#5993).
     ['another agent in its place', { state: 'unknown', dialog: null, commands: 0 }, { why: 'not_ready' }],
   ])('with %s is left as it is, and the row says why', async (_, doing, why) => {
@@ -1072,7 +1076,7 @@ describe('the copy and the restart', () => {
     expect([restarts.length, said]).toEqual([1, []])
   })
 
-  it.each<[string, SwitchWhyOf['why']]>([['changed', 'busy'], ['working', 'busy'], ['asks', 'busy'], ['draft', 'draft'], ['commands', 'commands']])(
+  it.each<[string, SwitchWhyOf['why']]>([['changed', 'busy'], ['working', 'busy'], ['asks', 'asks'], ['draft', 'draft'], ['commands', 'commands']])(
     'refused three times (%s) is over, with nothing closed', async (answer, why) => {
       await start('b')
       agent()
@@ -1675,7 +1679,7 @@ describe('a limit menu that Claude Code draws after the tap', () => {
   it('is closed when it is seen, and the switch goes on', async () => {
     await start('b')
     agent()
-    const close = vi.spyOn(door, 'closeLimitMenu').mockImplementationOnce(async () => { does(MENU); return false }).mockImplementationOnce(async () => { does(IDLE); return true })
+    const close = vi.spyOn(door, 'closeLimitMenu').mockImplementationOnce(async () => { does(MENU); return null }).mockImplementationOnce(async () => { does(IDLE); return 'closed' })
     expect(await switched()).toBe('done')
     expect(close).toHaveBeenCalledTimes(2)
     expect(restarts).toHaveLength(1)
@@ -1685,7 +1689,7 @@ describe('a limit menu that Claude Code draws after the tap', () => {
     await start('b')
     agent()
     instead = [async () => { does(MENU); return { refused: 'asks' } }]
-    const close = vi.spyOn(door, 'closeLimitMenu').mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockImplementationOnce(async () => { does(IDLE); return true })
+    const close = vi.spyOn(door, 'closeLimitMenu').mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockImplementationOnce(async () => { does(IDLE); return 'closed' })
     expect(await switched()).toBe('done')
     expect(close).toHaveBeenCalledTimes(3)
     expect(restarts).toHaveLength(2)
@@ -1696,8 +1700,317 @@ describe('a limit menu that Claude Code draws after the tap', () => {
     agent()
     does(MENU)
     expect(await switched()).toBe('refused')
-    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'busy' })
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'asks' })
     expect(restarts).toEqual([])
+  })
+})
+
+describe("an agent that waits on the person's answer is none at work (#6023)", () => {
+  const ASKS: Look = { state: 'asks', dialog: null, commands: 0 }, PERMISSION: Look = { ...ASKS, dialog: 'permission' }
+  /** The limit's menu as Claude Code 2.1.357 can draw it: no row of it waits, so no form knows it. */
+  const UNKNOWN = ['Stop and wait for limit to reset', "Don't continue automatically", 'Switch to usage credits']
+  const KNOWN = ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan']
+  const LINE = '[accounts] claude limit menu · not known'
+  const pick = (over: Partial<Want> = {}): Partial<Want> => ({ to: account('b'), named: true, stop: null, ...over })
+  const waits = (): Promise<void> => until(() => switcher.state('agent-1')?.show === 'waiting' && switcher.waits('agent-1') === 'turn')
+  const refusedFor = (why: SwitchWhyOf['why']): object => ({ show: 'refused', from: id('default'), to: id('b'), why })
+  const menusLogged = (): number => logged.filter((each) => each === LINE).length
+
+  /** It stands at a menu of [rows], which the door closes when it is the limit's. */
+  function stands(rows: string[]): void {
+    does(ASKS)
+    vi.spyOn(door, 'closeLimitMenu').mockImplementation(async () => {
+      if (!limitMenuAnswer(rows, 'stop')) return 'unknown'
+      does(IDLE)
+      return 'closed'
+    })
+  }
+  /** Its switch to `b`, asked by hand as it does [doing], waits; nobody follows its looks any more. */
+  async function parked(doing: Look): Promise<{ ended: Promise<string> }> {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(doing)
+    const { ended } = take(pick())
+    await waits()
+    await until(() => watching === 1)
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    await until(() => watching === 0)
+    return { ended }
+  }
+  /** Its 30 minutes are over. */
+  async function timeIsUp(): Promise<void> {
+    now = NOW + 30 * MINUTE
+    await vi.advanceTimersByTimeAsync(30 * MINUTE)
+  }
+  /** Its next look answers once it is let go, or fails. */
+  function held(): { asked: () => boolean; go: () => void } {
+    let asked = false, go!: () => void
+    const gone = new Promise<void>((resolve) => { go = resolve })
+    vi.spyOn(door, 'look').mockImplementationOnce(async () => {
+      asked = true
+      await gone
+      return ASKS
+    })
+    return { asked: () => asked, go }
+  }
+
+  it.each(['auto', 'tap'] as const)('at a limit menu that no form knows: a switch at the stop (%s) is refused, as it asks', async (by) => {
+    await start('b')
+    agent()
+    stands(UNKNOWN)
+    expect(await switched({ by })).toBe('refused')
+    untouched()
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', stop: STOP, why: 'asks' })
+    expect(ends).toEqual([['claude', by, 'refused']])
+  })
+
+  it('asked by hand waits, and moves once the question is answered and it rests', async () => {
+    const { ended } = await parked(PERMISSION)
+    expect(switcher.state('agent-1')).toEqual({ show: 'waiting', from: id('default'), to: id('b') })
+    does(IDLE)
+    switcher.turnEnded(rowOf(), false)
+    expect(await ended).toBe('done')
+  })
+
+  // What it did as it began to wait says nothing of now.
+  it.each<[string, Look, Look, 'asks' | 'waited']>([
+    ['asks still', PERMISSION, PERMISSION, 'asks'], ['asks by then', WORKING, ASKS, 'asks'], ['works by then', PERMISSION, WORKING, 'waited'],
+    ['works still', WORKING, WORKING, 'waited'], ['can\'t be read', PERMISSION, UNREADABLE, 'waited'],
+  ])('30 minutes later one that %s is told for that', async (_, first, then, why) => {
+    const { ended } = await parked(first)
+    does(then)
+    await timeIsUp()
+    expect(await ended).toBe('refused')
+    untouched()
+    expect(switcher.state('agent-1')).toEqual(refusedFor(why))
+    // The turn it asks in ends once it is answered: the line and its Switch stay for that end, and go at the next.
+    switcher.turnEnded(rowOf(), false)
+    expect(switcher.state('agent-1')?.why).toBe(why)
+    switcher.turnEnded(rowOf(), false)
+    expect(switcher.state('agent-1')).toBeNull()
+  })
+
+  it('30 minutes later, with no answer about what it does, it waited', async () => {
+    const { ended } = await parked(PERMISSION)
+    vi.spyOn(door, 'look').mockRejectedValueOnce(failure('DISCONNECTED'))
+    await timeIsUp()
+    expect(await ended).toBe('refused')
+    expect(switcher.state('agent-1')).toEqual(refusedFor('waited'))
+  })
+
+  it('cancelled as it is looked at for its end is cancelled, and nothing is said of it after', async () => {
+    const { ended } = await parked(PERMISSION), look = held()
+    await timeIsUp()
+    await until(look.asked)
+    expect(switcher.cancel('agent-1')).toBe(true)
+    expect(await ended).toBe('refused')
+    look.go()
+    await until(() => store.switches(now).length === 0)
+    expect([switcher.state('agent-1'), ends]).toEqual([null, []])
+  })
+
+  it('whose turn ends as it is looked at for its end moves', async () => {
+    const { ended } = await parked(PERMISSION), look = held()
+    await timeIsUp()
+    await until(look.asked)
+    does(IDLE)
+    switcher.turnEnded(rowOf(), false)
+    look.go()
+    expect(await ended).toBe('done')
+    expect(switcher.state('agent-1')).toEqual({ show: 'moved', from: id('default'), to: id('b') })
+  })
+
+  it('whose Now is being written as it is looked at for its end is switched by that Now', async () => {
+    const { ended } = await parked(WORKING), look = held()
+    await timeIsUp()
+    await until(look.asked)
+    let write!: () => void, isWriting = false
+    const written = new Promise<void>((resolve) => { write = resolve })
+    dying = async () => { isWriting = true; await written }
+    const hurried = switcher.hurry('agent-1', 0)
+    await until(() => isWriting)
+    dying = async () => {}
+    look.go()
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(switcher.state('agent-1')?.show).toBe('waiting')
+    write()
+    expect(await hurried).toBe('ok')
+    expect(await ended).toBe('done')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', stoppedTurn: true })
+  })
+
+  it('whose Now can\'t be written as it is looked at for its end has its end', async () => {
+    const { ended } = await parked(WORKING), look = held()
+    await timeIsUp()
+    await until(look.asked)
+    unsaved.set('waiting', failure('ENOSPC'))
+    const hurried = switcher.hurry('agent-1', 0)
+    look.go()
+    await expect(hurried).rejects.toThrow()
+    expect(await ended).toBe('refused')
+    untouched()
+    expect(switcher.state('agent-1')).toEqual(refusedFor('asks'))
+  })
+
+  it.each<[string, () => void, 'asks' | 'busy', string]>([
+    ['asks', () => { does(ASKS) }, 'asks', 'asks'], ['works', () => {}, 'busy', 'still at work'],
+    ['can\'t be looked at', () => { does(ASKS); vi.spyOn(door, 'look').mockRejectedValueOnce(failure('DISCONNECTED')) }, 'busy', 'still at work'],
+  ])('30 s after a Now whose Esc was taken, one that %s stays for that', async (_, happens, why, said_) => {
+    const { ended } = await parked(WORKING)
+    escaping = [async () => 'taken']
+    await switcher.hurry('agent-1', 0)
+    await until(() => watching === 1)
+    happens()
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    expect(await ended).toBe('refused')
+    untouched()
+    expect(switcher.state('agent-1')).toEqual(refusedFor(why))
+    expect(logged).toContain(`[accounts] claude switch · now · ${said_}`)
+  })
+
+  describe('a limit menu that no form knows', () => {
+    it('is said and counted once a stop, whoever tries and however often', async () => {
+      await start('b')
+      agent()
+      stands(UNKNOWN)
+      await switched({ by: 'auto' })
+      await switched()
+      expect([menusLogged(), menus]).toEqual([1, 1])
+      // By hand at that same stop, which its conversation names.
+      const { ended } = take(pick())
+      await waits()
+      expect([menusLogged(), menus]).toEqual([1, 1])
+      switcher.cancel('agent-1')
+      await ended
+      // The next stop is another.
+      const at = NOW - SECOND
+      write(limited(at))
+      await switched({ stop: stopOf('agent-1', at) })
+      expect([menusLogged(), menus]).toEqual([2, 2])
+    })
+
+    it('by hand is counted for the stop its conversation ends at', async () => {
+      await start('b')
+      agent()
+      stands(UNKNOWN)
+      take(pick())
+      await waits()
+      expect([menusLogged(), menus]).toEqual([1, 1])
+      switcher.cancel('agent-1')
+    })
+
+    it('is counted too where the person had answered that stop on its row', async () => {
+      await start('b')
+      agent()
+      await store.handle(stopOf())
+      stands(UNKNOWN)
+      take(pick())
+      await waits()
+      expect([menusLogged(), menus]).toEqual([1, 1])
+      switcher.cancel('agent-1')
+    })
+
+    it('is any menu once its conversation went on past the stop its switch was asked at', async () => {
+      await start('b')
+      agent('agent-1', { lines: `${limited(NOW - MINUTE)}${asked('go on', NOW - SECOND)}` })
+      stands(UNKNOWN)
+      expect(await switched({ by: 'auto' })).toBe('refused')
+      expect([menusLogged(), menus]).toEqual([0, 0])
+    })
+
+    it('is any menu once the limit its conversation ends at has reset', async () => {
+      await start('b')
+      agent()
+      now = stopOf().resetsAt!
+      stands(UNKNOWN)
+      take(pick())
+      await waits()
+      expect([menusLogged(), menus]).toEqual([0, 0])
+      switcher.cancel('agent-1')
+    })
+
+    it('away from a limit is any menu: nothing is said or counted', async () => {
+      await start('b')
+      agent('agent-1', { lines: '' })
+      stands(UNKNOWN)
+      take(pick())
+      await waits()
+      expect([menusLogged(), menus]).toEqual([0, 0])
+      switcher.cancel('agent-1')
+    })
+
+    it('is none that is known, and no question of the agent\'s own', async () => {
+      await start('b')
+      agent()
+      stands(KNOWN)
+      expect(await switched()).toBe('done')
+      agent('agent-2', { n: 2 })
+      does(ASKS, 'agent-2')
+      vi.spyOn(door, 'closeLimitMenu').mockResolvedValue(null)
+      expect(await switched({ row: rowOf('agent-2') })).toBe('refused')
+      expect([menusLogged(), menus]).toEqual([0, 0])
+    })
+
+    it('at a stop that can\'t be read counts nothing, and the switch goes on as without it', async () => {
+      await start('b')
+      const { transcriptPath } = agent()
+      stands(UNKNOWN)
+      rmSync(transcriptPath!)
+      take(pick())
+      await waits()
+      expect([menusLogged(), menus]).toEqual([0, 0])
+      switcher.cancel('agent-1')
+    })
+  })
+})
+
+// #6018: at its limit Claude Code 2.1.357 draws its menu with another last row, and an account's switch was refused `busy`
+// behind it. The door closes it as the core's line has it (coreDoor.ts), by its first row alone.
+describe("Claude Code's limit menu of usage credits", () => {
+  const STOP_ROW = 'Stop and wait for limit to reset'
+  const MENUS: Array<[string, string[]]> = [
+    ["#6018's pane", [STOP_ROW, 'Wait here, then continue automatically at Dec 26 at 8am', 'Switch to usage credits']],
+    ['2.1.357 out of usage credits', [STOP_ROW, 'Wait here, then continue automatically at Dec 26 at 8am',
+      'Add funds to continue with usage credits']],
+  ]
+  /** The answers the core was asked to type into the agent's pane. */
+  let typed: unknown[]
+  /** The menu of [rows] in the agent's pane, as the core tells a line that opens; its answer closes it. */
+  const drawn = (rows: string[]): void => {
+    typed = []
+    const MENU: Look = { state: 'asks', dialog: null, commands: 0 }
+    does(MENU)
+    const { closeLimitMenu } = createCoreDoor(async (asked) => {
+      const asks = agents.get('agent-1')!.doing === MENU
+      if (asks) asked?.('agent-1', { requestId: 'q_1', questions: [{ key: 'What do you want to do?', q: 'What do you want to do?', options: rows, multi: false }] })
+      return { machineId: 'm1', close: () => {}, request: async (type: string, payload?: Record<string, unknown>) => {
+        if (type === 'agent_close') return { activity: agents.get('agent-1')!.doing === MENU ? 'needs_input' : 'idle' }
+        typed.push((payload as { answers?: unknown }).answers)
+        does(IDLE)
+        return { ok: true }
+      } }
+    })
+    vi.spyOn(door, 'closeLimitMenu').mockImplementation(async (row) => { did.calls.push('closeLimitMenu'); return closeLimitMenu(row) })
+  }
+
+  it.each(MENUS)('with automatic switching (%s): it moves by itself, the menu closed by its first row, and is told to go on', async (_, rows) => {
+    await start('b')
+    agent()
+    drawn(rows)
+    expect(await switched({ by: 'auto' })).toBe('done')
+    expect(typed).toEqual([{ 'What do you want to do?': STOP_ROW }])
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+    expect(said).toEqual([{ agentId: 'agent-1', text: MESSAGE, inputId: expect.any(String) }])
+  })
+
+  it.each(MENUS)('by hand (%s): it moves at once, the menu closed by its first row', async (_, rows) => {
+    await start('b')
+    agent()
+    drawn(rows)
+    expect(await switched()).toBe('done')
+    expect(typed).toEqual([{ 'What do you want to do?': STOP_ROW }])
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+    expect(said).toEqual([{ agentId: 'agent-1', text: MESSAGE, inputId: expect.any(String) }])
   })
 })
 
@@ -2216,7 +2529,7 @@ describe('cancelled', () => {
     ['as it looks at the agent', (held) => { does(WORKING); held.wait = async () => {}; held.begun = () => watching === 1 }],
     ['as the limit\'s menu is closed', (held) => {
       does(WORKING)
-      vi.spyOn(door, 'closeLimitMenu').mockImplementationOnce(async () => { await held.wait(); return true })
+      vi.spyOn(door, 'closeLimitMenu').mockImplementationOnce(async () => { await held.wait(); return 'closed' })
     }],
     ['as the account is read', (held) => { usage.set('b', async () => { await held.wait(); return null }) }],
     ['as the setup is brought', (held) => { did.preparing = held.wait }],
@@ -3128,15 +3441,17 @@ describe('a service that starts again', () => {
     expect(said).toHaveLength(1)
   })
 
-  it('finds one picked by name whose 30 minutes are over: nothing is asked of anybody', async () => {
-    await start('b')
-    agent()
-    now += 30 * MINUTE
-    await left('waiting', { named: true })
-    await over()
-    untouched()
-    expect([did.calls, switcher.state('agent-1')?.why]).toEqual([[], 'waited'])
-  })
+  it.each<[string, Look, SwitchWhyOf['why']]>([['at work', WORKING, 'waited'], ['at rest', IDLE, 'waited'], ['at a question (#6023)', { ...WORKING, state: 'asks' }, 'asks']])(
+    'finds one picked by name whose 30 minutes are over, %s: it is looked at once, and nothing else is asked of anybody', async (_, doing, why) => {
+      await start('b')
+      agent()
+      does(doing)
+      now += 30 * MINUTE
+      await left('waiting', { named: true })
+      await over()
+      untouched()
+      expect([did.calls, switcher.state('agent-1')?.why]).toEqual([['look'], why])
+    })
 
   it.each<[string, Partial<SwitchRecord>, number]>([
     ['restarting', {}, 1], ['saying', {}, 1], ['saying', { by: 'auto' }, 1], ['saying', { said: true }, 0], ['saying', { stop: null }, 0],

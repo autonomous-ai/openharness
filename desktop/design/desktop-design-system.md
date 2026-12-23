@@ -653,7 +653,8 @@ per account of the engine there with its usage line, the one it runs on saying
 `In use`, then `All accounts`, the door to Settings ▸ Accounts. A tap on
 another sends `accounts_switch {agentId, to}`, as the Models picker's `Switch
 this pane`, once until it is answered; the agent page's account card then says
-the rest (`Switches to Work when this turn ends`, `Now`, `Cancel`). Those it
+the rest (`Switches to Work when this turn ends`, or `once you answer`,
+`Now`, `Cancel`). Those it
 can't go on with are dimmed with the Accounts page's line
 (`Sign in to see usage`, `Limited · resets …`, `Uses an API key`), as the
 picker offers them no button. Where its background commands would stop, a
@@ -1324,7 +1325,9 @@ where Codex has room, `Use Codex` first, and `Not now`; where the others are pau
 limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
 so the agent goes on by itself at the reset. It is one button whose word follows the
 menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` with `Now`
-and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
+and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`);
+while a question is open in the agent's terminal (a menu, a permission, a dialog), `Switches to Work once you
+answer`, with the same two;
 `Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
 that went through asks nothing, so the line goes, but for one made by `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
 commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent then waits at its
@@ -1337,7 +1340,9 @@ disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch
 `Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell),
 has `Restart`, the pane's own restart, and `Not now`; either closes the line. `The agent is still working. Try when it's
 done.` is said only of an agent at work, and Remove says the same of one it names: `Fix the login is still working. Try
-when it's done.` `Couldn't switch just now. Try again.`
+when it's done.` One that asks something in its terminal waits on the person, so trying again alone never helps: `The
+agent is asking you something. Answer it first.`, with `Switch to Work` and `Not now`, also where a switch waited 30
+minutes for that answer. `Couldn't switch just now. Try again.`
 (something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
 `Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
 can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered no switch yet
@@ -1377,7 +1382,9 @@ one the person paused, then its email, organization and plan. Right, in a 300-po
 over its Usage bar, then refresh and ⋯. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
-also while its folder's disk doesn't answer. One nobody has read says nothing, never
+also while its folder's disk doesn't answer. Where its computer says why, the line is
+the computer's words instead: a Mac whose Codex check Harness ended says `Codex may be
+waiting for keychain access. Allow it, then refresh.`, wrapped in the column. One nobody has read says nothing, never
 0%; one read with nothing said of its limits is `Usage unavailable`. The last figure stands until its window's reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour. At its limit the line is
@@ -1418,7 +1425,8 @@ first, each in its own conversation: a stopped one by what was saved of it, a ru
 one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
 dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
 under it each of them on a row of its own, with why (`Docs is still working. Try when
-it's done.`, `System default is signed out.`, `Docs has 1 background command running.` for one
+it's done.`, `Docs is asking you something. Answer it first.`,
+`System default is signed out.`, `Docs has 1 background command running.` for one
 started since Remove asked, or `Docs:` and the switch's own line, with
 when System default's limit resets as the account lines say it) and
 `Switch`, the pane's own switch to System default, which turns to `Switching…`; none
