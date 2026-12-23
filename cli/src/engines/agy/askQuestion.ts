@@ -19,6 +19,7 @@
  * Selection is by digit: typing `3` on a live pane picked Blue immediately, with no Enter.
  */
 
+import { stripVTControlCharacters } from 'node:util'
 import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.js'
 import { screenLines } from '../kit/composer.js'
 import { permissionCard } from '../kit/questionPane.js'
@@ -45,7 +46,11 @@ const FRAGMENT = 8
 /** The command an "always allow" row starts with, when agy cut it: a key can be in it, and the card has the command. */
 const CUT_START = / '.*\. ?\. ?\. ?'/
 
-const OTHER_SPACE = /[^\S\r\n ]/g
+/** An answered question, as agy repeats it over what comes next. */
+const REPEATED = /^\? (?!for shortcuts)/
+const ALLOWS = /^Yes, (?:run command$|and always allow )/
+
+const OTHER_SPACE = /[^\S\r\n ]|[\x7f-\x9f]/g
 const codeOf = (space: string) => `<U+${space.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`
 const SPACE_CODE = /<U\+[0-9A-F]{4}>/
 const plainSpaces = (words: string) => words.replace(new RegExp(SPACE_CODE, 'g'), ' ')
@@ -69,31 +74,36 @@ export function locateAgyQuestion(capture: string): FoundDialog | null {
 
 function locateOwnDialog(capture: string): FoundDialog | null {
   // Any space but a plain one is said by its code: read as a plain one, a command's row could be taken for agy's own.
-  const { lines } = screenLines(capture.replace(OTHER_SPACE, codeOf))
+  const { lines, raw } = screenLines(capture.replace(OTHER_SPACE, codeOf))
   const footer = lines.findLastIndex((line) => FOOTER.test(line))
   if (footer < 0) return null
   // Live only with nothing but agy's footer under its keys, or a status line of the person's in its place.
   const below = lines.slice(footer + 1, lines.findLastIndex((line) => line) + 1)
   if (!isFooter(below)) return null
-  // Never past an older dialog of agy's. Only its keys end one: a command can hold any other dialog's words, but its rows
-  // start three spaces in or at the edge.
+  // Never past an older dialog of agy's, which its keys end.
   const floor = lines.slice(0, footer).findLastIndex((line) => FOOTER.test(line)) + 1
   const first = lines.slice(floor, footer).findLastIndex((line) => CHOICE.exec(line)?.[1] === '1') + floor
   if (first < floor) return null
   const rows = choices(lines.slice(first, footer))
   if (!rows) return null
   const above = lines.slice(floor, first)
-  // The heading is the last under agy's rule and an empty row, which no row of a command is: text over the dialog can hold
-  // one too. In a low pane the rule is not there to see, so what is read is not known to be the whole.
-  const heads = above.flatMap((line, k) => (line === PERMISSION || QUESTION.test(line)) && (k === 0 || !above[k - 1]) ? [k] : [])
-  const ruled = heads.findLast((k) => k > 1 && RULE.test(above[k - 2]))
-  const at = ruled ?? heads[0]
-  if (at === undefined) return null
+  const found = (view: PaneView): FoundDialog | null => view && { view, at: footer }
+  const ruled = (at: number) => at > 1 && !above[at - 1] && RULE.test(above[at - 2])
+  // A permission's choices are agy's own words: a command that holds a question's heading is never read as one. Each is read
+  // from its first heading, so that no row of it is left out.
+  const allows = rows.some((row) => ALLOWS.test(row.label))
+  const asks = allows ? -1 : above.findIndex((line, k) => QUESTION.test(line) && ruled(k))
+  const at = asks < 0 ? above.findIndex((line, k) => line === PERMISSION && !above[k - 1]) : asks
+  if (at < 0) return null
   const said = above.slice(at)
   // A choice above the first is the real one: what was read as the first is a choice's own words, wrapped.
   if (said.some((line) => /^ {2}\d+\. /.test(line))) return null
-  const view = said[0] === PERMISSION ? permission(said.slice(1), rows, ruled !== undefined) : ruled === undefined ? null : question(said, rows)
-  return view && { view, at: footer }
+  if (at === asks) return found(question(said, rows))
+  // A row's look doesn't say whose it is: agy draws the colour codes in a command, and in an answered question, which it
+  // repeats at the edge. So what is read is known to be this command, whole, only from a start that agy's rule is over, with
+  // no end of a dialog and no such question above it, and in agy's one colour.
+  const sure = ruled(at) && floor === 0 && !above.slice(0, at).some((line) => REPEATED.test(line)) && raw.slice(at + 1, first).every(plain)
+  return found(permission(said.slice(1), rows, sure))
 }
 
 /** The choices, each with what of it wrapped, or null unless all from 1 on are there and nothing else is. */
@@ -126,7 +136,7 @@ function question(said: string[], rows: QuestionRow[]): PaneView {
   return offered.length < 2 ? null : { kind: 'question', question: plainSpaces(joined(words)).replace(QUESTION, ''), rows: offered, multi: false, typeRow: null }
 }
 
-function permission(said: string[], choices: QuestionRow[], fromStart: boolean): PaneView {
+function permission(said: string[], choices: QuestionRow[], sure: boolean): PaneView {
   const asked = said.findLastIndex((line) => line)
   const known = RUN_IT.test(said[asked] ?? '')
   const drawn = said.slice(0, known ? asked : undefined)
@@ -134,7 +144,7 @@ function permission(said: string[], choices: QuestionRow[], fromStart: boolean):
   if (!drawn.some((line) => line)) return null
   const { text, cut } = command(drawn)
   // A command can hold the words it is read by: then where it starts and ends is not known.
-  const doubtful = !fromStart || !known || !explained(drawn) || SPACE_CODE.test(text) || drawn.some((line) => line.trim() === PERMISSION || RUN_IT.test(line.trim()))
+  const doubtful = !sure || !known || !explained(drawn) || SPACE_CODE.test(text) || drawn.some((line) => line.trim() === PERMISSION || RUN_IT.test(line.trim()))
   const whole = !cut && !doubtful && !hidden(drawn)
   const rows = choices.map((row) => ({ ...row, label: row.label.replace(CUT_START, " '…'") }))
   const last = rows.at(-1)!
@@ -144,6 +154,10 @@ function permission(said: string[], choices: QuestionRow[], fromStart: boolean):
   const which = requestMark([...drawn, ...choices.map((row) => row.label)].join('').replace(/\s/g, ''))
   return { kind: 'question', permission: true, ...card, command: text, whole, multi: false, typeRow: null, dialog: `${PERMISSION} command-${which}` }
 }
+
+/** Whether a row of a command has agy's colour alone: another is a code of the command's own, which the card can't show. Bold
+ *  is agy's for the words under the command. */
+const plain = (row: string): boolean => RUN_IT.test(stripVTControlCharacters(row).trimEnd()) || !/\u001b\[(?!(?:0|37|39|49)?m)/.test(row)
 
 /** Whether each row is one agy draws: a line's first, three spaces in, an empty line, or what wrapped of the row above. */
 const explained = (drawn: string[]): boolean => drawn.every((line, k) => !line || line.startsWith('   ') || (/^\S/.test(line) && !!drawn[k - 1]))

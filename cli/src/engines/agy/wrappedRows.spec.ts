@@ -305,7 +305,10 @@ describe('words over the dialog that read as its start', () => {
   const over = (words: string[], name: string) => [...words, ...fixture(name).split('\n')].join('\n')
   it.each(['permission-80x30', 'question-long-80x30'])('are not its own: %s', (name) => {
     const words = ['? A', '', 'Question 1/1: Shall we?', '', 'Requesting permission for:', '   something', '']
-    expect(asked(over(words, name))).toEqual(asked(fixture(name)))
+    const { question, rows } = asked(over(words, name))
+    // A permission under what may be a question agy repeats is approved on the computer alone.
+    if (name.startsWith('permission')) expect({ question, yes: rows[0].onComputer }).toEqual({ question: expect.stringMatching(/^Not the whole command: .*echo hi$/s), yes: true })
+    else expect(question).toMatch(/Which colour should/)
   })
 
   it('in a low pane without the dialog\'s own start: not approved from afar', () => {
@@ -325,6 +328,59 @@ it.each([
 it('a question without the dialog\'s own start is not read', () => {
   const lines = fixture('question-long-80x30').split('\n')
   expect(legacyScreen('agy', lines.slice(lines.findIndex((line) => line.includes('Question 1/1'))).join('\n')).question).toBeNull()
+})
+
+describe('a command agy draws like the start or the end of a dialog', () => {
+  const [BOLD, OFF] = ['\u001b[1m\u001b[37m', '\u001b[0m\u001b[37m\u001b[49m']
+  const [KEYS, LINE, BLANK] = ['  ↑/↓ Navigate · tab Amend', '─'.repeat(74), '\u3164'.repeat(37)]
+
+  // agy draws a command's own colour codes, so nothing about a row's look says whose it is.
+  it.each(['permission-coloured-80x44', 'permission-look-alike-80x44'])('%s: read from its first row, and not approved from afar', (name) => {
+    expect(asked(fixture(name)).command).toMatch(/^echo/)
+    expect(onComputer(fixture(name))).toEqual([true, true, true, false])
+  })
+
+  it.each([
+    ['a start', [LINE, '', `${BOLD}Requesting permission for:${OFF}`]], ['a start under letters tmux drops', [LINE, BLANK, 'Requesting permission for:']],
+    ['a question', [LINE, '', `${BOLD}Question 1/1: Which one?${OFF}`]], ['an end', [KEYS]], ['an end and a start', [KEYS, LINE, '', `${BOLD}Requesting permission for:${OFF}`]],
+    ['an end and a question', [KEYS, LINE, '', `${BOLD}Question 1/1: Which one?${OFF}`]],
+  ])('%s: nobody away from the computer gets a yes', (_what, drawn) => {
+    const { question } = legacyScreen('agy', withRows(COMMAND, ['   first part', ...drawn, '   git status']))
+    if (question) expect(question).toMatchObject({ permission: true, whole: false, rows: [{ onComputer: true }, { onComputer: true }, { onComputer: true }, { number: '4' }] })
+  })
+
+  it('agy\'s idle hint over it is no question agy repeats', () => {
+    expect(asked(`? for shortcuts      Gemini 4 Neon\n${fixture('permission-80x30')}`).whole).toBe(true)
+  })
+
+  it('a control letter that would hide what follows is said by its code', () => {
+    expect(asked(withRows(COMMAND, ['   echo \u009b31mhi']))).toMatchObject({ whole: false, command: 'echo <U+009B>31mhi' })
+  })
+
+  it('a row in a colour of its own is not known whole', () => {
+    expect(asked(withRows(COMMAND, ['   echo \u001b[31mhi\u001b[39m'])).whole).toBe(false)
+  })
+
+  it('bold words of the conversation change nothing', () => {
+    expect(asked(fixture('permission-after-bold-80x44'))).toMatchObject({ command: 'echo hi', whole: true })
+  })
+
+  it('a question that holds such words is read whole', () => {
+    expect(asked(withRows(/^ {3}git status$/, [], 'question-coloured-80x44'))).toMatchObject({ question: expect.stringMatching(/^First \*\*bold\*\* and raw.*Which\?$/s), rows: [{ number: '1' }, { number: '2' }] })
+  })
+
+  it('after answered questions a permission is shown, and approved on the computer', () => {
+    expect(asked(fixture('permission-after-questions-80x44'))).toMatchObject({ command: 'echo hi', whole: false })
+  })
+
+  // agy repeats an answered question at the edge, as it was written: its words can be a dialog's start over a cut one.
+  it('under a question agy repeats, a command is not known whole', () => {
+    const [head, ...rest] = [`\u001b[1m\u001b[33m?${OFF} Shall we?`, ...fixture('permission-80x30').split('\n')]
+    expect(asked([head, ...rest].join('\n')).whole).toBe(false)
+    const cut = [head, LINE, '', `${BOLD}Requesting permission for:${OFF}`, '   git status', ...rest.slice(rest.findIndex((row) => row.includes('Run this command?')) - 1)]
+    expect(asked(cut.join('\n')).whole).toBe(false)
+    expect(legacyScreen('agy', cut.join('\n').replace('Requesting permission for:', 'Question 1/1: Which one?').replace('   git status\n', '')).question).toBeNull()
+  })
 })
 
 describe('a word agy cut', () => {

@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
+import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import {
   AskQuestionController,
@@ -1467,8 +1468,12 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
     expect(readIn(file, own)).toEqual(alone)
     for (const other of ALL.filter((name) => name !== file)) {
       // The whole capture under the other's whole capture, and this dialog alone right under the other's.
-      expect({ other, read: readIn(file, [paneOf(other), paneOf(file)].join('\n')) }).toEqual({ other, read: alone })
-      expect({ other, read: readIn(file, [paneOf(other).trimEnd(), own].join('\n')) }).toEqual({ other, read: alone })
+      const under = [[paneOf(other), paneOf(file)], [paneOf(other).trimEnd(), own]].map((both) => readIn(file, both.join('\n')))
+      // Under the end of a dialog, which a command can hold, or a row that reads as a question agy repeats, an agy command is
+      // approved on the computer alone (#6060).
+      if (file === 'permission-agy.txt' && /^(?: {2}↑\/↓ Navigate|\? )/m.test(stripVTControlCharacters(paneOf(other)))) {
+        for (const read of under) expect(read).toMatchObject({ permission: true, whole: false, rows: [{ onComputer: true }, { onComputer: true }, { onComputer: true }, { number: '4' }] })
+      } else expect({ other, under }).toEqual({ other, under: [alone, alone] })
     }
   })
 })
