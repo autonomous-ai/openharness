@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
+import { messageBehindText } from '../lib/messageHolds.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -820,6 +821,37 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         r.done()
       })
     })
+  })
+
+  // Waited for in the agent's own line of messages, it held up the person's for good, and nobody was told.
+  it('folded past proof, they hold up no other teammate\'s: it goes back to its mailbox, and the person\'s next is told at once', async () => {
+    const r = atWork('agy')
+    // A Stop held back its Enter, and agy shows a long paste as a label.
+    r.whileTyping(() => { r.t.box = '[Pasted text #1 +32 lines]'; r.input.cancel('a1') })
+    await r.send(Array.from({ length: 32 }, (_, row) => `row ${row}`).join('\n'))
+    r.whileTyping()
+    await r.send('the build is red')
+    expect(r.events.slice(-2)).toEqual(['team:2 queued', 'team:2 rejected'])
+    await r.send('go on', 'app')
+    await pass(1_000)
+    expect(r.said).toEqual([messageBehindText('agy')])
+    expect(r.t).toMatchObject({ box: '[Pasted text #1 +32 lines]', sent: [], keys: ['C-c'] })
+    // Cleared by hand, it goes in.
+    r.t.box = ''
+    await pass(2_000)
+    expect(r.t.sent).toEqual(['go on'])
+    r.done()
+  })
+
+  it('in a box nothing reads, they hold up no other teammate\'s either', async () => {
+    const r = atWork('agy')
+    await r.send('review 3f2a9c1')
+    await r.stop()
+    vi.spyOn(r.deps.submission, 'read').mockResolvedValue(null as never)
+    await r.send('the build is red')
+    expect(r.events.slice(-2)).toEqual(['team:2 queued', 'team:2 rejected'])
+    expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
+    r.done()
   })
 
   it('codex: the menu it asks with, what to do with the task, keeps the next message waiting', async () => {
