@@ -1568,8 +1568,46 @@ class TerminalSession extends ChangeNotifier {
           data.startsWith('\x1b[') &&
           data.endsWith('M'));
 
+  /// How many input frames are on their way to the daemon, on the connection
+  /// [_inputSendsOf]: one that was made again starts from none.
+  int _inputSendsUnderWay = 0;
+  int _inputSendsOf = -1;
+
+  /// The motion report of a drag that waits for them (#6037): the newest
+  /// only, so a slow connection holds one at most between any two other
+  /// inputs.
+  String? _waitingMotion;
+
   void _onTerminalOutput(String data) {
     if (!acceptsInput || data.isEmpty) return;
+    _onThisConnection();
+    // A press, a release and a key are never dropped and never overtaken: the
+    // motion that waited goes first.
+    if (MouseReporter.isMotion(data) && _inputSendsUnderWay > 0) {
+      _waitingMotion = data;
+      return;
+    }
+    _sendWaitingMotion();
+    _takeInput(data);
+  }
+
+  /// What waited for another connection's sends waits no more: its frames
+  /// never say that they arrived.
+  void _onThisConnection() {
+    if (_inputSendsOf == _generation) return;
+    _inputSendsOf = _generation;
+    _inputSendsUnderWay = 0;
+    _waitingMotion = null;
+  }
+
+  void _sendWaitingMotion() {
+    final waited = _waitingMotion;
+    if (waited == null) return;
+    _waitingMotion = null;
+    _takeInput(waited);
+  }
+
+  void _takeInput(String data) {
     final bytes = utf8.encode(data);
     final pasted = data.contains('\x1b[200~');
     final isBoundary =
@@ -1674,9 +1712,19 @@ class TerminalSession extends ChangeNotifier {
       }
       _inputUnansweredSince ??= sendStartedAt;
     });
-    _inputSendTail = queued.catchError((_) {
-      if (_isCurrent(generation)) transportLost('Terminal input was not sent');
-    });
+    _onThisConnection();
+    _inputSendsUnderWay++;
+    _inputSendTail = queued
+        .catchError((_) {
+          if (_isCurrent(generation)) {
+            transportLost('Terminal input was not sent');
+          }
+        })
+        .whenComplete(() {
+          if (!_isCurrent(generation) || _inputSendsOf != generation) return;
+          // The connection has caught up: the motion that waited goes now.
+          if (--_inputSendsUnderWay == 0 && acceptsInput) _sendWaitingMotion();
+        });
     await _inputSendTail;
   }
 
