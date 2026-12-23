@@ -77,13 +77,15 @@ export function limitMenu(question: { q: string; options: readonly string[]; mul
 
 /** Whether [answers] to [questions], as a dial was shown them, pick a row of the menu after its first two. A dial that picks
  *  no menu's row (the round dial) reads the menu as the question it is, every row in it, and Harness never types one of
- *  those rows for it: on the credits form, that row spends (#6018). */
+ *  those rows for it: on the credits form, that row spends (#6018). Every answer is read, whatever its key: the core takes
+ *  one under a key it was not asked with by its place, and one in other case by its words (lib/questionController.ts
+ *  `pickAnswer`). */
 export function picksPastLimitMenu(questions: unknown, answers: Readonly<Record<string, string>>): boolean {
   return Array.isArray(questions) && questions.some((asked: unknown) => {
-    const { key, q, options, multi, canText } = (asked ?? {}) as Record<string, unknown>
-    if (typeof key !== 'string' || typeof q !== 'string' || !Array.isArray(options) || !options.every((o) => typeof o === 'string')) return false
-    const labels = limitMenu({ q, options, multi, canText }, 0)?.labels, answer = answers[key]
-    return labels !== undefined && answer !== undefined && answer !== labels.stop && answer !== labels.wait
+    const { q, options, multi, canText } = (asked ?? {}) as Record<string, unknown>
+    if (typeof q !== 'string' || !Array.isArray(options) || !options.every((o) => typeof o === 'string')) return false
+    const labels = limitMenu({ q, options, multi, canText }, 0)?.labels
+    return labels !== undefined && Object.values(answers).some((answer) => answer !== labels.stop && answer !== labels.wait)
   })
 }
 
