@@ -92,9 +92,8 @@ export interface InputDeps {
 /** The words left in the agents' boxes, whose marks fail nothing: the registry throws once it closes, as input still goes on. */
 function leftInBox(deps: InputDeps): LeftInBox {
   return new LeftInBox({ ...deps, mark: (agentId, mark) => {
-    try { return deps.markWordsInBox(agentId, mark) } catch (error) {
+    try { deps.markWordsInBox(agentId, mark) } catch (error) {
       console.warn(`[inject] ${sid(agentId)} left in box · mark not ${mark ? 'set' : 'taken away'} · ${errorKind(error)}`)
-      return false
     }
   } })
 }

@@ -17,8 +17,8 @@ import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 
-/** How long after words were typed an empty box may mean that the engine has not drawn them yet: as `/clear` ran (#5757), or as
- *  another's turn began ([LeftInBox.glance]). */
+/** How long after words were typed an empty box may mean that the engine has not drawn them yet: as `/clear` ran (#5757), before
+ *  a restart, or as another's turn began ([LeftInBox.glance]). */
 const DRAWN_WITHIN_MS = 4_000
 
 /** How long words that Harness cannot send hold up the next message: a day on they are more likely gone than there, and every
@@ -53,7 +53,7 @@ export interface LeftInBoxDeps {
   resolve: (id: string) => RegisteredSession | undefined
   terminal: Pick<TerminalControl, 'captureTerminal' | 'keyTerminalAction'>
   /** Marks the agent's row, or with null takes its mark away (lib/registry.ts `setWordsInBox`). Never throws. */
-  mark: (agentId: string, mark: WordsInBox | null) => boolean
+  mark: (agentId: string, mark: WordsInBox | null) => void
 }
 
 /** Whether both rows' engine is one process, or neither has one yet. */
@@ -82,16 +82,19 @@ export class LeftInBox {
 
   /** What is kept for [agentId]: in memory, or made from its row's mark, which a daemon before this one left there. */
   private entry(agentId: string): Left | undefined {
-    const kept = this.left.get(agentId)
-    if (kept) return kept
-    const session = this.deps.resolve(agentId)
-    if (!session?.wordsInBox) return undefined
-    const { process, at } = session.wordsInBox
-    // Set by a clock moved back since: its day starts now, on the row too, or each restart would start it again.
-    const typedAt = Math.min(at, Date.now())
-    if (typedAt < at) this.deps.mark(agentId, { process, at: typedAt })
-    const entry: Left = { text: null, typedAt, session: structuredClone(session), stopped: false, entered: false, givenUp: false }
-    this.left.set(agentId, entry)
+    let entry = this.left.get(agentId)
+    if (!entry) {
+      const session = this.deps.resolve(agentId)
+      if (!session?.wordsInBox) return undefined
+      entry = { text: null, typedAt: session.wordsInBox.at, session: structuredClone(session), stopped: false, entered: false, givenUp: false }
+      this.left.set(agentId, entry)
+    }
+    // Typed by a clock moved back since: its day starts now, on the row too, or each restart would start it again.
+    const now = Date.now()
+    if (entry.typedAt > now) {
+      entry.typedAt = now
+      this.mark(agentId, entry)
+    }
     return entry
   }
 
@@ -197,7 +200,8 @@ export class LeftInBox {
     const { box } = read
     if (this.left.get(agentId) !== entry) return { end: 'gone' }
     if (box === 'empty') {
-      const undrawn = !entry.entered && !entry.drawn && entry.session.sessionId !== now.sessionId && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
+      const undrawn = !entry.entered && !entry.drawn && (entry.text === null || entry.session.sessionId !== now.sessionId)
+        && Date.now() - entry.typedAt < DRAWN_WITHIN_MS
       return undrawn ? this.waits(agentId, entry, LEFT_IN_BOX, 'not drawn yet') : this.ended(agentId, entry, { end: 'gone' }, 'gone')
     }
     if (box === 'unreadable') return this.unread(agentId, entry, now)
@@ -240,7 +244,8 @@ export class LeftInBox {
   }
 
   private waits(agentId: string, entry: Left, reason: (LeftEnd & { end: 'waits' })['reason'], why: string): LeftEnd {
-    if (Date.now() - entry.typedAt >= MARK_MAX_MS) return this.ended(agentId, entry, { end: 'gone' }, 'a day old')
+    // Words Harness knows and may send are sent once what is in their way is gone, however long that takes.
+    if ((entry.text === null || reason === LEFT_UNSURE) && Date.now() - entry.typedAt >= MARK_MAX_MS) return this.ended(agentId, entry, { end: 'gone' }, 'a day old')
     if (reason !== LEFT_UNREAD) entry.unreadSince = undefined
     if (entry.said !== why) console.warn(`[inject] ${sid(agentId)} left in box · waits · ${why}`)
     entry.said = why

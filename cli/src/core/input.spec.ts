@@ -71,7 +71,7 @@ function deps(over: Partial<InputDeps> = {}) {
     agentIdFor: (sessionId) => agents.get(sessionId)?.agentId ?? sessionId,
     openTurn: normalizer.openTurn,
     emit: vi.fn(),
-    markWordsInBox: vi.fn(() => true),
+    markWordsInBox: vi.fn(),
     ...over,
   }
   return { deps: base, calls, device, normalizer, setPane: (next: string | null) => { pane = next } }
@@ -995,7 +995,7 @@ describe('a row marked with words in its box', () => {
     const processIdentity = { pid: 1, executable: '/fixture/claude', startMarker: 'one' }
     const row = { ...agents.get('a1')!, processIdentity, wordsInBox: { process: processIdentity, at: 1 } } as RegisteredSession
     const run = deps({ resolve: () => row, byAgent: () => row,
-      markWordsInBox: vi.fn((_id, mark) => { if (mark) row.wordsInBox = mark; else delete row.wordsInBox; return true }), ...over })
+      markWordsInBox: vi.fn((_id, mark) => { if (mark) row.wordsInBox = mark; else delete row.wordsInBox }), ...over })
     row.wordsInBox!.at = Date.now() - 60_000
     run.setPane(box('words from before'))
     return { ...run, row, inputs: createInput(run.deps) }

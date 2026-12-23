@@ -25,11 +25,10 @@ function agent(engine: 'claude' | 'codex') {
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
     // As the registry keeps it (`setWordsInBox`): on the row alone, and only of the row's own process.
-    mark: (_id: string, mark: WordsInBox | null): boolean => {
-      if (!t.session || (mark && !sameProcessIdentity(mark.process, t.session.processIdentity))) return false
+    mark: (_id: string, mark: WordsInBox | null): void => {
+      if (!t.session || (mark && !sameProcessIdentity(mark.process, t.session.processIdentity))) return
       if (mark) t.session.wordsInBox = structuredClone(mark)
       else delete t.session.wordsInBox
-      return true
     },
     terminal: {
       validateTerminal: async () => true,
