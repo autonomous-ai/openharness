@@ -146,9 +146,8 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     const bool s16 = r->text[1];   // z in sixteenths: a glass pixel is G = 16 units, not 8
     const int G = s16 ? 16 : 8, GG = G * G;
     int cols = f->cols, z = r->radius, cell = f->cell, sw = cols * cell, sh = f->rows * cell;
-    // Render-task only (not reentrant): the row cache and edge rows live in statics so they stay off the 4 KB stack cap.
+    // Render-task only (not reentrant): the row cache lives in a static so it stays off the 4 KB stack cap.
     static row_cache_t rc;
-    static uint8_t E[5][HT_CELL_COLS_MAX];
     memset(rc.row, 0xff, sizeof rc.row);
     rc.next = 0;
     // pod_cell16_crisp (the holiday look, drawn over the moving pet every frame): flat colour, no edge softened, no mean of what a glass
@@ -268,45 +267,63 @@ static void cell_raster_core(const ht_run_t *r, ht_rect_t clip, uint16_t *out)
     // Zoomed (below 1x, or 9..15 and 17..24 eighths above it): in units where a frame pixel is z wide and a glass pixel G (8, or 16 for sixteenths),
     // each glass pixel is the mean of the frame pixels it overlaps, weighted by overlap; what a transparent pixel leaves uncovered is whatever is
     // already in the output (the ground), so an edge fades into the scene, not into black.
-    if (cell == 1 && z >= 4) {   // the pet's frames: each source row and its edge flags fetched once per output row
-                                 // (z >= 4: a glass pixel spans at most 5 source rows, all R[] holds)
-    static const uint8_t none[HT_CELL_COLS_MAX];
-    for (int y = top; y < bottom; y++) {
-        int v0 = (y - r->y) * G, v1 = v0 + G;
-        int sy0 = v0 / z, sy1 = imin(sh - 1, (v1 - 1) / z);
-        const uint8_t *R[7];
-        int nr = sy1 - sy0 + 1; if (nr > 5) nr = 5;
-        for (int k = -1; k <= nr; k++) { int sy = sy0 + k; R[k + 1] = (sy < 0 || sy >= sh) ? none : cache_row(f, &rc, sy); }
-        for (int k = 0; k < nr; k++) {   /* resolve after all fetched (8 slots hold 7 rows) */
-            int sy = sy0 + k; const uint8_t *up = R[k], *cu = R[k + 1], *dn = R[k + 2];
-            bool er = sy == 0 || sy + 1 >= sh;
-            for (int sx = 0; sx < sw; sx++) E[k][sx] = cu[sx] && (er || sx == 0 || sx + 1 >= sw || !cu[sx-1] || !cu[sx+1] || !up[sx] || !dn[sx]);
-        }
-        uint16_t *dst = out + (y - clip.y) * clip.w + left - clip.x;
-        for (int x = left; x < right; x++, dst++) {
-            int u0 = (x - r->x) * G, u1 = u0 + G;
-            unsigned rr = 0, gg = 0, bb = 0, cover = 0;
-            for (int k = 0; k < nr; k++) {
-                int sy = sy0 + k;
-                int wy = imin(v1, (sy + 1) * z) - imax(v0, sy * z);
-                const uint8_t *cu = R[k + 1];
-                for (int sx = u0 / z; sx * z < u1 && sx < sw; sx++) {
-                    unsigned i = cu[sx];
-                    if (!i) continue;
-                    unsigned w = (unsigned)(wy * (imin(u1, (sx + 1) * z) - imax(u0, sx * z)));
-                    uint16_t c = pod_palette_rgb(f->palette[i]);
-                    if (E[k][sx]) c = soften(c, *dst);
-                    rr += (unsigned)(c >> 11) * w; gg += (unsigned)((c >> 5) & 63) * w; bb += (unsigned)(c & 31) * w;
-                    cover += w;
+    if (cell == 1 && z >= 4) {   // the pet's frames (z >= 4: a glass pixel spans at most 5 source rows, all R[] and K[] hold)
+        // No division per pixel (#5975): Talk's pet repaints up to 70 000 a frame. The cells step along the row, a source row's
+        // edges are worked out once a raster, and the glass pixels lying wholly in a run of one colour are filled without the mean.
+        static const uint8_t none[HT_CELL_COLS_MAX];
+        static uint8_t K[5][HT_CELL_COLS_MAX];   // how far each cell of source row sy softens, in K[sy % 5]
+        int held[5] = {-1, -1, -1, -1, -1};      // the source row each K holds
+        const int unit = s16 ? 4 : 3;            // G is 1 << unit
+        for (int y = top; y < bottom; y++) {
+            const int v0 = (y - r->y) * G, v1 = v0 + G, sy0 = v0 / z, sy1 = (v1 - 1) / z, nr = imin(sy1, sh - 1) - sy0 + 1;
+            const uint8_t *R[7], *soft[5];
+            int wy[5];
+            for (int k = -1; k <= nr; k++) { int sy = sy0 + k; R[k + 1] = (sy < 0 || sy >= sh) ? none : cache_row(f, &rc, sy); }
+            for (int k = 0; k < nr; k++) {   // after all are fetched (8 slots hold 7 rows)
+                const int sy = sy0 + k, slot = sy % 5;
+                wy[k] = imin(v1, (sy + 1) * z) - imax(v0, sy * z);
+                soft[k] = K[slot];
+                if (held[slot] == sy) continue;
+                held[slot] = sy;
+                const uint8_t *up = R[k], *cu = R[k + 1], *dn = R[k + 2];
+                for (int sx = 0; sx < sw; sx++) {   // none[] is the row outside the frame, so its first and last rows are edges
+                    const bool edge = cu[sx] && (sx == 0 || sx + 1 >= sw || !cu[sx - 1] || !cu[sx + 1] || !up[sx] || !dn[sx]);
+                    K[slot][sx] = edge ? (uint8_t)soften_k(pod_palette_rgb(f->palette[cu[sx]])) : 0;
                 }
             }
-            if (!cover) continue;
-            unsigned rest = (unsigned)GG - cover, d = *dst;
-            rr += (d >> 11) * rest; gg += ((d >> 5) & 63) * rest; bb += (d & 31) * rest;
-            *dst = (uint16_t)(((rr + GG / 2) / GG) << 11 | ((gg + GG / 2) / GG) << 5 | ((bb + GG / 2) / GG));
+            uint16_t *d = out + (y - clip.y) * clip.w - clip.x;
+            for (int x = left, u = (left - r->x) * G, sx = u / z; x < right;) {   // u: the glass pixel's left edge, in cell sx
+                const unsigned i = R[1][sx], ki = soft[0][sx];
+                int end = sx;   // cells sx..end - 1 are one colour (or none) in every row under this glass row
+                for (bool same = sy1 < sh; same && end < sw; end += same)
+                    for (int k = 0; k < nr; k++) same &= R[k + 1][end] == i && soft[k][end] == ki;
+                const int n = imin((end * z - u) >> unit, right - x);   // so many glass pixels lie wholly in them
+                if (n > 0) {
+                    const uint16_t v = pod_palette_rgb(f->palette[i]);
+                    if (i && ki) for (int e = x + n, j = x; j < e; j++) d[j] = soften_mix(v, ki, d[j]);
+                    else if (i) for (int e = x + n, j = x; j < e; j++) d[j] = v;
+                    x += n; u += n * G;
+                } else {
+                    unsigned rr = GG / 2, gg = GG / 2, bb = GG / 2, rest = (unsigned)GG;
+                    const uint16_t under = d[x];
+                    for (int c = sx; c * z < u + G && c < sw; c++) {
+                        const int wx = imin(u + G, (c + 1) * z) - imax(u, c * z);
+                        for (int k = 0; k < nr; k++) {
+                            const unsigned j = R[k + 1][c], w = (unsigned)(wx * wy[k]);
+                            if (!j) continue;
+                            const unsigned v = soften_mix(pod_palette_rgb(f->palette[j]), soft[k][c], under);
+                            rr += (v >> 11) * w; gg += ((v >> 5) & 63) * w; bb += (v & 31) * w;
+                            rest -= w;
+                        }
+                    }
+                    rr += (unsigned)(under >> 11) * rest; gg += (unsigned)((under >> 5) & 63) * rest; bb += (unsigned)(under & 31) * rest;
+                    d[x] = (uint16_t)((rr >> 2 * unit) << 11 | (gg >> 2 * unit) << 5 | bb >> 2 * unit);
+                    x++; u += G;
+                }
+                while ((sx + 1) * z <= u) sx++;
+            }
         }
-    }
-    return;
+        return;
     }
     for (int y = top; y < bottom; y++) {
         int v0 = (y - r->y) * G, v1 = v0 + G;
