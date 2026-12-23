@@ -1262,20 +1262,22 @@ class TerminalSession extends ChangeNotifier {
     result.onPrivateOSC = _onPrivateOsc;
   }
 
-  /// The payload of the last plain copy request, until another comes: Claude
-  /// Code sends each copy plain and then wrapped, which is one copy.
-  String? _plainCopy;
+  /// The length and hash of the last plain copy request, until another comes:
+  /// Claude Code sends each copy plain and then wrapped, which is one copy.
+  (int, int)? _plainCopy;
 
   /// A program asks to copy text (OSC 52), as Claude Code's and Codex's
-  /// `/copy`, vim and tmux do. A request to read the clipboard (`?`) or to
-  /// clear it (empty) holds no text, so nothing comes of it.
+  /// `/copy`, tmux and an editor set up for it do. A request to read the
+  /// clipboard (`?`) is never answered, nor one to clear it (empty).
   void _onPrivateOsc(String code, List<String> args, {bool wrapped = false}) {
     if (code != '52' || args.length != 2) return;
     final [target, payload] = args;
     // No target is the clipboard too: tmux's own copy names none.
     if (target.isNotEmpty && !target.contains('c')) return;
-    final paired = wrapped && payload == _plainCopy;
-    _plainCopy = wrapped ? null : payload;
+    if (payload.isEmpty || payload == '?') return;
+    final copy = (payload.length, payload.hashCode);
+    final paired = wrapped && copy == _plainCopy;
+    _plainCopy = wrapped ? null : copy;
     if (paired) return;
     if (_viewport case final TerminalCopyViewport viewport) {
       viewport.copyForProgram(payload, wrapped: wrapped);

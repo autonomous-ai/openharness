@@ -5,9 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/logging/app_log.dart';
+import 'package:harness/models/models_panel.dart';
+import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/new_harness.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_session.dart';
+import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/widgets/terminal_panel.dart';
 import 'package:xterm/xterm.dart';
 
@@ -15,8 +19,8 @@ import 'swarm_state_test.dart' show createApp;
 import 'terminal_clipboard_test.dart' show input, liveSession;
 
 /// A program in a pane copies to the computer the person sits at (#6036): it
-/// asks the terminal with OSC 52, as Claude Code's `/copy`, Codex, vim and
-/// tmux do, plain or wrapped for tmux.
+/// asks the terminal with OSC 52, as Claude Code's and Codex's `/copy`, tmux
+/// and an editor set up for it do, plain or wrapped for tmux.
 void main() {
   final desktops = TargetPlatformVariant({
     TargetPlatform.macOS,
@@ -114,15 +118,15 @@ void main() {
     'a program copies, plain or wrapped for tmux, with Copied for 1 s',
     (tester) async {
       final session = await open(tester);
-      await says(tester, session, plain('from vim'));
-      expect(writes, ['from vim']);
+      await says(tester, session, plain('from tmux'));
+      expect(writes, ['from tmux']);
       expect(chip, findsOneWidget);
       await tester.pump(const Duration(milliseconds: 900));
       expect(chip, findsOneWidget);
       await tester.pump(const Duration(milliseconds: 100));
       expect(chip, findsNothing);
       await says(tester, session, wrapped('from Codex'));
-      expect(writes, ['from vim', 'from Codex']);
+      expect(writes, ['from tmux', 'from Codex']);
       expect(chip, findsOneWidget);
       await chipEnds(tester);
       // Nothing of either is drawn.
@@ -142,6 +146,7 @@ void main() {
     await says(tester, session, plain('two') + wrapped('two'));
     expect(writes, ['one', 'two']);
     // The same answer again, a moment later.
+    await tester.pump(const Duration(milliseconds: 250));
     await says(tester, session, plain('two'));
     await says(tester, session, wrapped('two'));
     expect(writes, ['one', 'two', 'two']);
@@ -156,8 +161,8 @@ void main() {
       await says(tester, session, wrapped('would lose its formatting'));
       expect(writes, isEmpty);
       expect(chip, findsNothing);
-      await says(tester, session, plain('from vim'));
-      expect(writes, ['from vim']);
+      await says(tester, session, plain('from tmux'));
+      expect(writes, ['from tmux']);
       await chipEnds(tester);
     },
   );
@@ -184,6 +189,113 @@ void main() {
     expect(writes, isEmpty);
     expect(chip, findsNothing);
   });
+
+  for (final cover in ['a dialog', 'Models', 'New Harness']) {
+    testWidgets('$cover over the panes: nothing is copied until it closes', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      const channel = MethodChannel('harness/swarm_tabs');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (_) async => null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      Future<void> menu(String method, [Object? arguments]) async {
+        unawaited(
+          tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall(method, arguments),
+            ),
+            (_) {},
+          ),
+        );
+        for (var frame = 0; frame < 5; frame++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      app = createApp();
+      await app.agentPreference.remember('codex');
+      await app.projectHistory.select('m', '/work', launched: true);
+      final session = liveSession('a0', []);
+      app.machineStates['m']!.nodeOnline = true;
+      app.focusPane(app.adoptSessionForTest(session).id);
+      await tester.pumpWidget(
+        MaterialApp(home: SwarmScreen(notifier: app, nativeTabs: true)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      session.focusInput();
+      await tester.pump();
+      await says(tester, session, plain('before'));
+      expect(writes, ['before']);
+      // One waits its turn as the cover opens.
+      await says(tester, session, plain('waits'));
+      final screen = tester.element(find.byType(SwarmScreen));
+      late final Finder covering;
+      switch (cover) {
+        case 'a dialog':
+          covering = find.byType(AlertDialog);
+          unawaited(
+            showDialog<void>(
+              context: screen,
+              builder: (_) => const AlertDialog(content: Text('Sure?')),
+            ),
+          );
+          await tester.pump();
+        case 'Models':
+          covering = find.byType(ModelsPanel);
+          await menu('modelControls');
+        case _:
+          // As the app opens it; tests have the older form by default.
+          newHarnessOpensInBox = true;
+          addTearDown(() => newHarnessOpensInBox = false);
+          covering = find.byType(NewHarnessForm);
+          await menu('keymapCommand', {'command': 'agent.new'});
+      }
+      expect(covering, findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await says(tester, session, plain('under it'));
+      // Nor with the keyboard in no field of it.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await says(tester, session, plain('still under it'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(writes, ['before']);
+      expect(covering, findsOneWidget);
+
+      switch (cover) {
+        case 'a dialog':
+          Navigator.of(screen, rootNavigator: true).pop();
+        case 'Models':
+          await menu('modelControls');
+        case _:
+          // Asked twice while it still checks the computer.
+          for (var i = 0; i < 2 && covering.evaluate().isNotEmpty; i++) {
+            await tester.tap(find.byKey(const ValueKey('new-harness-close')));
+            await tester.pump(const Duration(milliseconds: 200));
+          }
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(covering, findsNothing);
+      session.focusInput();
+      await tester.pump();
+      await says(tester, session, plain('after'));
+      expect(writes, ['before', 'after']);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+  }
 
   testWidgets('a window that is not in front copies nothing', (tester) async {
     final session = await open(tester);
@@ -256,6 +368,7 @@ void main() {
     await says(tester, session, plain(code));
     expect(writes, [code]);
     writes.clear();
+    await tester.pump(const Duration(milliseconds: 250));
     // Pasted into a shell, an ESC could end the paste early and run a line.
     await says(tester, session, plain('a\x1b[201~b\x00c\x07d\x7fe\u009bf'));
     expect(writes, ['a[201~bcdef']);
@@ -293,14 +406,79 @@ void main() {
     expect(chip, findsNothing);
     held!.complete();
     held = null;
-    await tester.pump();
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(writes, ['copy 0']);
+    await tester.pump(const Duration(milliseconds: 50));
     expect(writes, ['copy 0', 'copy 499']);
     expect(chip, findsOneWidget);
     await chipEnds(tester);
     await says(tester, session, plain('later'));
     expect(writes.last, 'later');
     await chipEnds(tester);
+  });
+
+  testWidgets('a loop that never stops writes four times a second at most', (
+    tester,
+  ) async {
+    final session = await open(tester);
+    for (var i = 0; i < 200; i++) {
+      session.terminal.write(plain('copy $i'));
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    // Two seconds: the first at once, then one each quarter second.
+    expect(writes.length, inInclusiveRange(7, 9));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(writes.last, 'copy 199');
+    await chipEnds(tester);
+  });
+
+  testWidgets('two /copy in a row: the second is written a moment later', (
+    tester,
+  ) async {
+    final session = await open(tester);
+    await says(tester, session, plain('one') + wrapped('one'));
+    await says(tester, session, plain('two') + wrapped('two'));
+    expect(writes, ['one']);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(writes, ['one', 'two']);
+    await chipEnds(tester);
+    expect(writes, ['one', 'two']);
+  });
+
+  testWidgets('two texts inside the wait: the newest is written', (
+    tester,
+  ) async {
+    final session = await open(tester);
+    await says(tester, session, plain('one'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await says(tester, session, plain('two'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await says(tester, session, plain('three'));
+    expect(writes, ['one']);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(writes, ['one', 'three']);
+    await chipEnds(tester);
+    expect(writes, ['one', 'three']);
+  });
+
+  testWidgets('a request to read or clear the clipboard does not take the '
+      'place of a copy that waits', (tester) async {
+    final session = await open(tester);
+    await says(tester, session, plain('one') + plain('two'));
+    await says(tester, session, '\x1b]52;c;?\x07\x1b]52;c;\x07');
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(writes, ['one', 'two']);
+    await chipEnds(tester);
+  });
+
+  testWidgets('a copy that waits its quarter second is dropped once the person '
+      'has left the pane', (tester) async {
+    final session = await open(tester);
+    await says(tester, session, plain('one') + plain('two'));
+    expect(writes, ['one']);
+    await show(tester, session, focused: false);
+    await tester.pump(const Duration(seconds: 2));
+    expect(writes, ['one']);
   });
 
   testWidgets('a waiting copy is dropped once the person has left the pane', (
@@ -317,6 +495,38 @@ void main() {
     expect(writes, ['first']);
   });
 
+  testWidgets('a loop writes one log line, and one more when it fails', (
+    tester,
+  ) async {
+    final log = _Log();
+    final previous = appLog;
+    appLog = log;
+    addTearDown(() => appLog = previous);
+    final session = await open(tester);
+    Future<void> loop() async {
+      for (var i = 0; i < 10; i++) {
+        await says(tester, session, plain('copy $i'));
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    await loop();
+    expect(writes, hasLength(10));
+    expect(log.lines, hasLength(1));
+    clipboardFails = PlatformException(code: 'busy');
+    await loop();
+    expect(log.lines, hasLength(2));
+    expect(log.lines.last, contains('failed'));
+    // A copy after a quiet second is told again.
+    clipboardFails = null;
+    await tester.pump(const Duration(seconds: 1));
+    await says(tester, session, plain('later'));
+    await chipEnds(tester);
+    await says(tester, session, plain('later still'));
+    await chipEnds(tester);
+    expect(log.lines, hasLength(4));
+  });
+
   testWidgets('a failed write shows no chip, and no log holds the text', (
     tester,
   ) async {
@@ -330,6 +540,7 @@ void main() {
     expect(writes, ['a secret']);
     expect(chip, findsNothing);
     clipboardFails = null;
+    await tester.pump(const Duration(milliseconds: 250));
     await says(tester, session, plain('another secret'));
     expect(chip, findsOneWidget);
     await chipEnds(tester);

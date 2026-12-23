@@ -396,9 +396,16 @@ class _TerminalPanelState extends State<TerminalPanel>
   Offset? _copiedAt;
   Timer? _copiedTimer;
 
-  /// The newest copy a program asked for while one was being written.
+  /// The newest copy a program asked for while one was being written, or in
+  /// [_programCopyPause] after it.
   String? _nextProgramCopy;
   bool _copyingForProgram = false;
+  Timer? _programCopyPause;
+
+  /// How the last program copy went, until a second passes with none: a
+  /// program that copies in a loop is one line in the log.
+  bool? _programCopyLogged;
+  Timer? _programCopiesEnd;
 
   bool _followTail = true;
   TerminalStyle _terminalFont = terminalFontStore.value;
@@ -663,6 +670,8 @@ class _TerminalPanelState extends State<TerminalPanel>
     _cursorBlinkTimer?.cancel();
     _controlNudgeTimer?.cancel();
     _clickTimer?.cancel();
+    _programCopyPause?.cancel();
+    _programCopiesEnd?.cancel();
     _copiedTimer?.cancel();
     _focusNode.removeListener(_handleFocusChange);
     _composerFocus.removeListener(_handleComposerFocusChange);
@@ -2076,12 +2085,17 @@ class _TerminalPanelState extends State<TerminalPanel>
     setState(() => _copiedAt = at);
   }
 
-  /// Whether a program in this pane may write the clipboard now: the person is
-  /// at this pane, in the window in front, and has control of it.
+  /// Whether a program in this pane may write the clipboard now: the person
+  /// types in this pane, in the window in front, and has control of it.
+  ///
+  /// [TerminalPanel.focused] alone stays true under a dialog, Models or New
+  /// Harness, where a program must not swap what the person is about to paste:
+  /// the keyboard has to be here too.
   bool get _copiesForProgram {
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     return mounted &&
         widget.focused &&
+        (_focusNode.hasFocus || _composerFocus.hasFocus) &&
         _onScreen &&
         !widget.readOnly &&
         widget.session.acceptsInput &&
@@ -2099,32 +2113,46 @@ class _TerminalPanelState extends State<TerminalPanel>
       return;
     }
     _nextProgramCopy = payload;
-    if (!_copyingForProgram) unawaited(_writeProgramCopies());
+    if (!_copyingForProgram) unawaited(_writeProgramCopy());
   }
 
-  /// One write at a time, then the newest request that came meanwhile, so a
-  /// program that copies in a loop floods neither the clipboard nor the pane.
-  Future<void> _writeProgramCopies() async {
+  /// One write at a time, a quarter second apart, each of the newest request:
+  /// a program that copies in a loop keeps neither the clipboard nor the pane
+  /// busy.
+  Future<void> _writeProgramCopy() async {
+    final payload = _nextProgramCopy;
+    _nextProgramCopy = null;
+    if (payload == null || !_copiesForProgram) return;
+    final text = programCopyText(payload);
+    if (text == null) return;
     _copyingForProgram = true;
+    Object? failure;
     try {
-      while (_nextProgramCopy != null && _copiesForProgram) {
-        final text = programCopyText(_nextProgramCopy!);
-        _nextProgramCopy = null;
-        if (text == null) continue;
-        final size = '${utf8.encode(text).length} bytes';
-        try {
-          await Clipboard.setData(ClipboardData(text: text));
-        } catch (error) {
-          appLog.warn('terminal', 'program copy failed, $size', error: error);
-          continue;
-        }
-        appLog.debug('terminal', 'program copy, $size');
-        if (mounted) _showCopied(_programCopiedAt());
-      }
-    } finally {
-      _nextProgramCopy = null;
-      _copyingForProgram = false;
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (error) {
+      failure = error;
     }
+    final copied = failure == null;
+    if (_programCopyLogged != copied) {
+      _programCopyLogged = copied;
+      final size = '${utf8.encode(text).length} bytes';
+      if (copied) {
+        appLog.debug('terminal', 'program copy, $size');
+      } else {
+        appLog.warn('terminal', 'program copy failed, $size', error: failure);
+      }
+    }
+    if (!mounted) return;
+    if (copied) _showCopied(_programCopiedAt());
+    _programCopiesEnd?.cancel();
+    _programCopiesEnd = Timer(
+      const Duration(seconds: 1),
+      () => _programCopyLogged = null,
+    );
+    _programCopyPause = Timer(const Duration(milliseconds: 250), () {
+      _copyingForProgram = false;
+      unawaited(_writeProgramCopy());
+    });
   }
 
   /// The top of the text cursor, in the pane's stack, or the bottom centre
