@@ -210,10 +210,10 @@ class EscapeParser {
         }
         if (char == Ascii.backslash) return _endString();
         // A doubled ESC is one ESC of the wrapped text; any other is none.
-        if (char == Ascii.ESC) {
-          _readWrapped(char);
-        } else {
+        if (char != Ascii.ESC) {
           _wrapped = -1;
+        } else if (_wrapped >= 0) {
+          _readWrapped(char);
         }
         continue;
       }
@@ -224,7 +224,7 @@ class EscapeParser {
       }
 
       if (!isOsc) {
-        _readWrapped(char);
+        if (_wrapped >= 0) _readWrapped(char);
         continue;
       }
 
@@ -260,7 +260,6 @@ class EscapeParser {
   /// Reads [char] of a DCS, its ESC no longer doubled: a copy request wrapped
   /// for tmux is `tmux;`, the OSC 52 up to its BEL or ST, and nothing more.
   void _readWrapped(int char) {
-    if (_wrapped < 0) return;
     if (_wrapped < _wrappedCopy.length) {
       if (char != _wrappedCopy.codeUnitAt(_wrapped)) {
         _wrapped = -1;
