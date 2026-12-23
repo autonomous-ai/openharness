@@ -4,11 +4,15 @@
  * (the #6038 kit), each rule below read off those runs. Every account is made up.
  */
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
-import { AccountAgent, AccountsDaemon, type Json, type TestAccount } from './harness/accounts.js'
+import { AccountAgent, AccountsDaemon, GO_ON, type Json, type TestAccount } from './harness/accounts.js'
+import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, fakeEngineShim, until } from './harness/daemon.js'
+import { FakeBackend } from './harness/fakeBackend.js'
+import { signedInDaemon } from './harness/fleet.js'
 import { launchesOf, transcriptOf } from './harness/movedHomes.js'
 
 let on: AccountsDaemon | undefined
@@ -69,13 +73,18 @@ async function typed(agent: AccountAgent, text: string): Promise<Json[]> {
   return recordsIn(file).filter((record) => record.type === 'user').slice(-3)
 }
 
-/** A Claude Code agent on [a] whose launch names [launch]'s model and effort (its `launchModel`), its first turn done. */
-async function launched(a: TestAccount, launch: { model?: string; effort?: string }): Promise<AccountAgent> {
-  const { client, d } = on!, cwd = join(d.projectsDir, `launched-${Date.now()}`), name = `launched-${launch.model ?? ''}-${launch.effort ?? ''}`
+/** A Claude Code agent on [a] whose launch names [launch]'s model and effort (its `launchModel`), with no turn yet. */
+async function created(a: TestAccount, launch: { model?: string; effort?: string } = {}): Promise<AccountAgent> {
+  const { client, d } = on!, cwd = join(d.projectsDir, `launched-${randomUUID()}`), name = `launched-${launch.model ?? ''}-${launch.effort ?? ''}-${randomUUID().slice(0, 8)}`
   mkdirSync(cwd)
-  const created = await client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, name, claudeHome: a.home, ...launch }, 90_000)
-  expect(created.error, JSON.stringify(created)).toBeUndefined()
-  const agent = await AccountAgent.named(on!, a, name)
+  const made = await client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, name, claudeHome: a.home, ...launch }, 90_000)
+  expect(made.error, JSON.stringify(made)).toBeUndefined()
+  return AccountAgent.named(on!, a, name)
+}
+
+/** The same, its first turn done. */
+async function launched(a: TestAccount, launch: { model?: string; effort?: string }): Promise<AccountAgent> {
+  const agent = await created(a, launch)
   await agent.turn('before the restart')
   return agent
 }
@@ -335,5 +344,308 @@ describe('the fakes run as the real CLIs did on the stubs (#6038)', () => {
     expect(readFileSync(file, 'utf8')).toBe(before)
     await picked(agent, 4, [], 'Enter')
     expect(readFileSync(file, 'utf8')).toBe(before.replace('model = "gpt-5.5-codex"', 'model = "gpt-6-luna"').replace('model_reasoning_effort = "high"', 'model_reasoning_effort = "xhigh"'))
+  })
+})
+
+/** What a screen says the agent and its subagents run, line by line. */
+const runsIn = (screen: string): string[] => screen.match(/(?:subagent \S+ )?runs \S+ · \S+/g) ?? []
+/** The values [args] gives [flag], in order. */
+const valuesOf = (args: string[], flag: string): string[] => args.flatMap((arg, at) => args[at - 1] === flag ? [arg] : [])
+/** The argv of the daemon's last launch: the restart's. */
+const lastLaunch = (): string[] => launchesOf(on!.d).at(-1)!.args
+
+/** The daemon's own Claude Code is [version] until the test ends. Renamed over the old one, so no start reads half of it. */
+function claudeAt(version: string): void {
+  const shim = join(on!.d.binDir, 'claude'), own = readFileSync(shim, 'utf8')
+  const at = own.replace('m.run("claude", {', `m.run("claude", {"version":${JSON.stringify(version)},`)
+  expect(at).not.toBe(own)
+  writeFileSync(`${shim}.new`, at, { mode: 0o755 })
+  renameSync(`${shim}.new`, shim)
+  // A test that failed has closed its daemon, and its folders with it.
+  onTestFinished(() => { if (existsSync(shim)) writeFileSync(shim, own, { mode: 0o755 }) })
+}
+
+/** Accounts A and B as #6038's proofs have them: A runs Opus at high, B Haiku at low. In each, the subagent `scout` runs
+ *  Sonnet, and `mate` has no definition. */
+async function twoAccounts(): Promise<{ a: TestAccount; b: TestAccount }> {
+  const a = await on!.account('claude'), b = await on!.account('claude')
+  on!.prefers(a, OPUS, 'high')
+  on!.prefers(b, HAIKU, 'low')
+  for (const { files } of [a, b]) {
+    mkdirSync(join(files, 'agents'), { recursive: true })
+    writeFileSync(join(files, 'agents', 'scout.md'), `---\nname: scout\ndescription: Scouts.\nmodel: ${SONNET}\n---\nScout.\n`)
+  }
+  return { a, b }
+}
+
+/** [agent]'s turns that start `scout` and `mate`, each ended at once, and their wrap-ups written. */
+async function withSubagents(agent: AccountAgent): Promise<void> {
+  for (const name of ['scout', 'mate']) writeFileSync(join(on!.d.root, `${name}.release`), '')
+  await agent.turn('!spawn scout')
+  await agent.turn('!spawn mate')
+  await until('both wrap-ups', () => ['scout', 'mate'].every((name) => readFileSync(agent.transcript(agent.a)!, 'utf8').includes(`${name} found 3 files`)), 30_000, 20)
+}
+
+/** What [agent] says it runs once it runs on [at] with one engine, as its switch, of whichever kind, left it. */
+const ranOn = (agent: AccountAgent, at: TestAccount): Promise<string[]> => until(`${agent.id} on the other account`, async () => {
+  if ((await agent.row()).claudeHome !== at.home || agent.engines().length !== 1) return null
+  const said = runsIn(await agent.screen())
+  return said.length ? said : null
+}, 120_000, 50)
+
+/** A tap that moves [agent] to [to], and what it then says it runs. */
+async function tapped(agent: AccountAgent, to: TestAccount): Promise<string[]> {
+  const { answer, mark } = await agent.tap({ to: to.id })
+  expect(answer).toEqual({ state: 'moving' })
+  expect(await agent.ended(mark)).toBeUndefined()
+  return ranOn(agent, to)
+}
+
+/** [account] called [name], as Settings ▸ Accounts renames one. */
+async function called(account: TestAccount, name: string): Promise<void> {
+  const { error } = await on!.client.request('accounts_update', { engine: 'claude', action: 'rename', id: account.id, name })
+  expect(error).toBeUndefined()
+}
+
+/** From here to the end of the test, the daemon is one signed in to a fake backend, as automatic switching needs: it is a
+ *  setting of the person's Harness account (accounts/setting.ts). The next test gets a daemon of its own again. */
+async function signedInHere(): Promise<void> {
+  await on?.close()
+  on = undefined
+  const backend = await FakeBackend.start(), spec = { machineId: 'a1'.repeat(16), computerId: 'e2e-computer-0000-0000-00000000000a', name: 'machine-a', token: 'e2e-token-machine-a' }
+  backend.addMachine(spec)
+  const d = await signedInDaemon(backend, spec)
+  // Once it is the test's, afterEach clears it, or closes it after a failure.
+  let handed = false
+  onTestFinished(async () => {
+    if (on?.d === d) { await on.close(); on = undefined } else if (!handed) await d.close()
+    await backend.close()
+  })
+  // Where System default keeps Claude Code's conversations, as AccountsDaemon.start has it.
+  d.engineConfig.claudeProjectsDir = d.env.CLAUDE_PROJECTS_DIR = join(d.env.HOME!, '.claude', 'projects')
+  mkdirSync(d.engineConfig.claudeProjectsDir, { recursive: true, mode: 0o700 })
+  await d.start()
+  on = await AccountsDaemon.over(d, spec.machineId)
+  handed = true
+}
+
+/** Each other way an agent goes to [b] but automatic switching. */
+const SWITCHES: Record<string, (agent: AccountAgent, b: TestAccount) => Promise<unknown>> = {
+  // As `harness switch <agent> --account Work` asks for it (accounts/askByLabel.ts).
+  async 'asked by the agent'(agent, b) {
+    await called(b, 'Work')
+    const { answer } = await agent.tap({ label: 'Work', by: 'agent' })
+    expect(answer).toMatchObject({ state: expect.stringMatching(/^(moving|done)$/), account: 'Work' })
+  },
+  // Move all agents here, as the Desktop's popup asks for it.
+  async 'Move all'(_, b) {
+    const answer = await on!.client.request('accounts_update', { engine: 'claude', action: 'move', id: b.id, moveId: randomUUID() }, 60_000)
+    expect(answer.error, JSON.stringify(answer)).toBeUndefined()
+  },
+}
+
+// #6038: what each restart passes is what the agent's own conversation runs now, read off its file, explicitly. Until the
+// fix, a resume runs the level its new home saved for the model, else medium (Task 1), so these fail on the effort or the
+// model it then runs. Those that say nothing is passed are as today, and guard the fix.
+describe('claude: a restart keeps what the agent runs (#6038)', () => {
+  // E2E_LAUNCHES_OUT=<file>: each test's launches, one JSON line each, for the run of the real CLIs on the stubs (Task 11).
+  let launchesFrom = 0
+  beforeEach(() => { launchesFrom = launchesOf(on!.d).length })
+  afterEach(({ task }) => {
+    const out = process.env.E2E_LAUNCHES_OUT
+    if (!out || !on) return
+    for (const { engine, args } of launchesOf(on.d).slice(launchesFrom)) appendFileSync(out, `${JSON.stringify({ test: task.name, engine, args })}\n`)
+  })
+
+  it('there and back by tap: the agent and its subagents run what they ran, whatever each account saves', async () => {
+    const { a, b } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort xhigh')
+    await withSubagents(agent)
+    const ran = [`runs ${OPUS} · xhigh`, `subagent scout runs ${SONNET} · xhigh`, `subagent mate runs ${OPUS} · xhigh`]
+    expect(await tapped(agent, b)).toEqual(ran)
+    expect(await tapped(agent, a)).toEqual(ran)
+  })
+
+  // At its limit, with automatic switching on, as Settings ▸ Accounts turns it on.
+  it('each other way of switching passes it too: automatic', async () => {
+    await signedInHere()
+    const { a, b } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort xhigh')
+    await agent.turn('at xhigh')
+    expect(await on!.client.request('accounts_update', { action: 'automatic', enabled: true })).toMatchObject({ automatic: true })
+    agent.send('!limit weekly')
+    await until('its message there', () => agent.said(b, GO_ON) === 1, 120_000, 20)
+    expect(await ranOn(agent, b)).toEqual([`runs ${OPUS} · xhigh`])
+  })
+
+  it.each(Object.keys(SWITCHES))('each other way of switching passes it too: %s', async (way) => {
+    const { a, b } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort xhigh')
+    await agent.turn('at xhigh')
+    await SWITCHES[way](agent, b)
+    expect(await ranOn(agent, b)).toEqual([`runs ${OPUS} · xhigh`])
+  })
+
+  it('a plain restart at max: max again', async () => {
+    const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort max')
+    await agent.turn('at max')
+    expect(await agent.restarted()).toEqual([`runs ${OPUS} · max`])
+  })
+
+  it('a resume of a stopped agent at max: max again', async () => {
+    const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a), { client, d } = on!
+    await typed(agent, '/effort max')
+    await agent.turn('at max')
+    expect((await client.request('agent_delete', { agentId: agent.id }, 60_000)).error).toBeUndefined()
+    await until('the agent to stop', async () => (await agent.row())?.status === 'stopped', 60_000, 50)
+    const from = d.log().length, resumed = await client.request('agent_resume', { agentId: agent.id }, 90_000)
+    expect(resumed.error, JSON.stringify(resumed)).toBeUndefined()
+    await agent.bound(from)
+    expect(runsIn(await agent.screen())).toEqual([`runs ${OPUS} · max`])
+  })
+
+  // Two sessions on one home: the second's `/effort low` saves low there, which the first never ran (spec note 1).
+  it('a reboot: each agent comes back at what it ran', async () => {
+    const { a } = await twoAccounts(), { d } = on!
+    const first = await AccountAgent.begin(on!, a), second = await AccountAgent.begin(on!, a)
+    await typed(first, '/effort xhigh')
+    await first.turn('at xhigh')
+    await typed(second, '/effort low')
+    await typed(second, '/effort max')
+    await second.turn('at max')
+    on!.client.close()
+    await d.stop()
+    await d.tmux.run('kill-server')
+    await d.start()
+    on!.client = await LocalClient.connect(d)
+    await until('the accounts service', () => on!.list(), 60_000)
+    const back = (agent: AccountAgent): Promise<string[]> => until(`${agent.id} back`, async () => {
+      const row = await agent.row()
+      if (row?.status !== 'active' || row.sessionId !== agent.sessionId || !row.tmuxPane) return null
+      const said = runsIn(await d.capture(row.tmuxPane))
+      return said.length ? said : null
+    }, 120_000, 50)
+    expect([await back(first), await back(second)]).toEqual([[`runs ${OPUS} · xhigh`], [`runs ${OPUS} · max`]])
+  })
+
+  it('the newest choice wins, at this restart and the next', async () => {
+    const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort xhigh')
+    await agent.turn('at xhigh')
+    await agent.turn('at xhigh again')
+    await typed(agent, '/effort high')
+    expect(await agent.restarted()).toEqual([`runs ${OPUS} · high`])
+    await typed(agent, '/effort max')
+    expect(await agent.restarted()).toEqual([`runs ${OPUS} · max`])
+  })
+
+  it('a subagent at another effort is never the agent\'s', async () => {
+    const { a, b } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort xhigh')
+    writeFileSync(join(on!.d.root, 'scout.release'), '')
+    await agent.turn('!spawn scout effort=low')
+    await until('its wrap-up', () => readFileSync(agent.transcript(a)!, 'utf8').includes('scout found 3 files'), 30_000, 20)
+    expect((await tapped(agent, b))[0]).toBe(`runs ${OPUS} · xhigh`)
+  })
+
+  // With no effort record, the level most of the last 5 replies ran at. A's level is high by then, as another session on
+  // it saved it.
+  it('one ultrathink turn among the last replies doesn\'t count', async () => {
+    const { a } = await twoAccounts()
+    on!.prefers(a, OPUS, 'medium')
+    const agent = await AccountAgent.begin(on!, a)
+    for (const text of ['second', 'third', 'fourth']) await agent.turn(text)
+    await agent.turn('ultrathink about this')
+    expect(repliesIn(agent.transcript(a)!).map(({ effort }) => effort)).toEqual(['medium', 'medium', 'medium', 'medium', 'xhigh'])
+    on!.prefers(a, OPUS, 'high')
+    expect(await agent.restarted()).toEqual([`runs ${OPUS} · medium`])
+  })
+
+  it('auto: the level most replies since it ran at', async () => {
+    const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort auto')
+    await agent.turn('at auto')
+    await agent.turn('at auto again')
+    expect(lastReply(agent.transcript(a)!)).toEqual({ model: OPUS, effort: 'medium' })
+    on!.prefers(a, OPUS, 'high')
+    expect(await agent.restarted()).toEqual([`runs ${OPUS} · medium`])
+  })
+
+  // A stated limit (spec note 3): it then runs its new home's level.
+  it('auto with no reply since: nothing is passed', async () => {
+    const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/effort xhigh')
+    await agent.turn('at xhigh')
+    await typed(agent, '/effort auto')
+    await agent.restarted()
+    expect(valuesOf(lastLaunch(), '--effort')).toEqual([])
+  })
+
+  // CLAUDE_ULTRACODE_MIN_VERSION is 2.1.209 (engines/claude/runtimeProfile.ts): below it Harness passes xhigh, though 2.1.205
+  // takes ultracode itself (from 2.1.203).
+  it('ultracode where its Claude Code takes it (2.1.270), xhigh where it doesn\'t (2.1.205)', async () => {
+    const { a } = await twoAccounts()
+    const taken = await AccountAgent.begin(on!, a)
+    await typed(taken, '/effort ultracode')
+    await taken.turn('in ultracode')
+    expect(await taken.restarted()).toEqual([`runs ${OPUS} · ultracode`])
+    claudeAt('2.1.205')
+    const older = await AccountAgent.begin(on!, a)
+    await typed(older, '/effort ultracode')
+    await older.turn('in ultracode')
+    expect(recordsIn(older.transcript(a)!).findLast((record) => record.type === 'assistant')?.version).toBe('2.1.205')
+    expect(await older.restarted()).toEqual([`runs ${OPUS} · xhigh`])
+  })
+
+  // Claude Code's own resume loses it (spec note 4).
+  it('a /model with no turn after: that model', async () => {
+    const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await typed(agent, '/model sonnet')
+    expect(await agent.restarted()).toEqual([`runs ${SONNET} · high`])
+    expect(valuesOf(lastLaunch(), '--model')).toEqual(['sonnet'])
+  })
+
+  // A turn after it, as the end of the test deletes the agent, which reads its conversation for that.
+  it('no record yet: nothing is passed', async () => {
+    const { a } = await twoAccounts(), agent = await created(a)
+    await agent.restarted()
+    expect([valuesOf(lastLaunch(), '--effort'), valuesOf(lastLaunch(), '--model')]).toEqual([[], []])
+    await agent.turn('after it')
+  })
+
+  it('an unknown effort or a model of another shape in the file: not passed', async () => {
+    const { a } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    expect((await typed(agent, '/effort turbo')).at(-1)!.message.content).toMatch(/^<local-command-stdout>Unknown option: turbo\./)
+    await typed(agent, '/model a$b')
+    await agent.restarted()
+    expect(lastLaunch().filter((arg) => arg.includes('turbo') || arg.includes('a$b'))).toEqual([])
+  })
+
+  it('the file wins over a saved choice: its --model and --effort go', async () => {
+    const { a } = await twoAccounts(), agent = await launched(a, { model: HAIKU, effort: 'low' })
+    await typed(agent, '/effort xhigh')
+    await agent.restarted()
+    expect([valuesOf(lastLaunch(), '--effort'), valuesOf(lastLaunch(), '--model')]).toEqual([['xhigh'], []])
+  })
+
+  it('a saved choice still passes when the file holds nothing', async () => {
+    const { a } = await twoAccounts(), agent = await created(a, { model: HAIKU, effort: 'low' })
+    await agent.restarted()
+    expect([valuesOf(lastLaunch(), '--effort'), valuesOf(lastLaunch(), '--model')]).toEqual([['low'], [HAIKU]])
+    await agent.turn('after it')
+  })
+
+  // Harness sets up its own hooks and permissions in a home at its first launch there, so B has had one before.
+  it('no account\'s settings.json changes, byte for byte, across a switch there and back', async () => {
+    const { a, b } = await twoAccounts(), agent = await AccountAgent.begin(on!, a)
+    await AccountAgent.begin(on!, b)
+    await typed(agent, '/effort xhigh')
+    await agent.turn('at xhigh')
+    const bytes = (): Buffer[] => [a, b].map(({ settings }) => readFileSync(join(settings, 'settings.json')))
+    const before = bytes()
+    await tapped(agent, b)
+    await tapped(agent, a)
+    expect(bytes()).toEqual(before)
   })
 })
