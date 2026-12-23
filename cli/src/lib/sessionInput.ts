@@ -731,7 +731,7 @@ export class SessionInputController {
     if (end.end === 'unreadable') return settle('withheld', 'unknown', 'enter_withheld', messageStillWaitsText(session.engine))
     if (end.end === 'theirs') return settle('withheld', 'rejected', 'enter_withheld', messageChangedText(session.engine))
     if (refused()) {
-      receipt?.became?.('in_prompt', `${HOLD_REFUSAL_TEXT.held} ${messageStillWaitsText(session.engine)}`)
+      receipt?.became?.('in_prompt', `${HOLD_REFUSAL_TEXT.held} ${messageStillWaitsText(session.engine, end.end === 'waits' && end.reason !== LEFT_UNSURE)}`)
       return settle('held', 'rejected', 'enter_withheld', HOLD_REFUSAL_TEXT.held)
     }
     // The person may have pressed its Enter in the terminal, as they were told.
