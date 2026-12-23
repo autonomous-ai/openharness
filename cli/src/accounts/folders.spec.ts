@@ -1913,6 +1913,13 @@ describe('a folder made whose login is another added account\'s, taken away', ()
     expect([existsSync(account.home), count()]).toEqual([false, before])
   }, SLOW)
 
+  it('its record goes also when who is in its place can not be read', async () => {
+    const other = await kept('claude'), account = await adding('claude')
+    signIn(account.home)
+    expect(await folders({ platform: 'linux', identities: { read: async () => { throw new Error('EIO') } } }).takeTwin(account.id)).toBe(true)
+    expect(added('claude').map(({ id }) => id)).toEqual([other.id])
+  })
+
   it.each<[string, () => Promise<Account>]>([
     ['one somebody kept', () => kept('claude')],
     ['one nobody has', async () => ({ id: 'nobody' }) as Account],

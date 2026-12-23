@@ -671,6 +671,9 @@ export function createFolders({
       }
       const listed = store.listedAs(account.id)
       const removal = at.there ? await takeAway(account) : null
+      // Who was read here a moment ago is not who is in a folder put at this place after it (#6013). Not waited for: whoever
+      // reads it from now on gets this answer or a later one.
+      void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
       // Last, so that one cut short is found again.
       await offTheList(account, (removal?.kept ?? 0) > 0, listed)
       log(`[accounts] ${account.engine} folder taken away · already added`)

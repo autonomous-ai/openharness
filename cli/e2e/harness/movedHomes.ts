@@ -5,6 +5,7 @@
  */
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { onTestFinished } from 'vitest'
 import { TerminalBinaryKind } from '../../src/lib/terminalBinary.js'
 import { payloadOf, type LocalClient } from './client.js'
 import { IsolatedDaemon, until } from './daemon.js'
@@ -160,6 +161,9 @@ export function holdStart(d: IsolatedDaemon, pane: string): { waiting(): Promise
   const file = join(d.root, 'held-starts', pane.slice(1))
   rmSync(`${file}.waiting`, { force: true })
   writeFileSync(file, '')
+  // Opened when its test ends, whatever happens in it: a tmux server started again numbers its panes from %0, and a later
+  // test's pane must never find this gate shut.
+  onTestFinished(() => rmSync(file, { force: true }))
   return {
     waiting: () => until('the pane\'s new shell, its engine not started yet', () => existsSync(`${file}.waiting`), 45_000, 10),
     release: () => rmSync(file, { force: true }),
