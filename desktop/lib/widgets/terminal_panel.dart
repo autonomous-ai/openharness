@@ -386,6 +386,9 @@ class _TerminalPanelState extends State<TerminalPanel>
   // How far the press has moved: past a mouse's pan slop, xterm drags.
   double _selectTravel = 0;
   bool _selectionChanged = false;
+  // A Shift-press with a selection extends it (#6035): the selection it
+  // found, to tell at release whether the extension changed it.
+  BufferRange? _extending;
   // xterm has no triple-click (its third click clears the word), so the pane
   // counts clicks in a row as xterm counts its double: a press within the
   // slop of the last click, before its timer runs out.
@@ -1987,7 +1990,12 @@ class _TerminalPanelState extends State<TerminalPanel>
     final last = _lastClick;
     final again =
         last != null && (event.position - last).distance <= kDoubleTapSlop;
-    _clicks = again ? _clicks + 1 : 1;
+    _extending = HardwareKeyboard.instance.isShiftPressed
+        ? _controller.selection?.normalized
+        : null;
+    // An extension is no click of the run before it: it starts a run, as
+    // xterm's own double-click timer starts from it.
+    _clicks = again && _extending == null ? _clicks + 1 : 1;
     _selectPress = event;
     _selectTravel = 0;
     _selectionChanged = false;
@@ -2034,12 +2042,18 @@ class _TerminalPanelState extends State<TerminalPanel>
           widget.session.terminal.buffer.lines[begin.y].getWidth(begin.x) == 2;
     }
 
+    final extending = click ? _extending : null;
     // xterm's tap and drag recognizers settle in the gesture arena, after this
     // listener has seen the release: read the selection once they have.
     scheduleMicrotask(() {
       _selectPress = null;
+      _extending = null;
       if (!mounted) return;
-      if (click && _clicks == 3) {
+      if (extending != null) {
+        // The tap-down hook extended it; one that changed nothing copies
+        // nothing.
+        if (_controller.selection?.normalized == extending) return;
+      } else if (click && _clicks == 3) {
         _selectLine(event.position);
       } else if (!_selectionChanged ||
           // One click selects nothing in xterm, so what changed was not the
@@ -2525,11 +2539,18 @@ class _TerminalPanelState extends State<TerminalPanel>
     });
   }
 
-  bool _onLinkTapDown(TapDownDetails details, CellOffset cell) {
+  /// The clicks the pane takes before xterm: a link under its modifier, and
+  /// a Shift-click that extends the selection to [cell]. A taken click
+  /// neither clears the selection nor reaches a program that tracks the
+  /// mouse.
+  bool _onTapDown(TapDownDetails details, CellOffset cell) {
     _pressedLink = _linkModifierPressed
         ? _linkAtPointer(details.globalPosition)
         : null;
-    return _pressedLink != null;
+    if (_pressedLink != null) return true;
+    return _extending != null &&
+        details.kind == PointerDeviceKind.mouse &&
+        (_laidOutTerminalView()?.renderTerminal.extendSelection(cell) ?? false);
   }
 
   void _onLinkTapUp(TapUpDetails details, CellOffset cell) {
@@ -2802,7 +2823,7 @@ class _TerminalPanelState extends State<TerminalPanel>
                                   // and resize the remote terminal unexpectedly.
                                   textScaler: TextScaler.noScaling,
                                   onKeyEvent: _onTerminalKey,
-                                  onTapDown: _onLinkTapDown,
+                                  onTapDown: _onTapDown,
                                   onTapUp: _onLinkTapUp,
                                   mouseCursor:
                                       _hoveredLink != null &&
