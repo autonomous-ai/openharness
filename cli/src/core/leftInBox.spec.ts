@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
-import { messageBehindText } from '../lib/messageHolds.js'
+import { messageBehindText, messageHoldText } from '../lib/messageHolds.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { terminalEnterWithheld, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -767,16 +767,34 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it('a menu the Stop opened keeps the next message waiting, and closed they go first', async () => {
+    it('a dialog open since then: the next message is refused with its reason, as with nothing left there, and closed they go first', async () => {
       const r = atWork(engine, ({ t }) => { t.dialog = permission })
       await r.send('review 3f2a9c1')
       await r.stop()
       await r.send('go on', 'app')
+      expect(r.said).toEqual([messageHoldText(engine, 'permission_open')])
       await pass(60_000)
       expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: ['C-c'] })
       Object.assign(r.t, { dialog: null, working: false, queue: [], box: 'review 3f2a9c1' })
+      await r.send('go on', 'app')
       await pass(5_000)
       expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
+      expect(r.said).toHaveLength(1)
+      r.done()
+    })
+
+    it('a pane that cannot be read: the next message waits a moment, then is refused with that reason, and read again they go first', async () => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      await r.stop()
+      r.t.readable = false
+      await r.send('go on', 'app')
+      await pass(20_000)
+      expect(r.said).toEqual([messageHoldText(engine, 'screen_unreadable')])
+      r.t.readable = true
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'], keys: ['C-c', 'Enter'] })
       r.done()
     })
 
@@ -854,23 +872,28 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     r.done()
   })
 
-  it('codex: the menu it asks with, what to do with the task, keeps the next message waiting', async () => {
-    const r = atWork('codex', ({ t }) => {
-      t.dialog = ['• Done.', '', '  Task is still running', '  Choose what happens to the current task.', '', '› 1. Cancel task        Stop the current task and stay in Codex',
-        '  2. Run in background  Exit Codex and leave the task running', '  3. Exit               Stop the current task and exit Codex', '',
-        '  Press enter to confirm or esc to go back', ''].join('\n')
+  // Its rows as the real one draws them (e2e/harness/fakeEngineStop.mjs).
+  it.each([['is answered soon: they go first, and the message that waited after them', true], ['stays: the message that waited is refused with its reason', false]])(
+    'codex: the menu it asks with, what to do with the task, %s', async (_what, answered) => {
+      const r = atWork('codex', ({ t }) => {
+        t.dialog = ['• Done.', '', '  Task is still running', '  Choose what happens to the current task.', '', '› 1. Cancel task        Stop the current task and stay in Codex',
+          '  2. Run in background  Exit Codex and leave the task running', '  3. Exit               Stop the current task and exit Codex', '', '  enter select · esc back', ''].join('\n')
+      })
+      await r.send('review 3f2a9c1')
+      await r.stop()
+      await r.send('go on', 'app')
+      await pass(10_000)
+      expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: ['C-c'] })
+      expect(r.said).toEqual([])
+      if (!answered) await pass(10_000)
+      // Its first row picked, they are back in the box.
+      Object.assign(r.t, { dialog: null, working: false, queue: [], box: 'review 3f2a9c1' })
+      await pass(5_000)
+      if (answered) expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
+      else expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
+      expect(r.said).toEqual(answered ? [] : [messageHoldText('codex', 'prompt_hidden')])
+      r.done()
     })
-    await r.send('review 3f2a9c1')
-    await r.stop()
-    await r.send('go on', 'app')
-    await pass(60_000)
-    expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: ['C-c'] })
-    // Its first row picked, they are back in the box.
-    Object.assign(r.t, { dialog: null, working: false, queue: [], box: 'review 3f2a9c1' })
-    await pass(5_000)
-    expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
-    r.done()
-  })
 
   describe('claude, which runs them itself', () => {
     const runs = ({ t }: ReturnType<typeof build>): void => {
