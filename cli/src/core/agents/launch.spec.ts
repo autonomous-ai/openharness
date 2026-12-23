@@ -55,7 +55,7 @@ function restartReads(worker: (method: string) => Promise<Record<string, unknown
   const transport = createSnapshotTransport({ call }, { version: RESTART_VERSION, capabilities: RESTART_CAPABILITIES, capability: 'restart',
     inFlight: RESTART_IN_FLIGHT, queued: RESTART_QUEUED, waitMs: RESTART_WAIT_MS, replyBytes: RESTART_REPLY_BYTES })
   transport.connected('engine-claude')
-  const readRunning = (engine: string, ask: RestartAsk) => transport.read(engine, RESTART_READ, { ...ask }, answer => restartAnswer(engine, answer))
+  const readRunning = (engine: string, ask: RestartAsk) => transport.read(engine, RESTART_READ, waitMs => ({ ...ask, waitMs }), answer => restartAnswer(engine, answer))
   return { call, readRunning }
 }
 const capable = async (method: string): Promise<Record<string, unknown> | null> =>
@@ -390,6 +390,23 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(answer).toBeNull()
     expect(log.mock.calls.map(([line]) => String(line))).toEqual([`[restart] a1 keeps nothing · ENGINE_UNAVAILABLE · ${RESTART_WAIT_MS} ms`])
+  })
+
+  it('the read tells the worker the time the core has left as it sends it, the worker\'s start spent', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    // The worker's cold start is its capability's answer, 300 ms in.
+    const { call, readRunning } = restartReads(async method => method === RESTART_CAPABILITIES
+      ? new Promise(resolve => { setTimeout(async () => resolve((await capable(method))!), 300) })
+      : { version: RESTART_VERSION, answer: null })
+    const { deps } = setup()
+    const asked = createLaunchHelpers({ ...deps, readRunning }).askRunning(running())
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await asked).toBeNull()
+    expect(call.mock.calls.map(([, method, payload]) => [method, payload])).toEqual([
+      [RESTART_CAPABILITIES, { version: RESTART_VERSION }],
+      [RESTART_READ, { version: RESTART_VERSION, sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', waitMs: RESTART_WAIT_MS - 300 }],
+    ])
   })
 
   it('an older worker that doesn\'t know the read: nothing', async () => {

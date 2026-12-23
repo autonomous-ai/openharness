@@ -58,7 +58,7 @@ describe('the restart read in the engine worker', () => {
     expect(await requests[RESTART_READ]({ version: 1, ...ask, requestId: 'core-route-1' }, who)).toEqual({ version: 1, answer: expected })
   })
 
-  it.each(['claude', 'codex'] as const)('%s hands its reader the ask and a deadline RESTART_WAIT_MS from now, on performance.now()', async (engine) => {
+  it.each(['claude', 'codex'] as const)('%s hands an older core\'s ask, with no wait, a deadline RESTART_WAIT_MS from now, on performance.now()', async (engine) => {
     vi.spyOn(performance, 'now').mockReturnValue(5_000)
     vi.spyOn(Date, 'now').mockReturnValue(9_000_000)
     const t = setup(engine, async () => answers[engine])
@@ -67,6 +67,26 @@ describe('the restart read in the engine worker', () => {
     expect(t.load).not.toHaveBeenCalled()
     expect(await t.requests[RESTART_READ]({ version: 1, ...ask }, who)).toEqual({ version: 1, answer: answers[engine] })
     expect(t.reader).toHaveBeenCalledWith(ask, 5_000 + RESTART_WAIT_MS)
+  })
+
+  it.each(['claude', 'codex'] as const)('%s reads for no longer than the core said it waits, and refuses an ask the core gave up on', async (engine) => {
+    vi.spyOn(performance, 'now').mockReturnValue(5_000)
+    const t = setup(engine, async () => answers[engine])
+    const ask = askFor(engine)
+    // The core's queue and the worker's start spent the rest of its wait: the reader stops when the core stops waiting.
+    expect(await t.requests[RESTART_READ]({ version: 1, ...ask, waitMs: 700 }, who)).toEqual({ version: 1, answer: answers[engine] })
+    expect(t.reader).toHaveBeenLastCalledWith(ask, 5_700)
+    // Never longer than RESTART_WAIT_MS; one that is not a whole number of ms, as no core sends, is an older core's ask.
+    for (const waitMs of [RESTART_WAIT_MS + 1, Number.MAX_SAFE_INTEGER, 1.5, '700', null, Number.NaN]) {
+      expect(await t.requests[RESTART_READ]({ version: 1, ...ask, waitMs }, who), String(waitMs)).toEqual({ version: 1, answer: answers[engine] })
+      expect(t.reader).toHaveBeenLastCalledWith(ask, 5_000 + RESTART_WAIT_MS)
+    }
+    // No time left: refused at once, unread.
+    t.reader.mockClear()
+    for (const waitMs of [0, -1]) {
+      expect(await t.requests[RESTART_READ]({ version: 1, ...ask, waitMs }, who), String(waitMs)).toEqual(fail('ENGINE_INVALID_REQUEST'))
+    }
+    expect(t.reader).not.toHaveBeenCalled()
   })
 
   it('refuses an ask from anyone but the core', async () => {
