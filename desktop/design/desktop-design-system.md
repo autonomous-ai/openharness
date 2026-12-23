@@ -1384,7 +1384,10 @@ program draws its own choice; the Desktop chooses and copies nothing there, and
 shows no selection of its own. Option on a Mac, or Shift on Windows and Linux,
 held as the button goes down, keeps the whole gesture the Desktop's, as above;
 there a Shift-click with nothing chosen does nothing. A pane that takes no
-input sends the program nothing. No setting.
+input sends the program nothing. No setting. What the program chose is the
+program's to copy: Claude Code copies as the button comes up, or on Ctrl-C
+where its own copy-on-select is off. ⌘C and Ctrl-Shift-C copy what the Desktop
+chose, and send the program nothing.
 
 **Connections card** (Settings ▸ Connectors, `ConnectorsSection`; gallery
 `connections-card`) — one card per service: its mark, its name, its state and
