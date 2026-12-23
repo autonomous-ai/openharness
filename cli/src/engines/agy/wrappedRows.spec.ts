@@ -160,4 +160,38 @@ describe('a key agy broke over two rows', () => {
     const { rows } = asked(withRows(/^ {2}2\. /, ["  2. Yes, and always allow commands that start with 'curl", KEY.slice(0, 74), KEY.slice(74)]))
     expect(rows[1].label).toBe("Yes, and always allow commands that start with …")
   })
+
+  /** agy's wrap as measured (1.6.3): at a space, and a word longer than a row in rows of its own, broken at their end. */
+  const wrap = (words: string, width: number): string[] => {
+    const rows = ['']
+    for (const word of words.split(' ')) {
+      if (word.length > width) {
+        for (let at = 0; at < word.length; at += width) rows.push(word.slice(at, at + width))
+        rows.push('')
+      } else if (rows.at(-1) && rows.at(-1)!.length + 1 + word.length > width) rows.push(word)
+      else rows[rows.length - 1] += `${rows.at(-1) && ' '}${word}`
+    }
+    return rows.filter((row) => row)
+  }
+  const BODY = 'aB3dE6gH9kLmN0pQrS7tUvWx'.repeat(6)
+  const KEYS: Array<[string, string, string]> = [
+    ['sk-ant-', '', `sk-ant-api03-${BODY.slice(0, 90)}`], ['sk-proj-', '', `sk-proj-${BODY}`], ['ghp_', '', `ghp_${BODY.slice(0, 36)}`],
+    ['Bearer', 'Bearer ', BODY.slice(0, 60)], ['TOKEN=', 'export TOKEN=', BODY.slice(0, 48)]]
+
+  // The shared cut for broken keys is not used for agy (lib/legacyScreen.ts), so this holds its reader to it.
+  it.each(KEYS)('%s: no part of it is shown, at any width and place, in the command, a choice or a question', (_name, lead, key) => {
+    const secret = key.replace(/^(?:sk-ant-api03-|sk-proj-|ghp_)/, '')
+    const parts = Array.from({ length: secret.length - 7 }, (_, at) => secret.slice(at, at + 8))
+    for (let width = 34; width <= 114; width += 8) for (let pad = 0; pad < 60; pad += 5) {
+      const words = `curl ${'x'.repeat(pad)} ${lead}${key} https://example.com && git push`
+      const [first, ...rest] = wrap(words, width)
+      const command = withRows(COMMAND, [`   ${first}`, ...rest])
+      for (const capture of [command, withRows(/^ {2}2\. /, [`  2. ${first}`, ...rest]), withRows(/^Question 1\/1/, [`Question 1/1: ${first}`, ...rest], 'question-long-100x30')]) {
+        const shown = JSON.stringify(asked(capture)).replace(/\\n| /g, '')
+        expect(parts.filter((part) => shown.includes(part)), `${width} wide, after ${pad}`).toEqual([])
+      }
+      const { question } = asked(command)
+      expect(question.startsWith('Not the whole command: ') || question.endsWith(' git push') || question.endsWith('\ngit push'), question).toBe(true)
+    }
+  })
 })
