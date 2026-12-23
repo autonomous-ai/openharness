@@ -2705,9 +2705,66 @@ static void test_talk_sending(void)
         const uint32_t glint = draw_page_at(now);
         CHECK(glint == (crossing ? POD_PH_ANIM_MS - now % POD_PH_ANIM_MS : GLINT_MS - t));
         pod_copy_str(talk.engine, sizeof talk.engine, "claude");
-        const uint32_t pet = pod_pet_next_beat_ms("claude", POD_SCENE_SEND, now, now & 0x80000000u);
+        const uint32_t pet = pod_pet_next_beat_ms("claude", POD_SCENE_SEND, now, mic + 7400);
         CHECK(draw_page_at(now) == (pet < glint ? pet : glint));
     }
+}
+
+// The pose of its sending scene `engine`'s pet holds `ms` after the send, its frame and the overlay over it: a step a
+// Pets beat or its own time, whichever is longer, then the last one held.
+typedef struct { const ht_cell_frame_t *frame, *overlay; } send_pose_t;
+static send_pose_t send_pose(const char *engine, uint32_t ms)
+{
+    const ht_pet_t *pet = strcmp(engine, "codex") ? pod_pet_for(engine) : &pod_codex_pet_black;   // its twin on black
+    const ht_pet_scene_t *e = pet->sending_scene;
+    uint32_t step = ms / (e->step_ms < POD_PH_ANIM_MS ? POD_PH_ANIM_MS : e->step_ms);
+    if (step >= e->steps) step = e->steps - 1u;
+    return (send_pose_t){&e->frames[e->loop[step]], &e->overlay->frames[e->overlay->loop[step]]};
+}
+
+static bool same_pose(send_pose_t a, send_pose_t b) { return a.frame == b.frame && a.overlay == b.overlay; }
+
+static bool draws_pose(send_pose_t p)
+{
+    bool frame = false, overlay = false;
+    for (int i = 0; i < s.count; i++) {
+        if (s.runs[i].pro_kind != POD_CELL) continue;
+        frame |= s.runs[i].bitmap.asset == p.frame;
+        overlay |= s.runs[i].bitmap.asset == p.overlay;
+    }
+    return frame && overlay;
+}
+
+// The sending pet plays its scene once from the send, and holds its last pose: the first at 0 ms, a middle one at 1.3 s.
+// So however long the Max has been up, and with the clock passing 2^31 or 2^32 under it. The wake is the pet's next step
+// or the glint's (the pet-less draw's), whichever comes first, playing and held.
+static void test_talk_sending_pet_plays(void)
+{
+    static const char *const engines[] = {"claude", "codex", "muse", "fo"};
+    static const uint32_t sent[] = {NOW, 0x80000000u - 600, 0u - 600};
+    for (unsigned e = 0; e < sizeof engines / sizeof engines[0]; e++)
+        for (unsigned at = 0; at < sizeof sent / sizeof sent[0]; at++) {
+            fresh();
+            listen_from(agent(0, "a", engines[e], POD_WORKING), sent[at] - 7000);
+            CHECK(max_talk_tap(&talk, false, false, sent[at]) == MAX_TALK_DO_SEND);
+            talk_screen();
+            const send_pose_t middle = send_pose(engines[e], 1300);
+            CHECK(!same_pose(middle, send_pose(engines[e], 0)) && !same_pose(middle, send_pose(engines[e], 60000)));
+            static const uint32_t shown[] = {0, 700, 1300, 5000, 60000};
+            for (unsigned k = 0; k < sizeof shown / sizeof shown[0]; k++) {
+                draw_page_at(sent[at] + shown[k]);
+                if (!draws_pose(send_pose(engines[e], shown[k])))
+                    fprintf(stderr, "%s, sent at %u: not its pose %u ms on\n", engines[e], (unsigned)sent[at], (unsigned)shown[k]);
+                CHECK(draws_pose(send_pose(engines[e], shown[k])));
+            }
+            for (uint32_t ms = 0; ms < 4000; ms += 31) {
+                pod_copy_str(talk.engine, sizeof talk.engine, "cursor");
+                const uint32_t glint = draw_page_at(sent[at] + ms);
+                pod_copy_str(talk.engine, sizeof talk.engine, engines[e]);
+                const uint32_t pet = pod_pet_next_beat_ms(engines[e], POD_SCENE_SEND, sent[at] + ms, sent[at]);
+                CHECK(draw_page_at(sent[at] + ms) == (pet < glint ? pet : glint));
+            }
+        }
 }
 
 // Before the mic opens, Talk draws as listening: the clock at 0:00 and a flat wave.
@@ -5279,6 +5336,7 @@ int main(int argc, char **argv)
     test_page_redraw();
     test_talk_listening();
     test_talk_sending();
+    test_talk_sending_pet_plays();
     test_talk_starting();
     test_talk_agent_gone();
     test_talk_cap_clock();
