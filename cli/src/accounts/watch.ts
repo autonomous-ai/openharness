@@ -24,6 +24,7 @@ import { openTranscript, transcriptStat } from '../engines/kit/transcriptOpen.js
 import { errorKind } from '../lib/log.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { answeredAt, leadsTo } from './answered.js'
+import { FRESH_MS } from './events.js'
 import { counts } from './rules.js'
 import { lastAsked, stopIn, whichStop, type FoundStop } from './stops.js'
 import type { AccountEngine } from './types.js'
@@ -60,6 +61,8 @@ interface Transcript {
   /** The size it was read to, and where the first line not read whole begins. */
   size: number
   next: number
+  /** Not looked at yet, or its last look failed. A file that isn't there has nothing to read. */
+  unread: boolean
   /** The last line logged of it, which is said once until all is well again. */
   said?: string
 }
@@ -87,8 +90,9 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
   log(line: string): void
 }): {
   row(row: AgentView): void
-  /** Looks at those agents now, though their files are not quiet yet. Resolves once it has, and never rejects. */
-  lookNow(agentIds: readonly string[]): Promise<void>
+  /** Looks at those agents now, though their files are not quiet yet. Resolves once it has, to whether each was read, and never
+   *  rejects. One that isn't followed has nothing to read. */
+  lookNow(agentIds: readonly string[]): Promise<boolean>
   ended(agentId: string): void
   close(): void
 } {
@@ -97,6 +101,8 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
    *  question at a time. One that doesn't answer is given up (answered.ts), and the next has its turn. */
   const due = new Set<Followed>()
   let looking: Promise<void> | null = null
+  /** What the look under way waits for, and since when. */
+  let step: { name: 'links' | 'stat' | 'read'; since: number }
   let closed = false
   // One that cannot be written stops no look.
   const log = (line: string): void => { try { write(line) } catch { /* Nowhere to say it. */ } }
@@ -140,7 +146,10 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
         due.delete(agent)
         const { transcript } = agent
         if (!transcript) continue
-        try { await look(agent, transcript) } catch (error) { failed(agent, transcript, error) }
+        try {
+          await look(agent, transcript)
+          transcript.unread = false
+        } catch (error) { failed(agent, transcript, error) }
       }
     } finally { looking = null }
   }
@@ -149,7 +158,9 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
     const { engine, again } = transcript, { agentId } = agent.row
     transcript.again = false
     // Each time: a link on its way, as a moved `.claude` is, can be given another folder.
+    step = { name: 'links', since: Date.now() }
     const path = await leadsTo(transcript.path)
+    step = { name: 'stat', since: Date.now() }
     const there = await answeredAt(path, () => transcriptStat(path, process.platform, { bigint: true }))
     if (agent.transcript !== transcript) return
     // With its birth: ext4 gives a new file the number of one just deleted.
@@ -169,6 +180,7 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
     // written to since it was asked.
     if (starts) start(agent, transcript, path)
     if (starts || Number(there.size) !== transcript.size) {
+      step = { name: 'read', since: Date.now() }
       let read = await answeredAt(path, () => tail(path, transcript.next))
       // What the turn wrote before its stop names its model and, for Codex, its window.
       if (read.start > 0 && stopIn(engine, agentId, read.lines, agent.row.model)) read = await answeredAt(path, () => tail(path, 0))
@@ -225,8 +237,9 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
 
   function failed(agent: Followed, transcript: Transcript, error: unknown): void {
     if (agent.transcript !== transcript) return
+    transcript.unread = !['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException | undefined)?.code ?? '')
     // Not there yet, or deleted: a row comes when its agent goes on.
-    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException | undefined)?.code ?? '')) {
+    if (!transcript.unread) {
       unwatch(transcript)
       transcript.file = undefined
       transcript.tries = 0
@@ -275,7 +288,7 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
       agent.row = row
       if (agent.transcript?.path !== its?.path) {
         drop(agent)
-        if (its) agent.transcript = { ...its, since: Date.now(), started: 0, well: false, tries: 0, size: 0, next: 0 }
+        if (its) agent.transcript = { ...its, since: Date.now(), started: 0, well: false, tries: 0, size: 0, next: 0, unread: true }
       }
       const { transcript } = agent
       if (!transcript) return
@@ -284,8 +297,16 @@ export function createStopWatch({ onRead, onStop, onAsked, log: write }: {
       if (!transcript.timer) soon(agent, transcript)
     },
     async lookNow(agentIds) {
-      for (const agent of agentIds.map((agentId) => agents.get(agentId))) if (agent?.transcript) lookAt(agent)
+      const its = agentIds.flatMap((agentId) => agents.get(agentId) ?? []).filter(({ transcript }) => transcript)
+      // Another's look, which can take long, is not waited for then.
+      if (!its.length) return true
+      for (const agent of its) lookAt(agent)
+      const slow = setTimeout(() => {
+        log(`transcripts not read in time · ${due.size} waiting · ${step.name} for ${Date.now() - step.since} ms`)
+      }, FRESH_MS)
       await looking
+      clearTimeout(slow)
+      return its.every(({ transcript }) => !transcript?.unread)
     },
     ended(agentId) {
       const agent = agents.get(agentId)
