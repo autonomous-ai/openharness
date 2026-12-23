@@ -627,6 +627,9 @@ class MachineState {
   // Only consulted for a REMOTE pane; a local one pastes its own path directly and never needs this.
   bool terminalPasteFileAvailable = false;
   bool mediaPreviewAvailable = false;
+  // Whether this machine's CLI daemon answers a `messageId` with a `message_outcome` (#6057). False
+  // for any CLI published before this existed; its messages carry no id and say nothing here.
+  bool messageOutcomeAvailable = false;
   // Which engines this machine actually has, as this machine answered it. Kept
   // on MachineState rather than globally because that is the whole point: two
   // machines on one account hold different engines, and the Docker rig holds
@@ -13090,6 +13093,7 @@ class AppNotifier extends ChangeNotifier {
     machine.terminalImagePasteAvailable = false;
     machine.terminalPasteFileAvailable = false;
     machine.mediaPreviewAvailable = false;
+    machine.messageOutcomeAvailable = false;
   }
 
   /// Whether the app has already opened a terminal on its own.
@@ -13449,6 +13453,8 @@ class AppNotifier extends ChangeNotifier {
           features is Map && features['pasteFile'] == true;
       machine.mediaPreviewAvailable =
           features is Map && features['mediaPreview'] == true;
+      machine.messageOutcomeAvailable =
+          features is Map && features['messageOutcome'] == true;
       machine.terminalNoTakeoverAvailable =
           features is Map && features['noTakeover'] == true;
     } catch (_) {
@@ -13462,6 +13468,7 @@ class AppNotifier extends ChangeNotifier {
       machine.terminalImagePasteAvailable = false;
       machine.terminalPasteFileAvailable = false;
       machine.mediaPreviewAvailable = false;
+      machine.messageOutcomeAvailable = false;
     }
     if (!_machineDiscoveryCurrent(machine, revision, discoveryRevision)) return;
     if (machine.agentLoadStatus != AgentLoadStatus.loading &&
