@@ -24,7 +24,7 @@ export function engineRestartRequests(engine: ReaderEngine, deps: RestartRequest
     load: deps.load ?? loadReader[engine], recycle: deps.recycle ?? (() => process.exit(1)),
     methods: {
       [RESTART_READ]: {
-        fields: ['sessionId', 'transcriptPath', 'cliVersion', 'waitMs'],
+        fields: ['sessionId', 'transcriptPath', 'cliVersion', 'launchMode', 'waitMs'],
         accepts: payload => restartAsk(engine, askOf(payload)) && restartWait(payload.waitMs) > 0,
         // The reader stops walking when the core stops waiting, as the ask told it, on the monotonic clock.
         answer: (read, payload) => read(askOf(payload) as unknown as RestartAsk, performance.now() + restartWait(payload.waitMs)),

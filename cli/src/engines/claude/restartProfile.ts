@@ -11,7 +11,9 @@
  * - With no such record, the level most of the newest 5 own replies ran at, leaving out an ultrathink turn and a turn a
  *   typed skill command began. A skill the model calls mid-turn leaves its turn in: Harness's own agents do in most turns.
  * - A `/model` counts only where its output confirms it (`Set model to …`): a refused or kept one is no record.
- * - A model only from a `/model` newer than the last reply: Claude Code loses one with no turn after it (note 4).
+ * - A model only from a `/model` newer than the last reply: Claude Code loses one with no turn after it (note 4). On a launch
+ *   on a mode (`opusplan`, RestartAsk.launchMode) from the newest `/model` wherever it is: a reply records Opus or Sonnet,
+ *   never the mode, so only a pick tells the restart the session left the launch's own word (worker/restartProtocol.ts).
  *
  * Only the agent's own records count: a `type:"user"` output whose `parentUuid` is its own command's `uuid`, one `promptId`,
  * neither a sidechain's. What a person pastes or a tool returns can hold the same words, never that pair. Words this
@@ -53,8 +55,9 @@ const SKILL_COMMAND = /^(?:<command-message>[^<\n]*<\/command-message>\n)?<comma
 /** Only a line holding one of these is parsed. Inside a JSON string its quotes are escaped, so no text holds one, and the
  *  request records (`api-request-blob`, `api-request-route`), which hold the conversation's text, are passed over unread. */
 const MARKERS = ['"type":"user"', '"type":"assistant"', '"ultrathink_effort"', '"ultra_effort_exit"'].map((marker) => Buffer.from(marker))
-/** Once 5 levels are counted and the model is decided, only a command, its output and ultracode's end still matter. Parsing
- *  every reply and prompt took a 256 MiB walk 1.6-2.1 s, past the core's 2 s for four at once (Mac Studio, warm). Quoted
+/** Once 5 levels are counted and the model is decided, or on a launch on a mode once the effort is found, only a command,
+ *  its output and ultracode's end still matter. Parsing every reply and prompt took a 256 MiB walk 1.6-2.1 s, past the
+ *  core's 2 s for four at once (Mac Studio, warm). Quoted
  *  as an own record's `content` is: a request blob holds the same text as `"text":"<command-name>/…`, never as content. */
 const LATE_MARKERS = ['"content":"<command-name>/', '"content":"<local-command-stdout>', '"ultra_effort_exit"']
   .map((marker) => Buffer.from(marker))
@@ -131,7 +134,8 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
   }
 
   const visitRecord = (line: Buffer): boolean => {
-    const markers = modelDecided && levels.length === REPLIES ? LATE_MARKERS : MARKERS
+    const commandsOnly = ask.launchMode ? !!found || levels.length === REPLIES : modelDecided && levels.length === REPLIES
+    const markers = commandsOnly ? LATE_MARKERS : MARKERS
     if (!markers.some((marker) => line.includes(marker))) return false
     let raw: unknown
     try { raw = JSON.parse(line.toString('utf8')) } catch { return false }
@@ -146,8 +150,8 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
     const message = record(r.message)
     if (r.type === 'assistant') {
       if (text(message?.model) === '<synthetic>') return false
-      // The first own reply met is the last one: Claude Code's resume runs its model.
-      modelDecided = true
+      // The first own reply met is the last one: Claude Code's resume runs its model. Not a mode's, which only a pick ends.
+      if (!ask.launchMode) modelDecided = true
       const id = text(message?.id), level = text(r.effort)
       if (!found && id && (LEVELS as readonly string[]).includes(level) && turn.length < REPLIES && !turn.some((reply) => reply.id === id)) {
         turn.push({ id, level })

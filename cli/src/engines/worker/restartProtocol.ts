@@ -17,9 +17,10 @@ export const RESTART_IN_FLIGHT = 4
 export const RESTART_QUEUED = 60
 export const RESTART_REPLY_BYTES = 1024
 
-/** The conversation's own file, and the version of the engine that wrote it. A reader is handed with it its deadline, a
- *  performance.now() time: the monotonic clock, which a change of the wall clock does not move. */
-export interface RestartAsk { sessionId: string; transcriptPath: string; cliVersion: string | null }
+/** The conversation's own file, the version of the engine that wrote it, and whether its launch names a model setting no
+ *  reply records (launchMode). A reader is handed with it its deadline, a performance.now() time: the monotonic clock, which
+ *  a change of the wall clock does not move. */
+export interface RestartAsk { sessionId: string; transcriptPath: string; cliVersion: string | null; launchMode: boolean }
 /** Finished launch words for the restart, and which rule found them, for its log line: never content. An answer wins
  *  whole: the restart drops the launch's own model and effort words, also when [args] holds no effort, as for a Claude
  *  Code `/effort auto` with no reply since (rule `auto`, which runs the model's default). Null is no answer: the launch
@@ -55,13 +56,20 @@ interface EngineWords {
   required?: string
   /** Whether a launch's [flag] [value] pair sets the model or the effort, which an answer replaces. */
   replaced(flag: string, value: string): boolean
+  /** Whether such a pair stays unless the answer names its flag: a model setting no reply can record. */
+  kept?(flag: string, value: string): boolean
 }
+/** Claude Code 2.1.357's model settings that run another model in plan mode (its binary lists these three), so no reply
+ *  records them: under `opusplan` a reply names Opus or Sonnet, and resumed with no `--model` the session ran Sonnet 5.6
+ *  (Builder07, #6038). The launch's own word stays until a `/model` pick, which the answer then names. */
+const CLAUDE_MODES: ReadonlySet<string> = new Set(['opusplan', 'opusplan[1m]', 'haiku'])
 /** A Map, so a word like `constructor` finds nothing. */
 const ENGINES: ReadonlyMap<string, EngineWords> = new Map([
   ['claude', {
     own: (name, sessionId) => name === `${sessionId}.jsonl`,
     flags: new Map([['--effort', level(CLAUDE_EFFORTS)], ['--model', modelShaped]]),
     replaced: (flag) => flag === '--effort' || flag === '--model',
+    kept: (flag, value) => flag === '--model' && CLAUDE_MODES.has(value),
   }],
   ['codex', {
     own: (name, sessionId) => name.endsWith(`-${sessionId}.jsonl`),
@@ -80,11 +88,11 @@ export const restartWait = (waitMs: unknown): number =>
 /** The worker's check of the core's ask, before it reads: the session's own file, by an absolute, bounded path. */
 export function restartAsk(engine: string, v: unknown): v is RestartAsk {
   const words = ENGINES.get(engine)
-  if (!words || !record(v) || Object.keys(v).length !== 3) return false
-  const { sessionId, transcriptPath, cliVersion } = v
+  if (!words || !record(v) || Object.keys(v).length !== 4) return false
+  const { sessionId, transcriptPath, cliVersion, launchMode } = v
   return typeof sessionId === 'string' && !!sessionId && sessionId.length <= 200 && !sessionId.includes('\0')
     && repairPath(transcriptPath) && isAbsolute(transcriptPath) && words.own(basename(transcriptPath), sessionId)
-    && (cliVersion === null || (typeof cliVersion === 'string' && VERSION.test(cliVersion)))
+    && (cliVersion === null || (typeof cliVersion === 'string' && VERSION.test(cliVersion))) && typeof launchMode === 'boolean'
 }
 
 /** The core's check of a worker's answer, whose words become argv (cli/AGENTS.md, Protect the core, rule 5): only pairs of
@@ -104,14 +112,25 @@ export function restartAnswer(engine: string, v: unknown): v is RestartAnswer | 
   return !words.required || seen.has(words.required)
 }
 
-/** A relaunch's [extraArgs] with [answer] in place of their model and effort pairs. Only whole pairs go: `--model=x`, which
- *  only a Store harness could carry, stays (a stated limit). With no answer, the words as they are. */
+/** Whether a relaunch's [extraArgs] name a model setting no reply records: its reader then looks past the last reply for a
+ *  `/model` pick (engines/claude/restartProfile.ts), which a read for any other launch is spared. Looking on every read
+ *  walked a 64 MiB file with an `/effort` record in 368-422 ms instead of 1-2 ms (Mac Studio, load 27-31). */
+export function launchMode(engine: string, extraArgs: readonly string[]): boolean {
+  const kept = ENGINES.get(engine)?.kept
+  return !!kept && extraArgs.some((word, at) => at + 1 < extraArgs.length && kept(word, extraArgs[at + 1]!))
+}
+
+/** A relaunch's [extraArgs] with [answer] in place of their model and effort pairs, but a mode's pair when the answer names
+ *  no model. Only whole pairs go: `--model=x`, which only a Store harness could carry, stays (a stated limit). With no
+ *  answer, the words as they are. */
 export function keptArgs(engine: string, extraArgs: readonly string[], answer: RestartAnswer | null): string[] {
   const words = ENGINES.get(engine)
   if (!answer || !words) return [...extraArgs]
+  const named = new Set(answer.args.filter((_, at) => at % 2 === 0))
+  const replaced = (flag: string, value: string) => words.replaced(flag, value) && (named.has(flag) || !words.kept?.(flag, value))
   const kept: string[] = []
   for (let i = 0; i < extraArgs.length; i++) {
-    if (i + 1 < extraArgs.length && words.replaced(extraArgs[i]!, extraArgs[i + 1]!)) i++
+    if (i + 1 < extraArgs.length && replaced(extraArgs[i]!, extraArgs[i + 1]!)) i++
     else kept.push(extraArgs[i]!)
   }
   return [...kept, ...answer.args]

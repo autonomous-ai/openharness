@@ -40,9 +40,9 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
 | `/effort ultracode` (`Ultracode on …`), not ended since (no `ultra_effort_exit`, no later `/effort`) | `--effort ultracode` where the session's Claude Code is at Harness's ultracode version or later; else `--effort xhigh` (the PR says so) |
 | `/effort auto` (`Effort level set to auto`) | the level most replies since it ran at; with no reply since, nothing (a limit) |
 | `/model` record naming an effort (`… with \`high\` effort`) | `--effort high` |
-| `/model` record newer than the last own reply | `--model <alias>` from its args, or from the picker's model name only on an exact match with a known model; else none |
+| `/model` record newer than the last own reply; on a launch on a mode (note 7), the newest, older too | `--model <alias>` from its args, or from the picker's model name only on an exact match with a known model; else none |
 | no effort record | the level most of the last 5 own replies ran at (a one-turn ultrathink or skill doesn't count; a tie goes to the newer); with no reply yet, nothing |
-| the model, otherwise | none: Claude Code keeps the last reply's model. An older saved picker choice is dropped. |
+| the model, otherwise | none: Claude Code keeps the last reply's model. An older saved picker choice is dropped, but a launch's `opusplan`, `opusplan[1m]` or `haiku` (note 7). |
 
 **Codex**
 
@@ -69,6 +69,14 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
 4. `/model` with no turn after it is lost on Claude Code's own resume, hence the `--model` row.
 5. `/clear` starts a new file. The live effort survives it, and the new file's replies carry it. Before that file's first reply, nothing is passed.
 6. `--effort` values: from 2.1.160 a refused value warns and starts at the default. Before that, it exits. `ultracode` is taken from 2.1.203. Only levels the session's own CLI wrote are passed, so none is refused.
+7. `opusplan`, `opusplan[1m]` and `haiku` run another model in plan mode (2.1.357's binary lists the three), and a reply
+   records only the model its turn ran: resumed with no `--model`, a session launched on `opusplan` ran Sonnet 5.6
+   (Builder07, real 2.1.357). So a launch's `--model` naming one of them stays until the file holds a `/model` pick, which
+   the answer then names: the ask says the launch is on one (`launchMode`), and only then does the reader look past the
+   last reply for the newest pick. On every read, that walked a 64 MiB file with an `/effort` record in 368-422 ms instead
+   of 1-2 ms. Limits: `opusplan` from a typed `/model` with turns since, or from the account's own setting, is the reply's
+   model on another account, as before #6038; a typed `/model default`, a pick whose name maps to no model, or one before a
+   `/clear` or past the read's 64 MiB, does not end a launch's mode, which then comes back as before #6038.
 
 **Where it lives.** The engine reads its own file in its worker, beside its runtime profile reader
 (`engines/<engine>/`), and answers through the existing worker transport, with finished launch arguments where that

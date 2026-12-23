@@ -18,7 +18,7 @@ import { gridUnavailable, type GridLaunchAnswer, type GridLaunchRequest } from '
 import { buildLaunchOverrides, type LaunchOverrides, type LaunchOverridesDeps, type LaunchOverridesResult, type LaunchSource } from '../../lib/launchOverrides.js'
 import type { ModelsPort } from '../api.js'
 import { EngineReadError, readerEngine } from '../../engines/worker/protocol.js'
-import { askedVersion, keptArgs, restartAnswer, type RestartAnswer, type RestartAsk } from '../../engines/worker/restartProtocol.js'
+import { askedVersion, keptArgs, launchMode, restartAnswer, type RestartAnswer, type RestartAsk } from '../../engines/worker/restartProtocol.js'
 import { errorKind, hashOf, sid } from '../../lib/log.js'
 import { prepareInstructionWrites } from '../../scm/launch.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
@@ -64,6 +64,9 @@ export interface LaunchHelperDeps {
 }
 
 const changed = { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during launch preparation.' } as const
+
+/** What a restart's ask reads of the launch it will run: whether it goes onto a grid, and its words. */
+export type RunningLaunch = Pick<LaunchOverrides, 'gridLaunchRecord'> & { extraArgs?: readonly string[] }
 
 /** The effort word of a checked answer, for its log line: Claude Code's `--effort`'s, or Codex's `model_reasoning_effort`'s. */
 const effortOf = (args: readonly string[]): string => {
@@ -176,7 +179,7 @@ export function createLaunchHelpers({ authority, prepareApiTools, launchOverride
    * or a launch onto one, runs the grid's model and asks nothing. Never throws: a worker that is slow, gone or older,
    * or an answer the core refuses, is null, and the line says why.
    */
-  const askRunning = async (session: RegisteredSession, launch?: Pick<LaunchOverrides, 'gridLaunchRecord'>): Promise<RestartAnswer | null> => {
+  const askRunning = async (session: RegisteredSession, launch?: RunningLaunch): Promise<RestartAnswer | null> => {
     const { engine, sessionId, transcriptPath } = session
     if (!readerEngine(engine) || !runningHosted(engine) || !sessionId || !transcriptPath) return null
     // On grid as retarget counts it (retarget.ts onGrid): a row with `grid` and no `gridLaunch` runs the grid's model too.
@@ -184,7 +187,8 @@ export function createLaunchHelpers({ authority, prepareApiTools, launchOverride
     const started = performance.now()
     const took = () => `${Math.round(performance.now() - started)} ms`
     try {
-      const answer = await readRunning(engine, { sessionId, transcriptPath, cliVersion: askedVersion(session.cliVersion) })
+      const answer = await readRunning(engine, { sessionId, transcriptPath, cliVersion: askedVersion(session.cliVersion),
+        launchMode: launchMode(engine, launch?.extraArgs ?? []) })
       // Its words become argv: checked here, where they are put in, whatever read them (cli/AGENTS.md, rule 5).
       if (!restartAnswer(engine, answer)) throw new EngineReadError('ENGINE_INVALID_REPLY')
       console.log(answer ? `[restart] ${sid(session.agentId)} keeps ${answer.rule} · ${effortOf(answer.args)} · ${took()}` : `[restart] ${sid(session.agentId)} keeps nothing · ${took()}`)

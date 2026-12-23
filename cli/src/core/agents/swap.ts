@@ -28,6 +28,7 @@ import { isOtherEngine, keepsStore } from '../../engines/otherEngines.js'
 import { accountHome } from '../../lib/accountHome.js'
 import { keptArgs, type RestartAnswer } from '../../engines/worker/restartProtocol.js'
 import type { LaunchOverrides } from '../../lib/launchOverrides.js'
+import type { RunningLaunch } from './launch.js'
 
 export interface PaneSwapDeps {
   restartJobs?: AgentRestartCoordinator
@@ -42,7 +43,7 @@ export interface PaneSwapDeps {
   /** Where a new engine's writing begins in its conversation, for the attach that follows (core/transcripts/relaunch.ts). */
   relaunchMarks?: Pick<RelaunchMarks, 'note'>
   /** What the conversation runs now, read from its own file once its old engine has stopped (core/agents/launch.ts). */
-  askRunning: (session: RegisteredSession, launch: Pick<LaunchOverrides, 'gridLaunchRecord'>) => Promise<RestartAnswer | null>
+  askRunning: (session: RegisteredSession, launch: RunningLaunch) => Promise<RestartAnswer | null>
 }
 
 export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, askRunning, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {

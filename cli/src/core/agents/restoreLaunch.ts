@@ -6,6 +6,7 @@ import type { AgentCreationReceipts } from '../../lib/agentCreationReceipt.js'
 import { typedFirstPrompt } from '../../lib/engineLaunch.js'
 import { heldFirstLaunch, type RegisteredSession } from '../../lib/registry.js'
 import type { LaunchOverrides, LaunchOverridesResult } from '../../lib/launchOverrides.js'
+import type { RunningLaunch } from './launch.js'
 import { keptArgs, type RestartAnswer } from '../../engines/worker/restartProtocol.js'
 import { DID_NOT_START, firstLaunchRebuildable, type RestoreAgentsDeps, type RestoreLaunch } from '../../lib/restoreAgents.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
@@ -19,7 +20,7 @@ interface RestoreLaunchDeps {
   downgradedPermission(entry: RegisteredSession, native?: LaunchOverrides['native']): Promise<{ permissionMode?: string | null; bypassPermission?: boolean; nativeHold?: string }>
   prepareSessionResume(entry: RegisteredSession, current: () => boolean): Promise<unknown>
   /** What the conversation ran, read from its own file once it is prepared (core/agents/launch.ts). */
-  askRunning(entry: RegisteredSession, launch: Pick<LaunchOverrides, 'gridLaunchRecord'>): Promise<RestartAnswer | null>
+  askRunning(entry: RegisteredSession, launch: RunningLaunch): Promise<RestartAnswer | null>
   refreshGridWebSearch(agentId: string, overrides: LaunchOverrides): void
   launch(entry: RegisteredSession, opts: { resumeSessionId?: string; agentId: string; firstPrompt?: string; forkSessionId?: string },
     overrides: LaunchOverrides, permission: { permissionMode?: string | null; bypassPermission?: boolean }): RestoreLaunch

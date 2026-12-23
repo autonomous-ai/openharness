@@ -372,6 +372,7 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     // The rule and the effort word, never the model, the path or the session.
     expect(lines(log)).toEqual([
       '[restart] a1 keeps command · max · N ms',
+      '[restart] a1 keeps command · max · N ms',
       '[restart] a1 keeps thread · xhigh · N ms',
       '[restart] a1 keeps thread · - · N ms',
       '[restart] a1 keeps thread · - · N ms',
