@@ -99,6 +99,11 @@ class TerminalController with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the last press of the mouse went to the program in the pane, as
+  /// it asked for drags (#6037): the Desktop then chooses and copies nothing
+  /// for that gesture. It stands until the next press.
+  bool pressIsPrograms = false;
+
   // Select which type of pointer events are send to the terminal.
   void setPointerInputs(PointerInputs pointerInput) {
     _pointerInputs = pointerInput;

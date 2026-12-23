@@ -4,6 +4,24 @@ import 'package:xterm/src/core/mouse/button.dart';
 import 'package:xterm/src/core/mouse/button_state.dart';
 
 abstract class MouseReporter {
+  static final _numbered = RegExp(r'^\x1b\[<?(\d+);\d+;\d+M$');
+
+  /// Whether [report] is one of a pointer moving with a button down, in any
+  /// encoding: the one kind a newer one may take the place of while it waits
+  /// to be sent. A press, a release and the wheel are never one.
+  static bool isMotion(String report) {
+    int? code;
+    final numbered = _numbered.firstMatch(report);
+    if (numbered != null) {
+      code = int.parse(numbered.group(1)!);
+      // urxvt adds 32 to the button, as the bytes below do.
+      if (!report.startsWith('\x1b[<')) code -= 32;
+    } else if (report.length == 6 && report.startsWith('\x1b[M')) {
+      code = report.codeUnitAt(3) - 32;
+    }
+    return code != null && code >= 32 && code < 64;
+  }
+
   static String report(
     TerminalMouseButton button,
     TerminalMouseButtonState state,

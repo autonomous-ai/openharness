@@ -2039,6 +2039,9 @@ class _TerminalPanelState extends State<TerminalPanel>
     scheduleMicrotask(() {
       _selectPress = null;
       if (!mounted) return;
+      // The program in the pane had this press (#6037): the Desktop chooses no
+      // line and copies nothing.
+      if (_controller.pressIsPrograms) return;
       if (click && _clicks == 3) {
         _selectLine(event.position);
       } else if (!_selectionChanged ||
