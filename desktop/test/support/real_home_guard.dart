@@ -21,28 +21,35 @@ import 'package:path/path.dart' as p;
 /// * not one made by `fromRawPath`, nor one `Directory.list` or `listSync` returns: dart:io makes
 ///   those without asking [IOOverrides] (a TODO in the SDK);
 /// * not a Unix socket bound in the home;
-/// * not a link's target, nor a home spelled through a link or, on a Mac, in another case;
+/// * not a link's target, nor, on a Mac, a home spelled in another case. A folder spelled through a
+///   link, or on Windows by its short name (`C:\Users\RUNNER~1`, which a runner's TEMP holds), is
+///   known by its resolved spelling as well as by its own (#6047);
 /// * and a rename or copy into the home only once it is done, by the [File] it returns.
 base class RealHomeGuard extends IOOverrides {
   /// [environment] names the person's folders: this process's own by default, which a test home
   /// never changes. A test hands in stand-ins.
   RealHomeGuard({Map<String, String>? environment})
-    : _folders = personalFolders(environment ?? Platform.environment),
-      _files = personalFiles(environment ?? Platform.environment);
+    : _namedFolders = personalFolders(environment ?? Platform.environment),
+      _namedFiles = personalFiles(environment ?? Platform.environment);
 
-  final List<String> _folders;
-  final List<String> _files;
+  final List<String> _namedFolders;
+  final List<String> _namedFiles;
 
   /// What the test process needs that may lie in one of [_folders]. Each counts only inside the
   /// folder: one that is the folder or holds it (a HOME under TMPDIR) would let all of it through.
-  final List<String> _needed = [
+  final List<String> _namedNeeded = [
     // The checkout the tests run from (`desktop/`'s parent): sources and fixtures.
     p.dirname(Directory.current.path),
-    // Every test's scratch; inside the home on Windows.
+    // Every test's scratch; inside the home on Windows, where a runner's TEMP spells it short.
     Directory.systemTemp.path,
     ?_flutterRoot(),
     ?_pubCache(),
   ];
+
+  // Each by both spellings, worked out at the first check.
+  late final List<String> _folders = _bothSpellings(_namedFolders);
+  late final List<String> _files = _bothSpellings(_namedFiles);
+  late final List<String> _needed = _bothSpellings(_namedNeeded);
 
   @override
   File createFile(String path) => super.createFile(_checked(path));
@@ -55,7 +62,22 @@ base class RealHomeGuard extends IOOverrides {
   Link createLink(String path) => super.createLink(_checked(path));
 
   String _checked(String path) {
-    final full = p.normalize(p.absolute(path));
+    final written = p.normalize(p.absolute(path));
+    // By its resolved spelling too: a short name or a link reaches the same folder (#6047).
+    final resolved = _resolved(written);
+    if (_reaches(written) || (resolved != written && _reaches(resolved))) {
+      // Kept as well as thrown: code may catch it (a read that falls back to nothing), and the test
+      // must fail all the same.
+      _refused.add(written);
+      throw StateError(
+        'A test reached the real home: $written. '
+        "Use the test's own home or a temp folder, or inject a store.",
+      );
+    }
+    return path;
+  }
+
+  bool _reaches(String full) {
     bool inside(String root) => p.equals(root, full) || p.isWithin(root, full);
     // A file with its siblings named after it: SQLite's `-wal`, `-shm` and `-journal`, an atomic
     // write's temp file, hidden or not (HarnessFileStore's `.<name>.<pid>_<time>.tmp`). Windows
@@ -63,8 +85,7 @@ base class RealHomeGuard extends IOOverrides {
     String named(String path) =>
         Platform.isWindows ? p.basename(path).toLowerCase() : p.basename(path);
     // Folder by folder, so what one needs never lets another through.
-    final reached =
-        _files.any(
+    return _files.any(
           (file) =>
               p.equals(p.dirname(file), p.dirname(full)) &&
               (named(full).startsWith(named(file)) ||
@@ -75,16 +96,33 @@ base class RealHomeGuard extends IOOverrides {
               inside(folder) &&
               !_needed.any((root) => p.isWithin(folder, root) && inside(root)),
         );
-    if (reached) {
-      // Kept as well as thrown: code may catch it (a read that falls back to nothing), and the test
-      // must fail all the same.
-      _refused.add(full);
-      throw StateError(
-        'A test reached the real home: $full. '
-        "Use the test's own home or a temp folder, or inject a store.",
-      );
+  }
+
+  /// Each of [paths] as written, and as resolved where that spells it otherwise.
+  List<String> _bothSpellings(List<String> paths) => {
+    for (final path in paths) ...[path, _resolved(path)],
+  }.toList();
+
+  /// [full] as the file system spells it: through links, and on Windows by its long name. What isn't
+  /// there yet keeps its spelling, under the deepest folder that is. Read through the plain
+  /// [IOOverrides], so the guard never checks itself.
+  String _resolved(String full) {
+    var at = full;
+    final rest = <String>[];
+    while (super.fseGetTypeSync(at, true) == FileSystemEntityType.notFound) {
+      final parent = p.dirname(at);
+      if (parent == at) return full;
+      rest.add(p.basename(at));
+      at = parent;
     }
-    return path;
+    try {
+      return p.joinAll([
+        super.createDirectory(at).resolveSymbolicLinksSync(),
+        ...rest.reversed,
+      ]);
+    } on FileSystemException {
+      return full;
+    }
   }
 }
 

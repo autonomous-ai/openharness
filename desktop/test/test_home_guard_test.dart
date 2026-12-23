@@ -179,7 +179,7 @@ void main() {
     });
   });
 
-  // Windows spells a folder two ways: by its short name (`C:\\Users\\RUNNER~1`, which a runner's TEMP holds) and by its
+  // Windows spells a folder two ways: by its short name (`C:\Users\RUNNER~1`, which a runner's TEMP holds) and by its
   // long one, which a resolved path gives. A link here spells it twice too (#6047).
   group('a folder spelled another way', () {
     late String root, home, temp, shortHome, shortTemp;
