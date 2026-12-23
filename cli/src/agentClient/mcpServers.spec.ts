@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -35,6 +35,25 @@ describe('harness mcp-servers (#1872)', () => {
     expect(inPane).toBe(5)
     // Listing is fine for anyone on this machine.
     expect(run(['list'], { CODEX_THREAD_ID: 't' }).code).toBe(0)
+  })
+
+  it('says the agent it refuses and each server field as they are, its fields apart by tabs: no bidi override, no zero-width mark (#6008)', () => {
+    const tried = run(['add', 'lamp', '--', 'lamp-mcp'], { AI_AGENT: 'sp\u202Eare\u200B' })
+    expect(tried.err).toMatch(/may not change this machine's MCP servers/)
+    expect(tried.err).not.toMatch(/[\u200B\u202E]/)
+    // Its name, engines and projects are plain words (lib/machineMcp.ts); its command and arguments are any text.
+    const added = run(['add', 'lamp', '--', 'lamp\u200B-mcp', '--lamp\u202E', 'x\ty'])
+    expect(added.code).toBe(0)
+    expect(run([], {}, added.dataDir).out).toBe('lamp\tlamp-mcp --lamp x y\tengines claude,codex\tprojects every folder')
+  })
+
+  it('says why a file it cannot read is not read on one line: a line break in a server\'s name adds no line (#6008)', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'mcp-servers-'))
+    writeFileSync(join(dataDir, 'mcp-servers.json'), JSON.stringify({ servers: { 'x\u202E\nNext: rm': { command: 'y' } } }), { mode: 0o600 })
+    for (const said of [run([], {}, dataDir), run(['add', 'lamp', '--', 'lamp-mcp'], {}, dataDir)]) {
+      expect(said.err).toMatch(/^(Not read, so no agent gets these|Fix or remove it first): .*x Next: rm: a name is a-z/)
+      expect(said.err.split('\n')).toHaveLength(1)
+    }
   })
 
   it('refuses what it cannot keep, and says the usage for what it cannot read', () => {

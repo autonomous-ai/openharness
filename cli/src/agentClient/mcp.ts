@@ -19,6 +19,7 @@ import { AGENT_SESSION_ENV, clip } from './model.js'
 import { EXIT, VIA_MCP_ENV } from './commands.js'
 import { ENGINES, TERMINAL_ENGINE } from '../engines/types.js'
 import { PERSON_SAID_YES } from '../lib/agentSettings.js'
+import { shownText } from '../lib/cleanText.js'
 import { SETTING_NAMES } from './settings.js'
 
 /** Newest first: the client's own when it is one of these, else the newest. */
@@ -99,7 +100,7 @@ function wrongArgument({ name, inputSchema }: Tool, args: unknown): string | nul
       Object.hasOwn(args, key) && !(args[key] === null && !inputSchema.required.includes(key)) && !isOf(args[key], kind))
     return other ? `${name} takes "${other[0]}" as ${kindSaid(other[1])}. Nothing was done.` : null
   }
-  return `${name} has no argument "${clip(wrong.replace(/\p{Cc}+/gu, ' '), 40)}". It takes${takes.length ? `: ${takes.join(', ')}` : ' none'}. Nothing was done.`
+  return `${name} has no argument "${clip(shownText(wrong), 40)}". It takes${takes.length ? `: ${takes.join(', ')}` : ' none'}. Nothing was done.`
 }
 
 export const TOOLS: Tool[] = [

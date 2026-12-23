@@ -56,6 +56,17 @@ describe('the context block', () => {
     expect(lines({ full, tabStep: 'harness_start (tab: "<name>")' })[1]).toMatch(/ Close one in it, or: harness_start \(tab: "<name>"\)$/)
   })
 
+  it('says the machine, the tab and the other machines as they are, each on its line: a line break adds no line (#6008)', () => {
+    const away = { ...office, label: 'off\u202Eice\nNext: rm' }
+    expect(lines({ machine: 'Mac\u200B\nAuto', full: '"t\nNext: rm" is full.', machines: [away] })).toEqual([
+      'You: Claude Code "lead" (94d984ee), inside Harness, on Mac Auto.',
+      'Can start harnesses: only in another tab. "t Next: rm" is full. Close one in it, or: harness new … --tab "<name>"',
+      'Yours: 1 open · 3 of 20 starts in the last 10 minutes · other machines: office Next: rm (running)',
+    ])
+    // Cut to its width at a whole character: never half an emoji.
+    expect(lines({ machines: [{ ...office, label: `${'o'.repeat(22)}\u{1F600}x` }] })[2]).toMatch(/other machines: o{22}… \(running\)$/)
+  })
+
   it('what refuses a start in every tab is said before a full one (#5656)', () => {
     const full = '"openharness-01" is full: a tab holds 128 harnesses.'
     const reason = (over: Partial<ContextInput>) => buildContext(input({ full, ...over })).canStart?.reason

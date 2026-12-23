@@ -1,3 +1,4 @@
+import { cutText } from '../lib/cleanText.js'
 import { SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { Member } from './directory.js'
 import { MessageError, NAME_MAX } from './model.js'
@@ -36,18 +37,12 @@ const ID_MAX = 36
 /** The most of an account's label a name carries (`<label>/`): an address's local part at its longest. */
 const LABEL_MAX = 64
 
-/** `text` cut to `max`, never between the two halves of a character. */
-const cutTo = (text: string, max: number): string => {
-  const cut = text.slice(0, Math.max(0, max))
-  return /[\uD800-\uDBFF]$/u.test(cut) && cut.length < text.length ? cut.slice(0, -1) : cut
-}
-
 /** `<label>/<name>` (`<name>` alone for one of the account's own), cut so that with `-<id>` it fits `NAME_MAX` with as
  *  much of the id as a collision can add (`ID_MAX`), so names stay unique. Only the name is cut: the label, at most
  *  LABEL_MAX, always stays, and another account's harness never reads as one of the account's own. */
 const fit = (name: string, id: string, label?: string): string => {
-  const prefix = label === undefined ? '' : `${cutTo(label, LABEL_MAX)}/`
-  return prefix + cutTo(name, NAME_MAX - 1 - Math.min(id.length, ID_MAX) - prefix.length)
+  const prefix = label === undefined ? '' : `${cutText(label, LABEL_MAX)}/`
+  return prefix + cutText(name, NAME_MAX - 1 - Math.min(id.length, ID_MAX) - prefix.length)
 }
 
 /** How many characters two strings share from their start. */
@@ -114,7 +109,7 @@ export function nameAll(entries: readonly NameEntry[]): Map<string, string> {
 /** `name`, marked with `~` as many times as it takes, within NAME_MAX, to be none of `taken` (names in lower case). */
 function unlike(name: string, taken: ReadonlySet<string>): string {
   let marked = name
-  for (let n = 1; n <= NAME_MAX && taken.has(marked.toLowerCase()); n++) marked = `${cutTo(name, NAME_MAX - n)}${'~'.repeat(n)}`
+  for (let n = 1; n <= NAME_MAX && taken.has(marked.toLowerCase()); n++) marked = `${cutText(name, NAME_MAX - n)}${'~'.repeat(n)}`
   return marked
 }
 

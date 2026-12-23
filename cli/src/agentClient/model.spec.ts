@@ -6,7 +6,7 @@ import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engine
 import { OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { OTHER_ENGINE_STATES } from '../engines/otherEngines.js'
 import { Ledger, ledgerPath } from './ledger.js'
-import { asSaid, callerOf, clip, forAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, stateOf, STOPPED_WITHIN_MS, type Frame, type Row } from './model.js'
+import { asSaid, callerOf, clip, forAgent, lastTurn, listedStateOf, matching, namedStateOf, outsideCaller, rowsOf, shownName, stateOf, STOPPED_WITHIN_MS, type Frame, type Row } from './model.js'
 
 describe('forAgent', () => {
   const row = (name: string, over: Partial<Row> = {}): Row => ({ name, id: name, agent: 'Codex', machine: 'm', state: 'idle', folder: null, branch: null,
@@ -227,5 +227,15 @@ describe('a harness as the agent verbs show it', () => {
   it('clips long text with an ellipsis', () => {
     expect(clip('abcdef', 4)).toBe('abc…')
     expect(clip('abc', 4)).toBe('abc')
+  })
+
+  it('a name of white space and hidden marks alone is said by its id\'s start (#6008)', () => {
+    expect(shownName(' \u200B\u202E ', 'abcdef1234')).toBe('abcdef12')
+    expect(shownName('  sp\u202Eare  ', 'abcdef1234')).toBe('spare')
+  })
+
+  it('never cuts an emoji in half: the half left goes with the cut (#6008)', () => {
+    expect(clip('ab😀cd', 4)).toBe('ab…')
+    expect(clip('ab😀cd', 5)).toBe('ab😀…')
   })
 })
