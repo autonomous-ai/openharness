@@ -99,7 +99,7 @@ describe("Claude Code's usage-limit menu (#5326)", () => {
     })
   })
 
-  it.each<[string, { q: string; options: string[] }]>([
+  it.each<[string, { q: string; options: string[]; multi?: boolean; canText?: boolean }]>([
     ['another question with three rows', { q: 'What do you want to do?', options: ['Run the tests', 'Open a pull request', 'Stop here'] }],
     ['the menu with no wait row', { q: 'What do you want to do?', options: ['Stop and wait for limit to reset', 'Upgrade your plan'] }],
     ['the rows under another question', { q: 'Which cache should the session store use?',
