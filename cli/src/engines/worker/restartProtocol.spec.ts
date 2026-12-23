@@ -6,12 +6,12 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CLAUDE_EFFORTS } from '../claude/launch.js'
 import { CODEX_EFFORTS } from '../codex/launch.js'
-import { keptArgs, restartAnswer, restartAsk } from './restartProtocol.js'
+import { keptArgs, launchMode, restartAnswer, restartAsk } from './restartProtocol.js'
 
 const SID = '7c6e2f10-6038-4000-8000-000000000001'
 const at = (...parts: string[]) => resolve('/', 'projects', ...parts)
-const claudeAsk = { sessionId: SID, transcriptPath: at('-work', `${SID}.jsonl`), cliVersion: '2.1.357' }
-const codexAsk = { sessionId: SID, transcriptPath: at('sessions', '2026', '12', '23', `rollout-2026-12-23T00-00-00-${SID}.jsonl`), cliVersion: '0.180.0' }
+const claudeAsk = { sessionId: SID, transcriptPath: at('-work', `${SID}.jsonl`), cliVersion: '2.1.357', launchMode: false }
+const codexAsk = { sessionId: SID, transcriptPath: at('sessions', '2026', '12', '23', `rollout-2026-12-23T00-00-00-${SID}.jsonl`), cliVersion: '0.180.0', launchMode: false }
 const levels = (efforts: ReadonlySet<string>) => [...efforts].filter((effort) => effort !== 'auto')
 
 describe('the worker checks a restart ask', () => {
@@ -20,6 +20,7 @@ describe('the worker checks a restart ask', () => {
       expect(restartAsk('claude', { ...claudeAsk, cliVersion }), String(cliVersion)).toBe(true)
       expect(restartAsk('codex', { ...codexAsk, cliVersion }), String(cliVersion)).toBe(true)
     }
+    expect(restartAsk('claude', { ...claudeAsk, launchMode: true })).toBe(true)
     const refused: Array<[string, unknown]> = [
       // Another file: a subagent's, another session's, the other engine's name for the same session.
       ['claude', { ...claudeAsk, transcriptPath: at('-work', SID, 'subagents', 'agent-a1.jsonl') }],
@@ -43,6 +44,9 @@ describe('the worker checks a restart ask', () => {
       // A version of another shape.
       ...['2.1', 'v2.1.357', '2.1.357-beta', '12345.1.1', '1.1.1234567', ''].map((cliVersion) => ['claude', { ...claudeAsk, cliVersion }] as [string, unknown]),
       ['claude', { ...claudeAsk, cliVersion: 2 }],
+      // Whether the launch is on a mode: a boolean, and there.
+      ['claude', { ...claudeAsk, launchMode: 'yes' }],
+      ['claude', { sessionId: SID, transcriptPath: claudeAsk.transcriptPath, cliVersion: null }],
       // An extra field, a missing one, no record, or an engine with no restart read.
       ['claude', { ...claudeAsk, codexHome: at('codex') }],
       ['claude', { sessionId: SID, transcriptPath: claudeAsk.transcriptPath }],
@@ -180,6 +184,15 @@ describe('the kept launch words', () => {
     }
     // Codex has no such setting: its answer always names the model.
     expect(keptArgs('codex', ['-m', 'opusplan'], { args: ['-m', 'gpt-5.6'], rule: 'thread' })).toEqual(['-m', 'gpt-5.6'])
+  })
+
+  it('launchMode: whether a launch names such a setting, which the ask tells the reader', () => {
+    expect(launchMode('claude', ['--permission-mode', 'auto', '--model', 'opusplan[1m]', '--effort', 'high'])).toBe(true)
+    expect(launchMode('claude', ['--model', 'haiku'])).toBe(true)
+    // Only a whole pair: a word after another flag, or a flag with no value, is none.
+    for (const args of [['--model', 'opus'], ['--append-system-prompt', 'opusplan'], ['--model'], []]) expect(launchMode('claude', args), args.join(' ')).toBe(false)
+    expect(launchMode('codex', ['-m', 'opusplan'])).toBe(false)
+    expect(launchMode('amp', ['--model', 'opusplan'])).toBe(false)
   })
 
   it('keptArgs with no answer gives the words as they are', () => {

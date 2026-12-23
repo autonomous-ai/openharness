@@ -56,7 +56,7 @@ const fileOf = (content: Rec[] | string, sessionId = SID): string => {
 }
 const records = (content: Rec[]) => content.length ? lines(content) : ''
 const askOf = (content: Rec[] | string, sessionId = SID) =>
-  ({ sessionId, transcriptPath: fileOf(content, sessionId), cliVersion: '0.180.0' })
+  ({ sessionId, transcriptPath: fileOf(content, sessionId), cliVersion: '0.180.0', launchMode: false })
 const read = (content: Rec[] | string, sessionId = SID) => codexRestartArgs(askOf(content, sessionId), performance.now() + 10_000)
 
 describe('what a Codex thread runs now, as its restart\'s launch words (#6038)', () => {
@@ -219,7 +219,7 @@ describe.runIf(process.env.RUN_PERF === '1')('the walk\'s time, warm (#6038)', (
   }
   const time = async (paths: string[]): Promise<number> => {
     const start = performance.now()
-    await Promise.all(paths.map((path) => codexRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '0.180.0' }, performance.now() + 60_000)))
+    await Promise.all(paths.map((path) => codexRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '0.180.0', launchMode: false }, performance.now() + 60_000)))
     return Math.round(performance.now() - start)
   }
 

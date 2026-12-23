@@ -345,11 +345,15 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     const max = { args: ['--effort', 'max', '--model', 'claude-opus-4-7'], rule: 'command' as const }
     vi.mocked(deps.readRunning).mockResolvedValueOnce(max)
     expect(await helpers.askRunning(running(), { extraArgs: [] } as unknown as LaunchOverrides)).toEqual(max)
-    expect(deps.readRunning).toHaveBeenLastCalledWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357' })
+    expect(deps.readRunning).toHaveBeenLastCalledWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false })
+    // A launch on a model setting no reply records: the reader is told, and looks for the pick that ends it.
+    vi.mocked(deps.readRunning).mockResolvedValueOnce(max)
+    await helpers.askRunning(running(), { extraArgs: ['--model', 'opusplan'] } as unknown as LaunchOverrides)
+    expect(deps.readRunning).toHaveBeenLastCalledWith('claude', expect.objectContaining({ launchMode: true }))
     // No version on the row: the worker gates ultracode as for an unknown one.
     vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6', '-c', 'model_reasoning_effort="xhigh"'], rule: 'thread' })
     await helpers.askRunning(running({ engine: 'codex', cliVersion: null }))
-    expect(deps.readRunning).toHaveBeenLastCalledWith('codex', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: null })
+    expect(deps.readRunning).toHaveBeenLastCalledWith('codex', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: null, launchMode: false })
     vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6'], rule: 'thread' })
     await helpers.askRunning(running({ engine: 'codex', cliVersion: undefined as never }))
     expect(deps.readRunning).toHaveBeenLastCalledWith('codex', expect.objectContaining({ cliVersion: null }))
@@ -407,7 +411,7 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     expect(await asked).toBeNull()
     expect(call.mock.calls.map(([, method, payload]) => [method, payload])).toEqual([
       [RESTART_CAPABILITIES, { version: RESTART_VERSION }],
-      [RESTART_READ, { version: RESTART_VERSION, sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', waitMs: RESTART_WAIT_MS - 300 }],
+      [RESTART_READ, { version: RESTART_VERSION, sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false, waitMs: RESTART_WAIT_MS - 300 }],
     ])
   })
 
@@ -455,7 +459,7 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     vi.mocked(buildLaunchOverrides).mockResolvedValueOnce({ ok: true, overrides: built() }).mockResolvedValueOnce({ ok: true, overrides: built() })
     vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['--effort', 'max'], rule: 'command' })
     expect(await helpers.relaunchStopped(row, row, held)).toEqual({ ok: true, overrides: { ...built(), extraArgs: ['--chrome', '--effort', 'max'] } })
-    expect(deps.readRunning).toHaveBeenCalledWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357' })
+    expect(deps.readRunning).toHaveBeenCalledWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false })
     // The file decided, with no level to pass: the launch model's words go all the same.
     vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: [], rule: 'auto' })
     expect(await helpers.relaunchStopped(row, row, held)).toMatchObject({ ok: true, overrides: { extraArgs: ['--chrome'], ownerArgs: ['--model', 'haiku'] } })

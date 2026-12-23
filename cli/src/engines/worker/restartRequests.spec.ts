@@ -31,11 +31,11 @@ function ownFile(engine: 'claude' | 'codex'): RestartAsk {
     : ['../codex/__fixtures__/restart-turns-0.180.0.jsonl', `rollout-2026-12-23T00-00-00-${CODEX_SID}.jsonl`, CODEX_SID]
   const transcriptPath = join(dir, name)
   writeFileSync(transcriptPath, readFileSync(new URL(source, import.meta.url)))
-  return { sessionId, transcriptPath, cliVersion: engine === 'claude' ? '2.1.357' : '0.180.0' }
+  return { sessionId, transcriptPath, cliVersion: engine === 'claude' ? '2.1.357' : '0.180.0', launchMode: false }
 }
 const askFor = (engine: 'claude' | 'codex'): RestartAsk => engine === 'claude'
-  ? { sessionId: CLAUDE_SID, transcriptPath: join(tmpdir(), `${CLAUDE_SID}.jsonl`), cliVersion: '2.1.357' }
-  : { sessionId: CODEX_SID, transcriptPath: join(tmpdir(), `rollout-2026-12-23T00-00-00-${CODEX_SID}.jsonl`), cliVersion: null }
+  ? { sessionId: CLAUDE_SID, transcriptPath: join(tmpdir(), `${CLAUDE_SID}.jsonl`), cliVersion: '2.1.357', launchMode: false }
+  : { sessionId: CODEX_SID, transcriptPath: join(tmpdir(), `rollout-2026-12-23T00-00-00-${CODEX_SID}.jsonl`), cliVersion: null, launchMode: false }
 const answers: Record<'claude' | 'codex', RestartAnswer> = {
   claude: { args: ['--effort', 'max', '--model', 'sonnet'], rule: 'command' },
   codex: { args: ['-m', 'gpt-5.6', '-c', 'model_reasoning_effort="xhigh"'], rule: 'thread' },

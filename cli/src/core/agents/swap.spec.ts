@@ -571,7 +571,7 @@ describe('the pane-process swap', () => {
         { ...swap.paneSwapDeps(running(), place(), { extraArgs: ['--mcp-config', '/c.json'] }), waitForProcess: async () => identity })
       expect(outcome).toMatchObject({ ok: true })
       expect(calls).toEqual(['stop', 'prepare', 'read', 'argv'])
-      expect(readRunning).toHaveBeenCalledExactlyOnceWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357' })
+      expect(readRunning).toHaveBeenCalledExactlyOnceWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false })
       expect(built()).toMatchObject({ resumeSessionId: 's1', extraArgs: ['--mcp-config', '/c.json', '--effort', 'max'] })
     })
 

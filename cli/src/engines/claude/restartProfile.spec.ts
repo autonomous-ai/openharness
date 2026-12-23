@@ -83,10 +83,12 @@ const fileOf = (content: Rec[] | string): string => {
   writeFileSync(path, typeof content === 'string' ? content : content.map((r) => JSON.stringify(r)).join('\n') + '\n')
   return path
 }
-const askOf = (content: Rec[] | string, cliVersion: string | null = '2.1.357') =>
-  ({ sessionId: SID, transcriptPath: fileOf(content), cliVersion })
+const askOf = (content: Rec[] | string, cliVersion: string | null = '2.1.357', launchMode = false) =>
+  ({ sessionId: SID, transcriptPath: fileOf(content), cliVersion, launchMode })
 const read = (content: Rec[] | string, cliVersion: string | null = '2.1.357') =>
   claudeRestartArgs(askOf(content, cliVersion), performance.now() + 10_000)
+/** The read of a restart whose launch names a model setting no reply records (`opusplan`, worker/restartProtocol.ts). */
+const readOnMode = (content: Rec[] | string) => claudeRestartArgs(askOf(content, '2.1.357', true), performance.now() + 10_000)
 
 describe('what a Claude Code conversation runs now, as its restart\'s launch words (#6038)', () => {
   it('the newest /effort record wins over later replies', async () => {
@@ -186,19 +188,28 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     expect(await read(older)).toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
   })
 
-  // A reply names only the model its turn ran: under `opusplan` Opus in plan mode and Sonnet outside it. So the pick is what
-  // tells the restart that the session left the launch's own `--model opusplan` (worker/restartProtocol.ts keptArgs).
-  it('a /model older than the last reply names its model too: the newest pick in the file', async () => {
-    expect(await read(S1)).toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
+  it('a /model older than the last reply names none', async () => {
+    expect(await read(S1)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    // `/model haiku`, then a reply on haiku: Claude Code keeps the reply's model.
+    expect((await read(through(EFFORT, 'Made-up prompt (t6).')))?.args).not.toContain('--model')
+  })
+
+  // A reply names only the model its turn ran: under `opusplan` Opus in plan mode and Sonnet outside it. So on a launch on
+  // one, the pick is what tells the restart the session left it (worker/restartProtocol.ts keptArgs).
+  it('a launch on a mode: the newest /model names its model, older than the last reply too', async () => {
+    expect(await readOnMode(S1)).toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
     // `/model haiku`, then replies on haiku.
-    expect(await read(through(EFFORT, 'Made-up prompt (t6).'))).toEqual({ args: ['--effort', 'max', '--model', 'haiku'], rule: 'command' })
-    // With 5 replies and an /effort record after it, the walk still finds it, parsing no reply past them.
+    expect(await readOnMode(through(EFFORT, 'Made-up prompt (t6).'))).toEqual({ args: ['--effort', 'max', '--model', 'haiku'], rule: 'command' })
+    // Past 5 replies and an /effort record, the walk still finds it, parsing no reply.
     const parse = vi.spyOn(JSON, 'parse')
     const late = linked(through(S1, 'Set model to `Sonnet 5.6`'), ...Array.from({ length: 6 }, () => turn('high')), MAX_TRIPLE)
-    expect(await read(late)).toEqual({ args: ['--effort', 'max', '--model', 'sonnet'], rule: 'command' })
-    expect(parse.mock.calls.filter(([text]) => String(text).includes('"type":"assistant"')).length).toBe(0)
-    // No pick at all: no --model, whatever the replies ran.
-    expect(await read(linked(turn('high'), turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    expect(await readOnMode(late)).toEqual({ args: ['--effort', 'max', '--model', 'sonnet'], rule: 'command' })
+    expect(parse.mock.calls.filter(([text]) => String(text).includes('"type":"assistant"'))).toEqual([])
+    // Past 5 replies, with the pick and its /effort record before them.
+    expect(await readOnMode(linked(through(S1, 'Set model to `Sonnet 5.6`'), ...Array.from({ length: 6 }, () => turn('low')))))
+      .toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
+    // No pick at all: no --model, so the launch's own word stays.
+    expect(await readOnMode(linked(turn('high'), turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
   })
 
   it('with no effort record, most of the last 5 replies, leaving out an ultrathink and a skill turn, a tie to the newer', async () => {
@@ -381,7 +392,7 @@ describe.runIf(process.env.RUN_PERF === '1')('the walk\'s time, warm (#6038)', (
   }
   const time = async (paths: string[]): Promise<number> => {
     const start = performance.now()
-    await Promise.all(paths.map((path) => claudeRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '2.1.357' }, performance.now() + 60_000)))
+    await Promise.all(paths.map((path) => claudeRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '2.1.357', launchMode: false }, performance.now() + 60_000)))
     return Math.round(performance.now() - start)
   }
 
