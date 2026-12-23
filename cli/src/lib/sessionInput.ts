@@ -1440,6 +1440,9 @@ export class SessionInputController {
     // Enter after it. They may still be in the box, and what comes next waits for that.
     const going = this.going(session.agentId)
     this.deps.left?.stop(session.agentId)
+    // The one whose Enter waits is over with that, key or no key: waiting on, it held up all that was sent after it. Typed still,
+    // so not to be taken back as one that was not ([cancelDelivery]).
+    if (state.typedHeld) state.typedHeld = {}
     // What waits to be typed was sent before the Stop too. On an engine whose box is not read it goes on after the key.
     if (!going()) for (const [key, waiting] of this.statesOf(session.agentId)) this.dropWaiting(key, waiting)
     let held = true
@@ -1603,8 +1606,6 @@ export class SessionInputController {
    *  of one that was not yet, and it was lost. */
   private interrupted(sessionId: string, state: InputState): void {
     const writing = state.dispatching && state.deliveryId?.startsWith('team:')
-    // Typed still, so not to be taken back as one that was not ([cancelDelivery]).
-    if (state.typedHeld) state.typedHeld = {}
     if (!writing) this.finishDelivery(sessionId, state, 'unknown', 'cancelled_after_paste')
     this.settle(state, 'cancelled')
     if (state.firstTaskAhead) state.firstTaskDropped = true
