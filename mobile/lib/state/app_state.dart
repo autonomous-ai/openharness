@@ -384,6 +384,10 @@ class MachineState {
   /// went nowhere while it was down. What Find asks before asking again (`_listStillCurrent`).
   DateTime? agentsListedAt;
 
+  /// Back since it last listed its agents: what no word came of is looked for once it has
+  /// ([AppNotifier._lookForMessages]).
+  bool owesMessages = false;
+
   AgentLoadStatus agentLoadStatus = AgentLoadStatus.idle;
   bool agentsRefreshing = false;
   String? agentsLoadError;
@@ -3859,6 +3863,7 @@ class AppNotifier extends ChangeNotifier {
         for (final agent in machine.agents) {
           _accountRead(machine, agent);
         }
+        _lookForMessages(machine);
         return;
       }
       // The machine's own list for the next launch too: what changed reached this phone without a
@@ -3877,6 +3882,7 @@ class AppNotifier extends ChangeNotifier {
         }
       }
       _replaceAgents(machine, agents);
+      _lookForMessages(machine);
       notifyListeners();
       if (handling != null) {
         typingEvent(
@@ -5978,6 +5984,7 @@ class AppNotifier extends ChangeNotifier {
         );
       }
       _replaceAgents(machine, agents);
+      _lookForMessages(machine);
       machine.agentLoadStatus = AgentLoadStatus.loaded;
       machine.agentsListedAt = syncClock();
       machine.agentsRefreshing = false;
@@ -6317,6 +6324,14 @@ class AppNotifier extends ChangeNotifier {
       _autoPickFirstAgent();
       notifyListeners();
     }
+  }
+
+  /// [machine] has listed its agents: each conversation is read under the session the list names. Before the list
+  /// an agent may have none, and a message that could not be looked for reads as one that is not there.
+  void _lookForMessages(MachineState machine) {
+    if (!machine.owesMessages) return;
+    machine.owesMessages = false;
+    sentMessages.reconnected(machine.machine.machineId);
   }
 
   void _replaceAgents(MachineState machine, List<Agent> agents) {
@@ -10325,7 +10340,7 @@ class AppNotifier extends ChangeNotifier {
       _pool?[machineId]?.wake('reported online');
       if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
         _accounts?.machineConnected(machineId);
-        sentMessages.reconnected(machineId);
+        machine.owesMessages = true;
       }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {
