@@ -52,8 +52,12 @@ class _RecordingSession extends TerminalSession {
     return true;
   }
 
+  /// The engine the last message was meant for.
+  String? meantFor;
+
   @override
-  Future<bool> sendComposerText(String text) async {
+  Future<bool> sendComposerText(String text, {String? engine}) async {
+    meantFor = engine;
     calls.add('send:$text');
     return true;
   }
@@ -99,6 +103,22 @@ AppNotifier _app({
         ];
   return app;
 }
+
+/// The machine says [engine] runs in `a1`'s pane now.
+Future<void> _runs(AppNotifier app, String engine) =>
+    app.handleEventForTest('box', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': 'a1',
+          'name': 'Weather',
+          'engine': engine,
+          'status': 'active',
+          'launch': {'state': 'ready'},
+          'terminal': {'available': true},
+        },
+      },
+    });
 
 void main() {
   group('HarnessAttachments', () {
@@ -239,6 +259,31 @@ void main() {
         expect(session.calls, hasLength(3));
       },
     );
+
+    // Its pane is a terminal then, which would run the task (#6067).
+    testWidgets('a task whose agent ends in the wait is still meant for it', (
+      tester,
+    ) async {
+      final app = _app(engine: 'claude');
+      addTearDown(app.dispose);
+      final session = _RecordingSession();
+      app.adoptSessionForTest(session);
+      unawaited(
+        deliverAttachedTask(
+          app,
+          machineId: 'box',
+          agentId: 'a1',
+          files: [_file('shot.png')],
+          task: 'Look',
+        ),
+      );
+      await _runs(app, 'terminal');
+      await tester.pump(kAttachedTaskSettle + const Duration(milliseconds: 10));
+      await tester.pump();
+      expect(session.engineId, 'terminal');
+      expect(session.calls.last, 'send:Look');
+      expect(session.meantFor, 'claude');
+    });
 
     test('files first, each followed by a space, then the task', () async {
       final app = _app();

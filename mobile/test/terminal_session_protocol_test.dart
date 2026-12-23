@@ -1606,6 +1606,17 @@ void main() {
       expect(wire.binaries, isEmpty);
     });
 
+    // The clear before it takes a moment, and its pane may be a terminal by then (#6067).
+    test('a first task names the agent it is for', () async {
+      final (s, _) = await live();
+
+      final sending = s.sendFirstTask('fix it');
+      s.setEngineId('terminal');
+      expect(await sending, isTrue);
+
+      expect(wire.last('message')['engine'], 'claude');
+    });
+
     test('a watcher sends no message', () async {
       final s = session();
       await s.open();

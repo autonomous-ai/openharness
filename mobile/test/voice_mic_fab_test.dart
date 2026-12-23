@@ -95,6 +95,24 @@ void main() {
     expect(voice.isIdle, isTrue);
   });
 
+  // Its pane is a terminal then, which would run the words (#6067).
+  testWidgets('a take whose agent ends as it is heard is still meant for it', (
+    tester,
+  ) async {
+    await pumpFab(tester);
+    final heard = backend.pending = Completer<String>();
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.tap(mic);
+    await tester.pump();
+    session.setEngineId('terminal');
+    heard.complete('ship it');
+    await tester.pumpAndSettle();
+
+    expect(sentTurns(), ['ship it']);
+    expect(frames.last.$2['engine'], 'claude');
+  });
+
   testWidgets('a take the first transcriber hears as nothing still reaches the '
       'terminal, through the second', (tester) async {
     await pumpFab(tester);
