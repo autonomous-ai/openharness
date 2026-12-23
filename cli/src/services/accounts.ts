@@ -209,8 +209,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     openElsewhere: async (row, homes) => {
       const held = await isHeldElsewhere(row, homes).catch((error: unknown) => {
-        // A home that doesn't answer may hold a writer's lock no one can see: the switch is refused as busy, never gone ahead
-        // beside that writer (writerLocks.ts, #5982's review).
+        // A home that doesn't answer may hold a writer's lock no one can see: the switch is refused as not ready, never gone
+        // ahead beside that writer (writerLocks.ts, #5982's review).
         if (isNoAnswer(error)) throw error
         log(`who has the conversation open not read · ${errorKind(error)}`)
         return null

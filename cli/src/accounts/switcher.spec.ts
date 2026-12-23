@@ -292,6 +292,8 @@ let offers = false
 const leaving = new Set<string>()
 /** The agents whose conversation an engine has open that no row says, and the folders that were looked in for one. */
 const elsewhere = new Set<string>()
+/** What the look at who has a conversation open throws, as a home that doesn't answer makes it (services/accounts.ts). */
+let elsewhereFails: Error | null
 const looked: string[][] = []
 /** The switch as the service has it, over the store as it is on the disk. [names]: the accounts added, in their order. */
 async function start(...names: string[]): Promise<void> {
@@ -348,6 +350,7 @@ async function open(): Promise<void> {
     reading: async (_, key) => readings.get(key) ?? null,
     openElsewhere: async ({ agentId }, homes) => {
       looked.push([...homes])
+      if (elsewhereFails) throw elsewhereFails
       return elsewhere.has(agentId)
     },
     leaving: (account) => leaving.has(account),
@@ -411,7 +414,7 @@ const untouched = (agentId = 'agent-1', on = 'default'): void => {
 const copies = (): number => did.calls.filter((call) => call === 'copy').length
 
 beforeEach(() => {
-  leaving.clear(); elsewhere.clear(); offers = false; looked.length = 0
+  leaving.clear(); elsewhere.clear(); elsewhereFails = null; offers = false; looked.length = 0
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-switch-')))
   home = join(root, 'home'); data = join(root, 'data')
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
@@ -1198,6 +1201,17 @@ describe('the copy and the restart', () => {
     untouched()
     expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, 'two_panes'])
     expect(looked).toEqual([[folder('default'), folder('b')], [folder('default'), folder('b')]])
+  })
+
+  // A home that doesn't answer can't say who writes the conversation: nothing moves, and another try may go (#5982's review).
+  it('one whose homes don\'t answer who has it open is not switched: not ready, before and during the switch', async () => {
+    await start('b')
+    const row = agent()
+    elsewhereFails = Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'not_ready' })
+    expect(await switched()).toBe('refused')
+    untouched()
+    expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, 'not_ready'])
   })
 
   it('one conversation in two panes is not switched', async () => {

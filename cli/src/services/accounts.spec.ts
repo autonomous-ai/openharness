@@ -2497,13 +2497,13 @@ describe('an agent that stops at its limit', () => {
     })
 
     // A Codex home on a volume that doesn't answer can't say whether another app writes the conversation (writerLocks.ts):
-    // gone ahead, the switch could resume it beside its writer (#5982's review). Busy, as the check before a switch says: nothing
-    // moved, so it never went back.
-    it('a home that does not answer the look: it is not switched, and refused as busy', async () => {
+    // gone ahead, the switch could resume it beside its writer (#5982's review). Not ready, as the check before a switch says:
+    // nothing moved, so it never went back, and another try may go.
+    it('a home that does not answer the look: it is not switched, and refused as not ready', async () => {
       const id = await offeredOne()
       real.elsewhere = async () => { throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
       await tap(id)
-      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'busy', stop: id }))
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'not_ready', stop: id }))
       expect(restarts).toEqual([])
       expect(counted.filter((metric) => metric.includes('went_back'))).toEqual([])
     })
