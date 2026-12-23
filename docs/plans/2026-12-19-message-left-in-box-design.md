@@ -55,7 +55,7 @@ Another message's turn lets nothing go: it may have been queued before. While th
 
 **What waits.** Messages sent meanwhile wait behind it in order, within today's limits (8 messages, 24 KB; one more is
 refused, and said so). The person is told when a message is held, with what lets it through, and once more after 3 minutes.
-Nobody is told to press Enter while something is open over the box: that Enter would answer it.
+While something is open over the box they are told to finish that first, then press Enter: that Enter would answer it.
 
 **Stop.** A held message is cancelled, as a typed one is today: Harness never presses its Enter, whether the Stop came while
 it waited, while its box was being looked at, or while it was still being typed. Every Enter of a message, the first, a late
@@ -63,12 +63,13 @@ one or a second try, asks about a Stop last, once the pane is this write's. The 
 the app's route and the dial's follow one rule. Its words may still be in
 the box, so what is sent next waits until they are gone, and the person is told to clear them.
 
-**A teammate's words at a Stop** (#6050). Typed into a running turn, they may still be in the engine's queue, which a Stop puts
-back in the box (Antigravity; Codex, once its menu is answered). Nobody took them back, so they are kept too, as is one whose
-Enter the Stop held back. Nothing is sent until a message comes, whoever it is from: they go first, on their own, and it after
-them. While a dialog is open or the screen cannot be read, that message is refused with the reason, as with nothing kept, and
-they stay. Another teammate's message never waits behind words that only the person can send or clear: it goes back to its
-mailbox. The person's own words, a program's `harness reply` included, stay stopped.
+**A teammate's words at a Stop** (#6050). Typed into a running turn, they may still be in the engine's queue, which a Stop
+puts back in the box (Antigravity; Codex, once its menu is answered). Nobody took them back, so they are kept too, as is
+one whose Enter the Stop held back; but with others of theirs queued before it, which come back in its place, it goes back
+to its mailbox and only they are kept. Nothing is sent until a message comes, whoever it is from: they go first, on their
+own, and it after them. While a dialog is open or the screen cannot be read, that message is refused with the reason, as
+with nothing kept, and they stay. Another teammate's message never waits behind words that only the person can send or
+clear: it goes back to its mailbox. The person's own words, a program's `harness reply` included, stay stopped.
 
 **Dropping one.** Clear the box in the terminal, or Stop. Once typed, a message is not taken back with Cancel, on the dial's
 route as on the app's: its words are in the box already.
