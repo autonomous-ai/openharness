@@ -185,8 +185,15 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000)`
     const child = Number(line)
     expect(Number.isSafeInteger(child) && child > 1, line).toBe(true)
     expect(runsAs(child, dir)).toBe(true)
+    // Red (#6071): the kill lands 600 ms late, as a SIGKILLed process can take that long to exit on a loaded machine.
+    const real = process.kill.bind(process)
+    const late = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid !== child || signal !== 'SIGKILL') return real(pid, signal)
+      setTimeout(() => real(pid, signal), 600)
+      return true
+    })
     // The zombie lasts as long as its parent, past the wait: only a zombie counted as ended passes.
-    expect(await endRootProcesses(dir, new Map(), new Map(), 500)).toEqual([])
+    try { expect(await endRootProcesses(dir, new Map(), new Map(), 500)).toEqual([]) } finally { late.mockRestore() }
   })
 
   it('signals nothing, and says which, for a root that is not a test\'s', async () => {
