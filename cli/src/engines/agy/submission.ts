@@ -76,7 +76,7 @@ export function agySubmission({ platform = process.platform }: { platform?: Node
       // Words in the box are ours before agy took their Enter, or the person's: the key was measured with an empty box alone.
       if (!shown || shown.text || shown.queue?.length !== 1) return null
       const [row] = shown.queue
-      // The box's rules are as wide as the pane, and nothing under them is one.
+      // Every rule of the box is as wide as the pane, its tray's too.
       const width = screenLines(capture).lines.findLast((line) => /^─{8,}$/.test(line))!.length
       return row.key === SEND_NOW && isOurs(row, submitContent(text), width) ? 'alt-m' : null
     },

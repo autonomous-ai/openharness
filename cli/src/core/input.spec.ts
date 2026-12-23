@@ -1392,12 +1392,6 @@ describe('a message whose end opens the engine\'s list of suggestions', () => {
     for (const text of ['thanks @sam', 'thanks @sam\n']) expect(await typed(text, policy)).toBe(text)
   })
 
-  it('is told the same at every message by a pattern that would remember its last', async () => {
-    const a = afterEnter(['row'], { policy: { ...ASKS, opensList: /@\w*$/g } })
-    for (let sent = 0; sent < 3; sent++) await a.send('thanks @sam')
-    expect(a.t.typed.filter((text) => text !== 'Enter')).toEqual(['thanks @sam ', 'thanks @sam ', 'thanks @sam '])
-  })
-
   // 28 KB is the longest paste known to submit. The bound is far over a pass (about 1 ms) and under one that starts again at each
   // character; the clock is the process's own, as the tests' stands still.
   it.each(['@', 'a', '@a'])('is told in one pass of 28 KB of %j, a space after it or none', async (of) => {

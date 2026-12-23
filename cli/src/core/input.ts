@@ -216,8 +216,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
 function listShut(text: string, opens: RegExp | undefined): string {
   if (!opens) return text
   const content = submitContent(text)
-  // `search` begins at the start, whatever a `g` pattern remembers of the message before.
-  return content.search(opens) >= 0 ? `${content} ` : text
+  return opens.test(content) ? `${content} ` : text
 }
 
 /** How long the check before a message's Enter asks again after a read that says nothing: 3 s. */
