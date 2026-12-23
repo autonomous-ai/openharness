@@ -32,7 +32,7 @@ it('one whose sign-in runs stays, and goes as that ends with nobody at it any mo
   await later(3 * AGAIN_MS)
   expect(taken).toEqual([])
   stands.a = 'left'
-  signInOver('/accounts/a')
+  signInOver('/accounts/a', false)
   await later(0)
   expect(taken).toEqual(['a'])
   expect(vi.getTimerCount()).toBe(0)
@@ -40,13 +40,13 @@ it('one whose sign-in runs stays, and goes as that ends with nobody at it any mo
 
 it('one whose sign-in failed waits for another try, and goes 5 minutes after the last one', async () => {
   stands.a = 'ended'
-  signInOver('/accounts/a')
+  signInOver('/accounts/a', false)
   await later(AGAIN_MS - 1_000)
   stands.a = 'running'
   await adding.look()
   await later(AGAIN_MS)
   stands.a = 'ended'
-  signInOver('/accounts/a')
+  signInOver('/accounts/a', false)
   await later(AGAIN_MS - 1)
   expect(taken).toEqual([])
   await later(1)

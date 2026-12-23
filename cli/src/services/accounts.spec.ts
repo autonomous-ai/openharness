@@ -1750,7 +1750,7 @@ describe('an account', () => {
       const service = started()
       const { home: folder } = (await service.ask('accounts_add', { engine: 'codex', creationId: 'c1' })).account
       stands = 'left'
-      signInOver(folder!)
+      signInOver(folder!, false)
       await vi.waitFor(() => { expect(counted).toContain('account_status_codex_ended_by_harness') })
       expect(counted.filter((metric) => metric.startsWith('account_status_'))).toEqual(['account_status_codex_ended_by_harness'])
     })
@@ -1758,7 +1758,7 @@ describe('an account', () => {
     it('and cancelled: its folder goes as the sign-in is over', async () => {
       const service = started(), { home: folder } = await adds(service)
       stands = 'left'
-      signInOver(folder!)
+      signInOver(folder!, false)
       await vi.waitFor(() => { expect(made()).toEqual([]) })
       expect(rows(await list(service), 'id')).toEqual([[idOf('claude default')]])
     })
@@ -1864,6 +1864,59 @@ describe('an account', () => {
 
 // An agent whose account is gone goes back to System default (#5895): a stopped one by its record, a running one by the switch a
 // person picks by name. Remove is never held by a stopped one.
+describe('an account whose login no longer works here (#6030)', () => {
+  beforeEach(async () => {
+    await link('work'); await link('spare')
+    people = { work: signedIn(X), spare: signedIn(Y) }
+  })
+  /** What the switch keeps of it: marked as it was before the service started. */
+  const kept = () => createAccountStore(join(root, 'data'), { now: () => now, home })
+  const spare = async (service: Service, payload: Json = {}): Promise<Json> =>
+    (await list(service, payload)).accounts.find((row: Json) => row.id === idOf('spare'))
+
+  it('reads signed out, its key kept, though its engine says signed in', async () => {
+    await kept().loginExpired('claude', Y, 'agent-1', null)
+    const service = started()
+    expect(await spare(service)).toMatchObject({ key: Y, state: 'out', email: null, organization: null })
+    expect((await list(service)).accounts.find((row: Json) => row.id === idOf('work'))).toMatchObject({ key: X, state: 'in' })
+  })
+
+  it('reads signed in again once it is signed in to through Harness', async () => {
+    await kept().loginExpired('claude', Y, 'agent-1', null)
+    const service = started()
+    expect((await spare(service)).state).toBe('out')
+    // A sign-in that did not end well changes nothing.
+    signInOver(join(places(), 'spare'), false)
+    signInOver(join(places(), 'nowhere'), true)
+    await settled()
+    expect([(await spare(service)).state, [...kept().needsSignIn('claude')]]).toEqual(['out', [Y]])
+    signInOver(join(places(), 'spare'), true)
+    await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
+    expect(await spare(service)).toMatchObject({ key: Y, state: 'in', email: 'ada@example.invalid' })
+  })
+
+  it('reads signed in once another login is there, and that one\'s mark goes too', async () => {
+    await kept().loginExpired('claude', Y, 'agent-1', null)
+    const service = started()
+    await list(service)
+    people.spare = signedIn(W)
+    expect(await spare(service, { refresh: idOf('spare') })).toMatchObject({ key: W, state: 'in' })
+    await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
+    people.spare = signedIn(Y)
+    expect(await spare(service, { refresh: idOf('spare') })).toMatchObject({ key: Y, state: 'in' })
+  })
+
+  it('goes with its Remove', async () => {
+    await kept().loginExpired('claude', Y, 'agent-1', null)
+    const service = started()
+    await list(service)
+    // Its sign-out is folders.spec's: here its folder is gone, which wants none.
+    rmSync(join(places(), 'spare'), { recursive: true })
+    expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ ok: true })
+    expect([...kept().needsSignIn('claude')]).toEqual([])
+  })
+})
+
 describe('an account removed, with agents on it', () => {
   const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 10_000 })
   const CLAUDE_ID = '00000000-0000-4000-8000-000000000001', CODEX_ID = '01a20001-1111-7222-8333-444455556666'
@@ -3303,6 +3356,71 @@ describe('an agent that stops at its limit', () => {
       expect(await pick({ stop: id, action: 'back' })).toEqual({ ok: true })
       await isMoved()
       expect([restarts.at(-1)!.home, said]).toEqual([join(places(), 'work'), []])
+    })
+
+    describe('to an account whose login no longer works there (#6030)', () => {
+      /** The last line Claude Code 2.1.357 wrote [at] as its renewal was refused (accounts/stops.spec.ts). */
+      const expired = (at: number): string => {
+        const last = readFileSync(new URL('../accounts/__fixtures__/stops/claude-2.1.357-login-expired.jsonl', import.meta.url), 'utf8').trim().split('\n').at(-1)!
+        return `${JSON.stringify({ ...JSON.parse(last), timestamp: new Date(at).toISOString() })}\n`
+      }
+      const spare = async (): Promise<Json> => (await list(service)).accounts.find((row: Json) => row.id === idOf('spare'))
+      const marks = () => [...createAccountStore(join(root, 'data'), { now: Date.now, home }).needsSignIn('claude')]
+      /** Tapped to `spare`, or with the automatic setting on switched there by itself, where the message to go on is refused as
+       *  Claude Code's renewal was. */
+      async function refusedThere(): Promise<string> {
+        const id = await offeredOne({ door: door({
+          look: async () => doing, settled: async () => doing,
+          restart: async (ask) => { restarts.push(ask); moves(ask.home); return { ran: 'new', sessionId: ask.sessionId } },
+          say: async (_id, text) => {
+            said.push(text)
+            if (said.length === 1) appendFileSync(agent.transcriptPath!, expired(Date.now()))
+            return 'taken'
+          },
+        }) })
+        if (!switchOn) await tap(id)
+        await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'login_expired' }))
+        return id
+      }
+
+      it('with the automatic setting on and no other account to go on to, stays there all the same', async () => {
+        switchOn = true
+        const id = await refusedThere()
+        expect([last(), restarts.length]).toEqual([{ show: 'refused', why: 'login_expired', stop: id, from: idOf('work'), to: idOf('spare') }, 1])
+        expect(counted.filter((metric) => metric.startsWith('account_switch_'))).toEqual(['account_switch_claude_auto_refused', 'account_switch_refused_login_expired'])
+      })
+
+      it('stays there, its row says to sign in there, the dials hear of it, and it counts as refused', async () => {
+        const id = await refusedThere()
+        expect(last()).toEqual({ show: 'refused', why: 'login_expired', stop: id, from: idOf('work'), to: idOf('spare') })
+        expect(restarts).toHaveLength(1)
+        expect((await service.ask('accounts_choices')).refused).toEqual([{
+          agentId: 'one', engine: 'claude', state: last(), from: 'Account 1', to: 'Account 2',
+        }])
+        expect(counted.filter((metric) => metric.startsWith('account_switch_'))).toEqual(['account_switch_claude_tap_refused', 'account_switch_refused_login_expired'])
+        for (const metric of counted) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
+        expect([(await spare()).state, marks()]).toEqual(['out', [Y]])
+        expect(logged.join('\n')).not.toMatch(new RegExp(`example|${Y}|accounts-service-`))
+      })
+
+      it('goes on once that account is signed in to again, and its row clears', async () => {
+        await refusedThere()
+        signInOver(join(places(), 'spare'), true)
+        await soon(() => expect(said).toEqual([said1, said1]))
+        await soon(() => expect(last()).toBeUndefined())
+        expect([(await spare()).state, marks(), (await service.ask('accounts_choices')).refused]).toEqual(['in', [], []])
+      })
+
+      it('works again once a turn there works', async () => {
+        await refusedThere()
+        await soon(() => expect(turns.agentIds).toEqual(['one']))
+        appendFileSync(agent.transcriptPath!, `${JSON.stringify({ type: 'user', isSidechain: false, timestamp: new Date().toISOString(), message: { role: 'user', content: 'go on' } })}\n`)
+        appendFileSync(agent.transcriptPath!, `${JSON.stringify({ type: 'assistant', isSidechain: false, timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] } })}\n`)
+        turns.end('one')
+        await soon(() => expect(marks()).toEqual([]))
+        await soon(() => expect(last()).toBeUndefined())
+        expect([(await spare()).state, said]).toEqual(['in', [said1]])
+      })
     })
 
     describe('and is counted once', () => {

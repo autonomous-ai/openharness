@@ -13,15 +13,16 @@ export const ADDING = '.harness-adding'
 /** Somebody signed in under [home]: that account stays, whatever is said of its folder later. */
 export const isAdded = (home: string): void => rmSync(join(home, ADDING), { force: true })
 
-const listeners = new Set<(home: string) => void>()
+const listeners = new Set<(home: string, done: boolean) => void>()
 
-/** Told when a sign-in into the folder `home` is over, its process gone, and when nobody is at one that was. */
-export function onSignInOver(listener: (home: string) => void): () => void {
+/** Told when a sign-in into the folder `home` is over, its process gone, and when nobody is at one that was. `done`: it ended
+ *  signed in. */
+export function onSignInOver(listener: (home: string, done: boolean) => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
 
-export const signInOver = (home: string): void => { for (const listener of listeners) listener(home) }
+export const signInOver = (home: string, done: boolean): void => { for (const listener of listeners) listener(home, done) }
 
 let anothers: ((home: string) => Promise<boolean>) | null = null
 

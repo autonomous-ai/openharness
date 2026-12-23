@@ -1597,9 +1597,9 @@ describe("a sign-in into an account's folder", () => {
   describe('how it stands, asked by the account alone', () => {
     /** As it comes over a connection, with the request's own fields beside it. */
     const standing = (account: { engine: SignInEngine; home: string } = WORK) => signIns.read({ type: 'engine_sign_in', requestId: 'r1', account: 'a1' }, account)
-    /** The folders whose sign-in was told to be over. */
-    let over: string[], stop: () => void
-    beforeEach(() => { over = []; stop = onSignInOver((home) => { over.push(home) }) })
+    /** The folders whose sign-in was told to be over, and whether each ended signed in. */
+    let over: string[], done: boolean[], stop: () => void
+    beforeEach(() => { over = []; done = []; stop = onSignInOver((home, signedIn) => { over.push(home); done.push(signedIn) }) })
     afterEach(() => { stop() })
     /** One whose process is there. */
     const begins = async (account: { engine: SignInEngine; home: string } = WORK, sent: Record<string, unknown> = {}) => {
@@ -1626,7 +1626,7 @@ describe("a sign-in into an account's folder", () => {
       expect(await standing()).toEqual({ ok: true, state: 'running' })
       expect(over).toEqual([])
       login.close(code)
-      expect(over).toEqual([WORK.home])
+      expect([over, done]).toEqual([[WORK.home], [state === 'done']])
       expect(await standing()).toEqual({ ok: true, state })
       expect(await standing(TEAM)).toEqual({ ok: true, state: 'none' })
     })

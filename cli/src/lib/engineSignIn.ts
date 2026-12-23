@@ -576,7 +576,7 @@ export class EngineSignIns {
     this.stood.delete(home)
     this.stood.set(home, how)
     if (this.stood.size > STOOD_MAX) this.stood.delete(this.stood.keys().next().value!)
-    signInOver(home)
+    signInOver(home, how === 'done')
   }
 
   /** Ends every sign-in into [home] at once, a Claude Code in its 60 s or being taken too: that folder is signed out next,

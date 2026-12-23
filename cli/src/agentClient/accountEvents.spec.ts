@@ -1135,6 +1135,7 @@ describe('how an event is said', () => {
     ['when something could not be read just now', not({ why: 'not_ready' }), "not switched: it couldn't be switched just now, still on Personal"],
     ['on an account no one lists', not({ why: 'home_unknown' }), "not switched: Harness can't tell which account it is on, still on Personal"],
     ['refused by the lab', not({ why: 'lab_refused', account: 'Work' }), 'not switched: Codex can\'t continue this conversation on Work'],
+    ['to one whose login no longer works', not({ why: 'login_expired', account: 'Work' }), 'not switched: Work has to be signed in to again'],
     ['with no end known', not({ why: 'unsure' }), 'not switched: it is not known how it ended, check the agent'],
     ['that stopped', not({ why: 'stopped' }), 'not switched: it stopped on the way'],
     ['for a reason that is newer than this', not({ why: undefined }), 'not switched: still on Personal'],

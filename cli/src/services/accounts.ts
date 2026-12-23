@@ -47,7 +47,7 @@ import { createStopWatch } from '../accounts/watch.js'
 import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
-import { whetherAnothers } from '../lib/addingAccount.js'
+import { onSignInOver, whetherAnothers } from '../lib/addingAccount.js'
 import { errorKind } from '../lib/log.js'
 import { loginShellAnswers } from '../lib/loginShellEnv.js'
 import { tellLimits } from './devicesLimits.js'
@@ -147,6 +147,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     keep: store.added,
   })
+  // A sign-in through Harness into an account's folder: the login there works again (#6030).
+  onSignInOver((folder, done) => {
+    const account = all().find((each) => each.home === folder), key = account && whose(account)
+    if (done && key && store.needsSignIn(account.engine).has(key)) void switcher.signedIn(account.engine, key)
+  })
   // One at a time: of two signed in to one login at once, the second finds the first.
   let checked: Promise<unknown> = Promise.resolve()
   whetherAnothers((folder) => {
@@ -217,8 +222,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     log: (line) => { console.log(line) },
     changed: (agentId) => {
       const state = switcher.state(agentId)
-      // One that the lab refuses there is not offered again.
-      if (state?.stop && (state.show === 'moved' || state.why === 'lab_refused')) choices.answered(agentId, state.stop)
+      // One that the lab refuses there is not offered again, nor one whose login there no longer works (#6030): it is there.
+      if (state?.stop && (state.show === 'moved' || state.why === 'lab_refused' || state.why === 'login_expired')) choices.answered(agentId, state.stop)
       // It was closed on the way, when its end passed for the switch's own.
       if (!running.has(agentId) && !(state && isUnderWay(state))) choices.asked(agentId)
       const found = copied.get(agentId), row = running.get(agentId)
@@ -240,6 +245,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ended: (engine, by, end, refused) => {
       core.count?.(`account_switch_${engine}_${by}_${end}`)
       if (refused) core.count?.(`account_switch_refused_${refused}`)
+    },
+    automatic: () => settingNow(),
+    marked: () => {
+      choices.again()
+      toldDials()
     },
     wentBack: (reason) => { core.count?.(`account_codex_went_back_${reason}`) },
     unknownMenu: () => { core.count?.('account_limit_menu_unknown') },
@@ -271,12 +281,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** Who is signed in to the account [id]. What its engine said stands for a minute, an unknown up to half an hour
    *  (accounts/identity.ts), and its folder can go in that time: then the look says so, here as for a new agent's start
    *  ([newAgents]). */
-  const identityOf = (id: string): Identity =>
-    store.isThere(id) ? seen.get(id)?.identity ?? { state: 'unknown' } : { state: 'missing' }
+  const identityOf = (id: string): Identity => here(all().find((account) => account.id === id)?.engine, seenOf(id))
+  /** The same as its engine said it. */
+  const seenOf = (id: string): Identity => store.isThere(id) ? seen.get(id)?.identity ?? { state: 'unknown' } : { state: 'missing' }
+  /** A login that no longer works here is signed out, wherever this computer asks who is signed in: no switch goes to it, and
+   *  its row offers a sign-in (#6030). What its engine said stays in [seen], so that another login there is noticed. */
+  const here = (engine: AccountEngine | undefined, identity: Identity): Identity =>
+    engine && identity.state === 'in' && store.needsSignIn(engine).has(identity.key) ? { state: 'out' } : identity
 
-  /** Whose [account]'s folder is now. One not read yet, or that can't be, is whose it was. Null: nobody's. */
+  /** Whose [account]'s folder is now. One not read yet, or that can't be, is whose it was. Null: nobody's. A login that no
+   *  longer works is still whose it is: the other computers have their own sign-ins. */
   function whose({ id, key }: Account): string | null {
-    const identity = identityOf(id)
+    const identity = seenOf(id)
     if (identity.state === 'in') return identity.key
     return identity.state === 'unknown' ? key : null
   }
@@ -347,6 +363,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }
     const { key } = identity
     seen.set(id, before === key ? { identity, windows: kept, read: seen.get(id)?.read } : { identity, windows: [] })
+    // Another login there: the one whose login no longer worked has left (#6030).
+    if (before !== null && before !== key && store.needsSignIn(account.engine).has(before)) void switcher.signedIn(account.engine, before)
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
 
@@ -356,7 +374,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { identity, changed } = await whoIs(account, fresh, failures)
     failures.log()
     exchange.send({ shared: changed })
-    return store.isThere(account.id) ? identity : { state: 'missing' }
+    return store.isThere(account.id) ? here(account.engine, identity) : { state: 'missing' }
   }
 
   /** The newest reading of an account, wherever it was taken. Null: none. */
@@ -601,9 +619,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return [{ agentId, engine, state: shown, from: named(state.from), to: key ? nameOf(store.known(engine, key)) : named(shown.to ?? state.to), codex }]
   }
 
+  /** The dials ring once for each: the lab refused the conversation there, which can be taken back, or that account's login no
+   *  longer works here, which a sign-in there carries on (#6030). */
   function refusedShown(agentId: string): Record<string, unknown>[] {
     const state = switcher.state(agentId), engine = running.get(agentId)?.engine
-    if (state?.why !== 'lab_refused' || !state.stop || !isEngine(engine)) return []
+    if (state?.why !== 'lab_refused' && state?.why !== 'login_expired' || !state.stop || !isEngine(engine)) return []
     const named = (id: string | undefined) => nameOf(store.list(engine).find((account) => account.id === id))
     return [{ agentId, engine, state, from: named(state.from), to: named(state.to) }]
   }
@@ -817,8 +837,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       if (engine) core.count?.(`account_remove_${engine}_in_use`)
       return { error: 'IN_USE', agents }
     }
+    const key = all().find((account) => account.id === id)?.key ?? null
     const answer = await folders.remove(id, async () => eachOnce(await rows()), leave)
     if (!('ok' in answer)) return answer
+    // Its mark goes with it (#6030): added again, it is signed in to again.
+    if (engine && key !== null) await store.signedIn(engine, key).catch((error: unknown) => { log(`mark not dropped · ${errorKind(error)}`) })
     // Added again, it is read again.
     seen.delete(id)
     choices.again()

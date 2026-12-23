@@ -25,8 +25,8 @@ import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, untilOf, type Candidate } from './rules.js'
 import { rowsOn } from './folders.js'
 import { prepareSetup } from './setup.js'
-import { askedSince, isOrganizations, stopIn, type FoundStop } from './stops.js'
-import { defaultFolders, type AccountStore } from './store.js'
+import { askedSince, isLoginExpired, isOrganizations, stopIn, type FoundStop } from './stops.js'
+import { defaultFolders, TRIED_MAX, type AccountStore } from './store.js'
 import type {
   Account, AccountEngine, AccountState, Cooldown, Identity, Stop, SwitchBy, SwitchEnd, SwitchRecord, SwitchWaits, SwitchWhy, UsageWindow,
 } from './types.js'
@@ -67,6 +67,10 @@ export interface SwitchDeps {
   /** What an agent that asked for itself is told when it stays on [from], as it was not switched to [to] for that reason.
    *  Null: nothing. [to] undefined: it is gone. */
   stays(from: Account, to: Account | undefined, why: SwitchWhy): string | null
+  /** Whether the automatic setting is on, as the account says now. Never rejects. */
+  automatic(): Promise<boolean>
+  /** The accounts whose login no longer works here changed (#6030): what is offered is to be made again. */
+  marked(): void
 }
 
 /** An agent's background commands as they were read. `lines`: each one's command on one short line, null where it can't be
@@ -194,8 +198,11 @@ interface Job {
 }
 
 /** What an agent's row says, and who asked. `awaits`: the turn it was too busy with, or that of the message to go on, has yet
- *  to end, and takes nothing off the row. */
-interface Shown { state: AccountState; by: SwitchBy; awaits?: boolean }
+ *  to end, and takes nothing off the row. `tried`: the switch's own (SwitchRecord). `key`: of `login_expired`, whose login
+ *  it waits for. */
+interface Shown { state: AccountState; by: SwitchBy; awaits?: boolean; tried?: string[]; key?: string }
+/** A switch that ended, and whose first turn there was refused as that login could not be renewed (#6030). */
+type Expired = Pick<SwitchRecord, 'agentId' | 'engine' | 'by' | 'stop' | 'from' | 'to' | 'self' | 'tried'>
 
 /** The two accounts of a switch, and what a session launches with. */
 interface Way { from: Account; to: Account; launch: NodeJS.ProcessEnv }
@@ -285,6 +292,8 @@ export function createSwitcher(deps: SwitchDeps): {
   turnEnded(row: AgentView, error: boolean): void
   /** The agent came to rest with no turn that ended, as when the person answered a question: one that waits is looked at again. */
   rests(agentId: string): void
+  /** [key]'s login works here again, as it was signed in to through Harness or another login is there now (#6030). */
+  signedIn(engine: AccountEngine, key: string): Promise<void>
   /** Goes on with what was under way as the process ended, and with what was left open since: to be called each time the core
    *  is back. [rows]: the agents there are. One that doesn't run may only not be found yet (`back`). */
   resume(rows: readonly AgentView[]): Promise<void>
@@ -311,9 +320,9 @@ export function createSwitcher(deps: SwitchDeps): {
   let running = false
   let timer: NodeJS.Timeout | undefined
 
-  function show({ agentId, by }: Pick<SwitchRecord, 'agentId' | 'by'>, state: AccountState | null): void {
+  function show({ agentId, by, tried }: Pick<SwitchRecord, 'agentId' | 'by' | 'tried'>, state: AccountState | null): void {
     states.delete(agentId)
-    if (state) states.set(agentId, { state, by })
+    if (state) states.set(agentId, { state, by, ...(tried ? { tried } : {}) })
     const oldest = states.size > STATES_MAX && [...states.keys()].find((id) => !jobs.has(id))
     if (oldest) states.delete(oldest)
     deps.changed(agentId)
@@ -409,6 +418,11 @@ export function createSwitcher(deps: SwitchDeps): {
     const { agentId, engine, by } = job.record
     job.following?.abort()
     jobs.delete(agentId)
+    if (state?.why === 'login_expired' && !open) {
+      log(`[accounts] ${engine} switch · ${by} · ${end} · login_expired`)
+      await expired(job.record, job.row)
+      return job.finish(end)
+    }
     show(job.record, state)
     const its = states.get(agentId), why = state?.why
     // The turn it works or asks in is still to end, and that end takes nothing off: the line's button is for then.
@@ -623,8 +637,9 @@ export function createSwitcher(deps: SwitchDeps): {
     await store.look()
     const [from, to] = [record.from, record.to].map((id) => store.list(engine).find((account) => account.id === id))
     if (step === 'waiting' || step === 'copying') {
-      // It was told already that it stays.
-      if (!named || said) throw new Over('refused', null)
+      // It was told already that it stays. One that goes on from a login that no longer works has no stop of its own to be asked
+      // for anew by (#6030).
+      if (!named && !record.tried || said) throw new Over('refused', null)
       // One that was copying had seen its turn end: it is no longer busy, and it may be asked for again.
       if (now() - at >= WAIT_MS) throw refused(job, step === 'copying' ? 'not_ready' : await asksNow(job) ? 'asks' : 'waited')
       return move(job)
@@ -831,8 +846,9 @@ export function createSwitcher(deps: SwitchDeps): {
     return on || gone ? refused(job, on === way.from ? 'went_back' : on ? 'unsure' : 'stopped') : unknown(job)
   }
 
-  /** One that stood at its limit, that asked for itself, or whose turn a Now stopped is told to go on (#5926). */
-  const isTold = ({ record: { stop, self, now } }: Job): boolean => now || stop !== null || self
+  /** One that stood at its limit, that asked for itself, whose turn a Now stopped (#5926), or whose turn a login refused (#6030)
+   *  is told to go on. */
+  const isTold = ({ record: { stop, self, now, tried } }: Job): boolean => now || stop !== null || self || tried !== undefined
 
   /** How many of its background commands a switch may end: an automatic one those it read (#5926), any other those the
    *  person agreed to. */
@@ -860,8 +876,11 @@ export function createSwitcher(deps: SwitchDeps): {
     const { state, coming } = await door.look(row)
     if (state === 'working' || coming) return moved
     const lines = await tailOf(row.transcriptPath!)
-    // Once it went on, its last turn is another, also when nobody wrote.
-    if (stop === null ? askedSince(engine, lines, at) : stopIn(engine, agentId, lines, row.model)?.stop?.id !== stop) return moved
+    // Once it went on, its last turn is another, also when nobody wrote. One that goes on from a login that no longer works
+    // stands at that refusal.
+    const stands = job.record.tried ? isLoginExpired(lines)
+      : stop === null ? !askedSince(engine, lines, at) : stopIn(engine, agentId, lines, row.model)?.stop?.id === stop
+    if (!stands) return moved
     // An agent that was closed since, or a computer: nobody waits for the work to go on by itself by then.
     if (before || now() - at >= WAIT_MS) return unsure
     job.spoke = true
@@ -874,7 +893,9 @@ export function createSwitcher(deps: SwitchDeps): {
         return null
       })
       // It stays there, and its row offers the way back: the core restarts no agent that stands at a question.
-      if (after?.dialog === ACCOUNT_SCREEN || isOrganizations(await tailOf(row.transcriptPath!))) return refused(job, 'lab_refused')
+      const first = await tailOf(row.transcriptPath!)
+      if (after?.dialog === ACCOUNT_SCREEN || isOrganizations(first)) return refused(job, 'lab_refused')
+      if (isLoginExpired(first)) return refused(job, 'login_expired')
     }
     const there = await rowOf(agentId)
     if (there && there.sessionId !== row.sessionId) return strayed(job, there, way, row.transcriptPath!)
@@ -906,13 +927,76 @@ export function createSwitcher(deps: SwitchDeps): {
 
   /** Of an agent that was switched, its first turn ended in an error, as it [was] shown then. Claude Code names the one that
    *  refuses a conversation another account began. In Codex it is any that is neither a limit nor an overload. */
-  async function firstTurn({ agentId, engine, transcriptPath, model }: AgentView, was: Shown): Promise<void> {
-    const lines = await tailOf(transcriptPath!), { state, by } = was
+  async function firstTurn(row: AgentView, was: Shown): Promise<void> {
+    const { agentId, engine, transcriptPath, model } = row
+    const lines = await tailOf(transcriptPath!), { state, by, tried } = was
     if (states.get(agentId) !== was) return
+    if (engine === 'claude' && isLoginExpired(lines) && state.from && state.to) {
+      const { from, to, stop = null } = state
+      return expired({ agentId, engine, by, stop, from, to, self: false, ...(tried ? { tried } : {}) }, row)
+    }
     const isLabs = engine === 'claude' ? isOrganizations(lines) : !stopIn('codex', agentId, lines, model) && codexError(lines) !== 'server_overloaded'
     if (!isLabs) return show({ agentId, by }, null)
     show({ agentId, by }, { ...state, show: 'refused', why: 'lab_refused' })
     deps.ended(engine as AccountEngine, by, 'server_refused', 'lab_refused')
+  }
+
+  /** Claude Code refused the first turn on the account [ended] went `to`, as its login could not be renewed (#6030). That account
+   *  is marked as needing a sign-in here, in the one write that puts in place the switch the agent goes on with, if any: the
+   *  automatic setting's, for one no tap asked for, to an account that stop has not been on, two more at most. With none, the
+   *  agent stays, and its row says to sign in there. Counted once, as refused. */
+  async function expired(ended: Expired, row: AgentView): Promise<void> {
+    const { agentId, engine, by, stop, from, to, self } = ended
+    const on = store.list(engine).find(({ id }) => id === to), key = on ? await keyOf(on) : null
+    const tried = [...new Set([...ended.tried ?? [], from, to])]
+    let next: SwitchRecord | null = null
+    if (key !== null && by !== 'tap' && tried.length < TRIED_MAX && await deps.automatic()) {
+      // As the switch it goes on with chooses: one that finds none would only say so.
+      const there = await choose(engine, { key, model: row.model ?? null }, tried).catch((error: unknown) => {
+        log(`[accounts] ${engine} next account not read · ${errorKind(error)}`)
+        return null
+      })
+      if (there?.next.to) {
+        next = {
+          agentId, engine, stop, from: to, to, by: 'auto', named: false, self, mayEnd: 0, step: 'waiting', said: false,
+          creationId: randomUUID(), inputId: `program:${randomUUID()}`, at: now(), tried,
+        }
+      }
+    }
+    // Another switch was asked for meanwhile: it takes the place of this one.
+    if (jobs.has(agentId)) return
+    const kept = key !== null && await store.loginExpired(engine, key, agentId, next).then(() => true, (error: unknown) => {
+      log(`[accounts] ${engine} mark not kept · ${errorKind(error)}`)
+      return false
+    })
+    if (!kept) await forget(agentId)
+    deps.ended(engine, by, 'refused', 'login_expired')
+    if (kept) deps.marked()
+    if (jobs.has(agentId)) return
+    if (kept && next) return enqueue(take(row, next, 'moving', {}).job)
+    show({ agentId, by, ...ended.tried ? { tried: ended.tried } : {} }, { show: 'refused', why: 'login_expired', ...stop === null ? {} : { stop }, from, to })
+    if (key !== null) states.get(agentId)!.key = key
+  }
+
+  /** [key]'s login works here again (#6030): an agent whose row waits for it is told to go on, where it stands at that refusal
+   *  still, and its row clears. Over once each was told. */
+  async function signedIn(engine: AccountEngine, key: string): Promise<void> {
+    if (await store.signedIn(engine, key).catch((error: unknown) => { log(`[accounts] ${engine} mark not dropped · ${errorKind(error)}`); return false })) {
+      deps.marked()
+    }
+    const waited = [...states].filter(([, its]) => its.key === key)
+    await Promise.all(waited.map(async ([agentId, { by }]) => {
+      show({ agentId, by }, null)
+      await goesOn(agentId).catch((error: unknown) => { log(`[accounts] ${engine} agent not told · ${errorKind(error)}`) })
+    }))
+  }
+
+  async function goesOn(agentId: string): Promise<void> {
+    const row = await rowOf(agentId)
+    if (!row?.transcriptPath) return
+    const { state, coming } = await door.look(row)
+    if (state !== 'idle' || coming || !isLoginExpired(await tailOf(row.transcriptPath))) return
+    await door.say(agentId, MESSAGE, `program:${randomUUID()}`)
   }
 
   /** The engine started and can't go on: sends the agent back to the account it came from, once, with its conversation as the
@@ -1146,7 +1230,7 @@ export function createSwitcher(deps: SwitchDeps): {
       if (no) throw refused(job, no.why, no.until === undefined ? {} : { resetsAt: no.until })
       return store.list(engine).find(({ id }) => id === job.record.to)!
     }
-    const { next, spent } = await choose(engine, whose)
+    const { next, spent } = await choose(engine, whose, job.record.tried)
     await cool(spent)
     const { by, to } = job.record
     // Work that reached an account it was not meant for can't be taken back. So the row has its choice again, as it is by now.
@@ -1169,10 +1253,11 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   /** The next account, asked afresh before it is taken, and the next of the others when that shows it spent, down to its last
-   *  1%, or signed out. `spent`: the limits those readings show. None that is being added: its folder may still be taken away. */
-  async function choose(engine: AccountEngine, from: Whose): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
+   *  1%, or signed out. `spent`: the limits those readings show. None that is being added: its folder may still be taken away.
+   *  Nor one [tried] names, as the stop has been on it (#6030). */
+  async function choose(engine: AccountEngine, from: Whose, tried: readonly string[] = []): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
     // A Codex account whose conversations are not System default's yet would not have the agent's (#5900).
-    const ready = await switchable(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id)).map((account) => ({ account })))
+    const ready = await switchable(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id) && !tried.includes(id)).map((account) => ({ account })))
     const candidates = await Promise.all(ready.map(({ account }) => account).map(async (account): Promise<Candidate> => {
       const identity = await who(account)
       return { account, identity, windows: identity.state === 'in' ? await deps.reading(engine, identity.key) : null }
@@ -1337,6 +1422,7 @@ export function createSwitcher(deps: SwitchDeps): {
       const job = jobs.get(agentId)
       if (job) wake(job)
     },
+    signedIn,
     back(row) {
       const job = jobs.get(row.agentId), record = job ? undefined : store.switches(now()).find(({ agentId }) => agentId === row.agentId)
       job?.lands?.()
@@ -1364,7 +1450,10 @@ export function createSwitcher(deps: SwitchDeps): {
         return wake(job)
       }
       if (!was) return
-      const moved = was.state.show === 'moved'
+      const moved = was.state.show === 'moved', engine = row.engine as AccountEngine
+      // A turn that works on an account says its login works here (#6030).
+      const on = was.key ?? (moved ? store.list(engine).find(({ id }) => id === was.state.to)?.key : null)
+      if (!error && on && store.needsSignIn(engine).has(on)) void signedIn(engine, on)
       if (moved && error) {
         void firstTurn(row, was).catch((failed: unknown) => { log(`[accounts] ${row.engine} turn not read · ${errorKind(failed)}`) })
       } else if (was.awaits) was.awaits = false
