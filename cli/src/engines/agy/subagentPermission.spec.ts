@@ -9,6 +9,13 @@ const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
   return readFileSync(new URL(`./__fixtures__/subagent-${what}-1.6.3-${size}.txt`, import.meta.url), 'utf8')
 }
+/** [capture]'s card holding [held] instead of its command. */
+const redrawn = (capture: string, held: string[]): string => {
+  const rows = capture.split('\n'), at = rows.findIndex((row) => row.includes('┃') && row.includes('echo hi'))
+  expect(at).toBeGreaterThan(0)
+  rows.splice(at, 1, ...held.map((row) => ` ┃ ${row}`))
+  return rows.join('\n')
+}
 const read = (name: string) => legacyScreen('agy', fixture(name))
 const asked = (name: string) => {
   const { question } = read(name)
@@ -32,6 +39,20 @@ describe('an agy whose sub-agent waits for a permission', () => {
   it('a key the card broke over its rows leaves no part of it in the words', () => {
     expect(fixture('permission-key-60x30')).toContain('sk-ant-api03-')
     expect(asked('permission-key-60x30').question).toBe('self: Reader needs approval for Bash: curl -H …')
+  })
+
+  // Made from the capture: agy starts a run longer than a row on a row of its own, and breaks it at the row's end.
+  const HEX = '3f9a1c7e5b2d8f60'.repeat(8), AWS = 'k9Fz2QwL7bXt4RmV8cHs' + '3NdJ/yGp1TuA5eKo0ZiB'
+  it.each([
+    ['its scheme word alone on the row above', HEX, ['curl -H Bearer', HEX.slice(0, 104), `${HEX.slice(104)} https://example.com`]],
+    ['the same over three rows', HEX, ['curl -H Bearer', HEX.slice(0, 56), HEX.slice(56, 112), `${HEX.slice(112)} https://example.com`]],
+    ['its end at a row\'s end, and the next word after it', AWS, [`AWS_SECRET_ACCESS_KEY=${AWS.slice(0, 20)}`, AWS.slice(20), 'aws s3 ls']],
+  ])('a key with %s: no part of it shows', (_where, key, held) => {
+    const card = redrawn(fixture('permission-110x32'), held)
+    const { question } = legacyScreen('agy', card)
+    const words = question?.kind === 'question' ? question.question : ''
+    expect(words).toContain('self: Reader needs approval for Bash: ')
+    expect(Array.from({ length: key.length - 7 }, (_, at) => key.slice(at, at + 8)).filter((part) => words.includes(part))).toEqual([])
   })
 
   it('a card that can\'t be read is told all the same', () => {

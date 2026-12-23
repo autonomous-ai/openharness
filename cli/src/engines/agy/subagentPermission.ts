@@ -77,14 +77,14 @@ function cardWords(lines: string[], top: number): string | null {
  */
 function joined(rows: string[]): string {
   for (let k = 0; k + 1 < rows.length; k++) {
-    // What the break may have cut: the next row's first run, and the rows after it while each is one run.
+    // With all the rows before it: what makes a run a key (`Bearer`) can be the row above. Looked at after each row the run
+    // may go on in, not only the last: the word after a key that ends at its row's end would hide it.
+    const before = rows.slice(0, k + 1).join(' ')
     let rest = ''
     for (const row of rows.slice(k + 1)) {
       rest += /^\S+/.exec(row)![0]
+      if (maskSecrets(before + rest).text !== maskSecrets(before).text + maskSecrets(rest).text) return `${before.replace(/\S+$/, '').trimEnd()} …`
       if (/\s/.test(row)) break
-    }
-    if (maskSecrets(rows[k] + rest).text !== maskSecrets(rows[k]).text + maskSecrets(rest).text) {
-      return [...rows.slice(0, k), rows[k].slice(0, rows[k].search(/\S+$/))].join(' ').trimEnd() + ' …'
     }
   }
   return rows.join(' ')
