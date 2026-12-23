@@ -9,7 +9,7 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
 1. The card shows the command whole, as the engine draws it, line breaks kept.
 2. When the card can't be sure it holds the whole command, it says so first: `Not the whole command: …`. Every row that approves is answered on the computer only, and the declining row stays free. The "always allow" rows are approving rows too.
 3. The same on the dial, the Desktop and the phone. On the phone a long command is whole and scrolls, with the answers in reach. On the Desktop the bell's line reads the command ("Not the whole command" first when it isn't) and leads to the pane, where the engine shows its own prompt.
-4. On the dial, which holds 255 bytes (the round dial's `prompt[256]`), the command stands alone, with no "Approve Bash command: " in front. A command longer than that is sent cut, and the dial offers its approving rows as "Yes (in the app)": the dial can't show it, but the phone and the Desktop can. The daemon refuses that dial's yes to such a card, a spoken yes too; the phone's and the Desktop's yes still work.
+4. On the dial, which holds 255 bytes (the round dial's `prompt[256]`), the command follows `Allow: `, with no "Approve Bash command: " in front. A command longer than that is sent cut, and the dial offers its approving rows as "Yes (in the app)": the dial can't show it, but the phone and the Desktop can. The daemon refuses that dial's yes to such a card, a spoken yes too; the phone's and the Desktop's yes still work.
 5. Two reasons, two words: "answer on the computer" when Harness can't be sure it has the whole command; "Yes (in the app)" when only the dial is too small.
 6. The model's description never stands where the command should, and is left out everywhere.
 7. Edits, plans and other tools' prompts read as today.
@@ -39,7 +39,7 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   - From the hook, it is masked on the whole string, so a key can't break over rows.
   - From the screen, rows are masked as `maskPaneView` masks a wrapped label: a key broken at the edge shows no part (#6056's tests).
   - `maskPaneView`'s test for a cut title (`TITLE_CUT`) becomes the card's own `whole`.
-- **The dial:** 255 bytes, the command alone. One that doesn't fit is sent cut, ending `…`, its approving rows labelled "Yes (in the app)". The daemon refuses that dial's approving answer to that card, typed or spoken, and takes the same answer from the phone or the Desktop. (Where the dial's frame is built and its answer arrives: in the plan.)
+- **The dial:** 255 bytes, `Allow: ` and the command. One that doesn't fit is sent cut, ending `…`, its approving rows labelled "Yes (in the app)". The daemon refuses that dial's approving answer to that card, typed or spoken, and takes the same answer from the phone or the Desktop. (Where the dial's frame is built and its answer arrives: in the plan.)
 - **The dial's share:** counted on recorded commands, how many don't fit 255 bytes. The PO has the number: 23% fit with the first plan, 45% with these points.
 
 ## Red first (from the captures)

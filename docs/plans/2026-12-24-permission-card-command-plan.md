@@ -32,7 +32,7 @@ Design: `2026-12-23-permission-card-command-design.md`. Each task starts with a 
      - Two waits that fit.
      - A hook from another dialog.
 6. **The dial** (`services/devices.ts` and `cable/`, not the core).
-   - The question it gets is `permission.command` alone, not the card's line.
+   - The question it gets is `Allow: ` and `permission.command` (the PO, #6063): what is asked, then the command, not the card's line.
    - Over 255 bytes, or holding letters the dial can't draw: sent cut, ending `…`, its approving rows labelled `Yes (in the app)`.
    - That dial's approving answer to that card, picked or spoken, is refused where the dial's answer arrives (`cable` answer path), with a line naming the refusal and not the words. The same answer from the phone or the Desktop still goes through.
    - Red first: a cable session spec with a 300-byte command, its yes refused and its No taken; a 200-byte one answered from the dial.
