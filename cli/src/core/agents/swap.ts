@@ -26,6 +26,8 @@ import { paneReadIdentity } from '../transcripts/readIdentity.js'
 import { transcriptSize, type RelaunchMarks } from '../transcripts/relaunch.js'
 import { isOtherEngine, keepsStore } from '../../engines/otherEngines.js'
 import { accountHome } from '../../lib/accountHome.js'
+import { keptArgs, type RestartAnswer } from '../../engines/worker/restartProtocol.js'
+import type { LaunchOverrides } from '../../lib/launchOverrides.js'
 
 export interface PaneSwapDeps {
   restartJobs?: AgentRestartCoordinator
@@ -39,9 +41,11 @@ export interface PaneSwapDeps {
   stopBackgroundJob?: ClearBackgroundJob
   /** Where a new engine's writing begins in its conversation, for the attach that follows (core/transcripts/relaunch.ts). */
   relaunchMarks?: Pick<RelaunchMarks, 'note'>
+  /** What the conversation runs now, read from its own file once its old engine has stopped (core/agents/launch.ts). */
+  askRunning: (session: RegisteredSession, launch: Pick<LaunchOverrides, 'gridLaunchRecord'>) => Promise<RestartAnswer | null>
 }
 
-export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
+export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedConversation, stopNative, stopBackgroundJob, relaunchMarks, askRunning, restartJobs = new AgentRestartCoordinator() }: PaneSwapDeps) {
   /**
    * The dependencies a pane-process swap needs, for both callers that do one.
    *
@@ -64,7 +68,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     launch: { native?: import('../../engines/nativeLaunch.js').NativeLaunch; env?: Record<string, string>; extraArgs?: readonly string[]; ownerArgs?: readonly string[]; clearEnv?: readonly string[]
       /** Names the respawn takes out of what the pane was created with, on a backend with no `clearEnv()` of its own
        *  (the pty host): a retarget home's grid variables. */
-      clearPaneEnv?: readonly string[] } = {},
+      clearPaneEnv?: readonly string[] } & Pick<LaunchOverrides, 'gridLaunchRecord'> = {},
     /** The mode this swap may actually ask for — the row's own, unless the engine on disk has since
      *  stopped taking its flag and the caller dropped it (`dropPermissionFlagIfUnsupported`). */
     permissionMode: string | null = session.permissionMode ?? null,
@@ -88,6 +92,9 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     const stopped = into ? { ...target, processIdentity: into.process && { ...into.process } } : target
     const reopened = into?.row ?? session
     const heldToken = launch.native?.token
+    /** What the conversation ran when its engine stopped, in place of the launch's own model and effort words (#6038). */
+    let kept: RestartAnswer | null = null
+    const extraArgs = () => keptArgs(session.engine, launch.extraArgs ?? [], kept)
     const identity = paneReadIdentity(target)
     const ownsOriginal = () => current?.() !== false && sameRestartTarget(target)
       && paneReadIdentity(byAgent(target.agentId)) === identity
@@ -100,7 +107,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       // Plan or Accept edits would come back as Ask without it.
       ...(permissionMode ? { permissionMode } : {}),
       ...(session.cwd ? { cwd: session.cwd } : {}),
-      ...(launch.extraArgs?.length ? { extraArgs: launch.extraArgs } : {}),
+      ...(extraArgs().length ? { extraArgs: extraArgs() } : {}),
       // The owner's own words, which the argv builder puts last (engineLaunch.ts `ownerArgs`).
       ...(launch.ownerArgs?.length ? { ownerArgs: launch.ownerArgs } : {}),
       // A pane swap onto a grid has to clear the same vendor credentials a fresh create does, for the
@@ -118,7 +125,12 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     return {
       ...(current ? { isCurrent: current } : {}),
       // The history is replaced only while the swap holds, as `restartAgent` judges it (`isCurrent`).
-      prepareResume: async () => { await prepareSessionResume(reopened, () => current?.() !== false) },
+      // Then what it runs is read from that file, which no engine writes now: the relaunch passes it, whatever its account
+      // saves (#6038). A read that fails or passes its wait passes nothing, and the restart goes on.
+      prepareResume: async () => {
+        await prepareSessionResume(reopened, () => current?.() !== false)
+        kept = await askRunning(reopened, launch)
+      },
       // The conversation the swap meant to reopen: the one a fallback to a fresh start leaves behind.
       keepAbandoned: () => keepAbandonedConversation(session),
       // Only a backend that can refuse is asked (tmux, too old for `-e`); the pty host takes any environment.
