@@ -4,10 +4,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/app_shell.dart';
 import 'package:harness/logging/app_log.dart';
 import 'package:harness/screens/swarm_menu_bus.dart';
 import 'package:harness/shared/theme/app_theme.dart';
+import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/terminal/terminal_viewport.dart';
 import 'package:harness/widgets/in_window_menu_bar.dart';
@@ -353,6 +356,59 @@ void main() {
       await tapRow(tester, 'menu-bar-copy');
       expect(view.controller!.selection, isNotNull);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    /// The Mac's menu bar choosing Edit ▸ Copy: whether the app took it.
+    Future<bool?> macMenuCopy(WidgetTester tester) async {
+      final answer = Completer<bool?>();
+      const codec = StandardMethodCodec();
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'harness/app_menu',
+        codec.encodeMethodCall(const MethodCall('copy')),
+        (reply) => answer.complete(codec.decodeEnvelope(reply!) as bool?),
+      );
+      await tester.pump();
+      return answer.future;
+    }
+
+    testWidgets('on a Mac the menu bar\'s Copy is the pane\'s copy', (
+      tester,
+    ) async {
+      final app = createApp()..status = AppStatus.authenticated;
+      addTearDown(app.dispose);
+      final session = liveSession('a0', [], engine: 'claude');
+      addTearDown(session.dispose);
+      session.terminal.write(answer);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appStateProvider.overrideWithValue(app)],
+          child: HarnessApp(
+            authenticatedScreen: (app) => Scaffold(
+              body: TerminalPanel(
+                notifier: app,
+                session: session,
+                focused: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final view = tester.widget<TerminalView>(find.byType(TerminalView));
+      view.focusNode!.requestFocus();
+      choose(tester, 0, 0, 12, 1);
+      await tester.pump();
+      expect(await macMenuCopy(tester), isTrue);
+      expect(clipboard.text, '- one\n  - two');
+      expect(view.controller!.selection, isNull);
+
+      // Out of a terminal pane it is AppKit's own copy, a text field's.
+      view.focusNode!.unfocus();
+      await tester.pump();
+      clipboard.text = 'before';
+      expect(await macMenuCopy(tester), isFalse);
+      expect(clipboard.text, 'before');
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 }
 
