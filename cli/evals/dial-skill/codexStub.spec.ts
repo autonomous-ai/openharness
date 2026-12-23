@@ -174,7 +174,7 @@ const PATHS = ['/v1/models', '/api/codex/accounts/check', '/api/codex/settings/u
 const NOT_ASKED = [
   'POST /codex/analytics-events/events', 'POST /api/codex/ps/mcp', 'GET /ps/plugins/installed', 'GET /api/codex/usage', 'POST /v1/agent/register', 'GET /v1/responses',
   'POST /api/codex/usage/thread-estimates/query', 'POST /v1/alpha/notes/v2/thread_hint', 'GET /accounts/verified_access', 'GET /wham/security-setup',
-  'POST /accounts/switch-workspace-token', 'POST /wham/remote/control/server/enroll',
+  'POST /accounts/switch-workspace-token', 'POST /wham/remote/control/server/enroll', 'POST /api/codex/statsig/bootstrap',
 ]
 
 type Shape = (value: unknown) => boolean

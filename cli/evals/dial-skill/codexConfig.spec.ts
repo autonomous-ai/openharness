@@ -91,6 +91,7 @@ const CONFIG = {
   features: {
     apps: false, plugins: false, remote_plugin: false, daemon_auto_start: false, browser_use: false, browser_use_external: false, computer_use: false,
     image_generation: false, in_app_browser: false, shell_snapshot: false, skill_mcp_dependency_install: false, tool_suggest: false, secret_auth_storage: false,
+    statsig_gates: false,
   },
   shell_environment_policy: { inherit: 'all', exclude: ['*PROXY*', '*proxy*', 'CODEX_REFRESH_TOKEN_URL_OVERRIDE', 'GIT_DIR', 'GIT_WORK_TREE'] },
   permissions: {

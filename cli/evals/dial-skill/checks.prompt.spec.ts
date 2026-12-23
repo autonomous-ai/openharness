@@ -758,7 +758,7 @@ describe('run', () => {
       cli_auth_credentials_store: 'file', mcp_oauth_credentials_store: 'file', check_for_update_on_startup: false, analytics: { enabled: false },
       features: { ...Object.fromEntries(STOCK_OFF.map((name) => [name, false])), secret_auth_storage: false },
     })
-    expect([...STOCK_OFF].sort()).toEqual(['apps', 'daemon_auto_start', 'plugins', 'remote_plugin', 'shell_snapshot'])
+    expect([...STOCK_OFF].sort()).toEqual(['apps', 'daemon_auto_start', 'plugins', 'remote_plugin', 'shell_snapshot', 'statsig_gates'])
   })
 
   it("every credential store is kept as the eval's own config keeps it", async () => {
