@@ -216,12 +216,11 @@ describe('the core under pressure', () => {
   it('a storm of hooks: every one is answered, and the daemon answers clients through it', async () => {
     const d = await fresh()
     const client = await LocalClient.connect(d)
-    const token = d.hookCredential()
-    const post = (i: number) => fetch(`http://127.0.0.1:${d.port}/api/hook/session-start`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-harness-hook-token': token },
-      body: JSON.stringify({ engine: i % 2 ? 'claude' : 'codex', sessionId: `storm-${i}`, tmuxPane: `%${1000 + i}`, cwd: '/nowhere', callerPid: 1 }),
-    }).then((response) => response.status).catch(() => 0)
+    // Over the daemon's socket, as real hooks post (hook/notify.mjs hookRoute). Over TCP each post would start an lsof to
+    // learn who is calling (lib/peerAccount.ts): 300 at once on a busy Mac outran its limit and were answered 503. The
+    // TCP door is checked with a few posts in robustness.e2e.ts.
+    const post = (i: number) => d.hookOverSocket('/api/hook/session-start',
+      { engine: i % 2 ? 'claude' : 'codex', sessionId: `storm-${i}`, tmuxPane: `%${1000 + i}`, cwd: '/nowhere', callerPid: 1 })
     const storm = Promise.all(Array.from({ length: 300 }, (_, i) => post(i)))
     const startedAt = Date.now()
     expect(Array.isArray((await client.request('agents_list', {}, 15_000)).agents)).toBe(true)
