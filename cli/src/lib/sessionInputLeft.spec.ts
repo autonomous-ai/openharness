@@ -160,7 +160,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.look.mockResolvedValueOnce({ end })
     t.controller.submit('s1', 'first', undefined, receipt)
     await pass(1_000)
-    expect(receipt).toHaveBeenCalledWith(outcome)
+    expect(receipt).toHaveBeenCalledWith(outcome, ...(said ? [said] : []))
     expect(t.told()).toEqual([waits, ...(said ? [said] : [])])
     t.controller.submit('s1', 'second')
     await pass(0)
@@ -207,7 +207,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(1_500)
     refused = true
     await pass(1_000)
-    expect(receipt).toHaveBeenLastCalledWith('held')
+    expect(receipt).toHaveBeenLastCalledWith('held', 'This harness is held until the daemon restarts.')
     expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'd1', state: 'rejected', reason: 'enter_withheld' })
     refused = false
     const b = setup({ moveGate }), behind = vi.fn()
@@ -216,7 +216,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(1_500)
     refused = true
     await pass(1_000)
-    expect(behind).toHaveBeenLastCalledWith('held')
+    expect(behind).toHaveBeenLastCalledWith('held', 'This harness is held until the daemon restarts.')
     t.controller.forget('s1'); b.controller.forget('s1')
   })
 
