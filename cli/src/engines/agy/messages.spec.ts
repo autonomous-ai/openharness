@@ -215,6 +215,31 @@ describe('what became of a message to agy', () => {
     expect(t.told).toEqual([])
   })
 
+  // The person's own status line hides whether agy is idle, so the pane is looked at for 0.3 s after the Enter. A real one begins
+  // the turn 0.1 s after it, and a turn not seen left the message awaited for as long as it ran: no question in it could be answered.
+  it.each(['app', 'team'] as const)('%s: a turn that begins while the pane is looked at for a key is its own, and nothing awaits it', async (from) => {
+    const a = agy('idle-custom-statusline-90x20', WORKING)
+    a.input.onTurnEnded('h1')
+    a[from](SHORT)
+    await pass(100)
+    a.input.onTurnStarted('h1', SHORT)
+    await pass(1_000)
+    expect(from === 'team' ? a.heard() : a.t.said).toEqual(from === 'team' ? ['queued', 'delivered', 'started'] : ['started'])
+    expect(a.input.acquireControl('h1', { forAnswer: true })).not.toBeNull()
+    expect(a.t).toMatchObject({ pane: [SHORT, 'Enter'], told: [] })
+  })
+
+  it.each(['app', 'team'] as const)('%s: a Stop while the pane is looked at for a key ends the wait for its turn: its words are never sent behind it', async (from) => {
+    // agy may put them back in its box.
+    const a = agy(WORKING, WORKING, 'draft-42x18')
+    a[from]('half a thought')
+    await pass(50)
+    a.input.cancel('h1')
+    await pass(LONG)
+    expect(a.t).toMatchObject({ pane: ['half a thought', 'Enter', 'C-c'], told: [] })
+    expect(from === 'team' ? a.heard() : a.t.said).toEqual(from === 'team' ? ['queued', 'unknown cancelled_after_paste'] : ['cancelled'])
+  })
+
   it('still in agy\'s box after its Enters, it was not taken: the person is told once, and the next message sends it first', async () => {
     const { t, input, app } = agy('idle-first-42x18', 'draft-42x18')
     input.onTurnEnded('h1')

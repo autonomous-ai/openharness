@@ -3829,6 +3829,53 @@ describe('what became of a person\'s message, for its measurement', () => {
     controller.forget('s1')
   })
 
+  // The write goes on past its Enter, for the key that may follow it (core/input.ts).
+  it('started by a turn of its own that begins while it is written, which nothing awaits then', async () => {
+    const { controller, inject, onSubmitted, said, receipt } = setup()
+    inject.mockImplementation(async () => { controller.onTurnStarted('s1', 'hello\n'); return true })
+    controller.submit('s1', 'hello', undefined, receipt)
+    await vi.waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1))
+    expect(said).toEqual(['started'])
+    expect(controller.awaitingConfirmation('s1')).toBe(false)
+    // The same text again awaits a turn of its own: that one began before it was typed, and another's says nothing of it.
+    for (const [sent, began] of [[2, null], [3, 'something else']] as const) {
+      controller.onTurnEnded('s1')
+      inject.mockImplementation(async () => { if (began) controller.onTurnStarted('s1', began); return true })
+      controller.submit('s1', 'hello')
+      await vi.waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(sent))
+      expect(controller.awaitingConfirmation('s1')).toBe(true)
+    }
+    controller.forget('s1')
+  })
+
+  it('a turn that begins while it is written is the message\'s typed before it, when that one awaited it', async () => {
+    const { controller, inject, onSubmitted, receipt, said } = setup()
+    const later: string[] = []
+    controller.submit('s1', 'continue', undefined, receipt)
+    await vi.waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1))
+    inject.mockImplementation(async () => { controller.onTurnStarted('s1', 'continue'); return true })
+    controller.submit('s1', 'continue', undefined, (outcome) => { later.push(outcome) })
+    await vi.waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(2))
+    expect(said).toEqual(['started'])
+    expect(later).toEqual([])
+    expect(controller.awaitingConfirmation('s1')).toBe(true)
+    controller.forget('s1')
+  })
+
+  it('cancelled by a Stop while it is written, which the next message knows nothing of', async () => {
+    const { controller, inject, onSubmitted, said, receipt } = setup()
+    inject.mockImplementationOnce(async () => controller.cancelConfirmed('s1'))
+    controller.submit('s1', 'hello', undefined, receipt)
+    await vi.waitFor(() => expect(said).toEqual(['cancelled']))
+    expect(controller.awaitingConfirmation('s1')).toBe(false)
+    expect(onSubmitted).not.toHaveBeenCalled()
+    await new Promise((settle) => setTimeout(settle, 0))
+    controller.submit('s1', 'hello again')
+    await vi.waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1))
+    expect(controller.awaitingConfirmation('s1')).toBe(true)
+    controller.forget('s1')
+  })
+
   it('a turn that is not the one typed leaves it unknown', async () => {
     const { controller, onSubmitted, said, receipt } = setup({ getSession: () => session('commandcode') })
     controller.submit('s1', 'hello', undefined, receipt)
