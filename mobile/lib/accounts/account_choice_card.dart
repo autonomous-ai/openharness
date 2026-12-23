@@ -235,6 +235,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         SwitchWhy.otherCopy ||
         SwitchWhy.historyApart ||
         SwitchWhy.paused ||
+        SwitchWhy.homeUnknown ||
         SwitchWhy.unsure => [leave],
         SwitchWhy.homeUnknown => [restart, leave],
         _ => [?go, leave],

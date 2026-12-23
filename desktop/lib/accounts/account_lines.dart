@@ -186,6 +186,9 @@ const kRemoveLine =
 
 const kAccountRemoved = 'That account was removed.';
 
+/// A sign-in into a new account as a login another added account has: that folder is taken away (#5899).
+const kAccountAlreadyAdded = 'This account is already added.';
+
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
 /// Of an account's name, in code points, as the computer counts them (cli/src/accounts/shared.ts `isName`).

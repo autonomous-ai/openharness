@@ -44,6 +44,7 @@ import { createStopWatch } from '../accounts/watch.js'
 import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
+import { whetherAnothers } from '../lib/addingAccount.js'
 import { errorKind } from '../lib/log.js'
 import { loginShellAnswers } from '../lib/loginShellEnv.js'
 import { tellLimits } from './devicesLimits.js'
@@ -103,9 +104,12 @@ interface Seen { identity: Identity; windows: UsageWindow[]; read?: boolean }
 
 /** [deps]: the real ones unless given. */
 export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): ServiceRequests {
+  // A `codex login status` of an identity's or a folder's look that Harness ended past its bound (lib/engineAccount.ts,
+  // #5995), by name alone.
+  const statusEndedByHarness = (): void => { core.count?.('account_status_codex_ended_by_harness') }
   const {
     now = Date.now, home = accountHome(), door = createCoreDoor(), env = launchEnv, shellAnswers = loginShellAnswers,
-    identities = createIdentities({ readText: settingsThere, env }),
+    identities = createIdentities({ readText: settingsThere, env, statusEndedByHarness }),
     rows = async () => core.agents.all(), connected = Promise.resolve(), reconnected = () => {},
     local = () => openDaemon(whereFor(undefined)),
     tellDials = () => tellLimits(core.dataDir), background = backgroundOf,
@@ -128,7 +132,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const folders = createFolders({
     store, door, identities, dataDir: core.dataDir, env, shellAnswers, home,
     addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
-    removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) },
+    removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) }, statusEndedByHarness,
   })
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
@@ -137,6 +141,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       seen.delete(id)
     },
     keep: store.added,
+  })
+  // A sign-in into a new account's folder whose login another added account has is not kept: two added accounts of one
+  // login leave a switch between them nowhere to go (#5899). One with System default's login is kept.
+  whetherAnothers(async (folder) => {
+    await store.look()
+    const account = all().find((each) => each.adding && each.home === folder)
+    if (!account) return false
+    const identity = await identities.read(account, true)
+    if (identity.state !== 'in') return false
+    const twin = store.list(account.engine).some((other) => other.id !== account.id && other.home !== null && !other.adding && whose(other) === identity.key)
+    if (twin) void folders.takeTwin(account.id)
+    return twin
   })
   const exchange = createExchange({
     store, machines, linked, open, now, signedIn: async () => { store.requireRead(); return ENGINES.flatMap(signedIn) },
@@ -247,8 +263,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     onRead: events.read, onStop: (found, row) => events.stopped(found, row, () => stopped(found, row)), onAsked: choices.asked, log,
   })
 
-  /** Who is signed in to the account [id]. What its engine said stands for a minute (accounts/identity.ts), and its folder
-   *  can go in that time: then the look says so, here as for a new agent's start ([newAgents]). */
+  /** Who is signed in to the account [id]. What its engine said stands for a minute, an unknown up to half an hour
+   *  (accounts/identity.ts), and its folder can go in that time: then the look says so, here as for a new agent's start
+   *  ([newAgents]). */
   const identityOf = (id: string): Identity =>
     store.isThere(id) ? seen.get(id)?.identity ?? { state: 'unknown' } : { state: 'missing' }
 

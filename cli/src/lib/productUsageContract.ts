@@ -307,10 +307,15 @@ export const PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS = [
   'account_add_codex_ok', 'account_add_codex_too_many', 'account_add_codex_failed',
   'account_sign_in_claude_done', 'account_sign_in_claude_failed', 'account_sign_in_claude_refused',
   'account_sign_in_claude_expired', 'account_sign_in_claude_cancelled', 'account_sign_in_claude_not_started',
+  'account_sign_in_claude_already_added',
   'account_sign_in_codex_done', 'account_sign_in_codex_failed', 'account_sign_in_codex_refused',
   'account_sign_in_codex_expired', 'account_sign_in_codex_cancelled', 'account_sign_in_codex_not_started',
+  'account_sign_in_codex_already_added',
   'account_remove_claude_ok', 'account_remove_claude_in_use', 'account_remove_claude_failed',
   'account_remove_codex_ok', 'account_remove_codex_in_use', 'account_remove_codex_failed'] as const
+/** A Codex status run Harness ended (#5995): a `codex login status` still running a minute after its answer, counted once
+ * as it ends, by the process that ran it. Claude Code's is never ended. Never a pid, an id, a name, an email or a path. */
+export const PRODUCT_USAGE_ACCOUNT_STATUS_METRICS = ['account_status_codex_ended_by_harness'] as const
 /** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
  * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
 export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const
@@ -359,6 +364,7 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_CLONE_METRICS,
   ...PRODUCT_USAGE_ACCOUNT_METRICS,
   ...PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS,
+  ...PRODUCT_USAGE_ACCOUNT_STATUS_METRICS,
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',
