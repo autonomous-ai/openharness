@@ -1,6 +1,6 @@
 import { stoppedGoal } from './stoppedGoal.js'
-import { activity, messagesWaiting } from './activity.js'
-import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
+import { activity, backgroundCommands, messagesWaiting } from './activity.js'
+import type { EngineScreen, PaneTakeover, PaneView, ScreenReading } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
@@ -27,6 +27,11 @@ export function inspectRuntimePane(capture: string) {
   return pane.idle && startingUp(paneLines(capture)) ? { ...pane, idle: false } : pane
 }
 export const paneModal = (capture: string) => readModal('codex', capture, takeover)
+// What a Stop reads of the commands left running (#6069).
+function background(capture: string): Pick<ScreenReading, 'background' | 'ownCommand'> {
+  const found = backgroundCommands(capture)
+  return found ? { background: found.count, ...(found.own && { ownCommand: true as const }) } : {}
+}
 export const screen: EngineScreen = {
   inspect(capture) {
     const pane = inspectRuntimePane(capture)
@@ -42,6 +47,7 @@ export const screen: EngineScreen = {
         composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
       ...(queued && { queued }),
       ...(messagesWaiting(capture) && { waiting: true as const }),
+      ...background(capture),
     }
   },
 }

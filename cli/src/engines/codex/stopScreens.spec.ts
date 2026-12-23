@@ -34,3 +34,20 @@ describe.each(['0.175.0', '0.180.0'])('Codex %s, as its Stop reads it', (version
     expect(screen.inspect(idle.join('\n')).waiting).toBeUndefined()
   })
 })
+
+// What a Stop leaves running (#6069): Codex counts the command its turn waits on among its background terminals, an
+// earlier turn's left running as well, and its Stop leaves the count as it was.
+describe.each(['0.175.0', '0.180.0'])('Codex %s, the commands its Stop leaves running', (version) => {
+  it.each([
+    ['working-command', { background: 1, ownCommand: true }],
+    ['working-command-earlier-left', { background: 2 }],
+    ['interrupted-command-left', { background: 1 }],
+    ['interrupted-earlier-left', { background: 2 }],
+    ['words-in-box-working', { background: 1, ownCommand: true }],
+    ['message-waiting', { background: 1, ownCommand: true }],
+    ['working-answer', {}], ['idle', {}], ['approval', {}], ['question', {}],
+  ] as const)('%s', (name, left) => {
+    const r = screen.inspect(readFileSync(new URL(`./__fixtures__/stop-${name}-${version}-80x24.txt`, import.meta.url), 'utf8'))
+    expect({ background: r.background, ownCommand: r.ownCommand }).toEqual({ background: undefined, ownCommand: undefined, ...left })
+  })
+})

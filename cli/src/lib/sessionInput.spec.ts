@@ -3646,16 +3646,89 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.keys).toEqual(['Escape'])
     })
 
+    // The screens a Stop reads one after another, the last kept; what the app types of the engine's own commands.
+    const reads = (screens: string[], over: Partial<SessionInputDeps> = {}) => {
+      const keys: string[] = [], commands: string[] = [], onError = vi.fn()
+      let read = 0
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return true },
+        injectCommand: async (_id, line) => { commands.push(line); return true },
+        capture: async () => screens[Math.min(read++, screens.length - 1)], onError, ...over })
+      return { controller, keys, commands, onError }
+    }
+    const withCount = (name: string, count: number) => screen(name).replace(/1 background terminal running/g, `${count} background terminals running`)
+    const left = {
+      others: 'Codex stopped, but its command still runs. Send /stop to end it and everything else it runs in the background.',
+      unsent: 'Codex stopped, but its command still runs and its prompt has unsent text. Clear that in its terminal, then send /stop.',
+      both: 'Codex stopped, but its command still runs and its prompt has unsent text. Clear that in its terminal, then send /stop. It ends everything Codex runs in the background.',
+    }
+
+    // Esc ends the turn and leaves its command running; /stop in the empty box ends it, an earlier turn's as well.
+    it('sends /stop once its Esc left only the command its turn waited on, the box empty and nothing asked', async () => {
+      const t = reads([screen('working-command'), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.commands).toEqual(['/stop'])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it('sends no /stop, and says what still runs, when a command from before the turn runs too', async () => {
+      const t = reads([screen('working-command-earlier-left'), screen('interrupted-earlier-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.commands).toEqual([])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', left.others)
+    })
+
+    it('sends no /stop over the person\'s words in the box, and says to clear them first', async () => {
+      const t = reads([screen('words-in-box-working'), screen('words-in-box-interrupted')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.commands).toEqual([])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', left.unsent)
+    })
+
+    it('says both with words in the box and a command from before the turn', async () => {
+      const t = reads([withCount('words-in-box-working', 2), withCount('words-in-box-interrupted', 2)])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.commands).toEqual([])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', left.both)
+    })
+
+    it('reads the screen again right before /stop, and sends none once another command runs', async () => {
+      const t = reads([screen('working-command'), screen('interrupted-command-left'), screen('interrupted-earlier-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.commands).toEqual([])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', left.others)
+    })
+
+    it('sends /stop once for a Stop pressed twice', async () => {
+      const t = reads([screen('working-command'), screen('interrupted-command-left')])
+      await Promise.all([t.controller.cancelConfirmed('s1'), t.controller.cancelConfirmed('s1')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(false)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.commands).toEqual(['/stop'])
+    })
+
+    // A message put back in the box is the person's: no /stop types behind it (#6057 says what waits there).
+    it('sends no /stop after the Ctrl-C that put a waiting message back in the box', async () => {
+      const t = reads([screen('message-waiting'), screen('words-in-box-interrupted')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.commands).toEqual([])
+    })
+
     afterEach(() => vi.useRealTimers())
     // A pane read as the app reads it now, on the test's clock: [shown] gives the screen for the time since the test began.
-    const reading = (shown: (ms: number) => string | null, over: Partial<SessionInputDeps> = {}) => {
+    // [shown] is given the keys pressed so far too, as Codex draws its turn ended once its Stop's key goes in.
+    const reading = (shown: (ms: number, keys: readonly string[]) => string | null, over: Partial<SessionInputDeps> = {}) => {
       vi.useFakeTimers()
       const keys: string[] = [], typed: string[] = [], onError = vi.fn(), begun = Date.now()
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
         getSession: () => session('codex'), validateRuntime: async () => true,
         inject: async (_id, text) => { typed.push(text); return true },
         sendKey: async (_id, key, allowed) => { if (allowed && !allowed()) return false; keys.push(key); typed.push(key); return true },
-        capture: async () => shown(Date.now() - begun), onError, ...over })
+        capture: async () => shown(Date.now() - begun, keys), onError, ...over })
       const sent = async (text: string) => {
         controller.submit('s1', text)
         await vi.advanceTimersByTimeAsync(1)
@@ -3683,7 +3756,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     // Just sent, Codex has not drawn its turn yet: idle then means not started, not over.
     it('reads again a moment when a message awaits its turn, and presses Esc once the turn shows', async () => {
-      const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'))
+      const t = reading((ms, keys) => keys.length ? screen('idle') : ms < 600 ? screen('idle') : screen('working-command'))
       await t.sent('hello')
       expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(true)
       expect(t.keys).toEqual(['Escape'])
@@ -3692,7 +3765,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     it('reads again while a message is still being typed, its Enter not yet back', async () => {
       let typing!: () => void
-      const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'), {
+      const t = reading((ms, keys) => keys.length ? screen('idle') : ms < 600 ? screen('idle') : screen('working-command'), {
         inject: () => new Promise<boolean>((resolve) => { typing = () => resolve(true) }) })
       t.controller.submit('s1', 'hello')
       await vi.advanceTimersByTimeAsync(1)
@@ -3753,8 +3826,85 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
+    it('says Codex didn\'t stop, and settles nothing, while the screen still shows its turn after the key', async () => {
+      const t = reading(() => screen('working-command'))
+      await t.sent('hello')
+      t.controller.setTurnOpen('s1', true)
+      t.controller.cancel('s1')
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Codex didn't stop. Press Esc in its terminal.")
+      expect(t.controller.awaitingConfirmation('s1')).toBe(true)
+      t.controller.forget('s1')
+    })
+
+    // Builder12, on part 1: a message whose turn shows only after the Stop's start time would run, the Stop said and done.
+    describe('a turn that shows after its Stop pressed nothing', () => {
+      const late = (shown: () => string) => {
+        const restop = vi.fn()
+        const t = reading(shown, { restop })
+        return { ...t, restop }
+      }
+      const stoppedEarly = async (t: ReturnType<typeof late>) => {
+        await t.sent('hello')
+        expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(false)
+        expect(t.keys).toEqual([])
+      }
+
+      it('is stopped when it is that very message\'s turn, within the late time', async () => {
+        const t = late(() => screen('idle'))
+        await stoppedEarly(t)
+        await vi.advanceTimersByTimeAsync(20_000)
+        t.controller.onTurnStarted('s1', 'hello')
+        expect(t.restop).toHaveBeenCalledExactlyOnceWith('s1')
+        t.controller.onTurnStarted('s1', 'hello')
+        expect(t.restop).toHaveBeenCalledOnce()
+        t.controller.forget('s1')
+      })
+
+      it('is let run after the late time, or when it is a turn of other words', async () => {
+        const t = late(() => screen('idle'))
+        await stoppedEarly(t)
+        t.controller.onTurnStarted('s1', 'something else')
+        t.controller.onTurnStarted('s1', 'hello')
+        const u = late(() => screen('idle'))
+        await stoppedEarly(u)
+        await vi.advanceTimersByTimeAsync(31_000)
+        u.controller.onTurnStarted('s1', 'hello')
+        expect(t.restop).not.toHaveBeenCalled()
+        expect(u.restop).not.toHaveBeenCalled()
+        t.controller.forget('s1'); u.controller.forget('s1')
+      })
+
+      it('is let run once the person sends anything after the Stop', async () => {
+        const t = late(() => screen('idle'))
+        await stoppedEarly(t)
+        t.controller.submit('s1', 'go on')
+        await vi.advanceTimersByTimeAsync(1)
+        t.controller.onTurnStarted('s1', 'hello')
+        expect(t.restop).not.toHaveBeenCalled()
+        t.controller.forget('s1')
+      })
+
+      it('presses nothing on it once the person\'s words are in the box', async () => {
+        let shown = screen('idle')
+        const t = late(() => shown)
+        t.restop.mockImplementation((id: string) => t.controller.cancel(id))
+        await stoppedEarly(t)
+        shown = screen('words-in-box-working')
+        t.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
+        expect(t.keys).toEqual([])
+        shown = screen('working-command')
+        t.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
+        expect(t.keys).toEqual([])
+        t.controller.forget('s1')
+      })
+    })
+
     it('types a message sent while it reads the screen after its key, and keeps it', async () => {
-      const t = reading((ms) => ms < 600 ? screen('idle') : screen('working-command'))
+      const t = reading((ms, keys) => keys.length ? screen('idle') : ms < 600 ? screen('idle') : screen('working-command'))
       await t.sent('first')
       const stopped = t.controller.cancelConfirmed('s1')
       await vi.advanceTimersByTimeAsync(100)

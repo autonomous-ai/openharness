@@ -35,6 +35,9 @@ type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Re
 
 export interface InputDeps {
   readScreen: ScreenReader
+  /** The app's own Stop of an agent, as the person's goes (core/turns/cancel.ts): for a turn that showed after a Stop
+   *  pressed nothing (#6069). */
+  restop?: (sessionId: string) => void
   /** Claude Code's and Codex's reading of a prompt typed into their pane, from their worker (core/engines/submissions.ts). */
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
@@ -250,6 +253,7 @@ export function sessionInputDeps(
     ...(lastTurn ? { readLastPrompt: async (session: RegisteredSession) => (await lastTurn(session.sessionId))?.userMessage ?? null } : {}),
     readScreen: deps.readScreen,
     submission: deps.submission,
+    ...(deps.restop ? { restop: deps.restop } : {}),
     getSession: (id) => resolve(id),
     onDelivery: (event) => {
       device()?.delivery(event)

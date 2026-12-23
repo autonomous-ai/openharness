@@ -28,6 +28,9 @@ export interface SubmissionPolicy {
  * key ends with the turn. A hold in [closes] takes the key for itself: pressed once for it, then the screen is read again.
  * While messages wait for the turn's next step (`waiting`), [waitingKey] in its place, which gives them back to the box;
  * with words in the box as well, where it would only clear them, nothing, and the person reads [unsentText].
+ * After the key the screen is read until it shows the turn ended; where it doesn't, the person reads [notStoppedText].
+ * Where only the command the turn waited on is left running, with an empty box and nothing asked, [endsBackground] ends
+ * it; any other left running, the person reads [leftRunning].
  */
 export interface StopPolicy {
   readonly key: 'Escape'
@@ -35,6 +38,13 @@ export interface StopPolicy {
   readonly unsentText: string
   readonly over: readonly MessageHold[]
   readonly closes: readonly MessageHold[]
+  /** What the person reads when the screen still shows the turn going on after the key. */
+  readonly notStoppedText: string
+  /** The engine's command that ends what it runs in the background, typed into its empty box. */
+  readonly endsBackground: string
+  /** What the person reads of a command left running that the app does not end: one from before the turn runs too
+   *  ([others]), the box holds their words ([unsent]), or both. */
+  readonly leftRunning: { readonly others: string, readonly unsent: string, readonly both: string }
 }
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */
