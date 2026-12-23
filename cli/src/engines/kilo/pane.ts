@@ -14,8 +14,8 @@ export function inspectKiloPane(capture: string): PaneInspection {
   const placeholder = PLACEHOLDER.exec(capture)
   const empty = placeholder && capture.includes(`\u001b[${placeholder[1]}m·`) ? capture.replace(placeholder[0], '') : capture
   const pane = inspectPane('opencode', empty)
-  const rows = capture.split('\n').map(stripAnsi)
-  const bottom = rows.findLastIndex((row) => /╹▀/.test(row))
-  const working = /\besc\b[^]*\binterrupt\b/.test(rows.slice(bottom + 1, bottom + 4).join('\n'))
+  const rows = capture.split('\n')
+  const bottom = rows.findLastIndex((row) => row.includes('╹'))
+  const working = /\besc\b[^]*\binterrupt\b/.test(stripAnsi(rows.slice(bottom + 1, bottom + 4).join('\n')))
   return { ...pane, idle: pane.idle && !working }
 }
