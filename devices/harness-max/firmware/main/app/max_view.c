@@ -794,9 +794,10 @@ static void chip_at(ht_scene_t *s, int x, int y, const char *text, max_state_t s
 }
 
 // An engine's pet in `scene`, centred on cx with its feet on `feet`, at zoom8 from `side` down until its ink is at
-// most `room` tall; with no pet, its 72 px logo or the Pro's default mark. Returns the ms until its next beat.
-static uint32_t pet_at(ht_scene_t *s, const char *engine, pod_scene_t scene, int cx, int feet, int side, int room,
-                       unsigned zoom8, uint32_t now_ms)
+// most `room` tall; with no pet, its 72 px logo or the Pro's default mark. `started`: when the scene began,
+// which times a scene that plays once (Talk's sending one) and ASK's "?" bubble. Returns the ms until its next beat.
+static uint32_t pet_from(ht_scene_t *s, const char *engine, pod_scene_t scene, int cx, int feet, int side, int room,
+                         unsigned zoom8, uint32_t now_ms, uint32_t started)
 {
     int ink = pod_pet_ink_h(engine, scene, side, zoom8);
     if (ink > room) {
@@ -806,9 +807,6 @@ static uint32_t pet_at(ht_scene_t *s, const char *engine, pod_scene_t scene, int
         while ((ink = pod_pet_ink_h(engine, scene, side, zoom8)) > room && side > 1) side--;
     }
     if (ink) {
-        // The player reads an age past int32 as 0, which would freeze the "?" bubble after 24.8 days up: the start
-        // keeps only the clock's top bit, so the age stays below 2^31 (and is the clock itself before then).
-        const uint32_t started = now_ms & 0x80000000u;
         pod_pet_draw_black(s, cx - side / 2, feet - ink / 2 - side / 2, side, engine, scene, now_ms, started, zoom8);   // the glass is black (#4912)
         return pod_pet_next_beat_ms(engine, scene, now_ms, started);
     }
@@ -817,6 +815,15 @@ static uint32_t pet_at(ht_scene_t *s, const char *engine, pod_scene_t scene, int
         pod_mark_default_big(s, cx - MARK / 2, feet - MARK, MARK, ht_rgb(GROUND));
     }
     return UINT32_MAX;
+}
+
+// pet_from for every scene but Talk's: its start is as good as boot. The player reads an age past int32 as 0, which would
+// freeze the "?" bubble after 24.8 days up: the start keeps only the clock's top bit, so the age stays below 2^31 (and is
+// the clock itself before then).
+static uint32_t pet_at(ht_scene_t *s, const char *engine, pod_scene_t scene, int cx, int feet, int side, int room,
+                       unsigned zoom8, uint32_t now_ms)
+{
+    return pet_from(s, engine, scene, cx, feet, side, room, zoom8, now_ms, now_ms & 0x80000000u);
 }
 
 // Cell i: its rail, pet, name, detail and chip, and its hit. Returns the ms until it next changes.
@@ -1207,8 +1214,10 @@ static uint32_t talk(ht_scene_t *s, const max_talk_t *t, uint32_t now_ms, max_hi
 {
     const bool sending = t->phase == MAX_TALK_SENDING;
     stage_light(s, &TALK_LIGHT);
-    uint32_t next = pet_at(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, STAGE_PET_X, STAGE_FEET,
-                           STAGE_PET_SIDE, STAGE_PET_ROOM, sending ? TALK_SEND_ZOOM8 : TALK_LISTEN_ZOOM8, now_ms);
+    // Sending plays once from the send, then holds its last pose; listening loops on the clock and reads no start.
+    uint32_t next = pet_from(s, t->engine, sending ? POD_SCENE_SEND : POD_SCENE_LISTEN, STAGE_PET_X, STAGE_FEET,
+                             STAGE_PET_SIDE, STAGE_PET_ROOM, sending ? TALK_SEND_ZOOM8 : TALK_LISTEN_ZOOM8, now_ms,
+                             t->sent_ms);
     header(s, t->host, t->name, RIGHT_X);
     centred(s, RIGHT_X, RIGHT_W, VERB_TOP, &mx_sb_30, IVORY, sending ? SENDING : LISTENING);
     char clock[16];
