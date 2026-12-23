@@ -161,6 +161,22 @@ describe('the wait backstop: a turn whose engine said it still waits', () => {
     expect(deps.captureTerminal).toHaveBeenCalledOnce()
   })
 
+  it('a check that fails after a newer arm leaves the newer watch going', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fail: (err: Error) => void = () => {}
+    const { deps, backstop } = setup()
+    vi.mocked(deps.captureTerminal).mockImplementationOnce(() => new Promise<string>((_, reject) => { fail = reject }))
+    backstop.armWaitWatch('s1', WATCH)
+    await vi.advanceTimersByTimeAsync(15_000)
+    backstop.armWaitWatch('s1', WATCH)
+    fail(new Error('pane gone'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(error.mock.calls).toEqual([['[turn] wait watch failed:', 'Error']])
+    expect(backstop.waits('s1')).toBe(true)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(deps.emit).toHaveBeenCalledOnce()
+  })
+
   it('reports a check that fails, and stops', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { deps, backstop } = setup()
