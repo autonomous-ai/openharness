@@ -411,6 +411,9 @@ class MachineState {
   // Only consulted for a REMOTE pane; a local one pastes its own path directly and never needs this.
   bool terminalPasteFileAvailable = false;
   bool mediaPreviewAvailable = false;
+  // Whether this machine's CLI says what became of a message sent with a `messageId`
+  // (`message_outcome`). False: it takes no id, and the app shows nothing of what became of it.
+  bool messageOutcomeAvailable = false;
   // Whether this machine's CLI understands `projectSource` on agent_create — a folder it makes or
   // clones for itself, rather than one the client names with `cwd`.
   //
@@ -6236,6 +6239,8 @@ class AppNotifier extends ChangeNotifier {
         features is Map && features['pasteFile'] == true;
     machine.mediaPreviewAvailable =
         features is Map && features['mediaPreview'] == true;
+    machine.messageOutcomeAvailable =
+        features is Map && features['messageOutcome'] == true;
     machine.projectFolderAvailable =
         features is Map && features['projectFolder'] == true;
     machine.terminalNoTakeoverAvailable =
@@ -6271,6 +6276,7 @@ class AppNotifier extends ChangeNotifier {
       machine.terminalImagePasteAvailable = false;
       machine.terminalPasteFileAvailable = false;
       machine.mediaPreviewAvailable = false;
+      machine.messageOutcomeAvailable = false;
       machine.projectFolderAvailable = false;
       machine.terminalNoTakeoverAvailable = false;
     }
