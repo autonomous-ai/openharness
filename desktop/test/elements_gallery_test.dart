@@ -143,6 +143,9 @@ void main() {
         // Every section is compared, so one run names every image that moved.
         final problems = <String>[];
         for (final id in sections) {
+          // It holds the New Harness form, which has its own layout on Windows; the image is the
+          // Mac's (#6047).
+          if (Platform.isWindows && id == 'models-accounts') continue;
           final section = find.byKey(_Gallery.section(id));
           (goldenFileComparator as _NearlyComparator).words = _within(
             words,
@@ -1452,7 +1455,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'copied-chip',
-            'Copied, by the pointer after a mouse selection in a terminal',
+            'Copied, by the pointer after a selection, by the text cursor '
+                'after a program copies',
             [
               // Without the shadow it shares with tooltips: a test draws one
               // as a black frame.

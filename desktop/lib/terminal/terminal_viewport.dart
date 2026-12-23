@@ -30,6 +30,13 @@ abstract interface class TerminalLatestViewport {
   bool showLatestReading();
 }
 
+/// Puts text a program in the pane asked to copy on this computer's clipboard.
+abstract interface class TerminalCopyViewport {
+  /// [payload] is the request's base64. [wrapped]: it was wrapped for tmux to
+  /// pass on, which a program does beside copying on its own computer.
+  void copyForProgram(String payload, {required bool wrapped});
+}
+
 abstract interface class TerminalViewport {
   /// One report from the hardware dial.
   ///
