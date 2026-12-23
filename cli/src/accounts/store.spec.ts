@@ -747,6 +747,24 @@ describe('a removed folder', () => {
     for (const each of [store, opened()]) expect(each.removedFolders()).toEqual(removed(false))
   })
 
+  // A start deletes the folder that was removed, never another at its path (folders.ts `finishRemovals`).
+  it('a mark keeps which folder it was, by its inode and birth, also once marked again; one of a folder that is gone says none', async () => {
+    const path = await made('1'), store = await started('a'), m = id(store, '1'), a = id(store, 'a')
+    const { ino, birthtimeNs } = statSync(path, { bigint: true })
+    await store.remove(m)
+    renameSync(path, join(home, 'was'))
+    mkdirSync(path)
+    await store.remove(m)
+    await store.remove(a, false)
+    for (const each of [store, opened()]) {
+      expect(each.removedFolders().map(({ id: of, removedFolder }) => [of, removedFolder])).toEqual([[m, `${ino}:${birthtimeNs}`], [a, '']])
+    }
+    // Only a mark has it.
+    await store.forget(m)
+    await store.look()
+    expect(readFileSync(file(), 'utf8').match(/removedFolder/g)).toHaveLength(1)
+  })
+
   // A new folder is never made at one (folders.ts): a record a removal cut short left there would be given to it.
   it('homes names the path of every folder record, in every state, as it was linked and as it really is', async () => {
     const way = join(home, 'way')
