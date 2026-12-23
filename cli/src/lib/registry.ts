@@ -1890,7 +1890,6 @@ class Registry {
         candidate.primaryRuntimeKey = selectedRuntimeKey(candidate.runtimes, input.primaryRuntimeKey || candidate.primaryRuntimeKey)
         if (!candidate.sessionId || !candidate.cwd) candidate.cwd = input.cwd ?? candidate.cwd
         candidate.processIdentity = processIdentity
-        if (!storedWordsInBox(candidate.wordsInBox, processIdentity).wordsInBox) delete candidate.wordsInBox
         candidate.active = true
         // A home still pending is settled with its transcript, by the engine's own hook: filled here, the row would keep
         // the old home's transcript beside the new home.
@@ -2829,8 +2828,6 @@ class Registry {
       if (!separateShell) console.log(`[agent] ${sid(original.agentId)} first task dropped · its engine exited before it was typed`)
     }
     delete entry.firstTaskTyped
-    // Its box went with the engine.
-    delete entry.wordsInBox
     delete entry.creationId
     this.clearBinding(entry)
     delete entry.resumeOnly
