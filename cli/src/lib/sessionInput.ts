@@ -1,7 +1,7 @@
 import type { ScreenReader } from './screenReader.js'
 import type { SubmissionReader } from './submissionReader.js'
 import { createHash } from 'crypto'
-import { composerHolds, composerShown, normalizedTerminalText, visibleTerminal } from '../engines/kit/submission.js'
+import { composerHolds, composerShown, normalizedTerminalText, sentBehind, visibleTerminal } from '../engines/kit/submission.js'
 import { openclawBoxExactly, openclawBoxHolds, openclawClearKeys, readOpenclawScreen, type OpenclawBoxHidden, type OpenclawScreen } from '../engines/openclaw/contract.js'
 import { launchBound } from '../core/engines/sessionBinding.js'
 import { adaptSlashCommand } from './goalCommand.js'
@@ -13,6 +13,8 @@ import { enterWithheldReason, TERMINAL_LEASE_REFUSED, type TerminalActionResult 
 
 const MAX_QUEUE_ITEMS = 8
 const MAX_QUEUE_BYTES = 24 * 1024
+/** The app's ids kept, past which the oldest one sent goes ([SessionInputController.take]). */
+const MAX_IDS = 256
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
 const ITEM_TTL_MS = 5 * 60_000
@@ -144,11 +146,14 @@ export interface MessageReceipt {
   (outcome: MessageOutcome, words?: string): void
   /** Why it waits: before its ending, again only for another reason. */
   waits?(words: string): void
-  /** Typed into a running turn of an engine that takes it as a follow-up: sent. `taken` still comes at that turn's end, for the count. */
+  /** Sent, where no turn of its own says so: a follow-up of the turn it was typed into, say. Its outcome still comes, for the count. */
   took?(): void
   /** The app's own id for it. */
   readonly id?: string
 }
+
+/** What is known of a message with an app's id ([SessionInputController.take]): why it waits, not answered yet, or that it was sent. */
+interface AppMessage { sent?: true; waits?: string }
 
 const GONE = 'This harness is no longer available.'
 const NOT_ACCEPTED = 'The agent did not accept the message. Please try again.'
@@ -409,41 +414,51 @@ export class SessionInputController {
   private states = new Map<string, InputState>()
   /** The messages waiting for each agent's engine's reader to start (`engineReady`), by session. */
   private readonly waitingEngine = new Map<string, number>()
-  /** The app's ids of the messages not answered yet, each with its agent's ([take]). */
-  private readonly unanswered = new Set<string>()
+  /** The app's ids of the messages not answered yet and of the last ones sent, each with its agent's ([take]). */
+  private readonly ids = new Map<string, AppMessage>()
 
   constructor(private readonly deps: SessionInputDeps) {}
 
   /**
-   * [receipt], said once and never into the input path (one that throws is lost), its id kept until it is answered. Null for an
-   * id not answered yet: that copy is dropped, and the first one's ending answers for both. The ids are kept here, not on the
-   * agent's state: a write under way outlives that ([forget]), and a copy sent meanwhile would be typed too. They need no
-   * limit: each is a message queued, held, being written or awaited, and those are limited.
+   * [receipt], said once and never into the input path (one that throws is lost). Null for a copy, which goes nowhere and counts
+   * as nothing: of one not answered yet, told why that one waits, whose ending answers for both; or of one sent, told so. Any
+   * other ending lets its id go. The ids are kept here, not on the agent's state: a write under way outlives that ([forget]), and
+   * a copy sent meanwhile would be typed too. Only a sent one is let go for room ([MAX_IDS]): the others are messages queued,
+   * held, being written or awaited, and those are limited.
    */
   take(agentId: string, receipt: MessageReceipt | undefined): MessageReceipt | undefined | null {
     if (!receipt) return undefined
-    let key = receipt.id === undefined ? undefined : `${agentId} ${receipt.id}`
+    const say = (tell: () => void): void => { try { tell() } catch { /* The message goes on. */ } }
+    const waits = (words: string): void => say(() => receipt.waits?.(words))
+    const took = (): void => say(() => receipt.took?.())
+    const key = receipt.id === undefined ? undefined : `${agentId} ${receipt.id}`
+    const message: AppMessage = {}
     if (key !== undefined) {
-      if (this.unanswered.has(key)) return null
-      this.unanswered.add(key)
+      const first = this.ids.get(key)
+      if (first?.sent) took()
+      else if (first?.waits !== undefined) waits(first.waits)
+      if (first) return null
+      this.ids.set(key, message)
+      if (this.ids.size > MAX_IDS) for (const [id, { sent }] of this.ids) if (sent) { this.ids.delete(id); break }
     }
     let said = false
-    let reason: string | undefined
-    const say = (tell: () => void): void => { try { tell() } catch { /* The message goes on. */ } }
-    // Once: from then on the id may be another copy's.
-    const answered = (): void => { if (key !== undefined) this.unanswered.delete(key); key = undefined }
     return Object.assign((outcome: MessageOutcome, words?: string): void => {
       if (said) return
       said = true
-      answered()
+      if (outcome === 'started' || outcome === 'taken') message.sent = true
+      else if (key !== undefined && !message.sent) this.ids.delete(key)
       say(() => words === undefined ? receipt(outcome) : receipt(outcome, words))
     }, {
       waits: (words: string): void => {
-        if (said || words === reason) return
-        reason = words
-        say(() => receipt.waits?.(words))
+        if (said || words === message.waits) return
+        message.waits = words
+        waits(words)
       },
-      took: (): void => { answered(); say(() => receipt.took?.()) },
+      took: (): void => {
+        if (message.sent) return
+        message.sent = true
+        took()
+      },
     })
   }
 
@@ -815,10 +830,13 @@ export class SessionInputController {
     this.delivery(sessionId, id, outcome, reason)
   }
 
-  /** The awaited person's message is settled as [outcome], told [words]: wherever its wait for a turn ends. */
-  private settle(state: InputState, outcome: MessageOutcome, words?: string): void {
+  /** The awaited person's message is settled as [outcome], told [words]: wherever its wait for a turn ends. [wentIn]: this
+   *  ending shows its Enter went in, so a slash command, which starts no turn to say so, was sent (`/clear`, `/model`, `/exit`).
+   *  It is counted as [outcome] all the same. */
+  private settle(state: InputState, outcome: MessageOutcome, words?: string, wentIn = false): void {
     const receipt = state.awaitingReceipt
     state.awaitingReceipt = undefined
+    if (wentIn && !state.ambiguousDispatch && state.awaitingContent?.startsWith('/')) receipt?.took?.()
     receipt?.(outcome, words)
   }
 
@@ -1135,13 +1153,19 @@ export class SessionInputController {
     // Words left in the box that this turn may be of: not while a later message awaits its own, which may read the same.
     if (session && !state.awaitingFingerprint) void this.deps.left?.turnStarted(session.agentId, userMessage)
     if (state.awaitingFingerprint) {
-      const warn = () => console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
       const expected = state.awaitingFingerprint
+      const content = state.awaitingContent!
       const receipt = state.awaitingReceipt
       state.awaitingReceipt = undefined
+      const mismatched = (): void => {
+        console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
+        // Its box already held a picture or a draft, sent with it.
+        if (sentBehind(userMessage, content)) receipt?.took?.()
+        receipt?.('prompt_mismatch')
+      }
       if (expected !== observedFingerprint) {
-        if (engineReads) void this.echoes(session, userMessage, expected).then(matched => { if (!matched) warn(); receipt?.(matched ? 'started' : 'prompt_mismatch') })
-        else { warn(); receipt?.('prompt_mismatch') }
+        if (engineReads) void this.echoes(session, userMessage, expected).then(matched => { if (matched) receipt?.('started'); else mismatched() })
+        else mismatched()
       } else receipt?.('started')
       state.awaitingFingerprint = null
       state.awaitingContent = null
@@ -1187,7 +1211,7 @@ export class SessionInputController {
     const state = this.state(sessionId)
     if (!state.dispatching) this.finishDelivery(sessionId, state, 'unknown', 'turn_ended_without_start')
     // Typed while a turn ran, the engine holds it as that turn's follow-up; otherwise no turn was seen for it.
-    this.settle(state, state.turnOpen ? 'taken' : 'turn_ended')
+    this.settle(state, state.turnOpen ? 'taken' : 'turn_ended', undefined, true)
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
@@ -1319,7 +1343,7 @@ export class SessionInputController {
     if (state?.settleTimer) clearTimeout(state.settleTimer)
     if (state) {
       this.finishDelivery(sessionId, state, state.writing || state.awaitingFingerprint || state.deliveryFingerprint ? 'unknown' : 'rejected', 'agent_gone')
-      this.settle(state, 'ambiguous')
+      this.settle(state, 'ambiguous', undefined, true)
       this.firstTaskEnded(sessionId, state)
       for (const item of state.queue) {
         this.delivery(sessionId, item.deliveryId, 'rejected', 'agent_gone')
@@ -1449,8 +1473,9 @@ export class SessionInputController {
     // The one typed before it, never refused, was taken as the message before this one.
     this.settle(state, 'taken')
     state.awaitingReceipt = receipt
-    // Sent, whatever becomes of that turn. Its count still waits for the turn's end ([settle]).
-    if (state.turnOpen && this.typesWhileBusy(session.engine) && (typeof delivery === 'boolean' || delivery.state === 'succeeded')) receipt?.took?.()
+    // Sent, whatever becomes of that turn, and in a plain Terminal, which has none. Its count still comes with its end ([settle]).
+    if ((typeof delivery === 'boolean' || delivery.state === 'succeeded')
+      && (session.engine === 'terminal' || (state.turnOpen && this.typesWhileBusy(session.engine)))) receipt?.took?.()
     state.awaitingFingerprint = fingerprint(content)
     state.awaitingContent = content
     state.retries = 0
@@ -2040,7 +2065,7 @@ export class SessionInputController {
     if (state.deliveryId || !composer) {
       // A receipt promises a correlated turn, which the pane alone cannot prove. Report unknown,
       // also when no composer is visible. Never retry Enter into a dialog or a new human draft.
-      this.failAmbiguousSubmission(sessionId, state)
+      this.failAmbiguousSubmission(sessionId, state, true)
       return
     }
     // The paste succeeded and our text left the composer. Stop polling without claiming that the
@@ -2058,7 +2083,8 @@ export class SessionInputController {
    * reads is then the transcript's echo of this very message, not a draft, and an Enter answers the
    * dialog: on a permission prompt, "1. Yes", a command nobody approved. A prompt or a question the
    * agent asks means the message was taken and its turn has reached a tool; anything else leaves it
-   * unknown, as does any delivery with a receipt, which the pane alone cannot settle.
+   * unknown, as does any delivery with a receipt, which the pane alone cannot settle. A menu or a view in
+   * the box's place says a slash command went in; its own suggestions, over a box that still holds it, do not.
    */
   private async dialogOverComposer(sessionId: string, session: RegisteredSession, state: InputState, capture: string | null | undefined): Promise<boolean> {
     if (capture === undefined) return false
@@ -2067,7 +2093,7 @@ export class SessionInputController {
     const hold = screen ? screen.messageHold : 'screen_unreadable'
     if (!hold) return false
     if (state.deliveryId || (hold !== 'permission_open' && hold !== 'question_open')) {
-      this.failAmbiguousSubmission(sessionId, state)
+      this.failAmbiguousSubmission(sessionId, state, !!capture?.trim() && hold !== 'popup_open' && hold !== 'screen_unreadable')
       return true
     }
     console.log(`[inject] ${sid(sessionId)} accepted (${hold} on screen) · engine=${session.engine}`)
@@ -2085,11 +2111,12 @@ export class SessionInputController {
     if (agentId && state.awaitingContent !== null) this.deps.left?.keep(agentId, state.awaitingContent)
   }
 
-  private failAmbiguousSubmission(sessionId: string, state: InputState): void {
+  /** [wentIn] as [settle] takes it. */
+  private failAmbiguousSubmission(sessionId: string, state: InputState, wentIn = false): void {
     const words = 'The message delivery could not be confirmed. Check the agent before trying again.'
     this.keepGivenUp(sessionId, state)
     this.finishDelivery(sessionId, state, 'unknown', 'dispatch_ambiguous')
-    this.settle(state, 'ambiguous', words)
+    this.settle(state, 'ambiguous', words, wentIn)
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.ambiguousDispatch = false
