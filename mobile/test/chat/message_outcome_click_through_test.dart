@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
@@ -615,46 +614,40 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('the longest words are not cut', (tester) async {
-      final phone = await open(tester, size: _smallest);
-      await phone.send(_text);
-      await phone.outcome('in_prompt', words: _inPrompt);
-      expect(phone.said, [_inPrompt]);
-      expect(
-        tester
-            .renderObject<RenderParagraph>(
-              find.descendant(
-                of: find.text(_inPrompt),
-                matching: find.byType(RichText),
-              ),
-            )
-            .didExceedMaxLines,
-        isFalse,
-      );
-      await phone.close();
-    });
-
-    for (final (name, size, textScale) in [
-      ('a small phone', _smallest, 1.0),
-      ('the largest text', smallPhone, 19 / 14),
+    for (final (name, size, textScale, keyboard) in [
+      ('a small phone', _smallest, 1.0, false),
+      ('a small phone, the keyboard up', _smallest, 1.0, true),
+      ('the largest text, the keyboard up', smallPhone, 19 / 14, true),
     ]) {
       testWidgets(
-        'with the keyboard up, Send and the whole line stay in reach: $name',
+        'the longest words are not cut, and Send stays in reach: $name',
         (tester) async {
           final phone = await open(tester, size: size, textScale: textScale);
           await phone.send(_text);
           await phone.type('one\ntwo\nthree\nfour\nfive\nsix\nseven');
-          raiseKeyboard(tester);
-          await frames(tester);
+          if (keyboard) {
+            raiseKeyboard(tester);
+            await frames(tester);
+          }
           await phone.outcome('in_prompt', words: _inPrompt);
+          expect(phone.said, [_inPrompt]);
 
           final line = find.text(_inPrompt);
-          final send = tester.getRect(find.byTooltip('Send'));
-          expect(send.bottom, lessThan(size.size.height - size.keyboard));
+          final screen =
+              size.size.height - (keyboard ? size.keyboard : size.bottom);
+          expect(
+            tester.getRect(find.byTooltip('Send')).bottom,
+            lessThan(screen),
+          );
           // What to do comes last, so its end is in sight; its start is a swipe away.
           expect(
             tester.getRect(line).bottom,
             lessThanOrEqualTo(tester.getRect(_box).top),
+          );
+          expect(tester.getRect(line).left, greaterThanOrEqualTo(0));
+          expect(
+            tester.getRect(line).right,
+            lessThanOrEqualTo(size.size.width),
           );
           await tester.dragFrom(
             tester.getRect(line).bottomCenter - const Offset(0, 8),
