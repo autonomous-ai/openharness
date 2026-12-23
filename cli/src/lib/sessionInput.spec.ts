@@ -4263,6 +4263,90 @@ describe('a message the app gave an id', () => {
     })
   })
 
+  // The turn that starts is the first one's: the engine holds the others as its follow-ups, and none has a turn of its own yet.
+  describe('typed before the turn of the one ahead is seen', () => {
+    const pasted = (text: string) => `<pasted_content id="1c18">\n${text}\n</pasted_content id="1c18">`
+    /** `words`, sent one after another, each typed before the next. */
+    const sendAll = async (t: Run, words: string[]) => {
+      const sent = words.map((_, at) => message(`q${at}`))
+      for (const [at, { receipt }] of sent.entries()) {
+        t.controller.submit('s1', words[at]!, undefined, receipt)
+        await pass(0)
+      }
+      return sent.map(({ said }) => said)
+    }
+
+    it.each<[string, Parameters<typeof session>[0], string[], string, Partial<SessionInputDeps>?]>([
+      ['two', 'claude', ['one', 'two'], 'one'],
+      ['two, the engine\'s reader not answering', 'claude', ['one', 'two'], 'one', { submission: { ...inlineSubmission, echo: async () => null } }],
+      ['two, on Codex', 'codex', ['one', 'two'], 'one'],
+      ['two, the first inside Claude Code\'s marks around a paste', 'claude', ['one', 'two'], pasted('one')],
+      ['three', 'claude', ['one', 'two', 'three'], 'one'],
+    ])('each is sent, once, and counted as before: %s', async (_how, engine, words, prompt, over) => {
+      const t = setup(engine, over), said = await sendAll(t, words)
+      t.controller.onTurnStarted('s1', prompt)
+      await pass(0)
+      expect(said).toEqual([...words.slice(1).map(() => [['taken']]), [['took'], ['prompt_mismatch']]])
+      t.controller.forget('s1')
+    })
+
+    it('a copy of the last is answered sent, and not typed', async () => {
+      const t = setup(), again = message('q1')
+      await sendAll(t, ['one', 'two'])
+      t.controller.onTurnStarted('s1', 'one')
+      await pass(0)
+      t.controller.submit('s1', 'two', undefined, again.receipt)
+      await pass(60_000)
+      expect(again.said).toEqual([['took']])
+      expect(t.inject).toHaveBeenCalledTimes(2)
+      t.controller.forget('s1')
+    })
+
+    it.each<[string, Parameters<typeof session>[0], string, Partial<SessionInputDeps>?]>([
+      ['the turn is of someone else\'s words', 'claude', 'something else'],
+      ['its paste only may have gone in', 'claude', 'one', { inject: async (_target, words) => words === 'one' || { state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' } }],
+    ])('the last is not known: %s', async (_why, engine, prompt, over) => {
+      const t = setup(engine, over), said = await sendAll(t, ['one', 'two'])
+      t.controller.onTurnStarted('s1', prompt)
+      await pass(0)
+      expect(said).toEqual([[['taken']], [['prompt_mismatch']]])
+      t.controller.forget('s1')
+    })
+
+    // Sent while the first is still being typed, the second is typed right behind it whatever the engine.
+    it('the last is not known on an engine that takes none while a turn runs', async () => {
+      const t = setup('commandcode'), last = message('q1')
+      t.hang()
+      t.send()
+      await pass(0)
+      t.controller.submit('s1', 'two', undefined, last.receipt)
+      t.land()
+      await pass(0)
+      expect(t.inject).toHaveBeenCalledTimes(2)
+      t.controller.onTurnStarted('s1', 'hello')
+      expect(last.said).toEqual([['prompt_mismatch']])
+      t.controller.forget('s1')
+    })
+
+    it.each<[string, (t: Run) => unknown]>([
+      ['its turn began', t => t.controller.onTurnStarted('s1', 'one')],
+      ['a turn ended', t => t.controller.onTurnEnded('s1')],
+      ['the person stopped the agent', t => t.controller.cancelConfirmed('s1')],
+    ])('the first is let go once %s: its words begun again say nothing of a later message', async (_when, drive) => {
+      const t = setup(), later = message('later')
+      await sendAll(t, ['one', 'two'])
+      await drive(t)
+      t.controller.setTurnOpen('s1', false)
+      await pass(1_000)
+      t.controller.submit('s1', 'three', undefined, later.receipt)
+      await pass(0)
+      t.controller.onTurnStarted('s1', 'one')
+      await pass(0)
+      expect(later.said).toEqual([['prompt_mismatch']])
+      t.controller.forget('s1')
+    })
+  })
+
   // The engine sends what its box already held with the message, and records them as one prompt.
   describe('typed behind what the box already held', () => {
     const ask = 'what is wrong with this row?'
