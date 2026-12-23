@@ -46,6 +46,7 @@ import { createStopWatch } from '../accounts/watch.js'
 import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
+import { whetherAnothers } from '../lib/addingAccount.js'
 import { errorKind } from '../lib/log.js'
 import { loginShellAnswers } from '../lib/loginShellEnv.js'
 import { tellLimits } from './devicesLimits.js'
@@ -143,6 +144,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       seen.delete(id)
     },
     keep: store.added,
+  })
+  // A sign-in into a new account's folder whose login another added account has is not kept: two added accounts of one
+  // login leave a switch between them nowhere to go (#5899). One with System default's login is kept.
+  whetherAnothers(async (folder) => {
+    await store.look()
+    const account = all().find((each) => each.adding && each.home === folder)
+    if (!account) return false
+    const identity = await identities.read(account, true)
+    if (identity.state !== 'in') return false
+    const twin = store.list(account.engine).some((other) => other.id !== account.id && other.home !== null && !other.adding && whose(other) === identity.key)
+    if (twin) void folders.takeTwin(account.id)
+    return twin
   })
   const exchange = createExchange({
     store, machines, linked, open, now, signedIn: async () => { store.requireRead(); return ENGINES.flatMap(signedIn) },

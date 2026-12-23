@@ -50,6 +50,9 @@ const kRemoveLinkedLine = 'Its files stay.';
 
 const kAccountRemoved = 'That account was removed.';
 
+/// A sign-in into a new account as a login another added account has: that folder is taken away (#5899).
+const kAccountAlreadyAdded = 'This account is already added.';
+
 /// Why an account nobody is signed in to can't be picked: every account picker's words.
 const kNotSignedIn = 'Not signed in';
 

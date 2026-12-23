@@ -199,7 +199,7 @@ each stop that was offered another account, `account_offered_<claude|codex>`, an
 ## Account add, sign-in and remove
 
 The daemon counts each account add, sign-in and remove as it ends, so every app that asks for one is counted alike,
-once: `account_add_<claude|codex>_<ok|too_many|failed>`, `account_sign_in_<claude|codex>_<done|failed|refused|expired|cancelled|not_started>`
+once: `account_add_<claude|codex>_<ok|too_many|failed>`, `account_sign_in_<claude|codex>_<done|failed|refused|expired|cancelled|not_started|already_added>`
 and `account_remove_<claude|codex>_<ok|in_use|failed>` (#5944). Read the last word so:
 
 - Add: `ok` only when a new account was made; a retry of the same add returns that account and counts nothing.

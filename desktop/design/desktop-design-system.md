@@ -683,8 +683,8 @@ the page` with `Open page`, and `Copy link` beside it when there is a link;
 `Open the page and enter this code`, the code on one line with `Copy` and
 `Open page`; `Finishing…`, whose `Close` leaves it to the
 computer; a failure's line with `Try again` and `Close`, or `Close` alone
-where a second try from the phone ends the same (a removed account, `Update
-Harness on this phone.`, and Codex's System default whose redirect the phone
+where a second try from the phone ends the same (a removed account, `This
+account is already added.`, `Update Harness on this phone.`, and Codex's System default whose redirect the phone
 can't catch: `Couldn't sign in to Codex from this phone. Sign in on
 <computer>.`). The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
@@ -1471,7 +1471,10 @@ Close once it is finishing or failed. Escape does the same; a click outside does
 nothing, as the person comes back from the browser by one. Copy buttons read
 `Copied` in place. It closes by itself once signed in, and the row says who came.
 One closed while finishing goes on, and its row says how it ended. An account
-removed meanwhile is `That account was removed.` with Close alone. A folder whose
+removed meanwhile is `That account was removed.` with Close alone. A new account
+signed in as a login another added account has is not kept (its folder is taken
+away): `This account is already added.` with Close alone. One with System
+default's login is kept. A folder whose
 disk doesn't answer is `Couldn't reach Work's folder. Try again.`, and a shell
 that can't be read `Couldn't read your shell's setup. Try again.`, on another
 computer `Couldn't read your shell's setup on Mac Studio. Try again.` A page that

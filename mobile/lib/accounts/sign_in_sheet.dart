@@ -45,6 +45,7 @@ String signInFailureLine(
   final name = AccountEngine.of(engine)?.label ?? engine;
   return switch (failure) {
     _removed => kAccountRemoved,
+    _alreadyAdded => kAccountAlreadyAdded,
     'NOT_ANSWERING' => switch (accountName) {
       final account? => notAnsweringLine(account),
       null => kNotAnswering,
@@ -72,10 +73,13 @@ String signInFailureLine(
 /// An account that is gone, which can't be signed in to again.
 const _removed = 'ACCOUNT_NOT_FOUND';
 
-/// The failures a second try from this sheet ends in again: an account that is gone, a phone behind the computer, which
+/// A login another added account has: the new folder was taken away there (#5899), so there is none to sign in to again.
+const _alreadyAdded = 'ALREADY_ADDED';
+
+/// The failures a second try from this sheet ends in again: an account that is gone or taken away as already added, a phone behind the computer, which
 /// updating closes the app, and Codex's System default, which only the computer can sign in. Every other one may pass
 /// once the line is back, time has gone by, or the computer was set right meanwhile.
-const _final = {_removed, 'PAGE_NEWER', kNotCaught};
+const _final = {_removed, _alreadyAdded, 'PAGE_NEWER', kNotCaught};
 
 /// What [showSignInSheet] shows, one step at a time.
 class SignInSheet extends StatefulWidget {
