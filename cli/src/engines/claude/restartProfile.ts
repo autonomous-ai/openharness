@@ -53,6 +53,9 @@ const SKILL = 'Base directory for this skill:'
 /** Only a line holding one of these is parsed. Inside a JSON string its quotes are escaped, so no text holds one, and the
  *  request records (`api-request-blob`, `api-request-route`), which hold the conversation's text, are passed over unread. */
 const MARKERS = ['"type":"user"', '"type":"assistant"', '"ultrathink_effort"', '"ultra_effort_exit"'].map((marker) => Buffer.from(marker))
+/** Once 5 levels are counted and the model is decided, only a command, its output and ultracode's end still matter. Parsing
+ *  every reply and prompt took a 256 MiB walk 1.6-2.1 s, past the core's 2 s for four at once (Mac Studio, warm). */
+const LATE_MARKERS = ['<command-name>/', '<local-command-stdout>', '"ultra_effort_exit"'].map((marker) => Buffer.from(marker))
 
 interface Output { promptId: string; words: string }
 type Found = { effort: string | null; rule: RestartAnswer['rule'] }
@@ -124,7 +127,8 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
   }
 
   const visitRecord = (line: Buffer): boolean => {
-    if (!MARKERS.some((marker) => line.includes(marker))) return false
+    const markers = modelDecided && levels.length === REPLIES ? LATE_MARKERS : MARKERS
+    if (!markers.some((marker) => line.includes(marker))) return false
     let raw: unknown
     try { raw = JSON.parse(line.toString('utf8')) } catch { return false }
     const r = record(raw)

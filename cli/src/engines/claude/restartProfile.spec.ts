@@ -97,6 +97,12 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     const after = S1.findIndex((r) => textOf(r).includes('Set effort level to xhigh'))
     const high = edited(S1, (r) => r.type === 'assistant' && S1.findIndex((s) => s.uuid === r.uuid) > after, (r) => { r.effort = 'high' })
     expect(await read(high)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    // Past 5 replies the walk reads only commands' lines: an older record still wins, and ultracode's end still counts.
+    const six = (level: string) => Array.from({ length: 6 }, () => turn(level))
+    expect(await read(linked(through(EFFORT, 'Set effort level to xhigh'), ...six('high')))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    expect(await read(linked(through(EFFORT, 'Ultracode on'), [{ ...EXIT, uuid: fresh() }], ...six('low'))))
+      .toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await read(linked(through(AUTO, 'Effort level set to auto'), ...six('high'), turn('low')))).toEqual({ args: ['--effort', 'high'], rule: 'auto' })
     // The kit's whole run: `/effort max`, then a restart with no flag, whose replies ran at the home's levels.
     expect(await read(EFFORT)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
   })
