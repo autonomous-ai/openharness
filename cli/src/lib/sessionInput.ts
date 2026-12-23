@@ -135,6 +135,12 @@ export type MessageOutcome = 'started' | 'taken' | 'agent_gone' | 'runtime_gone'
   | 'not_submitted' | 'queue_full' | 'queue_expired' | 'invalid' | 'ambiguous' | 'prompt_mismatch' | 'turn_ended' | 'cancelled'
 export type MessageReceipt = (outcome: MessageOutcome) => void
 
+/** [say], but not the same again right after. */
+function onChange(say: (open: boolean) => void): (open: boolean) => void {
+  let last: boolean | undefined
+  return (open) => { if (open !== last) { last = open; say(open) } }
+}
+
 /** [receipt] said at most once, and never into the input path: a receipt that throws is measurement lost. */
 function sayOnce(receipt?: MessageReceipt): MessageReceipt | undefined {
   if (!receipt) return undefined
@@ -587,21 +593,21 @@ export class SessionInputController {
    * Asks [look] again while words Harness left in the box are still there ([waits] says which wait it is): each second for
    * PANE_WAIT_MAX_MS, then only when something happens to the agent ([wake]), so nothing is read for good; a box that cannot be
    * read, each second until [look] says it is waited for no more ([LEFT_UNREADABLE]). Otherwise it never gives up:
-   * the message is the person's, who is told once ([tell]) when it has waited that long, or only they can end it. A caller
-   * holding the pane, or a cancel's Ctrl-C on its way, is not run into. Answers as soon as [goOn] says it waits no more.
+   * the message is the person's, who is told ([tell]) when it has waited that long behind something [open] over the box, or
+   * only they can end it. A caller holding the pane, or a cancel's Ctrl-C on its way, is not run into. Answers as soon as
+   * [goOn] says it waits no more.
    */
   private async whileLeft<T>(state: InputState, first: T, waits: (answer: T) => string | null, look: () => Promise<T>,
-    goOn: () => boolean, tell?: () => void): Promise<T> {
+    goOn: () => boolean, tell: (open: boolean) => void): Promise<T> {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     const since = now()
     let answer = first
-    let told = false
     state.paneWait = true
     try {
       for (let reason = waits(answer); reason && goOn(); reason = waits(answer)) {
         const late = reason !== LEFT_UNREAD && now() - since >= PANE_WAIT_MAX_MS
-        if (!told && (late || reason === LEFT_UNSURE)) { told = true; tell?.() }
+        if (late || reason === LEFT_UNSURE) tell(reason !== LEFT_UNSURE)
         if (late) await new Promise<void>((resolve) => { state.wake = resolve })
         else await sleep(PANE_RETRY_MS)
         state.wake = undefined
@@ -640,7 +646,7 @@ export class SessionInputController {
     const first: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
     const end = await this.whileLeft<LeftEnd>(state, first, (answer) => answer.end === 'waits' ? answer.reason : null,
       () => { looking?.(); return left.look(session.agentId) },
-      () => current() && !refused() && state.typedHeld === token, () => tell(messageStillWaitsText(session.engine)))
+      () => current() && !refused() && state.typedHeld === token, onChange((open) => tell(messageStillWaitsText(session.engine, open))))
     const stopped = state.typedHeld !== token
     if (!stopped) state.typedHeld = undefined
     if (end.end === 'sent') return end.result
@@ -693,7 +699,7 @@ export class SessionInputController {
     held: () => boolean,
     firstPaste?: number,
     betweenTurns = false,
-    behind?: () => void,
+    behind?: (open: boolean) => void,
   ): Promise<boolean | TerminalActionResult> {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -704,8 +710,7 @@ export class SessionInputController {
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
     let delivery = await attempt()
     let notReadySince = firstPaste
-    let told = false
-    const tell = (): void => { if (!told) behind?.(); told = true }
+    const tell = onChange((open) => behind?.(open))
     try {
       for (;;) {
         if (behindLeft(delivery)) {
@@ -1407,7 +1412,7 @@ export class SessionInputController {
     if (!current()) { gone(); return }
     const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return this.deps.inject(session.agentId, content) },
       current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, false,
-      () => this.deps.onError(sessionId, messageBehindText(session.engine)))
+      (open) => this.deps.onError(sessionId, messageBehindText(session.engine, open)))
     // A turn of the same words before its Enter goes in is another message's, queued before it say.
     const delivery = !enterWithheldReason(written) ? written : await this.finishTyped(sessionId, state, session, written, current, undefined, receipt,
       () => { state.observedStart = undefined })
@@ -1549,7 +1554,7 @@ export class SessionInputController {
         : async () => state.cancelling ? terminalActionNotStarted('team_waiting_control')
           : this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content),
       () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste,
-      !this.typesWhileBusy(session.engine), () => { if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageBehindText(session.engine)) })
+      !this.typesWhileBusy(session.engine), (open) => { if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageBehindText(session.engine, open)) })
       if (wasTyped(written) && this.states.get(sessionId) === state) {
         if (!intoRunningTurn && !state.turnOpen) state.teamUnread = []
         if (deliveryId.startsWith('team:') && !deliveryId.startsWith('team:reply:') && this.typesWhileBusy(session.engine)) {

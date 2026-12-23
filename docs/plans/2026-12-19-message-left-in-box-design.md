@@ -55,6 +55,7 @@ Another message's turn lets nothing go: it may have been queued before. While th
 
 **What waits.** Messages sent meanwhile wait behind it in order, within today's limits (8 messages, 24 KB; one more is
 refused, and said so). The person is told when a message is held, with what lets it through, and once more after 3 minutes.
+Nobody is told to press Enter while something is open over the box: that Enter would answer it.
 
 **Stop.** A held message is cancelled, as a typed one is today: Harness never presses its Enter, whether the Stop came while
 it waited, while its box was being looked at, or while it was still being typed. Every Enter of a message, the first, a late

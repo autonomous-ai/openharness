@@ -45,14 +45,20 @@ export function messageWaitsText(engine: string, hold: string): string {
   return `${name} ${what} just as your message was typed. ${then}, and your message is sent.`
 }
 
-/** The same, once only the person can send it, or it has waited long. */
-export function messageStillWaitsText(engine: string): string {
-  return `Your message still waits in ${engineName(engine)}'s prompt. Press Enter in its terminal to send it, or clear it there.`
+/** What lets words left in the prompt go, once told: the person's hand there. Something [open] over it would take their Enter
+ *  as its answer, so that comes first. */
+const byHand = (sent: string, open: boolean): string =>
+  open ? 'Finish what\'s on its screen in its terminal first.' : `Press Enter in its terminal to send ${sent}, or clear it there.`
+
+/** The same, once only the person can send it, or it has waited long behind something [open]. */
+export function messageStillWaitsText(engine: string, open = false): string {
+  return `Your message still waits in ${engineName(engine)}'s prompt. ${byHand('it', open)}`
 }
 
-/** Their message is not typed yet: an earlier one is still in the box, and only they can send or clear it. */
-export function messageBehindText(engine: string): string {
-  return `Your message waits: ${engineName(engine)}'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.`
+/** Their message is not typed yet: an earlier one is still in the box, and only they can send or clear it, or something has
+ *  been [open] over it for long. */
+export function messageBehindText(engine: string, open = false): string {
+  return `Your message waits: ${engineName(engine)}'s prompt still holds an earlier one. ${byHand('that one', open)}`
 }
 
 /** Their message was never typed: the prompt may still hold an earlier one, and has gone unread for too long to wait on.
