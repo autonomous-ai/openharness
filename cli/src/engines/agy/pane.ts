@@ -49,8 +49,9 @@ const FOOTER_ROWS = 5
 
 /** One row of agy's queue: its text as drawn, cut or whole, and the key its hint names (`alt+m`), null when it names none. */
 export interface AgyQueued { text: string; key: string | null }
-/** agy's box: its own text, trimmed, '' when it is empty or shows agy's placeholder, and the messages that wait over it. */
-export interface AgyBox { text: string; queue: AgyQueued[] }
+/** agy's box: its own text, trimmed, '' when it is empty or shows agy's placeholder, and the messages that wait over it, null
+ *  when what waits can't be told. */
+export interface AgyBox { text: string; queue: AgyQueued[] | null }
 /** `top`: the row of its top rule. `text`: '' for agy's placeholder. */
 interface Box { top: number; shell: boolean; text: string; tray: string[]; footer: string; list: boolean }
 
@@ -75,14 +76,16 @@ export function agyBox(capture: string): AgyBox | null {
   return box && !box.shell ? { text: box.text, queue: queued(lines.slice(0, box.top)) } : null
 }
 
-/** The messages that wait at the end of [above], the rows over the box: down from what agy draws over them, or from the last
- *  blank row where neither its spinner nor its tip is there. A row of any other shape counts as one more, with no key: a
- *  queue taken for one message alone, when another waits in it, would have the key send the person's own words early. */
-function queued(above: string[]): AgyQueued[] {
+/** The messages that wait at the end of [above], the rows over the box: down from what agy draws over them. A queue taken for one
+ *  message alone, when another waits in it, would have the key send the person's own words early. So a row of any other shape
+ *  counts as one more, with no key; and with neither agy's spinner nor its tip over it, null: a pane too short for all agy draws
+ *  shows the end of it alone, and the queue's first rows may be off its top. */
+function queued(above: string[]): AgyQueued[] | null {
   const block = above.slice(above.lastIndexOf('') + 1)
   const first = block.findIndex((row) => QUEUED.test(row))
   if (first < 0) return []
   const over = block.slice(0, first).findLastIndex((row) => OVER_QUEUE.test(row))
+  if (over < 0) return null
   const rows = block.slice(over + 1)
   const sent = (index: number) => QUEUED.test(rows[index] ?? '') && SENDING.test(rows[index + 1] ?? '')
   return rows.flatMap((row, index) => {

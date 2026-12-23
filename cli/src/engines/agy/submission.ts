@@ -74,7 +74,7 @@ export function agySubmission({ platform = process.platform }: { platform?: Node
       if (platform === 'win32') return null
       const shown = agyBox(capture)
       // Words in the box are ours before agy took their Enter, or the person's: the key was measured with an empty box alone.
-      if (!shown || shown.text || shown.queue.length !== 1) return null
+      if (!shown || shown.text || shown.queue?.length !== 1) return null
       const [row] = shown.queue
       // The box's rules are as wide as the pane, and nothing under them is one.
       const width = screenLines(capture).lines.findLast((line) => /^─{8,}$/.test(line))!.length
