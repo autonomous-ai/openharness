@@ -306,7 +306,7 @@ function.
   - `a first task refused` does the same, through `sendFirstTask`.
   - `opened as chat, the text is in its box`, and only there.
   - And, in Chat: `a picture that doesn't come back is said`: `session.pasteImage` succeeded, then the message is refused:
-    the line is the words and `The picture didn't come back. Check the agent's prompt.` (`The file …` for a file); `in_prompt` adds nothing; the next message says nothing of it.
+    the line is the words and `The picture may still be in the agent's prompt. Check before adding it again.` (`The file …` for a file); `in_prompt` adds nothing; the next message says nothing of it.
 - [ ] **Step 3: Run it, red.** `cd mobile && flutter test --no-pub test/chat/message_outcome_click_through_test.dart`.
   Expected and reported as in Task 3. Commit.
 
