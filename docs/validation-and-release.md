@@ -312,7 +312,6 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | `finishes a 64-task mixed-engine graph with bounded parallelism and verified fan-in` (`cli/src/services/orchestrator/service.spec.ts`): timed out at 30 s with the Mac Studio's load near 14, on a PR that changes no orchestrator (#5864); 98 of 98 alone | `cli-core`, run locally on a Mac | 2026-12-21 | #5864 at `d3b646d4bd` |
 | `keeps 200-harness repeated display lookups free of transcript reads` (`cli/src/lib/agentTokenUsage.spec.ts`): timed out at 30 s with the Mac Studio's load near 14, on a PR that changes no token usage (#5864); 98 of 98 alone | `cli-core`, run locally on a Mac | 2026-12-21 | #5864 at `d3b646d4bd` |
 | `at a limit with no other account: told alone and never switched, until it is dismissed, and offered one that is added meanwhile` (`cli/e2e/accountSwitch.e2e.ts`, codex): the offered switch was refused `unsure`, as the core's answer to the agent's message came late, with the Mac Studio's load at 17-20, on a PR that changes no switch (#5976); 3 of 3 alone; its cause is #5985 | account e2e, run locally on a Mac | 2026-12-22 | #5976 at `269b2b94aa` |
-| `as its disk does not answer when a look first finds it: it is an account until the mark can be read` (`cli/src/accounts/store.spec.ts:401`): expected `[false]`, got `[true]`, with the Mac Studio busy, on a branch that changes no accounts (#6051); 5 of 5 alone; its item is #6062 | `cli-core`, run locally on a Mac | 2026-12-23 | #6051 at `25e5d70a83` |
 
 ### Suite details
 
