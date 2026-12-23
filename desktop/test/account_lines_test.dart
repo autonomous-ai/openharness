@@ -732,6 +732,8 @@ void main() {
               "Can't tell which account it's on. Restart the agent.",
           SwitchWhy.newer: "Couldn't switch. Try again.",
           SwitchWhy.paused: 'Work is paused',
+          // Its login there no longer works (#6030): as one signed out.
+          SwitchWhy.loginExpired: 'Sign in to Work on Mac Studio',
         },
       );
       expect(

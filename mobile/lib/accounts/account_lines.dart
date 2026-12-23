@@ -236,7 +236,7 @@ String stayedWhy(
   SwitchWhy.commands => 'Background commands',
   SwitchWhy.otherCopy => 'Another copy is there',
   SwitchWhy.twoPanes => 'Open in two places',
-  SwitchWhy.signedOut => '$to is signed out',
+  SwitchWhy.signedOut || SwitchWhy.loginExpired => '$to is signed out',
   SwitchWhy.busy || SwitchWhy.waited => 'Still working',
   SwitchWhy.asks => 'Asking you',
   SwitchWhy.disk => 'Not enough disk space',
@@ -413,7 +413,9 @@ String? switchWhyLine(
       '$first already has another copy of this conversation',
     SwitchWhy.twoPanes =>
       'This conversation is open somewhere else. Close it first.',
-    SwitchWhy.signedOut => 'Sign in to $name on $computer',
+    // A login that no longer works there is as one signed out (#6030).
+    SwitchWhy.signedOut ||
+    SwitchWhy.loginExpired => 'Sign in to $name on $computer',
     SwitchWhy.busy => 'The agent is still working. Try again.',
     SwitchWhy.asks => _asksYou('The agent'),
     SwitchWhy.waited => "Its turn didn't end in 30 minutes. Try again.",

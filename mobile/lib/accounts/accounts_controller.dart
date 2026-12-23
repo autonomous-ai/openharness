@@ -831,7 +831,8 @@ class AccountsController extends ChangeNotifier {
       // An offer is its computer's: it takes no switch before it says so. A refusal stands until a list of its computer
       // says the account is signed in by now.
       signsIn:
-          state.why == SwitchWhy.signedOut &&
+          (state.why == SwitchWhy.signedOut ||
+              state.why == SwitchWhy.loginExpired) &&
           (state.isOffer ||
               !(_accountOf(machineId, engine, state.to)?.hasLogin ?? false)),
       busy: agent.held || _switching.containsKey(id),
