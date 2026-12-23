@@ -836,14 +836,14 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
-    it.runIf(engine === 'agy')('a second Stop before that leaves them so', async () => {
+    it('a second Stop before that leaves them so', async () => {
       const r = atWork(engine)
       await r.send('review 3f2a9c1')
       await r.send('the build is red')
       await r.stop()
       await r.stop()
       await pass(60_000)
-      expect(r.t).toMatchObject({ box: 'review 3f2a9c1\nthe build is red', sent: [], keys: ['C-c', 'C-c'] })
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1\nthe build is red', sent: [], keys: engine === 'codex' ? ['C-c'] : ['C-c', 'C-c'] })
       await r.send('go on', 'app')
       await pass(5_000)
       expect(r.t).toMatchObject({ sent: ['review 3f2a9c1\nthe build is red'], queue: ['go on'] })
@@ -1155,6 +1155,26 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await pass(5_000)
       expect(given(r)).toEqual([HELD.teammate, LAST, 'go on'])
       expect(r.said).toEqual([])
+      r.done()
+    })
+  })
+
+  // A Stop that presses nothing stops nothing. It left the Enter of a teammate's words an earlier Stop had put back held back for
+  // good all the same, and every message after them waited for the person's hand (#6050).
+  describe('codex, whose Stop presses no key', () => {
+    const FIRST = 'review 3f2a9c1'
+
+    it('a Stop as a message sent before it is about to press the Enter of those put back: they are not sent for it, but for the next', async () => {
+      const r = atWork('codex')
+      await r.send(FIRST)
+      await r.stop()
+      r.t.leased = () => { r.t.leased = undefined; r.input.cancel('a1') }
+      await r.ask('sent before the Stop')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: FIRST, sent: [], keys: ['C-c'] })
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: [FIRST], queue: ['go on'], keys: ['C-c', 'Enter'] })
       r.done()
     })
   })
