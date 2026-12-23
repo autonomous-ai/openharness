@@ -477,17 +477,25 @@ describe('process-owned hook server', () => {
     // Answered 503 at once, the mod asked again only a minute later, and a dial plugged in meanwhile had no poll to take
     // its words (core/deviceHookCalls.ts).
     it('/api/hook/inbox holds a poll while no dial watches, and answers it 200 {} once one does', async () => {
-      // Red (#6071): who is calling answered 1.2 s late, as a busy Mac's lsof does.
-      const late = globalThis.setTimeout
-      const peerAccount = () => new Promise<boolean>((resolve) => { late(() => resolve(true), 1_200) })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
       onTestFinished(() => { vi.useRealTimers() })
       let watching = false
       const calls = createDeviceHookCalls({ ready: () => watching, devices: () => undefined, newId: () => 'p1' })
-      const { base, headers } = await start({ onInbox: calls.onInbox }, { peerAccount })
+      // The poll is waited for where the calls take it, not for a second: a busy Mac's peer lookup takes longer (#6071).
+      let take!: () => void
+      const taken = new Promise<void>((resolve) => { take = resolve })
+      const onInbox: typeof calls.onInbox = (body, gone) => {
+        const answer = calls.onInbox(body, gone)
+        take()
+        return answer
+      }
+      const peer = slowPeer()
+      const { base, headers } = await start({ onInbox }, { peerAccount: peer.peerAccount })
       let answered = false
       const response = post(base, INBOX, headers, JSON.stringify(POLL)).finally(() => { answered = true })
-      await vi.waitFor(() => expect(calls.open().polls).toBe(1))
+      peer.release()
+      await taken
+      expect(calls.open().polls).toBe(1)
       await vi.advanceTimersByTimeAsync(2_000)
       expect(answered).toBe(false)
       watching = true
