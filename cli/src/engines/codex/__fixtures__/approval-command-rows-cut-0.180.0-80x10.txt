@@ -1,0 +1,10 @@
+                                                                                
+  [1mWould you like to run the following command?[0m[39m[49m                                  
+                                                                                
+  Environment: [1mlocal[0m[39m[49m                                                            
+                                                         
+  Reason: [3mMake three files[0m[39m[49m                                                      
+  [2m[… 12 lines] [0;1m[39m[49m^a[0;2m[39m[49m view all                                                    [0m[39m[49m  
+[1;7m› 1. Yes, proceed (y)                                                           
+[0m[39m[49m  2. No, and tell Codex what to do differently ([1mesc[0m[39m[49m)                            
+  [2mPress [0;1m[39m[49menter[0;2m[39m[49m to confirm or [0;1m[39m[49mesc[0;2m[39m[49m to cancel                                       

@@ -254,6 +254,87 @@ export function permissionCard({ header, command, whole, rows, declineRow }: Per
   }
 }
 
+/**
+ * [view]'s command card made again around [command], the same command masked (lib/paneQuestionMask.ts), and [whole],
+ * which a key broken at the pane's edge makes false: the question and `command` always say the same.
+ */
+export function recardCommand(view: QuestionView, command: string, whole: boolean): QuestionView {
+  if (view.command === undefined) return view
+  const line = view.question.replace(/^Not the whole command: /, '')
+  const header = line.slice('Approve '.length, line.length - ': '.length - shownWhole(view.command).length)
+  return { ...view, ...permissionCard({ header, command, whole: whole && view.whole === true, rows: view.rows,
+    declineRow: view.rows.find((row) => /^No\b/.test(row.label))?.number ?? null }), command, whole: whole && view.whole === true }
+}
+
+interface ReadCommand { header: string; command: string; whole: boolean }
+
+/** A command dialog's card, its question and rows from `permissionCard`; any other dialog keeps `question` and its rows. */
+function commandCard(read: ReadCommand | null, rows: QuestionRow[], question: string): Pick<QuestionView, 'question' | 'rows' | 'command' | 'whole'> {
+  if (!read) return { question, rows }
+  const declineRow = rows.find((row) => /^No\b/.test(row.label))?.number ?? null
+  return { ...permissionCard({ ...read, rows, declineRow }), command: read.command, whole: read.whole }
+}
+
+// Claude Code draws a command's box under its heading and the model's words: the command between two dashed rules,
+// a row each, behind a `│ ` gutter when it has more than one (2.1.357, engines/claude/__fixtures__/permission-*).
+const DASHED_RULE_RE = /^\s*\u254c{6,}\s*$/
+const COMMAND_HEADER_RE = /^\S+ command\b/
+const PROCEED_RE = /^\s*Do you want to proceed\?\s*$/
+
+const boxRows = (lines: string[], from: number, to: number): string[] =>
+  lines.slice(from, to).map((line) => line.replace(/^ (?:\u2502 )?/, '').trimEnd())
+
+const trimmedRows = (rows: string[]): string[] => {
+  let a = 0, b = rows.length
+  while (a < b && !rows[a].trim()) a++
+  while (b > a && !rows[b - 1].trim()) b--
+  return rows.slice(a, b)
+}
+
+/** The command of a Claude Code command dialog whose first row is at `start`, or null for any other dialog. */
+function claudeCommand(lines: string[], start: number): ReadCommand | null {
+  const floor = earlierDialogEnd(lines, start, 25)
+  const rules: number[] = []
+  for (let i = floor + 1; i < start; i++) if (DASHED_RULE_RE.test(lines[i])) rules.push(i)
+  if (rules.length === 0) return null
+  const top = frameTop(lines, start, floor)
+  if (top >= 0) {
+    const header = lines.slice(top + 1, rules[0]).map((line) => line.trim()).find(Boolean) ?? ''
+    if (!COMMAND_HEADER_RE.test(header) || rules.length < 2) return null
+    const rows = trimmedRows(boxRows(lines, rules[0] + 1, rules[1]))
+    return { header, command: rows.join('\n'), whole: rows.length > 0 && !rows.at(-1)!.endsWith('\u2026') }
+  }
+  // The heading is out of the pane, and with it the command's start: what shows is its tail, never the command. A
+  // dialog that asks to proceed is a tool's; called a command here, its approving rows go to the computer either way.
+  const closing = rules.at(-1)!
+  if (!lines.slice(closing + 1, start).some((line) => PROCEED_RE.test(line))) return null
+  const opening = rules.length > 1 ? rules.at(-2)! + 1 : floor + 1
+  return { header: 'Bash command', command: trimmedRows(boxRows(lines, opening, closing)).join('\n'), whole: false }
+}
+
+// Codex asks `Would you like to run the following command?` over the reason and `$ <command>`, its rows indented two;
+// a command taller than the pane is drawn `$ <first row>` and `[… 12 lines] ^a view all` (0.180.0).
+const CODEX_RUN_RE = /^\s*Would you like to run the following command\?\s*$/
+const CODEX_HIDDEN_RE = /^\s*\[\u2026 \d+ lines?\]/
+// Codex names no heading for a command.
+const CODEX_HEADER = 'Shell command'
+
+/** The command of a Codex command approval whose first row is at `start`, or null for any other dialog. */
+function codexCommand(lines: string[], start: number): ReadCommand | null {
+  const floor = earlierDialogEnd(lines, start, 25)
+  let title = -1
+  for (let i = start - 1; i > floor && start - i <= 25; i--) if (CODEX_RUN_RE.test(lines[i])) { title = i; break }
+  if (title < 0) return null
+  const dollar = lines.findIndex((line, i) => i > title && i < start && /^\s*\$ /.test(line))
+  if (dollar < 0) return { header: CODEX_HEADER, command: '\u2026', whole: false }
+  let whole = true
+  const rows = trimmedRows(lines.slice(dollar, start).map((line, i) => {
+    if (CODEX_HIDDEN_RE.test(line)) { whole = false; return '\u2026' }
+    return (i === 0 ? line.replace(/^\s*\$ /, '') : line.replace(/^ {2}/, '')).trimEnd()
+  }))
+  return { header: CODEX_HEADER, command: rows.join('\n'), whole: whole && rows.length > 0 }
+}
+
 /** Keep a synthesised title inside the device's `text[200]` buffer, with the tail marked as cut. */
 function clipTitle(value: string): string {
   return value.length <= 160 ? value : `${value.slice(0, 159)}\u2026`
@@ -347,7 +428,7 @@ export function parsePermissionPane(lines: string[]): { view: QuestionView; inde
   // Single-select, and no free-text row: every option here is a choice to be TAPPED. Verified on live
   // panes for claude, codex, devin and grok \u2014 one digit selects and submits, exactly as `rowKeys` assumes.
   return {
-    view: { kind: 'question', permission: true, question: permissionTitle(lines, start), rows, multi: false, typeRow: null, dialog: permissionDialog(lines, start, end) },
+    view: { kind: 'question', permission: true, ...commandCard(claudeCommand(lines, start), rows, permissionTitle(lines, start)), multi: false, typeRow: null, dialog: permissionDialog(lines, start, end) },
     index: start,
   }
 }
@@ -463,8 +544,7 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
     view: {
       kind: 'question',
       ...(enterSubmits ? { enterSubmits } : {}),
-      question,
-      rows: answerable,
+      ...commandCard(codexCommand(lines, start), answerable, question),
       multi: checkbox,
       typeRow,
       dialog: dialogAbove(lines, start, footer),

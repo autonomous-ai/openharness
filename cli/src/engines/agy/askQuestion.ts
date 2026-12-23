@@ -107,9 +107,10 @@ function permission(above: string[], rows: QuestionRow[]): PaneView {
   const { text, cut } = command(drawn)
   // A command can hold the words it is read by: then where it starts and ends is not known.
   const doubtful = !known || drawn.some((line) => line.trim() === PERMISSION || RUN_IT.test(line.trim()))
-  const card = permissionCard({ header: PERMISSION.slice(0, -1), command: text, rows,
-    whole: !cut && !doubtful && !HIDDEN.test(drawn.at(-1)!), declineRow: rows.find((row) => DECLINES.test(row.label))?.number ?? null })
-  return { kind: 'question', permission: true, ...card, multi: false, typeRow: null }
+  const whole = !cut && !doubtful && !HIDDEN.test(drawn.at(-1)!)
+  const card = permissionCard({ header: PERMISSION.slice(0, -1), command: text, rows, whole,
+    declineRow: rows.find((row) => DECLINES.test(row.label))?.number ?? null })
+  return { kind: 'question', permission: true, ...card, command: text, whole, multi: false, typeRow: null }
 }
 
 /** The command off its [drawn] rows, and whether it was cut before a key that agy broke over two of them. */

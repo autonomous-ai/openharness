@@ -38,6 +38,20 @@ describe('a command agy does not show whole', () => {
   })
 })
 
+describe('the command on its own, as the dial shows it', () => {
+  it.each([
+    ['permission-80x30', 'echo hi', true],
+    ['permission-lines-80x30', 'echo 1\necho 2\necho 3\necho 4', true],
+    ['permission-low-pane-80x16', 'echo 1\necho 2\necho 3\necho 4...', false],
+  ])('%s', (name, command, whole) => {
+    expect(asked(fixture(name))).toMatchObject({ command, whole })
+  })
+
+  it('a question has none', () => {
+    expect(asked(fixture('question-long-80x30'))).not.toHaveProperty('command')
+  })
+})
+
 describe('a permission whose rows wrap', () => {
   it.each(['permission-60x30', 'permission-80x30', 'permission-100x30'])('%s is the card of a wide pane', (name) => {
     const { question, choices, multi, typeRow } = asked(fixture(name))
@@ -151,9 +165,10 @@ describe('a key agy broke over two rows', () => {
 
 
   it('is not shown in part in the command, which then is not whole', () => {
-    const { question, rows } = asked(withRows(/^ {3}echo hi$/, ['   curl -H', KEY.slice(0, 74), KEY.slice(74), '&& git push']))
+    const { question, rows, command } = asked(withRows(/^ {3}echo hi$/, ['   curl -H', KEY.slice(0, 74), KEY.slice(74), '&& git push']))
     expect(question).toBe('Not the whole command: Approve Requesting permission for: curl …')
     expect(rows.map((row) => row.onComputer ?? false)).toEqual([true, true, true, false])
+    expect(command).toBe('curl …')
   })
 
   it('is not shown in part where agy cuts the command inside it', () => {

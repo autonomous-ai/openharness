@@ -5,7 +5,7 @@
  * keys the row by its number, so an answer goes in by keystroke, never by typing the masked words.
  */
 import type { PaneView, QuestionRow } from '../engines/facets/screen.js'
-import { parseRow, stripAnsi } from '../engines/kit/questionPane.js'
+import { parseRow, recardCommand, stripAnsi } from '../engines/kit/questionPane.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -177,6 +177,16 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
   const raw = view.rows.map((row) => norm(row.label))
   const cut = view.permission && view.question.length === TITLE_CUT && view.question.endsWith('\u2026')
   const question = maskBroken(view.question, startsBroken(view.question), cut || endsBroken(view.question))
+  if (view.command !== undefined) {
+    // A command card's words are its command's: masked a row at a time, a key the pane broke at a row's end (or over two
+    // rows) dropped for `…`, and then not whole, as the reader can't be sure of that row. Claude Code wraps a long row at
+    // a space it carries to the next row, so a row that goes on with one was not broken at its end.
+    const rows = view.command.split('\n')
+    const broken = rows.map((row, k) => k + 1 < rows.length && row !== '' && ((endsBroken(row) && !/^\s/.test(rows[k + 1]))
+      || maskSecrets(`${lastRun(row)}${/\S*/.exec(rows[k + 1].trimStart())![0]}`).count > 0))
+    const command = rows.map((row, k) => maskBroken(row, k > 0 && broken[k - 1], broken[k])).join('\n')
+    return recardCommand({ ...view, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, !broken.includes(true))
+  }
   return {
     ...view,
     question: question !== view.question && place !== null ? `(${place}) ${question}` : question,

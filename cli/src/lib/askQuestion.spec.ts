@@ -712,7 +712,7 @@ describe('permission prompts, per engine', () => {
     },
     {
       engine: 'codex', fixture: 'codex',
-      question: "$ printf 'hi\\n' > /private/etc/harness-probe.txt",
+      question: "Approve Shell command: printf 'hi\\n' > /private/etc/harness-probe.txt",
       rows: [
         'Yes, proceed (y)',
         "Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)",
@@ -1084,14 +1084,21 @@ describe('two different commands are still two requestIds', () => {
     // Claude titles the prompt by the command's FIRST line; the second is only in the dialog.
     { file: 'permission-claude.txt', from: '   curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin',
       to: ['   npm test &&\n   git push', '   npm test &&\n   rm -rf ~/work'] },
-    // Codex titles it by the line just above the rows — the LAST line — so the middle one differs.
-    { file: 'permission-codex.txt', from: "  $ printf 'hi\\n' > /private/etc/harness-probe.txt",
-      to: ['  $ npm test &&\n    git status &&\n    git push', '  $ npm test &&\n    rm -rf ~/work &&\n    git push'] },
     // Hermes titles it by the URL on the second line; the first (`curl -s`) is only in the dialog.
     { file: 'permission-hermes.txt', from: '│ curl -s ', to: ['│ curl -s ', '│ rm -rf  '] },
     // Muse: what is being reached, in the body above the command.
     { file: 'permission-muse.txt', from: 'network: example.com:443 https', to: ['network: example.com:443 https', 'network: evil.example:443 https'] },
   ]
+
+  // Codex's card is the whole command since #6063 (engines/permissionCommand.spec.ts): the middle row that differs is in
+  // its words as in its id.
+  it('permission-codex.txt: a different middle row reads on the card itself', () => {
+    const [a, b] = variants('permission-codex.txt', "  $ printf 'hi\\n' > /private/etc/harness-probe.txt",
+      ['  $ npm test &&\n    git status &&\n    git push', '  $ npm test &&\n    rm -rf ~/work &&\n    git push'])
+    expect(viewIn('permission-codex.txt', b)?.kind === 'question' && viewIn('permission-codex.txt', b)?.question)
+      .toBe('Approve Shell command: npm test &&\n  rm -rf ~/work &&\n  git push')
+    expect(idIn('permission-codex.txt', a)).not.toBe(idIn('permission-codex.txt', b))
+  })
 
   it.each(cases)('$file: a different command below its first line', ({ file, from, to }) => {
     const [a, b] = variants(file, from, to)
@@ -1364,7 +1371,8 @@ describe('every captured dialog keeps its requestId', () => {
     'permission-claude-edit.txt': 'q_1e726361',
     'permission-claude-plan.txt': 'q_5a686475',
     'permission-claude.txt': 'q_3e2bb796',
-    'permission-codex.txt': 'q_0472f3a7',
+    // Moved once by #6063: the card reads the command, not the line over its rows.
+    'permission-codex.txt': 'q_db163989',
     'permission-commandcode.txt': 'q_f044b488',
     'permission-copilot.txt': 'q_62873249',
     'permission-cursor.txt': 'q_e2102acb',
