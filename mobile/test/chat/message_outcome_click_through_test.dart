@@ -10,7 +10,9 @@ import 'package:harness_mobile/core/first_task.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/first_task_suggestion.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/phone/terminal_title.dart';
+import 'package:harness_mobile/phone/tty_controls.dart' show TtyFieldMic;
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
@@ -1200,6 +1202,45 @@ void main() {
       await frames(tester);
       expect(phone.messages.last['content'], firstTaskIdeas.first);
       expect(phone.messages.last['engine'], 'claude');
+      await phone.close();
+    });
+
+    testWidgets('a take kept in Find is for what runs here at the tap', (
+      tester,
+    ) async {
+      final phone = await open(tester, chat: false);
+      await phone.speak(_text);
+      await phone.outcome('sent');
+      await tester.pump(const Duration(seconds: 1));
+
+      final centre = tester.getCenter(find.byType(TerminalPage));
+      await tester.dragFrom(
+        centre - const Offset(120, 0),
+        const Offset(300, 0),
+      );
+      await frames(tester);
+      phone._voice.stt.fails = true;
+      await tester.tap(find.byType(TtyFieldMic));
+      await tester.pump();
+      await tester.tap(find.byType(TtyFieldMic));
+      await frames(tester);
+      expect(phone._voice.voice.kept, isNotNull);
+      await tester.fling(
+        find.byType(TerminalSearchOverlay),
+        const Offset(-300, 0),
+        1500,
+      );
+      await frames(tester);
+
+      phone._voice.stt
+        ..fails = false
+        ..replies.add('ls');
+      phone.session.setEngineId('terminal');
+      await tester.pump();
+      await tester.tap(_mic);
+      await frames(tester);
+      expect(phone.sentTexts, [_text, 'ls']);
+      expect(phone.messages.last['engine'], 'terminal');
       await phone.close();
     });
 

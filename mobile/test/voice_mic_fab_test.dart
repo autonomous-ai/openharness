@@ -156,6 +156,49 @@ void main() {
     });
   }
 
+  // Its Send there was for the agent then on screen.
+  testWidgets('a take held at another agent is still meant for that one', (
+    tester,
+  ) async {
+    await pumpFab(tester);
+    await tester.tap(mic);
+    await tester.pump();
+    final other = TerminalSession(
+      machineId: 'm',
+      agentId: 'b',
+      agentName: 'Another',
+      engineId: 'codex',
+      send: (type, payload) async {
+        frames.add((type, payload));
+        return true;
+      },
+      sendBinary: (_) async => true,
+    )..status = TerminalSessionStatus.takenOver;
+    addTearDown(other.dispose);
+    await pumpFab(
+      tester,
+      around: Center(
+        child: VoiceMicFab(voice: voice, session: other),
+      ),
+    );
+    backend.replies.add('ship it');
+    await tester.tap(mic);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(voice.transcript, 'ship it');
+
+    other
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 's'
+      ..setEngineId('terminal');
+    await tester.pump();
+    await tester.tap(mic);
+    await tester.pumpAndSettle();
+    expect(sentTurns(), ['ship it']);
+    expect(frames.last.$2['agentId'], 'b');
+    expect(frames.last.$2['engine'], 'codex');
+  });
+
   testWidgets('a take the first transcriber hears as nothing still reaches the '
       'terminal, through the second', (tester) async {
     await pumpFab(tester);
