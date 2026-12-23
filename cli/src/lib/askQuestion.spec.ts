@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   AskQuestionController,
   matchRow,
@@ -15,6 +15,9 @@ import {
   type ReviewView,
 } from './askQuestion.js'
 import type { RegisteredSession } from './registry.js'
+
+// Salted anew in each process, so it is the one part of a reading that can't be recorded.
+vi.mock('../engines/agy/requestMark.js', () => ({ requestMark: (words: string) => `of-${words.length}` }))
 
 // Real `tmux capture-pane` output from Claude Code 2.1.220 dialogs (the single-select one still carries
 // its SGR codes, exactly as captureTmuxPane returns it).
@@ -1367,7 +1370,7 @@ describe('every captured dialog keeps its requestId', () => {
   // single dialog may change id: a moved id is a question re-announced to every client, and an answer in
   // flight refused as stale. A new fixture is pinned here by being added to the folder.
   const PINNED: Record<string, string> = {
-    'permission-agy.txt': 'q_22c47c0f',
+    'permission-agy.txt': 'q_e10837b4',
     'permission-claude-edit.txt': 'q_1e726361',
     'permission-claude-plan.txt': 'q_5a686475',
     'permission-claude.txt': 'q_3e2bb796',

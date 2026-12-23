@@ -16,7 +16,7 @@ import { screenLines } from '../kit/composer.js'
  * its end, when the box itself stays above the shell's prompt. The person's own status line is drawn under that row, or in
  * place of it: there an empty box can't be told from one an ended agy left, so it is not idle.
  */
-const RULE = /^─{8,}$/
+export const RULE = /^─{8,}$/
 /** The box's bottom rule with the context used in it, an opt-in setting: ` ctx 0% ──`. */
 const USAGE_RULE = /^─+ ?ctx [^─]+─*$/
 const HINT = /^\? for shortcuts(?:\s|$)/

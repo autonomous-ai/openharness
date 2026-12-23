@@ -30,6 +30,9 @@ import { engineLoaded, inProcessScreen } from './inProcess.js'
 import * as takeoverScreens from '../lib/__fixtures__/takeoverScreens.js'
 import * as rewindPickers from '../lib/__fixtures__/rewindPickers.js'
 
+// Salted anew in each process, so it is the one part of a reading that can't be recorded.
+vi.mock('./agy/requestMark.js', () => ({ requestMark: (words: string) => `of-${words.length}` }))
+
 const SRC = fileURLToPath(new URL('..', import.meta.url))
 const GOLDEN = fileURLToPath(new URL('./__fixtures__/other-screens.golden.json', import.meta.url))
 const RECORD = process.env.RECORD_OTHER_ENGINES_GOLDEN === '1'

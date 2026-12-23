@@ -1,6 +1,6 @@
 /** agy's permission and question whose rows wrap (#6060), read off real screens of 1.6.3 (`__fixtures__/`). */
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { legacyScreen } from '../../lib/legacyScreen.js'
 import { passingHold } from '../../lib/messageHolds.js'
 import { matchRow, questionRequestId } from '../../lib/questionController.js'
@@ -54,7 +54,7 @@ describe('the command on its own, as the dial shows it', () => {
 })
 
 describe('a permission whose rows wrap', () => {
-  it.each(['permission-60x30', 'permission-80x30', 'permission-100x30'])('%s is the card of a wide pane', (name) => {
+  it.each(['permission-40x30', 'permission-50x30', 'permission-60x30', 'permission-80x30', 'permission-100x30'])('%s is the card of a wide pane', (name) => {
     const { question, choices, multi, typeRow } = asked(fixture(name))
     expect({ question, multi, typeRow })
       .toEqual({ question: expect.stringMatching(/echo hi$/), multi: false, typeRow: null })
@@ -86,7 +86,7 @@ describe('a permission whose rows wrap', () => {
 })
 
 describe('a question whose rows wrap', () => {
-  it.each(['question-long-60x30', 'question-long-80x30', 'question-long-100x30'])('%s is the card of a wide pane', (name) => {
+  it.each(['question-long-40x30', 'question-long-60x30', 'question-long-80x30', 'question-long-100x30'])('%s is the card of a wide pane', (name) => {
     const { question, choices, multi } = asked(fixture(name))
     expect({ question, multi }).toEqual({ question: 'Which colour should the new button on the settings page have, and should it follow the theme the person picked?', multi: false })
     expect(choices).toEqual(['1. Red, as the other buttons on that page have today, whichever theme is picked', '2. Green, but only while the light theme is on, and the grey one otherwise'])
@@ -233,6 +233,21 @@ describe('what of the screen is the dialog', () => {
       question: expect.stringMatching(/^Which colour should/), rows: [{ number: '1' }, { number: '2' }] })
   })
 
+  it('one of an earlier run over a low pane gives it no words either', () => {
+    expect(asked(`${fixture('question-long-80x30').trimEnd()}\n\n${fixture('permission-low-pane-80x16')}`)).toMatchObject({ permission: true, whole: false })
+  })
+
+  // The daemon reads what scrolled off too, and agy draws a dialog's end alone right under it when the pane is low.
+  it('in a low pane under a conversation: read without its start it is not known whole, and without its heading not read', () => {
+    const { command, whole } = asked(fixture('permission-low-pane-history-80x17'))
+    expect({ command: command?.split('\n')[0], whole }).toEqual({ command: 'cd /tmp/work', whole: false })
+    expect(legacyScreen('agy', fixture('permission-low-pane-history-80x13'))).toMatchObject({ question: null, messageHold: expect.any(String) })
+  })
+
+  it('without agy\'s own question under the command it is not known whole', () => {
+    expect(asked(withRows(/^Run this command\?/, ['   more'])).whole).toBe(false)
+  })
+
   it('a last choice that does not decline is answered on the computer too, when the command is not whole', () => {
     expect(onComputer(withRows(/^ {2}4\. /, ['  4. Yes, once'], 'permission-cut-80x30'))).toEqual([true, true, true, true])
   })
@@ -265,6 +280,51 @@ describe('what of the screen is the dialog', () => {
   it.each(['permission-status-line-80x30', 'question-status-line-80x30'])('one over a status line of the person\'s own is live: %s', (name) => {
     expect(asked(fixture(name)).rows.length).toBeGreaterThan(1)
   })
+})
+
+describe('a space of another kind', () => {
+  const NBSP = '\u00a0'
+  it.each([['no-break', NBSP], ['wide', '\u2003']])('%s: is not read as one of agy\'s own', (_what, space) => {
+    const row = (words: string) => words.replaceAll(' ', space).padEnd(74, space)
+    for (const heading of ['Requesting permission for:', 'Question 1/1: Which one?']) {
+      const capture = withRows(COMMAND, [`   first part ${'x'.repeat(60)}`, row('  ↑/↓ Navigate'), row(''), heading, 'last part'])
+      expect(asked(capture)).toMatchObject({ permission: true, whole: false, command: expect.stringContaining('first part') })
+      expect(onComputer(capture)).toEqual([true, true, true, false])
+    }
+  })
+
+  it('is said in a command, which is then not whole, and is a space in a question', () => {
+    expect(asked(withRows(COMMAND, [`   git${NBSP}status`]))).toMatchObject({ whole: false, command: 'git<U+00A0>status' })
+    const { question, rows } = asked(fixture('question-long-100x30').replaceAll('colour', `the${NBSP}colour`).replaceAll('Red,', `Red${NBSP},`))
+    expect(question).toMatch(/^Which the colour should/)
+    expect(rows[0].label).toMatch(/^Red , as/)
+  })
+})
+
+describe('words over the dialog that read as its start', () => {
+  const over = (words: string[], name: string) => [...words, ...fixture(name).split('\n')].join('\n')
+  it.each(['permission-80x30', 'question-long-80x30'])('are not its own: %s', (name) => {
+    const words = ['? A', '', 'Question 1/1: Shall we?', '', 'Requesting permission for:', '   something', '']
+    expect(asked(over(words, name))).toEqual(asked(fixture(name)))
+  })
+
+  it('in a low pane without the dialog\'s own start: not approved from afar', () => {
+    const lines = fixture('permission-lines-80x30').split('\n')
+    const capture = ['? A', '', 'Requesting permission for:', '   something', ...lines.slice(lines.findIndex((line) => /^ {3}echo 4$/.test(line.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd())))].join('\n')
+    expect(asked(capture).whole).toBe(false)
+    expect(onComputer(capture)).toEqual([true, true, true, false])
+  })
+})
+
+it.each([
+  ['a row between the two starts', ['   echo one', '  two']], ['a wrapped row under an empty one', ['   echo one', '', 'two']], ['no first row', ['two', '   echo one']],
+])('a command with %s is not known whole', (_what, drawn) => {
+  expect(asked(withRows(COMMAND, drawn)).whole).toBe(false)
+})
+
+it('a question without the dialog\'s own start is not read', () => {
+  const lines = fixture('question-long-80x30').split('\n')
+  expect(legacyScreen('agy', lines.slice(lines.findIndex((line) => line.includes('Question 1/1'))).join('\n')).question).toBeNull()
 })
 
 describe('a word agy cut', () => {
@@ -315,6 +375,13 @@ describe('the id of a request', () => {
     expect(asked(withRows(COMMAND, [`   curl ${key('x')}`])).question).toBe(asked(withRows(COMMAND, [`   curl ${key('y')}`])).question)
     expect(id([`   curl ${key('x')}`])).not.toBe(id([`   curl ${key('y')}`]))
   })
+  it('can\'t be worked out from the command', async () => {
+    const { dialog } = asked(withRows(COMMAND, ['   echo one']))
+    vi.resetModules()
+    const again = await import('../../lib/legacyScreen.js')
+    expect(again.legacyScreen('agy', withRows(COMMAND, ['   echo one'])).question).not.toMatchObject({ dialog })
+  })
+
   it('is the same however the command wraps, and holds nothing of it', () => {
     expect(id(['   echo one two three'])).toBe(id(['   echo one', 'two three']))
     expect(asked(withRows(COMMAND, [`   curl ${key('x')}`])).dialog).not.toContain('xB3dE6gH')
