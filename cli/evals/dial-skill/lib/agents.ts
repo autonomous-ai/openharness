@@ -86,16 +86,16 @@ const KILL_GRACE_MS = 10_000
 // Listing every process's working folder takes well under a second; a stuck lsof fails the run rather than hold it.
 const LSOF_TIMEOUT_MS = 10_000
 
-/** The run's own settings. name-only drops the dial's description here, in --settings, which the agent never sees: a
- *  staged settings file would sit in the repo it reads. The agent's HOME is the person's (lib/stage.ts: Claude finds its
- *  sign-in in their keychain through it), so the denied reads go by absolute path ('//'), for the sandboxed shell as for
- *  the Read tool. */
-export function settingsFor({ condition, reads }: Pick<Staged, 'condition' | 'reads'>): object {
+/** The run's own settings. name-only drops the dial's description here, by the name its text gives, in --settings,
+ *  which the agent never sees: a staged settings file would sit in the repo it reads. The agent's HOME is the person's
+ *  (lib/stage.ts: Claude finds its sign-in in their keychain through it), so the denied reads go by absolute path ('//'),
+ *  for the sandboxed shell as for the Read tool. */
+export function settingsFor({ condition, reads, skillName }: Pick<Staged, 'condition' | 'reads' | 'skillName'>): object {
   const deny = [...CLAUDE_SANDBOX.permissions.deny, ...reads.map(({ path, is }) => `Read(/${path}${AFTER[is]})`)]
-  return { ...CLAUDE_SANDBOX, permissions: { deny }, ...condition === 'name-only' && { skillOverrides: { dial: 'name-only' } } }
+  return { ...CLAUDE_SANDBOX, permissions: { deny }, ...condition === 'name-only' && { skillOverrides: { [skillName]: 'name-only' } } }
 }
 
-export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'recFile' | 'origin' | 'condition' | 'reads'>, prompt: string, session?: Session): string[] {
+export function claudeArgs(cfg: Omit<AgentConfig, 'timeoutMs'>, st: Pick<Staged, 'root' | 'recFile' | 'origin' | 'condition' | 'reads' | 'skillName'>, prompt: string, session?: Session): string[] {
   return [
     '-p', prompt,
     '--output-format', 'stream-json', '--verbose',

@@ -151,6 +151,9 @@ is a run told by a name what it is for ([What a run sees of the eval](#what-a-ru
   its listing budget loses other skills' descriptions too. Not `skillListingBudgetFraction`: it shortens descriptions
   by usage rank from the shared profile, so it cannot choose the dial. Run on val and test, 1 rep.
 
+The dial skill is known by the name its SKILL.md's front matter gives (`dial` in the text Harness ships): its folder,
+its line in the listing, the `skillOverrides` key above and the Skill call the grader counts as `loaded` all take it.
+
 ## The listing probe
 
 Before any case, the runner probes each condition the pass runs: one `claude -p`, staged as the condition's first
@@ -162,6 +165,7 @@ most 20,000 characters, and the model quotes the staged `CLAUDE.md`; in `clean`,
 instructions at all. When a variant's harness answers give a SessionStart hook's line, that line must be among the
 context the hooks gave the model in the transcript (`start_line`, else `start line not given`). Otherwise the pass stops
 with exit 2 before any case runs. Each probe leaves a row in `<variant>/probes.jsonl`: counts and fixed words only, priced into spend.
+The dial's line is the one of the name its staged text gives, `- dial: …` for the text Harness ships.
 
 That Claude Code's sandbox holds the denied reads (see Isolation) is read from the documented form of its settings and from
 what it does with `~/.harness` and `~/.config/gh`; no real run has shown the rest. The first real pass looks at it in its
@@ -211,9 +215,11 @@ its range and blank words.
 
 The runner stages the text `cli/src/devices/dialSkill.ts` ships for the flow's engine, or the one `--skill-file
 <SKILL.md>` names: round k's text, `flow/v<k>/SKILL.md` (`flow/v<k>/SKILL.before.md` is the text round k started from),
-with its front matter's `name: dial` and `description` on one line, quoted as JSON or a plain YAML scalar with no `: `
-or ` #`, and no key twice; a file without them, or past 64 KiB, is refused with exit 2. Harness's own writer stages the skill's folder,
-then that text over Harness's, and the listing probe reads the dial `full` only at that text's description. One variant
+with its front matter's `name` and `description` on one line, the name of lowercase letters, digits and single hyphens,
+at most 64 (what Claude Code and Codex both take), the description quoted as JSON or a plain YAML scalar with no `: `
+or ` #`, and no key twice; a file without them, or past 64 KiB, is refused with exit 2, as is a name a crowd skill
+already has. Harness's own writer stages the skill's folder, moved to the text's name when it is not `dial`, then that
+text over Harness's, and the listing probe reads the dial `full` only at that text's description. One variant
 measures one text: the runner writes the text it stages into a variant with no `SKILL.md` and no rows, and refuses
 with exit 2, before any probe or case, a variant whose `SKILL.md` is another when the pass runs the flow's agent
 (`claude`, or `codex` in a Codex flow), so a resumed pass never mixes two texts' numbers. The stand-ins stage no text, so

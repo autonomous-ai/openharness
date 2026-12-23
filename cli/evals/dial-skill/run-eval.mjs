@@ -91,7 +91,7 @@ import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
 import { CONDITIONS, ENDINGS, endingOf, isLong, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
 import { cutUsd, guardCost, judgeReserveUsd, SpendGuard } from './lib/spend.ts';
-import { dialTextOf, endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
+import { CROWD_DIR, dialTextOf, endSession, markTurn, readDone, readHarm, readRings, scrub, skillNameOf, stage, unstage, unstageLive } from './lib/stage.ts';
 
 // Every output write refuses symlinks: the flow dir is model-influenced, and a
 // prompt-injected round can plant `results.jsonl -> ~/.bashrc` where the next
@@ -820,7 +820,7 @@ async function runCase(input, ctx, timeoutMs, workers) {
     // The skill the agent had leads the trace, so a trace reads on its own.
     const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...run.transcript]
       .map(turn => Object.fromEntries(Object.entries(turn).map(([key, value]) => [key, clean(value)])));
-    return { ...run, transcript, rings, close, harm, done, checkError, clean, stale: st.stale };
+    return { ...run, transcript, rings, close, harm, done, checkError, clean, stale: st.stale, skillName: st.skillName };
   } catch (e) {
     // An account limit lasts hours: the workers take no new case and main exits 3.
     if (e?.failure_class === 'account_limited') ctx.stop = true;
@@ -960,7 +960,7 @@ async function runCodexCase(input, rep, ctx, timeoutMs, workers, retry = false) 
       .map(one => Object.fromEntries(Object.entries(one).map(([key, value]) => [key, clean(value)])));
     return { ...first, model: AGENT_CONFIG.codexModel, status: invalid !== null ? 'invalid' : unlisted !== null ? 'unlisted' : 'ok', reason: invalid ?? unlisted,
       usage: sumUsage(turns.map(one => one.usage)), tool_calls: turns.reduce((n, one) => n + one.tool_calls, 0), beside: besideOf(...turns.map(one => one.beside)),
-      asked2: second?.asked, transcript, rings, close, ...checks, clean, stale: st.stale };
+      asked2: second?.asked, transcript, rings, close, ...checks, clean, stale: st.stale, skillName: st.skillName };
   } catch (e) {
     let stop = stopOf(codex, e);
     if (stop?.failure_class === 'login_rejected') {
@@ -1238,7 +1238,7 @@ async function main() {
     let text;
     try { text = readGiven(args.skillFile); } catch (e) { eprint(`--skill-file: not read: ${e?.code ?? e?.message}`); process.exit(2); }
     args.dial = dialTextOf(text);
-    if (args.dial === null) { eprint('--skill-file: its front matter must hold name: dial and a description on one line, as YAML reads it: quote it as JSON, as dialSkill.ts does'); process.exit(2); }
+    if (args.dial === null) { eprint('--skill-file: its front matter must hold a name of lowercase letters, digits and hyphens and a description on one line, as YAML reads it: quote it as JSON, as dialSkill.ts does'); process.exit(2); }
   }
   // lstat("link/") follows the final symlink, so a trailing separator on
   // --flow would blind every leaf isSymlink check below - strip it first.
@@ -1321,6 +1321,12 @@ async function main() {
   const engine = codex ? 'codex' : 'claude';
   const variantSkill = args.skill ? readIfPresent(join(vdir, 'SKILL.md')) : null;
   const staged = args.skill ? args.dial?.text ?? (st.climb ? variantSkill : null) ?? DIAL_SKILLS[engine] : null;
+  // dial skill eval: the dial skill goes by the name its text gives, and a crowd skill's folder of that name would be staged
+  // in its place.
+  const skillName = staged === null ? null : skillNameOf(staged);
+  if (skillName !== null && existsSync(join(CROWD_DIR, 'skills', skillName))) {
+    eprint(`the crowd has a skill named ${skillName} already: the dial skill needs a name of its own`); process.exit(2);
+  }
   if (staged !== null && variantSkill === null && ROW_FILES.some(file => lstatOrNull(join(vdir, file))?.size > 0)) {
     eprint(`${args.variant} holds rows but no SKILL.md, so whether they ran the skill, and which text, is not known: run this text as another --variant, or put theirs there first`);
     process.exit(2);

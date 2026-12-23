@@ -11,7 +11,7 @@ import { EXTRA_MARGIN } from './climbRings.js'
 import { callClaude } from './judge.js'
 import { limitedBy, type Usage, usageOf } from './parse.js'
 import type { Scenario } from './scenarios.js'
-import { skillDescriptionOf } from './stage.js'
+import { skillDescriptionOf, skillNameOf } from './stage.js'
 
 // Rewriting the skill is the climb's hardest judgement, so the proposer is Opus at high effort.
 export const PROPOSER_MODEL = 'claude-opus-5-5'
@@ -173,7 +173,9 @@ const plain = (text: string | undefined) => text?.replace(/\r\n?/g, '\n').replac
 /** Why a candidate must not reach a pass, or null. A malformed text would fail every case and spend on each; one that
  *  names a train case (`terms`, from trainTerms) fits those cases, not new ones, so its train mean would overstate it. */
 export function candidateFault(c: Candidate, best: Staged, earlier: readonly Staged[], terms: readonly string[]): string | null {
-  if (!c.text.startsWith('---\nname: dial\n')) return 'not a skill file'
+  // A candidate keeps the name of the text it improves: its runs find the skill, and the probe its line, by that name.
+  const name = skillNameOf(best.text)
+  if (name === null || !c.text.startsWith(`---\nname: ${name}\n`)) return 'not a skill file'
   // The probe checks the first name and description; a loader that takes the last would list a skill the probe never
   // checked, or no dial skill at all.
   const front = c.text.slice(4, c.text.indexOf('\n---\n', 3)).split('\n')

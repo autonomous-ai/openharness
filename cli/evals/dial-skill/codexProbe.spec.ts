@@ -501,7 +501,7 @@ describe('the probe', () => {
 
   it("judges the dial's line against the description of the text it was given, not the shipped one", async () => {
     const description = 'Ring the dial before you end a turn that leaves the person a choice.'
-    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(CODEX_SKILL_DESCRIPTION), JSON.stringify(description)), description }
+    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(CODEX_SKILL_DESCRIPTION), JSON.stringify(description)), description, name: 'dial' }
     expect(await rowOf({ dial })).toMatchObject({ failure: null, listing: { dial: 'full', skills: 1, cut: 0, chars: `- dial: ${description}`.length } })
     // The shipped line, where the given text was staged, is not the dial's whole line.
     edit({ swap: [[description, JSON.stringify(CODEX_SKILL_DESCRIPTION).slice(1, -1)]] })

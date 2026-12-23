@@ -186,7 +186,7 @@ describe('probeFailure', () => {
 
 describe('probeArgs', () => {
   it("saves the session and stops after one turn, and is otherwise a run's arguments", () => {
-    const st = { root, recFile: join(root, 'var', 'calls.jsonl'), origin: null, condition: 'name-only' as Condition, reads: [] }
+    const st = { root, recFile: join(root, 'var', 'calls.jsonl'), origin: null, condition: 'name-only' as Condition, reads: [], skillName: 'dial' }
     const run = claudeArgs(AGENT_CONFIG, st, PROBE_PROMPT)
 
     const probe = probeArgs(AGENT_CONFIG, st)
