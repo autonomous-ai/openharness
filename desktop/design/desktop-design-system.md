@@ -1359,6 +1359,15 @@ click, even one that slips inside a letter, a selection the app makes (Find,
 select all, a restored selection) and touch copy nothing; a failed copy shows
 no chip. ⌘C and the platform's copy keys work as before.
 
+**A program's own mouse** — a pane whose program asked for drags (Claude
+Code's fullscreen view, vim or tmux with the mouse on) gives it the press, each
+cell the pointer enters with the button down and the release, with Shift. The
+program draws its own choice; the Desktop chooses and copies nothing there, and
+shows no selection of its own. Option on a Mac, or Shift on Windows and Linux,
+held as the button goes down, keeps the whole gesture the Desktop's, as above;
+there a Shift-click with nothing chosen does nothing. A pane that takes no
+input sends the program nothing. No setting.
+
 **Connections card** (Settings ▸ Connectors, `ConnectorsSection`; gallery
 `connections-card`) — one card per service: its mark, its name, its state and
 its action. A card says its state once. Signed in shows the account, or
