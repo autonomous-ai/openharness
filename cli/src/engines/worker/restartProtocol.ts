@@ -1,6 +1,7 @@
 /** What a restart asks an engine worker of the conversation it brings back, and the launch words it answers with (#6038). */
 
-/** The conversation's own file, and the version of the engine that wrote it. */
+/** The conversation's own file, and the version of the engine that wrote it. A reader is handed with it its deadline, a
+ *  performance.now() time: the monotonic clock, which a change of the wall clock does not move. */
 export interface RestartAsk { sessionId: string; transcriptPath: string; cliVersion: string | null }
 /** Finished launch words for the restart, and which rule found them, for its log line: never content. An answer wins
  *  whole: the restart drops the launch's own model and effort words, also when [args] holds no effort, as for a Claude

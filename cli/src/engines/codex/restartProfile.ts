@@ -50,7 +50,7 @@ function wordsOf(line: Buffer, sessionId: string): string[] | undefined {
 
 /**
  * [ask]'s launch words, or null when its rollout says nothing to pass, cannot be read, changed under the walk, or the walk
- * reached [until]. [walk] is the core's walk; a test hands its own.
+ * reached [until], a performance.now() time. [walk] is the core's walk; a test hands its own.
  */
 export async function codexRestartArgs(ask: RestartAsk, until: number, walk = scanRecordsBackward): Promise<RestartAnswer | null> {
   let size: number, file: { device: string; inode: string }
@@ -66,7 +66,7 @@ export async function codexRestartArgs(ask: RestartAsk, until: number, walk = sc
   let late = false
   try {
     const whole = await walk(ask.transcriptPath, size, (line, offset) => {
-      if (Date.now() >= until) { late = true; return true }
+      if (performance.now() >= until) { late = true; return true }
       // A record that starts past the bound is not read, nor any older one.
       if (offset < floor) return true
       found = wordsOf(line, ask.sessionId)

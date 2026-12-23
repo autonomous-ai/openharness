@@ -80,7 +80,7 @@ function modelOf(args: string, words: string): string | null | undefined {
 
 /**
  * [ask]'s launch words, or null when its file says nothing to pass, cannot be read, changed under the walk, or the walk
- * reached [until]. [walk] is the core's walk; a test hands its own.
+ * reached [until], a performance.now() time. [walk] is the core's walk; a test hands its own.
  */
 export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = scanRecordsBackward): Promise<RestartAnswer | null> {
   let size: number, file: { device: string; inode: string }
@@ -187,7 +187,7 @@ export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = s
 
   try {
     const whole = await walk(ask.transcriptPath, size, (line, offset) => {
-      if (Date.now() >= until) { late = true; return true }
+      if (performance.now() >= until) { late = true; return true }
       // A record that starts past the bound is not read, nor any older one.
       if (offset < floor) return true
       return visitRecord(line)
