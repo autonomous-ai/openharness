@@ -45,7 +45,8 @@ does today when a message did not go (`ChatFlash`, and the words stay in the com
   never cut: the longest is about 230 letters, and what to do comes last.
 - 2 s is how long the app waits before it says `Waiting to send`, so an ordinary send does not flicker. It decides nothing.
 - What came back belongs to the agent, not to the widget: a person who was looking at another agent finds it when they
-  return. A message box that is hidden opens.
+  return. The line shows with the message box hidden too, so one that
+  waits never looks sent; a hidden box opens only for text that is back or left in the agent's prompt.
 - **The phone's terminal view** has no message box. A spoken message or a first task refused there shows the words in
   the line above the mic, and a tap sends it again, as a kept voice take does today.
 - A message that starts with `/` never reads `Waiting to send`: a slash command starts no turn, so Harness is sure of it late.
