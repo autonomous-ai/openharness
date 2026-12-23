@@ -70,6 +70,7 @@ const code = {
   KiloReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
   HermesReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
   DevinReader: class extends FakeReader { constructor(opts: never) { super(opts); readers.push(this) } },
+  waitingCommands: async (path: string, id: string) => [`${path} ${id}`],
   loadCursorPendingTasks: async () => [], removeCursorPendingTasks: async () => {},
 }
 
@@ -101,6 +102,15 @@ function setup(over: { waitMs?: number; answerBytes?: number; dataDir?: string; 
 }
 
 describe('the other engines\' live streams, in their worker', () => {
+  it('says which commands wait in the session a stream follows', async () => {
+    const run = setup()
+    const path = join(mkdtempSync(join(tmpdir(), 'agy-waits-')), 'x.jsonl')
+    writeFileSync(path, '')
+    await run.open('t', 'agy', path)
+    expect((await run.ask(STREAM_OP, { op: 'waiting', token: 't' })).answer).toMatchObject({ waiting: [`${path} s-t`], frames: [] })
+    expect(await run.ask(STREAM_OP, { op: 'waiting', token: 'nobody' })).toMatchObject({ error: 'ENGINE_STREAM_GONE' })
+  })
+
   it('answers only the core\'s own call, and checks what it is sent', async () => {
     const run = setup()
     for (const type of [STREAM_OPEN, STREAM_OP, STREAMS_WAIT]) {

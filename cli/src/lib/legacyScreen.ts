@@ -8,8 +8,9 @@ import { readOpenclawPane } from '../engines/openclaw/runtimeProfile.js'
 /**
  * A pane of one of the engines besides Claude Code and Codex. The core loads this file, and the dialog and pane
  * readers it imports, only when one of their sessions needs them (engines/inProcess.ts `screens`).
+ * [waiting]: the commands the engine's own record says wait for the person, once it was asked (core/engines/screens.ts).
  */
-export function legacyScreen(engine: AgentEngine, capture: string | null) {
+export function legacyScreen(engine: AgentEngine, capture: string | null, waiting?: readonly string[] | null) {
   if (capture === null) return uncapturedScreen()
   // OpenClaw's run draws no words the kit reads as busy, so its status line is read as the activity, off the same
   // reading of its screen as the pane.
@@ -22,7 +23,7 @@ export function legacyScreen(engine: AgentEngine, capture: string | null) {
   // `● … | ◯ …` bar), so two of their questions alike once masked still read as one.
   // agy's reader drops a key broken over two rows itself: it knows how agy wraps, and a choice is not cut for ending at the edge.
   // A boxed dialog is masked off the text it was read from, its border peeled, as its rows' lines are there.
-  const view = parseEngineQuestionPane(engine, capture)
+  const view = parseEngineQuestionPane(engine, capture, waiting)
   return assembleScreen(engine, capture, (openclaw ?? agy)?.pane ?? inspectPane(engine, capture),
     maskPaneView(view, agy ? '' : questionText(engine, capture), questionCounter(capture, view)), null, agy?.composer, (openclaw ?? agy)?.activity ?? null)
 }

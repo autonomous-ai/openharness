@@ -19,7 +19,7 @@ import { errorKind } from '../../lib/log.js'
 import { hermesDbPath } from '../hermes/contract.js'
 import { openclawSessionDb } from '../../lib/openclawStore.js'
 
-const OPS: readonly StreamOp[] = ['close', 'abort', 'cancel', 'open', 'drain', 'tail', 'task', 'pane', 'release', 'forget']
+const OPS: readonly StreamOp[] = ['close', 'abort', 'cancel', 'open', 'drain', 'tail', 'task', 'pane', 'release', 'forget', 'waiting']
 /** What is wrong with the transcript itself: the core answers each its own way. Anything else is this worker's failure. */
 const OPEN_ERRORS = ['ENGINE_TRANSCRIPT_CHANGED', 'ENGINE_TRANSCRIPT_REFUSED']
 const id = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 200
@@ -178,6 +178,7 @@ export function otherStreamRequests(deps: OtherStreamRequestDeps): ServiceReques
           reply.quietFor = streams.pane(stream, { ready: reading.ready, gatewayLost: reading.gatewayLost, running: reading.running })
           break
         }
+        case 'waiting': reply.waiting = await streams.waiting(stream); break
         default: await streams.release(stream)
       }
       // What the stream made before this op is the core's to take first, in order.

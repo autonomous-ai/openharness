@@ -19,7 +19,6 @@
  * Selection is by digit: typing `3` on a live pane picked Blue immediately, with no Enter.
  */
 
-import { stripVTControlCharacters } from 'node:util'
 import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.js'
 import { screenLines } from '../kit/composer.js'
 import { permissionCard } from '../kit/questionPane.js'
@@ -37,24 +36,21 @@ const CHOICE = /^(?:> | {2})(\d+)\. +(\S.*)$/
 const FOOTER = /^ {2}↑\/↓ Navigate\b/
 const DECLINES = /^No\b/
 /** agy hides a command's end: past four lines it says so, and past about a third of the pane's rows it ends the last one
- *  shown in dots alone. A command's own last dots look the same, so they count as agy's. */
-const HIDDEN = /⋯ \(\d+ lines? hidden\)$|\. ?\. ?\.$/
+ *  shown in dots alone. */
+const HIDDEN = /(?:⋯\(\d+lines?hidden\)|\.\.\.)$/
 /** The rows such an end can take in a narrow pane, its dots too. */
 const HIDDEN_ROWS = 4
+/** The longest command a card is given from agy's record. */
+const CARD_LETTERS = 8_000
+/** A letter a card can't show as what it is: a control one, one with no shape, any space but a plain one. */
+const UNSEEN = /[^\P{C}\n]|[^\S \n]|\p{Default_Ignorable_Code_Point}|\u2800/u
 /** The fewest letters of a word agy cut that are taken for a part of a key. */
 const FRAGMENT = 8
 /** The command an "always allow" row starts with, when agy cut it: a key can be in it, and the card has the command. */
 const CUT_START = / '.*\. ?\. ?\. ?'/
 
-/** An answered question, as agy repeats it over what comes next. */
-const REPEATED = /^\?(?: |$)/
-/** agy's idle hint, right under its box's rule: an answered question has an empty row over it. */
-const HINT = /^\? for shortcuts/
-/** What agy writes under a question the person skipped. */
-const SKIPPED = '(skipped)'
 /** A permission's keys, as far as a narrow pane shows them. */
 const AMENDS = /^ {2}↑\/↓ Navigate · t/
-const AGY_FOOTER = /^esc to can/
 const ALLOWS = /^Yes, (?:run command$|and always allow )/
 
 const OTHER_SPACE = /[^\S\r\n ]|[\x7f-\x9f]/g
@@ -70,18 +66,19 @@ const plainSpaces = (words: string) => words.replace(new RegExp(SPACE_CODE, 'g')
  */
 const WRITE_IN = /^write[- ]?in\b/i
 
-export function parseAgyQuestionPane(capture: string): PaneView {
-  return locateAgyQuestion(capture)?.view ?? null
+/** [waiting]: the commands agy's own record says wait for the person (waitingCommands.ts), if it was asked and could say. */
+export function parseAgyQuestionPane(capture: string, waiting?: readonly string[] | null): PaneView {
+  return locateAgyQuestion(capture, waiting)?.view ?? null
 }
 
 /** `parseAgyQuestionPane`, with the row it anchored on: a sub-agent's permission, or the main agent's own dialog. */
-export function locateAgyQuestion(capture: string): FoundDialog | null {
-  return locateAgySubagentPermission(capture) ?? locateOwnDialog(capture)
+export function locateAgyQuestion(capture: string, waiting?: readonly string[] | null): FoundDialog | null {
+  return locateAgySubagentPermission(capture) ?? locateOwnDialog(capture, waiting ?? [])
 }
 
-function locateOwnDialog(capture: string): FoundDialog | null {
+function locateOwnDialog(capture: string, waiting: readonly string[]): FoundDialog | null {
   // Any space but a plain one is said by its code: read as a plain one, a command's row could be taken for agy's own.
-  const { lines, raw } = screenLines(capture.replace(OTHER_SPACE, codeOf))
+  const { lines } = screenLines(capture.replace(OTHER_SPACE, codeOf))
   const footer = lines.findLastIndex((line) => FOOTER.test(line))
   if (footer < 0) return null
   // Live only with nothing but agy's footer under its keys, or a status line of the person's in its place.
@@ -96,9 +93,6 @@ function locateOwnDialog(capture: string): FoundDialog | null {
   const above = lines.slice(floor, first)
   const found = (view: PaneView): FoundDialog | null => view && { view, at: footer }
   const ruled = (at: number) => at > 1 && !above[at - 1] && RULE.test(above[at - 2])
-  // agy's rule is as wide as the pane, under its title. What wraps of a command is narrower, which agy's last row shows: it
-  // ends at the pane's edge. A person's status line in its place says nothing of the pane.
-  const own = (at: number) => ruled(at) && above[at - 3] === 'Command' && AGY_FOOTER.test(below[0] ?? '') && lines.slice(floor + at).every((line) => line.length <= above[at - 2].length)
   // A permission's choices are agy's own words: a command that holds a question's heading is never read as one. Each is read
   // from its first heading, so that no row of it is left out.
   const allows = AMENDS.test(lines[footer]) || rows.some((row) => ALLOWS.test(row.label))
@@ -109,12 +103,7 @@ function locateOwnDialog(capture: string): FoundDialog | null {
   // A choice above the first is the real one: what was read as the first is a choice's own words, wrapped.
   if (said.some((line) => /^ {2}\d+\. /.test(line))) return null
   if (at === asks) return found(question(said, rows))
-  // A row's look doesn't say whose it is: agy draws the colour codes in a command, and in an answered question, which it
-  // repeats at the edge. So what is read is known to be this command, whole, only from a start that agy's rule is over, with
-  // no end of a dialog and no such question above it, and in agy's one colour.
-  const sure = own(at) && floor === 0 && !lines.slice(at, footer).includes(SKIPPED)
-    && !above.slice(0, at).some((line, k) => REPEATED.test(line) && !(HINT.test(line) && RULE.test(above[k - 1] ?? ''))) && raw.slice(floor + at + 1, first).every(plain(raw[floor + at]))
-  return found(permission(said.slice(1), rows, sure))
+  return found(permission(said.slice(1), rows, waiting))
 }
 
 /** The choices, each with what of it wrapped, or null unless all from 1 on are there and nothing else is. */
@@ -147,16 +136,14 @@ function question(said: string[], rows: QuestionRow[]): PaneView {
   return offered.length < 2 ? null : { kind: 'question', question: plainSpaces(joined(words)).replace(QUESTION, ''), rows: offered, multi: false, typeRow: null }
 }
 
-function permission(said: string[], choices: QuestionRow[], sure: boolean): PaneView {
+function permission(said: string[], choices: QuestionRow[], waiting: readonly string[]): PaneView {
   const asked = said.findLastIndex((line) => line)
   const known = RUN_IT.test(said[asked] ?? '')
   const drawn = said.slice(0, known ? asked : undefined)
   while (drawn.at(-1) === '') drawn.pop()
   if (!drawn.some((line) => line)) return null
-  const { text, cut } = command(drawn)
-  // A command can hold the words it is read by: then where it starts and ends is not known.
-  const doubtful = !sure || !known || !explained(drawn) || SPACE_CODE.test(text) || drawn.some((line) => line.trim() === PERMISSION || RUN_IT.test(line.trim()))
-  const whole = !cut && !doubtful && !hidden(drawn)
+  // What the rows say can be a part, or another command's drawing. So it is known whole only when agy's own record has it.
+  const { command: text, whole } = recorded(drawn, waiting) ?? { command: command(drawn), whole: false }
   const rows = choices.map((row) => ({ ...row, label: row.label.replace(CUT_START, " '…'") }))
   const last = rows.at(-1)!
   const card = permissionCard({ header: PERMISSION.slice(0, -1), command: text, rows, whole, declineRow: DECLINES.test(last.label) ? last.number : null })
@@ -166,22 +153,22 @@ function permission(said: string[], choices: QuestionRow[], sure: boolean): Pane
   return { kind: 'question', permission: true, ...card, command: text, whole, multi: false, typeRow: null, dialog: `${PERMISSION} command-${which}` }
 }
 
-/** Whether a row of a command has agy's colour alone, its [heading]'s, which is each colour scheme's own: another is a code
- *  of the command's own, which the card can't show. A heading in no colour (NO_COLOR) has rows in none. Bold is agy's for the
- *  words under the command. */
-const plain = (heading: string) => {
-  const colour = /\u001b\[(3[0-7]|9[0-7]|38;5;\d+|38;2;\d+;\d+;\d+)m/.exec(heading)?.[1]
-  return (row: string): boolean => RUN_IT.test(stripVTControlCharacters(row).trimEnd())
-    || [...row.matchAll(/\u001b\[([0-9;:]*)m/g)].every(([, code]) => ['', '0', '39', '49', colour].includes(code))
+const letters = (words: string) => words.replace(/\s/g, '')
+
+/** The [waiting] command its [drawn] rows show, spaces aside: whole when they show all of it, not where agy hides its end.
+ *  Nor while another command waits: in a low pane, the rows of the one agy asks about can read as the other's. Null when no
+ *  command is theirs, or it could be two, and for one that a card can't show. */
+function recorded(drawn: string[], waiting: readonly string[]): { command: string; whole: boolean } | null {
+  const shown = letters(drawn.join(''))
+  const all = waiting.filter((command) => letters(command) === shown)
+  const start = shown.replace(HIDDEN, '')
+  const found = new Set(all.length || !start || start === shown ? all : waiting.filter((command) => letters(command).startsWith(start)))
+  const [command] = found
+  return found.size !== 1 || command.length > CARD_LETTERS || UNSEEN.test(command) ? null : { command: command.trim(), whole: all.length === waiting.length }
 }
 
-/** Whether each row is one agy draws: a line's first, three spaces in, an empty line, or what wrapped of the row above. */
-const explained = (drawn: string[]): boolean => drawn.every((line, k) => !line || line.startsWith('   ') || (/^\S/.test(line) && !!drawn[k - 1]))
-
-const hidden = (drawn: string[]): boolean => HIDDEN.test(drawn.slice(-HIDDEN_ROWS).join(' '))
-
-/** The command off its [drawn] rows, and whether it ends before a key: one agy broke over two of them, or cut. */
-function command(drawn: string[]): { text: string; cut: boolean } {
+/** The command off its [drawn] rows, up to a key agy broke over two of them, or cut. */
+function command(drawn: string[]): string {
   const filled = drawn.flatMap((line, k) => line ? [k] : [])
   const broken = brokenKeyAt(filled.map((k) => drawn[k].trim()))
   let last = broken < 0 ? drawn.length - 1 : filled[broken]
@@ -197,7 +184,7 @@ function command(drawn: string[]): { text: string; cut: boolean } {
   }
   const text = drawn.slice(0, last + 1).map((line, k) => k === 0 ? line.trim() : line.startsWith('   ') || !line ? `\n${line.slice(3)}`
     : `${mayBeOneWord(drawn[k - 1], line) ? '\n' : ' '}${line}`).join('')
-  return { text: cut ? beforeKey(text) : text, cut }
+  return cut ? beforeKey(text) : text
 }
 
 /** Whether agy may have broken a word between two rows: it does so in one longer than a row, which it gives rows of its

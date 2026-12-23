@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import {
   AskQuestionController,
@@ -915,7 +914,9 @@ const engineOf = (file: string): Parameters<typeof parseEngineQuestionPane>[0] =
   const name = /^(?:permission|question)-([a-z]+)/.exec(file)![1]
   return (['single', 'multi', 'tabs', 'review'].includes(name) ? 'claude' : name) as Parameters<typeof parseEngineQuestionPane>[0]
 }
-const viewIn = (file: string, pane: string): QuestionView => asQuestion(parseEngineQuestionPane(engineOf(file), pane))
+/** What agy's record says waits, for its permission's capture (#6072). */
+const RECORDED = ['echo hello-from-agy']
+const viewIn = (file: string, pane: string): QuestionView => asQuestion(parseEngineQuestionPane(engineOf(file), pane, RECORDED))
 const idIn = (file: string, pane: string): string => questionRequestId('s1', viewIn(file, pane))
 /** main's fingerprint — the words, the options, the arity — which never saw the dialog below its first line. */
 const wordsOf = (view: QuestionView): string => `${view.question}|${view.rows.map((r) => r.label).join('|')}|${view.multi}`
@@ -924,7 +925,7 @@ const wordsOf = (view: QuestionView): string => `${view.question}|${view.rows.ma
 const OPEN = readdirSync(FIXTURES)
   .filter((file) => /^(permission|question)-.*\.txt$/.test(file))
   .filter((file) => {
-    const view = parseEngineQuestionPane(engineOf(file), paneOf(file))
+    const view = parseEngineQuestionPane(engineOf(file), paneOf(file), RECORDED)
     return view?.kind === 'question' && !view.partial && !!view.question && view.rows.length > 0
   })
   .sort()
@@ -1437,7 +1438,7 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
   const ALL = readdirSync(FIXTURES).filter((file) => /^(permission|question)-.*\.txt$/.test(file)).sort()
   /** What a client is shown, and the id its answer comes back under. */
   const readIn = (file: string, pane: string) => {
-    const view = parseEngineQuestionPane(engineOf(file), pane)
+    const view = parseEngineQuestionPane(engineOf(file), pane, RECORDED)
     return view?.kind === 'question' && view.question ? { ...view, id: questionRequestId('s1', view) } : view
   }
   /**
@@ -1469,11 +1470,7 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
     for (const other of ALL.filter((name) => name !== file)) {
       // The whole capture under the other's whole capture, and this dialog alone right under the other's.
       const under = [[paneOf(other), paneOf(file)], [paneOf(other).trimEnd(), own]].map((both) => readIn(file, both.join('\n')))
-      // Under the end of a dialog, which a command can hold, or a row that reads as a question agy repeats, an agy command is
-      // approved on the computer alone (#6060).
-      if (file === 'permission-agy.txt' && /^(?: {2}↑\/↓ Navigate|\? )/m.test(stripVTControlCharacters(paneOf(other)))) {
-        for (const read of under) expect(read).toMatchObject({ permission: true, whole: false, rows: [{ onComputer: true }, { onComputer: true }, { onComputer: true }, { number: '4' }] })
-      } else expect({ other, under }).toEqual({ other, under: [alone, alone] })
+      expect({ other, under }).toEqual({ other, under: [alone, alone] })
     }
   })
 })

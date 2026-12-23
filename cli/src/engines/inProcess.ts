@@ -122,8 +122,9 @@ export function engineNow<Name extends OtherEngine>(name: Name, why: string): In
  * `inline`): the terminal's with the kit alone, the other engines' with their readers. `undefined`, which the
  * core reads as an unreadable screen, when their readers could not load, and for any engine not theirs.
  */
-export async function inProcessScreen(engine: AgentEngine, capture: string | null): Promise<ScreenReading | undefined> {
+export async function inProcessScreen(engine: AgentEngine, capture: string | null,
+  waiting?: readonly string[] | null): Promise<ScreenReading | undefined> {
   if (isTerminalEngine(engine)) return terminalScreen(capture)
   if (!isOtherEngine(engine)) return undefined
-  return (await loadEngine('screens'))?.legacyScreen(engine, capture)
+  return (await loadEngine('screens'))?.legacyScreen(engine, capture, waiting)
 }
