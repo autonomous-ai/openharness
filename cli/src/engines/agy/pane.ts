@@ -15,17 +15,19 @@ import { screenLines } from '../kit/composer.js'
  * idle is agy's `? for shortcuts` under it, which it takes away for a draft, a list, a turn and a queued message.
  */
 const RULE = /^─{8,}$/
+/** The box's bottom rule with the context used in it, an opt-in setting: `ctx 42%`. By agy's changelog, not a capture. */
+const USAGE_RULE = /^─+ ?ctx [^─]+─*$/
 const HINT = /^\? for shortcuts(?:\s|$)/
 const REWIND_HINT = /^ {2}press esc again to rewind$/
-/** A background task's row, in a tray of its own under the box, closed by one more rule; `>` when it is picked. */
-const TASK = /^[> ] ● \[\d\d:\d\d:\d\d\] .*\brunning$/
+/** A background task's row when it is picked, in a tray of its own under the box: `>` right under a rule, but no box. */
+const PICKED_TASK = /^> ● \[\d\d:\d\d:\d\d\] .*\brunning$/
 /** The keys of a list or a dialog of agy's own. A picker's are headed `Keyboard:`. */
 const KEYS = /^\s*(?:Keyboard: )?↑\/↓ Navigate\b/
 const LIST_KEYS = /^\s*↑\/↓ Navigate\b/
-/** A row of a list, `>` on the one picked: never at the edge, as a dialog's words are. */
+/** A row of a list or of the tray, `>` on the one picked: never at the edge, as a dialog's words are. */
 const LIST_ROW = /^(?:> |  )/
 
-interface Box { shell: boolean; text: string; placeholder: boolean; tasks: string[]; footer: string; list: boolean }
+interface Box { shell: boolean; text: string; placeholder: boolean; tray: string[]; footer: string; list: boolean }
 
 export function readAgyPane(capture: string): { pane: PaneInspection; composer: ComposerState; activity: ScreenReading['activity'] } {
   const { lines, raw } = screenLines(capture)
@@ -37,7 +39,7 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
     pane: { idle: hinted && !draft, plan: false, dialog: false, draft },
     // Shell mode's box is no composer: a message typed there would run as a command.
     composer: box.list ? 'popup' : box.shell ? 'absent' : 'ready',
-    activity: box.tasks.length ? { label: 'background task', indicator: box.tasks.join(' ') } : null,
+    activity: box.tray.length ? { label: 'background task', indicator: box.tray.join(' ') } : null,
   }
 }
 
@@ -45,21 +47,23 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
  *  ended, leaves a box that nothing may be typed into. */
 function liveBox(lines: string[], raw: string[]): Box | null {
   for (let top = lines.length - 3; top >= 0; top--) {
-    if (!RULE.test(lines[top]) || !/^[>!](?: |$)/.test(lines[top + 1]) || TASK.test(lines[top + 1])) continue
+    if (!RULE.test(lines[top]) || !/^[>!](?: |$)/.test(lines[top + 1]) || PICKED_TASK.test(lines[top + 1])) continue
+    const closes = (row: string) => row === lines[top] || USAGE_RULE.test(row)
     const bottom = lines.findIndex((line, index) => index > top + 1 && line !== '' && !line.startsWith('  '))
-    if (bottom < 0 || lines[bottom] !== lines[top]) continue
+    if (bottom < 0 || !closes(lines[bottom])) continue
     const text = [lines[top + 1].slice(1), ...lines.slice(top + 2, bottom)].join('\n').trim()
     const under = lines.slice(bottom + 1).filter(Boolean)
     if (REWIND_HINT.test(under[0] ?? '')) under.shift()
-    const tasks: string[] = []
-    while (TASK.test(under[0] ?? '')) tasks.push(under.shift()!.slice(2))
-    if (tasks.length && under.shift() !== lines[top]) return null
+    // What runs behind the conversation is in a tray, closed by one more rule: a task as captured, and by agy's changelog a
+    // subagent or a swarm.
+    const trayEnd = under.findIndex((row) => !LIST_ROW.test(row))
+    const tray = trayEnd > 0 && closes(under[trayEnd]) ? under.splice(0, trayEnd + 1).slice(0, -1).map((row) => row.slice(2)) : []
     // An open `/` or `@` list ends on its keys, over the footer.
     const keys = under.findIndex((row) => LIST_KEYS.test(row))
     const list = /(?:^|\s)[/@]/.test(text) && keys >= 0 && keys >= under.length - 2 && under.slice(0, keys).every((row) => LIST_ROW.test(row))
     // The footer is one row, whatever it says: a person can put a status line of their own there.
     if (!list && (under.length > 1 || KEYS.test(under[0] ?? '') || under[0]?.startsWith('>'))) return null
-    return { shell: lines[top + 1].startsWith('!'), text, placeholder: allColoured(raw.slice(top + 1, bottom)), tasks, footer: under.at(-1) ?? '', list }
+    return { shell: lines[top + 1].startsWith('!'), text, placeholder: allColoured(raw.slice(top + 1, bottom)), tray, footer: under.at(-1) ?? '', list }
   }
   return null
 }
