@@ -169,7 +169,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
-import { claudeDisplay, claudeModelId, definitionOf, keepSubagent, lastRun, runLines, settingsRun, skillOf } from './fakeEngineModels.mjs'
+import { claudeDisplay, claudeModelId, claudeReplyModel, definitionOf, keepSubagent, lastRun, runLines, settingsRun, skillOf } from './fakeEngineModels.mjs'
 
 /**
  * The events each CLI fires that the daemon installs hooks for (engines/<engine>/hookContract.ts), or will: Claude
@@ -950,8 +950,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const uuid = randomUUID()
     // Each reply says the effort its turn ran at, as 2.1.357 writes it (#6038): the session's, or its turn's own.
     const ran = record.type === 'assistant' && record.message?.model !== '<synthetic>' ? { effort: turnEffort ?? claudeEffort } : {}
+    // And the model its turn ran, which under a mode's setting is not the setting's name.
+    const reply = ran.effort ? { message: { ...record.message, model: claudeReplyModel(record.message.model) } } : {}
     // `entrypoint`: who drives it, `cli` from a terminal (lib/sessionSearch/externals/claude.ts reads it to list a session).
-    write({ parentUuid: parent, isSidechain: false, userType: 'external', entrypoint: 'cli', cwd, sessionId, version, timestamp: now(), uuid, ...ran, ...record })
+    write({ parentUuid: parent, isSidechain: false, userType: 'external', entrypoint: 'cli', cwd, sessionId, version, timestamp: now(), uuid, ...ran, ...record, ...reply })
     parent = uuid
   }
   const codex = (type, payload) => write({ timestamp: now(), type, payload })

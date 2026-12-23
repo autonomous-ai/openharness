@@ -19,6 +19,11 @@ const recordsOf = (file) => textOf(file).split('\n').filter(Boolean).map((line) 
  *  `claude-sonnet-5-6` (its records and its `modelSettings` keys name the id, never the alias). */
 export const claudeModelId = (model) => /^(fable|opus|sonnet|haiku)$/.test(model) ? `claude-${model}-5-5` : model
 
+/** The model a reply records under the session's model setting [model]. `opusplan` runs Opus in plan mode and Sonnet
+ *  outside it, and a reply names only the model its turn ran: no turn here is in plan mode, so Sonnet (#6038, the real
+ *  2.1.357 resumed with no `--model` read Sonnet 5.6). */
+export const claudeReplyModel = (model) => /^opusplan(\[1m\])?$/.test(model) ? claudeModelId('sonnet') : model
+
 /** Claude Code's name for [model] in its `/model` line: `claude-sonnet-5-5` is `Sonnet 5.5`. */
 export const claudeDisplay = (model) => {
   const family = /^claude-(fable|opus|sonnet|haiku)-(\d+)-(\d+)$/.exec(claudeModelId(model))

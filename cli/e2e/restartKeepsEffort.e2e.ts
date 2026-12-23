@@ -627,6 +627,25 @@ describe('claude: a restart keeps what the agent runs (#6038)', () => {
     expect(valuesOf(lastLaunch(), '--model')).toEqual(['sonnet'])
   })
 
+  // A reply records the model its turn ran, never opusplan, which runs Opus in plan mode and Sonnet outside it: with no
+  // --model, the real 2.1.357's resume read Sonnet 5.6 (Builder07).
+  it('a launch on opusplan: opusplan again, its effort the file\'s', async () => {
+    const { a } = await twoAccounts(), agent = await launched(a, { model: 'opusplan' })
+    expect(lastReply(agent.transcript(a)!)?.model).toBe(SONNET)
+    await typed(agent, '/effort xhigh')
+    expect(await agent.restarted()).toEqual(['runs opusplan · xhigh'])
+    expect([valuesOf(lastLaunch(), '--effort'), valuesOf(lastLaunch(), '--model')]).toEqual([['xhigh'], ['opusplan']])
+  })
+
+  it('a launch on opusplan, then a /model and a turn: the pick, not opusplan', async () => {
+    const { a } = await twoAccounts(), agent = await launched(a, { model: 'opusplan' })
+    await typed(agent, '/effort xhigh')
+    await typed(agent, '/model sonnet')
+    await agent.turn('on sonnet')
+    expect(await agent.restarted()).toEqual([`runs ${SONNET} · xhigh`])
+    expect(valuesOf(lastLaunch(), '--model')).not.toContain('opusplan')
+  })
+
   // A turn after it, as the end of the test deletes the agent, which reads its conversation for that.
   it('no record yet: nothing is passed', async () => {
     const { a } = await twoAccounts(), agent = await created(a)

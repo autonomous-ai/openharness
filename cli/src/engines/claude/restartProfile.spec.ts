@@ -186,10 +186,19 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
     expect(await read(older)).toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
   })
 
-  it('a /model older than the last reply names none', async () => {
-    expect(await read(S1)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
-    // `/model haiku`, then a reply on haiku: Claude Code keeps the reply's model.
-    expect((await read(through(EFFORT, 'Made-up prompt (t6).')))?.args).not.toContain('--model')
+  // A reply names only the model its turn ran: under `opusplan` Opus in plan mode and Sonnet outside it. So the pick is what
+  // tells the restart that the session left the launch's own `--model opusplan` (worker/restartProtocol.ts keptArgs).
+  it('a /model older than the last reply names its model too: the newest pick in the file', async () => {
+    expect(await read(S1)).toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
+    // `/model haiku`, then replies on haiku.
+    expect(await read(through(EFFORT, 'Made-up prompt (t6).'))).toEqual({ args: ['--effort', 'max', '--model', 'haiku'], rule: 'command' })
+    // With 5 replies and an /effort record after it, the walk still finds it, parsing no reply past them.
+    const parse = vi.spyOn(JSON, 'parse')
+    const late = linked(through(S1, 'Set model to `Sonnet 5.6`'), ...Array.from({ length: 6 }, () => turn('high')), MAX_TRIPLE)
+    expect(await read(late)).toEqual({ args: ['--effort', 'max', '--model', 'sonnet'], rule: 'command' })
+    expect(parse.mock.calls.filter(([text]) => String(text).includes('"type":"assistant"')).length).toBe(0)
+    // No pick at all: no --model, whatever the replies ran.
+    expect(await read(linked(turn('high'), turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
   })
 
   it('with no effort record, most of the last 5 replies, leaving out an ultrathink and a skill turn, a tie to the newer', async () => {

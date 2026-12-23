@@ -164,6 +164,24 @@ describe('the kept launch words', () => {
       .toEqual(['--permission-mode', 'auto'])
   })
 
+  it('keptArgs keeps a launch\'s Claude Code mode, which no reply records, until the answer names a model', () => {
+    // 2.1.357 runs another model in plan mode under these three settings, and a reply names only the model its turn ran.
+    for (const mode of ['opusplan', 'opusplan[1m]', 'haiku']) {
+      expect(keptArgs('claude', ['--model', mode, '--effort', 'low', '--permission-mode', 'auto'], { args: ['--effort', 'max'], rule: 'replies' }), mode)
+        .toEqual(['--model', mode, '--permission-mode', 'auto', '--effort', 'max'])
+      expect(keptArgs('claude', ['--model', mode], { args: [], rule: 'auto' }), mode).toEqual(['--model', mode])
+      // A pick in the file since: its model.
+      expect(keptArgs('claude', ['--model', mode, '--effort', 'low'], { args: ['--effort', 'max', '--model', 'sonnet'], rule: 'command' }), mode)
+        .toEqual(['--effort', 'max', '--model', 'sonnet'])
+    }
+    // Any other model a reply records, aliases among them: the answer wins whole, as before.
+    for (const model of ['opus', 'sonnet', 'sonnet[1m]', 'best', 'claude-haiku-5-5', 'OpusPlan']) {
+      expect(keptArgs('claude', ['--model', model], { args: ['--effort', 'max'], rule: 'replies' }), model).toEqual(['--effort', 'max'])
+    }
+    // Codex has no such setting: its answer always names the model.
+    expect(keptArgs('codex', ['-m', 'opusplan'], { args: ['-m', 'gpt-5.6'], rule: 'thread' })).toEqual(['-m', 'gpt-5.6'])
+  })
+
   it('keptArgs with no answer gives the words as they are', () => {
     const words = ['--model', 'opus', '--effort', 'max', '--permission-mode', 'auto']
     const kept = keptArgs('claude', words, null)
