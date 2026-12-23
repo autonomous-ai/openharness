@@ -216,6 +216,8 @@ interface InputState {
    *  a Stop may put them back in the box ([interrupt]). Never a program's reply for the person (`team:reply:`,
    *  messages/mailbox.ts), whose words are theirs. The last MAX_QUEUE_ITEMS. */
   teamUnread: string[]
+  /** The last of them waits in the box, its Enter held back. */
+  teamHeld?: boolean
   /** The agent's record as the last of them was typed: another process has another box. */
   teamSession?: RegisteredSession
   turnOpen: boolean
@@ -726,7 +728,11 @@ export class SessionInputController {
       if (text) tell(text)
       return null
     }
-    if (stopped) return settle('cancelled', 'unknown', 'cancelled_after_paste')
+    if (stopped) {
+      // Typed behind others, it goes back to its mailbox once the Stop's key is in ([teamBack]), which may be on its way still.
+      if (state.teamHeld && state.teamUnread.length > 1 && state.cancelling) await new Promise<void>((resolve) => { state.afterCancel.writes.push(resolve) })
+      return settle('cancelled', 'unknown', 'cancelled_after_paste')
+    }
     if (end.end === 'gone') return settle('ambiguous', 'unknown', 'dispatch_ambiguous')
     if (end.end === 'unreadable') return settle('withheld', 'unknown', 'enter_withheld', messageStillWaitsText(session.engine))
     if (end.end === 'theirs') return settle('withheld', 'rejected', 'enter_withheld', messageChangedText(session.engine))
@@ -1258,9 +1264,19 @@ export class SessionInputController {
     if (span) read(prompt.slice(span.start, span.end))
   }
 
-  /** A Stop's key is in: what a teammate typed and was not seen read may be in the box, for the next message to send first. */
-  private teamBack(state: InputState): void {
-    if (state.teamSession && state.teamUnread.length) this.deps.left?.back(state.teamSession, state.teamUnread)
+  /** A Stop's key is in: what a teammate typed and was not seen read may be in the box, for the next message to send first. One
+   *  whose Enter never went in was never sent, and those the engine queued before it come back in its place: it goes back to its
+   *  mailbox, and only they are kept. */
+  private teamBack(sessionId: string, state: InputState): void {
+    const { teamSession: session, teamUnread: texts } = state
+    if (!session || !texts.length) return
+    this.deps.left?.back(session, texts)
+    if (!state.teamHeld || texts.length === 1) return
+    state.teamHeld = false
+    state.teamUnread = texts.slice(0, -1)
+    // Its own words were kept as it was typed, and give way only once said, above, to be a teammate's (core/leftInBox.ts `back`).
+    this.deps.left?.back(session, state.teamUnread)
+    this.notTyped(sessionId, session, state, 'team_waiting_control')
   }
 
   /**
@@ -1367,10 +1383,14 @@ export class SessionInputController {
         return false
       }
       const result = await this.deps.sendKey(session.agentId, 'C-c')
+      const pressed = typeof result === 'boolean' ? result : result.dispatch === 'executed'
       if (attempt) attempt.stopped = true
+      // With no key pressed the last one is in the box still: tried again, it could be read twice.
+      if (!pressed) state.teamHeld = false
+      // First, as what it gives back to its mailbox is not over.
+      if (this.states.get(sessionId) === state) this.teamBack(sessionId, state)
       this.interrupted(sessionId, state)
-      if (this.states.get(sessionId) === state) this.teamBack(state)
-      return typeof result === 'boolean' ? result : result.dispatch === 'executed'
+      return pressed
     } finally { release() }
   }
 
@@ -1672,8 +1692,9 @@ export class SessionInputController {
         if (deliveryId.startsWith('team:') && !deliveryId.startsWith('team:reply:') && this.typesWhileBusy(session.engine)) {
           state.teamUnread = [...state.teamUnread, content].slice(-MAX_QUEUE_ITEMS)
           state.teamSession = structuredClone(session)
+          state.teamHeld = enterWithheldReason(written) !== null
           // Its key went in first, with this one not among those told of then.
-          if (state.attempt?.stopped) this.teamBack(state)
+          if (state.attempt?.stopped) this.teamBack(sessionId, state)
         }
       }
       // One that waited for its Enter is typed into the turn running by then, not the one it was pasted in.
@@ -1779,6 +1800,7 @@ export class SessionInputController {
     } finally {
       state.writing = false
       state.dispatching = false
+      state.teamHeld = false
       // What waits goes as [drainNow] allows: for an engine that takes typing mid-turn, a delivery behind this one goes
       // while the turn runs, whether this one was typed, refused or given up.
       this.drainOne(sessionId, state)
