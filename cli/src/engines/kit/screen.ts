@@ -53,20 +53,21 @@ const WORK_GOES_ON = /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+backgroun
 const SAID = /^[⏺●•✢✳✶✻✽·*]/u
 const SPINNER = /^[✢✳✶✻✽·*]/u
 /**
- * Whether the agent shows work that goes on while no turn runs, read where it draws its own state now (#6045): its prompt
- * and the rows under it, and above the prompt a wait line the agent has said nothing after (Claude Code's `✻ Waiting for 1
- * background agent to finish`). Words said above the prompt no longer count: a wait line left above a later answer kept a
- * finished agent busy, and its account switch waited out its 30 minutes. With no prompt found the screen can't be told,
- * so the words count anywhere in its last rows, as before: a wrong idle could close or move someone's work. A draft in
- * the composer, or a dialog in its place, can still read busy: that errs the safe way.
+ * Whether the agent shows work that goes on while no turn runs, read where it draws its own state now (#6045): everything
+ * under the last row it said above its prompt, and that row too when it is a wait line (Claude Code's `✻ Waiting for 1
+ * background agent to finish`). Words said above that no longer count: a wait line left above a later answer kept a
+ * finished agent busy, and its account switch waited out its 30 minutes. Read from that row, not from the prompt: a row
+ * selected in Claude Code's agent list under the prompt has its `❯` at the edge too, and read from there, a count in the
+ * footer between them was missed. With no prompt found the screen can't be told, so the words count anywhere in its last
+ * rows, as before: a wrong idle could close or move someone's work. A draft in the composer, a dialog in its place, or
+ * an answer's own rows under its first can still read busy: that errs the safe way.
  */
 function workGoesOn(engine: AgentEngine, rows: string[]): boolean {
-  const text = (from: number, to?: number) => stripVTControlCharacters(rows.slice(from, to).join('\n'))
+  const text = (from: number) => stripVTControlCharacters(rows.slice(from).join('\n'))
   const prompt = promptRow(rows, engine)
   if (prompt < 0) return WORK_GOES_ON.test(text(0))
-  if (WORK_GOES_ON.test(text(prompt))) return true
   const said = rows.findLastIndex((row, index) => index < prompt && SAID.test(stripVTControlCharacters(row)))
-  return said >= 0 && SPINNER.test(stripVTControlCharacters(rows[said])) && WORK_GOES_ON.test(text(said, prompt))
+  return WORK_GOES_ON.test(text(said < 0 ? prompt : SPINNER.test(stripVTControlCharacters(rows[said])) ? said : said + 1))
 }
 export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView,
   modal: PaneModal = null, composer?: ComposerState, activity: ScreenReading['activity'] = null, stoppedGoal = false,
