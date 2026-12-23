@@ -19,7 +19,10 @@ part takes away the gate that kept Codex agents where they were.
      with `cli_resume_account_check` on (off by default). Line `Another account's conversation`.
 
    The switch never presses R or anything else there: the core restarts the agent on its own account, in the same
-   conversation, and the row says `refused · went_back`. A launch that ends is sent back as before.
+   conversation, and the switch ends `went_back`. The row says why: the account check is the lab's refusal,
+   `lab_refused` with `back` ("Codex can't continue this conversation on Work. Still on Personal.", only Not now, as Go
+   back would ask a switch to where it is); the active writer is `two_panes` while its screen is still up there, else
+   `went_back`. A launch that ends is sent back as before.
 4. **Holders before anything closes.** A process other than Harness's own that holds the conversation's writer lock
    (`<home>/thread-writer-locks/<thread>.lock`: `lsof -t` on macOS, `/proc/locks` on Linux, `writerLocks.ts`
    `lockHolders`) refuses the switch as `two_panes`, as a second pane does. Once the old engine stopped, going back would
