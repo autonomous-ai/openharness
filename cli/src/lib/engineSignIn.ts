@@ -16,7 +16,9 @@
  * (`claude.ai/oauth/authorize?z-…`): sent only beside the page BROWSER was handed, once that one passed the pins (#5460).
  *
  * One sign-in at a time, by the phone's operation id: asked again under it, the phone reads how it goes; a new id ends the
- * one before. Bounded in time and output.
+ * one before. Bounded in time and output. One that ended well into an account's folder, and whose login the accounts are
+ * asked about, is no longer at work: a new one needs no room for it, and it answers under its own id until 5 minutes after
+ * it was replaced or its process ended, whichever is later (#6033).
  *
  * But a Claude Code that is under 60 s old, or whose sign-in is being taken (`checking`), is not ended by another: it renews
  * a login that is due at its start, and a signal then can cut that renewal. No real login has been seen lost by any of this.
@@ -341,6 +343,8 @@ interface Job {
   renews: AwakeTimeout | null
   /** Its 5 minutes, beside another or past its 15. */
   rest?: AwakeTimeout
+  /** It signed in, and the accounts were asked whose its login is: its sheet reads their answer, whatever began since. */
+  asked?: true
   /** Its process ended, was ended here, or could not start. */
   over: boolean
   /** It was asked to end here: settled once it is gone, or was killed. */
@@ -389,7 +393,7 @@ const DOES = ['operationId', 'start', 'callback', 'code', 'device', 'cancel'] as
 
 export class EngineSignIns {
   private job: Job | null = null
-  /** Those replaced and not ended, by their operation ids. */
+  /** Those replaced and not ended, or [Job.asked], by their operation ids. */
   private readonly beside = new Map<string, Job>()
   /** Every one until it closes, those ended here too: what a login started can outlive it ([endCodex]). */
   private readonly unclosed = new Set<Job>()
@@ -513,16 +517,23 @@ export class EngineSignIns {
   private replace(): boolean {
     const job = this.job
     if (job && runs(job) && (job.renews || beingTaken(job))) {
-      for (const other of this.beside.values()) if (!runs(other)) this.end(other)
-      if (this.beside.size >= MAX_BESIDE) return false
-      clearTimeout(job.timer)
-      job.rest?.cancel()
-      job.rest = awake(() => this.end(job), BESIDE_MS)
-      this.beside.set(job.id, job)
-    } else if (job) this.end(job)
+      const others = [...this.beside.values()]
+      for (const other of others) if (!runs(other) && !other.asked) this.end(other)
+      if (others.filter(runs).length >= MAX_BESIDE) return false
+      this.putBeside(job)
+    } else if (job?.asked) this.putBeside(job)
+    else if (job) this.end(job)
     if (job) job.end ??= 'cancelled'
     this.job = null
     return true
+  }
+
+  /** Beside another for 5 minutes from now. */
+  private putBeside(job: Job): void {
+    clearTimeout(job.timer)
+    job.rest?.cancel()
+    job.rest = awake(() => this.end(job), BESIDE_MS)
+    this.beside.set(job.id, job)
   }
 
   /** Cancels [job], unless it has ended or is being taken. Answers how it stands, once one asked to end is gone: what
@@ -712,6 +723,9 @@ export class EngineSignIns {
       // A login another added account has already is not kept (#5899): asked first, the sign-in still running meanwhile.
       if (anothers && at) {
         this.checking.add(at.home)
+        job.asked = true
+        // Its 5 minutes anew: spent before its process ended, they could be over before the answer.
+        if (this.job !== job) this.putBeside(job)
         job.result = { ok: true, state: 'checking' }
         void anothers(at.home).catch(() => false).then((refused) => {
           this.checking.delete(at.home)
