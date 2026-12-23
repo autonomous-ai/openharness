@@ -873,7 +873,7 @@ export const wantsJson = (argv: readonly string[]): boolean => {
 /** A failed launch as `ps` and `show` say it: its words, or its code when it has none. */
 const failedLine = (failure: Failure): string => `failed: ${failureSaid(failure)}`
 /** A failed launch's words from its machine on one line (`shownOneLine`), or its code where none are left. */
-const failureSaid = (failure: Failure): string => shownOneLine(failure.detail ?? '') || failure.error
+const failureSaid = (failure: Failure): string => shownOneLine(failure.detail ?? '') || shownOneLine(failure.error)
 
 export function formatRows(rows: Row[], now: number, on = 'this machine'): string {
   if (!rows.length) return `No harnesses on ${shownOneLine(on)}.`
