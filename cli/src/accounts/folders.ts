@@ -89,9 +89,10 @@ export interface Folders {
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
   /** Takes the account [id], being added, away with its folder: its sign-in was another added account's login (#5899). It
    *  is signed out there first, then goes as [takeUnused] takes one: the links in its folder go, never what they lead to.
-   *  `stays`: as one that is not being added, one a Remove takes off now, another folder in its place, or one whose sign-out
-   *  failed. `later`: signed out as far as it can be, it could not go yet, as while a file in it is open: it may be asked for
-   *  again, with every agent's row as in [takeUnused], and stays then also while one of them uses it. */
+   *  `stays`: as one that is not being added, one a Remove takes off now, one somebody signed in to since, another folder in
+   *  its place, or one whose first sign-out failed. `later`: it could not go yet, as while a file in it is open. It may be asked
+   *  for [again] then, with every agent's row as in [takeUnused]: `later` also when one of them uses it, a sign-in into it
+   *  runs or its sign-out fails. */
   takeTwin(id: string, again?: readonly AgentView[]): Promise<TwinEnd>
   /** Whether that account is being taken off now, from the moment [remove] was asked until its sign-out is over, also one
    *  that answered as failed before that. */
@@ -650,6 +651,7 @@ export function createFolders({
       if (why) return log(`[accounts] ${account.engine} folder not taken away · ${why}`)
       const listed = store.listedAs(account.id)
       const removal = there ? await takeAway(account) : null
+      if (there && !removal) return log(`[accounts] ${account.engine} folder not taken away · somebody signed in`)
       // Last, so that one cut short is found again.
       await offTheList(account, (removal?.kept ?? 0) > 0, listed)
       log(`[accounts] ${account.engine} folder taken away · nobody signed in`)
@@ -664,7 +666,7 @@ export function createFolders({
     const account = find(id)
     if (!account?.adding) return 'stays'
     await settingUp.get(id)
-    // Tried again, it was signed out before: only its folder is left to go.
+    // Tried again, it was signed out once as far as it can be: a sign-out that fails now leaves it in no list.
     let end: TwinEnd = again ? 'later' : 'stays'
     try {
       if (again && (await rowsOn(account, again)).length) {
@@ -677,6 +679,16 @@ export function createFolders({
         log(`[accounts] ${account.engine} folder not taken away · another folder`)
         return 'stays'
       }
+      // One begun since it was refused, whose end says what it is. The first time it is the refused one, not over yet.
+      if (again && await door.signInStands(id) === 'running') {
+        log(`[accounts] ${account.engine} folder not taken away · a sign-in runs`)
+        return 'later'
+      }
+      // Asked after that, as one that ends well takes the mark off before it is over.
+      if (at.there && !await isThere(join(account.home, ADDING))) {
+        log(`[accounts] ${account.engine} folder not taken away · somebody signed in`)
+        return 'stays'
+      }
       if (at.real && !await signedOut(id, account.engine, at.real, true)) {
         log(`[accounts] ${account.engine} folder not taken away · already added, not signed out`)
         return end
@@ -684,6 +696,10 @@ export function createFolders({
       end = 'later'
       const listed = store.listedAs(account.id)
       const removal = at.there ? await takeAway(account) : null
+      if (at.there && !removal) {
+        log(`[accounts] ${account.engine} folder not taken away · somebody signed in`)
+        return 'stays'
+      }
       // Who was read here a moment ago is not who is in a folder put at this place after it (#6013). Not waited for: whoever
       // reads it from now on gets this answer or a later one.
       void identities.read(account, true).catch((error) => log(`[accounts] ${account.engine} place not read again · ${errorKind(error)}`))
@@ -699,12 +715,13 @@ export function createFolders({
 
   /** Deletes [account]'s folder by the one walk, looked at again: its sign-in was asked about meanwhile. The mark that it is
    *  being added goes last, and is put back when the folder can't go after it, so that one cut short is still one being
-   *  added. */
-  async function takeAway(account: Added): Promise<Removal> {
+   *  added. Null: it has none, as somebody signed in meanwhile, and nothing goes. */
+  async function takeAway(account: Added): Promise<Removal | null> {
     const systemDefault = defaultFolder(account.engine, await launchEnv())
     const real = await ownFolder(account, { profiles: profilesOf(account.engine), systemDefault })
     if (!real) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
     const was = await folderIn(real)
+    if (!await isThere(join(real, ADDING))) return null
     try { return await walk(account.engine, real) } catch (error) {
       await markAgain(account.engine, real, was)
       throw error

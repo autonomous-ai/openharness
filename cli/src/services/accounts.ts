@@ -813,7 +813,6 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!('ok' in answer)) return answer
     // Added again, it is read again.
     seen.delete(id)
-    taking.delete(id)
     choices.again()
     // A Move all there ends: those still in line stay where they are.
     if (engine && automatic.batch(engine)?.to === id) automatic.stopAll(engine)
