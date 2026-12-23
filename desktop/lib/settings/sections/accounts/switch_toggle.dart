@@ -15,6 +15,11 @@ import '../../experimental_features.dart';
 const kBeta = 'Beta';
 const kSwitchWarning =
     'The labs may treat this as avoiding their limits and lock the account.';
+
+/// What a switch does to an agent's background commands (#5926). The phone's
+/// `account_lines.dart` has the same words.
+const kSwitchRestarts =
+    'A switch restarts the agent: its background commands stop, and it is told to start them again.';
 const kRefresh = 'Refresh';
 
 class SwitchAccountsToggle extends StatelessWidget {
@@ -57,6 +62,11 @@ class SwitchAccountsToggle extends StatelessWidget {
           footer: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppDesktop.controlGap),
+                // A second line of the row's detail, in its style.
+                child: Text(kSwitchRestarts, style: small),
+              ),
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

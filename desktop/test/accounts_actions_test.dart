@@ -1431,6 +1431,33 @@ void main() {
     );
   }
 
+  // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way back
+  // (#5982): to a computer whose list doesn't say its agents switch, a Switch asks nothing and says to update it.
+  testWidgets(
+    'Remove of a Codex account held by an agent, on a Harness that doesn\'t say it switches: Switch says to update it',
+    (tester) async {
+      final service = _Service(
+        codex: [
+          _account('cx-default', key: 'cd', made: false),
+          _account('cx-work', key: 'cw', number: 1, name: 'Lab'),
+        ],
+      );
+      final desk = _Desk(tester, service, here: true);
+      await desk.show();
+      await desk.choose('cx-work', 'Lab', 'Remove…');
+      service.refuse['accounts_remove'] = {
+        'error': 'AGENT_STAYS',
+        'agents': [
+          {'agentId': 'a1', 'why': 'working'},
+        ],
+      };
+      await desk.tap(desk.button('Remove'));
+      await desk.tap(desk.button('Switch'));
+      expect(find.text('Update Harness on $_computer.'), findsOneWidget);
+      expect(service.of('accounts_switch'), isEmpty);
+    },
+  );
+
   // Stopped agents never hold an account (#5895): one whose conversation couldn't go to System default stays in its
   // folder, and the page says so under the engine's accounts until the next removal.
   testWidgets(

@@ -72,7 +72,7 @@ export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?
   const label = (text: string): string => dialText(text, LABEL_MAX)
   const wait = { key: 'wait' as const, label: !menu ? 'Not now' : label(menu.resets === undefined ? 'Wait' : `Wait till ${when(menu.resets)}`) }
   // A press goes to the account its button names, so one without a name has none.
-  const goes = engine === 'claude' && to && show !== 'none' && !(why && NO_SWITCH.has(why))
+  const goes = to && show !== 'none' && !(why && NO_SWITCH.has(why))
   return {
     line: fitted(line, from, to, resets),
     times: timesSaid([parts.resetsAt, menu?.resets], now, clock),

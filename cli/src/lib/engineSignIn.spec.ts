@@ -1725,6 +1725,96 @@ describe("a sign-in into an account's folder", () => {
       expect(ends).toEqual(['claude done'])
     })
 
+    // Its sheet reads how it ended, whatever sign-in began since (#6033).
+    describe('and another begins', () => {
+      const MINUTE = 60_000, CHECKING = { ok: true, state: 'checking' }, DONE = { ok: true, state: 'done' }
+      const ALREADY = { error: 'ALREADY_ADDED', detail: 'This account is already added.' }
+      const BUSY = { error: 'SIGN_IN_BUSY', detail: 'Too many sign-ins. Try again in a minute.' }
+      const other = (n: number) => ({ ...WORK, home: `/accounts/other-${n}` })
+      let go: (yes: boolean) => void
+      beforeEach(() => { answer = () => new Promise((resolve) => { go = resolve }) })
+      const reads = (sent: Record<string, unknown> = {}) => asks({ ...WORK, home }, sent)
+      /** The nth other sign-in, as it is asked for. */
+      const begins = (n: number) => asks(other(n), { operationId: `other-${n}`, start: true })
+      const STARTING = { ok: true, state: 'starting' }
+
+      it.each([
+        ['claude', 'done', false, DONE], ['claude', 'already_added', true, ALREADY],
+        ['codex', 'done', false, DONE], ['codex', 'already_added', true, ALREADY],
+      ] as const)('%s, %s: it is read under its own id as it is asked about, then as it ended, and is counted once', async (engine, counted, refused, end) => {
+        const account = { engine, home }
+        await starts(account)
+        logins[0]!.close(0)
+        expect(await begins(1)).toEqual(STARTING)
+        expect([await asks(account), signIns.endOf('op1', engine, home)]).toEqual([CHECKING, null])
+        go(refused)
+        await tick()
+        expect([await asks(account), signIns.endOf('op1', engine, home)]).toEqual([end, end])
+        expect(ends).toEqual([`${engine} ${counted}`])
+      })
+
+      it('once it was answered, and not read yet: it is read then', async () => {
+        await closes()
+        go(false)
+        await tick()
+        for (const n of [1, 2]) expect(await begins(n)).toEqual(STARTING)
+        expect(await reads()).toEqual(DONE)
+      })
+
+      it('and none does: it is read as before, and no timer is kept for it', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+        try {
+          await closes()
+          expect(vi.getTimerCount()).toBe(0)
+          go(false)
+          await vi.advanceTimersByTimeAsync(10 * MINUTE)
+          expect(await reads()).toEqual(DONE)
+        } finally { vi.useRealTimers() }
+      })
+
+      it.each([['the one beside', true], ['the current one', false]])('%s is asked about, and one runs: a new one begins, and only the next is refused', async (_, isBeside) => {
+        const first = async () => { await starts({ ...WORK, home }) }
+        if (isBeside) await first()
+        expect(await begins(1)).toEqual(STARTING)
+        if (!isBeside) await first()
+        logins[isBeside ? 0 : 1]!.close(0)
+        expect([await begins(2), await begins(3)]).toEqual([STARTING, BUSY])
+        expect([await reads(), await asks(other(1), { operationId: 'other-1' })]).toEqual([CHECKING, STARTING])
+        for (const { end } of logins) expect(end).not.toHaveBeenCalled()
+      })
+
+      it('is read for 5 minutes from its end, also when it was replaced long before', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+        try {
+          await starts({ ...WORK, home })
+          await prints()
+          await reads()
+          await reads(CODE)
+          await begins(1)
+          await vi.advanceTimersByTimeAsync(5 * MINUTE - 1)
+          logins[0]!.close(0)
+          await vi.advanceTimersByTimeAsync(1)
+          expect(await reads()).toEqual(CHECKING)
+          go(false)
+          await vi.advanceTimersByTimeAsync(5 * MINUTE - 2)
+          expect(await reads()).toEqual(DONE)
+          await vi.advanceTimersByTimeAsync(1)
+          expect(await reads()).toEqual(STOPPED)
+        } finally { vi.useRealTimers() }
+      })
+
+      it('is too late to cancel, and still says how it ended once its folder was signed out', async () => {
+        await closes()
+        await begins(1)
+        expect(await reads({ cancel: true, left: true })).toEqual(CHECKING)
+        go(true)
+        await tick()
+        expect(await signIns.read({ account: 'a1', cancel: true }, { ...WORK, home })).toEqual(CANCELLED)
+        expect(await reads()).toEqual(ALREADY)
+        expect(ends).toEqual(['claude already_added'])
+      })
+    })
+
     it('one that failed is never asked', async () => {
       await closes(1)
       await tick()

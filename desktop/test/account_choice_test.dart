@@ -539,30 +539,31 @@ void main() {
     expect(f.choice()!.signsIn, isFalse);
   });
 
-  test('no switch is sent for a Codex agent, and the rest is', () async {
+  // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way back
+  // (#5982): to a computer whose list doesn't say its agents switch, none is sent, as before #5900, and the rest is.
+  test('no switch is sent for a Codex agent to a Harness that doesn\'t say it switches, and the rest is', () async {
     final f = _Fixture();
     final list = _list();
     (list['engines'] as List).single['engine'] = 'codex';
     await f.listed(list: list);
     const engine = AccountEngine.codex;
-    final refused = _state(
-      AgentAccountShow.refused,
-      why: SwitchWhy.busy,
-      stop: null,
-      to: 'lab',
-    );
-    for (final state in [_choice, refused]) {
+    final waiting = _state(AgentAccountShow.waiting, to: 'lab', stop: null);
+    for (final (state, tap) in [
+      (_choice, SwitchTap.go),
+      (waiting, SwitchTap.now),
+    ]) {
       f.frame(state, engine: engine);
-      await f.tap(SwitchTap.go);
+      await f.tap(tap);
       expect(f.choice()!.busy, isFalse);
+      expect(f.choice()!.error, 'Update Harness on studio.');
     }
     final lab = f.controller.of('studio').single.accounts.last;
     final answer = await f.controller.switchAgent('studio', 'a1', to: lab);
-    expect(answer.error, "Couldn't switch the account. Try again.");
+    expect(answer.error, 'Update Harness on studio.');
     expect(f.sent('accounts_switch'), isEmpty);
     for (final (state, tap) in [
       (_choice, SwitchTap.dismiss),
-      (_state(AgentAccountShow.waiting, to: 'lab'), SwitchTap.cancel),
+      (waiting, SwitchTap.cancel),
       (
         _state(AgentAccountShow.refused, why: SwitchWhy.labRefused),
         SwitchTap.back,
@@ -572,6 +573,58 @@ void main() {
       await f.tap(tap);
       expect(f.sent('accounts_switch').last['action'], tap.name);
     }
+  });
+
+  test('a Codex agent is switched as a Claude Code one is', () async {
+    const engine = AccountEngine.codex;
+    Future<_Fixture> codex() async {
+      final f = _Fixture();
+      final list = _list();
+      (list['engines'] as List).single
+        ..['engine'] = 'codex'
+        ..['switchesAgents'] = true;
+      await f.listed(list: list);
+      return f;
+    }
+
+    for (final (state, tap, payload) in [
+      (
+        _choice,
+        SwitchTap.go,
+        {'stop': 'stop-1', 'action': 'switch', 'to': 'lab'},
+      ),
+      (
+        _state(AgentAccountShow.waiting, to: 'lab', stop: null),
+        SwitchTap.now,
+        {'action': 'now', 'mayEnd': 0},
+      ),
+      (_choice, SwitchTap.dismiss, {'stop': 'stop-1', 'action': 'dismiss'}),
+      (
+        _state(AgentAccountShow.waiting, to: 'lab', stop: null),
+        SwitchTap.cancel,
+        {'action': 'cancel'},
+      ),
+      (
+        _state(AgentAccountShow.refused, why: SwitchWhy.labRefused, to: 'lab'),
+        SwitchTap.back,
+        {'stop': 'stop-1', 'action': 'back'},
+      ),
+    ]) {
+      final f = await codex();
+      f.frame(state, engine: engine);
+      await f.tap(tap);
+      expect(f.sent('accounts_switch'), [
+        {'agentId': 'a1', ...payload},
+      ], reason: tap.name);
+    }
+    final f = await codex();
+    final lab = f.controller.of('studio').single.accounts.last;
+    expect(lab.engine, engine);
+    unawaited(f.controller.switchAgent('studio', 'a1', to: lab));
+    await pumpEventQueue();
+    expect(f.sent('accounts_switch'), [
+      {'agentId': 'a1', 'to': 'lab'},
+    ]);
   });
 
   test(

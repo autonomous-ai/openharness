@@ -55,7 +55,7 @@ it('takes the account switch\'s counters, and drops an end it does not know', as
   // #5661: a CLI sends these only after the backend that names them is out.
   const context = { surface: 'cli', release: '0.7.80', platform: 'macos', channel: 'production' }
   const counters = { account_switch_claude_tap_done: 1, account_switch_codex_auto_no_account: 2, account_offered_claude: 3,
-    account_all_limited_codex: 1 }
+    account_all_limited_codex: 1, account_codex_went_back_active_writer: 1, account_codex_went_back_launch: 2 }
   expect((await submit({ ...good, context, counters: { ...counters, account_switch_claude_tap_other: 1 } })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account',
     { ...good, context, counters: { ...counters, health_cli_report_unknown_metric: 1 } })
