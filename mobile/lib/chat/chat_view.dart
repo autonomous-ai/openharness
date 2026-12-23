@@ -191,7 +191,10 @@ class ChatFlash extends StatelessWidget {
             text,
             textAlign: TextAlign.center,
             style: AppType.caption(
-              color: error ? AppPalette.dangerFill : AppPalette.textSecondary,
+              // Not [AppPalette.dangerFill]: that red is darkened to carry white lettering.
+              color: error
+                  ? Theme.of(context).colorScheme.error
+                  : AppPalette.textSecondary,
             ),
           ),
         ),
