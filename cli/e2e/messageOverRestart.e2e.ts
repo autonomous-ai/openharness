@@ -4,7 +4,8 @@
  *
  * Isolated daemons, each stopped as `harness stop` does, replaced by an update, or killed. Antigravity, which takes no
  * typing mid-turn, is a stand-in that notes each line sent, its turns written and ended by the test; Claude Code and
- * Codex are the fake engines.
+ * Codex are the fake engines. The dial is a fake one, spoken to: its tests need a Mac whose screen belongs to the account
+ * that runs them, as Harness gives a dial to no other.
  *
  * Nothing is proved absent by a wait: the app's connection has closed, or a later message has been typed.
  */
@@ -16,10 +17,13 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until, type DaemonOptions } from './harness/daemon.js'
+import { Desk } from './harness/desk.js'
 import { harnessdProcesses } from './harness/endurance.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
+import type { FakeDial } from './harness/fakeDial.js'
 import { atVersion, sha } from './harness/release.js'
 
 type Row = Record<string, any>
@@ -29,25 +33,30 @@ const MESSAGE = 'the waiting message'
 const AFTER = 'a later message'
 const REFUSED = { state: 'refused', message: 'Harness restarted before this message was sent. Send it again.' }
 const ME: FakeMachine = { machineId: 'b5'.repeat(16), computerId: 'e2e-message-over-restart', name: 'studio', token: 'e2e-token-restart' }
+/** Long enough for an answer that is on its way, short enough for a missing one to fail soon. */
+const ANSWER_MS = 5_000
 
 /** What a test opened, closed in the reverse order. */
 const opened: Array<() => unknown> = []
 afterEach(async () => { while (opened.length) await opened.pop()!() })
 
-/** [signedIn]: to a fake backend, whose account has Agent Messages on. */
+/** [signedIn]: to a fake backend, which hears MESSAGE in whatever the dial records and has Agent Messages on. */
 async function boot(options: DaemonOptions = {}, signedIn = false, before?: (d: IsolatedDaemon) => void) {
   let backend: FakeBackend | undefined
   if (signedIn) {
     const relay = backend = await FakeBackend.start()
     opened.push(() => relay.close())
     relay.addMachine(ME)
+    relay.speech = MESSAGE
     relay.experiments.agent_messages = true
-    options.env = { ...options.env, BACKEND_WS_URL: relay.wsUrl, WEB_URL: relay.httpUrl, ADAPTER_COMPUTER_ID: ME.computerId }
+    options.env = { ...options.env, BACKEND_WS_URL: relay.wsUrl, WEB_URL: relay.httpUrl, ADAPTER_COMPUTER_ID: ME.computerId, CABLE_DISABLE: 'false' }
   }
   const d = await IsolatedDaemon.create(options)
   opened.push(() => d.close())
   onTestFailed(() => console.log(d.log().split('\n').slice(-60).join('\n')))
   if (signedIn) {
+    d.env.HARNESSD_TEST_DIAL_PORT = join(d.root, 'dials.json')
+    writeFileSync(d.env.HARNESSD_TEST_DIAL_PORT, '[]')
     writeFileSync(join(d.root, 'auth', 'session.json'), JSON.stringify({ version: 1, accessToken: ME.token, autonomousEnv: 'prod',
       computerId: ME.computerId, machineId: ME.machineId, expiresAt: Date.now() + 24 * 3600_000, updatedAt: Date.now(), signInEpoch: 'e2e' }), { mode: 0o600 })
   }
@@ -172,9 +181,9 @@ setInterval(draw, 50)
 }
 
 /** A fake Claude Code or Codex, its first turn over. */
-async function fake(engine: Fake) {
+async function fake(engine: Fake, signedIn = false) {
   // Its reader is stopped for a while (`enterHeld`): the master must not take that for a hang and start another.
-  const b = await boot({ submissionGate: true, env: { HARNESSD_SERVICE_HEARTBEAT_TIMEOUT_MS: '60000' } })
+  const b = await boot({ submissionGate: true, env: { HARNESSD_SERVICE_HEARTBEAT_TIMEOUT_MS: '60000' } }, signedIn)
   const { d } = b, c = await b.connect(), agent = await createFake(b, c, engine)
   await c.turn(agent.id, 'hello')
   return { ...shared(b, agent.id, agent.tmuxPane, () => linesOf(join(d.engineConfig.root, 'submitted-prompts'))), engine }
@@ -313,6 +322,60 @@ it('a teammate\'s message waiting for agy when Harness restarts: is typed once',
   // Delivered is its end: its mailbox types it no more.
   await until('it delivered', async () => await state() === 'delivered' || null, 60_000, 250)
   expect(rig.submits().filter((line) => line.includes(MESSAGE))).toHaveLength(1)
+})
+
+describe('words spoken into the dial, waiting when Harness restarts', () => {
+  /** A dial on the desk that shows the agent, MESSAGE spoken into it and taken by Harness. */
+  const spoken = async ({ d, clients: [window], id }: Pick<Boot, 'd' | 'clients'> & { id: string }): Promise<FakeDial> => {
+    window.send('app_swarms', { active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: [id], panes: 1 }], tiles: [] })
+    window.send('app_panes', { agentIds: [id], foreground: true })
+    const desk = new Desk(d.env.HARNESSD_TEST_DIAL_PORT!)
+    opened.push(() => desk.close())
+    const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0a')
+    await dial.next((m) => m.t === 'agent' && m.id === id, 60_000, 'the agent listed')
+    dial.send({ t: 'voice.begin', agentId: id, uploadId: 'spoken', sr: 16_000, lang: 'en' })
+    for (const frame of heardClip()) dial.audio(frame)
+    dial.send({ t: 'voice.end', uploadId: 'spoken' })
+    expect(await dial.next((m) => (m.t === 'voice.transcript' || m.t === 'voice.error') && m.uploadId === 'spoken', 45_000, 'the answer to its words'))
+      .toMatchObject({ t: 'voice.transcript', agentId: id })
+    return dial
+  }
+  /** The dial back on the new daemon and a later message typed: its words were typed, or it was told they were not. */
+  const neverSilent = async (rig: Pick<Awaited<ReturnType<typeof fake>>, 'submits' | 'typed' | 'send'>, dial: FakeDial, since: number) => {
+    await dial.welcomeAfter(since)
+    rig.send(AFTER)
+    const ends = () => [...rig.submits().filter((line) => line.includes(MESSAGE)),
+      ...dial.messages.filter((m) => m.t === 'toast' && /^Not sent/.test(String(m.text))).map((m) => String(m.text))]
+    await until('a later message typed', () => rig.submits().includes(AFTER) || ends().length || null, 45_000, 50)
+    await until('its words typed, or the dial told', () => ends().length || null, ANSWER_MS, 50).catch(() => {})
+    expect(ends(), 'the words typed, or what the dial was told').toHaveLength(1)
+  }
+
+  it('agy, a turn open: the dial is told, or its words are typed', async () => {
+    const rig = await agy('busy', {}, true)
+    const dial = await spoken(rig)
+    await rig.queued()
+    const since = dial.messages.length
+    await rig.restart()
+    await rig.endTurn()
+    await neverSilent(rig, dial, since)
+  })
+
+  // Typed into Claude Code's open turn at once, and refused at once at a permission: a draft in its box is what holds it.
+  it('claude, a draft in its box: the dial is told, or its words are typed', async () => {
+    const rig = await fake('claude', true), draft = 'my own draft'
+    await rig.d.tmux.run('send-keys', '-t', rig.pane, '-l', draft)
+    const drawn = (there: boolean) => until(`the draft ${there ? 'drawn' : 'cleared'}`, async () => (await rig.d.capture(rig.pane)).includes(draft) === there || null, 15_000, 50)
+    await drawn(true)
+    const dial = await spoken(rig)
+    await rig.d.twoMorePasses('with the words at the core')
+    expect(rig.submits()).toEqual(['hello'])
+    const since = dial.messages.length
+    await rig.restart()
+    await rig.d.tmux.run('send-keys', '-t', rig.pane, '-N', String(draft.length), 'BSpace')
+    await drawn(false)
+    await neverSilent(rig, dial, since)
+  })
 })
 
 /** This checkout's build installed as a release, and a newer one that is offered once the test says so (update.e2e.ts). */
