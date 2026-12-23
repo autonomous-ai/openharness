@@ -209,10 +209,18 @@ class SentMessages extends ChangeNotifier {
       }
     } else if (content == held.trimRight()) {
       _setBox(agent, '');
-    } else if (sending && held.contains(content)) {
-      // More was typed under it since.
-      final at = held.indexOf(content);
-      _splice(agent, at, at + content.length, '');
+    } else if (sending) {
+      // More was typed under it since, or came back over it: not the same words in what came back.
+      final blocks = agent.blocks;
+      final at = content
+          .allMatches(held)
+          .where(
+            (own) => blocks.every(
+              (block) => own.end <= block.start || own.start >= block.end,
+            ),
+          )
+          .firstOrNull;
+      if (at != null) _splice(agent, at.start, at.end, '');
     }
     // What came back and goes again, alone or with more, is this message from here on.
     final again = back.where((message) => message.place != _Place.back);

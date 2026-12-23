@@ -385,8 +385,8 @@ class MachineState {
   DateTime? agentsListedAt;
 
   /// Back since it last listed its agents: what no word came of is looked for once it has
-  /// ([AppNotifier._lookForMessages]).
-  bool owesMessages = false;
+  /// ([AppNotifier._lookForSentMessages]).
+  bool _sentMessagesDue = false;
 
   AgentLoadStatus agentLoadStatus = AgentLoadStatus.idle;
   bool agentsRefreshing = false;
@@ -3863,7 +3863,7 @@ class AppNotifier extends ChangeNotifier {
         for (final agent in machine.agents) {
           _accountRead(machine, agent);
         }
-        _lookForMessages(machine);
+        _lookForSentMessages(machine);
         return;
       }
       // The machine's own list for the next launch too: what changed reached this phone without a
@@ -3882,7 +3882,7 @@ class AppNotifier extends ChangeNotifier {
         }
       }
       _replaceAgents(machine, agents);
-      _lookForMessages(machine);
+      _lookForSentMessages(machine);
       notifyListeners();
       if (handling != null) {
         typingEvent(
@@ -5984,7 +5984,7 @@ class AppNotifier extends ChangeNotifier {
         );
       }
       _replaceAgents(machine, agents);
-      _lookForMessages(machine);
+      _lookForSentMessages(machine);
       machine.agentLoadStatus = AgentLoadStatus.loaded;
       machine.agentsListedAt = syncClock();
       machine.agentsRefreshing = false;
@@ -6328,9 +6328,9 @@ class AppNotifier extends ChangeNotifier {
 
   /// [machine] has listed its agents: each conversation is read under the session the list names. Before the list
   /// an agent may have none, and a message that could not be looked for reads as one that is not there.
-  void _lookForMessages(MachineState machine) {
-    if (!machine.owesMessages) return;
-    machine.owesMessages = false;
+  void _lookForSentMessages(MachineState machine) {
+    if (!machine._sentMessagesDue) return;
+    machine._sentMessagesDue = false;
     sentMessages.reconnected(machine.machine.machineId);
   }
 
@@ -10340,7 +10340,7 @@ class AppNotifier extends ChangeNotifier {
       _pool?[machineId]?.wake('reported online');
       if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
         _accounts?.machineConnected(machineId);
-        machine.owesMessages = true;
+        machine._sentMessagesDue = true;
       }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {
@@ -11396,7 +11396,7 @@ class AppNotifier extends ChangeNotifier {
       onOpenStalled: window.forceReconnect,
       lastHeardFromMachine: () => window.lastHeardAt,
       onLeaseLapsed: () => _reopenSharedPane(pane),
-    )..sent = sentMessages;
+    );
     pane.session = terminal;
     // Built in a pocket: no beat until the way back, as every other session ([handleAppPaused]).
     if (_pausedAt != null) _pocketTerminal(pane);

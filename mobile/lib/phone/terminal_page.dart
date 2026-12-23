@@ -1822,28 +1822,15 @@ class _TerminalPageState extends State<TerminalPage>
     return session.sendComposerText(text);
   }
 
-  /// The mic's tap on what came back to this agent: sent again as a take is. What is sent is what is there once the
-  /// terminal is ours: nothing if the person deleted it in that wait, nor if they turned to Chat, where it is in the
-  /// box for them to send. A send that fails puts it back ([SentMessages.notSent]).
-  Future<void> _resend() async {
-    if (_resending) return;
-    _resending = true;
-    try {
-      final session = await _sessionForInput();
-      if (!mounted) return;
-      if (session == null) {
-        _flash('✗ not sent', error: true);
-        return;
-      }
-      final text = returnedTo(session);
-      if (text != null && !_showsChat) await _deliverVoice(text);
-    } finally {
-      _resending = false;
-    }
+  /// The mic's tap on what came back to this agent: sent again as a take is, into a terminal that takes input now. A send
+  /// that fails puts it back ([SentMessages.notSent]).
+  void _resend() {
+    final session = widget.notifier
+        .paneOfAgent(widget.machineId, widget.agentId)
+        ?.session;
+    if (session == null || !session.acceptsInput) return;
+    if (returnedTo(session) case final text?) unawaited(_deliverVoice(text));
   }
-
-  /// Set while [_resend] is under way, so a second tap sends nothing more.
-  bool _resending = false;
 
   /// The pane's session, able to take input — taken back first when another client took the
   /// terminal (the desktop, on a click there) while the take was being spoken. Speaking to a
@@ -4116,7 +4103,7 @@ class _TerminalPageState extends State<TerminalPage>
                             voice: widget.voice,
                             session: session,
                             working: _agentWorking,
-                            onResend: () => unawaited(_resend()),
+                            onResend: _resend,
                           ),
                         ),
                       ),

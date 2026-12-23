@@ -1760,7 +1760,8 @@ class TerminalSession extends ChangeNotifier {
   /// (`phone/terminal_page.dart`); null the rest of the time.
   VoidCallback? onLineSent;
 
-  /// Hears of each message this pane sends, to tell what became of it. Set by the app as it makes the session.
+  /// Hears of each message this pane sends, to tell what became of it. Set by the app as it makes the session; null for
+  /// a harness somebody shared, whose agent isn't this app's.
   SentMessages? sent;
 
   /// Put in the agent's own prompt since the last line went: the next message goes with it.
@@ -1781,16 +1782,20 @@ class TerminalSession extends ChangeNotifier {
       content,
       attached: _attached,
     );
-    final left = await send('message', {
-      'content': content,
-      'agentId': agentId,
-      'mode': 'auto',
-      if (sent?.answers(machineId) ?? false) 'messageId': messageId,
-    });
-    if (left) {
-      _lineSent();
-    } else if (messageId != null) {
-      sent?.notSent(messageId);
+    var left = false;
+    try {
+      left = await send('message', {
+        'content': content,
+        'agentId': agentId,
+        'mode': 'auto',
+        if (sent?.answers(machineId) ?? false) 'messageId': messageId,
+      });
+    } finally {
+      if (left) {
+        _lineSent();
+      } else if (messageId != null) {
+        sent?.notSent(messageId);
+      }
     }
     return left;
   }

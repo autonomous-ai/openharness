@@ -160,10 +160,12 @@ class _ChatComposerState extends State<ChatComposer> {
     }
     final box = _box;
     setState(() => _sending = true);
-    final sent = await (box?.send(widget.onSend) ?? widget.onSend(text));
-    if (!mounted) return;
-    setState(() => _sending = false);
-    if (sent && box == null) _text.clear();
+    try {
+      final sent = await (box?.send(widget.onSend) ?? widget.onSend(text));
+      if (mounted && sent && box == null) _text.clear();
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
