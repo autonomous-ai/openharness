@@ -1331,7 +1331,7 @@ describe('a person\'s message to a plain Terminal', () => {
 
   // An agent's row turns into a Terminal's as its engine ends: words sent to it just then would run as a command (#6067).
   it('one meant for an engine that has ended is refused at once, though the pane is busy, and so is a copy', async () => {
-    const CLAUDE_ENDED = 'Not sent: Claude Code has ended. This is a terminal now, so it would run as a command.'
+    const CLAUDE_ENDED = 'Not sent: Claude Code has ended, and this is a terminal now. Sent again, your message runs as a command.'
     const t = terminal(), other = gate()
     const writing = t.inputs.deviceInput.legacyWrite('sh', () => other.shut)
     t.send('clean the build', 1, { engine: 'claude' })

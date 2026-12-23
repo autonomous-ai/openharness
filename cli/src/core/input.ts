@@ -433,7 +433,7 @@ const OUTCOME_STATES: Record<MessageOutcome, OutcomeState> = {
 }
 const NOT_DELIVERED = 'The message could not be delivered to the agent.'
 const SHELL_ENDED = 'Not sent: this terminal has ended. Open a new one.'
-const agentEnded = (engine: AgentEngine): string => `Not sent: ${engineName(engine)} has ended. This is a terminal now, so it would run as a command.`
+const agentEnded = (engine: AgentEngine): string => `Not sent: ${engineName(engine)} has ended, and this is a terminal now. Sent again, your message runs as a command.`
 const MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** [usage] itself without a UUID in [messageId]; else a receipt that tells the apps once and [usage] as before. */
