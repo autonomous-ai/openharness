@@ -178,6 +178,10 @@ the hook and a typed prompt never give it again, and a restart does not replay a
 waited ten minutes on a working agent's hook stops promising the next tool call and says it may have started
 before Agent Messages, that it reads them with `harness send`, and that restarting it gives them at once.
 
+Only Claude Code and Codex have that hook (`inbox` in their hook contracts). A message to any other engine's working
+agent is typed once its turn ends, so its sender reads that (`AGENT_IN_TURN`), however long it waits, and news to one
+arrives only when it lists its messages (`NEWS_UNTIL_READ`).
+
 So that a reply never waits on a permission question, the daemon allows `harness send` in each engine's own
 rules when it installs the messages hook: `Bash(harness send:*)` in Claude Code's `permissions.allow`, beside
 the person's other rules, and a `prefix_rule` in `rules/harness.rules` of Codex's home, since Codex's sandbox
