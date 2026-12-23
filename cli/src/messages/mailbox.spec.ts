@@ -1139,25 +1139,35 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
 // the message: never typed, nothing logged, and its sender read it delivered, unconfirmed (#6050).
 describe('a Stop while a message is on its way into the pane', () => {
   type Moment = 'its process is checked' | 'its pane is looked at' | 'the pane\'s lease is refused' | 'its write reads the pane' | 'it is typed' | 'its Enter is in' | 'it is over'
+  /** What a real engine does at the one Ctrl-C (measured, #6050): puts what it queued back in its box, in place of what that held,
+   *  as Antigravity does; runs what it queued at once and leaves its box as it is, as Claude Code; or, as Codex when Harness starts
+   *  it, clears a box with something in it and works on, else stops as Antigravity does. */
+  type Way = 'replaces' | 'keeps' | 'clears'
   const TEXT = '[m0000001] review 3f2a9c1', OTHER = '[m0000000] the build is red', NEXT = 'go on', rule = '─'.repeat(40)
   const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
   /** What became of one message with a Stop at [moment], whose key goes in [keyMs] after its own check of the process: the box a
-   *  second later, what the agent read in the half minute after, once its turn was over, what it read once the person sent it one
-   *  more message, and what the sender read. Each check, look and paste takes 10 ms. The Ctrl-C puts what the engine queued back
-   *  in its box, in place of what it held, which some engines empty with nothing queued too. [queued]: another message, which the
-   *  engine queued before it. */
-  async function stopped(moment: Moment, keyMs: number, clears: boolean, queued = false) {
+   *  second later, what the agent read in the half minute after, its turn over 15 s into it if it still ran, what it read once the
+   *  person sent it one more message, and what the sender read. Each check, look and paste takes 10 ms. [queued]: another message,
+   *  a teammate's or the person's own, which the engine queued before it. */
+  async function stopped(moment: Moment, keyMs: number, way: Way, queued?: 'a teammate' | 'the person') {
     vi.useFakeTimers()
-    const pane = { box: '', queued: '', working: true, read: [] as string[] }
+    const pane = { box: '', queued: [] as string[], working: true, read: [] as string[] }
     const seen = { checks: 0, looks: 0, asked: 0, stops: 0 }
     let sent = !queued
     const at = (now: Moment, first: boolean): void => { if (sent && first && now === moment && seen.stops++ === 0) void input.cancel('api') }
+    const read = (text: string): void => { pane.read.push(text); void wait(10).then(() => input.onTurnStarted('api', text)) }
     const enter = (): void => {
-      if (pane.working) pane.queued = pane.box
-      else if (pane.box) { const read = pane.box; pane.read.push(read); void wait(10).then(() => input.onTurnStarted('api', read)) }
+      if (pane.box && pane.working) pane.queued.push(pane.box)
+      else if (pane.box) read(pane.box)
       pane.box = ''
+    }
+    const ctrlC = (): void => {
+      if (way === 'clears' && pane.box) { pane.box = ''; return }
+      pane.working = false
+      if (way === 'keeps') pane.queued.splice(0).forEach(read)
+      else if (pane.queued.length) pane.box = pane.queued.splice(0).join('\n')
     }
     const session = { agentId: 'api', sessionId: 's1', engine: 'claude' } as RegisteredSession
     const { input } = createInput({
@@ -1186,8 +1196,7 @@ describe('a Stop while a message is on its way into the pane', () => {
         keyTerminalAction: async (_id: string, key: string) => {
           if (key === 'Enter') { enter(); return ok }
           await wait(keyMs)
-          pane.box = pane.queued || (clears ? '' : pane.box)
-          Object.assign(pane, { queued: '', working: false })
+          ctrlC()
           return ok
         },
         pinTerminalControl: () => () => {},
@@ -1199,49 +1208,71 @@ describe('a Stop while a message is on its way into the pane', () => {
     for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {})
     input.setTurnOpen('api', true)
     if (queued) {
-      t.accept({ ...message('m0000000'), text: 'the build is red' })
+      if (queued === 'the person') input.submit('api', OTHER)
+      else t.accept({ ...message('m0000000'), text: 'the build is red' })
       await vi.advanceTimersByTimeAsync(1_000)
       Object.assign(seen, { checks: 0, looks: 0, asked: 0 })
       sent = true
     }
     const { messageId } = t.accept()
     await vi.advanceTimersByTimeAsync(1_000)
-    const box = pane.box
-    for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(1_000); t.mailbox.pump() }
-    const read = [...pane.read]
+    const { box } = pane
+    const pump = async (seconds: number): Promise<void> => { for (let i = 0; i < seconds; i++) { await vi.advanceTimersByTimeAsync(1_000); t.mailbox.pump() } }
+    await pump(15)
+    if (pane.working) {
+      pane.working = false
+      input.onTurnEnded('api')
+      pane.queued.splice(0).forEach(read)
+    }
+    await pump(15)
+    const before = [...pane.read]
     input.submit('api', NEXT)
-    await vi.advanceTimersByTimeAsync(5_000)
+    await pump(40)
     input.forget('api')
-    return { box, read, then: pane.read.slice(read.length), sender: t.statuses.filter((status) => status.messageId === messageId).map(({ state, code }) => code ? `${state} ${code}` : state) }
+    return { box, read: before, then: pane.read.slice(before.length), sender: t.statuses.filter((status) => status.messageId === messageId).map(({ state, code }) => code ? `${state} ${code}` : state) }
   }
   afterEach(() => vi.restoreAllMocks())
 
   const WAITS = ['queued PANE_WRITE_WAITING', 'delivered']
   const UNCONFIRMED = ['delivered PANE_UNCONFIRMED']
-  describe.each([['keeps', false], ['clears', true]] as const)('whose Ctrl-C %s the box', (_what, clears) => {
-    it.each<[Moment, number, { box: string; read: string[]; then: string[]; sender: string[] }]>([
-      ['its process is checked', 5, { box: '', read: [TEXT], then: [NEXT], sender: ['delivered'] }],
-      ['its process is checked', 200, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
-      ['its pane is looked at', 5, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
-      ['its pane is looked at', 200, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
-      ['the pane\'s lease is refused', 5, { box: '', read: [TEXT], then: [NEXT], sender: ['delivered'] }],
-      ['the pane\'s lease is refused', 400, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
-      ['its write reads the pane', 5, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
-      ['its write reads the pane', 200, { box: '', read: [TEXT], then: [NEXT], sender: WAITS }],
-      // Typed, it is not typed again: what the box still holds goes first, on its own, once a message comes.
-      ['it is typed', 5, { box: clears ? '' : TEXT, read: [], then: clears ? [NEXT] : [TEXT, NEXT], sender: UNCONFIRMED }],
-      ['it is typed', 200, { box: clears ? '' : TEXT, read: [], then: clears ? [NEXT] : [TEXT, NEXT], sender: UNCONFIRMED }],
-      ['its Enter is in', 5, { box: TEXT, read: [], then: [TEXT, NEXT], sender: UNCONFIRMED }],
-      ['its Enter is in', 200, { box: TEXT, read: [], then: [TEXT, NEXT], sender: UNCONFIRMED }],
-      ['it is over', 5, { box: TEXT, read: [], then: [TEXT, NEXT], sender: ['delivered'] }],
-      ['it is over', 200, { box: TEXT, read: [], then: [TEXT, NEXT], sender: ['delivered'] }],
+  const ONCE = { box: '', read: [TEXT], then: [NEXT] }
+  type Row = [Moment, number, { box: string; read: string[]; then: string[]; sender: string[] }]
+  describe.each<Way>(['replaces', 'keeps', 'clears'])('whose Ctrl-C %s the box', (way) => {
+    it.each<Row>([
+      ['its process is checked', 5, { ...ONCE, sender: ['delivered'] }],
+      ['its process is checked', 200, { ...ONCE, sender: WAITS }],
+      ['its pane is looked at', 5, { ...ONCE, sender: WAITS }],
+      ['its pane is looked at', 200, { ...ONCE, sender: WAITS }],
+      ['the pane\'s lease is refused', 5, { ...ONCE, sender: ['delivered'] }],
+      ['the pane\'s lease is refused', 400, { ...ONCE, sender: WAITS }],
+      ['its write reads the pane', 5, { ...ONCE, sender: WAITS }],
+      ['its write reads the pane', 200, { ...ONCE, sender: WAITS }],
+      // Its Enter never in, it is typed again only once the box let it go: what the box holds goes first, once a message comes.
+      ...[5, 200].map((keyMs): Row => ['it is typed', keyMs,
+        way === 'clears' ? { ...ONCE, sender: WAITS } : { box: TEXT, read: [], then: [TEXT, NEXT], sender: UNCONFIRMED }]),
+      // Queued by the engine: back in the box, or read at once.
+      ...(['its Enter is in', 'it is over'] as const).flatMap((moment) => [5, 200].map((keyMs): Row => [moment, keyMs,
+        { ...way === 'keeps' ? ONCE : { box: TEXT, read: [], then: [TEXT, NEXT] }, sender: moment === 'it is over' ? ['delivered'] : UNCONFIRMED }])),
     ])('as %s, its key in after %i ms', async (moment, keyMs, expected) => {
-      expect(await stopped(moment, keyMs, clears)).toEqual(expected)
+      expect(await stopped(moment, keyMs, way)).toEqual(expected)
     })
 
-    // Gone from the box, its Enter never in, it was read by nobody: the one queued before it took its place there.
-    it.each([5, 200])('as it is typed behind another the engine queued, its key in after %i ms: read once, after that one', async (keyMs) => {
-      expect(await stopped('it is typed', keyMs, clears, true)).toEqual({ box: OTHER, read: [OTHER, TEXT], then: [NEXT], sender: WAITS })
+    // Its Enter never in, it was read by nobody: gone from the box it is typed again, and still there it is not.
+    it.each([5, 200])('as it is typed behind another\'s the engine queued, its key in after %i ms: each is read once, on its own', async (keyMs) => {
+      expect(await stopped('it is typed', keyMs, way, 'a teammate')).toEqual({
+        replaces: { box: OTHER, read: [OTHER, TEXT], then: [NEXT], sender: WAITS },
+        keeps: { box: TEXT, read: [OTHER], then: [TEXT, NEXT], sender: UNCONFIRMED },
+        clears: { box: '', read: [OTHER, TEXT], then: [NEXT], sender: WAITS },
+      }[way])
+    })
+
+    // The person's own, back in their box, are theirs to go on with: nothing of a teammate's is typed there meanwhile.
+    it.each([5, 200])('as it is typed behind the person\'s own the engine queued, its key in after %i ms: it is read once, on its own', async (keyMs) => {
+      expect(await stopped('it is typed', keyMs, way, 'the person')).toEqual({
+        replaces: { box: OTHER, read: [], then: [OTHER + NEXT, TEXT], sender: ['queued PANE_WRITE_WAITING', 'queued PANE_DRAFT', 'delivered'] },
+        keeps: { box: TEXT, read: [OTHER], then: [TEXT, NEXT], sender: UNCONFIRMED },
+        clears: { box: '', read: [OTHER, TEXT], then: [NEXT], sender: WAITS },
+      }[way])
     })
   })
 })

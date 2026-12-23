@@ -28,7 +28,7 @@ function setup(over: Partial<SessionInputDeps> = {}) {
     readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => row, validateRuntime: async () => true, beforeTeamWrite: async () => null,
     moveGate: { holding: () => false, touch: () => {}, refused: () => refused } as unknown as SessionInputDeps['moveGate'],
     inject: t.inject, sendKey: t.sendKey, onError: t.onError, onDelivery: t.onDelivery, onSubmitted: t.onSubmitted,
-    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, back: () => {}, stopped: () => stopped, forget: t.forget },
+    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, back: () => {}, holds: async () => null, stopped: () => stopped, forget: t.forget },
     ...over,
   })
   return { ...t, controller, typed: () => t.inject.mock.calls.map((call) => call[1]), told: () => t.onError.mock.calls.map((call) => call[1]) }
@@ -129,12 +129,13 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(1_500)
     t.controller.cancel('s1')
     await pass(0)
-    const events = ['queued', 'queued enter_withheld', 'unknown cancelled_after_paste']
     const said = () => t.onDelivery.mock.calls.map(([event]) => event.reason ? `${event.state} ${event.reason}` : event.state)
-    expect(said()).toEqual(events)
+    // Its box is asked what became of it, for a second at most, and does not say.
+    expect(said()).toEqual(['queued', 'queued enter_withheld'])
     expect(t.controller.cancelDelivery('team:1')).toBe(false)
     await pass(10_000)
-    expect(said()).toEqual(events)
+    expect(said()).toEqual(['queued', 'queued enter_withheld', 'unknown cancelled_after_paste'])
+    expect(t.controller.cancelDelivery('team:1')).toBe(false)
     t.controller.forget('s1')
   })
 
