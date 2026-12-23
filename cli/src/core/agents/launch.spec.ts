@@ -351,6 +351,15 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6'], rule: 'thread' })
     await helpers.askRunning(running({ engine: 'codex', cliVersion: undefined as never }))
     expect(deps.readRunning).toHaveBeenLastCalledWith('codex', expect.objectContaining({ cliVersion: null }))
+    // A version with a suffix asks with its leading x.y.z, which the worker's check takes; one with none asks with null.
+    vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6'], rule: 'thread' })
+    await helpers.askRunning(running({ engine: 'codex', cliVersion: '0.181.0-alpha.2' }))
+    expect(deps.readRunning).toHaveBeenLastCalledWith('codex', expect.objectContaining({ cliVersion: '0.181.0' }))
+    for (const cliVersion of ['codex-cli 0.181.0', '0.181.0123456', '0.181']) {
+      vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6'], rule: 'thread' })
+      await helpers.askRunning(running({ engine: 'codex', cliVersion }))
+      expect(deps.readRunning).toHaveBeenLastCalledWith('codex', expect.objectContaining({ cliVersion: null }))
+    }
     vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: [], rule: 'auto' })
     expect(await helpers.askRunning(running())).toEqual({ args: [], rule: 'auto' })
     expect(await helpers.askRunning(running())).toBeNull()
@@ -358,6 +367,10 @@ describe('a restart asks the engine what the agent runs now (#6038)', () => {
     expect(lines(log)).toEqual([
       '[restart] a1 keeps command · max · N ms',
       '[restart] a1 keeps thread · xhigh · N ms',
+      '[restart] a1 keeps thread · - · N ms',
+      '[restart] a1 keeps thread · - · N ms',
+      '[restart] a1 keeps thread · - · N ms',
+      '[restart] a1 keeps thread · - · N ms',
       '[restart] a1 keeps thread · - · N ms',
       '[restart] a1 keeps auto · - · N ms',
       '[restart] a1 keeps nothing · N ms',
