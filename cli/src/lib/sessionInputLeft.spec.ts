@@ -136,7 +136,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
 
   it('a teammate\'s behind words left there waits on through a Stop, and is delivered once they are gone (#6050)', async () => {
     const t = setup()
-    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE)).mockResolvedValue(ok)
+    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValue(ok)
     t.controller.submit('s1', 'next', 'team:1')
     await pass(500)
     t.controller.cancel('s1')

@@ -62,6 +62,13 @@ one or a second try, asks about a Stop last, once the pane is this write's. The 
 the app's route and the dial's follow one rule. Its words may still be in
 the box, so what is sent next waits until they are gone, and the person is told to clear them.
 
+**A teammate's words at a Stop** (#6050). Typed into a running turn, they may still be in the engine's queue, which a Stop puts
+back in the box (Antigravity; Codex, once its menu is answered). Nobody took them back, so they are kept too, as is one whose
+Enter the Stop held back. Nothing is sent until a message comes, whoever it is from: they go first, on their own, and it after
+them. While a dialog is open or the screen cannot be read, that message is refused with the reason, as with nothing kept, and
+they stay. Another teammate's message never waits behind words that only the person can send or clear: it goes back to its
+mailbox. The person's own words, a program's `harness reply` included, stay stopped.
+
 **Dropping one.** Clear the box in the terminal, or Stop. Once typed, a message is not taken back with Cancel, on the dial's
 route as on the app's: its words are in the box already.
 
