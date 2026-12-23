@@ -12,6 +12,7 @@
  * its arguments reach the agent's command line.
  */
 import { env } from '../config/env.js'
+import { shownOneLine } from '../lib/cleanText.js'
 import { MACHINE_MCP_ENGINES, machineMcpPath, machineMcpServer, MACHINE_MCP_MOST_SERVERS, readMachineMcp, writeMachineMcp } from '../lib/machineMcp.js'
 import { outsideCaller } from './model.js'
 
@@ -60,7 +61,9 @@ export function mcpServersCommand(argv: readonly string[], deps: McpServersDeps 
     if (!names.length && !why) out(`No machine MCP servers (${machineMcpPath(dataDir)}).`)
     for (const name of names) {
       const s = servers[name]
-      out(`${name}\t${[s.command, ...s.args].join(' ')}\tengines ${(s.engines.length ? s.engines : MACHINE_MCP_ENGINES).join(',')}`
+      // Fields apart by tabs. Its name, engines and projects are plain words (lib/machineMcp.ts); its command and
+      // arguments are any text, shown on one line as it is (`shownOneLine`).
+      out(`${name}\t${shownOneLine([s.command, ...s.args].join(' '))}\tengines ${(s.engines.length ? s.engines : MACHINE_MCP_ENGINES).join(',')}`
         + `\tprojects ${s.projects.length ? s.projects.join(',') : 'every folder'}`)
     }
     return why ? 1 : 0
@@ -68,7 +71,8 @@ export function mcpServersCommand(argv: readonly string[], deps: McpServersDeps 
   if (verb !== 'add' && verb !== 'remove') { err(MCP_SERVERS_USAGE); return 2 }
   const agent = outsideCaller(deps.env ?? process.env, '')
   if (agent || deps.inPane) {
-    err(`${agent ? agent.name : 'An agent in a Harness pane'} may not change this machine's MCP servers: a server runs a command `
+    // Its name is its shell's word (AI_AGENT): shown as it is (`shownOneLine`).
+    err(`${agent ? shownOneLine(agent.name) || 'An agent' : 'An agent in a Harness pane'} may not change this machine's MCP servers: a server runs a command `
       + 'inside every later agent here. Tell the person the exact harness mcp-servers command to run themselves, in a terminal '
       + 'outside Harness.')
     return REFUSED

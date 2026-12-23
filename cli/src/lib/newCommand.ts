@@ -20,7 +20,7 @@ import { permissionModeFlags } from './engineLaunch.js'
 import { projectsRoot } from './projectFolder.js'
 import { NOT_RUNNING, SANDBOXED, refused } from './unreachable.js'
 import { helpAsked } from './helpAsked.js'
-import { statusWords } from './cleanText.js'
+import { shownLines, shownOneLine, statusWords } from './cleanText.js'
 import { refusedFlag, refusedFolder } from '../config/localPath.js'
 
 /** Engine names, so an unknown word is judged rather than cast (the shape `registry.ts` uses). */
@@ -635,6 +635,10 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     deps.error(NEW_USAGE)
     return 2
   }
+  // Text output carries other machines' and accounts' words (a shared machine's label, the daemon's names, folders and
+  // details): every line of it is shown as it is (`shownLines`), as agentClient's `run` does. --json escapes its own.
+  const { output: print, error: warn } = deps
+  deps = { ...deps, error: (line) => warn(shownLines(line)), ...(args.json ? {} : { output: (line: string) => print(shownLines(line)) }) }
   if (!(await deps.daemonRunning())) {
     deps.error(deps.unreachable?.() ?? NOT_RUNNING)
     return 1
@@ -675,7 +679,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     if (args.machine !== null) {
       const machine = resolveNewMachine(args.machine, await deps.listMachines())
       machineId = machine.machineId
-      machineLabel = machine.current ? 'this computer' : machine.label
+      // Another account names a machine it shares: on one line as it is (`shownOneLine`), in --json's notes too.
+      machineLabel = machine.current ? 'this computer' : shownOneLine(machine.label)
       local = machine.current
       theirs = machine.sharedBy !== undefined
     }

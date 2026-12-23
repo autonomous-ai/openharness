@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { env } from '../config/env.js'
+import { shownOneLine } from '../lib/cleanText.js'
 import { MACHINE_MCP_MOST_SERVERS, readMachineMcp, writeMachineMcp, type MachineMcpServer, type MachineMcpServers } from '../lib/machineMcp.js'
 import { execFileTied } from '../lib/tied.js'
 import { outsideCaller } from './model.js'
@@ -198,7 +199,8 @@ export function computerUseCommand(argv: readonly string[], deps: ComputerUseDep
   }
   const agent = outsideCaller(deps.env ?? process.env, '')
   if (agent || deps.inPane) {
-    err(`${agent ? agent.name : 'An agent in a Harness pane'} may not turn computer use on or off: its tools run inside every `
+    // Its name is its shell's word (AI_AGENT): shown as it is (`shownOneLine`).
+    err(`${agent ? shownOneLine(agent.name) || 'An agent' : 'An agent in a Harness pane'} may not turn computer use on or off: its tools run inside every `
       + 'later agent here. Ask the person to turn them on from their phone (the computer\'s Computer use), or to run '
       + `harness computer-use ${verb} in a terminal outside Harness.`)
     return REFUSED

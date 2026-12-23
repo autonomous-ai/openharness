@@ -9,6 +9,7 @@
  * change through to the account (core/experiments.ts `createAgentSettingsSync`): the copy is the daemon's alone.
  */
 import { AGENT_SETTING_NAMES, askThePersonFirst, PERSON_SAID_YES, type AgentSettings } from '../lib/agentSettings.js'
+import { shownLines } from '../lib/cleanText.js'
 import { localCredentialHeaders } from '../lib/localCredential.js'
 import { daemonFetch } from '../lib/localTransport.js'
 import { env } from '../config/env.js'
@@ -132,7 +133,7 @@ export async function settingsCommand(argv: readonly string[], deps: SettingsDep
   }
   if (answer.status !== 200) {
     const error = answer.body.error as { message?: unknown } | undefined
-    err(typeof error?.message === 'string' ? error.message : `Harness could not ${change ? 'change' : 'read'} the settings (${answer.status}).`)
+    err(typeof error?.message === 'string' ? shownLines(error.message) : `Harness could not ${change ? 'change' : 'read'} the settings (${answer.status}).`)
     return 1
   }
   if (change) {
@@ -162,7 +163,7 @@ async function switchCommand(on: boolean, yes: boolean, deps: SettingsDeps, out:
     return 1
   }
   if (typeof answer.automatic !== 'boolean') {
-    err(typeof answer.message === 'string' ? answer.message : `Harness could not change ${SWITCH} (${String(answer.error ?? 'no answer')}).`)
+    err(typeof answer.message === 'string' ? shownLines(answer.message) : `Harness could not change ${SWITCH} (${String(answer.error ?? 'no answer')}).`)
     return 1
   }
   out(`${SWITCH} is ${answer.automatic ? 'on' : 'off'} for your account.${agent ? ' The person said yes; tell them they can turn it off any time by asking you.' : ''}`)
