@@ -86,7 +86,7 @@ const fileOf = (content: Rec[] | string): string => {
 const askOf = (content: Rec[] | string, cliVersion: string | null = '2.1.357') =>
   ({ sessionId: SID, transcriptPath: fileOf(content), cliVersion })
 const read = (content: Rec[] | string, cliVersion: string | null = '2.1.357') =>
-  claudeRestartArgs(askOf(content, cliVersion), Date.now() + 10_000)
+  claudeRestartArgs(askOf(content, cliVersion), performance.now() + 10_000)
 
 describe('what a Claude Code conversation runs now, as its restart\'s launch words (#6038)', () => {
   it('the newest /effort record wins over later replies', async () => {
@@ -271,7 +271,7 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
 
   it('answers nothing when the file was replaced or shrank under the walk', async () => {
     const ask = askOf(S1)
-    const until = Date.now() + 10_000
+    const until = performance.now() + 10_000
     expect(await claudeRestartArgs(ask, until, async () => false)).toBeNull()
     expect(await claudeRestartArgs(ask, until, async () => { throw boundaryChanged() })).toBeNull()
     const other = join(dir!, 'other.jsonl')
@@ -301,8 +301,8 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
       for (const [r, offset] of records) if (visit(line({ ...r, effort: r === REPLY ? 'low' : r.effort }), offset)) return true
       return true
     }
-    expect(await claudeRestartArgs(ask, Date.now() + 10_000, walkWith(64 * MiB - 100))).toEqual({ args: ['--effort', 'max'], rule: 'command' })
-    expect(await claudeRestartArgs(ask, Date.now() + 10_000, walkWith(64 * MiB + 10))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    expect(await claudeRestartArgs(ask, performance.now() + 10_000, walkWith(64 * MiB - 100))).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await claudeRestartArgs(ask, performance.now() + 10_000, walkWith(64 * MiB + 10))).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
     expect(walked).toEqual({ end: size, max: RECORD_BYTES })
   })
 
@@ -314,9 +314,9 @@ describe('what a Claude Code conversation runs now, as its restart\'s launch wor
   })
 
   it('stops at its time and answers null', async () => {
-    expect(await claudeRestartArgs(askOf(S1), Date.now() - 1)).toBeNull()
+    expect(await claudeRestartArgs(askOf(S1), performance.now() - 1)).toBeNull()
     let now = 1_000
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
     const walk: typeof scanRecordsBackward = async (path, end, visit, ...rest) =>
       scanRecordsBackward(path, end, (record, offset) => { now += 1_000; return visit(record, offset) }, ...rest)
     expect(await claudeRestartArgs(askOf(S1), 5_000, walk)).toBeNull()
@@ -339,7 +339,7 @@ describe.runIf(process.env.RUN_PERF === '1')('the walk\'s time, warm (#6038)', (
   }
   const time = async (paths: string[]): Promise<number> => {
     const start = performance.now()
-    await Promise.all(paths.map((path) => claudeRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '2.1.357' }, Date.now() + 60_000)))
+    await Promise.all(paths.map((path) => claudeRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '2.1.357' }, performance.now() + 60_000)))
     return Math.round(performance.now() - start)
   }
 

@@ -57,7 +57,7 @@ const fileOf = (content: Rec[] | string, sessionId = SID): string => {
 const records = (content: Rec[]) => content.length ? lines(content) : ''
 const askOf = (content: Rec[] | string, sessionId = SID) =>
   ({ sessionId, transcriptPath: fileOf(content, sessionId), cliVersion: '0.180.0' })
-const read = (content: Rec[] | string, sessionId = SID) => codexRestartArgs(askOf(content, sessionId), Date.now() + 10_000)
+const read = (content: Rec[] | string, sessionId = SID) => codexRestartArgs(askOf(content, sessionId), performance.now() + 10_000)
 
 describe('what a Codex thread runs now, as its restart\'s launch words (#6038)', () => {
   it('the later of the last turn_context and the last thread_settings_applied, both orders', async () => {
@@ -113,8 +113,8 @@ describe('what a Codex thread runs now, as its restart\'s launch words (#6038)',
     expect(await read([...TURNS.slice(0, TURNS.indexOf(CONTEXT)), contextAt('gpt-5.5', 'turbo')])).toBeNull()
     expect(await read('')).toBeNull()
     const ask = askOf(TURNS)
-    expect(await codexRestartArgs({ ...ask, transcriptPath: join(dir!, 'gone.jsonl') }, Date.now() + 10_000)).toBeNull()
-    expect(await codexRestartArgs({ ...ask, transcriptPath: dir! }, Date.now() + 10_000)).toBeNull()
+    expect(await codexRestartArgs({ ...ask, transcriptPath: join(dir!, 'gone.jsonl') }, performance.now() + 10_000)).toBeNull()
+    expect(await codexRestartArgs({ ...ask, transcriptPath: dir! }, performance.now() + 10_000)).toBeNull()
   })
 
   it('passes over a half-written last line', async () => {
@@ -126,7 +126,7 @@ describe('what a Codex thread runs now, as its restart\'s launch words (#6038)',
 
   it('answers nothing when the file was replaced or shrank under the walk', async () => {
     const ask = askOf(PICKS)
-    const until = Date.now() + 10_000
+    const until = performance.now() + 10_000
     expect(await codexRestartArgs(ask, until, async () => false)).toBeNull()
     // A walk that met a record, then found the file shrunk.
     expect(await codexRestartArgs(ask, until, async (_path, _end, visit) => { visit(Buffer.from(JSON.stringify(CONTEXT)), 0); return false }))
@@ -153,9 +153,9 @@ describe('what a Codex thread runs now, as its restart\'s launch words (#6038)',
       for (const [r, offset] of at) if (visit(line(r), offset)) return true
       return true
     }
-    expect(await codexRestartArgs(ask, Date.now() + 10_000, walkOf([TURNS[TURNS.length - 1]]))).toBeNull()
+    expect(await codexRestartArgs(ask, performance.now() + 10_000, walkOf([TURNS[TURNS.length - 1]]))).toBeNull()
     expect(walked).toEqual({ end: size, max: RECORD_BYTES })
-    expect(await codexRestartArgs(ask, Date.now() + 10_000, walkOf([contextAt('gpt-5.5', 'medium')]))).toEqual(args('gpt-5.5', 'medium'))
+    expect(await codexRestartArgs(ask, performance.now() + 10_000, walkOf([contextAt('gpt-5.5', 'medium')]))).toEqual(args('gpt-5.5', 'medium'))
   })
 
   it('passes over a record over 1 MiB unread', async () => {
@@ -164,9 +164,9 @@ describe('what a Codex thread runs now, as its restart\'s launch words (#6038)',
   })
 
   it('stops at its time and answers null', async () => {
-    expect(await codexRestartArgs(askOf(PICKS), Date.now() - 1)).toBeNull()
+    expect(await codexRestartArgs(askOf(PICKS), performance.now() - 1)).toBeNull()
     let now = 1_000
-    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
     const walk: typeof scanRecordsBackward = async (path, end, visit, ...rest) =>
       scanRecordsBackward(path, end, (record, offset) => { now += 1_000; return visit(record, offset) }, ...rest)
     // The turn_context is the 8th line from the end: the time is up at the 4th.
@@ -194,7 +194,7 @@ describe.runIf(process.env.RUN_PERF === '1')('the walk\'s time, warm (#6038)', (
   }
   const time = async (paths: string[]): Promise<number> => {
     const start = performance.now()
-    await Promise.all(paths.map((path) => codexRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '0.180.0' }, Date.now() + 60_000)))
+    await Promise.all(paths.map((path) => codexRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '0.180.0' }, performance.now() + 60_000)))
     return Math.round(performance.now() - start)
   }
 
