@@ -1928,6 +1928,23 @@ describe('a folder made whose login is another added account\'s, taken away', ()
     expect([existsSync(account.home), count()]).toEqual([false, before])
   }, SLOW)
 
+  // The person's, who may put one there as the walk fails: marked, it would be taken away later.
+  it.each<[string, (folder: string) => void, string]>([
+    ['another folder is', (folder) => { mkdirSync(folder); writeFileSync(join(folder, 'notes.md'), 'theirs') }, 'FOLDER_CHANGED'],
+    ['nothing is', () => {}, 'FOLDER_CHANGED'],
+  ])('its walk fails and %s at its path: nothing is marked there as being added, and the log says so', async (_, put, why) => {
+    await kept('claude')
+    const account = await adding('claude')
+    signIn(account.home)
+    expect(await folders({ platform: 'linux', removeFolder: async (_engine, folder) => {
+      renameSync(folder, join(dirname(folder), `.removing-2-${'0'.repeat(16)}`))
+      put(folder)
+      throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' })
+    } }).takeTwin(account.id)).toBe(false)
+    expect(existsSync(join(account.home, ADDING))).toBe(false)
+    expect(logged).toEqual(expect.arrayContaining([`[accounts] claude folder not marked again · ${why}`, '[accounts] claude folder not taken away · EEXIST']))
+  })
+
   it('its record goes also when who is in its place can not be read', async () => {
     const other = await kept('claude'), account = await adding('claude')
     signIn(account.home)

@@ -1,8 +1,9 @@
 /**
  * A disk that doesn't answer, as a network volume whose computer is off: whoever asks for [path], or for anything below
  * it, by whatever link, waits until [answers], whose promise ends once each has its answer. [asks]: which of its questions do. `most`: how many waited at once, each on
- * a file thread of the process. And [held]: paths that can't be removed, each with its error, as a file or folder another process has open on
- * Windows; what is in such a folder goes. In a spec:
+ * a file thread of the process. And [held]: what the system refuses, each with its error, as Windows does for what another
+ * process has open: a `rename`, `unlink` or `rmdir` and its path, as `rmdir /a/1`. A folder a walk moved aside
+ * (accounts/folderRemoval.ts) is held by the path it had. In a spec:
  * `vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))`.
  * So nothing that asks for a file with that module is imported here.
  */
@@ -19,6 +20,10 @@ export const VOLUME = process.platform === 'win32' ? '\\\\computer.invalid\\shar
 
 export const silentDisk = { path: '', asks: ASKS as readonly string[], asked: [] as string[], waiting: [] as (() => void)[], most: 0, held: {} as Record<string, string> }
 const under = new Set<Promise<unknown>>()
+const refuse = (name: string, path: string): void => {
+  const code = silentDisk.held[`${name} ${path.replace(/\.removing-(.+?)-[0-9a-f]{16}(?=[\\/]|$)/, '$1')}`]
+  if (code) throw Object.assign(new Error(code), { code })
+}
 
 export async function answers(): Promise<void> {
   Object.assign(silentDisk, { path: '', asks: ASKS, asked: [], most: 0, held: {} })
@@ -44,15 +49,14 @@ export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {
         silentDisk.most = Math.max(silentDisk.most, silentDisk.waiting.length)
       })
     }
+    refuse(name, String(path))
     return (actual[name] as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
   }
-  const rm: typeof FsPromises.rm = async (path, options) => {
-    const code = silentDisk.held[String(path)]
-    if (!code) return actual.rm(path, options)
-    if ((await actual.lstat(path)).isDirectory()) for (const name of await actual.readdir(path)) await actual.rm(join(String(path), name), options)
-    throw Object.assign(new Error(code), { code })
+  const rmdir: typeof FsPromises.rmdir = async (path, ...rest) => {
+    refuse('rmdir', String(path))
+    return actual.rmdir(path, ...rest)
   }
-  return { ...actual, ...Object.fromEntries(asks), rm }
+  return { ...actual, ...Object.fromEntries(asks), rmdir }
 }
 
 // A share's own name ends in a separator already.
