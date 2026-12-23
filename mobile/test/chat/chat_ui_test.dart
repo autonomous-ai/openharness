@@ -556,6 +556,32 @@ void main() {
       await sending.close();
     });
 
+    testWidgets('nor what they typed between two that came back', (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.send('one');
+      await sending.send('two');
+      for (final message in sending.messages.toList()) {
+        await sending.event('message_outcome', {
+          'messageId': message['messageId'],
+          'state': 'refused',
+          'message': _refused,
+        });
+      }
+      expect(sending.boxText, 'one\n\ntwo');
+      await sending.type('one\n\nnext\n\ntwo');
+
+      await sending.showsChat(false);
+      await tester.drag(sending.mic, const Offset(0, 60));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sending.micFace, VoiceMicFace.talk);
+      await sending.showsChat(true);
+      expect(sending.boxText, 'next');
+      await sending.close();
+    });
+
     testWidgets('what came back and answers the open question goes with it', (
       tester,
     ) async {
