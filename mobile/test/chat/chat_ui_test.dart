@@ -84,7 +84,8 @@ class _Sending {
   /// A message can't even be handed to the computer's line.
   bool sendThrows = false;
   late final AppNotifier app = edgeApp(agents: [edgeAgent('a')], conn: conn)
-    ..stateOf('m')!.messageOutcomeAvailable = true;
+    ..stateOf('m')!.messageOutcomeAvailable = true
+    ..syncClock = tester.binding.clock.now;
 
   final _box = find.descendant(
     of: find.byType(ChatComposer),
@@ -688,6 +689,7 @@ void main() {
         expect(sending.boxText, 'one');
 
         sending.sendThrows = false;
+        await tester.pump(const Duration(milliseconds: 600));
         await tester.tap(find.byTooltip('Send'));
         await frames(tester);
         expect(sending.messages.single['content'], 'one');

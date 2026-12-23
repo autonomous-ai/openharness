@@ -572,6 +572,91 @@ void main() {
       },
     );
 
+    group('what just came back is not sent by the same press', () {
+      /// Send, now that the person has had time to see it: [text] goes.
+      Future<void> goesByChoice(
+        WidgetTester tester,
+        _Phone phone,
+        String text,
+      ) async {
+        expect(phone.messages, hasLength(1));
+        expect(phone.boxText, text);
+        await tester.pump(const Duration(milliseconds: 600));
+        await phone.tapSend();
+        expect(phone.messages.last['content'], text);
+        await phone.close();
+      }
+
+      for (final (how, left) in [
+        ('refused', true),
+        ('that never left', false),
+      ]) {
+        testWidgets('Send tapped twice, on one $how', (tester) async {
+          final phone = await open(tester);
+          await phone.type(_text);
+          phone.leaving = Completer()..complete(left);
+          await tester.tap(find.byTooltip('Send'));
+          await tester.pump();
+          if (left) await phone.outcome('refused', words: _refused);
+          phone.leaving = null;
+          await tester.pump(const Duration(milliseconds: 240));
+          expect(phone.boxText, _text);
+          await tester.tap(find.byTooltip('Send'));
+          await tester.pump();
+          await goesByChoice(tester, phone, _text);
+        });
+      }
+
+      testWidgets('Send for the next message, as one comes back over it', (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.send(_text);
+        await phone.type('next');
+        await phone.outcome('refused', words: _refused);
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        await goesByChoice(tester, phone, '$_text\n\nnext');
+      });
+
+      testWidgets("Send later goes, the phone's clock set back meanwhile", (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.send(_text);
+        await phone.outcome('refused', words: _refused);
+        phone.app.syncClock = () =>
+            tester.binding.clock.now().subtract(const Duration(hours: 1));
+        await goesByChoice(tester, phone, _text);
+      });
+
+      testWidgets("the keyboard's Return sends nothing", (tester) async {
+        final phone = await open(tester);
+        await phone.send(_text);
+        await tester.showKeyboard(_box);
+        await phone.outcome('refused', words: _refused);
+        await phone.keyboardReturn();
+        await tester.pump();
+        await goesByChoice(tester, phone, _text);
+      });
+
+      testWidgets('Send again while the refused one is still on its way out', (
+        tester,
+      ) async {
+        final phone = await open(tester);
+        await phone.type(_text);
+        final leaving = phone.leaving = Completer();
+        await phone.tapSend();
+        await phone.outcome('refused', words: _refused);
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        leaving.complete(true);
+        await tester.pump();
+        await goesByChoice(tester, phone, _text);
+      });
+    });
+
     testWidgets('one that waits says so after 2 s', (tester) async {
       final phone = await open(tester);
       await phone.send(_text);
@@ -831,6 +916,7 @@ void main() {
 
         await phone.outcome('refused', message: 2, words: _refused);
         expect(phone.boxText, '$_text, please');
+        await tester.pump(const Duration(milliseconds: 600));
         await phone.tapSend();
         expect(id(3), _uuid);
         expect(id(3), isNot(id(2)));
@@ -998,6 +1084,7 @@ void main() {
       );
       expect(phone.micFace, VoiceMicFace.retry);
 
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(_mic);
       await frames(tester);
       expect(phone.sentTexts, [text, text]);
@@ -1026,6 +1113,29 @@ void main() {
         await phone.close();
       },
     );
+
+    testWidgets('a second tap of the mic does not send what just came back', (
+      tester,
+    ) async {
+      final phone = await open(tester, chat: false);
+      await phone.speak(_text);
+      for (final sends in [1, 2]) {
+        await phone.outcome('refused', message: sends - 1, words: _refused);
+        await tester.pump(const Duration(milliseconds: 240));
+        await tester.tap(_mic);
+        await tester.pump();
+        expect(phone.messages, hasLength(sends));
+        expect(phone.said, [_refused]);
+        expect(phone.micFace, VoiceMicFace.retry);
+
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(_mic);
+        await tester.pump();
+        expect(phone.messages, hasLength(sends + 1));
+        expect(phone.messages.last['content'], _text);
+      }
+      await phone.close();
+    });
 
     testWidgets(
       'refused while the next is spoken: its line stays, and the mic still has it',

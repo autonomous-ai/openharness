@@ -724,6 +724,81 @@ void main() {
     },
   );
 
+  group('what just came back is not sent by the same press', () {
+    /// Enter, now that the person has had time to see it: [text] goes.
+    Future<void> goesByChoice(_Desk desk, String text) async {
+      expect(desk.sent, hasLength(1));
+      expect(desk.box, text);
+      await desk.wait(600);
+      await desk.enter();
+      expect(desk.sent, hasLength(2));
+      expect(desk.sent.last['content'], text);
+      expect(desk.box, '');
+      await desk.close();
+    }
+
+    for (final (how, left) in [('refused', true), ('that never left', false)]) {
+      testWidgets('Enter pressed twice, on one $how', (tester) async {
+        final desk = _Desk(tester);
+        await desk.open();
+        await desk.type(_text);
+        desk.leaving = Completer()..complete(left);
+        await desk.enter();
+        if (left) await desk.outcome(desk.sent.single, 'refused', _refusal);
+        expect(desk.box, _text);
+        desk.leaving = null;
+        await desk.wait(290);
+        await desk.enter();
+        await goesByChoice(desk, _text);
+      });
+    }
+
+    testWidgets('Enter for the next message, as one comes back over it', (
+      tester,
+    ) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      final message = await desk.send(_text);
+      await desk.type('next');
+      await desk.outcome(message, 'refused', _refusal);
+      await desk.enter();
+      await goesByChoice(desk, '$_text\n\nnext');
+    });
+
+    testWidgets('Enter held down, however long', (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.type(_text);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await desk.settle();
+      await desk.outcome(desk.sent.single, 'refused', _refusal);
+      for (var held = 0; held < 20; held++) {
+        await desk.wait(100);
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+        await desk.settle();
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      await goesByChoice(desk, _text);
+    });
+
+    testWidgets('Enter again while the refused one is still on its way out', (
+      tester,
+    ) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      await desk.type(_text);
+      final leaving = desk.leaving = Completer();
+      await desk.enter();
+      await desk.enter();
+      await desk.outcome(desk.sent.single, 'refused', _refusal);
+      await desk.wait(600);
+      await desk.enter();
+      leaving.complete(true);
+      await desk.settle();
+      await goesByChoice(desk, _text);
+    });
+  });
+
   testWidgets('one that waits says so after 2 s', (tester) async {
     final desk = _Desk(tester);
     await desk.open();
@@ -1074,6 +1149,7 @@ void main() {
       await desk.loseConnection();
       await desk.reconnect();
       expect(desk.box, _text);
+      await desk.wait(600);
       await desk.enter();
       final again = desk.sent.last;
       expect(desk.sent, hasLength(2));
@@ -1082,6 +1158,7 @@ void main() {
 
       await desk.outcome(again, 'refused', _refusal);
       expect(desk.box, _text);
+      await desk.wait(600);
       await desk.enter();
       final heard = desk.sent.last;
       expect(desk.sent, hasLength(3));
@@ -1263,6 +1340,7 @@ void main() {
     expect(desk.box, task);
 
     // Sent from there, the pane is a terminal alone again.
+    await desk.wait(600);
     await desk.enter();
     expect(desk.sent, hasLength(2));
     expect(desk.sent.last['content'], task);
@@ -1473,6 +1551,7 @@ void main() {
         expect(desk.box, '$_text\n\n$text');
 
         // Sent from there, a long one has its lines again.
+        await desk.wait(600);
         await desk.enter();
         expect(desk.sent.last['content'], '$_text\n\n$text');
         desk.expectNoLine();

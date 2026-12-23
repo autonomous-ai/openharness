@@ -1325,6 +1325,7 @@ void main() {
       final second = box.send(waits);
       if (first != null) app.hear(first, 'refused', _words);
       box.type(typed);
+      app.after(600);
       final terminal = Completer<void>();
       String? id;
       box.press((text) async {
