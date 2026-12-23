@@ -21,7 +21,7 @@ const runs = (...commands: string[]) => ({ type: 'PLANNER_RESPONSE', tool_calls:
 const result = { type: 'RUN_COMMAND', content: 'done' }
 const text = (...steps: object[]) => steps.map((step, step_index) => `${JSON.stringify({ step_index, ...step })}\n`).join('')
 const waiting = (...steps: object[]) => { writeFileSync(path, text(...steps)); return read() }
-const read = (platform: NodeJS.Platform = 'linux') => waitingCommands(path, ID, { home, platform })
+const read = (platform: NodeJS.Platform = 'linux', rows: number | null = 30) => waitingCommands(path, ID, rows, { home, platform })
 
 describe('the commands that wait', () => {
   it('are those of the last step, while nothing follows it', async () => {
@@ -40,6 +40,12 @@ describe('the commands that wait', () => {
     const both = runs('git status')
     both.tool_calls.push({ name: 'write_file', args: {} } as never)
     expect(await waiting(asks, both)).toEqual([])
+  })
+
+  it('are not said for a pane too low to show the top of what is asked, or of a height not known', async () => {
+    writeFileSync(path, text(asks, runs('git status')))
+    expect(await read('linux', 15)).toEqual(['git status'])
+    for (const rows of [14, 1, 0, null, Number.NaN]) expect(await read('linux', rows)).toBeNull()
   })
 
   it('one left without a result before the person wrote again is over', async () => {
@@ -73,8 +79,8 @@ describe('the file they are read from', () => {
     writeFileSync(path, text(asks, runs('git status')))
     const other = join(home, 'transcript_full.jsonl')
     writeFileSync(other, text(asks, runs('git status')))
-    expect(await waitingCommands(other, ID, { home, platform: 'linux' })).toBeNull()
-    expect(await waitingCommands(path, ID.replace('0b', '1b'), { home, platform: 'linux' })).toBeNull()
+    expect(await waitingCommands(other, ID, 30, { home, platform: 'linux' })).toBeNull()
+    expect(await waitingCommands(path, ID.replace('0b', '1b'), 30, { home, platform: 'linux' })).toBeNull()
   })
 
   it('is never reached through a link, of the file or of a folder', async () => {
@@ -106,7 +112,7 @@ describe('the file they are read from', () => {
   it('that can\'t be read is said once a conversation, by the error\'s kind alone', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const id = ID.replace('0b', '2b'), missing = agyTranscriptPath(home, id)!
-    for (let k = 0; k < 2; k++) expect(await waitingCommands(missing, id, { home, platform: 'linux' })).toBeNull()
+    for (let k = 0; k < 2; k++) expect(await waitingCommands(missing, id, 30, { home, platform: 'linux' })).toBeNull()
     expect(warn.mock.calls).toEqual([['[engine agy] a command\'s record can\'t be read · ENOENT']])
   })
 

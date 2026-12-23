@@ -178,7 +178,7 @@ export function otherStreamRequests(deps: OtherStreamRequestDeps): ServiceReques
           reply.quietFor = streams.pane(stream, { ready: reading.ready, gatewayLost: reading.gatewayLost, running: reading.running })
           break
         }
-        case 'waiting': reply.waiting = await streams.waiting(stream); break
+        case 'waiting': reply.waiting = await streams.waiting(stream, typeof payload.rows === 'number' ? payload.rows : null); break
         default: await streams.release(stream)
       }
       // What the stream made before this op is the core's to take first, in order.

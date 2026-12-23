@@ -496,10 +496,10 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
       const handle = handles.get(sessionId)
       if (handle) void op(handle, 'task', { toolUseId, input })
     },
-    /** The commands the engine's own record says wait for the person; null when it can't say, or doesn't within a second. */
-    async waiting(sessionId: string): Promise<string[] | null> {
+    /** The commands the engine's own record says wait for the person, in a pane [rows] high; null when it can't say, or doesn't within a second. */
+    async waiting(sessionId: string, rows: number | null): Promise<string[] | null> {
       const handle = handles.get(sessionId)
-      const answer = handle ? await op(handle, 'waiting', {}, STREAM_WAITING_MS) : null
+      const answer = handle ? await op(handle, 'waiting', { rows }, STREAM_WAITING_MS) : null
       return waitingList(answer?.waiting) ? answer.waiting : null
     },
     /** A bind pass read OpenClaw's pane: whether a stream takes it. */

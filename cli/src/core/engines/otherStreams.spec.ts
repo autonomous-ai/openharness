@@ -87,15 +87,15 @@ describe('the other engines\' streams, as the core holds them', () => {
 
   it('asks which commands wait, within a second, and takes only a bounded list for an answer', async () => {
     const run = setup()
-    expect(await run.streams.waiting('s1')).toBeNull()
+    expect(await run.streams.waiting('s1', 24)).toBeNull()
     await run.streams.open(row(), OPEN)
-    const says = (waiting: unknown) => { run.answers.op.mockResolvedValueOnce(ok({ frames: [], turn: turn(), waiting })); return run.streams.waiting('s1') }
+    const says = (waiting: unknown) => { run.answers.op.mockResolvedValueOnce(ok({ frames: [], turn: turn(), waiting })); return run.streams.waiting('s1', 24) }
     expect(await says(['git status'])).toEqual(['git status'])
-    expect(run.call.mock.calls.at(-1)).toEqual([STREAM_OP, expect.objectContaining({ op: 'waiting' }), 1_000])
+    expect(run.call.mock.calls.at(-1)).toEqual([STREAM_OP, expect.objectContaining({ op: 'waiting', rows: 24 }), 1_000])
     for (const bad of [null, undefined, 'git status', [1], Array(65).fill('a'), ['x'.repeat(256 * 1024 + 1)]]) expect(await says(bad)).toBeNull()
     // A worker of an older build does not know the request.
     run.answers.op.mockResolvedValueOnce({ version: STREAM_VERSION, error: 'ENGINE_INVALID_REQUEST' })
-    expect(await run.streams.waiting('s1')).toBeNull()
+    expect(await run.streams.waiting('s1', 24)).toBeNull()
     run.streams.stop()
   })
 

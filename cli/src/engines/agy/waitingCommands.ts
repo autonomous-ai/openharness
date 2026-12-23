@@ -11,17 +11,20 @@ const TAIL_BYTES = 256 * 1024
 /** The conversations whose record was said to be unreadable, a bounded number of them. */
 const said = new Set<string>()
 const SAID_MAX = 512
+/** The lowest pane where agy's dialog is known to be on the screen from its top: in a lower one its first rows can be gone. */
+const LEAST_ROWS = 15
 
 /**
  * The commands agy's own transcript says are waiting for the person, or null when it can't say for sure: agy writes the step
  * that asks before it draws the dialog, and nothing after it until the person has answered (1.6.3, #6072).
  *
- * This is one source of two, the screen being the other (askQuestion.ts): never a yes by itself. It is in doubt over anything agy doesn't do: a link, another name of the
- * file, a step added while an earlier one waits. Not measured on Windows, nor how agy draws another tool's dialog.
+ * This is one source of two, the screen being the other (askQuestion.ts): never a yes by itself. It is in doubt over
+ * anything agy doesn't do: a link, another name of the file, a step added while an earlier one waits; and not asked for in a
+ * pane of few [rows], or of a height not known. Not measured on Windows, nor how agy draws another tool's dialog.
  */
-export async function waitingCommands(path: string, conversationId: string,
+export async function waitingCommands(path: string, conversationId: string, rows: number | null,
   { home = env.AGY_HOME, platform = process.platform }: { home?: string; platform?: NodeJS.Platform } = {}): Promise<string[] | null> {
-  if (platform === 'win32' || path !== agyTranscriptPath(home, conversationId)) return null
+  if (platform === 'win32' || !(Number(rows) >= LEAST_ROWS) || path !== agyTranscriptPath(home, conversationId)) return null
   try {
     if (await realpath(path) !== join(await realpath(home), relative(home, path))) return null
     const text = await tail(path)
