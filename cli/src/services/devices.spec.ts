@@ -15191,7 +15191,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
         // `harness stop` signals the devices beside the core, which refuses what still waits before it goes (#6058).
         it('stop: the dial is told of words refused as it stops, before its port closes', async () => {
-          const { port, listener, core } = paneRig({ transcribe: async () => WORDS })
+          const { port, listener, core, connected } = paneRig({ transcribe: async () => WORDS })
+          for (const run of connected) run()
           await plugged([NEEDS], async ([dial]) => {
             // Words answered at once, told by a toast, and a card's Reply, answered by the core's own word.
             dial.say({ t: 'turn.send', agentId: 'h1', text: 'run the tests' })
@@ -15217,7 +15218,8 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
 
         // With no link to the core no answer can come: the stop does not wait for one (#6058).
         it.each([['down as they stop', true], ['dropping while they settle', false]])('stop: over at once with the link to the core %s, and a press waiting is told its agent did not answer', async (_, before) => {
-          const { port, listener, gone } = paneRig()
+          const { port, listener, gone, connected } = paneRig()
+          for (const run of connected) run()
           const sent = speak(ring(listener, ASK, 's-h1'), 'h1')
           const drop = () => { for (const run of gone) run() }
           if (before) drop()
@@ -15237,6 +15239,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         // the words were refused and the dial said nothing.
         it('words the same core refuses after its link dropped and came back are still told', async () => {
           const { core, tell, gone, connected } = paneRig()
+          for (const run of connected) run()
           await plugged([NEEDS], async ([dial]) => {
             dial.say({ t: 'turn.send', agentId: 'h1', text: 'run the tests' })
             await eventually(() => expect(core.turns.deliver).toHaveBeenCalledOnce())
@@ -15250,8 +15253,42 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           })
         })
 
+        it('words refused as the devices stop, after the link to the core dropped and came back, are told', async () => {
+          const { port, core, tell, gone, connected } = paneRig()
+          for (const run of connected) run()
+          await plugged([NEEDS], async ([dial]) => {
+            dial.say({ t: 'turn.send', agentId: 'h1', text: 'run the tests' })
+            await eventually(() => expect(core.turns.deliver).toHaveBeenCalledOnce())
+            tell('queued')
+            for (const run of [...gone, ...connected]) run()
+            const stopping = port.stop()
+            await vi.advanceTimersByTimeAsync(500)
+            tell('rejected', 'restarting')
+            await vi.advanceTimersByTimeAsync(0)
+            await stopping
+            expect(framed(dial, 'toast').map(({ text }) => text)).toEqual([toastText({ kind: 'refused', app: 'harness' })])
+          })
+        })
+
+        // Inside the core's process (Windows, `HARNESSD_SERVICES=none`) no link ever comes up, and the core's shutdown goes on
+        // without awaiting the devices' stop: a wait there lost the last second's cards.
+        it('stop: inside the core\'s process a card just shown is saved at once, with words still unanswered', async () => {
+          const { port, listener, core, tell } = paneRig()
+          host().sendTurn('h1', 'run the tests', undefined, undefined)
+          expect(core.turns.deliver).toHaveBeenCalledOnce()
+          tell('queued')
+          ring(listener, ASK, 's-h1')
+          const file = join(dataDir, 'dial-notices.json')
+          expect(existsSync(file)).toBe(false)
+          void port.stop()
+          // The first await of the core's shutdown: no timer and no turn of the loop.
+          await Promise.resolve()
+          expect(existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).cards).toEqual([expect.objectContaining({ agentId: 'h1', line: ASK })])
+        })
+
         it('a press under way as the devices stop is told its agent did not answer', async () => {
-          const { port, listener } = paneRig()
+          const { port, listener, connected } = paneRig()
+          for (const run of connected) run()
           const sent = speak(ring(listener, ASK, 's-h1'), 'h1')
           const stopping = port.stop()
           // The fake clock runs an immediate made by a timer 1 ms after it.

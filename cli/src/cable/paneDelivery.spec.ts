@@ -432,6 +432,12 @@ describe('PaneDelivery.settle', () => {
     const lines: ToastLine[] = []
     return { lines, tell: { device: 'dial-1', say: (line: ToastLine) => { lines.push(line) } } satisfies DeviceTell }
   }
+  /** The devices in a process of their own, their link to the core up. */
+  const linked = () => {
+    const r = rig()
+    r.pane.coreLinked(true)
+    return r
+  }
   /** Whether [settling] is over by the time what is already due has run. */
   const over = async (settling: Promise<void>): Promise<boolean> => {
     let done = false
@@ -442,7 +448,7 @@ describe('PaneDelivery.settle', () => {
   }
 
   it('settle: over at once, with no timer, when no words are unanswered', async () => {
-    const r = rig()
+    const r = linked()
     r.pane.sendTold('h', 'hello', 'docs', undefined)
     r.tell(r.id(1), 'delivered')
     const turned = vi.fn()
@@ -453,7 +459,7 @@ describe('PaneDelivery.settle', () => {
   })
 
   it('settle: waits for the core\'s answer to each, then is over', async () => {
-    const r = rig()
+    const r = linked()
     const t = told()
     const card = r.pane.send('h', 'yes', 'docs')
     r.pane.sendTold('h', 'hello', 'docs', t.tell)
@@ -468,7 +474,7 @@ describe('PaneDelivery.settle', () => {
   })
 
   it('settle: over only once a card\'s answer has gone through the promises to its dial\'s session', async () => {
-    const r = rig()
+    const r = linked()
     let reached = false
     let answer: Promise<unknown> = r.pane.send('h', 'yes', 'docs')
     for (let hop = 0; hop < 20; hop++) answer = answer.then((outcome) => outcome)
@@ -480,7 +486,7 @@ describe('PaneDelivery.settle', () => {
   })
 
   it('settle: over after SETTLE_WITHIN_MS, and stop then ends the rest as unknown, telling nothing', async () => {
-    const r = rig()
+    const r = linked()
     const t = told()
     r.pane.sendTold('h', 'hello', 'docs', t.tell)
     r.queue(r.id(1))
@@ -498,7 +504,7 @@ describe('PaneDelivery.settle', () => {
   // The core says `queued` at once and nothing more until the Enter, so words being pasted look the same as words that
   // wait: "Not sent" for one it then sends would have the person say it twice.
   it('words queued, then delivered while it settles, are never "Not sent"', async () => {
-    const r = rig()
+    const r = linked()
     const t = told()
     r.pane.sendTold('h', 'hello', 'docs', t.tell)
     r.queue(r.id(1))
@@ -513,7 +519,7 @@ describe('PaneDelivery.settle', () => {
 
   // No answer comes over a link that is down (#6058): the wait is only for a core that is there to give one.
   it('settle: over at once, with no timer, when the link to the core is down', async () => {
-    const r = rig()
+    const r = linked()
     const t = told()
     r.pane.sendTold('h', 'hello', 'docs', t.tell)
     r.queue(r.id(1))
@@ -529,8 +535,19 @@ describe('PaneDelivery.settle', () => {
     expect(r.logs).toStrictEqual(['[device] pane words · unknown'])
   })
 
-  it('settle: over when the link to the core drops while it settles', async () => {
+  // Devices inside the core's process have no link, and its shutdown does not await their stop: what they save must not wait.
+  it('settle: over at once, with no timer, when no link to the core was ever up', async () => {
     const r = rig()
+    r.pane.sendTold('h', 'hello', 'docs', undefined)
+    r.queue(r.id(1))
+    const before = r.timers.size
+    const settling = r.pane.settle()
+    expect(r.timers.size).toBe(before)
+    await settling
+  })
+
+  it('settle: over when the link to the core drops while it settles', async () => {
+    const r = linked()
     const t = told()
     r.pane.sendTold('h', 'hello', 'docs', t.tell)
     r.queue(r.id(1))
@@ -545,7 +562,7 @@ describe('PaneDelivery.settle', () => {
   })
 
   it('words refused, and then the link drops, are told "Not sent"', async () => {
-    const r = rig()
+    const r = linked()
     const t = told()
     r.pane.sendTold('h', 'hello', 'docs', t.tell)
     r.pane.sendTold('h', 'and this', 'docs', t.tell)
@@ -558,7 +575,7 @@ describe('PaneDelivery.settle', () => {
   })
 
   it('settle: waits again once the link to the core is back', async () => {
-    const r = rig()
+    const r = linked()
     r.pane.sendTold('h', 'hello', 'docs', undefined)
     r.pane.coreLinked(false)
     r.pane.coreLinked(true)
@@ -569,7 +586,7 @@ describe('PaneDelivery.settle', () => {
   })
 
   it('words rejected as restarting are told "Not sent"', async () => {
-    const r = rig()
+    const r = linked()
     const t = told()
     r.pane.sendTold('h', 'hello', 'docs', t.tell)
     r.queue(r.id(1))

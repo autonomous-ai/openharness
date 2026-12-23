@@ -275,16 +275,31 @@ describe('cable session stopping', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('stop: a line behind one taken before the stop goes out too', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    const lines = [session.toast({ kind: 'answer_here' }), session.toast({ kind: 'fork_gone' })]
+    port.take()
+    await lines[0]
+    const stopping = session.stop()
+    await due()
+    expect(port.events).toEqual(['written'])
+    port.take()
+    await Promise.all([stopping, ...lines])
+    expect(port.events).toEqual(['written', 'written', 'closed'])
+  })
+
   it('stop: a port that takes nothing is closed after LAST_WRITE_MS', async () => {
     const { session, port } = await idle()
     port.held = true
     const line = session.toast({ kind: 'answer_here' })
     const stopping = session.stop()
-    await vi.advanceTimersByTimeAsync(249)
+    await vi.advanceTimersByTimeAsync(99)
     expect(port.events).toEqual([])
     await vi.advanceTimersByTimeAsync(1)
-    await Promise.all([stopping, line])
+    await due()
     expect(port.events[0]).toBe('closed')
+    await Promise.all([stopping, line])
     expect(port.events).not.toContain('written')
   })
 
@@ -5049,6 +5064,26 @@ describe('a voice that answers a card (docs/plans/2026-11-30-notice-reply-design
           expect(other).not.toHaveBeenCalled()
         }
       })
+
+    // The rows go out first, then the answer: the port closed between the two (#6058).
+    it('that reach their agent as the session stops: the rows and the answer both go out before the port closes', async () => {
+      const reached = held<void>()
+      const { host, state } = desk({ sendReply: async () => { await reached.value; state.rows = []; return { ok: true } } })
+      const { session, port, press, order } = await dial(host)
+      const uploadId = press()
+      port.say({ t: 'voice.end', uploadId })
+      await settled()
+      order.length = 0
+      const turn = () => new Promise((resolve) => setImmediate(resolve))
+      // A dial takes a frame in its own time, never within the turn that wrote it.
+      const { write, close } = port
+      port.write = async (bytes) => { await turn(); await write(bytes) }
+      port.close = async (why) => { order.push('closed'); await close.call(port, why) }
+      reached.give()
+      await turn()
+      await session.stop()
+      expect(order).toEqual(['needs', 'voice.transcript', 'closed'])
+    })
 
     // #5343, D5: a quota stop's row is a pane row of its own id, and its Reply is pinned as a card's.
     it('a press on a quota row pins it by its id', async () => {
