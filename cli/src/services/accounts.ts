@@ -853,11 +853,6 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }
   }
 
-  /** The stopped agents of [on] that are on [account], each to System default in its own conversation (#5895): for a Remove,
-   *  and before a start finishes a removal (folders.ts `finishRemovals`). A running one stays, `running`. */
-  const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
-    { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
-
   /** Ends the switches [asked] that are still under way, as the removal stops. */
   function cancelAll(asked: readonly [AgentView, unknown][]): void {
     for (const [{ agentId }] of asked) switcher.cancel(agentId)
@@ -871,6 +866,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
   const canMove = (): Promise<boolean> => door.moves().catch(() => true)
+
+  /** The stopped agents of [on] that are on [account], each to System default in its own conversation (#5895): for a Remove,
+   *  and before a start finishes a removal (folders.ts `finishRemovals`). A running one stays, `running`. */
+  const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
+    { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
   /** One tap on a row: go, wait, dismiss, go back, cancel, or Now, which stops the turn a switch waits for and [mayEnd] of its
    *  background commands, as many as its button named; or an account picked by name for that agent. [to], with `switch`:
