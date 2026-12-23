@@ -7,9 +7,17 @@ import { join } from 'node:path'
 // ~/.cursor/projects for 10 transcripts, and a recursive watcher of that size stalls the daemon's
 // event loop (libuv rebuilds its single FSEvents stream on every add/remove). The discovery must
 // never reach for a directory watcher again, whichever library it would be.
-vi.mock('chokidar', () => ({
-  default: { watch: () => { throw new Error('cursor discovery must not watch the projects tree') } },
-}))
+const { noWatch } = vi.hoisted(() => ({ noWatch: () => { throw new Error('cursor discovery must not watch the projects tree') } }))
+vi.mock('chokidar', () => ({ default: { watch: noWatch } }))
+// Node's own watchers too: this guard, not a time, is what holds the discovery to a poll.
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  return { ...fs, default: { ...fs, watch: noWatch }, watch: noWatch }
+})
+vi.mock('node:fs/promises', async (original) => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, default: { ...fs, watch: noWatch }, watch: noWatch }
+})
 
 const SESSION_A = 'aaaaaaaa-1111-4222-8333-444444444444'
 const SESSION_B = 'bbbbbbbb-1111-4222-8333-444444444444'
@@ -168,20 +176,17 @@ describe('CursorTranscriptDiscovery', () => {
     // A thousand unrelated project folders — the shape of a Cursor home on a machine that has opened
     // many repos. The old recursive watcher registered every one of these with the OS.
     for (let i = 0; i < 1000; i++) mkdirSync(join(cursorHome, 'projects', `proj-${i}`, 'deep', 'er'), { recursive: true })
-    const onFound = vi.fn()
-    // Red (#6071): a sweep that lands 2.1 s after the write, as one over these 1,000 folders does on a loaded machine
-    // (about 100 ms alone, ten times that under a full run). Nothing about the discovery is wrong; the test fails.
-    const discovery = new CursorTranscriptDiscovery(cursorHome, onFound, 2_100)
+    // The finding itself, however long a sweep over these folders takes: about 100 ms alone, ten times that in a
+    // full run on a loaded Mac, where vi.waitFor's default second and a two-second deadline both failed it (#6071).
+    let found: (report: [string, string]) => void = () => {}
+    const reported = new Promise<[string, string]>((resolve) => { found = resolve })
+    const discovery = new CursorTranscriptDiscovery(cursorHome, (id, path) => found([id, path]), POLL_MS)
 
-    const started = Date.now()
     await discovery.start()
     await discovery.add(SESSION_A)
     const expected = writeTranscript('proj-999', SESSION_A)
-    await vi.waitFor(() => expect(onFound).toHaveBeenCalledWith(SESSION_A, expected))
+    expect(await reported).toEqual([SESSION_A, expected])
     await discovery.stop()
-
-    expect(Date.now() - started).toBeLessThan(2000)
-  // Creating 3,000 fixture directories can exceed Vitest's default under concurrent builds. The
-  // measured discovery deadline above stays two seconds and excludes only fixture construction.
+  // Creating 3,000 fixture directories can exceed Vitest's default under concurrent builds.
   }, 30_000)
 })
