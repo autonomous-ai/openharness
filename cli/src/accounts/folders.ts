@@ -84,8 +84,9 @@ export interface Folders {
    *  there and none of [rows] uses it. Else it stays as it is, and may be asked for again. */
   takeUnused(id: string, rows: readonly AgentView[]): Promise<void>
   /** Takes the account [id], being added, away with its folder: its sign-in was another added account's login (#5899). It
-   *  is signed out there first, and the links in its folder go, never what they lead to. False: it stays, as one that is
-   *  not being added, or whose sign-out failed. */
+   *  is signed out there first, then goes as [takeUnused] takes one: the links in its folder go, never what they lead to.
+   *  False: it stays, as one that is not being added, one a Remove takes off now, another folder in its place, or one whose
+   *  sign-out failed. */
   takeTwin(id: string): Promise<boolean>
   /** Whether that account is being taken off now, from the moment [remove] was asked. */
   isLeaving(id: string): boolean
