@@ -4,8 +4,8 @@
  * only reads text core passes it and reports what it sees.
  */
 
-/** The keys an engine may name after a message's Enter: a closed list, so no screen can make core press another. */
-export type NextKey = 'enter' | 'alt-m'
+/** The key an engine may name after a message's Enter: a closed list, of one, so no screen can make core press another. */
+export type NextKey = 'alt-m'
 
 /**
  * The declared facts that time core's own decisions on the input path. Data, not code: core reads them
@@ -23,6 +23,11 @@ export interface SubmissionPolicy {
   readonly busyInput: { readonly mode: 'native_queue' | 'native_input'; readonly steeringSince?: readonly [number, number] }
   /** Its code is asked, right after a message's Enter, which key comes next (`nextKey`). Absent: never asked, no wait. */
   readonly keyAfterEnter?: true
+  /**
+   * What the end of a message looks like when it opens the engine's list of suggestions, whose first row the message's Enter
+   * would take instead of sending. Such a message is typed with one space after it, which keeps the list shut.
+   */
+  readonly opensList?: RegExp
 }
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */

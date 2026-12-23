@@ -43,13 +43,16 @@ Three conditions hold for every engine that answers:
   that has moved on to something else.
 - **Only on the capture just read.** One capture gives both what holds the pane and the engine's answer. With a
   question, a permission or a dialog open the engine is not asked, and after a Stop no key is pressed.
-- **Only a closed list of keys.** The answer is `alt-m`, `enter` or none, so no screen can make core press
-  another. Each is pressed at most once.
+- **Only a closed list of keys.** The answer is `alt-m` or none, so no screen can make core press another. It is
+  pressed at most once.
 
 Core looks at once, then every 100 ms, for 300 ms at most when no answer comes, so the pane's lock is not held
-for long. An `enter`, for a message whose first Enter only picked a file name, is pressed at the last look, as
-the engine may still be drawing the first; the looks then run once more. A look or a key that fails never fails
-the write, which would have the message sent twice.
+for long. A look or a key that fails never fails the write, which would have the message sent twice.
+
+Enter is never one of them. Where the end of a message would open the engine's list of suggestions, whose first
+row its Enter would take instead of sending, the policy says what such an end looks like (`opensList`), and core
+types one space after the message, which keeps the list shut. The space is only typed: what core compares with the
+screen and the engine's record is the message as it was sent.
 
 ## Private transport
 

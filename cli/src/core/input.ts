@@ -25,6 +25,7 @@ import type { ScreenReader } from '../lib/screenReader.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { ScreenReading } from '../engines/facets/screen.js'
 import type { NextKey } from '../engines/facets/submission.js'
+import { submitContent } from '../lib/submitTiming.js'
 import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
 import { TMUX_KEYS } from '../lib/terminalKeys.js'
@@ -128,8 +129,9 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     if (reason) return terminalActionNotStarted(reason)
     promptTyped?.(session, capture, screen)
     const going = left?.going(session.agentId)
+    const policy = submission.policy(session.engine)
     // The record as it is typed under, for the looks after the Enter: a row changes in place, another process in the pane included.
-    const asked = submission.policy(session.engine)?.keyAfterEnter ? structuredClone(session) : null
+    const asked = policy?.keyAfterEnter ? structuredClone(session) : null
     const settled = async (): Promise<string | null> => {
       if (pasteComesAsKeys(session.engine)) {
         const landed = await pasteOnScreen(async () => {
@@ -165,56 +167,54 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     /**
      * Presses the key the engine's own code names once the message's Enter is in, still under the lock its paste took. One
      * capture gives both what is open on the pane and the engine's answer, so a key goes only to a screen just read, and never
-     * into a dialog. A second Enter waits for the last look: until then the engine may not have drawn the first. On a box
-     * emptied since, it does nothing (measured). Words that stay in the box are [left]'s. The message is written by now, and
-     * a throw would have it written again: it ends here.
+     * into a dialog. The message is written by now, and a throw would have it written again: it ends here.
      */
     const pressNext = async (typed: RegisteredSession): Promise<void> => {
       const allowed = (): boolean => going?.() !== false
-      /** Undefined, no answer: the pane was not read, or something is open that would take the key. */
-      const look = async (): Promise<NextKey | null | undefined> => {
-        const capture = await captureTerminal(id)
-        if (capture === null) return undefined
-        const read = launchBound(typed, resolve(id))
-        const open = (await readScreen(read, capture))?.messageHold
-        return open === null || open === 'popup_open' ? submission.nextKey(read, capture, text) : undefined
-      }
-      const pressed: NextKey[] = []
+      let pressed: NextKey | 'none' = 'none'
       let looks = 0
-      let answer: NextKey | null = null
       // Never the wall clock, which can be set back: the pane's lock is held all the while.
       const began = performance.now()
-      let from = began
       try {
         while (allowed()) {
-          const last = performance.now() - from >= NEXT_KEY_MS
+          const last = performance.now() - began >= NEXT_KEY_MS
           looks++
-          const key = await look()
-          if (key !== undefined) answer = key
-          if (key === 'alt-m' || (key === 'enter' && last && !pressed.length)) {
+          const capture = await captureTerminal(id)
+          const read = launchBound(typed, resolve(id))
+          const open = capture === null ? undefined : (await readScreen(read, capture))?.messageHold
+          // Undefined, no answer: the pane was not read, or something is open that would take the key.
+          const key = open === null || open === 'popup_open' ? await submission.nextKey(read, capture!, text) : undefined
+          if (key) {
             const { dispatch } = await keyTerminalAction(id, TMUX_KEYS[key], allowed)
-            if (dispatch === 'not_started' || dispatch === 'rejected') break
-            pressed.push(key)
-            if (key === 'alt-m') break
-            from = performance.now()
-            continue
+            if (dispatch !== 'not_started' && dispatch !== 'rejected') pressed = key
+            break
           }
           // Idle before the paste, it has no turn to queue the message behind, so no row will come.
           if (last || (key === null && screen.pane.idle)) break
           await new Promise((settle) => setTimeout(settle, NEXT_KEY_LOOK_MS))
         }
-        if (answer === 'enter') left?.typed(launchBound(typed, resolve(id)), text, { stopped: !allowed(), entered: true })
-        console.log(`[inject] ${sid(id)} next key · ${pressed.join(' ') || 'none'} · looks=${looks} · ${Math.round(performance.now() - began)} ms`)
+        console.log(`[inject] ${sid(id)} next key · ${pressed} · looks=${looks} · ${Math.round(performance.now() - began)} ms`)
       } catch (error) {
         console.warn(`[inject] ${sid(id)} next key failed · ${errorKind(error)}`)
       }
     }
     // A Stop while it was typed is asked last: its Enter would begin a turn behind it.
-    const result = await submitTerminalAction(id, text, { beforeEnter: async () => await settled() ?? (going?.() === false ? 'stopped' : null) })
+    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (going?.() === false ? 'stopped' : null) })
     if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: going?.() === false })
     if (asked && result.dispatch === 'executed') await pressNext(asked)
     return result
   }
+}
+
+/**
+ * [text] as it is typed: with one space after it when its end [opens] the engine's list of suggestions. The space is the pane's
+ * alone: what is compared with the screen and the engine's record is the text as it was sent.
+ */
+function listShut(text: string, opens: RegExp | undefined): string {
+  if (!opens) return text
+  const content = submitContent(text)
+  // `search` begins at the start, whatever a `g` pattern remembers of the message before.
+  return content.search(opens) >= 0 ? `${content} ` : text
 }
 
 /** How long the check before a message's Enter asks again after a read that says nothing: 3 s. */

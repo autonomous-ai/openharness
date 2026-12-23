@@ -331,9 +331,8 @@ one takes it:
 2. **A typed prompt, when the agent is idle.** A hook only fires on a tool call, so an idle agent is woken by
    the core's existing team delivery: written only into an empty composer, never over a draft or a
    dialog, nor into a running turn unless the engine takes typing mid-turn (`teamHold`), never pressed Enter
-   on twice, except where Antigravity's first Enter only picked a file name and left the message in its box. The
-   service reclaims the inbox file before it says the delivery may be written, so the two routes never both
-   deliver. A refusal that proves nothing was typed (the agent is working, a draft, a dialog) puts the file back for the hook; one that may have left text
+   on twice. The service reclaims the inbox file before it says the delivery may be written, so the two routes
+   never both deliver. A refusal that proves nothing was typed (the agent is working, a draft, a dialog) puts the file back for the hook; one that may have left text
    (`enter_withheld`, `paste_failed`) ends the delivery there: `enter_withheld` as failed, since the text waits
 unsent in the agent's input box (Enter in its pane sends it), the other as delivered but unconfirmed. The core holds a delivery behind a running turn
    until the turn ends, where the engine is typed into between turns only: one it has held 20 s is parked, given
