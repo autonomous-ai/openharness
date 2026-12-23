@@ -596,6 +596,9 @@ class MachineState {
   /// agent started opens beside its starter only when it appears after
   /// (`AppNotifier._openStartedChild`), never on a restore.
   bool agentsListedOnce = false;
+
+  /// It came back, and its list of agents has not been read since ([AppNotifier._lookForSentMessages]).
+  bool _sentMessagesDue = false;
   AgentLoadStatus agentLoadStatus = AgentLoadStatus.idle;
   bool agentsRefreshing = false;
   String? agentsLoadError;
@@ -5154,6 +5157,14 @@ class AppNotifier extends ChangeNotifier {
     return conversationEnd(reply, clock.now());
   }
 
+  /// [machine]'s agents were just listed. Before that a new agent has no conversation here, and what it was sent would
+  /// read as never sent.
+  void _lookForSentMessages(MachineState machine) {
+    if (!machine._sentMessagesDue || machine.nodeOnline != true) return;
+    machine._sentMessagesDue = false;
+    sentMessages.reconnected(machine.machine.machineId);
+  }
+
   void _openMessageBoxes(String machineId, String agentId) {
     final hidden = allPanes
         .where(
@@ -5347,8 +5358,7 @@ class AppNotifier extends ChangeNotifier {
         readUsage: false,
       ),
     );
-    // Once it reads as online: until then nothing asks it for a conversation.
-    sentMessages.reconnected(machineId);
+    machine._sentMessagesDue = true;
     unawaited(_loadMachineData(machine, force: true));
     // An install this socket was carrying when it dropped went on without it
     // (the daemon never heard the socket go); its outcome is in the list, so
@@ -10727,6 +10737,7 @@ class AppNotifier extends ChangeNotifier {
         for (final agent in agents) {
           _agentAccountRead(machine, agent);
         }
+        _lookForSentMessages(machine);
         return;
       }
       _replaceAgents(machine, agents);
@@ -13634,6 +13645,7 @@ class AppNotifier extends ChangeNotifier {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
     machine.agents = agents;
+    _lookForSentMessages(machine);
     _watchHeldLaunches(machine);
     for (final agent in agents) {
       _agentAccountRead(machine, agent);
@@ -23535,6 +23547,10 @@ class AppNotifier extends ChangeNotifier {
         break;
       case 'node_status':
         final online = payload['online'] == true;
+        // A browser's connection stays up through its computer's restart.
+        if (online && machine.nodeOnline == false) {
+          machine._sentMessagesDue = true;
+        }
         await _applyNodeStatus(machine, online, why: 'node_status');
         break;
       case 'machine_select_error':
