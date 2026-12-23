@@ -1,6 +1,8 @@
 /// What an agent's frame says of its account (#5661, cli/src/accounts/types.ts `AccountState`), as the phone reads it.
 library;
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
 import 'package:harness_mobile/core/models.dart';
@@ -66,6 +68,7 @@ void main() {
       ('history_apart', SwitchWhy.historyApart),
       ('not_ready', SwitchWhy.notReady),
       ('paused', SwitchWhy.paused),
+      ('home_unknown', SwitchWhy.homeUnknown),
     ]) {
       expect(_agent({'show': 'refused', 'why': said}).accountState!.why, why);
     }
@@ -87,7 +90,38 @@ void main() {
     );
   });
 
-  test('an older Harness sends none, and what a newer one adds is none', () {
+  // A reason only a newer Harness has is still a switch that was not made: its row says so, never nothing (#5993).
+  test('a reason that only a newer Harness has is one it can\'t name', () {
+    for (final why in const <Object>['full_moon', 7]) {
+      final state = _agent({'show': 'refused', 'why': why}).accountState!;
+      expect(
+        (state.show, state.why),
+        (AgentAccountShow.refused, SwitchWhy.newer),
+      );
+    }
+    // Of any other row it says nothing: it may have gone through.
+    for (final show in const ['moved', 'choice', 'waiting']) {
+      expect(_agent({'show': show, 'why': 'full_moon'}).accountState, isNull);
+    }
+  });
+
+  // One list: every why the daemon sends (cli/src/lib/productUsageContract.ts `ACCOUNT_SWITCH_WHYS`) is one this app names (#5993).
+  test('names every why the daemon sends, from its one list', () {
+    final contract = File('../cli/src/lib/productUsageContract.ts')
+        .readAsStringSync();
+    final list = RegExp(r'ACCOUNT_SWITCH_WHYS = \[([^\]]*)\]')
+        .firstMatch(contract)!
+        .group(1)!;
+    expect(
+      {for (final each in RegExp(r"'([a-z_]+)'").allMatches(list)) each[1]},
+      {
+        for (final why in SwitchWhy.values)
+          if (why != SwitchWhy.newer) why.code,
+      },
+    );
+  });
+
+  test('an older Harness sends none, and a state a newer one adds is none', () {
     for (final said in <Object?>[
       null,
       'choice',
@@ -95,8 +129,6 @@ void main() {
       const <String, Object?>{},
       const {'show': 'postponed'},
       const {'show': 7},
-      const {'show': 'refused', 'why': 'full_moon'},
-      const {'show': 'refused', 'why': 7},
     ]) {
       expect(_agent(said).accountState, isNull, reason: '$said');
     }

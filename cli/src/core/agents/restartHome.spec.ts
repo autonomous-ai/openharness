@@ -17,8 +17,11 @@ import type { Account } from '../../accounts/types.js'
 import { ResumePreparationError } from '../../engines/facets/resumeRepair.js'
 import { inspectNativeLaunch } from '../../engines/nativeLaunch.js'
 import { startHookServer } from '../../hookServer.js'
-import { LINKED_FILE } from '../../lib/claudeHomes.js'
+import { harnessPath } from '../../config/harnessHome.js'
+import { LINKED_FILE, listedHomeOr } from '../../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../../lib/claudeProfiles.js'
+import { LINKED_FILE as CODEX_LINKED } from '../../lib/codexHomes.js'
+import { linkCodexProfile } from '../../lib/codexProfiles.js'
 import { confirmHomes } from '../../lib/engineHomes.js'
 import { checkFolderAgain, createFolderCheck, FOLDER_BOUND_MS } from '../../lib/folderCheck.js'
 import { readHookCredential } from '../../lib/hookAuth.js'
@@ -39,7 +42,7 @@ import { createEngineHooks } from '../engines/hooks.js'
 import { createServiceLinks } from '../serviceLinks.js'
 import type { CloseActivity } from '../../lib/closeAgentService.js'
 import { createLaunchHelpers } from './launch.js'
-import { createHomeRestart, HOME_RESTART_MS, homeRefusal, inItsHome, parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps, type HomeRestartDeps } from './restartHome.js'
+import { createHomeRestart, HOME_RESTART_MS, homeRefusal, defaultHome as standardHome, inItsHome, parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps, type HomeRestartDeps } from './restartHome.js'
 import { createPaneSwap } from './swap.js'
 
 type Engine = 'claude' | 'codex'
@@ -130,6 +133,7 @@ afterEach(() => {
   vi.useRealTimers(); vi.restoreAllMocks(); vi.mocked(checkFolderAgain).mockReset()
   rmSync(root, { recursive: true, force: true })
   rmSync(LINKED_FILE, { force: true })
+  rmSync(CODEX_LINKED, { force: true })
 })
 
 /** A home of [engine] that has the conversation, [text] long. */
@@ -615,6 +619,141 @@ describe('a Claude Code started by hand in a home that was added', () => {
   })
 })
 
+// An account that is no longer listed is no home to launch: what was on it comes back on System default, in its own
+// conversation (#5895). Its folder may be gone too.
+describe('a harness on a home that is no longer listed', () => {
+  const log = () => vi.mocked(console.log).mock.calls.map(([line]) => String(line)).filter((line) => line.includes('· home ·'))
+  /** System default's home of [engine], with the conversation where an added account's links put it (#5838), or a copy. */
+  const standard = (engine: Engine): string => home(engine, join('home', `.${engine}`))
+
+  it.for(['resume', 'restart', 'restore'] as const)('Claude Code, at its %s: on System default, the same conversation by System default\'s path', async (what) => {
+    const at = standard('claude'), a = home('claude', 'a', null)
+    symlinkSync(join(at, 'projects'), join(a, 'projects'), 'junction')
+    const session = row('claude', a)
+    expect(await inItsHome(session, what)).toEqual({ ...session, claudeHome: null, transcriptPath: join(at, PLACE.claude) })
+    expect(log()).toEqual([`[${what}] agent-1 · home · not listed · System default`])
+  })
+
+  it('Claude Code, its folder gone with its account: on System default all the same', async () => {
+    const at = standard('claude'), gone = join(root, 'gone')
+    const session = row('claude', gone)
+    expect(await inItsHome(session, 'resume')).toEqual({ ...session, claudeHome: null, transcriptPath: join(at, PLACE.claude) })
+  })
+
+  it('Codex, whose conversation was copied to System default: on it, in that copy', async () => {
+    const at = standard('codex'), a = home('codex', 'a')
+    const session = row('codex', a)
+    expect(await inItsHome(session, 'restore')).toEqual({ ...session, codexHome: null, transcriptPath: join(at, PLACE.codex) })
+  })
+
+  // Codex keeps its conversations in its home, and Harness never starts a stopped one afresh (registry.ts `resumeOnly`).
+  it('Codex, whose conversation System default has no copy of: as it is, and the log says so', async () => {
+    home('codex', join('home', '.codex'), null)
+    const session = row('codex', home('codex', 'a'))
+    expect(await inItsHome(session, 'resume')).toBe(session)
+    expect(log()).toEqual(['[resume] agent-1 · home · not listed · conversation not on System default'])
+  })
+
+  it('one with no conversation yet, of either engine: on System default', async () => {
+    standard('claude'); standard('codex')
+    const session = row('claude', home('claude', 'a', null), { transcriptPath: null })
+    expect(await inItsHome(session, 'restart')).toEqual({ ...session, claudeHome: null })
+    const codex = row('codex', home('codex', 'cx', null), { transcriptPath: null })
+    expect(await inItsHome(codex, 'restart')).toEqual({ ...codex, codexHome: null })
+  })
+
+  // Only Claude Code and Codex are kept in an account's home.
+  it('one of another engine is as it is', async () => {
+    const session = { ...row('claude', home('claude', 'a')), engine: 'opencode' } as RegisteredSession
+    expect(await inItsHome(session, 'resume')).toBe(session)
+  })
+
+  // The person's own home, moved by CODEX_HOME or CLAUDE_CONFIG_DIR in the login shell, is System default: no account's,
+  // so never on the list, and never taken off it. Moved there all the same, a restart lost its home and was refused.
+  it('one on System default\'s own home, moved by the login shell, of either engine: as it is, and nothing is logged', async () => {
+    const cx = home('codex', 'codex-work'), cl = home('claude', 'claude-work')
+    fixture.environment = { ...fixture.environment, CODEX_HOME: cx, CLAUDE_CONFIG_DIR: cl }
+    const codex = row('codex', cx), claude = row('claude', cl)
+    for (const what of ['resume', 'restart', 'restore'] as const) {
+      expect(await inItsHome(codex, what)).toBe(codex)
+      expect(await inItsHome(claude, what)).toBe(claude)
+    }
+    // Spelled through a link, it is the same folder.
+    const linked = row('codex', link(cx, 'codex-link'))
+    expect(await inItsHome(linked, 'restart')).toBe(linked)
+    expect(log()).toEqual([])
+  })
+
+  it('one on a listed home, of either engine, is as it is, and nothing is logged', async () => {
+    standard('claude'); standard('codex')
+    const claude = row('claude', listed(home('claude', 'a'))), cx = home('codex', 'cx')
+    linkCodexProfile(cx)
+    const codex = row('codex', cx)
+    expect(await inItsHome(claude, 'resume')).toBe(claude)
+    expect(await inItsHome(codex, 'resume')).toBe(codex)
+    expect(log()).toEqual([])
+  })
+
+  // System default's home is read from the login shell, as a launch reads it: with no absolute HOME there, there is none.
+  it('while System default\'s home can\'t be told: as it is, for its launch waits for that too', async () => {
+    standard('claude')
+    const session = row('claude', home('claude', 'a'))
+    fixture.environment = { ...fixture.environment, HOME: 'home' }
+    expect([await standardHome('claude'), await standardHome('codex')]).toEqual([null, null])
+    for (const what of ['resume', 'restart', 'restore'] as const) expect(await inItsHome(session, what)).toBe(session)
+    expect(log()).toEqual([])
+    fixture.unread = true
+    expect(await standardHome('claude')).toBeNull()
+    fixture.unread = false; fixture.environment = { ...fixture.environment, HOME: join(root, 'home') }
+    expect(await standardHome('claude')).toBe(join(root, 'home', '.claude'))
+    // Once it can be, the same row goes there.
+    expect(await inItsHome(session, 'resume')).toMatchObject({ claudeHome: null })
+  })
+
+  it('while System default\'s folder does not answer: held, as for its own', async () => {
+    const at = standard('claude'), session = row('claude', home('claude', 'a'))
+    vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === at ? 'not-answering' : 'folder')
+    expect(await inItsHome(session, 'resume')).toBe('not-answering')
+    expect(log()).toEqual([])
+  })
+
+  it('on a computer that does not answer: nothing is looked up there', async () => {
+    standard('claude')
+    const a = home('claude', 'a')
+    vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === a ? 'not-answering' : 'folder')
+    expect(await inItsHome(row('claude', a), 'resume')).toBe('not-answering')
+  })
+})
+
+describe('listedHomeOr', () => {
+  it('is the home when it is listed for that engine, else null, and null stays null', () => {
+    const a = listed(home('claude', 'a')), cx = home('codex', 'cx'), loose = home('claude', 'loose')
+    linkCodexProfile(cx)
+    expect([listedHomeOr('claude', a), listedHomeOr('codex', cx)]).toEqual([a, cx])
+    expect([listedHomeOr('claude', loose), listedHomeOr('codex', loose), listedHomeOr('claude', cx), listedHomeOr('codex', a)]).toEqual([null, null, null, null])
+    expect([listedHomeOr('claude', null), listedHomeOr('codex', null)]).toEqual([null, null])
+  })
+
+  // A caller may launch what it answers: a link checked here could be pointed elsewhere before that launch. Codex's check
+  // finds the real folder, and that is what it answers. A Claude home stays as it is named: Claude Code keys its sign-in
+  // to the folder's text.
+  it('is the real folder for a Codex home named through a link', () => {
+    const cx = home('codex', 'cx'), link = join(root, 'cx-link')
+    linkCodexProfile(cx)
+    symlinkSync(cx, link)
+    expect(listedHomeOr('codex', link)).toBe(realpathSync(cx))
+    expect(listedHomeOr('codex', cx)).toBe(realpathSync(cx))
+  })
+
+  // Remove keeps the folder: one is gone once it is taken away (#5896), or by hand.
+  it("is null for a folder of Harness's own that is gone", () => {
+    const made = join(harnessPath('claude-profiles', join(root, 'home')), 'gone')
+    expect(listedHomeOr('claude', made, { home: join(root, 'home') })).toBeNull()
+    mkdirSync(made, { recursive: true })
+    expect(listedHomeOr('claude', made, { home: join(root, 'home') })).toBe(made)
+  })
+})
+
 describe('a Claude Code started by hand, resumed, restarted or restored (#5751)', () => {
   const log = () => vi.mocked(console.log).mock.calls.map(([line]) => String(line)).filter((line) => line.includes('· home ·'))
 
@@ -635,6 +774,17 @@ describe('a Claude Code started by hand, resumed, restarted or restored (#5751)'
     const { back } = await prepared(world(), session, ask(b), always)
     expect(back.facts).toEqual({ home: a, transcriptPath: session.transcriptPath })
     expect(back.overrides.env.CLAUDE_CONFIG_DIR).toBe(a)
+  })
+
+  // A removal points a stopped one's record at System default (#5895): its conversation by System default's path to the one
+  // file. By the account's own path it would come back on the account that is gone.
+  it('moved to System default as its account was removed: resumes there, in the same conversation', async () => {
+    const standard = home('claude', join('home', '.claude')), a = listed(home('claude', 'a', null))
+    symlinkSync(join(standard, 'projects'), join(a, 'projects'), 'junction')
+    const moved = { ...byHand(a), transcriptPath: join(standard, PLACE.claude) }
+    expect(await inItsHome(moved, 'resume')).toBe(moved)
+    expect(log()).toEqual([])
+    expect(await inItsHome(byHand(a), 'resume')).toEqual({ ...byHand(a), claudeHome: a })
   })
 
   it('in a folder the person made, gone from their accounts and still linked: resumes and restarts there, not refused', async () => {

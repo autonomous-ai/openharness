@@ -44,10 +44,11 @@ export interface Exchange {
   /** Tells the others what was changed here. Of a limit only what is news: that it is new, ends later, or has ended. */
   send(news: Partial<News>): void
   /** Asks the others for all they hold, unless they were asked less than [olderThanMs] ago. When nobody answered then, a
-   *  minute ago is long enough. */
-  ask(olderThanMs?: number): Promise<void>
-  /** Another computer's `accounts_sync`. */
-  take(payload: unknown): Promise<Answer>
+   *  minute ago is long enough. True when what the others said changed anything here since the last `ask` or
+   *  `take`: in any round, also one `send` began, or as a computer no longer linked was dropped; not only this call's. */
+  ask(olderThanMs?: number): Promise<boolean>
+  /** Another computer's `accounts_sync`. [changed]: as `ask` says it. */
+  take(payload: unknown): Promise<{ answer: Answer; changed: boolean }>
   /** For once a reading was taken here: the limits become what the newest readings say, and the others hear of it. */
   read(): Promise<void>
 }
@@ -60,6 +61,15 @@ export function createExchange(deps: ExchangeDeps): Exchange {
   const waiting = { cooldowns: new Map<string, Cooldown>(), shared: new Map<string, SharedAccount>() }
   let running: Promise<void> | null = null
   let last = { at: 0, answered: true }
+  /** Whether what the others said changed anything here since `ask` or `take` last answered: a choice is made again only
+   *  then, as that reads every sign-in it needs, and an idle computer was asked or told the same every half minute (#5999).
+   *  Kept until then, as nobody waits for a round that `send` began. */
+  let heardNews = false
+  const wasNews = (): boolean => {
+    const was = heardNews
+    heardNews = false
+    return was
+  }
 
   function tell(cooldowns: readonly Cooldown[]): void {
     for (const each of cooldowns) told.set(limitId(each), each)
@@ -119,7 +129,10 @@ export function createExchange(deps: ExchangeDeps): Exchange {
   async function online(failed: (code: string) => void): Promise<AccountMachine[]> {
     const rows = await deps.machines()
     const linked = new Set(rows.filter((row) => !row.local && deps.linked(row.machineId)).map((row) => row.machineId))
+    const before = store.elsewhere().length
     await store.unlinked([...linked]).catch((error) => failed(errorKind(error)))
+    // It only drops what a computer no longer linked said.
+    if (store.elsewhere().length < before) heardNews = true
     return linkedMachines(rows.filter((row) => row.state !== 'offline'), (id) => linked.has(id))
   }
 
@@ -161,20 +174,25 @@ export function createExchange(deps: ExchangeDeps): Exchange {
       // From the future by the very clock that took it, which was set back since: nothing tells how old it is.
       return { ...fields(each), windows: windows.filter((read) => !((read.at as number) > now)) }
     }) : undefined
-    await Promise.all([
+    // Who is signed in there, with which readings: when it said that is no news.
+    const there = (): string => JSON.stringify(store.elsewhere().find((each) => each.machineId === machineId)?.accounts)
+    const before = there()
+    const [shared, cooled] = await Promise.all([
       store.hear(some(said.shared) as SharedAccount[], now),
-      store.cool(cooldowns as unknown as Cooldown[], now).then(tell),
+      store.cool(cooldowns as unknown as Cooldown[], now).then((changed) => { tell(changed); return changed }),
       machineId && accounts && store.heard({ machineId, at: now, accounts: accounts as unknown as Heard['accounts'] }),
     ])
-    await follow()
+    if (shared.length || cooled.length || there() !== before) heardNews = true
+    if (await follow()) heardNews = true
   }
 
   /**
    * Makes the limits what the newest reading of each window says, of those taken here and the heard ones: a spent one is a
    * limit, and one with room ends the limit that is older than it. What this computer's own reading changed goes to the
-   * others. What a heard one did doesn't: the computer that took it tells them.
+   * others. What a heard one did doesn't: the computer that took it tells them. Answers whether any limit changed.
    */
-  async function follow(): Promise<void> {
+  async function follow(): Promise<boolean> {
+    let any = false
     for (;;) {
       const here = await deps.signedIn(), now = deps.now(), limits = store.limits(now)
       const byAccount = new Map<string, Heard['accounts']>()
@@ -195,7 +213,8 @@ export function createExchange(deps: ExchangeDeps): Exchange {
       }
       const changed = await store.cool(said, now)
       // Looked at again after each change: another answer may have brought a newer reading while this was being saved.
-      if (!changed.length) return
+      if (!changed.length) return any
+      any = true
       send({ cooldowns: changed.filter((each) => ours.has(limitId(each))) })
       tell(changed)
     }
@@ -211,8 +230,9 @@ export function createExchange(deps: ExchangeDeps): Exchange {
       }
       // One under way was asked as it began: when that is too long ago, its answers are too, so it is asked again after it.
       if (running && !isRecent()) await running
-      if (!running && isRecent()) return
+      if (!running && isRecent()) return wasNews()
       await run()
+      return wasNews()
     },
     take: async (payload) => {
       const said = fields(payload)
@@ -226,9 +246,10 @@ export function createExchange(deps: ExchangeDeps): Exchange {
         log(`sync failed · signed in ${errorKind(error)}`)
       }
       const now = deps.now()
-      return { at: now, cooldowns: store.held(now), shared: store.shared(), ...(accounts ? { accounts } : {}) }
+      return { answer: { at: now, cooldowns: store.held(now), shared: store.shared(), ...(accounts ? { accounts } : {}) }, changed: wasNews() }
     },
-    read: () => follow().catch((error) => log(`readings failed · ${errorKind(error)}`)),
+    // readAll makes the choices again itself.
+    read: () => follow().then(() => {}, (error) => log(`readings failed · ${errorKind(error)}`)),
   }
 }
 

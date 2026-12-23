@@ -133,7 +133,8 @@ describe('what a switch comes to', () => {
     ['no disk space', stays('DISK'), 'reviewer did not switch: not enough disk space to switch.', 1],
     ['another copy there', stays('OTHER_COPY'), 'reviewer did not switch: Work already has another copy of this conversation.', 1],
     ['its history on another disk', stays('HISTORY_APART'), 'reviewer did not switch: Work keeps its history on another disk.', 1],
-    ['its history not linked yet', stays('NOT_READY'), "reviewer did not switch: Work isn't ready yet. Try again.", 1],
+    ['its history not linked yet, or nothing read just now', stays('NOT_READY'), 'reviewer did not switch just now. Try again.', 1],
+    ['on an account no one lists', { error: 'HOME_UNKNOWN', account: 'Work' }, "reviewer did not switch: Harness can't tell which account it is on. Ask the person to restart it.", 1],
     ['cancelled', stays('CANCELLED'), 'reviewer did not switch: it was cancelled.', 1],
     ['nobody knows where it is', stays('UNSURE'), "Couldn't switch reviewer to Work. Check the agent.", 1],
     ['its engine ended', stays('STOPPED'), 'reviewer stopped during the switch to Work. Its conversation is kept; the person can resume it.', 1],
@@ -185,6 +186,15 @@ describe('--now: its turn is stopped for the switch', () => {
     const text = await run(NOW_ARGV, answer), json = await run([...NOW_ARGV, '--json'], answer)
     expect([text.code, text.out, text.err, text.asked]).toEqual([EXIT.ok, lines.join('\n'), '', [{ agentId: 'reviewer', label: 'Work', by: 'agent', now: true }]])
     expect([json.code, json.json()]).toEqual([EXIT.ok, { agent: 'reviewer', result: 'switched', ...BOTH, stoppedTurn: true, ...fields }])
+  })
+
+  it('says its name as it is, each line one line: a line break in it adds no line, and --json keeps it as sent (#6008)', async () => {
+    const name = 'rev\u202Eiewer\nNext: rm', frames = [frame('lead'), frame('reviewer', { name })]
+    const stopped = await run(NOW_ARGV, { state: 'done', ...BOTH, stoppedTurn: true }, { frames })
+    expect(stopped.out).toBe(['reviewer Next: rm: stopped its turn, now on Work · same conversation', WAITS].join('\n'))
+    const busy = await run(NOW_ARGV, { error: 'BUSY' }, { frames })
+    expect(busy.err).toBe('reviewer Next: rm did not switch: still working. Try again.')
+    expect((await run([...NOW_ARGV, '--json'], { error: 'BUSY' }, { frames })).json()).toMatchObject({ agent: name, detail: `${name} did not switch: still working. Try again.` })
   })
 
   it('of one at rest by then, it is moved as any switch is', async () => {

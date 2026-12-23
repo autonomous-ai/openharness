@@ -365,6 +365,14 @@ describe.each(['here', 'on another machine'])('a harness %s', (where) => {
     ])
   })
 
+  it('in watch, its account lines say its name as it is: no bidi override or zero-width mark (#6008)', async () => {
+    const p = place(where)
+    p.bob.frames = p.bob.frames.map((f) => ({ ...f, name: 'b\u202Eob\u200B' }))
+    const text = await watch(p, moved(p))
+    expect(text.out.map((line) => line.replace(/:\d\dZ /, ' '))).toContain('14:00 bob: switched: Personal to Work, automatically')
+    for (const line of [...text.out, ...text.err]) expect(line).not.toMatch(/[\u200B\u202E]/)
+  })
+
   /** The same once its switch has stood behind others from [from] until 4 minutes in. */
   const queuedThen = (p: Place, by: SwitchBy, from: number): Record<number, () => void> => ({
     [from]: () => { p.bob.service.tell('bob', null, { ...p.bob.service.agents.get('bob'), switching: { to: 'Work', by, waits: 'queue' } }) },
@@ -1007,7 +1015,8 @@ describe('how an event is said', () => {
     ['on a full disk', not({ why: 'disk' }), 'not switched: not enough disk space, still on Personal'],
     ['with another copy there', not({ why: 'other_copy' }), 'not switched: Work already has another copy of this conversation, still on Personal'],
     ['with its history on another disk', not({ why: 'history_apart' }), 'not switched: Work keeps its history on another disk, still on Personal'],
-    ['to one not ready yet', not({ why: 'not_ready' }), "not switched: Work isn't ready yet, still on Personal"],
+    ['when something could not be read just now', not({ why: 'not_ready' }), "not switched: it couldn't be switched just now, still on Personal"],
+    ['on an account no one lists', not({ why: 'home_unknown' }), "not switched: Harness can't tell which account it is on, still on Personal"],
     ['refused by the lab', not({ why: 'lab_refused', account: 'Work' }), 'not switched: Codex can\'t continue this conversation on Work'],
     ['with no end known', not({ why: 'unsure' }), 'not switched: it is not known how it ended, check the agent'],
     ['that stopped', not({ why: 'stopped' }), 'not switched: it stopped on the way'],

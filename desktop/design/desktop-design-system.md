@@ -683,16 +683,19 @@ the page` with `Open page`, and `Copy link` beside it when there is a link;
 `Open the page and enter this code`, the code on one line with `Copy` and
 `Open page`; `Finishing…`, whose `Close` leaves it to the
 computer; a failure's line with `Try again` and `Close`, or `Close` alone
-where a second try from the phone ends the same (a removed account, `Update
-Harness on this phone.`, and Codex's System default whose redirect the phone
+where a second try from the phone ends the same (a removed account, `This
+account is already added.`, `Update Harness on this phone.`, and Codex's System default whose redirect the phone
 can't catch: `Couldn't sign in to Codex from this phone. Sign in on
 <computer>.`). The page opens in the
 in-app browser, and its redirect is caught on the phone, only with the page's
 own `state`, or the sign-in goes by a code. Leaving the sheet by its veil, a
 drag down or back is Cancel, except while it finishes. `Remove…` asks
-(`confirmPhoneAction`) and the question stays open while it works:
+(`confirmPhoneAction`), with the Desktop's words and its background commands line, and the
+question stays open while it works:
 `Removing…` with `Close`, then gone, or the refusal in red in it with
-`Remove` to press again. Codex's `Sign in again` asks first (`This signs
+`Remove` to press again. Under a refusal, each agent that holds it is a row of its own, with
+the Desktop's line and `Switch` (`Switching…` once pressed); what a removal left in the
+account's folder is a quiet line under the engine's rows, as on the Desktop. Codex's `Sign in again` asks first (`This signs
 <name> out until you finish.`), its mark and `Sign in` in the accent: it is no
 danger. A question taller than the screen, at the largest text, scrolls.
 
@@ -1331,9 +1334,12 @@ stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. 
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; `Work isn't ready yet. Try again.`
-(its history is linked at the next try) keeps `Switch to Work`; `Claude Code can't continue this conversation on Work` has `Go back to
-Personal`. A Codex agent is offered no switch yet
+disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; so has
+`Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell).
+`The agent is still working. Try again.` is said only of an agent at work. `Couldn't switch just now. Try again.`
+(something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
+`Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. `Claude Code
+can't continue this conversation on Work` has `Go back to Personal`. A Codex agent is offered no switch yet
 (`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
 computer says of a switch asked elsewhere still shows, with `Go back to Personal`
 where Codex refused it: the way out of that one, not an offer. `Switch to Work`
@@ -1406,7 +1412,23 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. `Pause` keeps the account out of every next account, on
+red, `Remove…`, which asks first. Where agents run on the account, its question adds
+Move all's line: `Background commands stop; each agent is told to start them again.`
+Remove takes the account's agents to System default
+first, each in its own conversation: a stopped one by what was saved of it, a running
+one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
+dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
+under it each of them on a row of its own, with why (`Docs is working. Try when it's
+done.`, `System default is signed out.`, `Docs has 1 background command running.` for one
+started since Remove asked, or `Docs:` and the switch's own line, with
+when System default's limit resets as the account lines say it) and
+`Switch`, the pane's own switch to System default, which turns to `Switching…`; none
+while System default is signed out. That `Switch` ends no background command,
+and a turn that runs is waited for. The agent's row says the rest; `Remove` is
+pressed again once they are off it. A stopped one never keeps it: one whose
+conversation can't go stays in the account's folder, and once it is removed a quiet line
+under the engine's rows says so (`1 conversation stays in Work's folder.`, `2
+conversations stay…`) until the next Remove. `Pause` keeps the account out of every next account, on
 all the person's computers; it keeps its place. Rows of the same account (`Same account as
 Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in to. System default's is
 `Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
@@ -1452,7 +1474,10 @@ Close once it is finishing or failed. Escape does the same; a click outside does
 nothing, as the person comes back from the browser by one. Copy buttons read
 `Copied` in place. It closes by itself once signed in, and the row says who came.
 One closed while finishing goes on, and its row says how it ended. An account
-removed meanwhile is `That account was removed.` with Close alone. A folder whose
+removed meanwhile is `That account was removed.` with Close alone. A new account
+signed in as a login another added account has is not kept (its folder is taken
+away): `This account is already added.` with Close alone. One with System
+default's login is kept. A folder whose
 disk doesn't answer is `Couldn't reach Work's folder. Try again.`, and a shell
 that can't be read `Couldn't read your shell's setup. Try again.`, on another
 computer `Couldn't read your shell's setup on Mac Studio. Try again.` A page that

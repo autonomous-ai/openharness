@@ -20,6 +20,7 @@ import { permissionModeFlags } from './engineLaunch.js'
 import { projectsRoot } from './projectFolder.js'
 import { NOT_RUNNING, SANDBOXED, refused } from './unreachable.js'
 import { helpAsked } from './helpAsked.js'
+import { shownLines, shownOneLine, statusWords } from './cleanText.js'
 import { refusedFlag, refusedFolder } from '../config/localPath.js'
 
 /** Engine names, so an unknown word is judged rather than cast (the shape `registry.ts` uses). */
@@ -458,11 +459,8 @@ const ERRORS: Record<string, string> = {
   NATIVE_LAUNCH_HELD: 'The agent\'s engine was not ready to start.',
 }
 
-/** What a held launch waits for, in the daemon's words (`held.detail` of a pending creation), or ''. */
-function holdReason(result: Record<string, unknown>): string {
-  const held = result.held as { detail?: unknown } | undefined
-  return typeof held?.detail === 'string' ? held.detail.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 500) : ''
-}
+/** What a held launch waits for, in the daemon's words (`held.detail` of a pending creation, `statusWords`), or ''. */
+const holdReason = (result: Record<string, unknown>): string => statusWords((result.held as { detail?: unknown } | undefined)?.detail)
 
 /**
  * The other folders an engine may hold [real]'s trust under: the root of the git repository it is in, and a worktree's
@@ -608,7 +606,7 @@ export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 't
       clearTimeout(entry.timer)
       if (frame.payload.error != null) {
         const code = String(frame.payload.error)
-        const detail = typeof frame.payload.detail === 'string' && frame.payload.detail ? ` (${frame.payload.detail})` : ''
+        const words = statusWords(frame.payload.detail), detail = words ? ` (${words})` : ''
         entry.fail(new RequestRefused(`${ERRORS[code] ?? code}${detail}`, frame.payload))
       } else entry.done(frame.payload)
     })
@@ -637,6 +635,12 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     deps.error(NEW_USAGE)
     return 2
   }
+  // Text output carries other machines' and accounts' words (a shared machine's label, the daemon's names, folders and
+  // details): every line of it is shown as it is (`shownLines`), as agentClient's `run` does. --json output is left as
+  // sent, by #6008's scope: JSON.stringify escapes the control characters below U+0020, but not a bidi override
+  // (U+202E), a zero-width mark (U+200B) or a line separator (U+2028).
+  const { output: print, error: warn } = deps
+  deps = { ...deps, error: (line) => warn(shownLines(line)), ...(args.json ? {} : { output: (line: string) => print(shownLines(line)) }) }
   if (!(await deps.daemonRunning())) {
     deps.error(deps.unreachable?.() ?? NOT_RUNNING)
     return 1
@@ -677,7 +681,9 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     if (args.machine !== null) {
       const machine = resolveNewMachine(args.machine, await deps.listMachines())
       machineId = machine.machineId
-      machineLabel = machine.current ? 'this computer' : machine.label
+      // Another account names a machine it shares: on one line as it is (`shownOneLine`), in --json's notes too; by its
+      // id's start where nothing is left of it, as agentClient names a machine with no name.
+      machineLabel = machine.current ? 'this computer' : shownOneLine(machine.label) || machine.machineId.slice(0, 8)
       local = machine.current
       theirs = machine.sharedBy !== undefined
     }
@@ -693,7 +699,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     const already = await origin?.existing?.(args.name, { machineId, engine: args.agent })
     if (already) {
       const { note, ...harness } = already
-      deps.output(args.json ? JSON.stringify({ ok: true, existing: true, ...harness, note }) : note)
+      deps.output(args.json ? JSON.stringify({ ok: true, existing: true, ...harness, note }) : shownOneLine(note))
       return 0
     }
     await origin?.check()
@@ -746,7 +752,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       accountFolder = account?.claudeHome ?? account?.codexHome
       /** Said of one that starts, with its answer: nobody else tells which account it is on. */
       const unread = account ? {} : { accountUnread: true }
-      const sayUnread = (name: string): void => { if (!account) deps.error(unreadLine(accountsOn, name)) }
+      const sayUnread = (name: string): void => { if (!account) deps.error(shownOneLine(unreadLine(accountsOn, name))) }
       // An agent naming a folder Harness did not make: its engine may stop on a question only the person can answer.
       // Read here, where the engine's settings are; another machine's are not, and the person at a terminal is there
       // to answer it.
@@ -786,7 +792,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       if (origin && (result.state === 'pending' || result.state === 'unconfirmed')) {
         unrecorded = origin.pending?.(machineId, { creationId, name: args.name ?? '', engine: String(payload.engine),
           ...(picked.tab ? { tabId: picked.tab.id } : {}) }) ?? null
-        if (unrecorded) deps.error(unrecorded)
+        if (unrecorded) deps.error(shownOneLine(unrecorded))
       }
       // A launch the daemon holds (a native launch waiting its turn) is still on its way: asked after until it is not,
       // for a minute. Given up on at once, it could start later with an agent's task and no record of who started it
@@ -827,7 +833,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
           // Not recorded, no later command knows its tab.
           + (picked.tab && !unrecorded ? ` Your next harness command then puts it in ${tabWord(picked.tab)}.` : '')
         sayUnread(name || 'the harness')
-        deps.output(args.json ? JSON.stringify({ ok: true, pending: true, machineId, creationId, name, note, ...unread, next }) : `${note}\n${formatNext(next)}`)
+        deps.output(args.json ? JSON.stringify({ ok: true, pending: true, machineId, creationId, name, note, ...unread, next }) : `${shownOneLine(note)}\n${formatNext(next)}`)
         return 0
       }
       if (result.state === 'pending') {
@@ -852,7 +858,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       if (result.state !== undefined && result.state !== 'created') {
         const failure = (result.failure ?? {}) as Record<string, unknown>
         const code = typeof failure.code === 'string' ? failure.code : ''
-        const detail = typeof failure.detail === 'string' && failure.detail ? failure.detail : ''
+        const detail = statusWords(failure.detail)
         const existing = typeof failure.existingFolder === 'string' && failure.existingFolder ? failure.existingFolder : null
         throw new Error(result.state === 'failed'
           ? code === 'PROJECT_EXISTS' ? projectExists(args, existing, { local, machine: machineLabel, home: deps.home }, env)
@@ -872,13 +878,13 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         // again for one it has just made.
         for (let tries = 1; ; tries++) {
           try { new ProgramRecords(deps.dataDir ?? config.ADAPTER_DATA_DIR).put(record); break } catch (error) {
-            if (tries >= 3) { deps.error(`${record.name} started, but Harness could not record it as the program's: ${error instanceof Error ? error.message : String(error)}`); break }
+            if (tries >= 3) { deps.error(shownOneLine(`${record.name} started, but Harness could not record it as the program's: ${error instanceof Error ? error.message : String(error)}`)); break }
           }
         }
       }
       // Recorded before its pane is added: cut off between the two, it is still its starter's and may start none itself.
       const warning = await origin?.created(machineId, agent, creationId)
-      if (warning) deps.error(warning)
+      if (warning) deps.error(shownOneLine(warning))
       let seen: string | null = null
       if (desk && picked.tab) {
         const id = typeof agent.id === 'string' ? agent.id : ''
@@ -896,18 +902,17 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const project = (agent.project ?? {}) as Record<string, unknown>
         const folder = typeof project.cwd === 'string' ? project.cwd : cwd
         const name = String(agent.name ?? agent.id ?? 'The harness')
-        deps.output(`${name} on ${machineLabel}: starting. ${engineName(String(agent.engine ?? payload.engine ?? ''))}${folder ? `, in ${folder}` : ''}.`)
-        if (effect) deps.output(effect)
-        if (trustNote) deps.output(trustNote)
+        deps.output(shownOneLine(`${name} on ${machineLabel}: starting. ${engineName(String(agent.engine ?? payload.engine ?? ''))}${folder ? `, in ${folder}` : ''}.`))
+        if (effect) deps.output(shownOneLine(effect))
+        if (trustNote) deps.output(shownOneLine(trustNote))
         const next = formatNext(told.next)
         if (next) deps.output(next)
       } else {
         const project = (agent.project ?? {}) as Record<string, unknown>
         const where = typeof project.cwd === 'string' ? ` in ${project.cwd}` : cwd ? ` in ${cwd}` : ''
         const name = String(agent.name ?? agent.id ?? 'a harness')
-        deps.output(`Created ${name} on ${machineLabel}${where}.`)
-        if (trustNote) deps.output(trustNote)
-        deps.output(effect ?? 'Open it in Harness with ⌘O.')
+        deps.output(shownOneLine(`Created ${name} on ${machineLabel}${where}.`))
+        deps.output(shownOneLine(effect ?? 'Open it in Harness with ⌘O.'))
         // Started on another machine by a person or a program, it is read and waited for through that machine, named as
         // it was here. The lamp (lamp-4ace, 2026-10-14 21:36), a program outside Harness, started `lamp-first-task` on
         // office this way and was told only ⌘O, which it has not got.
@@ -930,7 +935,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         ...(refused ? { code: refused.code, ...(refused.reason ? { reason: refused.reason } : {}), next: refusalNext(env, refused) }
           : args.account !== undefined && error instanceof AgentClientError ? { code: error.code } : {}) }))
     } else {
-      deps.error(message)
+      deps.error(shownOneLine(message))
       const next = refused && formatNext(refusalNext(env, refused))
       if (next) deps.error(next)
     }

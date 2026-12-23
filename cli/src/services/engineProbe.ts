@@ -24,7 +24,7 @@ export interface EngineProbeDeps {
   /** Swapped in tests for one that starts no shell. */
   probe?: typeof probeEngines
   /** Swapped in tests for one that starts no login. [ended] is told how each sign-in ended. */
-  signIns?: (ended: (engine: SignInEngine, end: SignInEnd) => void) => Pick<EngineSignIns, 'read'>
+  signIns?: (ended: (engine: SignInEngine, end: SignInEnd) => void) => Pick<EngineSignIns, 'read'> & Partial<Pick<EngineSignIns, 'endOf'>>
 }
 
 const SHELL_NOT_READ = { error: 'SHELL_NOT_READ', detail: "Couldn't read your shell's setup. Try again." }
@@ -36,13 +36,23 @@ const installRecipeLine = (engine: AgentEngine): string | undefined => {
   return recipe && engineInstallLine(recipe)
 }
 
+/** What a request for an account's sign-in does besides reading how it stands. */
+const READS_ONLY = ['start', 'callback', 'code', 'device', 'cancel', 'firstRun', 'folder'] as const
+/** Accounts whose folder is kept: as many as the sign-ins keep how they ended (lib/engineSignIn.ts STOOD_MAX). */
+const FOUND_MAX = 128
+
 export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): ServiceRequests {
   const probe = deps.probe ?? probeEngines
   const signIns = (deps.signIns ?? ((ended) => new EngineSignIns(undefined, undefined, undefined, undefined, undefined, undefined, undefined, ended)))(
     // An account's sign-in and System default's alike, by name alone (#5944).
     (engine, end) => { core.count?.(`account_sign_in_${engine}_${end}`) })
+  // A sign-in read's `codex login status` that Harness ended past its bound (lib/engineAccount.ts, #5995), by name alone.
+  const statusEndedByHarness = (): void => { core.count?.('account_status_codex_ended_by_harness') }
   /** The last look for an account's folder. */
   let looked: Promise<unknown> = Promise.resolve()
+  /** The folder each account was last found in, so that how its sign-in ended is read after the folder was taken away, as
+   *  one signed in as an account already added is (#5899). Its newest ones alone. */
+  const foundIn = new Map<string, { engine: SignInEngine; home: string }>()
   return {
     engines_probe: async (payload, asker) => {
       // `engines` narrows the probe to what the caller is showing; an absent or malformed list means "all of them",
@@ -52,7 +62,7 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
         : []
       // A guest starts agents on its own sign-in, so it needs only which engines are installed: the owner's
       // sign-in and last use are never read for it (#4259, from #4216's security review).
-      const availability = await probe(asked.length > 0 ? asked : undefined, { accounts: asker.guest === undefined })
+      const availability = await probe(asked.length > 0 ? asked : undefined, { accounts: asker.guest === undefined, statusEndedByHarness })
       return {
         engines: availability.map((entry) => ({
           engine: entry.engine,
@@ -97,8 +107,17 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
       }).catch((error) => { if (isNoAnswer(error)) return NOT_ANSWERING; throw error })
       looked = look.catch(() => {})
       const account = await look
-      if (!account) return { error: 'ACCOUNT_NOT_FOUND' }
-      return 'error' in account ? account : signIns.read(payload, account)
+      if (!account) {
+        // Gone: only how a sign-in into it ended is read, and nothing else is done in it.
+        const was = typeof id === 'string' ? foundIn.get(id) : undefined
+        const reads = typeof payload.operationId === 'string' && READS_ONLY.every((field) => payload[field] === undefined)
+        return (was && reads && signIns.endOf?.(payload.operationId as string, was.engine, was.home)) || { error: 'ACCOUNT_NOT_FOUND' }
+      }
+      if ('error' in account) return account
+      foundIn.delete(id as string)
+      foundIn.set(id as string, { engine: account.engine, home: account.home })
+      if (foundIn.size > FOUND_MAX) foundIn.delete(foundIn.keys().next().value!)
+      return signIns.read(payload, account)
     },
   }
 }

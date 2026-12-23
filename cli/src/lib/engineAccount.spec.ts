@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import * as childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
@@ -259,14 +259,18 @@ describe('engineAccount', () => {
 })
 
 /**
- * A status command is never ended by Harness. Each one here is a fake whose output and end are in the case's hands; real
- * processes are in engineAccount.real.spec.ts. The clock is faked: 5 s and a minute are moved past.
+ * A status command is never ended by Harness, but Codex's still running a minute after its answer (#5995). Each one here is
+ * a fake whose output and end are in the case's hands, and no signal is sent: real processes are in
+ * engineAccount.real.spec.ts. The clock is faked: 5 s and a minute are moved past.
  */
 describe('the status command', () => {
   const YES = '{"loggedIn": true}', NO = '{"loggedIn": false}'
   const KIB = 1024
   let account: typeof engineAccount
   let log: string[]
+  let kills: MockInstance<typeof process.kill>
+  /** Where Codex's status run is signalled: its group, or on Windows its runner, whose job ends the engine with it. */
+  const group = (pid: number) => process.platform === 'win32' ? pid : -pid
   const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
   /** What [promise] has come to so far. */
   function outcome<T>(promise: Promise<T>): { value?: T } {
@@ -340,6 +344,7 @@ describe('the status command', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     log = []
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { log.push(String(line)) })
+    kills = vi.spyOn(process, 'kill').mockImplementation(() => true)
   })
   afterEach(() => {
     // Before the clock: one case spies on the faked one.
@@ -501,22 +506,90 @@ describe('the status command', () => {
     expect(claude.starts).toHaveLength(1)
   })
 
-  it.each([['claude', true], ['codex', null]] as const)('is left 60 s after its answer, and said: %s, told %s', async (engine, told) => {
-    const fake = fakeStart(), asked = await ask(engine, fake)
-    if (told) await fake.say(YES)
+  it.each([true, null])('Claude\'s is left 60 s after its answer, never signalled, and said: told %s', async (told) => {
+    const claude = fakeStart(), asked = await ask('claude', claude)
+    if (told) await claude.say(YES)
     else await advance(5_000)
     expect(asked.value).toBe(told)
     await advance(59_999)
     expect(log).toEqual([])
     await advance(1)
-    const lines = [`[account] ${engine} status left running · pid 4242`]
+    const lines = ['[account] claude status left running · pid 4242']
     expect(log).toEqual(lines)
-    await fake.end(0)
-    lines.push(`[account] ${engine} status ended · pid 4242`)
+    await advance(60 * 60_000)
+    await claude.end(0)
+    lines.push('[account] claude status ended · pid 4242')
     expect(log).toEqual(lines)
     await advance(60 * 60_000)
     expect(log).toEqual(lines)
-    expect(fake.child.kill).not.toHaveBeenCalled()
+    expect(kills).not.toHaveBeenCalled()
+    expect(claude.child.kill).not.toHaveBeenCalled()
+  })
+
+  it('Codex\'s still running 60 s after its answer is ended through its group, TERM then KILL 5 s on, and said once at its end', async () => {
+    const codex = fakeStart(), asked = await ask('codex', codex)
+    await advance(5_000)
+    expect(asked.value).toBeNull()
+    await advance(59_999)
+    expect(kills).not.toHaveBeenCalled()
+    await advance(1)
+    expect(kills.mock.calls).toEqual([[group(4242), 'SIGTERM']])
+    await advance(4_999)
+    expect(kills).toHaveBeenCalledTimes(1)
+    await advance(1)
+    expect(kills.mock.calls).toEqual([[group(4242), 'SIGTERM'], [group(4242), 'SIGKILL']])
+    expect(log).toEqual([])
+    await codex.end(null)
+    const lines = ['[account] codex status ended by Harness · pid 4242']
+    expect(log).toEqual(lines)
+    await advance(60 * 60_000)
+    expect(kills).toHaveBeenCalledTimes(2)
+    expect(log).toEqual(lines)
+    expect(codex.child.kill).not.toHaveBeenCalled()
+  })
+
+  it('Codex\'s that ends at the TERM gets no KILL', async () => {
+    const codex = fakeStart()
+    await ask('codex', codex)
+    await advance(65_000)
+    expect(kills.mock.calls).toEqual([[group(4242), 'SIGTERM']])
+    await codex.end(null)
+    await advance(60 * 60_000)
+    expect(kills).toHaveBeenCalledTimes(1)
+    expect(log).toEqual(['[account] codex status ended by Harness · pid 4242'])
+  })
+
+  it('Codex\'s that ends before then is never signalled', async () => {
+    const codex = fakeStart()
+    await ask('codex', codex)
+    await advance(5_000 + 59_999)
+    await codex.end(0)
+    await advance(60 * 60_000)
+    expect(kills).not.toHaveBeenCalled()
+    expect(log).toEqual([])
+  })
+
+  it('a group gone before its end is seen is no error', async () => {
+    kills.mockImplementation(() => { throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' }) })
+    const codex = fakeStart()
+    await ask('codex', codex)
+    await advance(70_000)
+    expect(kills).toHaveBeenCalledTimes(2)
+    await codex.end(null)
+    expect(log).toEqual(['[account] codex status ended by Harness · pid 4242'])
+  })
+
+  it('one Harness may not signal is left, and said as Claude\'s is', async () => {
+    kills.mockImplementation(() => { throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' }) })
+    const codex = fakeStart()
+    await ask('codex', codex)
+    await advance(65_000)
+    const lines = ['[account] codex status left running · pid 4242']
+    expect(log).toEqual(lines)
+    await advance(60 * 60_000)
+    expect(kills).toHaveBeenCalledTimes(1)
+    await codex.end(0)
+    expect(log).toEqual([...lines, '[account] codex status ended · pid 4242'])
   })
 
   it('one that ends 59 999 ms after its answer says nothing', async () => {
@@ -539,6 +612,7 @@ describe('the status command', () => {
     expect(vi.getTimerCount()).toBe(0)
     await advance(60_000)
     expect(log).toEqual([])
+    expect(kills).not.toHaveBeenCalled()
   })
 
   it('at most 4 unfinished an engine', async () => {
@@ -561,6 +635,37 @@ describe('the status command', () => {
     const another = fakeStart()
     expect((await ask('claude', another)).value).toBeNull()
     expect(another.starts).toEqual([])
+  })
+
+  it('four hung Codex runs hold its places until they are ended; then a fifth is asked, and answered', async () => {
+    const pids = [1, 2, 3, 4], four = pids.map(pid => fakeStart(pid))
+    for (const codex of four) await ask('codex', codex)
+    await advance(5_000)
+    const fifth = fakeStart(5)
+    expect((await ask('codex', fifth)).value).toBeNull()
+    expect(fifth.starts).toEqual([])
+    await advance(60_000)
+    expect(kills.mock.calls).toEqual(pids.map(pid => [group(pid), 'SIGTERM']))
+    await advance(5_000)
+    expect(kills.mock.calls.slice(4)).toEqual(pids.map(pid => [group(pid), 'SIGKILL']))
+    for (const codex of four) await codex.end(null)
+    expect(log).toEqual(pids.map(pid => `[account] codex status ended by Harness · pid ${pid}`))
+    const asked = await ask('codex', fifth)
+    expect(fifth.starts).toHaveLength(1)
+    await fifth.end(0)
+    expect(asked.value).toBe(true)
+  })
+
+  it('four hung Claude runs are never signalled, and hold its places', async () => {
+    const pids = [1, 2, 3, 4], four = pids.map(pid => fakeStart(pid))
+    for (const claude of four) await ask('claude', claude)
+    await four[0]!.say(YES)
+    await advance(5_000 + 60 * 60_000)
+    expect(kills).not.toHaveBeenCalled()
+    expect(log).toEqual(pids.map(pid => `[account] claude status left running · pid ${pid}`))
+    const fifth = fakeStart(5)
+    expect((await ask('claude', fifth)).value).toBeNull()
+    expect(fifth.starts).toEqual([])
   })
 
   it('each ask is its own process and its own answer', async () => {
@@ -588,5 +693,54 @@ describe('the status command', () => {
     await ask('codex', codex)
     await codex.end(0)
     expect([vi.getTimerCount(), started()]).toEqual([0, [true, false, true]])
+    // Hung, it is watched, and its KILL waits keeping nothing running either; its end takes that wait with it.
+    const hung = fakeStart()
+    await ask('codex', hung)
+    await advance(5_000 + 60_000)
+    expect([vi.getTimerCount(), started().slice(3)]).toEqual([1, [true, false, false]])
+    await hung.end(null)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  describe('a run Harness ended is told to its caller, which counts it (#5995)', () => {
+    /** As [ask], with what the caller is told of a run Harness ended. */
+    async function askTelling(engine: 'claude' | 'codex', fake: Fake, ended: () => void): Promise<void> {
+      const asking = account(engine, { home: home(), env: { PATH: home() }, lastUsed: false, start: fake.start, statusEndedByHarness: ended })
+      await Promise.race([fake.started, asking])
+    }
+
+    it('Codex\'s ended past its bound: told once, at its end, not at its signals', async () => {
+      const codex = fakeStart(), ended = vi.fn()
+      await askTelling('codex', codex, ended)
+      await advance(5_000 + 65_000)
+      expect(kills.mock.calls).toEqual([[group(4242), 'SIGTERM'], [group(4242), 'SIGKILL']])
+      expect(ended).not.toHaveBeenCalled()
+      await codex.end(null)
+      expect(ended).toHaveBeenCalledOnce()
+      expect(ended.mock.calls[0]).toEqual([])
+      await advance(60 * 60_000)
+      expect(ended).toHaveBeenCalledOnce()
+    })
+
+    it.each<[string, 'claude' | 'codex', (fake: Fake) => Promise<void>]>([
+      ['Codex\'s that answers and ends', 'codex', async (codex) => { await codex.end(0) }],
+      ['Codex\'s that ends just before its bound', 'codex', async (codex) => { await advance(5_000 + 59_999); await codex.end(0) }],
+      ['Codex\'s that Harness may not signal, left and ended later', 'codex', async (codex) => {
+        kills.mockImplementation(() => { throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' }) })
+        await advance(5_000 + 65_000)
+        await codex.end(0)
+      }],
+      ['Claude\'s, left and ended later', 'claude', async (claude) => {
+        await claude.say(YES)
+        await advance(60 * 60_000)
+        await claude.end(0)
+      }],
+    ])('%s: never told', async (_case, engine, runs) => {
+      const fake = fakeStart(), ended = vi.fn()
+      await askTelling(engine, fake, ended)
+      await runs(fake)
+      await advance(60 * 60_000)
+      expect(ended).not.toHaveBeenCalled()
+    })
   })
 })
