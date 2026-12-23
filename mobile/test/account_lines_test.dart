@@ -2,6 +2,9 @@
 /// test is desktop/test/account_lines_test.dart).
 library;
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/accounts/account_lines.dart';
 import 'package:harness_mobile/accounts/accounts_models.dart';
@@ -476,13 +479,22 @@ void main() {
     expect(notice(AccountEngine.claude), 'Claude Code hit its limit');
   });
 
-  test('an account id is the CLI\'s profile id: the Desktop\'s vector', () {
-    // desktop/test/usage_account_key_test.dart pins the same two.
-    expect(swarmProfileId('m', 'claude', 'default'), '71dc90339553114c');
-    expect(
-      swarmProfileId('m', 'codex', '/home/me/.codex-b'),
-      '77103ab28be2ebd0',
-    );
+  test('an account id is the CLI\'s: the shared vector', () {
+    // The CLI's profileId (claudeHomes.ts) and the Desktop's accountId read the same file.
+    final vectors =
+        jsonDecode(
+              File('../cli/src/engines/__fixtures__/account-id-vectors.json')
+                  .readAsStringSync(),
+            )['vectors']
+            as List;
+    expect(vectors, isNotEmpty);
+    for (final each in vectors.cast<Map<String, dynamic>>()) {
+      expect(
+        accountId(each['engine'] as String, each['pathOrDefault'] as String),
+        each['id'],
+        reason: '${each['engine']} ${each['pathOrDefault']}',
+      );
+    }
   });
   // A new agent's Account picker (#5952): the Desktop's words for an account nobody can pick, a pick gone bad, and a CLI
   // that can't offer one.

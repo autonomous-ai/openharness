@@ -28,6 +28,7 @@ import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, r
 import { answered, isNoAnswer, noAnswer } from './answered.js'
 import type { LabelledLimit } from './events.js'
 import { newest, untilOf } from './rules.js'
+import { copySetupRecord, dropSetupRecord } from './setupRecords.js'
 import {
   AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
 } from './shared.js'
@@ -75,7 +76,6 @@ type Unnumbered<T> = T extends unknown ? Omit<T, 'seq'> : never
 export type NewEvent = Unnumbered<KeptEvent>
 
 export interface StoreDeps extends DefaultsDeps {
-  machineId: string
   now(): number
 }
 
@@ -231,9 +231,12 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
   const held = (now: number) => state.kept().cooldowns.filter((each) => each.until > now)
   const limits = (now: number) => held(now).filter((each) => each.ended === undefined)
 
-  /** Every linked folder of [engine] looked at, and [adding]: the folder that path is, when it is there. Rejects while
-   *  their list can't be read, or System default's own folder or [adding] doesn't answer: what they are can't be told. */
-  async function look(draft: Accounts, engine: AccountEngine, adding?: string): Promise<Folder | undefined> {
+  /** Every linked folder of [engine] looked at, and [adding]: the folder that path is, when it is there. Each id that
+   *  changes is kept in [moves], old to new. Rejects while their list can't be read, or System default's own folder or
+   *  [adding] doesn't answer: what they are can't be told. */
+  async function look(
+    draft: Accounts, engine: AccountEngine, adding: string | undefined, moves: Map<string, string>,
+  ): Promise<Folder | undefined> {
     const paths = linkedFolders(engine)
     if (adding !== undefined) paths.add(adding)
     const silent = new Set<string>()
@@ -265,8 +268,9 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       const folder = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path)) ?? newFolder(engine, '')
       if (!draft.folders.includes(folder)) draft.folders.push(folder)
       const way = ways.find((each) => each.home === folder.home) ?? ways[0]
+      rekey(folder, profileId(engine, way.path), moves)
       Object.assign(folder, {
-        id: profileId(deps.machineId, engine, way.path), home: way.home, real, linked: true, there: true,
+        home: way.home, real, linked: true, there: true,
         made: harness !== null && isInside(harness.real, real),
       })
       if (adding !== undefined && ways.some((each) => each.home === adding)) delete folder.removed
@@ -278,16 +282,58 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     // A path that leads to another account's folder, or to System default's, is no account of its own.
     for (const { home: path } of seen) paths.delete(path)
     for (const folder of left) Object.assign(folder, { linked: paths.has(folder.home!), there: folder.there && silent.has(folder.home!) })
-    standard(draft, engine).id = profileId(deps.machineId, engine, 'default')
+    rekey(standard(draft, engine), profileId(engine, 'default'), moves)
     const added = seen.find((each) => each.home === adding)
     return added && (draft.folders.find((folder) => folder.engine === engine && folder.there && folder.real === added.real)
       ?? standard(draft, engine))
   }
 
+  /**
+   * What names an account by an id [moves] takes from it follows it: its setup record, then the switches and events in the
+   * state, then the old record goes. Run before accounts.json is saved with the new ids, which is what commits it: until
+   * then every look finds the old ids again and does what is left, each step done already a no-op. So a process that stops
+   * midway, or two that look at once, end as one that did it all, and a stop after that save leaves nothing behind.
+   *
+   * A step that fails is logged and left, and the ids move all the same: a failed look would fail again at every look,
+   * and the accounts would have no list. What is left costs little: an account whose record stays behind takes its files
+   * for its own (setup.ts), and a switch of the last day may not find its account. A record not copied is not dropped.
+   */
+  async function moved(moves: ReadonlyMap<string, string>): Promise<void> {
+    if (!moves.size) return
+    const left = new Set<string>()
+    for (const [from, to] of moves) {
+      await copySetupRecord(dataDir, from, to).catch((error: unknown) => {
+        left.add(from)
+        console.log(`[accounts] setup record not moved · ${errorKind(error)}`)
+      })
+    }
+    try {
+      const next = structuredClone(state.read())
+      const naming: { account?: string | null; from?: string; to?: string }[] = [...next.switches, ...next.events]
+      for (const each of naming) {
+        for (const field of ['account', 'from', 'to'] as const) {
+          const was = each[field]
+          if (was) each[field] = moves.get(was) ?? was
+        }
+      }
+      // Not through change(): this runs in one, and the store's one line of writes would wait for itself.
+      await state.save(next)
+    } catch (error) {
+      console.log(`[accounts] switches and events not moved · ${errorKind(error)}`)
+    }
+    for (const from of moves.keys()) {
+      if (left.has(from)) continue
+      await dropSetupRecord(dataDir, from).catch((error: unknown) => console.log(`[accounts] setup record not dropped · ${errorKind(error)}`))
+    }
+    console.log(`[accounts] account ids moved · ${moves.size}`)
+  }
+
   return {
     requireRead: () => { accounts.read() },
     look: () => change(accounts, async (draft) => {
-      for (const engine of ENGINES) await look(draft, engine).catch((error) => { if (!isNoAnswer(error)) throw error })
+      const moves = new Map<string, string>()
+      for (const engine of ENGINES) await look(draft, engine, undefined, moves).catch((error) => { if (!isNoAnswer(error)) throw error })
+      await moved(moves)
     }),
     list: (engine) => {
       const from = accounts.kept()
@@ -390,8 +436,10 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     }),
     add: async (engine, home) => {
       const id = await change(accounts, async (draft) => {
-        const folder = await look(draft, engine, home)
+        const moves = new Map<string, string>()
+        const folder = await look(draft, engine, home, moves)
         if (!folder) throw new Error('the folder to add is not there')
+        await moved(moves)
         return folder.id
       })
       return shown(accounts.kept().folders.find((folder) => folder.id === id)!)
@@ -614,6 +662,12 @@ const standard = (from: Accounts, engine: AccountEngine): Folder =>
 
 const isAdded = (folder: Folder): boolean => folder.home !== null && folder.linked && !folder.removed
 
+/** Gives [folder] the [id] it has now, and keeps the one it had in [moves]. One just made has none to move. */
+function rekey(folder: Folder, id: string, moves: Map<string, string>): void {
+  if (folder.id !== '' && folder.id !== id) moves.set(folder.id, id)
+  folder.id = id
+}
+
 const newFolder = (engine: AccountEngine, home: string | null): Folder =>
   ({ id: '', engine, home, real: '', made: false, key: null, linked: true, there: true })
 
@@ -733,7 +787,7 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
   const from: Accounts = {
     folders: [
       ...ENGINES.map((engine) => folders.find((folder) => folder.engine === engine && folder.home === null)
-        ?? { ...newFolder(engine, null), id: profileId(deps.machineId, engine, 'default') }),
+        ?? { ...newFolder(engine, null), id: profileId(engine, 'default') }),
       ...folders.filter((folder) => folder.home !== null),
     ],
     accounts: sharedFrom(value.accounts, ANY_TIME),

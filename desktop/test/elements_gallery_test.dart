@@ -2242,7 +2242,7 @@ class _SwitchAccountsOn implements ExperimentalSettingsTransport {
 }
 
 /// This computer's System default for Claude Code, by the id an agent with no folder of its own has too.
-final _ownAccount = swarmProfileId('m', 'claude', 'default');
+final _ownAccount = accountId('claude', 'default');
 
 /// A computer as its accounts service answers: made-up people, nobody's login.
 class _AccountsDaemon extends WsConn {

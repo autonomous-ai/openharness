@@ -19,6 +19,7 @@ import { shareHistory } from './claudeHistory.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
 import { asideOf, COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
+import { setupRecordFile } from './setupRecords.js'
 import type { Account, AccountEngine } from './types.js'
 
 /** What an engine has to bring. Every path is `/`-separated, from the engine's folder. */
@@ -125,7 +126,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
   const [real, realHome] = [await answered(source, () => realFolder(source)), await answered(home, () => realFolder(home))]
   if (real === null || realHome === null) return { changed: 0, left: 0 }
   const paths: SetupFolders = { source, real, home }
-  const recordFile = join(dataDir, 'accounts-setup', `${id}.json`)
+  const recordFile = setupRecordFile(dataDir, id)
   const record: SetupRecord = requireState(recordFile, parseRecord, 'cache') ?? { files: new Map(), merged: new Map() }
   const left = new Map<string, number>()
   let changed = 0

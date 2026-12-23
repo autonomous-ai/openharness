@@ -1,3 +1,5 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyPorts, MODELS_FALLBACKS, type ModelsPort } from '../core/api.js'
@@ -858,8 +860,7 @@ describe('the models service', () => {
 
       it('codex_profiles_list: the folders this machine lists, with the ones the asker has seen; a failed scan is said', async () => {
         const { ask } = setup()
-        const { core } = setup()
-        const id = (path: string) => profileId(core.daemon.machineId(), 'codex', path)
+        const id = (path: string) => profileId('codex', path)
         expect(await ask('codex_profiles_list', { observedPaths: ['/home/me/.codex-work', 7] })).toEqual({ profiles: [{ path: '/home/me/.codex-work', label: 'Codex', id: id('/home/me/.codex-work') }] })
         // The default Codex home answers with the one id of the default account, marked default.
         expect(await ask('codex_profiles_list', { observedPaths: ['/home/me/.codex'] })).toEqual({ profiles: [{ path: '/home/me/.codex', label: 'Codex', id: id('default'), default: true }] })
@@ -888,20 +889,40 @@ describe('the models service', () => {
         }
       })
 
-      it('claude_profiles_list: the folders this machine lists under its own machine id; a failed scan is said', async () => {
-        const { ask, core } = setup()
+      it('claude_profiles_list: the folders this machine lists; a failed scan is said', async () => {
+        const { ask } = setup()
         expect(await ask('claude_profiles_list', { observedPaths: ['/home/me/.claude-work', 7] })).toEqual({ profiles: [{ id: 'p', path: '/home/me/.claude-work', label: 'Claude' }] })
-        expect(listClaudeProfiles).toHaveBeenLastCalledWith(['/home/me/.claude-work'], { machineId: core.daemon.machineId() })
+        expect(listClaudeProfiles).toHaveBeenLastCalledWith(['/home/me/.claude-work'])
         expect(await ask('claude_profiles_list')).toEqual({ profiles: [] })
         vi.mocked(listClaudeProfiles).mockImplementationOnce(() => { throw new Error('unreadable') })
         expect(await ask('claude_profiles_list')).toEqual({ error: 'CLAUDE_PROFILES_FAILED' })
       })
 
       it('claude_profile_link: links the folder and answers the profile, or why not', async () => {
-        const { ask, core } = setup()
+        const { ask } = setup()
         expect(await ask('claude_profile_link', { path: '/home/me/.claude-work' })).toEqual({ profile: { id: 'p', path: '/home/me/.claude-work', label: 'Linked' } })
         expect(await ask('claude_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
-        expect(linkClaudeProfile).toHaveBeenLastCalledWith('', core.daemon.machineId())
+        expect(linkClaudeProfile).toHaveBeenLastCalledWith('')
+      })
+
+      // The apps compute these ids from the folders with no machine id; the core's process has one (#5962).
+      it.each(['machine-1', ''])('claude_profiles_list and codex_profiles_list answer one id per folder whatever machine id the core has (%j)', async (machineId) => {
+        const actual = await vi.importActual<typeof import('../lib/claudeHomes.js')>('../lib/claudeHomes.js')
+        const home = realpathSync(mkdtempSync(join(tmpdir(), 'models-profiles-')))
+        try {
+          const work = join(home, '.claude-work')
+          mkdirSync(work)
+          vi.mocked(listClaudeProfiles).mockImplementationOnce((observed, options) => actual.listClaudeProfiles(observed, { ...options, home, environment: {} }))
+          const { ask } = setup([], { daemon: { machineId: () => machineId } })
+          expect(await ask('claude_profiles_list', { observedPaths: [work] })).toEqual({ profiles: [
+            expect.objectContaining({ id: '94f419e212902b56', default: true }), expect.objectContaining({ id: profileId('claude', work), path: work }),
+          ] })
+          expect(await ask('codex_profiles_list', { observedPaths: ['/home/me/.codex', '/home/me/.codex-a'] })).toEqual({ profiles: [
+            expect.objectContaining({ id: '23e25eed06d3e1ee', default: true }), expect.objectContaining({ id: '797d17df460c5c61', path: '/home/me/.codex-a' }),
+          ] })
+        } finally {
+          rmSync(home, { recursive: true, force: true })
+        }
       })
     })
   })

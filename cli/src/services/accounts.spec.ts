@@ -150,7 +150,7 @@ const link = (name: string): void => {
     mkdirSync(join(home, '.claude', part), { recursive: true })
     symlinkSync(join(home, '.claude', part), join(made, part), 'junction')
   }
-  linkClaudeProfile(made, '')
+  linkClaudeProfile(made)
 }
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
@@ -273,10 +273,10 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
         return people[nameOf(account)] ?? { state: 'out' }
       } },
       door: {
-        link: async (_engine, path) => { linkClaudeProfile(path, machineId); return { path } },
+        link: async (_engine, path) => { linkClaudeProfile(path); return { path } },
         usage: async (_engine, id, asked) => {
           usageAsked.push([id, asked])
-          return usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null
+          return usage[Object.keys(usage).find((name) => idOf(name) === id) ?? ''] ?? null
         },
         endSignIn: async () => {},
         signInStands: async () => stands,
@@ -301,8 +301,8 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
     tell: (event) => { serving.run(mine, () => { tell(event) }) }, published,
   }
 }
-const idOf = (name: string, machineId = ''): string => name.endsWith(' default')
-  ? profileId(machineId, name.split(' ')[0] as AccountEngine, 'default') : profileId(machineId, 'claude', join(places(), name))
+const idOf = (name: string): string => name.endsWith(' default')
+  ? profileId(name.split(' ')[0] as AccountEngine, 'default') : profileId('claude', join(places(), name))
 const claude = (list: Json): Json => list.engines[0]
 const list = async (service: Service, payload: Json = {}): Promise<Json> => claude(await service.ask('accounts_list', payload))
 const rows = (engine: Json, ...fields: string[]) => engine.accounts.map((row: Json) => fields.map((field) => row[field]))
@@ -330,9 +330,10 @@ describe('the list', () => {
     }] })
   })
 
-  it("names the accounts by the core's own machine id, as usage_read knows them", async () => {
+  // The apps name System default by this id with no machine id; the core's process has one (#5962).
+  it.each(['machine-1', ''])('accounts_list names System default by 94f419e212902b56 whatever machine id the core has (%j)', async (machineId) => {
     link('work')
-    expect(rows(await list(started({}, 'windows-1')), 'id')).toEqual([[idOf('claude default', 'windows-1')], [idOf('work', 'windows-1')]])
+    expect(rows(await list(started({}, machineId)), 'id')).toEqual([['94f419e212902b56'], [profileId('claude', join(places(), 'work'))]])
   })
 
   it("takes no reading for an account's that is another's", async () => {
@@ -1090,7 +1091,7 @@ describe('an account', () => {
       expect(await isAnothers()!(folder!)).toBe(refused)
       // Forgotten, as a store read afresh says.
       const known = async (): Promise<boolean> => {
-        const fresh = createAccountStore(join(root, 'data'), { machineId: '', now: Date.now, home, env: async () => ({}) })
+        const fresh = createAccountStore(join(root, 'data'), { now: Date.now, home, env: async () => ({}) })
         await fresh.look()
         return fresh.list('claude').some((each) => each.id === id)
       }
@@ -1236,7 +1237,7 @@ describe('an account removed, with agents on it', () => {
   const CLAUDE_ID = '00000000-0000-4000-8000-000000000001', CODEX_ID = '01a20001-1111-7222-8333-444455556666'
   const ROLLOUT = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`
   const codexPlaces = (): string => harnessPath('codex-profiles', home)
-  const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('', 'codex', join(codexPlaces(), name))
+  const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('codex', join(codexPlaces(), name))
   /** A Codex account as this release makes one. */
   const codexAccount = (name: string): string => {
     const path = join(codexPlaces(), name)
@@ -2796,7 +2797,7 @@ describe('an agent that stops at its limit', () => {
       const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
       writeFileSync(path, '')
       begin({ door: door({
-        link: async (_engine, path) => { linkClaudeProfile(path, ''); return { path } }, endSignIn: async () => { begun(); await gone },
+        link: async (_engine, path) => { linkClaudeProfile(path); return { path } }, endSignIn: async () => { begun(); await gone },
       }) })
       service.tell({ kind: 'running', session: agent })
       const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
@@ -4100,7 +4101,7 @@ describe('a new agent on an account by its label', () => {
     let begun!: () => void, go!: () => void
     const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
     const service = started({ door: {
-      ...CORE, link: async (_engine, path) => { linkClaudeProfile(path, ''); return { path } }, usage: async () => null, endSignIn: async () => { begun(); await gone }, signInStands: async () => 'none',
+      ...CORE, link: async (_engine, path) => { linkClaudeProfile(path); return { path } }, usage: async () => null, endSignIn: async () => { begun(); await gone }, signInStands: async () => 'none',
     } })
     const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
     people[basename(account.home)] = signedIn(X)
