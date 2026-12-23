@@ -1391,6 +1391,21 @@ describe('a removed folder linked again by hand (#5896)', () => {
       for (const each of ENGINES) expect([...linkedFolders(each)]).toEqual([])
     })
 
+    // A look that can't read the mark goes by what was known (#6013), which the link has changed. Windows wants a right to make
+    // a link to a file.
+    it.skipIf(process.platform === 'win32').each(['nobody signed in to', 'whose login another has'])(
+      'one being added, %s: left whole, also when its mark can not be read after the link', async (which) => {
+        const answer = await folders().make(engine, 'made-1') as { account: Account & { home: string } }, { id, home: folder } = answer.account
+        writeFileSync(join(folder, 'notes.md'), 'Mine.')
+        const service = folders()
+        expect(await byHand(service, engine, folder)).toEqual(linkedOk(engine))
+        symlinkSync(ADDING, join(folder, ADDING))
+        if (which === 'nobody signed in to') await service.takeUnused(id, [])
+        else await service.takeTwin(id)
+        expect([existsSync(join(folder, 'notes.md')), listed(engine, folder), added(engine)])
+          .toEqual([true, true, [expect.not.objectContaining({ adding: true })]])
+      }, SLOW)
+
     it('a folder inside a removed one is refused, also by a link to it; inside one of the person\'s it is linked', async () => {
       const account = await cutShort(engine), inner = join(account.home, 'skills', 'mine'), way = join(root, 'another-way')
       putBack(account.home, engine)

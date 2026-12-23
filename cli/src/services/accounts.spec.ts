@@ -1333,6 +1333,34 @@ describe('an account', () => {
       })
     })
 
+    // Removed, it can be added again; back in the list, as its place has another folder now, it is an account as any (#5896).
+    it('a removed account is not one that has its login; one back in the list since its mark went is', async () => {
+      const at = join(harnessPath('claude-profiles', home), '1'), before = createAccountStore(join(root, 'data'), { now: Date.now, home, env: async () => ({}) })
+      mkdirSync(at, { recursive: true })
+      await linkClaudeProfile(at)
+      const { id } = await before.add('claude', at)
+      await before.setKey(id, X)
+      await before.remove(id)
+      people = { 1: signedIn(X), 2: signedIn(X), 3: signedIn(X) }
+      // The start waits here to finish it, and it is marked meanwhile.
+      let isAsked = false, go = (): void => {}
+      const gate = new Promise<void>((resolve) => { go = resolve })
+      const service = started({ rows: async () => { isAsked = true; await gate; return [] } })
+      await vi.waitFor(() => expect(isAsked).toBe(true), { timeout: 10_000 })
+      const again = await adds(service)
+      expect(await isRefused(again.home!)).toBe(false)
+      renameSync(at, join(root, 'was'))
+      mkdirSync(at)
+      go()
+      await vi.waitFor(() => expect(logged).toContain('[accounts] claude old removal dropped · another folder may be at its path'), { timeout: 10_000 })
+      const third = await adds(service, 'c2')
+      rmSync(third.home!, { recursive: true })
+      asked = []
+      expect(await isRefused(third.home!)).toBe(true)
+      // The one kept is never taken away by the other's return.
+      await vi.waitFor(async () => expect(rows(await list(service), 'id', 'state')).toEqual([[idOf('claude default'), 'out'], [again.id, 'in'], [id, 'in']]))
+    })
+
     it('a sign-in in a folder no account being added has is never refused', async () => {
       await link('work')
       people = { work: signedIn(X) }
