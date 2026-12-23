@@ -1285,7 +1285,7 @@ async function workOf(t: Target): Promise<Work> {
   } }
 }
 
-/** `show --work` as a line, then the pull request's address. */
+/** `show --work` as a line, then the pull request's address: its machine's words, each line one line (`shownOneLine`). */
 function workLines(work: Work): string[] {
   const branch = `branch: ${shownOneLine(work.branch ?? '-')}`
   const pr = work.pullRequest
@@ -1293,7 +1293,7 @@ function workLines(work: Work): string[] {
   if (pr === 'unavailable') return [`${branch} · its pull request could not be read on its machine`]
   const changed = pr.files === undefined ? '' : `: ${pr.files} file${pr.files === 1 ? '' : 's'}, +${pr.additions} -${pr.deletions}, checks ${pr.ci}`
     + (pr.checks?.total ? ` (${pr.checks.passed} of ${pr.checks.total})` : '')
-  return [`${branch} · PR #${pr.number} (${pr.state})${changed}`, pr.url]
+  return [shownOneLine(`${branch} · PR #${pr.number} (${pr.state})${changed}`), shownOneLine(pr.url)]
 }
 
 /** How much of the words a `Told` line keeps to know the turn they asked (ledger.ts `Told`). */
