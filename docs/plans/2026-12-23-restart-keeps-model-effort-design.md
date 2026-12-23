@@ -89,9 +89,14 @@ Always explicit, on both engines, so Codex's provider flag no longer decides the
    taken at its word.
 
 **Known limits**
-- The return from a grid to the agent's own login asks nothing, as every swap onto or off a grid (`askRunning`: a
-  retarget always has a grid on one side). It comes back on the model remembered from before the grid and the launch's
-  own effort, as before #6038.
+- The grid feature is unmaintained. The move from a grid back to the agent's own login asks nothing, as every swap onto
+  or off a grid, and comes back on the model remembered from before the grid, as before #6038.
+- A restart after that move and before the first turn on the own login does ask. The conversation's last record is
+  then still the grid's, so the answer can carry the grid's model in place of the remembered one:
+  - Codex: `-m <the grid's model>`.
+  - Claude Code: only for a grid model in Claude Code's own shape. Any other shape keeps the launch's `--model` (note 8).
+  No row says when the agent came home. Telling it would take a new stored field, and none is added for an unmaintained
+  path (Builder07's review, the leader's call).
 
 **Where it lives.** The engine reads its own file in its worker, beside its runtime profile reader
 (`engines/<engine>/`), and answers through the existing worker transport, with finished launch arguments where that
