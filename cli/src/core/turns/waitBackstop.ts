@@ -84,5 +84,11 @@ export function createWaitBackstop({ streams, bySession, captureTerminal, drain,
     watches.set(sessionId, watch)
     next(sessionId, watch)
   }
-  return { clearWaitWatch, armWaitWatch }
+  /**
+   * The engine said it still waits and no real Stop came since: its work goes on with nothing in the transcript, as a
+   * lead's subagents do (core/turns/activity.ts `atWork`). Without it the open turn read `unknown` 30 s into a wait,
+   * as agy's pane shows nothing busy then (measured in the real run, #6051).
+   */
+  const waits = (sessionId: string): boolean => watches.has(sessionId)
+  return { clearWaitWatch, armWaitWatch, waits }
 }

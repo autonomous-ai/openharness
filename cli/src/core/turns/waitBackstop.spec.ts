@@ -98,6 +98,23 @@ describe('the wait backstop: a turn whose engine said it still waits', () => {
     expect(deps.captureTerminal).toHaveBeenCalledTimes(7 * 36)
   })
 
+  it('says the work goes on from the waiting Stop until a real Stop, or its own close', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { deps, backstop } = setup({ captureTerminal: vi.fn(async () => RUNS) })
+    expect(backstop.waits('s1')).toBe(false)
+    backstop.armWaitWatch('s1', WATCH)
+    expect(backstop.waits('s1')).toBe(true)
+    await vi.advanceTimersByTimeAsync(5 * MIN)
+    expect(backstop.waits('s1')).toBe(true)
+    backstop.clearWaitWatch('s1')
+    expect(backstop.waits('s1')).toBe(false)
+    vi.mocked(deps.captureTerminal).mockResolvedValue(IDLE)
+    backstop.armWaitWatch('s1', WATCH)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(deps.emit).toHaveBeenCalledOnce()
+    expect(backstop.waits('s1')).toBe(false)
+  })
+
   it('leaves alone a turn that closed, a session that is gone, and a turn the drain closed', async () => {
     const closed = setup()
     closed.normalizer.turnOpen = false

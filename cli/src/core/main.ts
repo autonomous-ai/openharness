@@ -1354,6 +1354,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // What the engines' hooks say of each session's turn (core/turns/turnHooks.ts), built further down.
   let turnHooksRef: TurnHooks | undefined
+  // The wait watch, made below: a Stop that said the engine still waits is work going on (core/turns/waitBackstop.ts).
+  let waitBackstopRef: { waits: (sessionId: string) => boolean } | undefined
   // Each session's engine state, in one table (core/transcripts/normalizers.ts).
   const normalizers = createSessionNormalizers(otherStreams, { held: id => turnHooksRef?.held(id) ?? false,
     closed: id => turnHooksRef?.closed(id), forget: id => turnHooksRef?.forget(id) })
@@ -1378,7 +1380,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     drain: (sessionId) => watcher.pollSession(sessionId),
     nativeActivity: (session) => nativeControls.activity(session),
     withheld: (sessionId) => turnHooksRef?.withheld(sessionId) ?? false,
-    atWork: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
+    atWork: (sessionId) => (turnHooksRef?.atWork(sessionId) ?? false) || (waitBackstopRef?.waits(sessionId) ?? false),
     // Declared further down: read when a claim starts, never now.
     claimed: (sessionId) => turnBeats.watchClaim(sessionId),
   })
@@ -1549,6 +1551,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     drain: (sessionId) => watcher.pollSession(sessionId),
     emit: (sessionId, events) => emitSessionEvents(sessionId, events),
   })
+  waitBackstopRef = waitBackstop
   const clearWaitWatch = waitBackstop.clearWaitWatch
   const armWaitWatch = waitBackstop.armWaitWatch
 
