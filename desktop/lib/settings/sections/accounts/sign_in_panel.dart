@@ -88,10 +88,11 @@ class _SignInPanelState extends State<SignInPanel> {
     null => 'Add $_engine account · ${widget.machineName}',
   };
 
-  static const _removed = 'ACCOUNT_NOT_FOUND';
+  static const _removed = 'ACCOUNT_NOT_FOUND', _alreadyAdded = 'ALREADY_ADDED';
 
   String _failureLine(String failure) => switch (failure) {
     _removed => kAccountRemoved,
+    _alreadyAdded => kAccountAlreadyAdded,
     'NOT_ANSWERING' => switch (widget.accountName) {
       final name? => notAnsweringLine(name),
       null => kNotAnswering,
@@ -164,8 +165,10 @@ class _SignInPanelState extends State<SignInPanel> {
                     _ => 'Cancel',
                   }),
                 ),
-                // One that was removed can't be signed in to again.
-                if (step == SignInStep.failed && _signIn.failure != _removed)
+                // One that was removed can't be signed in to again, nor one taken away as already added.
+                if (step == SignInStep.failed &&
+                    _signIn.failure != _removed &&
+                    _signIn.failure != _alreadyAdded)
                   FilledButton(
                     onPressed: () => unawaited(_signIn.start()),
                     child: const Text('Try again'),

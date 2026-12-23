@@ -186,12 +186,12 @@ it('keeps a report naming account add, sign-in and remove counters (#5944)', asy
   // drops these from a report.
   const ends = {
     add: ['ok', 'too_many', 'failed'],
-    sign_in: ['done', 'failed', 'refused', 'expired', 'cancelled', 'not_started'],
+    sign_in: ['done', 'failed', 'refused', 'expired', 'cancelled', 'not_started', 'already_added'],
     remove: ['ok', 'in_use', 'failed'],
   }
   const names = Object.entries(ends).flatMap(([action, its]) => ['claude', 'codex'].flatMap(engine =>
     its.map(end => `account_${action}_${engine}_${end}`)))
-  expect(names).toHaveLength(24)
+  expect(names).toHaveLength(26)
   expect([...PRODUCT_USAGE_ACCOUNT_CHANGE_METRICS]).toEqual(names)
   const counters = Object.fromEntries(names.map(name => [name, 1]))
   expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
