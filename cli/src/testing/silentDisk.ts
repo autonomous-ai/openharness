@@ -9,9 +9,9 @@ import { readlinkSync } from 'node:fs'
 import { join, parse, resolve, sep } from 'node:path'
 import type * as FsPromises from 'node:fs/promises'
 
-const ASKS = ['lstat', 'open', 'readdir', 'readlink', 'realpath', 'rename', 'stat', 'symlink', 'unlink'] as const
+const ASKS = ['lstat', 'open', 'readdir', 'readlink', 'realpath', 'rename', 'rm', 'stat', 'symlink', 'unlink'] as const
 /** These ask for a link, and not for what it leads to. */
-const OF_THE_LINK = new Set<string>(['lstat', 'readlink', 'rename', 'symlink', 'unlink'])
+const OF_THE_LINK = new Set<string>(['lstat', 'readlink', 'rename', 'rm', 'symlink', 'unlink'])
 
 /** A volume of another computer, as this system names one. Nothing is there. */
 export const VOLUME = process.platform === 'win32' ? '\\\\computer.invalid\\share' : '/Volumes/computer.invalid'

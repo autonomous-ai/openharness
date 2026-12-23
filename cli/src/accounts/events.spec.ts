@@ -66,7 +66,7 @@ beforeEach(async () => {
   people = { default: signedIn(W), work: signedIn(X), spare: signedIn(Y) }
   windows = { default: [read(100)], work: [read(100)], spare: [read(10)] }
   disk.silent = ''; queued.clear()
-  for (const name of ['work', 'spare']) linkClaudeProfile(folder(name))
+  for (const name of ['work', 'spare']) await linkClaudeProfile(folder(name))
   await begin()
   await store.rename(id('work'), 'Work')
 })
