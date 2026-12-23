@@ -429,6 +429,16 @@ describe('a low pane, where the dialog\'s own top is cut', () => {
     expect(asked(fixture('permission-status-line-80x30'))).toMatchObject({ command: 'echo hi', whole: false })
   })
 
+  it('under the keys of an older dialog it is not known whole', () => {
+    expect(asked(fixture('permission-80x30')).whole).toBe(true)
+    expect(asked(['  ↑/↓ Navigate · tab Amend', '', fixture('permission-80x30')].join('\n')).whole).toBe(false)
+  })
+
+  it('a row as wide as agy\'s rule, and not one, is no start', () => {
+    const rows = fixture('permission-80x30').split('\n').map((line) => /─{8}/.test(line) ? line.replace(/─/g, '=') : line)
+    expect(asked(rows.join('\n')).whole).toBe(false)
+  })
+
   it('a rule without agy\'s title over it is not agy\'s', () => {
     noYes(cut(['words', '─'.repeat(80), '', `\u001b[1m${COLOUR}Requesting permission for:`, `\u001b[0m${COLOUR}   git status`, ''], /^Run this command/))
   })
