@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+  existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -2055,6 +2055,19 @@ describe('an account removed', () => {
     expect([listed(engine, account.home), listed(engine, other.home), store.removedFolders()]).toEqual([false, true, []])
     expect([existsSync(setupRecord(account)), existsSync(setupRecord(other))]).toEqual([false, true])
     expect(logged.at(-1)).toBe(`[accounts] ${engine} folder removed · unlinked ${links} · kept 0`)
+  }, SLOW)
+
+  // As on Windows, where the setup links the prompts so (claudeHistory.ts).
+  it('claude, its history.jsonl a hard link to that of a System default that moved since: deleted, that file as it was', async () => {
+    const account = await made('claude'), shared = join(home, '.claude', 'history.jsonl'), own = join(account.home, 'history.jsonl')
+    mkdirSync(dirname(shared), { recursive: true })
+    writeFileSync(shared, '{"display":"hi"}\n')
+    rmSync(own, { force: true })
+    linkSync(shared, own)
+    launch.CLAUDE_CONFIG_DIR = join(root, 'moved')
+    expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+    expect([existsSync(account.home), readFileSync(shared, 'utf8')]).toEqual([false, '{"display":"hi"}\n'])
+    expect(logged.at(-1)).toMatch(/^\[accounts\] claude folder removed · unlinked \d+ · kept 0$/)
   }, SLOW)
 
   // A removed account's folder number is never given again: the account made next has another path, so another id, and a

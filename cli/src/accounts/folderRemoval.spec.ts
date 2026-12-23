@@ -114,6 +114,25 @@ describe('removeFolder', () => {
     expect(readFileSync(join(sd, 'history.jsonl'), 'utf8')).toBe('{"display":"new"}\n')
   })
 
+  // The last of them has the prompts' only name, once System default's own went.
+  it('a history.jsonl two accounts share: the first goes with its folder, the last one stays', async () => {
+    const other = join(profiles, '2')
+    put(join(home, 'history.jsonl'), '{"display":"hi"}\n')
+    mkdirSync(other)
+    linkSync(join(home, 'history.jsonl'), join(other, 'history.jsonl'))
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 0 })
+    expect(gone(home)).toBe(true)
+    expect(await removeFolder('claude', other, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect(tree(other)).toEqual({ 'history.jsonl': '{"display":"hi"}\n' })
+  })
+
+  it('a history.jsonl whose other name is one that waits beside it: that one stays', async () => {
+    put(join(home, 'history.jsonl'), '{"display":"hi"}\n')
+    linkSync(join(home, 'history.jsonl'), join(home, 'history.jsonl.harness-merge'))
+    expect(await removeFolder('claude', home, sd)).toEqual({ unlinked: 0, kept: 1 })
+    expect(tree(home)).toEqual({ 'history.jsonl.harness-merge': '{"display":"hi"}\n' })
+  })
+
   // A disk with no file ids gives every file 0: the account's own prompts would look like System default's.
   it("on a disk with no file ids, the account's history.jsonl stays", async () => {
     systemDefault()
