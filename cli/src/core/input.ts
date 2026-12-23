@@ -315,7 +315,11 @@ export function sessionInputDeps(
       device()?.delivery(event)
       deliveries.settled(event)
     },
-    beforeTeamWrite: async (session) => (await readTeamHold(deps, session)).hold,
+    beforeTeamWrite: async (session) => {
+      const { hold } = await readTeamHold(deps, session)
+      // A teammate's own words, left there by a Stop, are no draft: its write sends them first, or reads the draft they became.
+      return hold === 'team_waiting_draft' && left.hasBack(session.agentId) ? null : hold
+    },
     validateRuntime: validateTerminal,
     // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
     // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
@@ -338,6 +342,7 @@ export function sessionInputDeps(
       has: (agentId) => left.has(agentId),
       keep: (agentId, text) => left.keep(agentId, text),
       stop: (agentId) => left.stop(agentId),
+      back: (session, texts) => left.back(session, texts),
       turnStarted: (agentId, prompt) => left.turnStarted(agentId, prompt),
       stopped: (agentId) => left.stopped(agentId),
       entered: (agentId) => left.entered(agentId),

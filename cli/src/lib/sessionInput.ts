@@ -190,6 +190,11 @@ interface InputState {
   /** The last write asked for, a delivery's checks before its first included. `stopped`: a Stop that began since has pressed its
    *  key, so nothing awaits what it typed. A write that began after the Stop did is another one, however late the key goes in. */
   attempt?: { stopped?: true }
+  /** The teammates' words typed since a message last found no turn open, that one's included, whose turn was not seen to begin:
+   *  a Stop may put them back in the box ([interrupt]). The last MAX_QUEUE_ITEMS. */
+  teamUnread: string[]
+  /** The agent's record as the last of them was typed: another process has another box. */
+  teamSession?: RegisteredSession
   turnOpen: boolean
   awaitingFingerprint: string | null
   awaitingContent: string | null
@@ -281,6 +286,7 @@ export interface SessionInputDeps {
     has: (agentId: string) => boolean
     keep: (agentId: string, text: string) => void
     stop: (agentId: string) => void
+    back: (session: RegisteredSession, texts: readonly string[]) => void
     turnStarted: (agentId: string, prompt: string) => Promise<void>
     stopped: (agentId: string) => boolean
     entered: (agentId: string) => boolean
@@ -324,6 +330,11 @@ export interface SessionInputDeps {
 function heldBack(delivery: boolean | TerminalActionResult): MessageHold | null {
   return typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.dispatch === 'not_started'
     && isMessageHold(delivery.reason) ? delivery.reason : null
+}
+
+/** Whether a write typed its message, or perhaps did, its Enter in or not. */
+function wasTyped(delivery: boolean | TerminalActionResult): boolean {
+  return typeof delivery === 'boolean' ? delivery : delivery.state === 'succeeded' || delivery.dispatch === 'possibly_executed'
 }
 
 /**
@@ -618,7 +629,8 @@ export class SessionInputController {
     console.warn(`[inject] ${sid(sessionId)} typed, its Enter waits · engine=${session.engine} · ${withheld}`)
     const tell = (text: string): void => { if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, text) }
     const token = {}
-    if (!left.stopped(session.agentId)) {
+    // A teammate's is no longer kept as stopped once the key is in ([teamBack]), but it goes with the next message, not here.
+    if (!state.attempt?.stopped && !left.stopped(session.agentId)) {
       state.typedHeld = token
       this.delivery(sessionId, deliveryId, 'queued', 'enter_withheld')
       tell(messageWaitsText(session.engine, withheld))
@@ -729,6 +741,7 @@ export class SessionInputController {
     let value = this.states.get(sessionId)
     if (!value) {
       value = {
+        teamUnread: [],
         turnOpen: false,
         awaitingFingerprint: null,
         awaitingContent: null,
@@ -1095,6 +1108,7 @@ export class SessionInputController {
     void this.clearCursorEcho(sessionId, userMessage)
     // Words left in the box that this turn may be of: not while a later message awaits its own, which may read the same.
     if (session && !state.awaitingFingerprint) void this.deps.left?.turnStarted(session.agentId, userMessage)
+    if (session && state.teamUnread.length) void this.teamRead(session, state, userMessage)
     if (state.awaitingFingerprint) {
       const warn = () => console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
       const expected = state.awaitingFingerprint
@@ -1122,6 +1136,25 @@ export class SessionInputController {
   private async echoes(session: RegisteredSession, recorded: string, expected: string): Promise<boolean> {
     const span = await this.deps.submission.echo(session, recorded).catch(() => null)
     return !!span && fingerprint(recorded.slice(span.start, span.end)) === expected
+  }
+
+  /** A turn began with [prompt]: a teammate's words it is of were read, and so were those before them. Some engines read all
+   *  that waits as one prompt, joined by a newline. */
+  private async teamRead(session: RegisteredSession, state: InputState, prompt: string): Promise<void> {
+    const read = (text: string): boolean => {
+      const is = fingerprint(text)
+      const last = state.teamUnread.findIndex((own, i) => is === fingerprint(own) || is === fingerprint(state.teamUnread.slice(0, i + 1).join('\n')))
+      state.teamUnread = state.teamUnread.slice(last + 1)
+      return last >= 0
+    }
+    if (read(prompt)) return
+    const span = await this.deps.submission.echo(session, prompt).catch(() => null)
+    if (span) read(prompt.slice(span.start, span.end))
+  }
+
+  /** A Stop's key is in: what a teammate typed and was not seen read may be in the box, for the next message to send first. */
+  private teamBack(state: InputState): void {
+    if (state.teamSession && state.teamUnread.length) this.deps.left?.back(state.teamSession, state.teamUnread)
   }
 
   /**
@@ -1228,6 +1261,7 @@ export class SessionInputController {
       const result = await this.deps.sendKey(session.agentId, 'C-c')
       if (attempt) attempt.stopped = true
       this.interrupted(sessionId, state)
+      if (this.states.get(sessionId) === state) this.teamBack(state)
       return typeof result === 'boolean' ? result : result.dispatch === 'executed'
     } finally { release() }
   }
@@ -1275,6 +1309,7 @@ export class SessionInputController {
     if (!state) return
     if (state.firstTask) { this.forget(sessionId); return }
     this.keepGivenUp(sessionId, state)
+    state.teamUnread = []
     this.onTurnEnded(sessionId)
   }
 
@@ -1372,9 +1407,7 @@ export class SessionInputController {
     const delivery = !enterWithheldReason(written) ? written : await this.finishTyped(sessionId, state, session, written, current, undefined, receipt,
       () => { state.observedStart = undefined })
     if (delivery === null) return
-    const accepted = typeof delivery === 'boolean'
-      ? delivery
-      : delivery.state === 'succeeded' || delivery.dispatch === 'possibly_executed'
+    const accepted = wasTyped(delivery)
     if (!current()) { gone(accepted ? 'ambiguous' : 'agent_gone'); return }
     if (gaveWay(delivery)) { this.putBack(state, { content, receipt, firstPaste }); return }
     if (typeof delivery !== 'boolean' && delivery.state === 'failed' && delivery.dispatch === 'not_started' && delivery.reason === 'held') {
@@ -1413,6 +1446,8 @@ export class SessionInputController {
       return
     }
     console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
+    // Nothing typed before it waits in the engine's queue.
+    if (!state.turnOpen) state.teamUnread = []
     // A Stop since its Enter: it is over, and the check below would press Enter again on words the engine put back in its box.
     if (state.attempt?.stopped) { receipt?.('cancelled'); return }
     // The one typed before it, never refused, was taken as the message before this one.
@@ -1510,6 +1545,15 @@ export class SessionInputController {
           : this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content),
       () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste,
       !this.typesWhileBusy(session.engine), () => { if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageBehindText(session.engine)) })
+      if (wasTyped(written) && this.states.get(sessionId) === state) {
+        if (!intoRunningTurn && !state.turnOpen) state.teamUnread = []
+        if (deliveryId.startsWith('team:') && this.typesWhileBusy(session.engine)) {
+          state.teamUnread = [...state.teamUnread, content].slice(-MAX_QUEUE_ITEMS)
+          state.teamSession = structuredClone(session)
+          // Its key went in first, with this one not among those told of then.
+          if (state.attempt?.stopped) this.teamBack(state)
+        }
+      }
       // One that waited for its Enter is typed into the turn running by then, not the one it was pasted in.
       const delivery = !enterWithheldReason(written) ? written : await this.finishTyped(sessionId, state, session, written,
         () => !state.cancelled && this.states.get(sessionId) === state, deliveryId, receipt,
@@ -1565,10 +1609,7 @@ export class SessionInputController {
         this.paneNeverReady(sessionId, session)
         return
       }
-      const accepted = typeof delivery === 'boolean'
-        ? delivery
-        : delivery.state === 'succeeded' || delivery.dispatch === 'possibly_executed'
-      if (!accepted) {
+      if (!wasTyped(delivery)) {
         console.warn(`[inject] ${sid(sessionId)} paste failed · engine=${session.engine} · target=${session.agentId}`)
         this.finishDelivery(sessionId, state, 'rejected', 'paste_failed')
         this.deps.onError(sessionId, 'The message could not be delivered to the agent.')

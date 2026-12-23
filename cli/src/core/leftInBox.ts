@@ -1,8 +1,9 @@
 /**
- * The words Harness typed into an agent's box without their Enter, or whose Enter was never seen taken (#5716): kept here, one
- * message per agent and in memory only, so they are finished or let go, never joined with the next message. Only for an engine
- * whose policy says so: its own code reads what the box holds. Every look runs under the pane's write lock, its caller's, and the
- * only key ever pressed is Enter, on a box read to hold exactly those words: a person's draft is never cleared or sent.
+ * The words Harness typed into an agent's box without their Enter, or whose Enter was never seen taken (#5716), or a teammate's
+ * that a Stop put back there (#6050): kept here, one entry per agent and in memory only, so they are finished or let go, never
+ * joined with the next message. Only for an engine whose policy says so: its own code reads what the box holds. Every look runs
+ * under the pane's write lock, its caller's, and the only key ever pressed is Enter, on a box read to hold exactly those words: a
+ * person's draft is never cleared or sent.
  */
 import type { RegisteredSession } from '../lib/registry.js'
 import { sid } from '../lib/log.js'
@@ -27,10 +28,14 @@ interface Left {
   stopped: boolean
   /** Harness pressed its Enter, never seen taken ([LeftInBox.keep]): only then can a sign from elsewhere say it left the box. */
   entered: boolean
-  /** Nobody waits for it any more: given up after its Enter ([LeftInBox.keep]). */
+  /** Nobody waits for it any more: given up after its Enter ([LeftInBox.keep]). Not so of words put [back]: the same text sent
+   *  again is another message. */
   givenUp: boolean
-  /** A turn began with these words: they left the box, which only matters while it cannot be read ([LeftInBox.unread]). */
+  /** A turn began with these words: they left the box, which only matters while it cannot be read ([LeftInBox.unread]), or
+   *  for words a Stop put back there. */
   taken?: boolean
+  /** A teammate's words that a Stop left there ([LeftInBox.back]). */
+  back: boolean
   /** Since when every look has failed to read the box. */
   unreadSince?: number
   /** What the last look said, so that a wait is logged once and not each second. */
@@ -51,15 +56,24 @@ export class LeftInBox {
   constructor(private readonly deps: LeftInBoxDeps) {}
 
   /** [text] was typed into [session]'s box and its Enter not pressed. [stopped]: the person stopped the agent meanwhile. */
-  typed(session: RegisteredSession, text: string, { stopped = false, entered = false } = {}): void {
+  typed(session: RegisteredSession, text: string, { stopped = false, entered = false, back = false } = {}): void {
     if (!this.deps.submission.policy(session.engine)) return
-    this.left.set(session.agentId, { text, typedAt: Date.now(), session: structuredClone(session), stopped, entered, givenUp: entered })
+    this.left.set(session.agentId, { text, typedAt: Date.now(), session: structuredClone(session), stopped, entered, givenUp: entered && !back, back })
   }
 
   /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept. */
   keep(agentId: string, text: string): void {
     const session = this.deps.resolve(agentId)
     if (session && !this.left.has(agentId)) this.typed(session, text, { entered: true })
+  }
+
+  /** A Stop left a teammate's [texts], queued by the engine or typed and not entered, in the box, joined by a newline as engines
+   *  join them: nobody took them back, so the next message sends them first. [session]: the record they were typed under. Words
+   *  of a person's kept there stay the ones kept. */
+  back(session: RegisteredSession, texts: readonly string[]): void {
+    const entry = this.left.get(session.agentId)
+    if (entry && !entry.back && entry.text !== texts.at(-1)) return
+    this.typed(session, texts.join('\n'), { entered: true, back: true })
   }
 
   /** The person stopped the agent: what is in its box, or being typed there, is never sent by Harness. */
@@ -99,6 +113,9 @@ export class LeftInBox {
   /** Whether words of Harness's may be in [agentId]'s box. */
   has(agentId: string): boolean { return this.left.has(agentId) }
 
+  /** Whether they are a teammate's that a Stop left there: a draft to no one, as the next message sends them. */
+  hasBack(agentId: string): boolean { return this.left.get(agentId)?.back === true }
+
   /** Whether [text] is the very message given up in [agentId]'s box: sent again, the one Enter sends it. */
   again(agentId: string, text: string): boolean {
     const entry = this.left.get(agentId)
@@ -117,6 +134,9 @@ export class LeftInBox {
     }
     // Typed before its first conversation: known by that one from now on ([unread]).
     if (!entry.session.sessionId) entry.session = structuredClone(now)
+    // An engine that runs its queue itself has these words in a turn, whose own Stop may put them in the box again: the person's.
+    if (entry.back && entry.taken) return this.ended(agentId, { end: 'gone' }, 'its turn began')
+    if (entry.back && entry.session.sessionId !== now.sessionId) return this.ended(agentId, { end: 'gone' }, 'another conversation')
     const capture = await this.deps.terminal.captureTerminal(agentId)
     const screen = capture === null ? null : await this.deps.readScreen(now, capture)
     const hold = screen ? screen.messageHold : 'screen_unreadable'
