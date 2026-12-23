@@ -1749,6 +1749,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       /** Those that ended while their machine gave no answer for their account, or could not read what they did last, with what it was
        *  told of that last: whether it is at a limit isn't known (#5964, #6048). */
       const unanswered = new Map<Target, ReturnType<Accounts['now']>>()
+      /** Those of whom that is so, until their machine says how they stand: one held back for its switch is asked for again, and a
+       *  service that went down since says nothing of it (#6048). */
+      const unknown = new Set<Target>()
       /** Looked at last as working by the daemon's word: its next change, whatever it is, is pushed. */
       const pushedNext = new Set<Target>()
       const sawWorking = new Set<Target>()
@@ -1835,9 +1838,11 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         const known = accounts.now(t), fresh = await accounts.fresh(t), rest = rests.get(t) ?? restOf(s.now)
         const its = fresh === 'unanswered' ? known : fresh
         rests.set(t, rest)
+        if (fresh === 'unanswered' || fresh?.unread) unknown.add(t)
+        else if (fresh) unknown.delete(t)
         const end = waitEnds(looked, its, rest.for(its))
         // Only where it ends, and where a limit would have changed its end: a stopped or failed one ends so whatever its account.
-        if ((fresh === 'unanswered' || fresh?.unread) && end && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) unanswered.set(t, its)
+        if (unknown.has(t) && end && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) unanswered.set(t, its)
         if (end !== 'limit') {
           // On its way to another account, it is looked at as if for the first time once it is there.
           if (!end) { pushedNext.delete(t); idle.delete(t) }
