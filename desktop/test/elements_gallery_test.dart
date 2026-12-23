@@ -1455,7 +1455,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'copied-chip',
-            'Copied, by the pointer after a mouse selection in a terminal',
+            'Copied, by the pointer after a selection, by the text cursor '
+                'after a program copies',
             [
               // Without the shadow it shares with tooltips: a test draws one
               // as a black frame.

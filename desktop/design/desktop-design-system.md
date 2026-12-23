@@ -1387,6 +1387,17 @@ copy shows no chip.
   text is on the clipboard. A failed copy keeps it.
 - A right-click copies a selection, else pastes. No menu.
 
+A program in the pane copies too, on this computer or another: Claude Code's and
+Codex's `/copy`, tmux, and an editor set up for it. The text goes to the
+clipboard of the computer the person sits at, and the same chip shows for 1
+second above the text cursor, or at the pane's bottom centre when the cursor is
+out of view. Only the pane the person types in copies, in the window in front,
+for the person who has control of it: nothing does under a dialog, Models or New
+Harness. It copies only as the program asks, never from a screen drawn again,
+and at most four times a second, the newest text. It is text alone, its control
+characters left out but for tabs and line breaks. A program can't read the
+clipboard or clear it.
+
 **Connections card** (Settings ▸ Connectors, `ConnectorsSection`; gallery
 `connections-card`) — one card per service: its mark, its name, its state and
 its action. A card says its state once. Signed in shows the account, or
