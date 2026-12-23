@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../lib/registry.js'
 import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
@@ -335,13 +336,20 @@ it('keeps nothing for an engine whose box is not read', () => {
 /** Both routes over one memory, as the core builds them: the person's messages and the dial's. */
 const build = (engine: 'claude' | 'codex' | 'agy' = 'codex') => {
   const a = agent(engine)
-  const said: string[] = [], events: string[] = []
-  const { input, deviceInput } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
+  const said: string[] = [], events: string[] = [], outcomes: Array<{ messageId: string; state: string; message?: string }> = []
+  const { input, deviceInput, messageRequest } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
     byAgent: () => a.t.session, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
     device: () => ({ delivery: (e: { deliveryId: string; state: string }) => { events.push(`${e.deliveryId} ${e.state}`) }, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),
-    clients: { send: (f: { payload: { message: string } }) => { said.push(f.payload.message) }, sendCommander: () => {} },
+    clients: { send: (f: { type: string; payload: never }) => { f.type === 'message_outcome' ? outcomes.push(f.payload) : said.push((f.payload as { message: string }).message) }, sendCommander: () => {} },
   } as unknown as InputDeps)
-  return { ...a, input, deviceInput, said, events }
+  /** A message as an app sends it, with its own id (#6057): what it is told of it, and what it is counted as. */
+  const ask = async (content: string) => {
+    const messageId = randomUUID(), counted: string[] = []
+    messageRequest({ agentId: 'a1', content, messageId }, (outcome) => { counted.push(outcome) })
+    await pass(1_000)
+    return { counted, told: () => outcomes.filter((outcome) => outcome.messageId === messageId).map(({ state, message }) => message ? [state, message] : [state]) }
+  }
+  return { ...a, input, deviceInput, said, events, outcomes, ask }
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
 
@@ -861,6 +869,90 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         r.done()
       })
     })
+  })
+
+  describe.each(['agy', 'codex'] as const)('%s: what the app that sent one is told (#6057)', (engine) => {
+    const stopped = async () => {
+      const r = atWork(engine)
+      await r.send('review 3f2a9c1')
+      await r.stop()
+      return r
+    }
+
+    it('queued when the Stop came, it was said to be sent as it was typed: nothing more is said, and it is never sent by Harness', async () => {
+      const r = atWork(engine), first = await r.ask('from the app')
+      await r.stop()
+      await pass(30 * 60_000)
+      expect(first.told()).toEqual([['sent']])
+      expect(first.counted).toEqual(['cancelled'])
+      expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: ['C-c'] })
+      // The next is typed into the box as it stands, and goes with it. Codex's turn is of other words, so the app looks for its
+      // own; agy's begins while the message is still being written.
+      const next = await r.ask('what is wrong with this row?')
+      expect(r.t.sent).toEqual(['from the appwhat is wrong with this row?'])
+      expect(next.told()).toEqual([[engine === 'agy' ? 'sent' : 'unknown']])
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it('its Enter held back by the Stop, it is cancelled; the next is told once that it waits for it, and sent once it is cleared', async () => {
+      const r = atWork(engine)
+      r.whileTyping(() => { r.input.cancel('a1') })
+      const first = await r.ask('from the app')
+      r.whileTyping()
+      const next = await r.ask('go on')
+      await pass(60_000)
+      expect(first.told()).toEqual([['cancelled']])
+      expect(next.told()).toEqual([['waiting', messageBehindText(engine)]])
+      expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: ['C-c'] })
+      r.t.box = ''
+      await pass(2_000)
+      expect(next.told().slice(1)).toEqual([['sent']])
+      expect(r.t.sent).toEqual(['go on'])
+      expect(first.told()).toHaveLength(1)
+      r.done()
+    })
+
+    it('behind a teammate\'s words a Stop put back, it is sent after them, once, and theirs and the dial\'s are told to no app', async () => {
+      const r = await stopped(), next = await r.ask('go on')
+      await pass(5_000)
+      await r.send('the build is red')
+      await r.send('from the dial', 'dial')
+      r.input.onTurnEnded('a1'); r.deviceInput.onTurnEnded('a1')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: ['review 3f2a9c1'], queue: ['go on', 'the build is red', 'from the dial'], keys: ['C-c', 'Enter'] })
+      expect(next.told()).toEqual([['sent']])
+      expect(r.outcomes).toHaveLength(1)
+      r.done()
+    })
+
+    it.each([['a dialog open over them, at once', 'permission_open', 1_000], ['a pane that cannot be read, after 15 s', 'screen_unreadable', 16_000]] as const)(
+      'behind them with %s: it is refused with that reason', async (_what, hold, ms) => {
+        const r = await stopped()
+        if (hold === 'permission_open') r.t.dialog = permission
+        else r.t.readable = false
+        const next = await r.ask('go on')
+        if (ms > 1_000) expect(next.told()).toEqual([])
+        await pass(ms)
+        expect(next.told()).toEqual([['refused', messageHoldText(engine, hold)]])
+        expect(next.counted).toEqual(['held'])
+        expect(r.t).toMatchObject({ box: 'review 3f2a9c1', sent: [], keys: ['C-c'] })
+        r.done()
+      })
+  })
+
+  it('agy folds them past proof: the app is told once that its message waits, and that it is sent once they are cleared (#6057)', async () => {
+    const r = atWork('agy')
+    r.whileTyping(() => { r.t.box = '[Pasted text #1 +32 lines]'; r.input.cancel('a1') })
+    await r.send(Array.from({ length: 32 }, (_, row) => `row ${row}`).join('\n'))
+    r.whileTyping()
+    const next = await r.ask('go on')
+    await pass(60_000)
+    expect(next.told()).toEqual([['waiting', messageBehindText('agy')]])
+    r.t.box = ''
+    await pass(2_000)
+    expect(next.told().slice(1)).toEqual([['sent']])
+    r.done()
   })
 
   // A capture can fail once, around a re-attach say. With nothing left there these waited; behind a teammate's words each was lost.

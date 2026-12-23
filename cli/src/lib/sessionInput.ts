@@ -1,7 +1,7 @@
 import type { ScreenReader } from './screenReader.js'
 import type { SubmissionReader } from './submissionReader.js'
 import { createHash } from 'crypto'
-import { composerHolds, composerShown, normalizedTerminalText, visibleTerminal } from '../engines/kit/submission.js'
+import { composerHolds, composerShown, normalizedTerminalText, sentBehind, visibleTerminal } from '../engines/kit/submission.js'
 import { openclawBoxExactly, openclawBoxHolds, openclawClearKeys, readOpenclawScreen, type OpenclawBoxHidden, type OpenclawScreen } from '../engines/openclaw/contract.js'
 import { launchBound } from '../core/engines/sessionBinding.js'
 import { adaptSlashCommand } from './goalCommand.js'
@@ -13,6 +13,10 @@ import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, 
 
 const MAX_QUEUE_ITEMS = 8
 const MAX_QUEUE_BYTES = 24 * 1024
+/** The app's ids kept, past which the oldest one sent goes ([SessionInputController.take]). */
+const MAX_IDS = 256
+/** The messages typed ahead kept, the oldest going first ([InputState.ahead]). */
+const MAX_AHEAD = 16
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
 const ITEM_TTL_MS = 5 * 60_000
@@ -124,16 +128,30 @@ export interface SessionInputDelivery {
 
 /**
  * What became of a person's message, one without a delivery id (the windows' and the phone's composers), said
- * once and for measurement only: the request's measurement had its start and nothing more (2026-10-19: 14 phone
- * messages, no outcome). `started`, its turn began; `taken`, the engine took it without a turn being seen yet (it
- * left the composer, or a running turn it follows ended). The person was told why for each of the next nine
+ * once: to the request's measurement, which had its start and nothing more (2026-10-19: 14 phone messages, no outcome),
+ * and to the app that gave it an id (core/input.ts `outcomeReceipt`, #6057). `started`, its turn began; `taken`, the
+ * engine took it without a turn being seen yet (it left the composer, or a running turn it follows ended). The person was
+ * told why for each of the next nine
  * (`agent_gone`, `runtime_gone`, `held`, `withheld`, `paste_failed`, `not_submitted`, `queue_full`,
  * `queue_expired`, `invalid`, nothing sent for most); `ambiguous`, `prompt_mismatch` and `turn_ended` were typed
  * and never confirmed either way; `cancelled`, the person stopped it.
  */
 export type MessageOutcome = 'started' | 'taken' | 'agent_gone' | 'runtime_gone' | 'held' | 'withheld' | 'paste_failed'
   | 'not_submitted' | 'queue_full' | 'queue_expired' | 'invalid' | 'ambiguous' | 'prompt_mismatch' | 'turn_ended' | 'cancelled'
-export type MessageReceipt = (outcome: MessageOutcome) => void
+/** What a message that was typed became, as the app that sent it is told ([MessageReceipt.became]). */
+type Became = 'sent' | 'in_prompt' | 'unknown'
+export interface MessageReceipt {
+  /** What became of it, once, with the words the person is told. */
+  (outcome: MessageOutcome, words?: string): void
+  /** Why it waits: before its ending, again only for another reason. */
+  waits?(words: string): void
+  /** What became of it, for the app alone and at once, where its outcome says less or something else: `sent`, a follow-up of
+   *  the turn it was typed into, say; `in_prompt`, still in the agent's prompt; `unknown`, typed and not seen taken. The app
+   *  hears the first ending only. Its outcome still comes, for the count. */
+  became?(state: Became, words?: string): void
+  /** The app's own id for it. */
+  readonly id?: string
+}
 
 /** [say], but not the same again right after. */
 function onChange(say: (open: boolean) => void): (open: boolean) => void {
@@ -141,16 +159,14 @@ function onChange(say: (open: boolean) => void): (open: boolean) => void {
   return (open) => { if (open !== last) { last = open; say(open) } }
 }
 
-/** [receipt] said at most once, and never into the input path: a receipt that throws is measurement lost. */
-function sayOnce(receipt?: MessageReceipt): MessageReceipt | undefined {
-  if (!receipt) return undefined
-  let said = false
-  return (outcome) => {
-    if (said) return
-    said = true
-    try { receipt(outcome) } catch { /* Optional measurement. */ }
-  }
-}
+/** What is known of a message with an app's id ([SessionInputController.take]): why it waits, not answered yet, or that it was sent. */
+interface AppMessage { sent?: true; waits?: string }
+
+const GONE = 'This harness is no longer available.'
+const NOT_ACCEPTED = 'The agent did not accept the message. Please try again.'
+export const NOT_CONFIRMED = 'The message delivery could not be confirmed. Check the agent before trying again.'
+/** A slash command: `/` and its name. A message may begin with a path. */
+const COMMAND = /^\/[\w:-]+(?!\S)/
 
 interface QueuedInput {
   deliveryId?: string
@@ -205,6 +221,10 @@ interface InputState {
   turnOpen: boolean
   awaitingFingerprint: string | null
   awaitingContent: string | null
+  /** The messages typed since a turn last started or ended, each once another was typed behind it or it was taken with its
+   *  turn not seen: a turn that starts with the text of one took the later ones as follow-ups ([onTurnStarted]). Let go when a
+   *  turn starts or ends, when the person stops the agent, and minutes after the last message ([pasted]): `/cost` starts none. */
+  ahead: readonly string[]
   /** When the message awaiting confirmation was pasted. */
   pastedAt: number
   /** The prompt of the turn that started last, which Cursor leaves on its "→" line ([cursorComposerEchoes]): null until a
@@ -424,8 +444,56 @@ export class SessionInputController {
   private states = new Map<string, InputState>()
   /** The messages waiting for each agent's engine's reader to start (`engineReady`), by session. */
   private readonly waitingEngine = new Map<string, number>()
+  /** The app's ids of the messages not answered yet and of the last ones sent, each with its agent's ([take]). */
+  private readonly ids = new Map<string, AppMessage>()
 
   constructor(private readonly deps: SessionInputDeps) {}
+
+  /**
+   * [receipt], said once and never into the input path (one that throws is lost). Null for a copy, which goes nowhere and counts
+   * as nothing: of one not answered yet, told why that one waits, whose ending answers for both; or of one sent, told so. Any
+   * other ending lets its id go. The ids are kept here, not on the agent's state: a write under way outlives that ([forget]), and
+   * a copy sent meanwhile would be typed too. Only a sent one is let go for room ([MAX_IDS]): the others are messages queued,
+   * held, being written or awaited, and those are limited.
+   */
+  take(agentId: string, receipt: MessageReceipt | undefined): MessageReceipt | undefined | null {
+    if (!receipt) return undefined
+    const say = (tell: () => void): void => { try { tell() } catch { /* The message goes on. */ } }
+    const waits = (words: string): void => say(() => receipt.waits?.(words))
+    const became = (state: Became, words?: string): void => say(() => receipt.became?.(state, words))
+    const key = receipt.id === undefined ? undefined : `${agentId} ${receipt.id}`
+    const message: AppMessage = {}
+    if (key !== undefined) {
+      const first = this.ids.get(key)
+      if (first?.sent) became('sent')
+      else if (first?.waits !== undefined) waits(first.waits)
+      if (first) return null
+      this.ids.set(key, message)
+      if (this.ids.size > MAX_IDS) for (const [id, { sent }] of this.ids) if (sent) { this.ids.delete(id); break }
+    }
+    let said = false, told = false
+    /** The app's one ending, the first: whether this is it. */
+    const ends = (sent: boolean): boolean => {
+      if (told) return false
+      told = true
+      if (sent) message.sent = true
+      else if (key !== undefined) this.ids.delete(key)
+      return true
+    }
+    return Object.assign((outcome: MessageOutcome, words?: string): void => {
+      if (said) return
+      said = true
+      ends(outcome === 'started' || outcome === 'taken')
+      say(() => words === undefined ? receipt(outcome) : receipt(outcome, words))
+    }, {
+      waits: (words: string): void => {
+        if (told || words === message.waits) return
+        message.waits = words
+        waits(words)
+      },
+      became: (state: Became, words?: string): void => { if (ends(state === 'sent')) became(state, words) },
+    })
+  }
 
   /**
    * An engine whose own TUI queues a message typed while a turn is running, and runs it when the turn ends,
@@ -579,12 +647,12 @@ export class SessionInputController {
     if (!state?.firstTask) return
     if (state.timer) clearTimeout(state.timer)
     state.timer = null
+    this.settle(state, 'taken')
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.retries = 0
     state.observes = 0
     state.ambiguousDispatch = false
-    this.settle(state, 'taken')
     this.firstTaskEnded(id, state)
     this.drainOne(id, state)
   }
@@ -635,23 +703,24 @@ export class SessionInputController {
     if (!withheld || !left?.has(session.agentId)) return delivery
     console.warn(`[inject] ${sid(sessionId)} typed, its Enter waits · engine=${session.engine} · ${withheld}`)
     const tell = (text: string): void => { if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, text) }
+    const waits = (text: string): void => { receipt?.waits?.(text); tell(text) }
     const token = {}
     // A teammate's is no longer kept as stopped once the key is in ([teamBack]), but it goes with the next message, not here.
     if (!state.attempt?.stopped && !left.stopped(session.agentId)) {
       state.typedHeld = token
       this.delivery(sessionId, deliveryId, 'queued', 'enter_withheld')
-      tell(messageWaitsText(session.engine, withheld))
+      waits(messageWaitsText(session.engine, withheld))
     }
     const refused = (): boolean => this.deps.moveGate?.refused(session.agentId) === true
     const first: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
     const end = await this.whileLeft<LeftEnd>(state, first, (answer) => answer.end === 'waits' ? answer.reason : null,
       () => { looking?.(); return left.look(session.agentId) },
-      () => current() && !refused() && state.typedHeld === token, onChange((open) => tell(messageStillWaitsText(session.engine, open))))
+      () => current() && !refused() && state.typedHeld === token, onChange((open) => waits(messageStillWaitsText(session.engine, open))))
     const stopped = state.typedHeld !== token
     if (!stopped) state.typedHeld = undefined
     if (end.end === 'sent') return end.result
     const settle = (outcome: MessageOutcome, as: SessionInputDelivery['state'], reason: string, text?: string): null => {
-      receipt?.(outcome)
+      receipt?.(outcome, text)
       if (this.states.get(sessionId) !== state) return null
       if (deliveryId) this.finishDelivery(sessionId, state, as, reason)
       if (text) tell(text)
@@ -661,9 +730,14 @@ export class SessionInputController {
     if (end.end === 'gone') return settle('ambiguous', 'unknown', 'dispatch_ambiguous')
     if (end.end === 'unreadable') return settle('withheld', 'unknown', 'enter_withheld', messageStillWaitsText(session.engine))
     if (end.end === 'theirs') return settle('withheld', 'rejected', 'enter_withheld', messageChangedText(session.engine))
-    if (refused()) return settle('held', 'rejected', 'enter_withheld', HOLD_REFUSAL_TEXT.held)
-    if (end.end === 'lost') return settle('not_submitted', 'rejected', 'enter_withheld', 'The agent did not accept the message. Please try again.')
-    return settle('agent_gone', 'unknown', 'agent_gone', 'This harness is no longer available.')
+    if (refused()) {
+      receipt?.became?.('in_prompt', `${HOLD_REFUSAL_TEXT.held} ${messageStillWaitsText(session.engine)}`)
+      return settle('held', 'rejected', 'enter_withheld', HOLD_REFUSAL_TEXT.held)
+    }
+    // The person may have pressed its Enter in the terminal, as they were told.
+    receipt?.became?.('unknown', end.end === 'lost' ? NOT_CONFIRMED : GONE)
+    if (end.end === 'lost') return settle('not_submitted', 'rejected', 'enter_withheld', NOT_ACCEPTED)
+    return settle('agent_gone', 'unknown', 'agent_gone', GONE)
   }
 
   private countWait(id: string, by: 1 | -1): void {
@@ -755,6 +829,7 @@ export class SessionInputController {
         turnOpen: false,
         awaitingFingerprint: null,
         awaitingContent: null,
+        ahead: [],
         pastedAt: 0,
         lastPrompt: null,
         firstTask: false,
@@ -800,11 +875,18 @@ export class SessionInputController {
     this.delivery(sessionId, id, outcome, reason)
   }
 
-  /** The awaited person's message is settled as [outcome]: wherever its wait for a turn ends. */
-  private settle(state: InputState, outcome: MessageOutcome): void {
+  /**
+   * The awaited person's message is settled as [outcome], told [words]: wherever its wait for a turn ends. It was typed, so
+   * the app is never told it was refused, which has the person send it again; nor, while `ambiguousDispatch` stands, that it
+   * was taken: its paste may not have gone in. [wentIn]: this ending shows its Enter went in, so a slash command, which starts
+   * no turn to say so, was sent (`/clear`, `/model`). It is counted as [outcome] all the same.
+   */
+  private settle(state: InputState, outcome: MessageOutcome, words?: string, wentIn = false): void {
     const receipt = state.awaitingReceipt
     state.awaitingReceipt = undefined
-    receipt?.(outcome)
+    if (wentIn && !state.ambiguousDispatch && COMMAND.test(state.awaitingContent ?? '')) receipt?.became?.('sent')
+    else if (outcome === 'not_submitted' || outcome === 'runtime_gone' || (outcome === 'taken' && state.ambiguousDispatch)) receipt?.became?.('unknown', NOT_CONFIRMED)
+    receipt?.(outcome, words)
   }
 
   /**
@@ -852,9 +934,10 @@ export class SessionInputController {
     return false
   }
 
-  /** [receipt]: what became of a person's message (one with no [deliveryId]), for its measurement. */
+  /** [receipt]: what became of a person's message (one with no [deliveryId]). A copy of one not answered yet goes nowhere. */
   submit(sessionId: string, content: string, deliveryId?: string, receipt?: MessageReceipt): void {
-    const said = sayOnce(receipt)
+    const said = this.take(sessionId, receipt)
+    if (said === null) return
     this.states.get(sessionId)?.wake?.()
     if (this.refuseHeldMessage(sessionId, deliveryId, said)) return
     // An agent changing host has no pane to type into until the move ends: the message waits, as itself, and
@@ -892,9 +975,9 @@ export class SessionInputController {
     if (this.refuseHeldMessage(sessionId, deliveryId, said)) return Promise.resolve()
     const session = this.controlSession(sessionId)
     if (!session) {
-      said?.('agent_gone')
+      said?.('agent_gone', GONE)
       this.delivery(sessionId, deliveryId, 'rejected', 'agent_gone')
-      if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, 'This harness is no longer available.')
+      if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, GONE)
       return Promise.resolve()
     }
     const state = this.state(sessionId)
@@ -965,8 +1048,8 @@ export class SessionInputController {
       const current = this.controlSession(sessionId)
       if (!current) {
         this.delivery(sessionId, deliveryId, 'rejected', 'agent_gone')
-        receipt?.('agent_gone')
-        if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, 'This harness is no longer available.')
+        receipt?.('agent_gone', GONE)
+        if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, GONE)
         return Promise.resolve()
       }
       return this.inject(sessionId, current, content, deliveryId, receipt, firstPaste)
@@ -1094,8 +1177,8 @@ export class SessionInputController {
         const deliveryId = state.deliveryId
         state.deliveryId = undefined
         state.deliveryFingerprint = undefined
-        void this.echoes(session, userMessage, expected).then(started => this.delivery(sessionId, deliveryId,
-          started ? 'started' : 'unknown', started ? undefined : 'prompt_mismatch'))
+        void this.typedPrint(session, userMessage).then(typed => this.delivery(sessionId, deliveryId,
+          typed === expected ? 'started' : 'unknown', typed === expected ? undefined : 'prompt_mismatch'))
       }
     }
     if (state.settleTimer) clearTimeout(state.settleTimer)
@@ -1120,14 +1203,21 @@ export class SessionInputController {
     if (session && !state.awaitingFingerprint) void this.deps.left?.turnStarted(session.agentId, userMessage)
     if (session && state.teamUnread.length) void this.teamRead(session, state, userMessage)
     if (state.awaitingFingerprint) {
-      const warn = () => console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
       const expected = state.awaitingFingerprint
+      const content = state.awaitingContent!
       const receipt = state.awaitingReceipt
       state.awaitingReceipt = undefined
-      if (expected !== observedFingerprint) {
-        if (engineReads) void this.echoes(session, userMessage, expected).then(matched => { if (!matched) warn(); receipt?.(matched ? 'started' : 'prompt_mismatch') })
-        else { warn(); receipt?.('prompt_mismatch') }
-      } else receipt?.('started')
+      // One whose paste only may have gone in, or typed into an engine that takes none while a turn runs, may be nowhere.
+      const ahead = session && this.typesWhileBusy(session.engine) && !state.ambiguousDispatch ? state.ahead : []
+      const began = (typed: string | null): void => {
+        if (typed === expected) { receipt?.('started'); return }
+        console.warn(`[inject] ${sessionId.slice(0, 8)} observed a different terminal prompt while awaiting submit`)
+        // Typed into the turn of the one ahead of it, or its box already held a picture or a draft, sent with it.
+        if ((typed !== null && ahead.includes(typed)) || sentBehind(userMessage, content)) receipt?.became?.('sent')
+        receipt?.('prompt_mismatch')
+      }
+      if (engineReads && expected !== observedFingerprint && !ahead.includes(observedFingerprint)) void this.typedPrint(session, userMessage).then(began)
+      else began(observedFingerprint)
       state.awaitingFingerprint = null
       state.awaitingContent = null
       state.retries = 0
@@ -1136,16 +1226,17 @@ export class SessionInputController {
       if (state.timer) clearTimeout(state.timer)
       state.timer = null
     } else state.observedStart = userMessage
+    state.ahead = []
     this.drainOne(sessionId, state)
   }
 
   /**
-   * Whether a turn's prompt, as the engine recorded it, is the prompt typed: the part of the record the
-   * engine says is the typed text, compared exactly. No reading is no match.
+   * The [fingerprint] of the prompt typed, from a turn's prompt as the engine recorded it: of the part of the record the
+   * engine says is the typed text. Null, which matches none, with no reading.
    */
-  private async echoes(session: RegisteredSession, recorded: string, expected: string): Promise<boolean> {
+  private async typedPrint(session: RegisteredSession, recorded: string): Promise<string | null> {
     const span = await this.deps.submission.echo(session, recorded).catch(() => null)
-    return !!span && fingerprint(recorded.slice(span.start, span.end)) === expected
+    return span && fingerprint(recorded.slice(span.start, span.end))
   }
 
   /** A turn began with [prompt]: a teammate's words it is of were read, and so were those before them. Some engines read all
@@ -1187,14 +1278,16 @@ export class SessionInputController {
     }
   }
 
-  onTurnEnded(sessionId: string): void {
+  /** [wentIn] as [settle] takes it: a turn's end alone shows nothing of what was typed since. */
+  onTurnEnded(sessionId: string, wentIn = false): void {
     const state = this.state(sessionId)
     if (!state.dispatching) this.finishDelivery(sessionId, state, 'unknown', 'turn_ended_without_start')
     // Typed while a turn ran, the engine holds it as that turn's follow-up; otherwise no turn was seen for it.
-    this.settle(state, state.turnOpen ? 'taken' : 'turn_ended')
+    this.settle(state, state.turnOpen ? 'taken' : 'turn_ended', undefined, wentIn)
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
+    state.ahead = []
     state.retries = 0
     state.observes = 0
     state.ambiguousDispatch = false
@@ -1303,6 +1396,7 @@ export class SessionInputController {
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
+    state.ahead = []
     state.ambiguousDispatch = false
     if (state.timer) clearTimeout(state.timer)
     state.timer = null
@@ -1320,7 +1414,7 @@ export class SessionInputController {
     if (state.firstTask) { this.forget(sessionId); return }
     this.keepGivenUp(sessionId, state)
     state.teamUnread = []
-    this.onTurnEnded(sessionId)
+    this.onTurnEnded(sessionId, true)
   }
 
   forget(sessionId: string): void {
@@ -1334,14 +1428,14 @@ export class SessionInputController {
       this.firstTaskEnded(sessionId, state)
       for (const item of state.queue) {
         this.delivery(sessionId, item.deliveryId, 'rejected', 'agent_gone')
-        item.receipt?.('agent_gone')
+        item.receipt?.('agent_gone', GONE)
       }
       state.queue = []
       for (const item of state.held) {
         if (item.cancelled) continue
         item.cancelled = true
         this.delivery(sessionId, item.deliveryId, 'rejected', 'agent_gone')
-        item.receipt?.('agent_gone')
+        item.receipt?.('agent_gone', GONE)
       }
       state.held = []
       state.afterCancel = { writes: [], sent: [] }
@@ -1375,17 +1469,20 @@ export class SessionInputController {
     const state = this.state(sessionId)
     const current = (): boolean => this.states.get(sessionId) === state && this.controlSession(sessionId) !== undefined
     const gone = (outcome: MessageOutcome = 'agent_gone'): void => {
-      receipt?.(outcome)
+      receipt?.(outcome, GONE)
       if (this.states.get(sessionId) !== state) return
       console.warn(`[inject] ${sid(sessionId)} abort · agent no longer available`)
-      this.deps.onError(sessionId, 'This harness is no longer available.')
+      this.deps.onError(sessionId, GONE)
+    }
+    const refuse = (outcome: MessageOutcome, words: string): void => {
+      receipt?.(outcome, words)
+      this.deps.onError(sessionId, words)
     }
     const valid = await this.deps.validateRuntime(session)
     if (!current()) { gone(); return }
     if (!valid) {
       console.warn(`[inject] ${sid(sessionId)} abort · engine=${session.engine} · process not running`)
-      receipt?.('runtime_gone')
-      this.deps.onError(sessionId, 'This agent process is no longer running.')
+      refuse('runtime_gone', 'This agent process is no longer running.')
       return
     }
     if (this.refuseHeldMessage(sessionId, undefined, receipt)) return
@@ -1404,15 +1501,17 @@ export class SessionInputController {
       if (!current()) { gone(); return }
       if (!stillValid) {
         console.warn(`[inject] ${sid(sessionId)} abort · engine=${session.engine} · process not running`)
-        receipt?.('runtime_gone')
-        this.deps.onError(sessionId, 'This agent process is no longer running.')
+        refuse('runtime_gone', 'This agent process is no longer running.')
         return
       }
     }
     if (!current()) { gone(); return }
     const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return this.deps.inject(session.agentId, content) },
       current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, false,
-      (open) => this.deps.onError(sessionId, messageBehindText(session.engine, open)))
+      (open) => {
+        receipt?.waits?.(messageBehindText(session.engine, open))
+        this.deps.onError(sessionId, messageBehindText(session.engine, open))
+      })
     // A turn of the same words before its Enter goes in is another message's, queued before it say.
     const delivery = !enterWithheldReason(written) ? written : await this.finishTyped(sessionId, state, session, written, current, undefined, receipt,
       () => { state.observedStart = undefined })
@@ -1427,12 +1526,11 @@ export class SessionInputController {
     if (withheld) {
       // Typed, its Enter not pressed: never pressed later either, which would send it into whatever is open.
       console.warn(`[inject] ${sid(sessionId)} typed, not sent · engine=${session.engine} · ${withheld} opened before Enter`)
-      receipt?.('withheld')
-      this.deps.onError(sessionId, messageWithheldText(session.engine, withheld))
+      refuse('withheld', messageWithheldText(session.engine, withheld))
       return
     }
     if (paneNotReady(delivery)) {
-      receipt?.('not_submitted')
+      receipt?.('not_submitted', NOT_ACCEPTED)
       this.paneNeverReady(sessionId, session)
       return
     }
@@ -1440,19 +1538,16 @@ export class SessionInputController {
       const held = heldBack(delivery)
       if (held) {
         console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · ${held}`)
-        receipt?.('held')
-        this.deps.onError(sessionId, messageHoldText(session.engine, held))
+        refuse('held', messageHoldText(session.engine, held))
         return
       }
       if (leftUnreadable(delivery)) {
         console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · its box, with words left in it, could not be read`)
-        receipt?.('held')
-        this.deps.onError(sessionId, messageUnreadableText(session.engine, this.deps.left?.entered(session.agentId) === true))
+        refuse('held', messageUnreadableText(session.engine, this.deps.left?.entered(session.agentId) === true))
         return
       }
       console.warn(`[inject] ${sid(sessionId)} paste failed · engine=${session.engine} · target=${session.agentId}`)
-      receipt?.('paste_failed')
-      this.deps.onError(sessionId, 'The message could not be delivered to the agent.')
+      refuse('paste_failed', 'The message could not be delivered to the agent.')
       return
     }
     console.log(`[inject] ${sid(sessionId)} paste ok · engine=${session.engine} · target=${session.agentId} · len=${content.length}`)
@@ -1468,7 +1563,11 @@ export class SessionInputController {
       this.deps.onSubmitted?.(sessionId, content)
       return
     }
+    this.keepAhead(state)
     state.awaitingReceipt = receipt
+    // Sent, whatever becomes of that turn, and in a plain Terminal, which has none. Its count still comes with its end ([settle]).
+    if ((typeof delivery === 'boolean' || delivery.state === 'succeeded')
+      && (session.engine === 'terminal' || (state.turnOpen && this.typesWhileBusy(session.engine)))) receipt?.became?.('sent')
     state.awaitingFingerprint = fingerprint(content)
     state.awaitingContent = content
     state.retries = 0
@@ -1479,13 +1578,21 @@ export class SessionInputController {
     this.armSubmitCheck(sessionId, delivery === written ? session : this.enteredSession(session), state)
   }
 
+  /** The message awaited, if any, is one typed ahead of the next ([InputState.ahead]). */
+  private keepAhead(state: InputState): void {
+    const { ahead, awaitingFingerprint } = state
+    if (awaitingFingerprint) state.ahead = [...(ahead.length < MAX_AHEAD ? ahead : ahead.slice(1)), awaitingFingerprint]
+  }
+
   /**
    * The message awaiting confirmation was pasted: its bound runs from now, or from [firstPaste] for one typed again after
    * it was cleared, which stays cleared. Any other message may be cleared once of its own, but a first task, which is
    * one message until it ends, its hand-over again included.
    */
   private pasted(state: InputState, firstPaste: number | undefined): void {
-    state.pastedAt = firstPaste ?? (this.deps.now ?? Date.now)()
+    const now = (this.deps.now ?? Date.now)()
+    if (now - state.pastedAt >= ITEM_TTL_MS) state.ahead = []
+    state.pastedAt = firstPaste ?? now
     state.adopted = false
     if (firstPaste === undefined && !state.firstTask) state.cleared = false
   }
@@ -1644,6 +1751,7 @@ export class SessionInputController {
       // A person's message typed before it, into an engine that takes typing mid-turn, was taken as the message before this
       // one, as [injectLegacy] settles it: the turn that starts next is read against this one's text.
       this.settle(state, 'taken')
+      this.keepAhead(state)
       state.awaitingFingerprint = fingerprint(content)
       state.deliveryFingerprint = state.awaitingFingerprint
       state.awaitingContent = content
@@ -1662,7 +1770,7 @@ export class SessionInputController {
       this.armSubmitCheck(sessionId, delivery === written ? session : this.enteredSession(session), state)
     } catch {
       this.finishDelivery(sessionId, state, state.writing || state.awaitingFingerprint ? 'unknown' : 'rejected', state.writing || state.awaitingFingerprint ? 'dispatch_ambiguous' : 'runtime_gone_pre_paste')
-      this.deps.onError(sessionId, 'The message delivery could not be confirmed. Check the agent before trying again.')
+      this.deps.onError(sessionId, NOT_CONFIRMED)
     } finally {
       state.writing = false
       state.dispatching = false
@@ -1685,8 +1793,13 @@ export class SessionInputController {
       state.timer = null
       if (!state.awaitingFingerprint || state.turnOpen) return
       const retry = this.retrySubmit(sessionId, session, state)
-      if (state.deliveryId) void retry.catch(() => this.failAmbiguousSubmission(sessionId, state))
-      else void retry
+      const { deliveryId, awaitingReceipt } = state
+      void retry.catch((error: unknown) => {
+        console.warn(`[inject] ${sid(sessionId)} check after the paste failed · engine=${session.engine} · ${errorKind(error)}`)
+        // A person's message only while it is the one awaited: its turn may have opened, or the next one been typed, meanwhile.
+        // A first task has no receipt, and is never given up here ([firstTaskEnded]).
+        if (deliveryId || (awaitingReceipt && awaitingReceipt === state.awaitingReceipt && !state.turnOpen)) this.failAmbiguousSubmission(sessionId, state)
+      })
     }, this.deps.submission.policy(session.engine)?.verifyMs ?? (session.engine === 'opencode'
         ? OPENCODE_SUBMIT_VERIFY_MS
         : session.engine === 'pi'
@@ -1722,6 +1835,8 @@ export class SessionInputController {
       else this.failAmbiguousSubmission(sessionId, state)
       return
     }
+    /** Its box was read just now, and still holds the message. */
+    let inBox = false
     if (session.engine === 'cursor') {
       const capture = await this.deps.capture?.(session.agentId)
       if (!state.awaitingFingerprint || state.turnOpen) return
@@ -1745,11 +1860,13 @@ export class SessionInputController {
         console.warn(`[inject] ${sid(sessionId)} not accepted · engine=cursor · composer clear of draft`)
         state.awaitingFingerprint = null
         state.awaitingContent = null
-        this.settle(state, 'not_submitted')
+        this.settle(state, 'not_submitted', NOT_ACCEPTED)
         this.finishDelivery(sessionId, state, 'unknown', 'not_submitted')
-        this.deps.onError(sessionId, 'The agent did not accept the message. Please try again.')
+        this.deps.onError(sessionId, NOT_ACCEPTED)
         return
       }
+      // Nothing here sends or clears it later: the next message is typed behind it.
+      inBox = true
     } else if (session.engine === 'openclaw') {
       await this.retryOpenclaw(sessionId, session, state)
       return
@@ -1777,13 +1894,13 @@ export class SessionInputController {
       // acceptance it is, rather than timing out into an error the user can see is false.
       if (capture && session.engine === 'commandcode' && /esc to interrupt/i.test(visibleTerminal(capture))) {
         console.log(`[inject] ${sid(sessionId)} accepted (agent working) · engine=commandcode`)
+        this.settle(state, 'taken')
         // Keep the optional delivery fingerprint for the real transcript start.
         // Visible work confirms acceptance; it must not be timed out as a failed submit.
         state.awaitingFingerprint = null
         state.awaitingContent = null
         state.observes = 0
         state.ambiguousDispatch = false
-        this.settle(state, 'taken')
         return
       }
       if (capture) {
@@ -1803,6 +1920,8 @@ export class SessionInputController {
           this.leftComposer(sessionId, session, state, reading.composer)
           return
         }
+        // With no composer drawn, the whole pane was read, and a message taken is on it too.
+        inBox = reading.composer
       }
       // capture === null (dep missing / unreadable) → fall through to today's blind retry/error so a
       // real delivery failure is never hidden.
@@ -1812,7 +1931,7 @@ export class SessionInputController {
       }
     }
     if (state.retries >= SUBMIT_MAX_RETRIES) {
-      this.notAccepted(sessionId, session, state, `gave up after ${state.retries} retries`)
+      this.notAccepted(sessionId, session, state, `gave up after ${state.retries} retries`, inBox)
       return
     }
     await this.resubmit(sessionId, session, state)
@@ -1837,19 +1956,20 @@ export class SessionInputController {
     const screen = capture ? readOpenclawScreen(capture) : null
     if (screen?.state === 'no-history' && !state.cleared && openclawBoxExactly(screen.box, screen.boxHidden, state.awaitingContent ?? '')
       && await this.clearRefused(sessionId, session, state)) return
+    const inBox = !!screen && openclawBoxHolds(screen.box, state.awaitingContent ?? '', screen.boxHidden)
     if (screen && screen.state !== 'ready') {
       if (state.firstTask || (this.deps.now ?? Date.now)() - state.pastedAt < PANE_WAIT_MAX_MS) this.armSubmitCheck(sessionId, session, state)
-      else this.notAccepted(sessionId, session, state, `its pane could not send for ${PANE_WAIT_MAX_MS / 1000} s`)
+      else this.notAccepted(sessionId, session, state, `its pane could not send for ${PANE_WAIT_MAX_MS / 1000} s`, inBox)
       return
     }
     // A first task is never given up here: the binding pass bounds it from the agent's launch (core/agents/bind.ts).
     if (state.retries >= SUBMIT_MAX_RETRIES && !state.firstTask) {
-      this.notAccepted(sessionId, session, state, `gave up after ${state.retries} retries`)
+      this.notAccepted(sessionId, session, state, `gave up after ${state.retries} retries`, inBox)
       return
     }
     // An empty box sent the message, and other text in it is the person's, which an Enter would send. With no reading,
     // the blind Enters every engine gets, and no more; none for a task an earlier daemon typed, which may not be in the box.
-    if (screen ? openclawBoxHolds(screen.box, state.awaitingContent ?? '', screen.boxHidden)
+    if (screen ? inBox
       : !state.adopted && state.retries < SUBMIT_MAX_RETRIES && !state.ambiguousDispatch) {
       await this.resubmit(sessionId, session, state)
       return
@@ -2000,23 +2120,25 @@ export class SessionInputController {
     return pane === 'ready' ? openclawBoxHolds(box, state.awaitingContent, hidden) : openclawBoxExactly(box, hidden, state.awaitingContent)
   }
 
-  /** The message awaiting confirmation is given up, [why]: the person is told the agent did not accept it. */
-  private notAccepted(sessionId: string, session: RegisteredSession, state: InputState, why: string): void {
+  /** The message awaiting confirmation is given up, [why]: the person is told the agent did not accept it, and the app that sent
+   *  it that it waits in the prompt when it does ([inBox]), where Harness ([keepGivenUp]) or the next Enter there sends it. */
+  private notAccepted(sessionId: string, session: RegisteredSession, state: InputState, why: string, inBox: boolean): void {
     this.keepGivenUp(sessionId, state)
     console.warn(`[inject] ${sid(sessionId)} not accepted · engine=${session.engine} · ${why}`)
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.ambiguousDispatch = false
-    this.settle(state, 'not_submitted')
+    if (inBox) state.awaitingReceipt?.became?.('in_prompt', messageStillWaitsText(session.engine))
+    this.settle(state, 'not_submitted', NOT_ACCEPTED)
     this.finishDelivery(sessionId, state, 'unknown', 'not_submitted')
-    this.deps.onError(sessionId, 'The agent did not accept the message. Please try again.')
+    this.deps.onError(sessionId, NOT_ACCEPTED)
   }
 
   /** A message its OpenClaw pane could not send for PANE_WAIT_MAX_MS, typed nowhere: the person is told the
    *  agent did not take it. */
   private paneNeverReady(sessionId: string, session: RegisteredSession): void {
     console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · its pane could not send for ${PANE_WAIT_MAX_MS / 1000} s`)
-    this.deps.onError(sessionId, 'The agent did not accept the message. Please try again.')
+    this.deps.onError(sessionId, NOT_ACCEPTED)
   }
 
   /** One retry of the message awaiting confirmation: its submit key, pressed again. */
@@ -2027,12 +2149,13 @@ export class SessionInputController {
     // land in a pane no message of this agent awaits.
     if (this.states.get(sessionId) !== state || !state.awaitingFingerprint || state.turnOpen) return
     if (!valid) {
+      const words = 'This agent process is no longer running.'
       this.finishDelivery(sessionId, state, 'unknown', 'runtime_gone_post_paste')
-      this.settle(state, 'runtime_gone')
+      this.settle(state, 'runtime_gone', words)
       state.awaitingFingerprint = null
       state.awaitingContent = null
       state.ambiguousDispatch = false
-      this.deps.onError(sessionId, 'This agent process is no longer running.')
+      this.deps.onError(sessionId, words)
       return
     }
     // Said once the engine is known to be there: an engine that exited gets no Enter, and the log used
@@ -2069,13 +2192,14 @@ export class SessionInputController {
     if (state.deliveryId || !composer) {
       // A receipt promises a correlated turn, which the pane alone cannot prove. Report unknown,
       // also when no composer is visible. Never retry Enter into a dialog or a new human draft.
-      this.failAmbiguousSubmission(sessionId, state)
+      this.failAmbiguousSubmission(sessionId, state, true)
       return
     }
     // The paste succeeded and our text left the composer. Stop polling without claiming that the
     // agent started or failed. Its real turn event can arrive much later; pressing Enter again can
     // submit somebody else's draft. This was the false "Claude didn't start" on a queued voice turn.
     console.log(`[inject] ${sid(sessionId)} submit left composer; awaiting agent turn · engine=${session.engine}`)
+    this.keepAhead(state)
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.observes = 0
@@ -2087,7 +2211,8 @@ export class SessionInputController {
    * reads is then the transcript's echo of this very message, not a draft, and an Enter answers the
    * dialog: on a permission prompt, "1. Yes", a command nobody approved. A prompt or a question the
    * agent asks means the message was taken and its turn has reached a tool; anything else leaves it
-   * unknown, as does any delivery with a receipt, which the pane alone cannot settle.
+   * unknown, as does any delivery with a receipt, which the pane alone cannot settle. A menu or a view in
+   * the box's place says a slash command went in; its own suggestions do not, and a box that holds it under them is said so.
    */
   private async dialogOverComposer(sessionId: string, session: RegisteredSession, state: InputState, capture: string | null | undefined): Promise<boolean> {
     if (capture === undefined) return false
@@ -2101,16 +2226,24 @@ export class SessionInputController {
       this.armSubmitCheck(sessionId, session, state)
       return true
     }
+    const receipt = state.awaitingReceipt
+    if (hold === 'popup_open' && receipt && !state.ambiguousDispatch) {
+      // The whole box: the list drawn by it can name the command too.
+      const reading = await this.deps.submission.read(this.readingSession(session), capture!, state.awaitingContent!).catch(() => null)
+      if (!this.awaited(sessionId, state) || state.awaitingReceipt !== receipt) return true
+      if (reading?.box === 'own') receipt.became?.('in_prompt', messageStillWaitsText(session.engine))
+    }
     if (state.deliveryId || (hold !== 'permission_open' && hold !== 'question_open')) {
-      this.failAmbiguousSubmission(sessionId, state)
+      this.failAmbiguousSubmission(sessionId, state, !!capture?.trim() && hold !== 'popup_open' && hold !== 'screen_unreadable')
       return true
     }
     console.log(`[inject] ${sid(sessionId)} accepted (${hold} on screen) · engine=${session.engine}`)
+    this.settle(state, 'taken')
+    this.keepAhead(state)
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.observes = 0
     state.ambiguousDispatch = false
-    this.settle(state, 'taken')
     return true
   }
 
@@ -2120,14 +2253,15 @@ export class SessionInputController {
     if (agentId && state.awaitingContent !== null) this.deps.left?.keep(agentId, state.awaitingContent)
   }
 
-  private failAmbiguousSubmission(sessionId: string, state: InputState): void {
+  /** [wentIn] as [settle] takes it. */
+  private failAmbiguousSubmission(sessionId: string, state: InputState, wentIn = false): void {
     this.keepGivenUp(sessionId, state)
     this.finishDelivery(sessionId, state, 'unknown', 'dispatch_ambiguous')
-    this.settle(state, 'ambiguous')
+    this.settle(state, 'ambiguous', NOT_CONFIRMED, wentIn)
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.ambiguousDispatch = false
-    this.deps.onError(sessionId, 'The message delivery could not be confirmed. Check the agent before trying again.')
+    this.deps.onError(sessionId, NOT_CONFIRMED)
   }
 
   private drainOne(sessionId: string, state: InputState): void {
@@ -2160,8 +2294,8 @@ export class SessionInputController {
     if (!next) return
     if (!session) {
       this.delivery(sessionId, next.deliveryId, 'rejected', 'agent_gone')
-      next.receipt?.('agent_gone')
-      if (!next.deliveryId?.startsWith('team:')) this.deps.onError(sessionId, 'This harness is no longer available.')
+      next.receipt?.('agent_gone', GONE)
+      if (!next.deliveryId?.startsWith('team:')) this.deps.onError(sessionId, GONE)
       return
     }
     // A drained delivery must own the same write chain as a new person's message, through paste and Enter.
@@ -2202,7 +2336,7 @@ export class SessionInputController {
 
   private rejectHeldMessage(sessionId: string, deliveryId?: string, receipt?: MessageReceipt, why: HoldRefusal = 'held'): void {
     this.delivery(sessionId, deliveryId, 'rejected', why)
-    receipt?.(why === 'stopped' ? 'runtime_gone' : 'held')
+    receipt?.(why === 'stopped' ? 'runtime_gone' : 'held', HOLD_REFUSAL_TEXT[why])
     if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, HOLD_REFUSAL_TEXT[why])
   }
 
@@ -2219,22 +2353,24 @@ export class SessionInputController {
     for (const item of state.queue) waitingBytes += item.bytes
     for (const item of state.held) waitingBytes += item.bytes
     if (state.queue.length + state.held.length < MAX_QUEUE_ITEMS && waitingBytes <= MAX_QUEUE_BYTES) return false
+    const words = 'This agent already has too many queued messages. Try again after the current operation finishes.'
     this.delivery(sessionId, deliveryId, 'rejected', 'queue_full')
-    receipt?.('queue_full')
-    if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, 'This agent already has too many queued messages. Try again after the current operation finishes.')
+    receipt?.('queue_full', words)
+    if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, words)
     return true
   }
 
   private dropExpired(sessionId: string, state: InputState): void {
     const now = Date.now()
+    const words = 'A queued message expired before the agent became available.'
     const expiredLocalInput = state.queue.some(item => item.expiresAt <= now && !item.deliveryId?.startsWith('team:'))
     for (const item of state.queue) {
       if (item.expiresAt > now) continue
       this.delivery(sessionId, item.deliveryId, 'rejected', 'queue_expired')
-      item.receipt?.('queue_expired')
+      item.receipt?.('queue_expired', words)
     }
     state.queue = state.queue.filter((item) => item.expiresAt > now)
-    if (expiredLocalInput) this.deps.onError(sessionId, 'A queued message expired before the agent became available.')
+    if (expiredLocalInput) this.deps.onError(sessionId, words)
   }
 }
 

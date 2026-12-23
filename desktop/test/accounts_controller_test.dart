@@ -316,6 +316,27 @@ void main() {
       );
     });
 
+    // Remove says what goes by it: a folder the person linked stays.
+    test('says whether Harness made each folder, made where an older CLI says nothing', () {
+      final accounts = EngineAccounts.listFrom({
+        'engines': [
+          {
+            'engine': 'claude',
+            'accounts': [
+              {..._default, 'made': false},
+              {..._work, 'made': false},
+              {..._lab, 'made': true},
+              _account('old', number: 3),
+            ],
+          },
+        ],
+      })!.first.accounts;
+      expect(
+        [for (final each in accounts) each.made],
+        [false, false, true, true],
+      );
+    });
+
     test(
       'with what this app does not know, or of another kind, never throws',
       () {

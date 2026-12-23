@@ -138,6 +138,14 @@ describe('TerminalStreamManager', () => {
     expect(sent.at(-1)?.payload.features).not.toHaveProperty('agentInstructions')
   })
 
+  it('says it tells what became of a message, unless it takes none', async () => {
+    for (const readOnly of [false, true]) {
+      manager = newManager({ readOnly })
+      await manager.handleFrame('web-1', 'terminal_capabilities', { requestId: 'r1' })
+      expect(sent.at(-1)?.payload.features).toMatchObject({ messageOutcome: !readOnly })
+    }
+  })
+
   it('asks no window for the tab its input came from, and still writes input from an older one that names it', async () => {
     await manager.handleFrame('web-1', 'terminal_open', {
       requestId: 'scoped', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30,

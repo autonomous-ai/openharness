@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
+import { appMessage } from '../testing/appMessage.js'
 import type { RegisteredSession } from './registry.js'
 import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, type LeftEnd, type SessionInputDeps } from './sessionInput.js'
 import { terminalActionNotStarted, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
@@ -13,8 +14,9 @@ const stillOpen = 'Your message still waits in Codex\'s prompt. Finish what\'s o
 
 /** The first message typed has its Enter held back; `look` says what becomes of it. */
 function setup(over: Partial<SessionInputDeps> = {}) {
-  let kept = false, stopped = false
+  let kept = false, stopped = false, refused = false
   const t = {
+    refuse: () => { refused = true },
     look: vi.fn<() => Promise<LeftEnd>>(async () => waiting),
     inject: vi.fn<SessionInputDeps['inject']>(async () => ok),
     onError: vi.fn(), onDelivery: vi.fn(), onSubmitted: vi.fn(), keep: vi.fn(), stop: vi.fn(), forget: vi.fn(),
@@ -24,6 +26,7 @@ function setup(over: Partial<SessionInputDeps> = {}) {
   const row = { agentId: 's1', sessionId: 's1', engine: 'codex', runtimes: [] } as unknown as RegisteredSession
   const controller = new SessionInputController({
     readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => row, validateRuntime: async () => true, beforeTeamWrite: async () => null,
+    moveGate: { holding: () => false, touch: () => {}, refused: () => refused } as unknown as SessionInputDeps['moveGate'],
     inject: t.inject, sendKey: t.sendKey, onError: t.onError, onDelivery: t.onDelivery, onSubmitted: t.onSubmitted,
     left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, back: () => {}, stopped: () => stopped, forget: t.forget },
     ...over,
@@ -206,7 +209,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.look.mockResolvedValueOnce({ end })
     t.controller.submit('s1', 'first', undefined, receipt)
     await pass(1_000)
-    expect(receipt).toHaveBeenCalledWith(outcome)
+    expect(receipt).toHaveBeenCalledWith(outcome, ...(said ? [said] : []))
     expect(t.told()).toEqual([waits, ...(said ? [said] : [])])
     t.controller.submit('s1', 'second')
     await pass(0)
@@ -253,7 +256,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(1_500)
     refused = true
     await pass(1_000)
-    expect(receipt).toHaveBeenLastCalledWith('held')
+    expect(receipt).toHaveBeenLastCalledWith('held', 'This harness is held until the daemon restarts.')
     expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'd1', state: 'rejected', reason: 'enter_withheld' })
     refused = false
     const b = setup({ moveGate }), behind = vi.fn()
@@ -262,8 +265,24 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(1_500)
     refused = true
     await pass(1_000)
-    expect(behind).toHaveBeenLastCalledWith('held')
+    expect(behind).toHaveBeenLastCalledWith('held', 'This harness is held until the daemon restarts.')
     t.controller.forget('s1'); b.controller.forget('s1')
+  })
+
+  // Its words are typed already: told as refused, with its text back in the app, it would be sent twice (#6057).
+  it.each<[string, (t: ReturnType<typeof setup>) => void, string, string, string]>([
+    ['its agent is refused by a move', (t) => { t.refuse() }, 'in_prompt', `This harness is held until the daemon restarts. ${still}`, 'held'],
+    ['its process is gone', (t) => { t.look.mockResolvedValue({ end: 'lost' }) }, 'unknown', 'The message delivery could not be confirmed. Check the agent before trying again.', 'not_submitted'],
+    ['its agent is closed', (t) => { t.controller.forget('s1') }, 'unknown', 'This harness is no longer available.', 'agent_gone'],
+  ])('ended while its Enter waits, it is not told as refused: %s', async (_, end, state, words, count) => {
+    const t = setup(), { told, counted, receipt } = appMessage()
+    t.controller.submit('s1', 'first', undefined, receipt)
+    await pass(1_500)
+    end(t)
+    await pass(1_000)
+    expect(told).toEqual([['waiting', waits], [state, words]])
+    expect(counted).toEqual([count])
+    t.controller.forget('s1')
   })
 
   it('a message behind words left there ends with its agent, and lets the first task go first', async () => {

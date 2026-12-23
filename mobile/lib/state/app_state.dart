@@ -91,6 +91,7 @@ import '../ws/ws_conn.dart';
 import '../ws/ws_pool.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
+import 'sent_messages.dart';
 import 'session_content_search.dart';
 import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
@@ -383,6 +384,9 @@ class MachineState {
   /// went nowhere while it was down. What Find asks before asking again (`_listStillCurrent`).
   DateTime? agentsListedAt;
 
+  /// When it came back; null once its list of agents was read since ([AppNotifier._lookForSentMessages]).
+  DateTime? _backAt;
+
   AgentLoadStatus agentLoadStatus = AgentLoadStatus.idle;
   bool agentsRefreshing = false;
   String? agentsLoadError;
@@ -411,6 +415,9 @@ class MachineState {
   // Only consulted for a REMOTE pane; a local one pastes its own path directly and never needs this.
   bool terminalPasteFileAvailable = false;
   bool mediaPreviewAvailable = false;
+  // Whether this machine's CLI says what became of a message sent with a `messageId`
+  // (`message_outcome`). False: it takes no id, and the app shows nothing of what became of it.
+  bool messageOutcomeAvailable = false;
   // Whether this machine's CLI understands `projectSource` on agent_create — a folder it makes or
   // clones for itself, rather than one the client names with `cwd`.
   //
@@ -617,6 +624,33 @@ class AppNotifier extends ChangeNotifier {
       );
     },
   );
+
+  /// What became of each message sent from this phone, and the text that came back (#6057).
+  late final sentMessages = SentMessages(
+    answers: (machineId) =>
+        stateOf(machineId)?.messageOutcomeAvailable ?? false,
+    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
+    readEnd: _readConversationEnd,
+    now: () => syncClock(),
+  );
+
+  Future<ConversationEnd?> _readConversationEnd(
+    String machineId,
+    String agentId,
+  ) async {
+    final sessionId = stateOf(machineId)?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull
+        ?.sessionId;
+    if (sessionId == null) return null;
+    final reply = await _conn(machineId).request(
+      'session_tail',
+      // As much as it gives: a long answer would push the question looked for off the end.
+      payload: {'sessionId': sessionId, 'maxChars': 64000},
+      timeout: const Duration(seconds: 4),
+    );
+    return conversationEnd(reply, syncClock());
+  }
 
   /// What a finished turn or a question is worth — a tap, an unread mark, a
   /// system notice — decided by the dial's rules (`notify/`).
@@ -2377,6 +2411,7 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_machineCache?.clear());
     sessionPreviews.clear();
     chatConversations.clear();
+    sentMessages.clear();
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();
@@ -2719,6 +2754,7 @@ class AppNotifier extends ChangeNotifier {
     _keptScreenStore?.clear();
     sessionPreviews.clear();
     chatConversations.clear();
+    sentMessages.clear();
     _modelChoices.clear();
     _commands.clear();
     agentNotices.reset();
@@ -3633,8 +3669,8 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   static const staleProbesBeforeRedial = 2;
 
-  /// The clock the agent list's tick and the silence watch read: a field only so a test under a
-  /// fake clock moves it.
+  /// The clock the agent list's tick, the silence watch and [sentMessages] read: a field only so a
+  /// test under a fake clock moves it.
   @visibleForTesting
   DateTime Function() syncClock = DateTime.now;
 
@@ -3827,6 +3863,7 @@ class AppNotifier extends ChangeNotifier {
         for (final agent in machine.agents) {
           _accountRead(machine, agent);
         }
+        _lookForSentMessages(machine);
         return;
       }
       // The machine's own list for the next launch too: what changed reached this phone without a
@@ -3845,6 +3882,7 @@ class AppNotifier extends ChangeNotifier {
         }
       }
       _replaceAgents(machine, agents);
+      _lookForSentMessages(machine);
       notifyListeners();
       if (handling != null) {
         typingEvent(
@@ -5946,6 +5984,7 @@ class AppNotifier extends ChangeNotifier {
         );
       }
       _replaceAgents(machine, agents);
+      _lookForSentMessages(machine);
       machine.agentLoadStatus = AgentLoadStatus.loaded;
       machine.agentsListedAt = syncClock();
       machine.agentsRefreshing = false;
@@ -6236,6 +6275,8 @@ class AppNotifier extends ChangeNotifier {
         features is Map && features['pasteFile'] == true;
     machine.mediaPreviewAvailable =
         features is Map && features['mediaPreview'] == true;
+    machine.messageOutcomeAvailable =
+        features is Map && features['messageOutcome'] == true;
     machine.projectFolderAvailable =
         features is Map && features['projectFolder'] == true;
     machine.terminalNoTakeoverAvailable =
@@ -6271,6 +6312,7 @@ class AppNotifier extends ChangeNotifier {
       machine.terminalImagePasteAvailable = false;
       machine.terminalPasteFileAvailable = false;
       machine.mediaPreviewAvailable = false;
+      machine.messageOutcomeAvailable = false;
       machine.projectFolderAvailable = false;
       machine.terminalNoTakeoverAvailable = false;
     }
@@ -6282,6 +6324,15 @@ class AppNotifier extends ChangeNotifier {
       _autoPickFirstAgent();
       notifyListeners();
     }
+  }
+
+  /// [machine] has listed its agents: each conversation is read under the session the list names. Before the list
+  /// an agent may have none, and a message that could not be looked for reads as one that is not there.
+  void _lookForSentMessages(MachineState machine) {
+    final backAt = machine._backAt;
+    if (backAt == null) return;
+    machine._backAt = null;
+    sentMessages.reconnected(machine.machine.machineId, backAt);
   }
 
   void _replaceAgents(MachineState machine, List<Agent> agents) {
@@ -6300,6 +6351,7 @@ class AppNotifier extends ChangeNotifier {
       (agent) => !nextIds.contains(agent.id),
     )) {
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
+      sentMessages.agentGone(machine.machine.machineId, old.id);
       // Gone from its machine's list: its kept screen is a terminal nobody can open again.
       _keptScreenStore?.remove('${machine.machine.machineId}/${old.id}');
     }
@@ -10289,6 +10341,7 @@ class AppNotifier extends ChangeNotifier {
       _pool?[machineId]?.wake('reported online');
       if (isNewLine || wasOnline == false && _connectionReady(machineId)) {
         _accounts?.machineConnected(machineId);
+        machine._backAt = syncClock();
       }
       if (wasOnline == false) {
         for (final pane in panesFor(machineId)) {
@@ -11100,7 +11153,7 @@ class AppNotifier extends ChangeNotifier {
         if (machine == null) return;
         _attachPendingPanes(machine, intent: AttachIntent.automatic);
       },
-    );
+    )..sent = sentMessages;
     // ⚠️ **Opening IS taking, for everything a person does.** A page opened, swiped onto or
     // restored at launch claims the terminal, from anyone but a guest. What no person caused — a
     // machine coming back, the dial, a push, and the warm tile the pager builds ahead of the thumb,
@@ -12428,7 +12481,13 @@ class AppNotifier extends ChangeNotifier {
         break;
       case 'agent_deleted':
         final agentId = _eventAgentId(machine, event, payload);
-        if (agentId != null) await _removeAgent(machine, agentId);
+        if (agentId != null) {
+          await _removeAgent(machine, agentId);
+          // A stopped one's text waits for it to be resumed.
+          if (payload['retained'] != true) {
+            sentMessages.agentGone(machineId, agentId);
+          }
+        }
         // ⚠️ **`retained` is a stop, not a deletion — the desktop's rule.** The
         // daemon's `forgetSession` ends the live agent and keeps its work as a
         // stopped harness in the same breath, and says only this; the stopped
@@ -12520,6 +12579,7 @@ class AppNotifier extends ChangeNotifier {
             );
             // Live work, not a reconnect's replay: a harness resumed from here is back.
             if (event['replay'] != true) {
+              sentMessages.turnStarted(machineId, agentId);
               agentNotices.turnStarted((
                 machineId: machine.machine.machineId,
                 agentId: agentId,
@@ -12539,10 +12599,14 @@ class AppNotifier extends ChangeNotifier {
         // agent first becomes busy. Expiry and turn end publish separately.
         if (!changed) return;
         break;
+      case 'message_outcome':
+        sentMessages.outcome(machineId, payload);
+        return;
       case 'turn_ended':
         onTurnEnded?.call(machine.machine.machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
+          sentMessages.turnEnded(machineId, agentId);
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
           _cancelTurnActivity(
@@ -12614,7 +12678,7 @@ class AppNotifier extends ChangeNotifier {
       id: _nextPaneId++,
       machineId: session.machineId,
       agentId: session.agentId,
-    )..session = session;
+    )..session = (session..sent = sentMessages);
     panes.add(pane);
     focusedPaneId = pane.id;
     session.addListener(notifyListeners);
@@ -13220,6 +13284,7 @@ class AppNotifier extends ChangeNotifier {
       swarm.panes.clear();
     }
     sessionPreviews.dispose();
+    sentMessages.dispose();
     agentNotices.dispose();
     _accounts?.dispose();
     _automaticSwitch?.dispose();

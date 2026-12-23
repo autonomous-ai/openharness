@@ -25,7 +25,7 @@ afterEach(() => { vi.useRealTimers() })
 describe('a line to the core that does not open', () => {
   // As on Windows, where the core can wait for a list of the computer's processes that never ends.
   it.each<[string, (core: ReturnType<typeof createCoreDoor>) => Promise<unknown>]>([
-    ['a link', (core) => core.link('claude', '/fixture/work')], ['a look', (core) => core.look(ROW)],
+    ['a look', (core) => core.look(ROW)],
     ['a look that waits', (core) => core.settled(ROW, new AbortController().signal)],
     ['a restart', (core) => core.restart({ row: ROW, sessionId: 's1', home: null, bytes: 1, commandsMayEnd: 0, creationId: 'c1' })],
     ['whether it can move one', (core) => core.moves()],
@@ -41,29 +41,6 @@ describe('a line to the core that does not open', () => {
     opens({ machineId: 'machine-1', request, close })
     await vi.advanceTimersByTimeAsync(0)
     expect([request.mock.calls.length, close.mock.calls.length, vi.getTimerCount()]).toEqual([0, 1, 0])
-  })
-})
-
-describe('a folder linked through the core', () => {
-  it.each(['claude', 'codex'] as const)('%s: answers the path it is linked by', async (engine) => {
-    const { core, request, close } = door({ profile: { id: 'x', path: '/fixture/work', label: 'work' } })
-    expect(await core.link(engine, '/fixture/work/')).toEqual({ path: '/fixture/work' })
-    expect(request.mock.calls).toEqual([[`${engine}_profile_link`, { path: '/fixture/work/' }]])
-    expect(close).toHaveBeenCalledTimes(1)
-  })
-
-  it.each(['INVALID_PATH', 'NOT_FOUND'])('says %s as the core does', async (error) => {
-    expect(await door({ error }).core.link('claude', 'x')).toEqual({ error })
-  })
-
-  it.each<[string, Record<string, unknown> | Error, string]>([
-    ['refused for any other reason', { error: 'INTERNAL_ERROR' }, 'INTERNAL_ERROR'],
-    ['answered with no folder', { profile: {} }, 'INVALID_REPLY'],
-    ['cut off', new AgentClientError('DISCONNECTED', 'gone'), 'DISCONNECTED'],
-  ])('rejects when %s, and leaves no line open', async (_, reply, code) => {
-    const { core, close } = door(reply)
-    await expect(core.link('codex', '/fixture/work')).rejects.toMatchObject({ code })
-    expect(close).toHaveBeenCalledTimes(1)
   })
 })
 

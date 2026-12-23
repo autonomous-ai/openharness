@@ -8,12 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import type { SessionInputDelivery } from '../lib/sessionInput.js'
+import type { MessageOutcome, SessionInputDelivery } from '../lib/sessionInput.js'
+import type { CloudResult } from './api.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type ProcessIdentity,
   type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
 import type { SubmissionPolicy } from '../engines/facets/submission.js'
 import { CLAUDE_REWIND_LIST, CODEX_BROWSING_SCROLLBACK } from '../lib/__fixtures__/rewindPickers.js'
-import { createInput, createKeyRequest, createMessageRequest, deviceInputDeps, messageWriter, sessionInputDeps, type InputDeps, type KeyRequestDeps } from './input.js'
+import { createCloudMessage, createInput, createKeyRequest, createMessageRequest, deviceInputDeps, messageWriter, sessionInputDeps, type InputDeps, type KeyRequestDeps } from './input.js'
 import { createShortTurnGuard } from './turns/shortTurnGuard.js'
 import { createScreens } from './engines/screens.js'
 import { createSubmissions } from './engines/submissions.js'
@@ -38,6 +39,7 @@ const agents = new Map<string, RegisteredSession>([
   ['oc', { agentId: 'oc', sessionId: 'agent:main:oc', engine: 'openclaw' } as RegisteredSession],
   ['cc-new', { agentId: 'cc-new', sessionId: '', engine: 'commandcode' } as RegisteredSession],
   ['cc-none', { agentId: 'cc-none', sessionId: 'cc-none-s', engine: 'commandcode' } as RegisteredSession],
+  ['sh', { agentId: 'sh', sessionId: 'sh-s', engine: 'terminal' } as RegisteredSession],
 ])
 
 function deps(over: Partial<InputDeps> = {}) {
@@ -1082,6 +1084,199 @@ describe('message', () => {
     inputs.messageRequest({ content: 'hello', agentId: 's1' }, receipt)
     inputs.messageRequest({ content: 'hello', agentId: 's1', inputContext: 'conversation-input-context' }, receipt)
     expect(into.mock.calls).toEqual([['a1', 'hello', undefined, receipt], ['a1', 'hello', undefined, receipt]])
+  })
+})
+
+/** The app that sent a message hears what became of it (#6057): `message_outcome`, for a `message` that carries an id. */
+describe('what became of a message, told to the app that sent it', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+  const messageId = 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a45'
+  const NOT_DELIVERED = 'The message could not be delivered to the agent.'
+  const NOT_CONFIRMED = 'The message delivery could not be confirmed. Check the agent before trying again.'
+  const frame = (state: string, message?: string, agentId = 'a1') =>
+    ({ type: 'message_outcome', agentId, dbSessionId: agentId, payload: { messageId, state, ...(message ? { message } : {}) } })
+
+  /** A message sent with an id, and the receipt its way into the pane was given. */
+  const sent = (payload: Record<string, unknown> = { agentId: 's1', content: 'hello', messageId }) => {
+    const run = deps(), inputs = createInput(run.deps), usage = vi.fn()
+    const submit = vi.spyOn(inputs.input, 'submit').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    inputs.messageRequest(payload, usage)
+    return { usage, receipt: submit.mock.calls[0]?.[3], told: () => vi.mocked(run.deps.clients.send).mock.calls.map(([told]) => told), dial: run.deps.clients.sendCommander }
+  }
+
+  it.each<[MessageOutcome, string, string?]>([
+    ['started', 'sent'], ['taken', 'sent'],
+    ['agent_gone', 'refused', 'gone'], ['runtime_gone', 'refused', 'not running'], ['held', 'refused', 'a dialog'], ['not_submitted', 'refused', 'not accepted'],
+    ['paste_failed', 'refused', 'not pasted'], ['queue_full', 'refused', 'too many'], ['queue_expired', 'refused', 'too long'],
+    ['withheld', 'in_prompt', 'press Enter there'],
+    ['ambiguous', 'unknown', 'check the agent'], ['ambiguous', 'unknown'], ['prompt_mismatch', 'unknown'], ['turn_ended', 'unknown'],
+    ['cancelled', 'cancelled'],
+  ])('each outcome is one message_outcome with its state and words: %s is %s (%s)', (outcome, state, words) => {
+    const { usage, receipt, told, dial } = sent()
+    expect(receipt!.id).toBe(messageId)
+    receipt!(outcome, words)
+    expect(told()).toEqual([frame(state, words)])
+    expect(dial).not.toHaveBeenCalled()
+    // The count, as before there were words.
+    expect(usage.mock.calls).toEqual([[outcome]])
+  })
+
+  it('one a running turn took is sent at once, and its count still comes at the turn\'s end', () => {
+    const { usage, receipt, told } = sent()
+    receipt!.became!('sent')
+    expect(told()).toEqual([frame('sent')])
+    expect(usage).not.toHaveBeenCalled()
+    receipt!('taken')
+    expect(told()).toEqual([frame('sent')])
+    expect(usage.mock.calls).toEqual([['taken']])
+  })
+
+  it('why one waits is told before its ending, and is counted as nothing', () => {
+    const { usage, receipt, told } = sent()
+    receipt!.waits!('for a permission')
+    receipt!.waits!('for the person')
+    receipt!('started')
+    expect(told()).toEqual([frame('waiting', 'for a permission'), frame('waiting', 'for the person'), frame('sent')])
+    expect(usage.mock.calls).toEqual([['started']])
+  })
+
+  it('a count that fails costs the app nothing', () => {
+    const { usage, receipt, told } = sent()
+    usage.mockImplementation(() => { throw new Error('no gateway') })
+    expect(() => receipt!('started')).toThrow('no gateway')
+    expect(told()).toEqual([frame('sent')])
+  })
+
+  it.each([undefined, '', 'x', 7])('a message without a UUID for its id says nothing new: %s', (id) => {
+    const { usage, receipt, told } = sent({ agentId: 's1', content: 'hello', messageId: id })
+    expect(receipt).toBe(usage)
+    const dropped = sent({ agentId: 's1', content: '', messageId: id })
+    expect(dropped.usage.mock.calls).toEqual([['invalid']])
+    expect([told(), dropped.told()]).toEqual([[], []])
+  })
+
+  it('an empty message or one with no target is refused with words', () => {
+    const empty = sent({ agentId: 'a1', content: '', messageId })
+    expect(empty.told()).toEqual([frame('refused', NOT_DELIVERED)])
+    const nowhere = sent({ content: 'hello', messageId })
+    expect(nowhere.told()).toEqual([frame('refused', NOT_DELIVERED, '')])
+    for (const { usage, receipt } of [empty, nowhere]) {
+      expect(usage.mock.calls).toEqual([['invalid']])
+      expect(receipt).toBeUndefined()
+    }
+  })
+
+  it('a refused message is told where its error is, and logs no text, words or id', async () => {
+    const lines: string[] = []
+    for (const level of ['log', 'warn', 'error', 'info'] as const) vi.spyOn(console, level).mockImplementation((...line) => { lines.push(line.join(' ')) })
+    const words = 'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.'
+    const refused = deps(), inputs = createInput(refused.deps)
+    refused.setPane(CLAUDE_PERMISSION)
+    inputs.messageRequest({ agentId: 'a1', content: 'the private words', messageId }, () => {})
+    await vi.waitFor(() => expect(refused.deps.clients.send).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(refused.deps.clients.send).mock.calls.map(([told]) => told)).toEqual([
+      frame('refused', words), { type: 'error', agentId: 'a1', dbSessionId: 'a1', payload: { message: words } }])
+    const taken = deps(), into = createInput(taken.deps)
+    into.messageRequest({ agentId: 'a1', content: 'the private words', messageId }, () => {})
+    await vi.waitFor(() => expect(into.input.awaitingConfirmation('a1')).toBe(true))
+    into.input.onTurnStarted('a1', 'the private words')
+    expect(taken.deps.clients.send).toHaveBeenCalledExactlyOnceWith(frame('sent'))
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.join('\n')).not.toMatch(new RegExp(`private words|asking for permission|${messageId.slice(0, 8)}`))
+    inputs.input.forget('a1')
+    into.input.forget('a1')
+  })
+
+  it('one sent to a plain Terminal is sent, and all that follows is the error an older app hears', async () => {
+    vi.useFakeTimers()
+    for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    const run = deps(), inputs = createInput(run.deps), usage = vi.fn()
+    run.setPane('$ ls\nREADME.md\n$ ')
+    inputs.messageRequest({ agentId: 'sh', content: 'ls', messageId }, usage)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(vi.mocked(run.deps.clients.send).mock.calls.map(([told]) => told)).toEqual([
+      frame('sent', undefined, 'sh'),
+      { type: 'error', agentId: 'sh', dbSessionId: 'sh', payload: { message: 'The agent did not accept the message. Please try again.' } },
+    ])
+    expect(usage.mock.calls).toEqual([['not_submitted']])
+    inputs.input.forget('sh')
+  })
+
+  it('a copy of one already sent is answered sent, typed once and counted once', async () => {
+    for (const level of ['log', 'warn'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+    const run = deps(), inputs = createInput(run.deps), usage = vi.fn(), copied = vi.fn()
+    inputs.messageRequest({ agentId: 'a1', content: 'hello', messageId }, usage)
+    await vi.waitFor(() => expect(inputs.input.awaitingConfirmation('a1')).toBe(true))
+    inputs.input.onTurnStarted('a1', 'hello')
+    inputs.messageRequest({ agentId: 's1', content: 'hello', messageId }, copied)
+    expect(vi.mocked(run.deps.clients.send).mock.calls).toEqual([[frame('sent')], [frame('sent')]])
+    expect(run.deps.terminal.submitTerminalAction).toHaveBeenCalledOnce()
+    expect(usage.mock.calls).toEqual([['started']])
+    expect(copied).not.toHaveBeenCalled()
+    inputs.input.forget('a1')
+  })
+
+  describe('a cloud harness answers from its service', () => {
+    const cloud = (result: CloudResult = { ok: true }) => {
+      const run = deps(), inputs = createInput(run.deps)
+      let answer = () => {}
+      const deliver = vi.fn(() => new Promise<CloudResult>((resolve) => { answer = () => resolve(result) }))
+      const message = createCloudMessage({ owns: (id) => id === 'cloud-1', deliver, take: (id, receipt) => inputs.input.take(id, receipt), told: inputs.told })
+      return { message, deliver, take: inputs.input, send: run.deps.clients.send, answer: async () => { answer(); await Promise.resolve(); await Promise.resolve() } }
+    }
+
+    it.each<[CloudResult, string, string?]>([
+      [{ ok: true, detail: 'queued there' }, 'sent'],
+      // Off, failing, or slower than the core or its service waits: it may have taken it, so its "Try again" is not said.
+      [{ ok: false, error: 'SERVICE_UNAVAILABLE', detail: 'Not running here. Try again in a moment.' }, 'unknown', NOT_CONFIRMED],
+      [{ ok: false, error: 'SERVICE_UNAVAILABLE' }, 'unknown', NOT_CONFIRMED],
+      [{ ok: false, error: 'UNREACHABLE', detail: 'It could not be reached. Try again.' }, 'unknown', NOT_CONFIRMED],
+      [{ ok: false, error: 'STOPPED', detail: 'It is stopped.' }, 'refused', 'It is stopped.'],
+      [{ ok: false, error: 'STOPPED' }, 'refused', NOT_DELIVERED],
+    ])('%j is %s', async (result, state, words) => {
+      const t = cloud(result)
+      expect(t.message({ agentId: 'cloud-1', content: 'hello', messageId })).toBe(true)
+      expect(t.deliver.mock.calls).toEqual([['cloud-1', 'hello']])
+      expect(t.send).not.toHaveBeenCalled()
+      await t.answer()
+      expect(t.send).toHaveBeenCalledExactlyOnceWith(frame(state, words, 'cloud-1'))
+      expect(t.take.take('cloud-1', Object.assign(vi.fn(), { id: messageId })) === null).toBe(state === 'sent')
+    })
+
+    it('a copy of one already sent is answered sent, and not delivered', async () => {
+      const t = cloud()
+      t.message({ agentId: 'cloud-1', content: 'hello', messageId })
+      await t.answer()
+      expect(t.message({ agentId: 'cloud-1', content: 'hello', messageId })).toBe(true)
+      expect(t.deliver).toHaveBeenCalledOnce()
+      expect(vi.mocked(t.send).mock.calls).toEqual([[frame('sent', undefined, 'cloud-1')], [frame('sent', undefined, 'cloud-1')]])
+    })
+
+    it('the same id twice is delivered once', async () => {
+      const t = cloud()
+      for (let i = 0; i < 2; i++) expect(t.message({ sessionId: 'cloud-1', content: 'hello', messageId })).toBe(true)
+      expect(t.deliver).toHaveBeenCalledOnce()
+      await t.answer()
+      expect(t.send).toHaveBeenCalledExactlyOnceWith(frame('sent', undefined, 'cloud-1'))
+    })
+
+    it('without an id it is delivered, each time, and says nothing', async () => {
+      const t = cloud({ ok: false, error: 'STOPPED' })
+      t.message({ agentId: 'cloud-1', content: 'hello' })
+      t.message({ agentId: 'cloud-1' })
+      expect(t.deliver.mock.calls).toEqual([['cloud-1', 'hello'], ['cloud-1', '']])
+      await t.answer()
+      expect(t.send).not.toHaveBeenCalled()
+    })
+
+    it('one for any other harness is not its, and its id is left free', () => {
+      const t = cloud()
+      expect(t.message({ agentId: 'a1', content: 'hello', messageId })).toBe(false)
+      expect(t.message({ content: 'hello', messageId })).toBe(false)
+      expect(t.deliver).not.toHaveBeenCalled()
+      expect(t.take.take('a1', Object.assign(vi.fn(), { id: messageId }))).not.toBeNull()
+    })
   })
 })
 

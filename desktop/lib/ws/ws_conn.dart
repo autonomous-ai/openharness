@@ -861,6 +861,12 @@ class WsConn {
       case 'e2e_rekey':
         codec.handleRekey(payload);
         return;
+      case 'message_outcome':
+        // The machine seals it, so one in the clear is the relay's own word about a message.
+        if (!payload.containsKey('__e2e')) {
+          appLog.warn('ws', 'dropped message_outcome in the clear');
+          return;
+        }
     }
     final clear = codec.decodeFrame(message);
     if (clear == null) {
@@ -975,6 +981,8 @@ class WsConn {
     // while the daemon is still writing it.
     'window_name',
     'window_name_result',
+    // The id a message goes under, which a frame line would show whole.
+    'message_outcome',
     'git_project_info',
     'git_project_info_result',
     'terminal_output',

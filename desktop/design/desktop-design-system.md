@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `footer`, `account-note` and
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -638,6 +638,17 @@ mic and the new-agent field's mic do the same; the field's mic draws the retry
 arrow then. `no words heard`, `no sound from the mic · check its input`,
 `take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
 while it records drops the take with no line.
+
+**Phone message line** (`ChatFlash`, #6057): the Desktop's Message line, in the
+meta size, red for one that didn't go and faint for one that waits, never cut.
+In Chat it is at the transcript's foot, over the voice line, and the text is
+back in the composer. With the keyboard up the composer shows two lines of that
+text while the line stands, and a line taller than the room under the title
+scrolls, its end in sight. Where a picture or a file added with `+` did not come
+back too, it ends `The picture may still be in the agent's prompt. Check before
+adding it again.` (or `The file …`). The terminal view has no composer: the line is above the mic,
+after the voice's own line and before a question's. While text is back there,
+the mic has its retry face; a tap sends it again, a swipe down deletes it.
 
 **Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
@@ -1355,6 +1366,31 @@ and one alert, gone with the line or once a switch begins. The next turn that th
 limit refuses has both again and no second alert, until one has ended well
 and the next has begun.
 
+**Message line** (`SentMessageLine`; gallery `message-line`; #6057) — what became
+of a message sent from the message box, right above the box, in the metadata
+size and at the box's side inset. With the box hidden, or none there, it is at
+the pane's foot. In flow, so it covers none of the terminal. It takes the lines
+it needs and is never cut: what to do comes last. Taller than a third of its
+pane, it scrolls, its end in sight; on a pane under 400 points high the box
+shows two lines of its text while the line stands. A screen reader hears it (a
+live region). A message that waits says so after 2 seconds, in
+secondary ink: `Waiting to send`, or Harness's words for why, or `3 messages
+waiting`. One that was refused says why in Harness's words, in error ink, and its
+text is back in the box above anything typed since. One nobody can say went,
+and that is not in the conversation, does the same, with `This may not have been
+sent. Check the agent first.` where Harness gave no words. One left in the
+agent's own prompt says how to send or clear it there, and the box stays as it is.
+An error outranks a wait, and the newest error shows. While the text that came
+back stands in the box its line stays, and goes as that text is sent or the box
+is emptied; where nothing came back, or the person changed it, at the next send
+or the agent's next turn. One left in the agent's prompt goes too at the
+person's Enter in that terminal, unless it answers an open question, and at a
+turn's end that finds the message in the conversation. A send that fails brings the text back with its line.
+A hidden box opens for text that came back or is left in the agent's prompt,
+never for a message that waits; it takes neither the keyboard nor the reader's
+place in the terminal. A pane on this computer, which has no box, shows one then,
+until its text is sent.
+
 **Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
 a terminal pane (a drag, a double-click word, a triple-click line with its
 wrapped rows) goes to the clipboard as the button comes up, and stays selected.
@@ -1416,10 +1452,13 @@ the left drags into order. One alone has no grip, nor do rows a search found. �
 `Use`, for new agents on that computer, where the account isn't in use and could
 be, `Rename`, `Pause`, `Sign in again`, `Move up` and `Move down`, which order as the drag
 does, each only where the account can go that way and neither in a search, and, in
-red, `Remove…`, which asks first. Where agents run on the account, its question adds
-Move all's line: `Background commands stop; each agent is told to start them again.`
-Remove takes the account's agents to System default
-first, each in its own conversation: a stopped one by what was saved of it, a running
+red, `Remove…`, which asks first (`AccountConfirm`; gallery `account-remove`): `Remove Work?`, the computer,
+`Its folder and sign-in are deleted. Its conversations stay.` (for a folder the person linked, which is neither signed
+out nor deleted, `Its files stay.`), `Cancel`, focused, and `Remove` in red. Where agents run on the account, its line
+adds Move all's: `Background commands stop; each agent is told to start them again.` A refusal
+says why in the dialog, which stays; a folder it couldn't delete (gallery `account-remove`, last) says
+`Couldn't delete Work's folder. Close any program using it, then try again.`
+Remove takes the account's agents to System default first, each in its own conversation: a stopped one by what was saved of it, a running
 one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
 dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
 under it each of them on a row of its own, with why (`Docs is working. Try when it's
@@ -1434,9 +1473,9 @@ pressed again once they are off it. A stopped one never keeps it: one whose
 conversation can't go stays in the account's folder, and once it is removed a quiet line
 under the engine's rows says so (`1 conversation stays in Work's folder.`, `2
 conversations stay…`) until the next Remove. `Pause` keeps the account out of every next account, on
-all the person's computers; it keeps its place. Rows of the same account (`Same account as
-Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in to. System default's is
-`Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
+all the person's computers; it keeps its place, and a paused account can still be removed. Rows of the same account
+(`Same account as Work`) pause together. Once paused it is `Resume`. It is there for any account somebody has signed in
+to. System default's is `Use`, there also while it is signed out, and `Pause`; with neither it has no ⋯. It has no
 `Sign in`. After `Use` the row is `Active` at once, and after `Pause` `Paused`; each goes
 back if it is refused, with why under the engine's rows (`Update Harness on Mac Studio.` where that
 computer knows no `Pause`). While the person's Claude Code agents there run on other accounts,

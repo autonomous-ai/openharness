@@ -2,6 +2,7 @@ import '../measurement/product_measurement.dart';
 import '../measurement/task_feedback.dart';
 
 import 'dart:async';
+import 'dart:math' show max;
 import 'dart:ui' as ui;
 
 // `defaultTargetPlatform` — the navigation bar this page keeps clear of is
@@ -43,6 +44,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/widgets/skeleton.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/sent_messages.dart' show SentLine;
 import 'package:harness_mobile/terminal/image_transcode.dart';
 import 'package:harness_mobile/terminal/terminal_font_store.dart';
 import 'package:harness_mobile/terminal/terminal_look.dart';
@@ -93,6 +95,7 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'question_keys.dart';
 import 'voice_bar_line.dart';
+import 'voice_mic_action.dart' show returnedTo;
 import 'voice_mic_button.dart';
 import 'phone_navigation.dart';
 import 'phone_shell_scope.dart';
@@ -934,12 +937,18 @@ class _TerminalPageState extends State<TerminalPage>
     setState(() => _facts = facts);
   }
 
+  /// What is said of a message moves the open question clear of it: [_clearAboveMic].
+  void _onSentMessages() {
+    if (mounted && _questionWatcher?.view != null) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     if (kTypingTrace) typingEvent('switch: terminal page mounted');
     WidgetsBinding.instance.addObserver(this);
     widget.notifier.addListener(_onNotifier);
+    widget.notifier.sentMessages.addListener(_onSentMessages);
     chatViewStore.addListener(_onChatView);
     HardwareKeyboard.instance.addHandler(_onSharedKey);
     // So the first menu already knows whether Change agent can be offered (see [_showActions]).
@@ -993,7 +1002,9 @@ class _TerminalPageState extends State<TerminalPage>
     if (kTypingTrace) typingCount('page.update');
     if (!identical(oldWidget.notifier, widget.notifier)) {
       oldWidget.notifier.removeListener(_onNotifier);
+      oldWidget.notifier.sentMessages.removeListener(_onSentMessages);
       widget.notifier.addListener(_onNotifier);
+      widget.notifier.sentMessages.addListener(_onSentMessages);
     }
     if (oldWidget.isActive && !widget.isActive) {
       // ⚠️ Parked pages come back with their chrome shown. A page swiped away
@@ -1048,6 +1059,7 @@ class _TerminalPageState extends State<TerminalPage>
     _dropFindBack();
     _find?.dispose();
     widget.notifier.removeListener(_onNotifier);
+    widget.notifier.sentMessages.removeListener(_onSentMessages);
     _daemon?.noteQuestion(
       this,
       machineId: widget.machineId,
@@ -1225,8 +1237,25 @@ class _TerminalPageState extends State<TerminalPage>
   double get _clearAboveMic => _facts?.accountSaid ?? false
       ? _statusBottom + AccountChoiceCard.height(context)
       : _questionWatcher?.view != null
-      ? _statusBottom + 22
+      ? _statusBottom + max(22, 8 + _sentLineHeight)
       : _windowBottomInset;
+
+  /// How tall [_sentLine]'s words stand over the mic, which take the lines they need.
+  double get _sentLineHeight {
+    final said = _sentLine;
+    if (said == null) return 0;
+    final painter = TextPainter(
+      text: TextSpan(
+        text: said.text,
+        style: Tty.of(context).style(size: TtySize.meta),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: MediaQuery.sizeOf(context).width - 2 * Tty.origin);
+    final height = painter.height;
+    painter.dispose();
+    return height;
+  }
 
   /// What is said of this agent's account, with its buttons: over the mic, or over the input while that is up.
   Widget _accountCard() => AccountChoiceCard(
@@ -1237,8 +1266,8 @@ class _TerminalPageState extends State<TerminalPage>
   );
 
   /// The line above the mic, highest first: a two-second message (`✓ 1 yes`, or an error in red),
-  /// what a take is doing, the guest who controls a read-only pane, how to answer the question
-  /// open, the sample's next step. Null when there is nothing to say.
+  /// what a take is doing, what became of a message sent from here, the guest who controls a
+  /// read-only pane, how to answer the question open, the sample's next step. Null when there is nothing to say.
   ///
   /// ⚠️ **The two-second message outranks the take.** The take's line was first, and a take the
   /// question refused — `✗ no match — tap an answer` — never showed its reason: the refusal also
@@ -1257,6 +1286,13 @@ class _TerminalPageState extends State<TerminalPage>
     if (_shared) return _sharedStatusLine(tty);
     if (voiceStatus(widget.voice, tty) case final said?) {
       return _StatusLine(text: said.text, color: said.color);
+    }
+    if (_sentLine case final said?) {
+      return _StatusLine(
+        text: said.text,
+        color: said.error ? tty.red : tty.faint,
+        maxLines: null,
+      );
     }
     // Before the question lines: an answer read off a kept screen cannot be given until the stream
     // it stands in for is up. The facts this page last built from, not a fresh read: the page
@@ -1786,6 +1822,16 @@ class _TerminalPageState extends State<TerminalPage>
     return session.sendComposerText(text);
   }
 
+  /// The mic's tap on what came back to this agent: sent again as a take is, into a terminal that takes input now. A send
+  /// that fails puts it back ([SentMessages.notSent]).
+  void _resend() {
+    final session = widget.notifier
+        .paneOfAgent(widget.machineId, widget.agentId)
+        ?.session;
+    if (session == null || !session.acceptsInput) return;
+    if (returnedTo(session) case final text?) unawaited(_deliverVoice(text));
+  }
+
   /// The pane's session, able to take input — taken back first when another client took the
   /// terminal (the desktop, on a click there) while the take was being spoken. Speaking to a
   /// harness is as plain a claim on it as a tap or a scroll, and so are a tapped answer and
@@ -1825,6 +1871,13 @@ class _TerminalPageState extends State<TerminalPage>
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final session = await _sessionForInput(why: 'chat');
+    // Harness turned out to have it, or some of it: what is left is in the box.
+    if (!widget.notifier.sentMessages.sending(
+      widget.machineId,
+      widget.agentId,
+    )) {
+      return false;
+    }
     if (session == null) {
       if (mounted) _flash('✗ not sent', error: true);
       return false;
@@ -1846,6 +1899,40 @@ class _TerminalPageState extends State<TerminalPage>
     if (refused != null && mounted) _flash(refused, error: true);
     return refused == null;
   }
+
+  /// Where Chat begins, under the title, which floats over the page's top as it does over a terminal.
+  static const _chatTop = 72.0;
+
+  /// What is said of the messages sent to this agent (#6057).
+  SentLine? get _sentLine =>
+      widget.notifier.sentMessages.line(widget.machineId, widget.agentId);
+
+  /// Chat with [_sentLine] at its foot, over the composer: the words take the lines they need up to the title, and past
+  /// that they scroll from their end, which says what to do. So Send stays over the keyboard on a small phone.
+  Widget _overSentLine(Widget chat) => LayoutBuilder(
+    builder: (context, room) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: chat),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: max(0, room.maxHeight - _chatTop),
+          ),
+          child: SingleChildScrollView(
+            primary: false,
+            reverse: true,
+            child: ListenableBuilder(
+              listenable: widget.notifier.sentMessages,
+              builder: (context, _) => switch (_sentLine) {
+                null => const SizedBox.shrink(),
+                (:final text, :final error) => ChatFlash(text, error: error),
+              },
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   String? _chatModelOnScreen(Agent? agent) =>
       chatModelChip(agent, _opencodeOnScreen);
@@ -2034,6 +2121,13 @@ class _TerminalPageState extends State<TerminalPage>
     }
     final key = questionKeys(view).firstWhere((k) => k.number == match.number);
     _answer(view, key);
+    // The mic was sending again what came back: it has gone, as the answer.
+    if (returnedTo(session) == text) {
+      widget.notifier.sentMessages.dropReturned(
+        widget.machineId,
+        widget.agentId,
+      );
+    }
     // "no, use dist/ instead": the rest goes to the agent once its question has closed.
     if (match.rest case final rest?) {
       Timer(const Duration(milliseconds: 900), () {
@@ -3540,48 +3634,54 @@ class _TerminalPageState extends State<TerminalPage>
                                   if (chat != null &&
                                       (signedOut || firstRunSession != null))
                                     Positioned.fill(
-                                      child: ListenableBuilder(
-                                        listenable:
-                                            firstRunSession?.outputTicks ??
-                                            chat,
-                                        builder: (context, _) {
-                                          if (!signInNow()) {
-                                            return ChatTranscriptView(
-                                              conversation: chat,
-                                              topInset: 72,
-                                              question: _questionWatcher?.view,
-                                              onAnswer: (view, number) =>
-                                                  _tapAnswer(view, (
-                                                    label: '',
-                                                    number: number,
-                                                  )),
-                                              onAnswerInTerminal: () =>
-                                                  _setShowsChat(false),
+                                      child: _overSentLine(
+                                        ListenableBuilder(
+                                          listenable:
+                                              firstRunSession?.outputTicks ??
+                                              chat,
+                                          builder: (context, _) {
+                                            if (!signInNow()) {
+                                              return ChatTranscriptView(
+                                                conversation: chat,
+                                                topInset: _chatTop,
+                                                question:
+                                                    _questionWatcher?.view,
+                                                onAnswer: (view, number) =>
+                                                    _tapAnswer(view, (
+                                                      label: '',
+                                                      number: number,
+                                                    )),
+                                                onAnswerInTerminal: () =>
+                                                    _setShowsChat(false),
+                                              );
+                                            }
+                                            return EngineSignInPanel(
+                                              notifier: widget.notifier,
+                                              machineId: widget.machineId,
+                                              agentId: widget.agentId,
+                                              engine: agent?.engine ?? 'claude',
+                                              folder: agent?.project?.cwd,
+                                              setup: signedInNow(),
+                                              checking: checkingNow(),
+                                              engineName:
+                                                  agent?.engine == 'codex'
+                                                  ? 'Codex'
+                                                  : 'Claude Code',
+                                              machineName:
+                                                  machine
+                                                      ?.machine
+                                                      .displayName ??
+                                                  'this computer',
                                             );
-                                          }
-                                          return EngineSignInPanel(
-                                            notifier: widget.notifier,
-                                            machineId: widget.machineId,
-                                            agentId: widget.agentId,
-                                            engine: agent?.engine ?? 'claude',
-                                            folder: agent?.project?.cwd,
-                                            setup: signedInNow(),
-                                            checking: checkingNow(),
-                                            engineName: agent?.engine == 'codex'
-                                                ? 'Codex'
-                                                : 'Claude Code',
-                                            machineName:
-                                                machine?.machine.displayName ??
-                                                'this computer',
-                                          );
-                                        },
+                                          },
+                                        ),
                                       ),
                                     )
                                   else if (chat != null && shared)
                                     Positioned.fill(
                                       child: ChatTranscriptView(
                                         conversation: chat,
-                                        topInset: 72,
+                                        topInset: _chatTop,
                                         question: _sharedQuestionWatcher?.view,
                                         questionReadOnly: true,
                                         onAnswerInTerminal: () =>
@@ -3590,18 +3690,19 @@ class _TerminalPageState extends State<TerminalPage>
                                     )
                                   else if (chat != null)
                                     Positioned.fill(
-                                      child: ChatTranscriptView(
-                                        conversation: chat,
-                                        // Under the title, which floats over the
-                                        // page's top as it does over a terminal.
-                                        topInset: 72,
-                                        question: _questionWatcher?.view,
-                                        onAnswer: (view, number) => _tapAnswer(
-                                          view,
-                                          (label: '', number: number),
+                                      child: _overSentLine(
+                                        ChatTranscriptView(
+                                          conversation: chat,
+                                          topInset: _chatTop,
+                                          question: _questionWatcher?.view,
+                                          onAnswer: (view, number) =>
+                                              _tapAnswer(view, (
+                                                label: '',
+                                                number: number,
+                                              )),
+                                          onAnswerInTerminal: () =>
+                                              _setShowsChat(false),
                                         ),
-                                        onAnswerInTerminal: () =>
-                                            _setShowsChat(false),
                                       ),
                                     )
                                   else if (sharedChatCover != null)
@@ -3699,15 +3800,13 @@ class _TerminalPageState extends State<TerminalPage>
                               // The terminal's redraws too only while the chip reads OpenCode's footer: a rebuild of
                               // the composer per chunk drawn is a cost no other agent pays.
                               // And while a new Claude harness may be on its first-run screens.
-                              listenable:
-                                  session != null &&
-                                      (agent?.engine == 'opencode' ||
-                                          firstRunSession != null)
-                                  ? Listenable.merge([
-                                      chat,
-                                      session.outputTicks,
-                                    ])
-                                  : chat,
+                              listenable: Listenable.merge([
+                                chat,
+                                widget.notifier.sentMessages,
+                                if (agent?.engine == 'opencode' ||
+                                    firstRunSession != null)
+                                  session?.outputTicks,
+                              ]),
                               builder: (context, _) {
                                 // Off while the engine is signed out or its first-run screens are up: words
                                 // would go into them.
@@ -3715,6 +3814,10 @@ class _TerminalPageState extends State<TerminalPage>
                                 final composer = ChatComposer(
                                   working: chat.working,
                                   enabled: !blocked,
+                                  // The words over it need the room ([_overSentLine]).
+                                  maxLines: _keyboardUp && _sentLine != null
+                                      ? 2
+                                      : 6,
                                   // A terminal another app holds is taken back by the send
                                   // itself ([_sendChat]), as a tap on it would be.
                                   onSend: _sendChat,
@@ -3759,23 +3862,28 @@ class _TerminalPageState extends State<TerminalPage>
                                   ),
                                   sheetCommands:
                                       _sheetCommands[agent?.engine] ?? const {},
+                                  agent: (
+                                    sent: widget.notifier.sentMessages,
+                                    machineId: widget.machineId,
+                                    agentId: widget.agentId,
+                                  ),
                                 );
-                                if (session == null || blocked) return composer;
-                                // Chat's mic is the same take as the terminal's: its line stands
-                                // over the composer (#5723).
                                 return Column(
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
+                                    // Chat's mic is the same take as the terminal's: its line stands
+                                    // over the composer (#5723).
+                                    if (session != null && !blocked)
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                        ),
+                                        child: VoiceStatusText(
+                                          voice: widget.voice,
+                                        ),
                                       ),
-                                      child: VoiceStatusText(
-                                        voice: widget.voice,
-                                      ),
-                                    ),
                                     composer,
                                   ],
                                 );
@@ -3932,6 +4040,7 @@ class _TerminalPageState extends State<TerminalPage>
                             _barMessage,
                             _scrollback,
                             _keysIgnored,
+                            widget.notifier.sentMessages,
                             ?session,
                           ]),
                           builder: (context, _) {
@@ -3994,6 +4103,7 @@ class _TerminalPageState extends State<TerminalPage>
                             voice: widget.voice,
                             session: session,
                             working: _agentWorking,
+                            onResend: _resend,
                           ),
                         ),
                       ),
@@ -6071,9 +6181,13 @@ class _StatusLine extends StatelessWidget {
     this.detail,
     this.color,
     this.dot = false,
+    this.maxLines = 2,
   });
 
   final String text;
+
+  /// How many lines [text] may take; null for all it needs.
+  final int? maxLines;
 
   /// A second line under [text], as the Desktop's control band puts its detail under its title.
   final String? detail;
@@ -6119,8 +6233,9 @@ class _StatusLine extends StatelessWidget {
                     Text(
                       text,
                       textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: maxLines,
+                      // With no limit an ellipsis would cut it to one line.
+                      overflow: maxLines == null ? null : TextOverflow.ellipsis,
                       style: tty.style(
                         size: TtySize.meta,
                         color: color ?? tty.text,

@@ -13,12 +13,13 @@
  */
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import type { WifiFeed } from './wifi.js'
+import type { CloudResult } from './api.js'
 import { adaptSlashCommand } from '../lib/goalCommand.js'
 import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { MoveGate } from '../lib/hostMove/gate.js'
-import { behindLeft, BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, OPENCLAW_NOT_READY, SessionInputController, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { behindLeft, BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
 import { passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -473,22 +474,84 @@ export function createInput(deps: InputDeps) {
     const target = record?.agentId ?? sessionId
     input.submit(target, adapted, deliveryId, receipt)
   }
-  const messageRequest = createMessageRequest((id, content, receipt) => submitAgent(id, content, undefined, receipt), deps.typed)
-  return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest }
+  /** Tells the apps what became of the message [messageId] sent to [target], where `onError` tells them why it did not go. */
+  const told = (target: string, messageId: unknown): TellOutcome => {
+    const id = resolve(target)?.agentId ?? target
+    return (state, words) => {
+      deps.clients.send({ type: 'message_outcome', agentId: deps.agentIdFor(id), dbSessionId: id, payload: { messageId, state, ...(words ? { message: words } : {}) } })
+    }
+  }
+  const messageRequest = createMessageRequest((id, content, receipt) => submitAgent(id, content, undefined, receipt), deps.typed, told)
+  return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest, told }
+}
+
+/** What an app is told of its message (#6057): `refused`, nothing of it was typed; `in_prompt`, typed, and still in the agent's
+ *  own prompt; `unknown`, typed, and not seen taken. */
+export type OutcomeState = 'sent' | 'refused' | 'in_prompt' | 'unknown' | 'cancelled'
+/** `waiting` ends nothing: why it waits, told before its ending. */
+export type TellOutcome = (state: OutcomeState | 'waiting', words?: string) => void
+
+/** Where the controller tells the app nothing else first ([MessageReceipt.became]). */
+const OUTCOME_STATES: Record<MessageOutcome, OutcomeState> = {
+  started: 'sent', taken: 'sent',
+  agent_gone: 'refused', runtime_gone: 'refused', held: 'refused', not_submitted: 'refused', paste_failed: 'refused',
+  queue_full: 'refused', queue_expired: 'refused', invalid: 'refused',
+  withheld: 'in_prompt', ambiguous: 'unknown', prompt_mismatch: 'unknown', turn_ended: 'unknown', cancelled: 'cancelled',
+}
+const NOT_DELIVERED = 'The message could not be delivered to the agent.'
+const MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+/** [usage] itself without a UUID in [messageId]; else a receipt that tells the apps once and [usage] as before. */
+export function outcomeReceipt(tell: TellOutcome, messageId: unknown, usage?: MessageReceipt): MessageReceipt | undefined {
+  if (typeof messageId !== 'string' || !MESSAGE_ID.test(messageId)) return usage
+  let told = false
+  return Object.assign((outcome: MessageOutcome, words?: string): void => {
+    // A count that fails is its own loss. `invalid` never reached the controller, which has the words for the rest.
+    try { usage?.(outcome) } finally { if (!told) tell(OUTCOME_STATES[outcome], outcome === 'invalid' ? NOT_DELIVERED : words) }
+  }, { id: messageId, waits: (words: string) => tell('waiting', words), became: (state: OutcomeState, words?: string) => { told = true; tell(state, words) } })
 }
 
 /**
- * Takes a `message` frame: text a person typed for an agent, into its pane. Nothing is answered: the
- * transcript lines the text produces drive the turn back to every window (mirror-all), with no synthetic
- * events here. A `tabId` an older window still sends is not read.
+ * A `message` for a cloud harness, which has no pane: its words go to its service, and what that answers is what became of it.
+ * False: not a cloud harness's. It is counted as nothing, as before.
+ */
+export function createCloudMessage({ owns, deliver, take, told }: {
+  owns(id: string): boolean
+  /** Null only for an id it does not own. Never rejects. */
+  deliver(id: string, text: string): Promise<CloudResult> | null
+  take: SessionInputController['take']
+  told(target: string, messageId: unknown): TellOutcome
+}) {
+  return (payload: Record<string, unknown>): boolean => {
+    const target = typeof payload.agentId === 'string' ? payload.agentId : typeof payload.sessionId === 'string' ? payload.sessionId : ''
+    if (!owns(target)) return false
+    const receipt = take(target, outcomeReceipt(told(target, payload.messageId), payload.messageId))
+    if (receipt === null) return true
+    const answer = deliver(target, typeof payload.content === 'string' ? payload.content : '')!
+    if (receipt) void answer.then((result) => {
+      if (result.ok) receipt('taken')
+      // Off, or slower than the core or its service waits: it may have taken it, so its "Try again" is not said.
+      else if (result.error === 'SERVICE_UNAVAILABLE' || result.error === 'UNREACHABLE') receipt('ambiguous', NOT_CONFIRMED)
+      else receipt('paste_failed', result.detail ?? NOT_DELIVERED)
+    })
+    return true
+  }
+}
+
+/**
+ * Takes a `message` frame: text a person typed for an agent, into its pane. Nothing is answered but what became of one that
+ * carries a `messageId` (`message_outcome`): the transcript lines the text produces drive the turn back to every window
+ * (mirror-all), with no synthetic events here. A `tabId` an older window still sends is not read.
  *
  * Moved verbatim out of the socket's request switch (docs/design/2026-10-03-harnessd.md).
  */
-export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt) => void, typed?: (id: string) => void) {
-  // [receipt]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`).
-  return (payload: Record<string, unknown>, receipt?: MessageReceipt): void => {
+export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt) => void, typed?: (id: string) => void,
+  told?: (target: string, messageId: unknown) => TellOutcome) {
+  // [usage]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`).
+  return (payload: Record<string, unknown>, usage?: MessageReceipt): void => {
     const content = payload.content as string | undefined
     const target = (payload.agentId as string | undefined) || (payload.sessionId as string | undefined)
+    const receipt = told ? outcomeReceipt(told(target ?? '', payload.messageId), payload.messageId, usage) : usage
     if (!content || !target) { receipt?.('invalid'); return }
     // A `message` frame is a person's: the windows' and the phone's composer. Agents and experiments deliver theirs
     // under a delivery id (`turns.deliver`), which never comes this way.

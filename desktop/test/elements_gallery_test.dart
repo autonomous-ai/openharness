@@ -11,14 +11,15 @@ import 'package:harness/accounts/account_lines.dart'
         accountName,
         heldLine,
         kRemove,
-        removeLine,
+        kRemoving,
         kSwitch,
         removeError,
+        removeLine,
         removeTitle,
         staysLine;
 import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/accounts_models.dart'
-    show AccountEngine, EngineAccount;
+    show AccountEngine, EngineAccount, MoveAll, SwitchWhy;
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -37,9 +38,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/experimental_features.dart';
-import 'package:harness/accounts/accounts_models.dart' show MoveAll, SwitchWhy;
-import 'package:harness/settings/sections/accounts/account_menu.dart'
-    show MoveAllPrompt, MoveWay;
+import 'package:harness/settings/sections/accounts/account_menu.dart';
 import 'package:harness/settings/sections/accounts/account_row.dart'
     show MoveProgress;
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
@@ -66,6 +65,7 @@ import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/pending_question.dart';
+import 'package:harness/state/sent_message_words.dart';
 import 'package:harness/state/swarm_search.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/state/workspace_pane_account.dart';
@@ -87,6 +87,7 @@ import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
+import 'package:harness/widgets/sent_message_line.dart';
 import 'package:harness/widgets/swarm_switcher.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/widgets/workspace_accounts_menu.dart';
@@ -548,7 +549,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 19100);
+  tester.view.physicalSize = const Size(760, 20100);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -900,6 +901,16 @@ Future<({int width, int height, Uint8List bytes})> _pixels(
   codec.dispose();
   return pixels;
 }
+
+/// The account `account-remove` asks about: in a folder Harness made, or in one the person linked.
+EngineAccount _removed(bool made) => EngineAccount(
+  id: 'work',
+  engine: AccountEngine.claude,
+  isDefault: false,
+  number: 2,
+  name: 'Work',
+  made: made,
+);
 
 class _Gallery extends StatelessWidget {
   const _Gallery({
@@ -1618,6 +1629,37 @@ class _Gallery extends StatelessWidget {
             ],
           ),
           section(
+            'account-remove',
+            'Remove an account: the confirm, in red; then a folder the person '
+                'linked; then a folder Remove couldn\'t delete',
+            [
+              for (final made in const [true, false])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SizedBox(
+                    width: 500,
+                    height: 260,
+                    child: AccountConfirm(
+                      title: removeTitle(_removed(made)),
+                      computer: 'Mac Studio',
+                      line: removeLine(_removed(made)),
+                      action: kRemove,
+                      working: kRemoving,
+                      danger: true,
+                    ),
+                  ),
+                ),
+              SizedBox(
+                width: 500,
+                height: 300,
+                child: _RemoveRefused(
+                  account: _removed(true),
+                  answer: const {'error': 'FOLDER_NOT_REMOVED'},
+                ),
+              ),
+            ],
+          ),
+          section(
             'footer',
             'The footer: every Claude account\'s percent and Codex\'s on the '
                 'left, the focused pane\'s account before its computer on the '
@@ -1692,11 +1734,42 @@ class _Gallery extends StatelessWidget {
                   _accountNote(accountsApp, agent, width: 300, scale: scale),
             ],
           ),
+          section(
+            'message-line',
+            'What became of a message, over the message box: it waits, three wait, it was refused; then left in the '
+                'agent\'s prompt, also 320 wide',
+            [
+              for (final (line, width) in const [
+                ((text: kWaitingToSend, error: false), 720.0),
+                ((text: '3 messages waiting', error: false), 720.0),
+                (
+                  (
+                    text:
+                        'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then '
+                        'send the message again.',
+                    error: true,
+                  ),
+                  720.0,
+                ),
+                (_leftInPrompt, 720.0),
+                (_leftInPrompt, 320.0),
+              ])
+                SizedBox(width: width, child: SentMessageLine(line)),
+            ],
+          ),
         ],
       ),
     );
   }
 }
+
+/// A message left in the agent's prompt (`messageWithheldText`, cli/src/lib/messageHolds.ts).
+const _leftInPrompt = (
+  text:
+      'Not sent: Claude Code asked you a question first. Answer it, then press Enter in its terminal to send your '
+      'message, or clear it there.',
+  error: true,
+);
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
 /// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit, or the others
@@ -1948,11 +2021,11 @@ class _AccountsElements extends StatelessWidget {
         ),
       ),
       const SizedBox(height: 16),
-      const SizedBox(width: 560, height: 380, child: _RemoveHeld()),
+      const SizedBox(width: 560, height: 380, child: _RemoveRefused()),
       const SizedBox(height: 8),
       // What a removal left in the account's folder, under the engine's rows (computer_accounts.dart).
       Text(
-        staysLine(1, _RemoveHeld._work),
+        staysLine(1, _RemoveRefused._work),
         style: AppType.body(color: grid.AppPalette.textSecondary),
       ),
       const SizedBox(height: 16),
@@ -2013,10 +2086,17 @@ class _AccountsElements extends StatelessWidget {
   );
 }
 
-/// Remove… as it stays open after its agents couldn't all go to System default (account_menu.dart `showRemoveAccount`):
-/// its line in red under the text, each agent that holds it with a Switch, Cancel and Remove again.
-class _RemoveHeld extends StatelessWidget {
-  const _RemoveHeld();
+/// Remove… as it stays open after a refusal (account_menu.dart `showRemoveAccount`): its line in red under the text,
+/// each agent that holds it with a Switch, Cancel and Remove again. By default its agents couldn't all go to System
+/// default.
+class _RemoveRefused extends StatelessWidget {
+  const _RemoveRefused({
+    this.account = _work,
+    this.answer = const {'error': 'AGENT_STAYS', 'agents': _held},
+  });
+
+  final EngineAccount account;
+  final Map<String, dynamic> answer;
 
   static const List<Map<String, dynamic>> _held = [
     {'agentId': 'a1', 'why': 'working'},
@@ -2040,25 +2120,21 @@ class _RemoveHeld extends StatelessWidget {
     body: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(removeTitle(_work), style: DesktopChrome.heading()),
+        Text(removeTitle(account), style: DesktopChrome.heading()),
         const SizedBox(height: 4),
         Text('Mac Studio', style: DesktopChrome.metadata()),
         const SizedBox(height: DesktopChrome.groupGap),
-        Text(removeLine(_work), style: DesktopChrome.text(size: 13)),
+        Text(removeLine(account), style: DesktopChrome.text(size: 13)),
       ],
     ),
     footer: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DesktopPromptMessage(
-          removeError(
-            const {'error': 'AGENT_STAYS', 'agents': _held},
-            _work,
-            'Mac Studio',
-          ),
+          removeError(answer, account, 'Mac Studio'),
           color: Theme.of(context).colorScheme.error,
         ),
-        for (final each in _held)
+        for (final each in [...?answer['agents'] as List?])
           Padding(
             padding: const EdgeInsets.only(top: DesktopChrome.controlGap),
             child: Row(
@@ -2067,7 +2143,7 @@ class _RemoveHeld extends StatelessWidget {
                   child: Text(
                     heldLine(
                       each,
-                      _work,
+                      account,
                       _name,
                       now: DateTime(2026, 12, 22),
                       h24: true,

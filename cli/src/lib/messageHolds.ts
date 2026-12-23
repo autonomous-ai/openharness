@@ -79,11 +79,10 @@ export function messageChangedText(engine: string): string {
  */
 export function messageWithheldText(engine: string, hold: string): string {
   const name = engineName(engine)
-  if (passingHold(hold)) return `${name}'s screen could not be read as your message was typed, so it was not sent; it waits in ${name}'s prompt. Press Enter in its terminal to send the message, or clear it there.`
-  const [what, then] = hold === 'permission_open' ? ['asked for permission', 'Answer the request in the app or in its terminal']
-    : hold === 'question_open' ? ['asked you a question', 'Answer the question in the app or in its terminal']
-      : ['opened another screen', 'Finish what\'s on its screen in its terminal']
-  return `${name} ${what} just as your message was typed, so it was not sent; it waits in ${name}'s prompt. ${then}, then press Enter in its terminal to send the message, or clear it there.`
+  if (passingHold(hold)) return `Not sent: ${name}'s screen could not be read. Press Enter in its terminal to send your message, or clear it there.`
+  const what = hold === 'permission_open' ? 'asked for permission' : hold === 'question_open' ? 'asked you a question' : null
+  if (!what) return `Not sent: ${name} opened another screen first. Finish it in its terminal, then press Enter there to send your message, or clear it.`
+  return `Not sent: ${name} ${what} first. Answer it, then press Enter in its terminal to send your message, or clear it there.`
 }
 
 /** What the person is told: why their message was not typed, and what lets it through. */

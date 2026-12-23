@@ -34,8 +34,9 @@ type Frame = Record<string, unknown>
  * hashed and pinned, while every reader opens by the envelope (any `payload.__e2e`: the phone's and the
  * desktop's relay_session_crypto.dart `unwrapIncoming`), so none of them changes. Its close carries only a
  * request id, and goes as the devices are sent it: in the clear.
+ * `message_outcome` carries Harness's words about a person's message and the app's id for it (#6057).
  */
-const SEALED_FOR_WEB: ReadonlySet<string> = new Set(['commander_question'])
+const SEALED_FOR_WEB: ReadonlySet<string> = new Set(['commander_question', 'message_outcome'])
 const sealsForWeb = (type: string | undefined): type is string => !!type && (C.isEncryptedUpType(type) || SEALED_FOR_WEB.has(type))
 
 export type PairResult =
