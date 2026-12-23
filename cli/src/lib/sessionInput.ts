@@ -1457,7 +1457,8 @@ export class SessionInputController {
         return false
       }
       const result = await this.pressStop(session, state)
-      // One that throws never reached the pane: the terminals answer for a key they wrote.
+      // One that throws stopped nothing: a key of it closed a list over the box at most. Nor did a second beside another.
+      if (result === null) return false
       const key = typeof result !== 'boolean' ? result.dispatch : result ? 'executed' : 'possibly_executed'
       // Refused, it moved nothing: what waits in the box stays kept as it was.
       const keyIn = key !== 'not_started' && key !== 'rejected'
@@ -1474,15 +1475,16 @@ export class SessionInputController {
    * screen shows nothing going on, as the turn ended meanwhile and a key would reach the engine's box: that reads as not
    * pressed. Where no key is known to be right (the screen unreadable, or read too late, or one no key stops) it throws, and
    * nothing is settled, as nothing was stopped. One declared Stop at a time: a second, pressed meanwhile, presses nothing,
-   * as two Ctrl-C would clear the message the first put back in the box, or quit Codex.
+   * as two Ctrl-C would clear the message the first put back in the box, or quit Codex, and is null: what the first did is
+   * the first's to settle.
    */
-  private async pressStop(session: RegisteredSession, state: InputState): Promise<boolean | TerminalActionResult> {
+  private async pressStop(session: RegisteredSession, state: InputState): Promise<boolean | TerminalActionResult | null> {
     const policy = this.deps.submission.policy(session.engine)
     const stop = policy?.stop
     if (!policy || !stop) return this.deps.sendKey(session.agentId, 'C-c')
     if (state.stopping) {
       await state.stopping.catch(() => {})
-      return terminalActionNotStarted('a Stop is pressing')
+      return null
     }
     const pressing = (async () => {
       const key = await this.stopKey(session, stop, state, policy.verifyMs)
