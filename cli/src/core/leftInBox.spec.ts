@@ -785,6 +785,62 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // agy puts its queue back in place of what its box holds: remembered with the others, the box no longer read as theirs, the
+    // person's next message was sent joined to them, and the one gone from the box was lost (#6050).
+    describe('others queued before one whose Enter a Stop held back', () => {
+      const OTHERS = ['review 3f2a9c1', 'the build is red'], LAST = 'see the log'
+      const back = async (r: ReturnType<typeof atWork>, others: string[], hold: typeof held[number][1]): Promise<string> => {
+        for (const text of others) await r.send(text)
+        await hold(r, LAST, 'teammate')
+        await pass(3_000)
+        expect(r.t).toMatchObject({ box: others.join('\n'), sent: [], queue: [], keys: ['C-c'] })
+        // Its mailbox has it again (messages/mailbox.ts), and tries it as a message of its own.
+        const id = `team:msg:${others.length + 1}`
+        expect(r.events.filter((event) => event.startsWith(id) && !event.endsWith('queued'))).toEqual([`${id} rejected`])
+        return others.join('\n')
+      }
+
+      it.each(held.flatMap(([what, hold]) => [1, 2].map((count) => [what, count, hold] as const)))(
+        'the Stop %s (%i before it): tried again, it goes after them, and they on their own', async (_what, count, hold) => {
+          const r = atWork(engine)
+          const others = await back(r, OTHERS.slice(0, count), hold)
+          await r.send(LAST)
+          await pass(5_000)
+          expect(r.t).toMatchObject({ box: '', sent: [others], queue: [LAST], keys: ['C-c', 'Enter'] })
+          expect(r.said).toEqual([])
+          r.done()
+        })
+
+      it.each(['app', 'teammate', 'dial'] as const)('a message from the %s comes first: they go before it, and it is tried after both', async (from) => {
+        const r = atWork(engine)
+        const others = await back(r, OTHERS, held[0][1])
+        await r.send('go on', from)
+        await pass(5_000)
+        await r.send(LAST)
+        await pass(5_000)
+        expect(r.t).toMatchObject({ box: '', sent: [others], queue: ['go on', LAST], keys: ['C-c', 'Enter'] })
+        r.done()
+      })
+    })
+
+    // Not seen on a real one. What is kept no longer reads as the box does, so nothing there is Harness's to enter.
+    it('an engine that keeps that one in its box beside the others: nothing there is entered, and it waits behind them', async () => {
+      const r = atWork(engine, ({ t }) => { t.working = false; t.box = [...t.queue.splice(0), t.box].filter(Boolean).join('\n') })
+      await r.send('review 3f2a9c1')
+      await held[0][1](r, 'see the log', 'teammate')
+      for (let tries = 0; tries < 3; tries++) {
+        await r.send('see the log')
+        await pass(30_000)
+        expect(r.events.at(-1)).toBe(`team:msg:${tries + 3} rejected`)
+      }
+      expect(r.t).toMatchObject({ box: 'review 3f2a9c1\nsee the log', sent: [], queue: [], keys: ['C-c'] })
+      // The person cleared them.
+      r.t.box = ''
+      await r.send('see the log')
+      expect(r.t.sent).toEqual(['see the log'])
+      r.done()
+    })
+
     it.each(held.flatMap(([what, hold]) => (['app', 'reply'] as const).map((from) => [from, what, hold] as const)))(
       'the person\'s own from the %s whose Enter a Stop held back, which %s, still waits for them, a teammate\'s before it or not', async (from, _what, hold) => {
       const r = atWork(engine)

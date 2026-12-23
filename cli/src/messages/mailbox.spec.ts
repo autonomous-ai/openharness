@@ -1139,19 +1139,21 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
 // the message: never typed, nothing logged, and its sender read it delivered, unconfirmed (#6050).
 describe('a Stop while a message is on its way into the pane', () => {
   type Moment = 'its process is checked' | 'its pane is looked at' | 'the pane\'s lease is refused' | 'its write reads the pane' | 'it is typed' | 'its Enter is in' | 'it is over'
-  const TEXT = '[m0000001] review 3f2a9c1', NEXT = 'go on', rule = '─'.repeat(40)
+  const TEXT = '[m0000001] review 3f2a9c1', OTHER = '[m0000000] the build is red', NEXT = 'go on', rule = '─'.repeat(40)
   const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
   /** What became of one message with a Stop at [moment], whose key goes in [keyMs] after its own check of the process: the box a
    *  second later, what the agent read in the half minute after, once its turn was over, what it read once the person sent it one
    *  more message, and what the sender read. Each check, look and paste takes 10 ms. The Ctrl-C puts what the engine queued back
-   *  in its box, which some engines empty first. */
-  async function stopped(moment: Moment, keyMs: number, clears: boolean) {
+   *  in its box, in place of what it held, which some engines empty with nothing queued too. [queued]: another message, which the
+   *  engine queued before it. */
+  async function stopped(moment: Moment, keyMs: number, clears: boolean, queued = false) {
     vi.useFakeTimers()
     const pane = { box: '', queued: '', working: true, read: [] as string[] }
     const seen = { checks: 0, looks: 0, asked: 0, stops: 0 }
-    const at = (now: Moment, first: boolean): void => { if (first && now === moment && seen.stops++ === 0) void input.cancel('api') }
+    let sent = !queued
+    const at = (now: Moment, first: boolean): void => { if (sent && first && now === moment && seen.stops++ === 0) void input.cancel('api') }
     const enter = (): void => {
       if (pane.working) pane.queued = pane.box
       else if (pane.box) { const read = pane.box; pane.read.push(read); void wait(10).then(() => input.onTurnStarted('api', read)) }
@@ -1184,7 +1186,7 @@ describe('a Stop while a message is on its way into the pane', () => {
         keyTerminalAction: async (_id: string, key: string) => {
           if (key === 'Enter') { enter(); return ok }
           await wait(keyMs)
-          pane.box = (clears ? '' : pane.box) + pane.queued
+          pane.box = pane.queued || (clears ? '' : pane.box)
           Object.assign(pane, { queued: '', working: false })
           return ok
         },
@@ -1196,7 +1198,13 @@ describe('a Stop while a message is on its way into the pane', () => {
     const t = setup({ now: () => Date.now(), deliver: (agentId, text, id) => input.submit(agentId, text, id) })
     for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {})
     input.setTurnOpen('api', true)
-    t.accept()
+    if (queued) {
+      t.accept({ ...message('m0000000'), text: 'the build is red' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      Object.assign(seen, { checks: 0, looks: 0, asked: 0 })
+      sent = true
+    }
+    const { messageId } = t.accept()
     await vi.advanceTimersByTimeAsync(1_000)
     const box = pane.box
     for (let i = 0; i < 30; i++) { await vi.advanceTimersByTimeAsync(1_000); t.mailbox.pump() }
@@ -1204,7 +1212,7 @@ describe('a Stop while a message is on its way into the pane', () => {
     input.submit('api', NEXT)
     await vi.advanceTimersByTimeAsync(5_000)
     input.forget('api')
-    return { box, read, then: pane.read.slice(read.length), sender: t.statuses.map(({ state, code }) => code ? `${state} ${code}` : state) }
+    return { box, read, then: pane.read.slice(read.length), sender: t.statuses.filter((status) => status.messageId === messageId).map(({ state, code }) => code ? `${state} ${code}` : state) }
   }
   afterEach(() => vi.restoreAllMocks())
 
@@ -1229,6 +1237,11 @@ describe('a Stop while a message is on its way into the pane', () => {
       ['it is over', 200, { box: TEXT, read: [], then: [TEXT, NEXT], sender: ['delivered'] }],
     ])('as %s, its key in after %i ms', async (moment, keyMs, expected) => {
       expect(await stopped(moment, keyMs, clears)).toEqual(expected)
+    })
+
+    // Gone from the box, its Enter never in, it was read by nobody: the one queued before it took its place there.
+    it.each([5, 200])('as it is typed behind another the engine queued, its key in after %i ms: read once, after that one', async (keyMs) => {
+      expect(await stopped('it is typed', keyMs, clears, true)).toEqual({ box: OTHER, read: [OTHER, TEXT], then: [NEXT], sender: WAITS })
     })
   })
 })
