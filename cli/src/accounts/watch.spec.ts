@@ -11,6 +11,7 @@ import type { AgentView } from '../core/api.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { LOOK_MS } from './answered.js'
 import { createChoices } from './choices.js'
+import { createEvents } from './events.js'
 import { counts } from './rules.js'
 import type { FoundStop } from './stops.js'
 import { createAccountStore, readAccountKeys } from './store.js'
@@ -451,6 +452,117 @@ describe('a look that is asked for', () => {
     follow.ended('agent-1')
     await follow.lookNow(['agent-1'])
     expect([reads, stops, lines]).toEqual([[], [], []])
+  })
+
+  it.each(['stat', 'open', 'read'] as const)('says whether they were read: not where its %s fails, and again once it is fine (#6048)', async (ask) => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    writeFileSync(path, BEFORE)
+    follow.row(row())
+    expect(await follow.lookNow(['agent-1'])).toBe(true)
+    failing(ask)
+    appendFileSync(path, REFUSED)
+    expect([await follow.lookNow(['agent-1']), stops.length]).toEqual([false, 0])
+    expect([await follow.lookNow(['agent-1']), stops.length]).toEqual([true, 1])
+  })
+
+  it('of one with nothing to read is true: with no file, or not followed, for which it waits for no other either (#6048)', async () => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    follow.row(row())
+    expect(await follow.lookNow(['agent-1'])).toBe(true)
+    writeFileSync(path, BEFORE)
+    const stat = holding('stat', path)
+    void follow.lookNow(['agent-1'])
+    await stat.waits
+    let isRead: unknown
+    void follow.lookNow(['agent-2']).then((its) => { isRead = its })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(isRead).toBe(true)
+  })
+
+  it('is over once its own agent was read, and not held up by another\'s look that comes after it (#6048)', async () => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    for (const at of [path, other().transcriptPath!]) writeFileSync(at, BEFORE)
+    follow.row(row())
+    follow.row(other())
+    const stat = holding('stat', other().transcriptPath!)
+    let isRead: unknown
+    void follow.lookNow(['agent-1']).then((its) => { isRead = its })
+    void follow.lookNow(['agent-2'])
+    await stat.waits
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(isRead).toBe(true)
+  })
+
+  it('is over for each that asked, also twice for one agent, where all is closed before its turn (#6048)', async () => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    for (const at of [path, other().transcriptPath!]) writeFileSync(at, BEFORE)
+    follow.row(row())
+    follow.row(other())
+    const stat = holding('stat', path), looks = [follow.lookNow(['agent-1'])]
+    await stat.waits
+    looks.push(follow.lookNow(['agent-2']), follow.lookNow(['agent-2']))
+    follow.close()
+    stat.answer()
+    await Promise.all(looks)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([['readlink', 'links'], ['stat', 'stat'], ['open', 'read'], ['read', 'read']] as const)('that takes 1.5 s, held at a %s, is one line: how many wait, and for what (#6048)', async (ask, step) => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    for (const at of [path, other().transcriptPath!]) writeFileSync(at, BEFORE)
+    follow.row(other())
+    await quiet()
+    follow.row(row())
+    const slow = holding(ask, path)
+    await vi.advanceTimersByTimeAsync(QUIET_MS)
+    await slow.waits
+    const looks = follow.lookNow(['agent-1', 'agent-2'])
+    await vi.advanceTimersByTimeAsync(1_499)
+    expect(lines).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(lines).toEqual([`transcripts not read in time · 2 waiting · ${step} for 1500 ms`])
+    slow.answer()
+    await looks
+    await follow.lookNow(['agent-1'])
+    expect([lines.length, vi.getTimerCount()]).toEqual([1, 0])
+  })
+
+  it('and that its disk holds: an ask for the agent is answered that it was not read, and the next with its limit (#6048)', async () => {
+    clock(AT - MINUTE)
+    fakeWatches()
+    const home = join(root, 'home'), data = join(root, 'data'), file = join(home, '.claude', 'projects', 'p', 'a.jsonl')
+    mkdirSync(dirname(file), { recursive: true }); mkdirSync(data, { mode: 0o700 })
+    writeFileSync(file, BEFORE)
+    const env = async () => ({}), log = (): void => {}, of = row({ claudeHome: null, transcriptPath: file })
+    const events = createEvents({
+      store: createAccountStore(data, { now: Date.now, home, env }), home, env, now: Date.now, log, identity: () => ({ state: 'unknown' }), candidates: async () => [],
+      switcher: { state: () => null, by: () => null, waits: () => null }, lookNow: (agentIds) => both.lookNow(agentIds),
+    })
+    const both = createStopWatch({ onRead: events.read, onStop: (found, its) => events.stopped(found, its, async () => {}), onAsked: () => {}, log })
+    try {
+      const ask = () => events.answer({ labels: true, agents: ['agent-1'] })
+      const none = { labels: true, cursor: 0, agents: [{ id: 'agent-1', account: 'System default' }], events: [] }
+      // Before its row, for which the accounts are to be known.
+      await ask()
+      events.row(of)
+      both.row(of)
+      expect(await ask()).toEqual(none)
+      const stat = holding('stat', file)
+      appendFileSync(file, REFUSED)
+      const late = ask()
+      await stat.waits
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(await late).toEqual({ ...none, unread: true })
+      stat.answer()
+      const next = await ask()
+      expect(next.agents).toMatchObject([{ id: 'agent-1', limit: { window: '5h', resetsAt: RESETS } }])
+      expect(next).not.toHaveProperty('unread')
+    } finally { both.close() }
   })
 })
 

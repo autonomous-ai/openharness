@@ -17,6 +17,7 @@ import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } 
 import { answered, answeredAt } from './answered.js'
 import { shareHistory } from './claudeHistory.js'
 import { claudeSetup } from './claudeSetup.js'
+import { CODEX_HISTORY_FOLDERS, shareCodexHistory } from './codexHistory.js'
 import { codexSetup } from './codexSetup.js'
 import { asideOf, COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
 import { setupRecordFile } from './setupRecords.js'
@@ -32,8 +33,9 @@ export interface EngineSetup {
   /** What a file at [path] says in the account when that is not a copy of System default's, for a person whose home is
    *  [personal]. */
   says?(path: string, folders: SetupFolders, personal: string): string | null
-  /** Files an earlier release merged in a folder that is linked now: Harness's own, when the link takes that folder's place. */
-  merges?: readonly string[]
+  /** What each account's folder had written in a folder that is linked now, by an earlier release or by the engine itself:
+   *  no change of the account's, when the link takes that folder's place. */
+  writtenInEach?(path: string): boolean
   /** What below them stays behind. */
   stays(path: string): boolean
   /** Merged by key once the files are there, in this order. */
@@ -62,10 +64,18 @@ export interface SetupFolders { source: string; real: string; home: string }
 
 export interface SetupDeps {
   dataDir: string
+  /** Whether a Remove is taking that account off now (folders.ts `isLeaving`): its folder is not opened, as it goes. */
+  leaving(id: string): boolean
   /** What a session launches with: it says where System default keeps its files. */
   env: NodeJS.ProcessEnv
   /** Injected, so a spec makes no 10,000 files. */
   most?: { files: number; bytes: number }
+  /** Whether an agent's row uses the account's folder now: a Codex account's own conversations move only while none does
+   *  (codexHistory.ts). Without it they wait. */
+  inUse?(): Promise<boolean>
+  /** Every added account's folder, of both engines: one that is in another, or holds it, is set up never, and a link that
+   *  leads into one is no setup's. */
+  homes?: readonly string[]
 }
 
 /** `changed`: files and keys written. `left`: what System default has that could not come. */
@@ -97,34 +107,60 @@ interface ToCopy extends Found { cut: boolean }
 interface ToMerge { file: MergedFile; from: string; look: Looked; cut: boolean }
 
 const running = new Map<string, Promise<SetupResult>>()
+/** The accounts whose folder was said to share one with another, or what of System default stays theirs: once a process. */
+const told = new Set<string>()
 
 /**
  * Brings [account]'s folder up to what the person has in [source], System default's folder. Nothing is opened for a
- * folder the person made. One run an account: a second call is answered by the one under way. Rejects when the disk is
+ * folder the person made, nor for one a Remove takes off. One run an account: a second call is answered by the one under way. Rejects when the disk is
  * full, with the system's code, and when its record can't be read; any other file's failure is counted in `left`.
  */
 export function prepareSetup(account: Account, source: string, deps: SetupDeps): Promise<SetupResult> {
   const part = PARTS[account.engine]
-  if (!account.made || account.home === null || !part) return Promise.resolve({ changed: 0, left: 0 })
+  if (!account.made || account.home === null || !part || deps.leaving(account.id)) return Promise.resolve({ changed: 0, left: 0 })
   const under = running.get(account.id)
   if (under) return under
   const home = account.home
-  const run = bringSetup(account.id, account.engine, home, part, source, deps)
-    // Its history too, System default's: an agent that moves finds its conversations and what it learned (#5832, #5844).
-    .then(async (done) => {
-      if (account.engine === 'claude') await shareHistory({ home, source, number: account.number })
-      return done
-    })
-    .finally(() => running.delete(account.id))
+  const run = (async () => {
+    const shared = await sharedWith(home, source, deps)
+    if (shared.overlaps) {
+      // Two homes in one folder share one sign-in, and a move between them would remove what it keeps (#5900).
+      if (!told.has(`${account.id} overlaps`)) console.log(`[accounts] ${account.engine} setup · refused · its folder is in another's, or holds one`)
+      told.add(`${account.id} overlaps`)
+      return { changed: 0, left: 1 }
+    }
+    // With no System default, or no folder of the account's, there is nothing to bring. The history step makes the first.
+    const done = shared.logins ? await bringSetup(account.id, account.engine, home, part, source, deps, shared.logins) : { changed: 0, left: 0 }
+    // Its history too, System default's: an agent that moves finds its conversations and what it learned (#5832, #5844, #5900).
+    if (account.engine === 'claude') await shareHistory({ home, source, number: account.number })
+    else await shareCodexHistory({ home, source }, { inUse: deps.inUse, homes: deps.homes })
+    return done
+  })().finally(() => running.delete(account.id))
   running.set(account.id, run)
   return run
 }
 
-async function bringSetup(id: string, engine: AccountEngine, home: string, part: EngineSetup, source: string,
-  { dataDir, env, most = MOST }: SetupDeps): Promise<SetupResult> {
-  const started = performance.now()
+/** `logins`: the folders a link may not lead into, by their real path: System default's, [home]'s and every other
+ *  account's; null when System default or [home] is not there. `overlaps`: [home] is one of them, or Harness's data folder,
+ *  or in one or holds one, by the folder each really is. */
+async function sharedWith(home: string, source: string, { dataDir, homes = [] }: SetupDeps): Promise<{ logins: string[] | null; overlaps: boolean }> {
   const [real, realHome] = [await answered(source, () => realFolder(source)), await answered(home, () => realFolder(home))]
-  if (real === null || realHome === null) return { changed: 0, left: 0 }
+  if (realHome === null) return { logins: null, overlaps: false }
+  // One that doesn't answer is none to compare: its own setup refuses it.
+  const others = (await Promise.all(homes.filter((other) => other !== home).map((other) =>
+    answered(other, () => realFolder(other)).catch(() => null)))).filter((other): other is string => other !== null)
+  const data = await answered(dataDir, () => realFolder(dataDir)).catch(() => null)
+  const near = [...real === null ? [] : [real], ...others, ...data === null ? [] : [data]]
+  const [ours, ...theirs] = await Promise.all([realHome, ...near].map((folder) => stat(folder, { bigint: true }).catch(() => null)))
+  const overlaps = near.some((folder, i) => within(folder, realHome) || within(realHome, folder)
+    || ours !== null && theirs[i] !== null && ours.dev === theirs[i]!.dev && ours.ino === theirs[i]!.ino)
+  return { logins: real === null ? null : [real, realHome, ...others], overlaps }
+}
+
+async function bringSetup(id: string, engine: AccountEngine, home: string, part: EngineSetup, source: string,
+  { dataDir, env, most = MOST }: SetupDeps, logins: readonly string[]): Promise<SetupResult> {
+  const started = performance.now()
+  const [real] = logins
   const paths: SetupFolders = { source, real, home }
   const recordFile = setupRecordFile(dataDir, id)
   const record: SetupRecord = requireState(recordFile, parseRecord, 'cache') ?? { files: new Map(), merged: new Map() }
@@ -140,7 +176,10 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     else leave(errorKind(error))
   }
 
-  const { found, unseen } = await filesOf({ part, source, real, home, logins: [real, realHome], most, leave, failed })
+  const { found, unseen, apart } = await filesOf({ part, source, real, home, logins, most, leave, failed })
+  // Said once while it is so: it stays so at every call, and is no failure.
+  if (apart && !told.has(`${id} apart ${apart}`)) console.log(`[accounts] ${engine} setup · stays the account's own: ${apart}`)
+  told.add(`${id} apart ${apart}`)
   const personal = launchPersonalHome(env)
   /** What System default's [file] is to say in the account, when that is no copy of it. */
   const said = ({ path, link }: Found): string | null => link ? null : part.says?.(path, paths, personal) ?? null
@@ -191,7 +230,9 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
         record.files.delete(folder)
       } else if (there) return there.isDirectory()
       if (filled.has(folder) && !part.copied.includes(folder) && !part.shared) return false
-      await mkdir(join(home, folder), { recursive: true, mode: 0o700 })
+      // Not with what holds it: that is there by the look above, and the account's own folder is never made here. A Remove
+      // may have taken it away meanwhile (folderRemoval.ts), and made again it would be the folder of no account.
+      await mkdir(join(home, folder), { mode: 0o700 })
       return true
     }
 
@@ -208,7 +249,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       const filled = new Set(entries.map(({ parentPath }) => parentPath))
       for (const entry of entries) {
         const there = join(entry.parentPath, entry.name), path = `${folder}/${relative(at, there).split(sep).join('/')}`
-        if (part.merges?.includes(path) && entry.isFile()) continue
+        if (part.writtenInEach?.(path) && entry.isFile()) continue
         if (entry.isDirectory() ? !filled.has(there) : await hashThere(there) !== wrote.get(path)) return false
         wrote.delete(path)
       }
@@ -242,9 +283,14 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       if (!there) await rename(aside, to)
       else if (there.isSymbolicLink() || !kept.isDirectory() || await isAsWritten(path, aside)) await forgetCopied(path)
     }
+    /** The copy set aside goes whole. An aside is only ever a folder this setup copied: one with a link it did not write,
+     *  or a folder of Codex's conversations or writer locks, at its top is something else, and stays, counted (#5900). */
     async function forgetCopied(path: string): Promise<void> {
-      for (const copied of below(path).keys()) record.files.delete(copied)
-      await rm(asideOf(join(home, path)), { recursive: true, force: true })
+      const copied = [...below(path).keys()]
+      const aside = asideOf(join(home, path)), wrote = new Set(copied.map((each) => each.slice(path.length + 1)))
+      for (const each of copied) record.files.delete(each)
+      if (await isNoCopy(aside, wrote)) return leave('not a copy')
+      await rm(aside, { recursive: true, force: true })
     }
 
     async function bringFile(file: ToCopy): Promise<void> {
@@ -350,6 +396,19 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
   return { changed, left: count }
 }
 
+/** Whether [aside] is a link, or holds at its top a link not among [wrote], the names the setup wrote there, or a folder of
+ *  Codex's conversations or writer locks. */
+async function isNoCopy(aside: string, wrote: ReadonlySet<string>): Promise<boolean> {
+  const there = await answered(aside, () => lstat(aside)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!there?.isDirectory()) return there !== null
+  const entries = await answered(aside, () => readdir(aside, { withFileTypes: true }))
+  return entries.some((entry) => entry.isSymbolicLink() ? !wrote.has(entry.name)
+    : entry.isDirectory() && (CODEX_HISTORY_FOLDERS as readonly string[]).includes(entry.name))
+}
+
 /**
  * Every file and link of [part]'s in System default, until it is past [most]. A link comes as a link, so it stays up to date
  * and no file behind it is copied: what it leads to can be another tool's folder, its login too. [logins]: the folders that
@@ -358,17 +417,17 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
 async function filesOf({ part, source, real, home, logins, most, leave, failed }: {
   part: EngineSetup; source: string; real: string; home: string; logins: readonly string[]; most: { files: number; bytes: number }
   leave(why: string): void; failed(error: unknown): void
-}): Promise<{ found: Found[]; unseen: string[] }> {
+}): Promise<{ found: Found[]; unseen: string[]; apart: number }> {
   const merged = new Set(part.merged.map(({ name }) => name))
   const stays = (path: string): boolean => merged.has(path) || part.stays(path)
   const comes = (path: string): boolean => part.copied.includes(path.split('/')[0]) && !stays(path)
   const found: Found[] = [], unseen: string[] = []
-  let [folders, bytes] = [0, 0]
+  let [folders, bytes, apart] = [0, 0, 0]
 
-  /** Whether a link to [target] leads to a login: to what System default's folder doesn't bring, or to a folder that one of
-   *  [logins] is in. */
+  /** Whether a link to [target] leads to a login: to what System default's folder doesn't bring, to a folder that one of
+   *  [logins] is in, or into an account's folder, the first of [logins] being System default's. */
   function leadsToLogin(target: string): boolean {
-    if (logins.some((folder) => within(target, folder))) return true
+    if (logins.some((folder, index) => within(target, folder) || index > 0 && within(folder, target))) return true
     const inside = relative(real, target)
     return staysInside(inside) && !comes(inside.split(sep).join('/'))
   }
@@ -421,8 +480,8 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
     return false
   }
 
-  for (const path of part.copied) if (!await visit(path)) return { found, unseen }
-  if (!part.shared) return { found, unseen }
+  for (const path of part.copied) if (!await visit(path)) return { found, unseen, apart }
+  if (!part.shared) return { found, unseen, apart }
   for (const name of (await answeredAt(real, () => readdir(real))).sort()) {
     if (stays(name) || part.copied.includes(name)) continue
     const from = join(real, name)
@@ -439,7 +498,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
         found.push({ path: name, from, size: 0, time: 0, link: { target: resolve(source, name), folder: true } })
       } else if (there.isFile() && part.shared.file(name)) {
         if (!await visit(name)) break
-      }
+      } else apart++
     } catch (error) {
       if (!NOTHING_THERE.has(codeOf(error))) {
         failed(error)
@@ -447,7 +506,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
       }
     }
   }
-  return { found, unseen }
+  return { found, unseen, apart }
 }
 
 function parseRecord(text: string): SetupRecord {

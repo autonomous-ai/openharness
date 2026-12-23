@@ -279,8 +279,10 @@ export const ACCOUNT_SWITCH_WHYS = ['draft', 'commands', 'other_copy', 'two_pane
  * asked (the person's tap, an agent, the automatic setting) and by how it ended: `refused` before the agent was restarted,
  * `went_back` after it, `server_refused` by the lab in the new account, `no_account` with none to go to. One its agent's
  * row says was refused is counted once more by why (#5993). And each stop at a limit once: `offered` with another account
- * offered, `all_limited` with every account at its own. `limit_menu_unknown`: a switch met a menu at a limit that no form
- * knows (cli/src/cable/limitMenu.ts), once a stop (#6023). Never an id, a name, an email, a path or a menu's words. */
+ * offered, `all_limited` with every account at its own. A Codex switch that went back once more, by why (#5900):
+ * `active_writer` another app writes its conversation, `account_check` another account made it, `launch` its engine ended.
+ * `limit_menu_unknown`: a switch met a menu at a limit that no form knows (cli/src/cable/limitMenu.ts), once a stop (#6023).
+ * Never an id, a name, an email, a path or a menu's words. */
 export const PRODUCT_USAGE_ACCOUNT_METRICS = [
   'account_switch_claude_tap_done', 'account_switch_claude_tap_went_back', 'account_switch_claude_tap_refused',
   'account_switch_claude_tap_server_refused', 'account_switch_claude_tap_no_account',
@@ -296,6 +298,7 @@ export const PRODUCT_USAGE_ACCOUNT_METRICS = [
   'account_switch_codex_auto_server_refused', 'account_switch_codex_auto_no_account',
   ...ACCOUNT_SWITCH_WHYS.map((why) => `account_switch_refused_${why}` as const),
   'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex',
+  'account_codex_went_back_active_writer', 'account_codex_went_back_account_check', 'account_codex_went_back_launch',
   'account_limit_menu_unknown'] as const
 /** Account adds, sign-ins and removals (#5944), counted by the daemon once per attempt as it ends, by engine and by how
  * it ended. Add: `ok` when a new account folder was made, `too_many` at the account limit, `failed` otherwise. Sign-in

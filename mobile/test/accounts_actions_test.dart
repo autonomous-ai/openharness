@@ -457,10 +457,12 @@ void main() {
     await close(tester, rig);
   });
 
-  /// Mac Studio as [studio] has it, with Side added too.
-  FakeAccounts withSide({String name = 'Side'}) =>
-      studio()
-        ..engines['claude']!.add(accountJson('side', number: 2, name: name));
+  /// Mac Studio as [studio] has it, with Side added too: [made] by Harness, linked by the person, or by an older CLI that
+  /// doesn't say.
+  FakeAccounts withSide({String name = 'Side', bool? made}) => studio()
+    ..engines['claude']!.add(
+      accountJson('side', number: 2, name: name, made: made),
+    );
 
   /// The question [title] asks, open.
   Finder question(String title) =>
@@ -487,10 +489,13 @@ void main() {
       ),
       findsOneWidget,
     );
+    // An older CLI's row, which doesn't say whether Harness made its folder: taken as made.
     expect(
-      find.text(
-        'Its conversations stay on disk, and a folder Harness made is signed '
-        'out.',
+      find.descendant(
+        of: question('Remove Side?'),
+        matching: find.text(
+          'Its folder and sign-in are deleted. Its conversations stay.',
+        ),
       ),
       findsOneWidget,
     );
@@ -514,6 +519,34 @@ void main() {
     expect(rig.conn('m').payloadsOf('accounts_remove'), hasLength(1));
     await close(tester, rig);
   });
+
+  // What Remove does (#5896), in the Desktop's words: a folder Harness made is deleted, one the person linked keeps its
+  // files.
+  for (final (made, line) in [
+    (true, 'Its folder and sign-in are deleted. Its conversations stay.'),
+    (false, 'Its files stay.'),
+  ]) {
+    testWidgets(
+      'Remove… of a folder ${made ? 'Harness made' : 'the person '
+                'linked'} says what goes',
+      (tester) async {
+        final rig = await phone(tester, first: withSide(made: made));
+        await openAccounts(tester, rig.app);
+        await tapAndWait(tester, row('m', 'Side'));
+        await tapAndWait(tester, find.text('Remove…'));
+        expect(
+          find.descendant(
+            of: question('Remove Side?'),
+            matching: find.text(line),
+          ),
+          findsOneWidget,
+        );
+        await tapAndWait(tester, find.text('Cancel'));
+        expect(rig.conn('m').payloadsOf('accounts_remove'), isEmpty);
+        await close(tester, rig);
+      },
+    );
+  }
 
   testWidgets('one gone already is gone', (tester) async {
     final service = withSide();
@@ -607,9 +640,8 @@ void main() {
     await tapAndWait(tester, find.text('Remove…'));
     expect(
       find.text(
-        'Its conversations stay on disk, and a folder Harness made is signed '
-        'out. Background commands stop; each agent is told to start them '
-        'again.',
+        'Its folder and sign-in are deleted. Its conversations stay. '
+        'Background commands stop; each agent is told to start them again.',
       ),
       findsOneWidget,
     );
@@ -651,6 +683,47 @@ void main() {
     );
     await close(tester, rig);
   });
+
+  // Harness 0.7.85 says nothing of its Codex agents switching, and would copy the conversation (#5982): Switch sends
+  // nothing there, and says to update Harness on that computer.
+  testWidgets(
+    "Remove held by a Codex agent, where its computer doesn't say Codex agents switch: Switch says to update Harness",
+    (tester) async {
+      final service = studio()
+        ..switchesAgents = false
+        ..engines['codex']![1] = {
+          ...accountJson('cx', number: 1, name: 'Cx'),
+          'agents': ['a1'],
+        }
+        ..onRemove = const WsRequestFailure(
+          responseType: 'result',
+          code: 'AGENT_STAYS',
+          payload: {
+            'agents': [
+              {'agentId': 'a1', 'why': 'draft'},
+            ],
+          },
+        );
+      final rig = await phone(
+        tester,
+        first: service,
+        agents: [agentJson('a1', name: 'Fix the login', engine: 'codex')],
+      );
+      await openAccounts(tester, rig.app);
+      await tapAndWait(tester, row('m', 'Cx'));
+      await tapAndWait(tester, find.text('Remove…'));
+      await tapAndWait(tester, removeButton());
+      Finder inQuestion(Finder finder) =>
+          find.descendant(of: question('Remove Cx?'), matching: finder);
+      await tapAndWait(tester, inQuestion(find.text('Switch')));
+      expect(rig.conn('m').payloadsOf('accounts_switch'), isEmpty);
+      expect(
+        inQuestion(find.text('Update Harness on Mac Studio.')),
+        findsOneWidget,
+      );
+      await close(tester, rig);
+    },
+  );
 
   testWidgets('the question holds a 64-character name at the largest text', (
     tester,

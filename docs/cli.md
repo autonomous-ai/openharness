@@ -333,12 +333,12 @@ several agents. The skill has the same.
 {"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM", "paused"?: true}     with --next
 ```
 
-`harness switch [<name>] --account <label> [--now]` (`harness_switch`) moves a Claude Code agent to another account on its machine,
+`harness switch [<name>] --account <label> [--now]` (`harness_switch`) moves a Claude Code or Codex agent to another account on its machine,
 in the same pane and conversation, as the person's own [switch](#accounts) does. With no name it moves the agent that asks,
 when its turn ends, and then tells it to go on. Nothing asks the person first: Claude Code and Codex run both commands and
-both tools without a question. Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account. Codex
-agents can't be switched yet: nobody has seen a real one go on with a conversation from another account's folder. A new one
-starts there with `harness new codex --account <label>`.
+both tools without a question. Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account. A Codex
+agent goes on in the same conversation, which is one file under every account; when Codex refuses it there, it goes back to
+the account it was on: `lab_refused` for another account's conversation, `went_back` for one open in another app.
 
 An agent that works is moved when its turn ends, within 30 minutes, and an answer comes within 25 s: `harness wait` says how
 it ended. One that waits on a choice in its terminal is moved once the person answers it, and the line says so.
@@ -347,8 +347,8 @@ unless that one is at its limit. The person always may, and their switch goes fi
 
 `--now` (`now: true`) stops another agent's turn, as Esc does, with the background commands it runs as it is asked, and
 switches it at once, as the Now on its row does: `reviewer: stopped its turn, now on Work · same conversation · stopped 2
-commands`. The stopped turn and its partial answer stay in the conversation, and nothing is typed for it after: it waits for
-a message. A command that didn't stop is said by its count. A switch of it already waiting for its turn stops that turn, and
+commands`. The stopped turn and its partial answer stay in the conversation, and it is told to go on, as at a limit, with the
+background commands that stopped named (#5926). A command that didn't stop is said by its count. A switch of it already waiting for its turn stops that turn, and
 a Now pressed meanwhile is the same one. One that started more commands since, or whose pane didn't take the Esc, goes on
 waiting. It is never for the agent that asks: its own switch happens when its turn ends.
 
@@ -360,12 +360,11 @@ waiting. It is never for the agent that asks: its own switch happens when its tu
 |---|---|---|
 | `UNKNOWN_ACCOUNT` | No account has that label, or it has an `@` | 1 |
 | `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM`, `PAUSED` | As for `harness new --account` | 5 |
-| `CODEX_STAYS` | A Codex agent: the line says how to start a new one there | 5 |
 | `NO_ACCOUNTS` | Another engine, an API key, a local or API model | 5 |
 | `DRAFT`, `COMMANDS` | It has unsent text, or background commands that would stop | 5 |
 | `TOO_SOON` | An agent moved it less than 10 minutes ago | 5 |
 | `ALREADY` | The person's own switch is under way | 5 |
-| `TWO_PANES` | Its conversation is open in another pane | 5 |
+| `TWO_PANES` | Its conversation is open in another pane, or another app holds it (a Codex app-server, say) | 5 |
 | `NOT_YOURS`, `NOT_RUNNING` | It is a guest's or another account's, or it was closed | 5 |
 | `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
 | `NOW_ON_SELF` | `--now` for the agent that asks | 2 |
@@ -386,9 +385,9 @@ What the other commands say of accounts, by label, where the machine's service a
   which account is next, `harness accounts --next <engine>`. One that is being switched is waited
   for until it is done on the other account; while the switch only waits, a question, a stop or a close ends the wait as
   ever, and so does an agent whose switch waits for its turn to end though it has been idle for 2 minutes. `--json` has `accountEvents`, what happened meanwhile, and `lastSwitch`. When its machine
-  gives no answer in 10 s for the account of one that ended idle or with a question, whether it stopped at a limit is not
-  known: it ends on what it was told last, the wait says so on stderr, `--json` has `accountUnknown: true`, and one that ended
-  idle ends with exit 1, not 0.
+  gives no answer in 10 s for the account of one that ended idle or with a question, or could not read its conversation in
+  that time, whether it stopped at a limit is not known: it ends on what it was told last, the wait says so on stderr,
+  `--json` has `accountUnknown: true`, and one that ended idle ends with exit 1, not 0.
 - **`harness watch`** has three events more: `limit` (then `needs_person`, unless it is being switched), `switched` (`from`,
   `to`, `by`) and `not_switched` (the same, and `why`).
 
@@ -566,11 +565,13 @@ A harness waiting on a question or a permission is shown as `needs the person` (
 a sign-in, Codex's update prompt or its model prompt, which also covers its required model switch and its rate-limit
 nudge; Claude Code's bypass-mode warning, API key, organization settings, a held message from another session, an MCP
 server's input, a costly resume, usage credits, auto mode's can't-check prompt or fullscreen offer; Codex's background
-server's screens, its Windows sandbox setup, its user verification or its safety stop) is shown as
+server's screens, its Windows sandbox setup, its user verification, its safety stop, or its refusal of a conversation
+another app writes or another account made) is shown as
 `needs you · <line>`, in Harness's own line (`Choose a Claude account`, `Trust this folder?`, `Sign in`, `Update
 Codex?`, `Switch model?`, `Allow bypass mode?`, `Use this API key?`, `Approve org settings?`, `Deliver a held
 message?`, `Answer an MCP server`, `Resume this conversation?`, `Use usage credits?`, `Stay in auto mode?`, `Try
-fullscreen?`, `Fix Codex's server?`, `Set up the sandbox?`, `Verify it's you?`, `Review the safety stop?`), never the
+fullscreen?`, `Fix Codex's server?`, `Set up the sandbox?`, `Verify it's you?`, `Review the safety stop?`, `Open in another app`,
+`Another account's conversation`), never the
 dialog's words; JSON adds `needsYou: <line>`. `ps` reads the screens of at most 16 live harnesses, an agent's own
 first, and lists each in `show`'s state; the rest keep their list's state.
 An agent Harness cannot follow until the person acts is shown as `held`, with what to do
@@ -587,7 +588,23 @@ A person can have several Claude Code and Codex accounts on one computer, 32 of 
 engine's normal login. Each has a folder of its own, which the engine is given as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`:
 one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
 `accounts_remove`, to the computer's owner alone; the Desktop shows them in Settings ▸ Accounts. Removing an account
-signs a folder Harness made out with the engine's own logout. It deletes no folder. While the login shell doesn't say its
+signs a folder Harness made out with the engine's own logout, then deletes it. Each link in it goes, never what it leads
+to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions`,
+`archived_sessions` and `harness-kept`, and the conversations of agents that could not move to System default. A folder the
+person linked is never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
+Each row of `accounts_list` says which it is (`made`), so the Desktop's Remove says what goes. Every text the folder is
+listed by leaves the list, and the number of a folder Harness made is never given to another: the next account made has
+a new folder and a new id, and a request naming the removed one's id answers `NOT_FOUND`.
+`claude_profiles_list`, `claude_profile_link`, `codex_profiles_list` and `codex_profile_link` answer the computer's
+person alone, at it or at another of theirs, as `accounts_list` does: another account the computer is shared with gets
+`OWNER_REQUIRED`. A list takes the first 256 of `observedPaths`.
+`claude_profile_unlink` and `codex_profile_unlink` (`{ path }`) take a folder linked by hand off its list, for the
+computer's person alone, as `accounts_remove` is; an account's own path is refused (`ACCOUNT_FOLDER`), as it leaves only
+by Remove. A removed folder linked again with `claude_profile_link` or `codex_profile_link` is a new account, and what is in
+it is never deleted for that Remove; a folder that is being deleted, or one inside it, answers `NOT_FOUND`.
+One that stops part way stays listed (`FOLDER_NOT_REMOVED`), and can be removed again; while some of its agents are still
+to move, the next start finishes it. The Desktop and the phone say `Couldn't delete Work's folder. Close any program using it, then try again.`
+While the login shell doesn't say its
 environment, no sign-in starts in a folder the person linked (`SHELL_NOT_READ`): that one may be System default's own, and
 a login there would take the place of the person's. A folder whose disk doesn't answer within 2 s is as it was last known,
 never gone: its account reads as unknown, the account in use stays so, and a request for it answers `NOT_ANSWERING`. The
@@ -602,7 +619,7 @@ logs that an agent did. Turning it off needs no one's yes (#5953).
 | In Harness's data folder | What it holds |
 |---|---|
 | `claude-profiles/<n>`, `codex-profiles/<n>` | The folders Harness made. The engine keeps the account's settings and conversations there |
-| `cli/data/accounts.json` | The folders, the one picked, each account's name, number, place and whether it is paused, and what linked computers last said. An account is a hashed key: no email, organization or login |
+| `cli/data/accounts.json` | The folders, the one picked, each account's name, number, place and whether it is paused, what linked computers last said, and of each engine the highest number a folder Harness made has had. An account is a hashed key: no email, organization or login |
 | `cli/data/accounts-state.json` | Which accounts are at a limit, and until when |
 | `cli/data/accounts-setup/<id>.json` | Hashes of what Harness wrote in a folder it made, never the content |
 

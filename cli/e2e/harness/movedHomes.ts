@@ -43,10 +43,26 @@ export function makeHome(d: IsolatedDaemon, engine: HomeEngine, name: string): H
   return made
 }
 
+/** The accounts service's answer to [type]. It connects a moment after the core is up, after a restart too: until then the
+ *  request is answered SERVICE_UNAVAILABLE, retryable, and asked again, for 30 s at most. */
+const askAccounts = (window: LocalClient, type: string, payload: Record<string, unknown> = {}): Promise<Record<string, any>> =>
+  until(`the accounts service to answer ${type}`, async () => {
+    const answer = await window.request(type, payload)
+    if (answer.error === 'SERVICE_UNAVAILABLE' && answer.retryable) throw new Error(`${type}: ${JSON.stringify(answer)}`)
+    return answer
+  }, 30_000, 100)
+
 /** [folder] joins the list the daemon keeps, as a person links one in a window. */
 export async function linkHome(window: LocalClient, engine: HomeEngine, folder: string): Promise<void> {
-  const linked = await window.request(`${engine}_profile_link`, { path: folder })
+  const linked = await askAccounts(window, `${engine}_profile_link`, { path: folder })
   if (linked.error) throw new Error(`${engine}_profile_link: ${JSON.stringify(linked)}`)
+}
+
+/** The folders on that list, as a window reads it. */
+export async function linkedHomes(window: LocalClient, engine: HomeEngine): Promise<string[]> {
+  const listed = await askAccounts(window, `${engine}_profiles_list`)
+  if (listed.error) throw new Error(`${engine}_profiles_list: ${JSON.stringify(listed)}`)
+  return listed.profiles.map((profile: { path: string }) => profile.path)
 }
 
 /** Who is signed in there, for the fake Claude Code; an engine started from now on reads it. */
@@ -67,7 +83,7 @@ export function trustFolder(engine: HomeEngine, at: Home, cwd: string): void {
 }
 
 /** Every file below [folder]; none when it is not there. */
-const below = (folder: string): string[] => existsSync(folder)
+export const below = (folder: string): string[] => existsSync(folder)
   ? readdirSync(folder, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? below(join(folder, entry.name)) : [join(folder, entry.name)]) : []
 
 /** The transcript of [sessionId] in that home; undefined when it holds none. */
@@ -75,12 +91,19 @@ export const transcriptOf = (engine: HomeEngine, at: Home, sessionId: string): s
   below(join(at.files, engine === 'claude' ? 'projects' : 'sessions')).find((file) => file.endsWith(`${sessionId}.jsonl`))
 
 /** How many times that home's transcript of [sessionId] has the person saying [text]. */
-export function timesSaid(engine: HomeEngine, at: Home, sessionId: string, text: string): number {
+export const timesSaid = (engine: HomeEngine, at: Home, sessionId: string, text: string): number =>
+  saidIn(engine, at, sessionId).filter((each) => each === text).length
+
+/** What the person said in that home's transcript of [sessionId], in order; nothing when it holds none. */
+export function saidIn(engine: HomeEngine, at: Home, sessionId: string): string[] {
   const file = transcriptOf(engine, at, sessionId)
-  if (!file) return 0
-  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((record) => engine === 'claude'
-    ? record.type === 'user' && record.message?.content === text
-    : record.payload?.item?.type === 'UserMessage' && record.payload.item.content[0]?.text === text).length
+  if (!file) return []
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).flatMap((record) => {
+    const text = engine === 'claude'
+      ? record.type === 'user' ? record.message?.content : undefined
+      : record.payload?.item?.type === 'UserMessage' ? record.payload.item.content[0]?.text : undefined
+    return typeof text === 'string' ? [text] : []
+  })
 }
 
 const lastRecord = (file: string) => JSON.parse(readFileSync(file, 'utf8').trimEnd().split('\n').at(-1)!)

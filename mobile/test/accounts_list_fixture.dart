@@ -30,6 +30,7 @@ Json accountJson(
   DateTime? limitedUntil,
   List<Json> usage = const [],
   bool usageUnavailable = false,
+  bool? made,
   bool paused = false,
 }) => {
   'id': id,
@@ -43,6 +44,7 @@ Json accountJson(
   'limitedUntil': ?limitedUntil?.millisecondsSinceEpoch,
   'usage': usage,
   if (usageUnavailable) 'usageUnavailable': true,
+  'made': ?made,
   if (paused) 'paused': true,
 };
 
@@ -61,6 +63,9 @@ class FakeAccounts {
 
   /// Each engine's Move all, as `moving` says it (#5820).
   Map<String, Json> moving = {};
+
+  /// Whether it says each engine's agents switch to another account (#5982): a Harness from before, such as 0.7.85, doesn't.
+  bool switchesAgents = true;
 
   /// Each `accounts_list {left: true}` waits for it while set: a count still on its way.
   Completer<void>? leftGate;
@@ -95,6 +100,7 @@ class FakeAccounts {
           'notHere': notHere[engine] ?? const <Json>[],
           if (left.containsKey(engine)) 'left': left[engine],
           'moving': ?moving[engine],
+          if (switchesAgents) 'switchesAgents': true,
         },
     ],
   };

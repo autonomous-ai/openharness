@@ -1586,7 +1586,7 @@ over all machines, titled by the lab and the email.
 | From the chip, the pane on a local, shared or API model | The pane goes back to its own login | The same, on its own account's row. Other accounts say `Back to <A> first` |
 | From ⌘K alone | As from the chip, on the focused pane | The account for new agents. No pane changes |
 | From the status bar (`_openSubscription`) | Opens this list at that row | Gone: 4.5's menu picks, by the same call as ⌘K |
-| `&` ▸ the same engine's other account | A **new** conversation, told about the old one | Gone where the chip switches the agent (`AccountEngine.switchesAgents`), which keeps the conversation: so not yet for Codex. Another engine's accounts stay there |
+| `&` ▸ the same engine's other account | A **new** conversation, told about the old one | Gone: the chip switches the agent, which keeps the conversation, for Claude Code and, since #5900, Codex. Another engine's accounts stay there |
 
 - **Code:**
   - **Who asked:** `_openPaneModels` passes its pane on, and the picker keeps it until it closes. ⌘:, ⌘K and the menu

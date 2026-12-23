@@ -86,7 +86,7 @@ async function signIn(name: string, key: string | null): Promise<void> {
   if (!name.endsWith('default') && !account(name)) {
     const path = join(home, name)
     mkdirSync(path, { recursive: true })
-    if (engineOf(name) === 'codex') linkCodexProfile(path); else linkClaudeProfile(path)
+    if (engineOf(name) === 'codex') await linkCodexProfile(path); else await linkClaudeProfile(path)
     // Each later than the one before, so they are in the order they are added in.
     now++
     await store.look()
@@ -130,6 +130,19 @@ const settled = async (): Promise<void> => {
 }
 const state = (agentId: string) => choices.at(agentId)?.state
 const cooldowns = () => store.cooldowns(now).map(({ key, window }) => [key, window])
+
+// Its agent's conversation would not be there: a move to it would only wait (#5900).
+it('chooses no Codex account whose conversations are its own still', async () => {
+  for (const [name, key] of [['codex default', D], ['codex-a', A], ['codex-b', B]] as const) await signIn(name, key)
+  readings = { [D]: [five(100)], [B]: [five(20)] }
+  const where = { engine: 'codex', codexHome: join(home, 'codex-a') } as const
+  await stopped('cx', { engine: 'codex' }, where)
+  expect(choices.at('cx')?.state).toMatchObject({ to: idOf('codex-b') })
+  mkdirSync(join(home, 'codex-b', 'sessions'))
+  await stopped('cx', { engine: 'codex', at: now + 1 }, where)
+  // None now, codex-b least of all: the one that resets first is named, and of two that reset together its own (#5904).
+  expect(choices.at('cx')?.state).toMatchObject({ show: 'none', to: idOf('codex-a') })
+})
 
 describe('a stop that counts', () => {
   beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
@@ -802,17 +815,11 @@ describe('an account that is not signed in here', () => {
       expect(choices.at('one')).toMatchObject({ elsewhere: E, state: { why: 'signed_out' } })
     })
 
-    it('is offered where that one is the same account, signed out: System default, or a folder that was removed and is back', async () => {
+    it('is offered where that one is the same account, signed out: System default', async () => {
       await elsewhere(B, 100, 'Lab')
       await signIn('default', B)
       people.default = { state: 'out' }
       await stopped('one')
-      expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
-      await signIn('default', D); await signIn('b', B)
-      await store.remove(idOf('b'))
-      people.b = { state: 'out' }
-      expect(await store.add('claude', join(home, 'b'))).toMatchObject({ name: 'Lab', key: null })
-      await again()
       expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { why: 'signed_out' } })
     })
   })

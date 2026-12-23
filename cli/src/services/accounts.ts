@@ -1,7 +1,8 @@
 /**
  * The person's Claude Code and Codex accounts: the folders each engine can be signed in under, who is signed in there, what
  * is left of each, and which one new agents start on. Its parts are in src/accounts/; this puts them together and answers
- * the apps, and the person's other computers (`accounts_sync`).
+ * the apps, and the person's other computers (`accounts_sync`). It also writes the lists of the folders linked by hand, and
+ * answers their requests (accounts/profileLists.ts).
  *
  * In the edge host, and on Windows in the core's process. So nothing here holds the thread, and a part that fails is a log
  * line by its kind: never an email, an organization, a name or a folder. With no account at its limit and none being
@@ -30,11 +31,13 @@ import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
 import { readSettings } from '../accounts/files.js'
 import { createFolders, type FoldersDeps } from '../accounts/folders.js'
 import { createIdentities } from '../accounts/identity.js'
+import { createProfileLists } from '../accounts/profileLists.js'
 import { agentsOn, createLabels, isOnOne } from '../accounts/labels.js'
 import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
-import { isName, nameOf, switchesAgents } from '../accounts/shared.js'
+import { isName, nameOf } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
+import { isNoAnswer } from '../accounts/answered.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
 import { backgroundOf } from '../accounts/background.js'
 import { createSwitcher, inTime, tailOf, type Background } from '../accounts/switcher.js'
@@ -61,7 +64,7 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
-/** How long a new account's login waits, in all, for whose the others not known yet are: the person's sheet waits for it. An
+/** How long a new account's login waits, in all, for whose the others are that may have it: the person's sheet waits for it. An
  *  engine that doesn't answer is given up on after 5 s (lib/engineAccount.ts), one of its accounts after another. */
 const OTHERS_WAIT_MS = 20_000
 /** How long a tool's list does: an agent waits for it at its prompt. */
@@ -129,15 +132,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   // A login shell that failed or was slow is no error: all here go by what this process knows until it is asked again, a
   // minute later (lib/loginShellEnv.ts). An error itself still leaves a list; whoever else asks for it says so.
   const store = createAccountStore(core.dataDir, { now, home, env: () => env().catch(() => process.env) })
+  const lists = createProfileLists({ own: ownAccount, accountHomes: store.homes, linkByHand: (path, write) => folders.linkByHand(path, write) })
   const folders = createFolders({
-    store, door, identities, dataDir: core.dataDir, env, shellAnswers, home,
+    store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, rows: async () => eachOnce(await rows()), home,
     addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
     removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) }, statusEndedByHarness,
   })
   const adding = createAdding({
     accounts: () => all().filter((account) => account.adding), door, log,
     take: async (id) => {
-      await folders.takeUnused(id, await rows())
+      const agents = await rows()
+      await (taking.has(id) ? takeTwin(id, agents) : folders.takeUnused(id, agents))
       seen.delete(id)
     },
     keep: store.added,
@@ -200,6 +205,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     openElsewhere: async (row, homes) => {
       const held = await isHeldElsewhere(row, homes).catch((error: unknown) => {
+        // A home that doesn't answer may hold a writer's lock no one can see: the switch is refused as not ready, never gone
+        // ahead beside that writer (writerLocks.ts, #5982's review).
+        if (isNoAnswer(error)) throw error
         log(`who has the conversation open not read · ${errorKind(error)}`)
         return null
       })
@@ -233,6 +241,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       core.count?.(`account_switch_${engine}_${by}_${end}`)
       if (refused) core.count?.(`account_switch_refused_${refused}`)
     },
+    wentBack: (reason) => { core.count?.(`account_codex_went_back_${reason}`) },
     unknownMenu: () => { core.count?.('account_limit_menu_unknown') },
     background,
     stays: stillOn,
@@ -286,8 +295,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const elsewhere = (engine: AccountEngine) => store.elsewhere().flatMap(({ machineId, accounts }) =>
     accounts.filter((each) => each.engine === engine).map((each) => ({ ...each, machineId })))
 
-  /** The new accounts being taken away as another's login. */
+  /** The new accounts refused as another's login, until their folder is gone: no list has them. One whose folder can't go yet
+   *  is tried again as one being added is (accounts/adding.ts). In memory alone: after a restart a list may find it. */
   const taking = new Set<string>()
+  const takeTwin = async (id: string, agents?: readonly AgentView[]): Promise<void> => {
+    if (await folders.takeTwin(id, agents) !== 'later') taking.delete(id)
+  }
 
   /** At the end of a sign-in into the new account's [folder]: whether another added account has that login. Then it is taken
    *  away, as two added accounts of one login leave a switch between them nowhere to go (#5899). Else it is one from here
@@ -297,18 +310,20 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     await store.look()
     const account = all().find((each) => each.adding && each.home === folder)
     if (!account) return false
+    // Signed in to again since it was refused, it is another sign-in's to say.
+    taking.delete(account.id)
     const { id, engine } = account, identity = await identities.read(account, true)
     if (identity.state !== 'in') return false
     const others = (): Account[] => store.list(engine).filter((other) => other.id !== id && other.home !== null && !other.adding)
-    // One in which nobody is known to be signed in: somebody may have since it was read (#6013).
-    const unread = others().filter((other) => whose(other) === null && store.isThere(other.id))
-    await within(OTHERS_WAIT_MS, Promise.all(unread.map((other) => readNow(other, true))))
+    // Asked as they are now: one in which nobody is known to be signed in, as somebody may have since it was read (#6013), and
+    // one known by this login, as it may be signed out since, or somebody else's (#6033).
+    const unsure = others().filter((other) => [null, identity.key].includes(whose(other)) && store.isThere(other.id))
+    await within(OTHERS_WAIT_MS, Promise.all(unsure.map((other) => readNow(other, true))))
     const twin = others().some((other) => whose(other) === identity.key)
     if (!twin) await store.added(id)
     else {
       taking.add(id)
-      void folders.takeTwin(id).catch((error: unknown) => { log(`a login added already not taken away · ${errorKind(error)}`) })
-        .finally(() => { taking.delete(id) })
+      void takeTwin(id).catch((error: unknown) => { log(`a login added already not taken away · ${errorKind(error)}`) })
     }
     return twin
   }
@@ -649,10 +664,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return { engines: ENGINES.map((engine, i) => engineShown(engine, starts[i].id, running[i])) }
   }
 
-  /** How many of the person's agents here run on each account, by its key, for Move all's count (#5820): only for an engine
-   *  whose agents switch. Null: none to say, or they can't be read, and the list says nothing of it. */
+  /** How many of the person's agents here run on each account, by its key, for Move all's count (#5820), Codex's as
+   *  Claude Code's (#5900). Null: none to say, or they can't be read, and the list says nothing of it. */
   async function runningOn(engine: AccountEngine): Promise<Map<string, string[]> | null> {
-    if (!switchesAgents(engine)) return null
     try {
       const byKey = new Map<string, string[]>()
       for (const { row, key } of await agentsOf(engine)) if (key !== null && isOnOne(row)) byKey.set(key, [...byKey.get(key) ?? [], row.agentId])
@@ -672,12 +686,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const same = accounts.slice(1).find((_, i) => keys[0] !== null && keys[i + 1] === keys[0])
     return {
       engine,
-      accounts: accounts.map(({ id, key: kept, number, name }, i) => {
+      // Its agents switch to another of these accounts in their conversation, Codex's too (#5900). The apps offer a Codex
+      // switch only where a list says so: Harness 0.7.85 took an app's tap on a Codex agent and copied its conversation,
+      // with no writer's lock looked at and no way back (#5982).
+      switchesAgents: true,
+      accounts: accounts.map(({ id, key: kept, number, name, made }, i) => {
         const key = keys[i], first = keys.indexOf(key), listed = key ?? kept
         const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
-          id, key: listed, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
+          // `made`: Harness made its folder, which its Remove deletes; a person's own stays (the Desktop's Remove says which).
+          id, key: listed, number, name, made, email, organization, plan, state: identity.state, inUse: id === inUse,
           // Left out when it isn't, so that an older client reads the same.
           ...(listed !== null && paused.has(listed) ? { paused: true } : {}),
           limitedUntil: limits.filter((limit) => limit.key === key).reduce<number | null>((last, { until }) => Math.max(last ?? 0, until), null),
@@ -792,13 +811,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!isText(id)) return INVALID
     // One on its way there isn't on it yet. From here on it is leaving: no switch goes to it (switcher.ts `fits`).
     const agents = switcher.goingTo(id)
+    const engine = all().find(({ id: its, home }) => its === id && home !== null)?.engine
     if (agents.length) {
-      // Counted here, as folders.remove counts its own. None for an id no added account has: System default is none.
-      const engine = all().find(({ id: its, home }) => its === id && home !== null)?.engine
+      // folders.remove counts its own ends. None for an id no added account has, as there: System default is none.
       if (engine) core.count?.(`account_remove_${engine}_in_use`)
       return { error: 'IN_USE', agents }
     }
-    const engine = ENGINES.find((each) => store.list(each).some((account) => account.id === id))
     const answer = await folders.remove(id, async () => eachOnce(await rows()), leave)
     if (!('ok' in answer)) return answer
     // Added again, it is read again.
@@ -847,9 +865,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return stays([held(row, was?.why ?? (was?.show === 'waiting' ? await waitsOn(row) : 'unsure'), { ...was })])
     }
     // Stopped ones never hold it: one that can't go stays where it is, its conversation with it.
-    const { stays: left } = await moveStoppedToDefault(
-      { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, { engine: account.engine, home: account.home! }, stopped)
-    return { stays: left }
+    return { stays: (await stoppedToDefault({ engine: account.engine, home: account.home! }, stopped)).stays }
   }
 
   /** Ends the switches [asked] that are still under way, as the removal stops. */
@@ -865,6 +881,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
   const canMove = (): Promise<boolean> => door.moves().catch(() => true)
+
+  /** The stopped agents of [on] that are on [account], each to System default in its own conversation (#5895): for a Remove,
+   *  and before a start finishes a removal (folders.ts `finishRemovals`). A running one stays, `running`. */
+  const stoppedToDefault = (account: { engine: AccountEngine; home: string }, on: readonly AgentView[]) => moveStoppedToDefault(
+    { carry: switcher.carry, toDefault: door.toDefault, now, log: (line) => console.log(line) }, account, on)
 
   /** One tap on a row: go, wait, dismiss, go back, cancel, or Now, which stops the turn a switch waits for and [mayEnd] of its
    *  background commands, as many as its button named; or an account picked by name for that agent. [to], with `switch`:
@@ -968,6 +989,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     await store.look()
     void folders.setUpAll()
     await connected
+    // What an earlier release left, once the core says where the agents are: a folder they are on is theirs until they move.
+    void folders.finishRemovals(async () => eachOnce(await rows()), stoppedToDefault)
     void adding.look()
     if (ENGINES.some((engine) => store.list(engine).length > 1)) await askOthers()
   })().catch((error) => log(`folders not looked at · ${errorKind(error)}`))
@@ -1015,6 +1038,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }),
     ...own('accounts_choices', asking),
     ...own('accounts_switch', (payload, _, closed) => payload.label === undefined ? switchAgent(payload) : asks.answer(payload, closed)),
+    ...lists.requests,
   }
 }
 
@@ -1026,7 +1050,7 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 /** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
  *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
  *  Sent as no row from here, every app shows none for it, older ones too. One a Now made stays: its turn was stopped and
- *  nothing typed for it, so the agent rests at its prompt, and a command that outlived the stop is said there (#5869). */
+ *  the agent is told to go on and which commands stopped (#5926), and a command that outlived the stop is said there (#5869). */
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 /** An agent that stays on the account, by a switch's reason: `busy` as its turn runs, as its switch says (#6005). With a

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parse } from 'smol-toml'
@@ -23,7 +24,7 @@ afterEach(() => {
 })
 
 const prepare = (made = true) => prepareSetup(
-  { id: '0123456789abcdef', engine: 'codex', home, name: null, made, key: null, number: 1 }, source, { dataDir, env: { HOME: join(root, 'person') } })
+  { id: '0123456789abcdef', engine: 'codex', home, name: null, made, key: null, number: 1 }, source, { dataDir, env: { HOME: join(root, 'person') }, leaving: () => false })
 const put = (path: string, text: string, folder = source): void => {
   mkdirSync(dirname(join(folder, path)), { recursive: true })
   writeFileSync(join(folder, path), text)
@@ -34,34 +35,72 @@ const here = (): string => readFileSync(join(home, 'config.toml'), 'utf8')
 const settings = () => parse(here())
 const record = (): string => readFileSync(join(dataDir, 'accounts-setup', '0123456789abcdef.json'), 'utf8')
 
-describe('what the person has in System default', () => {
-  it('arrives: their AGENTS.md, skills and prompts, and nothing else of that folder', async () => {
-    put('AGENTS.md', 'Be short.')
-    put('skills/review/SKILL.md', 'Review it.')
-    put('prompts/ship.md', 'Ship it.')
-    for (const other of ['auth.json', 'history.jsonl', 'hooks.json', 'state_5.sqlite', 'sessions/2026/12/19/a.jsonl']) put(other, 'made-up')
-    expect(await prepare()).toEqual({ changed: 3, left: 0 })
-    expect(['AGENTS.md', 'skills/review/SKILL.md', 'prompts/ship.md'].map((path) => readFileSync(join(home, path), 'utf8'))).toEqual(['Be short.', 'Review it.', 'Ship it.'])
-    expect(readdirSync(home).sort()).toEqual(['AGENTS.md', 'prompts', 'skills'])
+// The folders of the person's setup are System default's, linked, so an install, an update or a rule approved there is one
+// here at once; anything not named stays the account's own, its sign-in with it (#5900).
+describe('Codex\'s folders', () => {
+  const recordFile = () => join(dataDir, 'accounts-setup', '0123456789abcdef.json')
+  /** What [folder] holds besides the conversations, which the history step links (codexHistory.ts). */
+  const setupIn = (folder: string): string[] => readdirSync(folder).filter((name) => !['sessions', 'archived_sessions', 'thread-writer-locks'].includes(name)).sort()
+  const isLink = (path: string): boolean => lstatSync(join(home, path)).isSymbolicLink()
+
+  it('each comes as a link to System default\'s, with no file copied, and what is new there is here at once', async () => {
+    const folders = ['skills', 'rules', 'agents', 'plugins', 'memories', 'memories_v2', 'memories_extensions', 'themes', 'pets', 'avatars',
+      'worktrees', 'prompts']
+    for (const folder of folders) put(`${folder}/a.md`, 'Theirs.')
+    expect(await prepare()).toEqual({ changed: folders.length, left: 0 })
+    for (const folder of folders) expect(realpathSync(join(home, folder))).toBe(realpathSync(join(source, folder)))
+    expect(setupIn(home).filter((name) => !isLink(name))).toEqual([])
+    put('skills/new/SKILL.md', 'New.')
+    expect(readFileSync(join(home, 'skills/new/SKILL.md'), 'utf8')).toBe('New.')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
   })
 
-  // What Codex reads instead of AGENTS.md, and the commands the person let it run without asking.
-  it('arrives: their AGENTS.override.md and rules, without Harness\'s own rule file, which it writes in each folder itself', async () => {
-    put('AGENTS.override.md', 'Be shorter.')
-    put('rules/default.rules', 'prefix_rule(pattern=["make"], decision="allow")')
-    put('rules/harness.rules', 'Harness\'s.')
-    expect(await prepare()).toEqual({ changed: 2, left: 0 })
-    expect(readFileSync(join(home, 'AGENTS.override.md'), 'utf8')).toBe('Be shorter.')
-    expect(readdirSync(join(home, 'rules'))).toEqual(['default.rules'])
+  it('their instructions at the top come as copies, and a saved or half-written copy of them does not', async () => {
+    const files = ['AGENTS.md', 'AGENTS.override.md']
+    for (const file of files) put(file, `${file} of theirs`)
+    for (const copy of ['AGENTS.md.bak', 'AGENTS.override.md.tmp', 'AGENTS copy.md~']) put(copy, 'made-up')
+    expect(await prepare()).toEqual({ changed: files.length, left: 0 })
+    expect(setupIn(home)).toEqual([...files].sort())
+    for (const file of files) expect(lstatSync(join(home, file)).isFile()).toBe(true)
   })
 
-  it('arrives without the skills Codex puts in each folder itself, and a clone\'s git config', async () => {
-    put('skills/.system/imagegen/SKILL.md', 'Codex\'s.')
-    put('skills/team/.git/config', 'url = https://made-up-value@git.invalid/team.git')
+  it('anything not named stays the account\'s own, counted once: its sign-in, Codex\'s state, another tool\'s folder', async () => {
+    const paths = ['auth.json', 'secrets/a', 'state_5.sqlite', 'app-server-daemon/a', 'shell_snapshots/a.sh', 'models_cache.json',
+      'installation_id', 'hooks.json', 'history.jsonl', '.env', 'work.config.toml', 'environments.toml', 'managed_config.toml',
+      'a-tool-of-theirs/a.md', 'a-later-codex.json']
+    for (const path of paths) put(path, 'made-up')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(setupIn(home)).toEqual([])
+    expect(logged.filter((line) => line.includes('stays the account\'s own'))).toEqual([`[accounts] codex setup · stays the account's own: ${paths.length}`])
+    expect(logged.join('\n')).not.toMatch(/auth|secrets|environments/)
+  })
+
+  it('a folder an earlier release copied makes way for the link, with Harness\'s rule and Codex\'s own skills that each home had', async () => {
+    put('rules/default.rules', 'allow make')
     put('skills/team/SKILL.md', 'Theirs.')
-    expect(await prepare()).toEqual({ changed: 1, left: 0 })
-    expect(readdirSync(join(home, 'skills'))).toEqual(['team'])
-    expect(readdirSync(join(home, 'skills/team'))).toEqual(['SKILL.md'])
+    put('rules/default.rules', 'allow make', home)
+    put('rules/harness.rules', 'Harness\'s.', home)
+    put('skills/team/SKILL.md', 'Theirs.', home)
+    put('skills/.system/imagegen/SKILL.md', 'Codex\'s.', home)
+    const copied = (path: string) => {
+      const { size, mtimeMs: time } = statSync(join(source, path))
+      return [path, { hash: createHash('sha256').update(readFileSync(join(source, path))).digest('hex'), size, time }]
+    }
+    mkdirSync(dirname(recordFile()), { recursive: true })
+    writeFileSync(recordFile(), JSON.stringify({ files: Object.fromEntries(['rules/default.rules', 'skills/team/SKILL.md'].map(copied)), merged: {} }))
+    const before = readdirSync(source, { recursive: true, encoding: 'utf8' }).sort()
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    for (const folder of ['rules', 'skills']) expect(realpathSync(join(home, folder))).toBe(realpathSync(join(source, folder)))
+    expect(setupIn(source).flatMap((name) => [name, ...readdirSync(join(source, name), { recursive: true }).map((path) => join(name, String(path)))]).sort()).toEqual(before)
+  })
+
+  it('a folder the account changed stays its own, and is counted as left out', async () => {
+    put('skills/team/SKILL.md', 'Theirs.')
+    put('skills/mine/SKILL.md', 'Mine.', home)
+    expect(await prepare()).toEqual({ changed: 0, left: 1 })
+    expect(isLink('skills')).toBe(false)
+    expect(readFileSync(join(home, 'skills/mine/SKILL.md'), 'utf8')).toBe('Mine.')
   })
 })
 
@@ -178,15 +217,43 @@ describe('config.toml', () => {
   })
 })
 
+// Trusting a folder is the person's choice, not the sign-in's (#5900).
+it('a folder\'s trust comes, and one Harness wrote in the account stays as it is', async () => {
+  own('[projects."/made-up/b"]\ntrust_level = "untrusted"\n')
+  theirs('[projects."/made-up/a"]\ntrust_level = "trusted"\n\n[projects."/made-up/b"]\ntrust_level = "trusted"\n')
+  expect(await prepare()).toEqual({ changed: 1, left: 0 })
+  expect(settings()).toEqual({ projects: { '/made-up/a': { trust_level: 'trusted' }, '/made-up/b': { trust_level: 'untrusted' } } })
+})
+
 describe('what stays behind', () => {
-  it('a folder\'s trust, hook reviews and the dial\'s plugin: each is the account\'s or Harness\'s to write', async () => {
+  it('hook reviews and the dial\'s plugin: each is Harness\'s to write', async () => {
     theirs([
-      'model = "a"', '[projects."/made-up"]', 'trust_level = "trusted"', '[hooks.state."/made-up/hooks.json:stop:0:0"]', 'trusted_hash = "sha256:0"',
+      'model = "a"', '[hooks.state."/made-up/hooks.json:stop:0:0"]', 'trusted_hash = "sha256:0"',
       '[marketplaces.openharness]', 'source_type = "local"', 'source = "/made-up/claude-marketplace"', '[plugins."harness-device@openharness"]', 'enabled = true',
       '[marketplaces.market]', 'source_type = "git"', 'source = "https://market.invalid/market.git"', '[plugins."demo@market"]', 'enabled = true',
     ].join('\n'))
     expect(await prepare()).toEqual({ changed: 3, left: 0 })
     expect(settings()).toEqual({ model: 'a', marketplaces: { market: { source_type: 'git', source: 'https://market.invalid/market.git' } }, plugins: { 'demo@market': { enabled: true } } })
+  })
+
+  // Its logs database would be one for every account (core/src/config/mod.rs), and the two features rewrite rollouts in the
+  // shared sessions checking only their own home's writer locks.
+  it('the folder for logs, and the two features that rewrite conversations in place', async () => {
+    theirs([
+      'log_dir = "/made-up/logs"', 'model = "a"', '[features]', 'memories = true', 'local_thread_store_compression = true',
+      'background_paginated_rollout_migration = true',
+    ].join('\n'))
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect(settings()).toEqual({ model: 'a', features: { memories: true } })
+  })
+
+  // A local provider and an enterprise's managed sign-in are the account's to name; the resume check is a ChatGPT account's.
+  it('the local provider, the managed sign-in for connections and the check of a resume\'s account', async () => {
+    theirs([
+      'oss_provider = "ollama"', 'mcp_enterprise_managed_auth = true', 'model = "a"', '[features]', 'cli_resume_account_check = true',
+    ].join('\n'))
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(settings()).toEqual({ model: 'a' })
   })
 
   it('the person\'s own openharness marketplace does arrive', async () => {
@@ -228,18 +295,18 @@ describe('what stays behind', () => {
   })
 })
 
-it('a setting that names a file names the same one from the account: the copy of what is copied, or the person\'s own', async () => {
+it('a setting that names a file names the person\'s own, which the account\'s links lead to', async () => {
   put('skills/a/SKILL.md', 'A.')
   const file = (path: string) => JSON.stringify(join(source, path))
   theirs([
-    'model_instructions_file = "instructions.md"', `log_dir = ${file('log')}`, `notify = ["python3", ${file('notify.py')}]`, 'experimental_compact_prompt_file = "~/compact.md"',
+    'model_instructions_file = "instructions.md"', `notify = ["python3", ${file('notify.py')}]`, 'experimental_compact_prompt_file = "~/compact.md"',
     '[agents.reviewer]', 'config_file = "agents/reviewer.toml"', '[[skills.config]]', `path = ${file('skills/a/SKILL.md')}`, 'enabled = false', '[[skills.config]]', 'path = "skills/b"', 'enabled = false',
   ].join('\n'))
   await prepare()
   expect(settings()).toEqual({
-    model_instructions_file: join(source, 'instructions.md'), log_dir: join(source, 'log'), notify: ['python3', join(source, 'notify.py')], experimental_compact_prompt_file: '~/compact.md',
+    model_instructions_file: join(source, 'instructions.md'), notify: ['python3', join(source, 'notify.py')], experimental_compact_prompt_file: '~/compact.md',
     agents: { reviewer: { config_file: join(source, 'agents/reviewer.toml') } },
-    skills: { config: [{ path: join(home, 'skills/a/SKILL.md'), enabled: false }, { path: join(home, 'skills/b'), enabled: false }] },
+    skills: { config: [{ path: join(source, 'skills/a/SKILL.md'), enabled: false }, { path: join(source, 'skills/b'), enabled: false }] },
   })
 })
 
@@ -249,12 +316,12 @@ describe('MCP servers', () => {
     '[mcp_servers.web]', 'url = "https://mcp.invalid/mcp?key=made-up-value-3"', 'bearer_token_env_var = "NOTES_TOKEN"', '', '[mcp_servers.web.http_headers]', 'Authorization = "Bearer made-up-value-4"', '',
   ].join('\n')
 
-  it('arrive whole, also one that holds a key, and none of it is in the log, the answer or the record', async () => {
-    theirs(LOCKED)
+  it('arrive, but one that holds a key stays apart, counted, and none of it is in the log, the answer or the record', async () => {
+    theirs(`${LOCKED}[mcp_servers.plain]\ncommand = "notes"\n`)
     const answer = await prepare()
-    expect(answer).toEqual({ changed: 2, left: 0 })
-    expect(here()).toBe(LOCKED)
-    expect(logged.join('\n')).toMatch(/codex setup · changed 2 /)
+    expect(answer).toEqual({ changed: 1, left: 2 })
+    expect(settings()).toEqual({ mcp_servers: { plain: { command: 'notes' } } })
+    expect(logged.join('\n')).toMatch(/codex setup · changed 1 /)
     for (const word of ['made-up-value', 'NOTES_', 'Authorization', 'mcp.invalid']) expect(record() + logged.join('\n') + JSON.stringify(answer)).not.toContain(word)
   })
 

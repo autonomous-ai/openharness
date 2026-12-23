@@ -231,6 +231,22 @@ class _Page {
   }
 }
 
+/// A computer's Codex accounts: Personal, which new agents start on, and Work. [says]: its list says Codex agents switch
+/// there, as a Harness from #5900 on does (#5982).
+Json _codexAccounts({bool says = true}) => {
+  'engines': [
+    {
+      'engine': 'codex',
+      'accounts': [
+        accountJson('id-from', name: 'Personal'),
+        accountJson('id-to', number: 1, name: 'Work'),
+      ],
+      'newAgents': 'id-from',
+      if (says) 'switchesAgents': true,
+    },
+  ],
+};
+
 void main() {
   setUp(() {
     resetKeyboardSession();
@@ -579,14 +595,64 @@ void main() {
     await page.close();
   });
 
-  testWidgets('a Codex agent is offered no switch', (tester) async {
-    final page = _Page(tester, engine: 'codex');
+  // Codex refused the conversation there (#5900): on that account it goes back, and back already, it goes nowhere.
+  testWidgets('a Codex refusal offers Go back, and none once it is back', (
+    tester,
+  ) async {
+    final refused = {...choiceState, 'show': 'refused', 'why': 'lab_refused'};
+    for (final (state, shown) in <(Json, String)>[
+      (
+        refused,
+        "Codex can't continue this conversation on Work | Go back to Personal",
+      ),
+      (
+        {...refused, 'back': true},
+        "Codex can't continue this conversation on Work. Still on Personal. | Not now",
+      ),
+    ]) {
+      final page = _Page(tester, engine: 'codex');
+      await page.open(state);
+      expect(page.shown, shown);
+      await page.close();
+    }
+  });
+
+  testWidgets('a Codex agent at its limit switches as a Claude Code one does', (
+    tester,
+  ) async {
+    final page = _Page(tester, engine: 'codex')..accounts = _codexAccounts();
     await page.open(choiceState);
-    expect(page.shown, 'Personal hit its limit | Not now');
-    await page.tap('Not now');
-    expect(page.sent.single['action'], 'dismiss');
+    expect(page.shown, 'Personal hit its limit | Switch to Work | Not now');
+    await page.tap('Switch to Work');
+    expect(page.sent, [
+      {'agentId': 'b', 'stop': 'stop-1', 'action': 'switch', 'to': 'id-to'},
+    ]);
+    await page.frame({...choiceState, 'show': 'waiting'});
+    expect(page.shown, 'Switches to Work when this turn ends | Now | Cancel');
+    await page.tap('Now');
+    expect(page.sent.last, {'agentId': 'b', 'action': 'now', 'mayEnd': 0});
     await page.close();
   });
+
+  // Harness 0.7.85 says nothing of its Codex agents switching, and would copy the conversation (#5982): its card is as it
+  // was before #5900, its limit and Not now, and a switch already waiting has no Now.
+  testWidgets(
+    "a Codex agent is offered no switch where its computer doesn't say they switch",
+    (tester) async {
+      final page = _Page(tester, engine: 'codex')
+        ..accounts = _codexAccounts(says: false);
+      await page.open(choiceState);
+      expect(page.shown, 'Personal hit its limit | Not now');
+      await page.frame({...choiceState, 'show': 'waiting'});
+      expect(page.shown, 'Switches to Work when this turn ends | Cancel');
+      await page.frame(choiceState);
+      await page.tap('Not now');
+      expect(page.sent, [
+        {'agentId': 'b', 'stop': 'stop-1', 'action': 'dismiss'},
+      ]);
+      await page.close();
+    },
+  );
 
   testWidgets('with every account at its limit, Use Codex opens Change agent', (
     tester,
@@ -974,29 +1040,40 @@ void main() {
       );
     }
 
-    testWidgets("a Codex agent's Account opens Settings ▸ Accounts", (
-      tester,
-    ) async {
-      final page = _Page(tester, engine: 'codex')
-        ..accounts = {
-          'engines': [
-            {
-              'engine': 'codex',
-              'accounts': [
-                accountJson('id-from', name: 'Personal'),
-                accountJson('id-to', number: 1, name: 'Work'),
-              ],
-              'newAgents': 'id-from',
-            },
-          ],
-        }
-        ..on = 'id-from';
-      await page.open(null);
-      await page.accountsOf();
-      expect(find.byType(AccountsPage), findsOneWidget);
-      expect(page.sent, isEmpty);
-      await page.close();
-    });
+    // As before #5900 where its computer doesn't say they switch (#5982): Settings ▸ Accounts, and nothing is sent.
+    testWidgets(
+      "a Codex agent's Account opens Settings ▸ Accounts where its computer doesn't say they switch",
+      (tester) async {
+        final page = _Page(tester, engine: 'codex')
+          ..accounts = _codexAccounts(says: false)
+          ..on = 'id-from';
+        await page.open(null);
+        await page.accountsOf();
+        expect(find.byType(AccountsPage), findsOneWidget);
+        expect(page.sent, isEmpty);
+        await page.close();
+      },
+    );
+
+    testWidgets(
+      "a Codex agent's Account lists its accounts, and a tap switches it",
+      (tester) async {
+        final page = _Page(tester, engine: 'codex')
+          ..accounts = _codexAccounts()
+          ..on = 'id-from';
+        await page.open(null);
+        await page.accountsOf();
+        expect(find.byType(AccountsPage), findsNothing);
+        expect(find.text('Codex · studio'), findsOneWidget);
+        expect(find.text('In use'), findsOneWidget);
+        await tester.tap(find.text('Work'));
+        await frames(tester);
+        expect(page.sent, [
+          {'agentId': 'b', 'to': 'id-to'},
+        ]);
+        await page.close();
+      },
+    );
   });
 
   testWidgets(

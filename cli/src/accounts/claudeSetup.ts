@@ -83,7 +83,7 @@ export const claudeSetup: EngineSetup = {
     file: (name) => !isOwn(name) && name.toLowerCase() !== 'settings.json' && (name.toLowerCase() === 'settings.local.json' || !SAVED_COPY.test(name.toLowerCase())),
   },
   says: (path, { source }, personal) => path === 'CLAUDE.md' && resolve(source) === resolve(personal, '.claude') ? MEMORY : null,
-  merges: PLUGIN_RECORDS,
+  writtenInEach: (path) => PLUGIN_RECORDS.includes(path),
   stays: () => false,
   merged: [
     jsonFile('settings.json', function* (root) {

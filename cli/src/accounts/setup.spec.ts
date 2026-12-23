@@ -82,7 +82,7 @@ const account = (over: Partial<Account> = {}): Account =>
   ({ id: '0123456789abcdef', engine: 'claude', home, name: null, made: true, key: null, number: 1, ...over })
 const asked: Promise<unknown>[] = []
 const prepare = (over: Partial<SetupDeps> = {}, of = account()) => {
-  const answer = prepareSetup(of, source, { dataDir, env: { HOME: person }, ...over })
+  const answer = prepareSetup(of, source, { dataDir, env: { HOME: person }, leaving: () => false, ...over })
   asked.push(answer)
   return answer
 }
@@ -186,10 +186,11 @@ describe('their auto-memory (#5832)', () => {
     expect(readFileSync(join(memory(source), 'learned.md'), 'utf8')).toBe('on the account\n')
   })
 
+  // A Codex account's own folders come as links too (codexSetup.ts), but no Claude Code history step runs for it.
   it('is no Codex account\'s', async () => {
     mkdirSync(join(source, 'projects', 'p', 'memory'), { recursive: true })
     await prepare({}, account({ engine: 'codex' }))
-    expect(existsSync(join(home, 'projects'))).toBe(false)
+    expect([existsSync(join(source, 'history.jsonl')), existsSync(join(home, 'history.jsonl'))]).toEqual([false, false])
   })
 })
 
@@ -526,6 +527,23 @@ describe('links in System default', () => {
       await prepare()
       expect([links('skills/a'), there('skills/a/SKILL.md')]).toEqual([null, 'Third.'])
     })
+
+    // An aside is only ever a folder the setup copied: one holding a link or conversations' folder is never removed (#5900).
+    it.each<[string, () => void]>([
+      ['a link', () => linkFolder(join(person, 'dotfiles'), join(home, 'skills/a.harness-aside/linked'))],
+      ...['sessions', 'archived_sessions', 'thread-writer-locks'].map((name): [string, () => void] => [name, () => put(`skills/a.harness-aside/${name}/r.jsonl`, '{}', home)]),
+    ])('aside, holding %s at its top, stays, counted', async (_, make) => {
+      const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+      moves()
+      await prepare()
+      const { size, time } = JSON.parse(readFileSync(recordFile(), 'utf8')).files['skills/a']
+      kept.files['skills/a'] = { size, time, begun: true }
+      writeFileSync(recordFile(), JSON.stringify(kept))
+      put('skills/a.harness-aside/SKILL.md', 'First.', home)
+      make()
+      expect(await prepare()).toEqual({ changed: 0, left: 1 })
+      expect(readdirSync(join(home, 'skills')).sort()).toEqual(['a', 'a.harness-aside'])
+    })
   })
 
   it('one that can\'t be made is counted as left out, and the rest comes', async () => {
@@ -551,6 +569,16 @@ describe('links in System default', () => {
     expect(readdirSync(join(home, 'skills'))).toEqual(['ship'])
   })
 
+  it('a link to another account\'s folder, or into one, brings nothing: its login is in there', async () => {
+    const other = join(root, 'accounts', '2')
+    put('.credentials.json', 'made-up', other)
+    put('style.md', 'Theirs.', join(other, 'rules'))
+    linkFolder(other, join(source, 'agents'))
+    linkFolder(join(other, 'rules'), join(source, 'rules'))
+    expect(await prepare({ homes: [home, other] })).toEqual({ changed: 0, left: 0 })
+    expect(setupIn(home)).toEqual([])
+  })
+
   it('a link to what stays behind there brings it under no other name', async () => {
     put('.credentials.json', 'made-up')
     put('projects/-made-up/a.jsonl', 'made-up')
@@ -562,6 +590,26 @@ describe('links in System default', () => {
     expect(await prepare()).toEqual({ changed: 2, left: 0 })
     expect(readdirSync(join(home, 'skills'))).toEqual(['agents'])
     expect(there('skills/agents/tester.md')).toBe('Test it.')
+  })
+})
+
+// Two homes in one folder would be one sign-in, and a move of one's conversations would take the other's (#5900).
+describe('an account\'s folder that is in another, or holds one', () => {
+  it('is set up never, and says so once: System default\'s, another account\'s or Harness\'s data folder', async () => {
+    put('skills/ship/SKILL.md', 'Ship it.')
+    const other = join(root, 'accounts', '2')
+    mkdirSync(other)
+    linkFolder(other, join(root, 'accounts', 'same'))
+    const homes = [join(source, 'inside'), root, join(dataDir, 'accounts', '3'), join(root, 'accounts', 'same'), source]
+    for (const folder of homes) mkdirSync(folder, { recursive: true })
+    for (const [index, folder] of homes.entries()) {
+      expect(await prepare({ homes: [folder, other] }, account({ id: `000000000000000${index}`, home: folder }))).toEqual({ changed: 0, left: 1 })
+    }
+    expect([existsSync(join(source, 'inside', 'skills')), existsSync(join(root, 'skills')), existsSync(join(dataDir, 'accounts', '3', 'skills'))])
+      .toEqual([false, false, false])
+    await prepare({ homes: [source, other] }, account({ id: '0000000000000004', home: source }))
+    expect(logged.filter((line) => line.includes('refused'))).toHaveLength(homes.length)
+    expect(logged.join('\n')).not.toContain(root)
   })
 })
 
@@ -904,6 +952,27 @@ describe('whose folder it is', () => {
     put('CLAUDE.md', 'Be short.')
     renameSync(home, `${home}-moved`)
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(existsSync(home)).toBe(false)
+  })
+
+  // A Remove deletes it (folders.ts): a setup from the switcher at the same time would write into it as it goes.
+  it('one a Remove is taking off is not opened', async () => {
+    put('CLAUDE.md', 'Be short.')
+    expect(await prepare({ leaving: (id) => id === account().id })).toEqual({ changed: 0, left: 0 })
+    expect([readdirSync(home), readdirSync(dataDir), seen.opened]).toEqual([[], [], []])
+  })
+
+  // A Remove that comes while a setup is under way moves the folder to a private name to walk it (folderRemoval.ts). The
+  // setup writes on by the folder's path: made again there, it would be the folder of no account.
+  it('one taken away while its setup is under way is not made again', async () => {
+    // More than are copied at once: the rest begin once it is gone, each in a folder of its own.
+    for (const name of [...'abcdefgh']) put(`skills/${name}/SKILL.md`, name)
+    let gone = false
+    seen.meanwhile = () => {
+      if (!gone) renameSync(home, `${home}-walked`)
+      gone = true
+    }
+    await prepare()
     expect(existsSync(home)).toBe(false)
   })
 })

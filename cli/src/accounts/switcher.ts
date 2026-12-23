@@ -7,21 +7,23 @@
  * taken for a yes: an account whose folder doesn't answer is none to go to, and an agent whose own can't be told stays.
  */
 import { randomUUID } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { transcriptIn } from '../lib/engineHomes.js'
 import { errorKind } from '../lib/log.js'
+import { within } from '../lib/pathContainment.js'
 import { answered, leadsTo } from './answered.js'
 import { accountOf } from './choices.js'
 import { keptApart } from './claudeHistory.js'
-import { codexFiles } from './codexFiles.js'
-import { copySession, dropParts, orNothing, type SessionFiles } from './copy.js'
+import { switchable } from './codexHistory.js'
+import { copySession, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, untilOf, type Candidate } from './rules.js'
+import { rowsOn } from './folders.js'
 import { prepareSetup } from './setup.js'
 import { askedSince, isOrganizations, stopIn, type FoundStop } from './stops.js'
 import { defaultFolders, type AccountStore } from './store.js'
@@ -56,6 +58,8 @@ export interface SwitchDeps {
   /** That agent's `state` is another. */
   changed(agentId: string): void
   ended(engine: AccountEngine, by: SwitchBy, end: SwitchEnd, refused?: SwitchWhy): void
+  /** A Codex switch went back, for [reason], before it ended (#5900). */
+  wentBack(reason: CodexRefusal): void
   /** An agent at its limit stands at a menu that no form knows (limitMenu.ts), told once a stop. */
   unknownMenu(): void
   /** The background commands the agent of [row] runs now, and later how many of those still run. Null: that can't be told. */
@@ -65,8 +69,9 @@ export interface SwitchDeps {
   stays(from: Account, to: Account | undefined, why: SwitchWhy): string | null
 }
 
-/** An agent's background commands as they were read. */
-export interface Background { count: number; left(): Promise<number> }
+/** An agent's background commands as they were read. `lines`: each one's command on one short line, null where it can't be
+ *  read, only for that agent's own message (#5926). `left`: which of them still run. */
+export interface Background { count: number; lines: (string | null)[]; left(): Promise<boolean[]> }
 
 /** How long one picked by name waits for its agent's turn to end. */
 const WAIT_MS = 30 * 60_000
@@ -75,6 +80,10 @@ export const HOLD_MS = 10 * 60_000
 /** Who goes first. */
 const RANK: Record<SwitchBy, number> = { tap: 0, agent: 1, auto: 2 }
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
+/** Where the background commands a restart ended can't be read, as on Windows: said to one told to go on (#5926). */
+const MAY_HAVE_STOPPED = 'Your background commands may have stopped with the switch; start again the ones you still need.'
+/** The most background commands one message names; the rest are counted. */
+const NAMED_MAX = 5
 /** How long an agent that stands at its limit is waited for, as its menu closes or its own hooks end. */
 const SETTLE_MS = 30_000
 /** How long a message takes that Harness types into the agent. Until the engine has it, it looks like the person's unsent text,
@@ -86,9 +95,17 @@ const USAGE_MS = 5_000
 const SCREEN_MS = 5_000
 /** How long Claude Code has to say which conversation it came back in, and how often its row is read for that. */
 const STARTS_MS = 5_000
+/** How long the row of a restarted agent is followed when the core could not say how its restart ended. Under load its
+ *  restart can be over before the engine it started has named itself to the row: seconds then (#5985). Past it the
+ *  switch is `unsure`, and the log says so. */
+export const LANDS_MS = 30_000
 const STARTS_EVERY_MS = 250
 /** That screen, as a look names it. */
 const ACCOUNT_SCREEN = 'account'
+/** Codex's refusals of a conversation it was resumed in, as a look names them (engines/codex/screen.ts, #5900): another app
+ *  writes it (`resume`: "Close it there and press R to continue here."), or another ChatGPT account made it (`sign_in`). */
+const CODEX_REFUSALS = new Map([['open_elsewhere', 'active_writer'], ['other_account', 'account_check']] as const)
+export type CodexRefusal = 'active_writer' | 'account_check' | 'launch'
 /** How often a conversation is copied in one switch: a turn may begin after each copy. */
 const COPIES_MAX = 3
 /** How many agents' rows are kept: what ended for one that was deleted since is of no use. */
@@ -140,6 +157,8 @@ interface Job {
   following?: AbortController
   /** Something of its agent changed since it was last looked at: it is to be looked at again. */
   stirred?: boolean
+  /** Its restart is over and its row is followed (lands): told when the row changes. */
+  lands?: () => void
   /** Back to the account the agent came from, as its lab refused the conversation here: that one's limit doesn't count. */
   back: boolean
   /** The account it was found to go to. */
@@ -168,6 +187,9 @@ interface Job {
   pressed?: number
   /** What a Now stopped besides the turn: the background commands, and those of them that still ran after. */
   stopped?: { commands?: number; survivors?: number }
+  /** The background commands its restart ended, for that agent's own message alone (#5926): never saved, logged or shown.
+   *  Null: they couldn't be read, as on Windows. Unset: not read, as after the process ended during the switch. */
+  ended?: { lines: (string | null)[]; still: boolean[] } | null
   finish(end: SwitchEnd): void
 }
 
@@ -216,13 +238,14 @@ const modelOf = (row: AgentView, last: FoundStop | null): string | null => last?
 /** Whose account an agent is on, and what its last turn ran. */
 type Whose = Parameters<typeof nextAccount>[0]
 
-interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: number; named?: boolean; self?: boolean; now?: boolean }
+/** `mayEnd`: how many background commands the person agreed may end. An automatic switch ends those it reads (#5926). */
+interface Want { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd?: number; named?: boolean; self?: boolean; now?: boolean }
 
 export function createSwitcher(deps: SwitchDeps): {
   /** Whether [to], picked by name, can take the agent now. Null: yes. `until`: when its limit ends. Changes nothing. */
   check(row: AgentView, to: Account, mayEnd: number, by: SwitchBy): Promise<{ why: SwitchWhy; until?: number; commands?: number } | null>
-  /** The conversation of a stopped agent's [row], from [from] into [to], as a switch copies it, in turn with the switches'
-   *  copies. `path`: where its transcript is there, or would be for one never written; null for one with no conversation.
+  /** The conversation of a stopped agent's [row], from [from] into [to], as a switch finds it there: the one file, by the
+   *  accounts' links. `path`: where its transcript is there, or would be for one never written; null for one with no conversation.
    *  Nothing of the agent is closed, nor its record written. */
   carry(row: AgentView, from: Place, to: Place): Promise<{ path: string | null } | { why: SwitchWhy }>
   /** One switch an agent. While nothing of the agent was closed, a tap takes the place of an agent's ask, and either that of an
@@ -287,8 +310,6 @@ export function createSwitcher(deps: SwitchDeps): {
   const unknownAt = new Set<string>()
   let running = false
   let timer: NodeJS.Timeout | undefined
-  /** The copy under way: one at a time, as two at once can share a file (copy.ts). */
-  let copying: Promise<unknown> = Promise.resolve()
 
   function show({ agentId, by }: Pick<SwitchRecord, 'agentId' | 'by'>, state: AccountState | null): void {
     states.delete(agentId)
@@ -463,13 +484,14 @@ export function createSwitcher(deps: SwitchDeps): {
     jobs.delete(job.record.agentId)
     job.gone.abort()
     job.following?.abort()
+    job.lands?.()
     if (queue.includes(job)) queue.splice(queue.indexOf(job), 1)
     job.parked = false
     arm()
     job.finish('refused')
   }
 
-  function meets(agentId: string, { to, by, mayEnd, named = false, self = false, now = false }: Omit<Want, 'row' | 'stop'>): 'same' | 'ALREADY' | null {
+  function meets(agentId: string, { to, by, mayEnd = 0, named = false, self = false, now = false }: Omit<Want, 'row' | 'stop'>): 'same' | 'ALREADY' | null {
     const before = jobs.get(agentId)
     if (!before) return null
     const { record: was, closing } = before, isSame = named && was.named && was.to === to?.id
@@ -540,25 +562,28 @@ export function createSwitcher(deps: SwitchDeps): {
     show(job.record, { ...shown(job, 'moving'), to: to.id })
     // Each one's history too, System default's (claudeHistory.ts): one that wasn't linked at the start, as Windows leaves a
     // folder with a file open in it, is tried again here.
-    for (const account of [to, from]) if (account.home !== null) await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
+    const homes = (['claude', 'codex'] as const).flatMap((each) => store.list(each)).flatMap(({ home }) => home === null ? [] : [home])
+    for (const account of [to, from]) {
+      if (account.home === null) continue
+      const { home: folder } = account
+      // A Codex account's conversations move only while no agent that runs uses it (codexHistory.ts): this one does, on [from].
+      const inUse = async (): Promise<boolean> => (await rowsOn({ ...account, home: folder }, await live())).length > 0
+      await prepareSetup(account, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch, leaving: deps.leaving, homes, inUse })
+    }
     const way = { from, to, launch }, key = await keyOf(to)
-    let why: SwitchWhy = 'busy', other = false
+    let why: SwitchWhy = 'busy'
     while (job.copies < COPIES_MAX) {
       if (job.copies) await isIdle(job)
       await here(job)
-      if (await isOpenElsewhere(job.row, way)) throw refused(job, 'two_panes')
+      // It rejects only for a home that didn't answer (services/accounts.ts): not ready, as the check before a switch says, for
+      // nothing moved and another try may go (#5982's review).
+      if (await isOpenElsewhere(job.row, way).catch(() => { throw refused(job, 'not_ready') })) throw refused(job, 'two_panes')
       await save(job, 'copying', { from: from.id, to: to.id, at: job.asked })
       const { row } = job
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
       job.copies++
       const copied = await copy(row, way)
-      if (!copied.ok) {
-        // A file there that only changed just then says so too.
-        if (copied.why !== 'other_copy' || other) throw refused(job, copied.why === 'failed' ? 'went_back' : copied.why)
-        other = true
-        why = copied.why
-        continue
-      }
+      if (!copied.ok) throw refused(job, copied.why === 'failed' ? 'went_back' : copied.why)
       // A whole turn may have come in between, and the files beside it are from before that.
       if (copied.bytes !== size) continue
       // Another app may have taken it off meanwhile, which signs it out.
@@ -571,10 +596,10 @@ export function createSwitcher(deps: SwitchDeps): {
       if (identity.state !== 'in' || identity.key !== key) throw refused(job, identity.state === 'apiKey' ? 'signed_out' : 'not_ready')
       await save(job, 'restarting', { creationId: randomUUID(), at: now() })
       job.closing = true
-      const noted = job.record.now ? await background(job.row) : null
-      const end = await restart(job, to, way, size)
+      const noted = await background(job.row)
+      const end = await restart(job, to, way, size, mayEndOf(job, noted?.count ?? 0))
       if ('on' in end) {
-        if (noted?.count) await stoppedBy(job, noted)
+        await stoppedBy(job, noted)
         return landed(job, way, end, copied.path)
       }
       job.closing = false
@@ -598,9 +623,6 @@ export function createSwitcher(deps: SwitchDeps): {
     await store.look()
     const [from, to] = [record.from, record.to].map((id) => store.list(engine).find((account) => account.id === id))
     if (step === 'waiting' || step === 'copying') {
-      if (step === 'copying' && from && to) await filesOf(row, from, to, launch).then(dropParts).catch((error: unknown) => {
-        log(`[accounts] ${engine} half files not dropped · ${errorKind(error)}`)
-      })
       // It was told already that it stays.
       if (!named || said) throw new Over('refused', null)
       // One that was copying had seen its turn end: it is no longer busy, and it may be asked for again.
@@ -621,7 +643,7 @@ export function createSwitcher(deps: SwitchDeps): {
       // The core answers an id it knows with that one's end. One it was never asked for is made now.
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!))
       path = (await filesOf(row, from, to, launch)).transcript.to
-      const asked = await restart(job, to, way, size)
+      const asked = await restart(job, to, way, size, mayEndOf(job, (await background(row))?.count ?? 0))
       end = 'on' in asked ? asked : await settled()
     }
     return landed(job, way, end, path)
@@ -646,48 +668,40 @@ export function createSwitcher(deps: SwitchDeps): {
     return typeof account === 'string' ? null : account
   }
 
-  /** A Codex conversation's files. A Claude Code one's is its transcript alone, under [to]'s folder as under [from]'s: its
-   *  project's folder of `projects` is System default's for every account (claudeHistory.ts), so the copy finds it there. */
-  const filesOf = async ({ engine, transcriptPath, sessionId }: AgentView, from: Place, to: Place, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
-    if (engine === 'codex') return codexFiles(folderOf(from, launch), folderOf(to, launch), transcriptPath!, sessionId!)
-    const there = join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
-    // One file, the same at both ends: no line of it is looked at.
-    return { transcript: { from: transcriptPath!, to: there }, others: [], isTalk: () => true }
+  /** A conversation's files: its transcript alone, under [to]'s folder as under [from]'s. Its folder is System default's for
+   *  every account, Claude Code's project of `projects` (claudeHistory.ts) and Codex's `sessions` or `archived_sessions`
+   *  (codexHistory.ts), so the copy finds it there. */
+  const filesOf = async ({ engine, transcriptPath }: AgentView, from: Place, to: Place, launch: NodeJS.ProcessEnv): Promise<SessionFiles> => {
+    const there = engine === 'codex' ? codexPlace(transcriptPath!, folderOf(from, launch), folderOf(to, launch))
+      : join(folderOf(to, launch), 'projects', basename(dirname(transcriptPath!)), basename(transcriptPath!))
+    return { transcript: { from: transcriptPath!, to: there } }
   }
 
   const isOpenElsewhere = (row: AgentView, { from, to, launch }: Way): Promise<boolean> =>
     deps.openElsewhere(row, [folderOf(from, launch), folderOf(to, launch)])
 
-  /** Copies the conversation as it is now. `path`: where its transcript is there. A Claude Code one is there already, as every
-   *  account's history is System default's (#5844): the copy finds the same file and writes nothing. One whose history is apart
+  /** Copies the conversation as it is now. `path`: where its transcript is there. It is there already, as every account's
+   *  history is System default's (#5844, #5900): the copy finds the same file and writes nothing. One whose history is apart
    *  is no switch. */
-  function copy(row: AgentView, way: { from: Place; to: Place; launch: NodeJS.ProcessEnv }) {
-    const done = copying.then(() => copyNow(row, way))
-    copying = done.catch(() => {})
-    return done
-  }
-
-  async function copyNow(row: AgentView, { from, to, launch }: { from: Place; to: Place; launch: NodeJS.ProcessEnv }) {
-    try {
-      const files = await filesOf(row, from, to, launch)
-      if (row.engine === 'claude' && !await isSameFile(files.transcript.to, files.transcript.from)) {
-        // Its history is its own: for good, as on another disk than System default's, or until a later try links it.
-        const source = defaultFolder('claude', launch)
-        const apart = (await Promise.all([from, to].map((account) => keptApart(folderOf(account, launch), source)))).some(Boolean)
-        log(`[accounts] claude switch · history ${apart ? 'apart' : 'not linked yet'}`)
-        return { ok: false, why: apart ? 'history_apart' : 'not_ready' } as const
-      }
-      const copied = await copySession(files)
-      return copied.ok ? { ...copied, path: files.transcript.to } : copied
-    } catch (error) {
-      if (codeOf(error) !== 'OTHER_COPY') throw error
-      return { ok: false, why: 'other_copy' } as const
+  async function copy(row: AgentView, { from, to, launch }: { from: Place; to: Place; launch: NodeJS.ProcessEnv }) {
+    const files = await filesOf(row, from, to, launch)
+    if (!await isSameFile(files.transcript.to, files.transcript.from)) {
+      // Its history is its own: for good, as on another disk than System default's, or until a later try links it. A Codex
+      // one waits for its folder's conversations to move, while no agent runs there.
+      const source = defaultFolder(row.engine as AccountEngine, launch)
+      const apart = row.engine === 'claude'
+        && (await Promise.all([from, to].map((account) => keptApart(folderOf(account, launch), source)))).some(Boolean)
+      log(`[accounts] ${row.engine} switch · history ${apart ? 'apart' : 'not linked yet'}`)
+      return { ok: false, why: apart ? 'history_apart' : 'not_ready' } as const
     }
+    const copied = await copySession(files)
+    return copied.ok ? { ...copied, path: files.transcript.to } : copied
   }
 
   /** Asks the core once to bring the agent back in [into], and says what came of it. When the core can't, its row does. */
-  async function restart({ row, record: { by, mayEnd, creationId } }: Job, into: Account, { from, to, launch }: Way, bytes: number):
+  async function restart(job: Job, into: Account, { from, to, launch }: Way, bytes: number, mayEnd: number):
     Promise<Landed | Extract<Restarted, { refused: string }>> {
+    const { row, record: { by, creationId } } = job
     const answer = await door.restart({
       row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd, creationId,
     }).catch((error: unknown): Restarted | null => {
@@ -702,7 +716,35 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     if (answer?.ran === 'new') return { on: into, gone: false }
     if (answer?.ran === 'old') return { on: into === to ? from : to, gone: false }
-    return { on: await settledOn(await rowOf(row.agentId), [from, to], launch), gone: answer !== null }
+    if (answer) return { on: await settledOn(await rowOf(row.agentId), [from, to], launch), gone: true }
+    return { on: await lands(job, [from, to], launch), gone: false }
+  }
+
+  /** A row whose engine was started, and has not named itself to it yet. */
+  const onItsWay = (row: AgentView | null): boolean =>
+    row?.launch?.state === 'starting' || row?.launch?.state === 'ready' && !!row.launch.home
+
+  /** The one of [accounts] the agent of [job] runs on, after a restart the core could not say the end of: its row is looked at
+   *  again as it changes, while its engine is on its way, until LANDS_MS. */
+  async function lands(job: Job, accounts: readonly Account[], launch: NodeJS.ProcessEnv): Promise<Account | null> {
+    const { record: { agentId, engine } } = job
+    let late = false
+    const timer = setTimeout(() => { late = true; job.lands?.() }, LANDS_MS)
+    try {
+      for (;;) {
+        const changed = new Promise<void>((resolve) => { job.lands = resolve })
+        const row = await rowOf(agentId)
+        if (!onItsWay(row) || job.gone.signal.aborted) return settledOn(row, accounts, launch)
+        if (late) {
+          log(`[accounts] ${engine} restart · no row of it in ${LANDS_MS / 1000} s`)
+          return null
+        }
+        await changed
+      }
+    } finally {
+      clearTimeout(timer)
+      job.lands = undefined
+    }
   }
 
   /** The one of [accounts] the agent of [row] runs on, once its launch is over. */
@@ -712,7 +754,10 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The core is done. The agent has to be on the account it goes to, in the copy at [path], where that is known. */
   async function landed(job: Job, way: Way, { on, gone }: Landed, path?: string): Promise<Over> {
     const { agentId, by, stop, at } = job.record
-    if (on === way.from) throw refused(job, 'went_back')
+    if (on === way.from) {
+      if (job.record.engine === 'codex') wentBack(job, 'launch')
+      throw refused(job, 'went_back')
+    }
     if (!on) throw gone ? refused(job, 'stopped') : unknown(job)
     const { row, look } = await started(agentId)
     // The person closed it since.
@@ -720,6 +765,8 @@ export function createSwitcher(deps: SwitchDeps): {
     const place = row.transcriptPath && await leadsTo(row.transcriptPath)
     if (path !== undefined && (row.sessionId !== job.row.sessionId || !place || !await isSameFile(place, path))) return strayed(job, row, way, path)
     job.row = row
+    const refusal = row.engine === 'codex' && look.dialog !== null ? CODEX_REFUSALS.get(look.dialog as 'open_elsewhere') : undefined
+    if (refusal) return refusedThere(job, row, way, refusal, path ?? row.transcriptPath!)
     job.moved = true
     // A message of the person's that came as it was asked for can have been refused there too: that is the stop it goes on
     // from. As of the restart: a limit the new account met since then is a new one.
@@ -745,10 +792,37 @@ export function createSwitcher(deps: SwitchDeps): {
         const row = await rowOf(agentId)
         if (!row) return { row, look: null }
         const look = await door.look(row)
-        if (late || row.engine !== 'claude' || !row.launch || look.dialog === ACCOUNT_SCREEN) return { row, look }
+        // Codex draws the conversation, or its refusal of it, once it has resumed it; its startup draft before them, and
+        // a pane not yet drawn, look unreadable (engines/codex/screen.ts, #5900).
+        const waits = row.engine === 'claude' ? !!row.launch && look.dialog !== ACCOUNT_SCREEN : look.state === 'unreadable'
+        if (late || !waits) return { row, look }
         await new Promise((resolve) => { setTimeout(resolve, STARTS_EVERY_MS) })
       }
     } finally { clearTimeout(timer) }
+  }
+
+  /** Codex refused the conversation on the account it went to (#5900). Its screen is never answered, and R never pressed, as that
+   *  would take the conversation from the app that writes it: the agent goes back to its own account, in the same conversation.
+   *  Where the other app holds it still, as Windows names no holder before the switch, it waits there, on its own account, and
+   *  its row says it is open somewhere else. A core that restarts no agent at that screen leaves it where it went. */
+  async function refusedThere(job: Job, row: AgentView, way: Way, reason: CodexRefusal, path: string): Promise<Over> {
+    wentBack(job, reason)
+    const { on, gone } = await sendBack(job, row, way, path)
+    const ends = (why: SwitchWhy, more: Partial<AccountState> = {}): Over => new Over('went_back', shown(job, 'refused', { why, ...more }))
+    if (on === way.from) {
+      const { look } = await started(job.record.agentId)
+      if (look && CODEX_REFUSALS.get(look.dialog as 'open_elsewhere') === 'active_writer') return ends('two_panes')
+      // Another account's conversation is the lab's refusal, not a start that failed: it is back where it was (#5982's review).
+      return reason === 'account_check' ? ends('lab_refused', { back: true }) : ends('went_back')
+    }
+    if (on === way.to) return ends(reason === 'active_writer' ? 'two_panes' : 'lab_refused')
+    return on || gone ? ends(on ? 'unsure' : 'stopped') : unknown(job)
+  }
+
+  /** How a Codex switch went back, by its reason alone. */
+  const wentBack = ({ record: { by } }: Job, reason: CodexRefusal): void => {
+    log(`[accounts] codex switch · ${by} · went back · ${reason}`)
+    deps.wentBack(reason)
   }
 
   /** The engine is in another conversation than the one at [path]: the agent goes back to that one. */
@@ -757,14 +831,31 @@ export function createSwitcher(deps: SwitchDeps): {
     return on || gone ? refused(job, on === way.from ? 'went_back' : on ? 'unsure' : 'stopped') : unknown(job)
   }
 
-  /** Only one that stood at its limit, or that asked for itself, is told to go on. After a Now it waits for the person. */
-  const isTold = ({ record: { stop, self, now } }: Job): boolean => !now && (stop !== null || self)
+  /** One that stood at its limit, that asked for itself, or whose turn a Now stopped is told to go on (#5926). */
+  const isTold = ({ record: { stop, self, now } }: Job): boolean => now || stop !== null || self
+
+  /** How many of its background commands a switch may end: an automatic one those it read (#5926), any other those the
+   *  person agreed to. */
+  const mayEndOf = ({ record: { by, mayEnd } }: Job, read: number): number => by === 'auto' ? read : mayEnd
+
+  /** What [job]'s agent is told of the background commands its restart ended (#5926): each named, NAMED_MAX at most, then how
+   *  many more. Where they couldn't be read, that they may have stopped, only to one [told] to go on. */
+  function commandsLine({ ended, record: { engine } }: Job, told: boolean): string | null {
+    if (!ended) return told && engine === 'claude' ? MAY_HAVE_STOPPED : null
+    if (!ended.lines.length) return null
+    const named = ended.lines.flatMap((line, at) => line === null ? [] : [`\`${line}\`${ended.still[at] ? ' (still running)' : ''}`])
+      .slice(0, NAMED_MAX)
+    const more = ended.lines.length - named.length
+    return `The switch stopped your background commands: ${[...named, ...more ? [`+${more}`] : []].join(', ')}. Start again the ones you still need.`
+  }
 
   /** The agent is there: what the limit cut off goes on, once. The person's own message carries it on as well. */
   async function tell(job: Job, look: Look, way: Way): Promise<Over> {
     const { record: { agentId, engine, inputId, stop, said: before, at }, row } = job
     const moved = new Over('done', shown(job, 'moved')), unsure = new Over('done', shown(job, 'moved', { why: 'unsure' }))
-    if (!isTold(job) || look.state === 'working') return moved
+    // One moved with nothing cut off is told only what its commands were.
+    const told = isTold(job), line = commandsLine(job, told), text = told ? [MESSAGE, ...line ? [line] : []].join(' ') : line
+    if (text === null || look.state === 'working') return moved
     // Before its conversation is read, which shows a message only once the engine has taken it.
     const { state, coming } = await door.look(row)
     if (state === 'working' || coming) return moved
@@ -775,7 +866,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (before || now() - at >= WAIT_MS) return unsure
     job.spoke = true
     await save(job, 'saying', { said: true })
-    const { turns } = job, said = await door.say(agentId, MESSAGE, inputId)
+    const { turns } = job, said = await door.say(agentId, text, inputId)
     if (said !== 'rejected') job.told = turns
     if (engine === 'claude') {
       const after = await inTime(SCREEN_MS, (signal) => door.settled(row, signal)).catch((error: unknown) => {
@@ -797,6 +888,8 @@ export function createSwitcher(deps: SwitchDeps): {
     const { agentId, engine, from, to, inputId, step, at } = job.record, accounts = store.list(engine)
     const on = accounts.find(({ id }) => id === from)
     if (state?.show !== 'refused' || !on || job.spoke || now() - at >= WAIT_MS) return
+    // Refused by its lab there, it stays there unless it was sent back (#5900).
+    if (state.why === 'lab_refused' && !state.back) return
     const text = deps.stays(on, accounts.find(({ id }) => id === to), state.why!)
     if (text === null) return
     const { row, look: first } = await started(agentId)
@@ -839,7 +932,7 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     job.row = { ...row, sessionId }
     job.moved = false
-    const end = await restart(job, from, way, bytes)
+    const end = await restart(job, from, way, bytes, mayEndOf(job, 0))
     return 'on' in end ? end : stays
   }
 
@@ -873,7 +966,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Waits until the agent is idle. Its unsent text is never thrown away, nor more of its background commands than may end. One
    *  picked by name for an agent at work waits for the turn's end outside the queue. */
   async function isIdle(job: Job): Promise<void> {
-    const { record: { named, mayEnd }, turns, seen } = job
+    const { record: { named }, turns, seen } = job
     job.seen = turns
     job.stirred = job.away = false
     await here(job)
@@ -910,7 +1003,7 @@ export function createSwitcher(deps: SwitchDeps): {
       throw refused(job, last?.state === 'working' ? 'busy' : last?.state === 'asks' ? 'asks' : 'not_ready')
     }
     job.rested = now()
-    if (look && look.commands > mayEnd) {
+    if (look && look.commands > mayEndOf(job, look.commands)) {
       // That line asks again, so it says the limit as the first one did.
       const resetsAt = job.stop?.resetsAt ?? null
       throw refused(job, 'commands', { commands: look.commands, ...(resetsAt === null ? {} : { resetsAt }) })
@@ -969,13 +1062,18 @@ export function createSwitcher(deps: SwitchDeps): {
     return park(job, state)
   }
 
-  /** What the Now stopped of [noted], the background commands before the restart: each that still runs is said, by count. */
-  async function stoppedBy(job: Job, noted: Background): Promise<void> {
-    const survivors = await noted.left().catch((error: unknown) => {
+  /** What the restart stopped of [noted], the background commands before it: each that still runs is said, by count, and the
+   *  agent is told which (#5926). */
+  async function stoppedBy(job: Job, noted: Background | null): Promise<void> {
+    job.ended = noted && { lines: noted.lines, still: noted.lines.map(() => false) }
+    if (!noted?.count) return
+    const still = await noted.left().catch((error: unknown) => {
       log(`[accounts] ${job.record.engine} commands not read · ${errorKind(error)}`)
-      return 0
+      return noted.lines.map(() => false)
     })
-    if (survivors) log(`[accounts] ${job.record.engine} switch · now · survivors · ${survivors}`)
+    const survivors = still.filter(Boolean).length
+    if (survivors) log(`[accounts] ${job.record.engine} switch · survivors · ${survivors}`)
+    job.ended = { lines: noted.lines, still }
     job.stopped = { commands: noted.count, ...(survivors ? { survivors } : {}) }
   }
 
@@ -1076,7 +1174,9 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The next account, asked afresh before it is taken, and the next of the others when that shows it spent, down to its last
    *  1%, or signed out. `spent`: the limits those readings show. None that is being added: its folder may still be taken away. */
   async function choose(engine: AccountEngine, from: Whose): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
-    const candidates = await Promise.all(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id)).map(async (account): Promise<Candidate> => {
+    // A Codex account whose conversations are not System default's yet would not have the agent's (#5900).
+    const ready = await switchable(store.list(engine).filter(({ id, adding }) => !adding && !deps.leaving(id)).map((account) => ({ account })))
+    const candidates = await Promise.all(ready.map(({ account }) => account).map(async (account): Promise<Candidate> => {
       const identity = await who(account)
       return { account, identity, windows: identity.state === 'in' ? await deps.reading(engine, identity.key) : null }
     }))
@@ -1210,7 +1310,7 @@ export function createSwitcher(deps: SwitchDeps): {
       const limit = standsAt(last) ?? blocked(key, modelOf(row, last), [...store.cooldowns(now()), ...spent], now())
       return limit ? null : until
     },
-    ask({ row, stop, to, by, mayEnd, named = false, self = false, now: hurried = false }) {
+    ask({ row, stop, to, by, mayEnd = 0, named = false, self = false, now: hurried = false }) {
       const { agentId } = row, engine = row.engine as AccountEngine, before = jobs.get(agentId)
       if (meets(agentId, { to, by, mayEnd, named, self })) return { error: 'ALREADY' }
       if (before) drop(before)
@@ -1242,12 +1342,14 @@ export function createSwitcher(deps: SwitchDeps): {
     },
     back(row) {
       const job = jobs.get(row.agentId), record = job ? undefined : store.switches(now()).find(({ agentId }) => agentId === row.agentId)
+      job?.lands?.()
       if (job?.away) wake(job)
       if (record) takeUp(record, row)
     },
     cancel,
     gone(agentId) {
       const job = jobs.get(agentId), was = states.get(agentId)
+      job?.lands?.()
       if (job) {
         if (job.record.named) job.away = true
         else cancel(agentId)
@@ -1284,4 +1386,12 @@ export function createSwitcher(deps: SwitchDeps): {
       return !job || job.goes || job.closing ? null : job.parked ? 'turn' : 'queue'
     },
   }
+}
+
+/** Where Codex's rollout [path], of the folder [from], is in the folder [to]: the same place below `sessions` or
+ *  `archived_sessions`. Its path names the home it was written in, which can be the link's or System default's. */
+export function codexPlace(path: string, from: string, to: string): string {
+  if (within(from, path)) return join(to, relative(from, path))
+  const [, folder, rest] = /[\\/](sessions|archived_sessions)[\\/]((?:\d{4}[\\/]\d\d[\\/]\d\d[\\/])?[^\\/]+)$/.exec(path) ?? []
+  return folder ? join(to, folder, rest!) : join(to, basename(path))
 }

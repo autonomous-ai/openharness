@@ -20,7 +20,7 @@ export const LIST_MAX_BYTES = 1024 * 1024
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/
 
 /** A path a link takes as given: absolute, at most 4096 characters, no control character. */
-const wellFormed = (path: string): boolean => homeIsAbsolute(path) && path.length <= 4096 && !CONTROL_CHARS_RE.test(path)
+export const wellFormed = (path: string): boolean => homeIsAbsolute(path) && path.length <= 4096 && !CONTROL_CHARS_RE.test(path)
 
 export const linkedIn = (list: unknown[]): Set<string> => new Set(list.filter((p): p is string => typeof p === 'string').slice(0, MAX_LINKED))
 
@@ -45,7 +45,8 @@ export function readLinkedCodexHomes(): string[] {
   return read.state === 'ok' ? [...linkedIn(read.value)].filter(wellFormed) : []
 }
 
-/** Validate + resolve a folder path the same way for both linking and re-checking a saved one. */
+/** Validate + resolve a folder path the same way for both linking and re-checking a saved one: a Codex home's, and a Claude
+ *  home's as the core takes one (claudeHomes.ts claudeHomeListed). */
 export function resolveCodexHome(path: string): { path: string } | CodexHomeError {
   if (!wellFormed(path)) return { error: 'INVALID_PATH' }
   let st

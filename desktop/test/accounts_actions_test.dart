@@ -75,11 +75,13 @@ _Json _account(
   String? name,
   String state = 'in',
   double? used,
+  bool made = true,
 }) => {
   'id': id,
   'key': key,
   'number': number,
   'name': name,
+  'made': made,
   'email': state == 'in' ? '$id@example.invalid' : null,
   'organization': null,
   'plan': state == 'in' ? 'max' : null,
@@ -97,9 +99,17 @@ _Json _account(
 };
 
 _Json _default([String state = 'in']) =>
-    _account('default', key: 'd', state: state);
-_Json _work({String state = 'in', String? name = 'Work'}) =>
-    _account('work', key: 'w', number: 1, name: name, state: state, used: 61);
+    _account('default', key: 'd', state: state, made: false);
+_Json _work({String state = 'in', String? name = 'Work', bool made = true}) =>
+    _account(
+      'work',
+      key: 'w',
+      number: 1,
+      name: name,
+      state: state,
+      used: 61,
+      made: made,
+    );
 
 /// The computer's accounts service and its sign-in.
 class _Service {
@@ -1259,7 +1269,7 @@ void main() {
       here,
     ) async {
       const said =
-          'Its conversations stay on disk, and a folder Harness made is signed out.';
+          'Its folder and sign-in are deleted. Its conversations stay.';
       final service = _Service();
       final desk = _Desk(tester, service, here: here);
       await desk.show();
@@ -1292,6 +1302,10 @@ void main() {
         (
           {'error': 'SIGN_OUT_FAILED'},
           'Work is still signed in, so it stays. Try again.',
+        ),
+        (
+          {'error': 'FOLDER_NOT_REMOVED'},
+          "Couldn't delete Work's folder. Close any program using it, then try again.",
         ),
         // Its agents go to System default first (#5895): one that can't now holds it, by name.
         (
@@ -1326,6 +1340,29 @@ void main() {
       );
       service.hold.remove('accounts_remove')!.complete();
       await desk.settle();
+      expect(service.of('accounts_remove').single['id'], 'work');
+      expect(find.text('Remove Work?'), findsNothing);
+      expect(desk.row('work'), findsNothing);
+    });
+
+    // A folder the person linked is neither signed out nor deleted: only Harness's links in it go (cli/src/accounts/).
+    both('Remove… of a folder the person linked says its files stay', (
+      tester,
+      here,
+    ) async {
+      final service = _Service(claude: [_default(), _work(made: false)]);
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      await desk.choose('work', 'Work', 'Remove…');
+      expect(find.text('Remove Work?'), findsOneWidget);
+      expect(find.text('Its files stay.'), findsOneWidget);
+      expect(
+        find.text(
+          'Its folder and sign-in are deleted. Its conversations stay.',
+        ),
+        findsNothing,
+      );
+      await desk.tap(desk.button('Remove'));
       expect(service.of('accounts_remove').single['id'], 'work');
       expect(find.text('Remove Work?'), findsNothing);
       expect(desk.row('work'), findsNothing);
@@ -1393,6 +1430,33 @@ void main() {
       },
     );
   }
+
+  // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way back
+  // (#5982): to a computer whose list doesn't say its agents switch, a Switch asks nothing and says to update it.
+  testWidgets(
+    'Remove of a Codex account held by an agent, on a Harness that doesn\'t say it switches: Switch says to update it',
+    (tester) async {
+      final service = _Service(
+        codex: [
+          _account('cx-default', key: 'cd', made: false),
+          _account('cx-work', key: 'cw', number: 1, name: 'Lab'),
+        ],
+      );
+      final desk = _Desk(tester, service, here: true);
+      await desk.show();
+      await desk.choose('cx-work', 'Lab', 'Remove…');
+      service.refuse['accounts_remove'] = {
+        'error': 'AGENT_STAYS',
+        'agents': [
+          {'agentId': 'a1', 'why': 'working'},
+        ],
+      };
+      await desk.tap(desk.button('Remove'));
+      await desk.tap(desk.button('Switch'));
+      expect(find.text('Update Harness on $_computer.'), findsOneWidget);
+      expect(service.of('accounts_switch'), isEmpty);
+    },
+  );
 
   // Stopped agents never hold an account (#5895): one whose conversation couldn't go to System default stays in its
   // folder, and the page says so under the engine's accounts until the next removal.
