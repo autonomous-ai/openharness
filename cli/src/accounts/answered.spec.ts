@@ -200,6 +200,27 @@ describe('the time a disk is waited for', () => {
     expect(logged).toEqual(['[accounts] disk given up on · waited 4500 ms · loop held 2500 ms'])
   })
 
+  // Each hold also falls in a look at the file threads, which then reads them as taken. The last look begins before 15 s,
+  // and it and the wait after it are 40 timers at most, each 500 ms here: 35 s. By its timers alone it would be 50 s.
+  it('ends by the clock too for a disk that does not answer, with the loop held again and again', async () => {
+    silentDisk.path = VOLUME
+    const { asked } = await underWay(VOLUME, () => stat(VOLUME))
+    const end = endOf(asked)
+    const heldUntil = async (time: number): Promise<void> => {
+      while (now < time) {
+        vi.advanceTimersByTime(100)
+        await pass(0)
+        now += 500 // Held, in the very turn a look began: its answer is read after.
+        await stat('/')
+        await pass(0)
+      }
+    }
+    await heldUntil(12_000)
+    expect(end.is).toBe('waiting')
+    await heldUntil(35_000)
+    expect(end.is).toBe('ETIMEDOUT')
+  })
+
   describe.skipIf(!posix)('while the process\'s file threads are all taken', () => {
     async function taken(ask: () => Promise<void>): Promise<void> {
       const pipes = Array.from({ length: 4 }, (_, i) => join(dir, `pipe-${i}`))
