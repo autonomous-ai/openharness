@@ -21,17 +21,16 @@ describe('Kilo\'s pane', () => {
     expect(read(fixture('draft'))).toEqual(DRAFT)
   })
 
-  it('waits while a turn runs: `esc interrupt` under its box, here broken onto two rows', () => {
-    expect(read(fixture('working'))).toEqual({ pane: { idle: false, plan: false, dialog: false, draft: false }, teamHold: 'team_waiting_idle', messageHold: null })
+  it.each([
+    ['working'],
+    // Waiting for the network, whose words leave no room: `esc interrupt` is broken onto two rows.
+    ['no-network'],
+  ])('waits while a turn runs, `esc interrupt` under its box (%s)', (name) => {
+    expect(read(fixture(name))).toEqual({ pane: { idle: false, plan: false, dialog: false, draft: false }, teamHold: 'team_waiting_idle', messageHold: null })
   })
 
-  // Made from the working capture, its working row taken off: no capture of Kilo after a finished turn could be had.
-  it('is idle after a turn, its sent message above its empty box', () => {
-    const rows = fixture('working').split('\n')
-    const working = rows.findIndex((row) => row.includes('Connection refused'))
-    expect(rows[working + 1]).toContain('interrupt')
-    rows.splice(working, 2, '', '')
-    expect(read(rows.join('\n'))).toEqual(IDLE)
+  it('is idle after a turn, its answer above its empty box', () => {
+    expect(read(fixture('after-turn'))).toEqual(IDLE)
   })
 
   // Made from the first screen: the placeholder's words as a person types them, and beside typed text.
