@@ -154,6 +154,7 @@ import 'pane_list.dart';
 import 'pane_list_widths.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
+import 'sent_messages.dart';
 import 'session_content_search.dart';
 import 'session_preview.dart';
 import 'session_tail.dart';
@@ -5126,6 +5127,50 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// What the person sent from here and what became of it, per agent (#6057).
+  late final sentMessages = SentMessages(
+    answers: (machineId) =>
+        machineStates[machineId]?.messageOutcomeAvailable == true,
+    readEnd: _readConversationEnd,
+    onNeedsBox: _openMessageBoxes,
+    now: () => clock.now(),
+  );
+
+  Future<ConversationEnd?> _readConversationEnd(
+    String machineId,
+    String agentId,
+  ) async {
+    final sessionId = machineStates[machineId]?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull
+        ?.sessionId;
+    if (sessionId == null) return null;
+    final reply = await readSessionTailReply(
+      machineId,
+      sessionId,
+      // A long turn would leave no room for the line looked for.
+      maxChars: 64000,
+    );
+    return conversationEnd(reply, clock.now());
+  }
+
+  void _openMessageBoxes(String machineId, String agentId) {
+    final hidden = allPanes
+        .where(
+          (pane) =>
+              pane.machineId == machineId &&
+              pane.agentId == agentId &&
+              !pane.composerVisible,
+        )
+        .toList();
+    if (hidden.isEmpty) return;
+    for (final pane in hidden) {
+      pane.composerVisible = true;
+    }
+    _persistLayout();
+    notifyListeners();
+  }
+
   void focusPane(int paneId, {bool reveal = false}) {
     if (!panes.any((pane) => pane.id == paneId)) return;
     final moved = focusedPaneId != paneId || railFocused;
@@ -5302,6 +5347,8 @@ class AppNotifier extends ChangeNotifier {
         readUsage: false,
       ),
     );
+    // Once it reads as online: until then nothing asks it for a conversation.
+    sentMessages.reconnected(machineId);
     unawaited(_loadMachineData(machine, force: true));
     // An install this socket was carrying when it dropped went on without it
     // (the daemon never heard the socket go); its outcome is in the list, so
@@ -7688,6 +7735,7 @@ class AppNotifier extends ChangeNotifier {
     machines = [];
     machinesAreStale = false;
     machineStates.clear();
+    sentMessages.clear();
     sessionPreviews.clear();
     sessionTails.clear();
     shareStatus.clear();
@@ -13572,6 +13620,7 @@ class AppNotifier extends ChangeNotifier {
     )) {
       _agentRenames.remove((machine.machine.machineId, old.id));
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
+      sentMessages.agentGone(machine.machine.machineId, old.id);
       _agentAccountGone(machine, old.id);
     }
     for (final agent in agents) {
@@ -20208,7 +20257,12 @@ class AppNotifier extends ChangeNotifier {
     // follows what they type. Keyed on the taker alone, so the owner's app
     // never asks who the harness is shared with (#5035).
     terminal.keepWatchingAfterTakeover = (by) => by?.kind == 'guest';
+    terminal.sent = sentMessages;
     pane.session = terminal;
+    // What came back while no pane showed this agent.
+    if (sentMessages.needsBox(pane.machineId, agent.id)) {
+      pane.composerVisible = true;
+    }
     terminal.addListener(_onSessionChanged);
     notifyListeners();
     // Only a person at this window may take the terminal from whoever holds
@@ -23029,6 +23083,10 @@ class AppNotifier extends ChangeNotifier {
       }
       return;
     }
+    if (type == 'message_outcome') {
+      sentMessages.outcome(machineId, payload);
+      return;
+    }
     if (type == 'messages_changed') {
       // Before the activity check below: this payload is traffic between
       // harnesses, never a turn of the pane's own.
@@ -23564,6 +23622,10 @@ class AppNotifier extends ChangeNotifier {
           await _handOverViews(machine, agentId, successor);
         }
         if (agentId != null) {
+          // A paused one keeps what came back: its row stays, and it can be resumed.
+          if (payload['retained'] != true) {
+            sentMessages.agentGone(machineId, agentId);
+          }
           await _removeAgent(machine, agentId);
         }
         // Only a daemon that retained this stop asks us to refresh history.
@@ -23657,6 +23719,7 @@ class AppNotifier extends ChangeNotifier {
           if (type == 'turn_started' && event['replay'] != true) {
             machine.liveTurnAgents.add(agentId);
             machine._accountStops[agentId]?.turnStarted();
+            sentMessages.turnStarted(machineId, agentId);
             productMeasurement.milestone(ProductHealthMeasure.funnelFirstWork);
             productMeasurement.firstRunWork(machineId, agentId);
             _measurementResumes
@@ -23857,6 +23920,7 @@ class AppNotifier extends ChangeNotifier {
       machineId: session.machineId,
       agentId: session.agentId,
     )..session = session;
+    session.sent = sentMessages;
     panes.add(pane);
     focusedPaneId = pane.id;
     session.addListener(_onSessionChanged);
@@ -23958,6 +24022,7 @@ class AppNotifier extends ChangeNotifier {
     windowNames.dispose();
     _localGitProjects.dispose();
     sessionPreviews.dispose();
+    sentMessages.dispose();
     agentPulse.dispose();
     sessionTails.dispose();
     gridPictures.dispose();

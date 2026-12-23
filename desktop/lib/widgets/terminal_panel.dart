@@ -24,11 +24,13 @@ import '../state/app_state.dart';
 import '../state/workspace_chrome.dart';
 import '../state/harness_activity.dart';
 import '../state/model_start_watch.dart';
+import '../state/sent_messages.dart' show SentLine;
 
 import 'agent_drag.dart';
 import 'box_chrome.dart';
 import 'copied_chip.dart';
 import 'rename_agent_dialog.dart';
+import 'sent_message_line.dart';
 import 'terminal_composer.dart';
 import 'terminal_edit_actions.dart';
 import '../shortcuts/app_keymap.dart';
@@ -450,6 +452,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     WidgetsBinding.instance.addObserver(this);
     widget.session.attachViewport(this);
     widget.session.addListener(_onSessionChanged);
+    widget.session.sent?.addListener(_onSentChanged);
     widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
     widget.session.pastesTooLong.addListener(_onPasteTooLong);
     terminalFontStore.addListener(_onFontChanged);
@@ -546,11 +549,13 @@ class _TerminalPanelState extends State<TerminalPanel>
       _previewProgress = null;
       oldWidget.session.setCursorBlinkPhase(true);
       oldWidget.session.removeListener(_onSessionChanged);
+      oldWidget.session.sent?.removeListener(_onSentChanged);
       oldWidget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
       oldWidget.session.pastesTooLong.removeListener(_onPasteTooLong);
       oldWidget.session.detachViewport(this);
       widget.session.attachViewport(this);
       widget.session.addListener(_onSessionChanged);
+      widget.session.sent?.addListener(_onSentChanged);
       widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
       widget.session.pastesTooLong.addListener(_onPasteTooLong);
       _composerFocusPending = false;
@@ -621,7 +626,10 @@ class _TerminalPanelState extends State<TerminalPanel>
     // Showing or hiding the box changes how many rows the terminal has. Re-measure so the remote
     // grid is resized to what is actually on screen.
     if (oldWidget.composerVisible != widget.composerVisible) {
-      _afterTerminalMounted();
+      // One that opens for what came back leaves the keyboard where the person has it.
+      _afterTerminalMounted(
+        claimFocus: !widget.composerVisible || !_sentNow().needsBox,
+      );
     }
     if (oldWidget.focused && !widget.focused) _closePassage(rebuild: false);
     _syncCursorBlink();
@@ -645,6 +653,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     _observeLinkModifiers(false);
     widget.session.setCursorBlinkPhase(true);
     widget.session.removeListener(_onSessionChanged);
+    widget.session.sent?.removeListener(_onSentChanged);
     widget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
     widget.session.pastesTooLong.removeListener(_onPasteTooLong);
     widget.session.detachViewport(this);
@@ -670,7 +679,8 @@ class _TerminalPanelState extends State<TerminalPanel>
   ///
   /// Only a machine reached over the network charges a round trip per keystroke, so only it gets
   /// the box — typing into a local pane already costs well under a millisecond and it would be
-  /// dead weight across the bottom.
+  /// dead weight across the bottom. A local pane shows it only for a first task, or for what came
+  /// back of one ([_sentNow]).
   ///
   /// The test is `isLocalMachine`, NOT `isRemote`: the app only ever lists machines whose authMode
   /// is `remote` (see the filter in `_loadMachines`), so `isRemote` is true for every pane,
@@ -678,8 +688,37 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// one, which is what puts it on the loopback transport.
   bool get _showsComposer {
     final machineState = widget.notifier.stateOf(widget.session.machineId);
-    return (machineState?.isLocalMachine != true || widget.firstTask != null) &&
+    return (machineState?.isLocalMachine != true ||
+            widget.firstTask != null ||
+            _sentNow().needsBox) &&
         widget.composerVisible;
+  }
+
+  /// What became of the messages sent to this agent, as the last frame showed it.
+  ({SentLine? line, bool needsBox}) _builtSent = (line: null, needsBox: false);
+
+  /// The line over the message box, and whether a pane with no box of its own shows one: for that line, for text that
+  /// came back, and for as long as anything is written in it.
+  ({SentLine? line, bool needsBox}) _sentNow() {
+    final TerminalSession(:sent, :machineId, :agentId) = widget.session;
+    return (
+      line: sent?.line(machineId, agentId),
+      needsBox:
+          sent != null &&
+          (sent.needsBox(machineId, agentId) ||
+              sent.box(machineId, agentId).isNotEmpty),
+    );
+  }
+
+  void _onSentChanged() {
+    if (!mounted || _sentNow() == _builtSent) return;
+    setState(() {});
+    // The line and the box take rows from the terminal. The keyboard stays where the person has it, unless that is a box
+    // that goes.
+    _afterTerminalMounted(
+      claimFocus: _composerFocus.hasFocus && !_showsComposer,
+      scrollToEnd: false,
+    );
   }
 
   /// The composer refuses focus while it is disabled, which it is until the stream goes live. When
@@ -2567,6 +2606,8 @@ class _TerminalPanelState extends State<TerminalPanel>
     );
     final machineState = widget.notifier.stateOf(session.machineId);
     final remote = machineState != null && !machineState.isLocalMachine;
+    _builtSent = _sentNow();
+    final sentLine = _builtSent.line;
     final showComposer = _showsComposer;
     // Over a Background: each part paints its own fill at this opacity (the
     // header, the screen) or solid (the composer), over nothing — a fill
@@ -2911,7 +2952,7 @@ class _TerminalPanelState extends State<TerminalPanel>
             ),
             // The grip is shown whether or not the box is: collapsed, it is the only way back.
             if (!widget.compactHeader &&
-                (remote || widget.firstTask != null) &&
+                (remote || widget.firstTask != null || _builtSent.needsBox) &&
                 widget.onToggleComposer != null)
               ColoredBox(
                 color: chromeFill,
@@ -2924,13 +2965,19 @@ class _TerminalPanelState extends State<TerminalPanel>
             if (showComposer)
               ColoredBox(
                 color: grid.AppPalette.windowBg,
-                child: TerminalComposer(
-                  session: session,
-                  focusNode: _composerFocus,
-                  initialText: widget.firstTask ?? '',
-                  onSubmitted: widget.onFirstTaskSubmitted,
-                  inputEnabled: !widget.readOnly && !session.readOnly,
-                  onPasteNonText: _paste,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (sentLine != null) SentMessageLine(sentLine),
+                    TerminalComposer(
+                      session: session,
+                      focusNode: _composerFocus,
+                      initialText: widget.firstTask ?? '',
+                      onSubmitted: widget.onFirstTaskSubmitted,
+                      inputEnabled: !widget.readOnly && !session.readOnly,
+                      onPasteNonText: _paste,
+                    ),
+                  ],
                 ),
               ),
           ],

@@ -419,8 +419,8 @@ void main() {
       relayCodecs: (_) async => _OpenSeal(),
     );
     await conn!.connect();
-    void push(String type, Map<String, dynamic> payload) => hub.clients.single
-        .add(jsonEncode({'type': type, 'payload': payload}));
+    void push(String type, Map<String, dynamic> payload) =>
+        hub.clients.single.add(jsonEncode({'type': type, 'payload': payload}));
     while (hub.machineSelected.isEmpty) {
       await pumpEventQueue();
     }

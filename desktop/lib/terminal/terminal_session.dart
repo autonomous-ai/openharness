@@ -12,6 +12,7 @@ import '../core/sleep_aware.dart';
 import '../logging/app_log.dart';
 import '../logging/redact.dart';
 import '../measurement/terminal_measure.dart';
+import '../state/sent_messages.dart' show SentMessages;
 import 'terminal_binary.dart';
 import 'terminal_input.dart';
 import 'terminal_viewport.dart';
@@ -176,6 +177,9 @@ class TerminalSession extends ChangeNotifier {
   String? engineId;
   final TerminalFrameSender send;
   final TerminalBinarySender sendBinary;
+
+  /// What became of the messages sent from here; null for a harness somebody shared, whose agent isn't this app's.
+  SentMessages? sent;
 
   final Duration resyncTimeout;
 
@@ -1271,12 +1275,20 @@ class TerminalSession extends ChangeNotifier {
     if (!acceptsInput) return false;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
-    return send('message', {
-      'content': content,
-      'agentId': agentId,
-      'mode': 'auto',
-      if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
-    });
+    final messageId = sent?.begin(machineId, agentId, content);
+    var left = false;
+    try {
+      left = await send('message', {
+        'content': content,
+        'agentId': agentId,
+        'mode': 'auto',
+        'messageId': ?messageId,
+        if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
+      });
+    } finally {
+      if (!left && messageId != null) sent?.notSent(messageId);
+    }
+    return left;
   }
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/app_shortcuts.dart' show ctrlWorkspacePrefix;
+import '../state/sent_messages.dart' show SentBox;
 import '../theme/app_theme.dart';
 import '../terminal/terminal_font_store.dart';
 import '../terminal/terminal_session.dart';
@@ -46,9 +47,19 @@ class _TerminalComposerState extends State<TerminalComposer> {
     text: widget.initialText,
   );
 
+  /// What came back to this agent is in the field; null where the session keeps no messages.
+  SentBox? _box;
+
+  void _followAgent() {
+    final TerminalSession(:sent, :machineId, :agentId) = widget.session;
+    if (sent == null) return;
+    (_box ??= SentBox(sent, _controller)).follow(machineId, agentId);
+  }
+
   @override
   void initState() {
     super.initState();
+    _followAgent();
     widget.session.addListener(_onSessionChanged);
     widget.focusNode.addListener(_onFocusChanged);
     terminalFontStore.addListener(_onFontChanged);
@@ -62,7 +73,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
       widget.session.addListener(_onSessionChanged);
       // The tile was pointed at another agent. Whatever was half-typed was meant for the previous
       // one, and silently sending it to its replacement would be worse than losing it.
-      _controller.clear();
+      _box == null ? _controller.clear() : _followAgent();
     }
     if (!identical(oldWidget.focusNode, widget.focusNode)) {
       oldWidget.focusNode.removeListener(_onFocusChanged);
@@ -75,6 +86,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
     widget.session.removeListener(_onSessionChanged);
     widget.focusNode.removeListener(_onFocusChanged);
     terminalFontStore.removeListener(_onFontChanged);
+    _box?.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -107,13 +119,19 @@ class _TerminalComposerState extends State<TerminalComposer> {
     }
     final text = _controller.text;
     if (text.isEmpty) return;
+    final TerminalComposer(:session, :onSubmitted) = widget;
     _sending = true;
     try {
-      if (!await widget.session.sendComposerText(text)) {
+      if (!await session.sendComposerText(text)) {
         return;
       }
-      _controller.clear();
-      widget.onSubmitted?.call();
+      // The pane may have turned to another agent meanwhile, whose text this is not.
+      if (mounted &&
+          widget.session.machineId == session.machineId &&
+          widget.session.agentId == session.agentId) {
+        _box == null ? _controller.clear() : _box!.took(text);
+      }
+      onSubmitted?.call();
     } finally {
       _sending = false;
     }

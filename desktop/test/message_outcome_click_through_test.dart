@@ -97,6 +97,9 @@ class _Computer extends WsConn {
   Future<void> waitUntilReady({required Duration timeout}) async {}
 
   @override
+  Future<bool> sendTerminalFrame(String type, _Json payload) async => true;
+
+  @override
   Future<_Json> request(
     String type, {
     _Json payload = const {},
@@ -842,7 +845,9 @@ void main() {
     await desk.open();
     final message = await desk.send(_text);
     await desk.look('a2');
-    desk.app.panes.remove(desk._panes['a1']);
+    final closed = desk._panes['a1']!;
+    desk.app.panes.remove(closed);
+    closed.session!.dispose();
     await desk.outcome(message, 'refused', _refusal);
 
     desk.app.stateOf('m1')!.terminalCapabilityAvailable = true;
