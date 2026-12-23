@@ -17,7 +17,7 @@ import { storedLaunchModel } from '../../lib/launchModel.js'
 import { transcriptStat } from '../kit/transcriptOpen.js'
 import { record, text } from '../kit/runtime.js'
 import { READ_BYTES, RECORD_BYTES, type RestartAnswer, type RestartAsk } from '../worker/restartProtocol.js'
-import { CODEX_EFFORTS } from './runtimeProfile.js'
+import { CODEX_EFFORTS } from './launch.js'
 
 /** Only a line holding one of these is parsed. Inside a JSON string its quotes are escaped, so no text holds one, and the
  *  instructions, tools and messages, most of a rollout's bytes, are passed over unread. */

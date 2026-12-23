@@ -1,4 +1,21 @@
 /** What a restart asks an engine worker of the conversation it brings back, and the launch words it answers with (#6038). */
+import { basename, isAbsolute } from 'node:path'
+import { storedLaunchModel } from '../../lib/launchModel.js'
+import { CLAUDE_EFFORTS } from '../claude/launch.js'
+import { CODEX_EFFORTS } from '../codex/launch.js'
+import { record } from './protocol.js'
+import { repairPath } from './resumeRepairProtocol.js'
+
+export const RESTART_VERSION = 1
+export const RESTART_CAPABILITIES = 'engine_restart_capabilities'
+export const RESTART_READ = 'engine_restart_read'
+/** The core's wait for an answer, from its ask, the worker's start included: a restart goes on without one after it. */
+export const RESTART_WAIT_MS = 2_000
+/** A read is CPU on the worker's one thread, so fewer at once means more finish within the wait. 64 in all is over 5 times
+ *  this Mac's 11 Claude Code agents, for the restore after a reboot. */
+export const RESTART_IN_FLIGHT = 4
+export const RESTART_QUEUED = 60
+export const RESTART_REPLY_BYTES = 1024
 
 /** The conversation's own file, and the version of the engine that wrote it. A reader is handed with it its deadline, a
  *  performance.now() time: the monotonic clock, which a change of the wall clock does not move. */
@@ -16,3 +33,76 @@ export const READ_BYTES = 64 * 1024 * 1024
 /** A record longer than this is passed over unread: a command's output, a reply or a turn's settings is a few KB, and a long
  *  tool result holds nothing a restart read needs. So a walk holds at most about 2 MiB. */
 export const RECORD_BYTES = 1024 * 1024
+
+const RULES: readonly unknown[] = ['command', 'auto', 'replies', 'thread'] satisfies Array<RestartAnswer['rule']>
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/
+const modelShaped = (value: string): boolean => storedLaunchModel({ model: value, effort: null }) !== undefined
+const level = (efforts: ReadonlySet<string>) => (value: string): boolean => value !== 'auto' && efforts.has(value)
+const codexLevel = level(CODEX_EFFORTS)
+const CODEX_EFFORT = /^model_reasoning_effort="([a-z]+)"$/
+/** The key a Codex `-c k=v` sets, read as lib/launchArgs.ts reads an owner's. */
+const codexKey = (value: string): string => value.split('=')[0]!.trim()
+
+interface EngineWords {
+  /** Whether [name] is the session's own file: never a subagent's, which sits beside it. */
+  own(name: string, sessionId: string): boolean
+  /** The only flags an answer may hold, each once, with the check of its value. */
+  flags: ReadonlyMap<string, (value: string) => boolean>
+  required?: string
+  /** Whether a launch's [flag] [value] pair sets the model or the effort, which an answer replaces. */
+  replaced(flag: string, value: string): boolean
+}
+/** A Map, so a word like `constructor` finds nothing. */
+const ENGINES: ReadonlyMap<string, EngineWords> = new Map([
+  ['claude', {
+    own: (name, sessionId) => name === `${sessionId}.jsonl`,
+    flags: new Map([['--effort', level(CLAUDE_EFFORTS)], ['--model', modelShaped]]),
+    replaced: (flag) => flag === '--effort' || flag === '--model',
+  }],
+  ['codex', {
+    own: (name, sessionId) => name.endsWith(`-${sessionId}.jsonl`),
+    flags: new Map([['-m', modelShaped], ['-c', (value: string) => codexLevel(CODEX_EFFORT.exec(value)?.[1] ?? '')]]),
+    required: '-m',
+    replaced: (flag, value) => flag === '-m' || (flag === '-c' && codexKey(value) === 'model_reasoning_effort'),
+  }],
+])
+
+/** The worker's check of the core's ask, before it reads: the session's own file, by an absolute, bounded path. */
+export function restartAsk(engine: string, v: unknown): v is RestartAsk {
+  const words = ENGINES.get(engine)
+  if (!words || !record(v) || Object.keys(v).length !== 3) return false
+  const { sessionId, transcriptPath, cliVersion } = v
+  return typeof sessionId === 'string' && !!sessionId && sessionId.length <= 200 && !sessionId.includes('\0')
+    && repairPath(transcriptPath) && isAbsolute(transcriptPath) && words.own(basename(transcriptPath), sessionId)
+    && (cliVersion === null || (typeof cliVersion === 'string' && VERSION.test(cliVersion)))
+}
+
+/** The core's check of a worker's answer, whose words become argv (cli/AGENTS.md, Protect the core, rule 5): only pairs of
+ *  the engine's flags, each once, with values of their shapes. Words only `/effort auto` with no reply since leaves empty. */
+export function restartAnswer(engine: string, v: unknown): v is RestartAnswer | null {
+  if (v === null) return true
+  const words = ENGINES.get(engine)
+  if (!words || !record(v) || Object.keys(v).length !== 2 || !RULES.includes(v.rule) || !Array.isArray(v.args)) return false
+  const args: unknown[] = v.args
+  if (args.length % 2 !== 0 || args.length > 2 * words.flags.size || (!args.length && v.rule !== 'auto')) return false
+  const seen = new Set<string>()
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i], value = args[i + 1]
+    if (typeof flag !== 'string' || typeof value !== 'string' || seen.has(flag) || !words.flags.get(flag)?.(value)) return false
+    seen.add(flag)
+  }
+  return !words.required || seen.has(words.required)
+}
+
+/** A relaunch's [extraArgs] with [answer] in place of their model and effort pairs. Only whole pairs go: `--model=x`, which
+ *  only a Store harness could carry, stays (a stated limit). With no answer, the words as they are. */
+export function keptArgs(engine: string, extraArgs: readonly string[], answer: RestartAnswer | null): string[] {
+  const words = ENGINES.get(engine)
+  if (!answer || !words) return [...extraArgs]
+  const kept: string[] = []
+  for (let i = 0; i < extraArgs.length; i++) {
+    if (i + 1 < extraArgs.length && words.replaced(extraArgs[i]!, extraArgs[i + 1]!)) i++
+    else kept.push(extraArgs[i]!)
+  }
+  return [...kept, ...answer.args]
+}

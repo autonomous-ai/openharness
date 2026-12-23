@@ -3,10 +3,10 @@ import { join } from 'node:path'
 import { sessionClaudeHome } from '../../lib/engineHomes.js'
 import { checkFolder, checkFolderAgain, type FolderAnswer } from '../../lib/folderCheck.js'
 import type { EngineRuntime, RuntimeContext, RuntimeModelOption, RuntimeRecord, RuntimeSession, RuntimeState } from '../facets/runtime.js'
+import { CLAUDE_EFFORTS } from './launch.js'
 import { listClaudeModels, type ClaudeListedModel } from './lists.js'
 import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, parseVersion, readJson, record, showEffort, stripAnsi, text, versionAtLeast } from '../kit/runtime.js'
 
-const CLAUDE_EFFORTS = new Set(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'])
 const BASIC_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const CLAUDE_ALIASES = ['default', 'opus', 'fable', 'sonnet', 'haiku'] as const
 export const CLAUDE_ULTRACODE_MIN_VERSION: [number, number, number] = [2, 1, 209]
