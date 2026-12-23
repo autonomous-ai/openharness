@@ -1884,6 +1884,13 @@ class _TerminalPageState extends State<TerminalPage>
   /// phone takes back first if another has it.
   Future<bool> _sendChat(String text) async {
     final session = await _sessionForInput(why: 'chat');
+    // Harness turned out to have it, or some of it: what is left is in the box.
+    if (!widget.notifier.sentMessages.sending(
+      widget.machineId,
+      widget.agentId,
+    )) {
+      return false;
+    }
     if (session == null) {
       if (mounted) _flash('✗ not sent', error: true);
       return false;

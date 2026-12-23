@@ -1375,9 +1375,11 @@ text is back in the box above anything typed since. One nobody can say went,
 and that is not in the conversation, does the same, with `This may not have been
 sent. Check the agent first.` where Harness gave no words. One left in the
 agent's own prompt says how to send or clear it there, and the box stays as it is.
-An error outranks a wait, and the newest error shows. It goes when the person
-sends or empties the box; over a box that got nothing back, at the next send
-or the agent's next turn. A hidden box opens for it, without taking the keyboard.
+An error outranks a wait, and the newest error shows. While the text that came
+back stands in the box its line stays, and goes as that text is sent or the box
+is emptied; where nothing came back, or the person changed it, at the next send
+or the agent's next turn. A send that fails brings the text back with its line.
+A hidden box opens for it, without taking the keyboard.
 A pane on this computer, which has no box, shows one until its text is sent.
 
 **Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in

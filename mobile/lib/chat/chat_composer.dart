@@ -154,24 +154,12 @@ class _ChatComposerState extends State<ChatComposer> {
       sheet();
       return;
     }
-    final agent = widget.agent;
+    final box = _box;
     setState(() => _sending = true);
-    final sent = await widget.onSend(text);
-    if (mounted) setState(() => _sending = false);
-    if (mounted && widget.agent == agent) {
-      if (sent) _box == null ? _text.clear() : _box!.took(text);
-    } else if (agent != null && !sent) {
-      _putBack(agent, text);
-    }
-  }
-
-  /// [text] did not go, and the field that held it is gone or another agent's: it waits in its agent's box, unless
-  /// [SentMessages.notSent] put it there.
-  void _putBack(ComposerAgent agent, String text) {
-    final (:sent, :machineId, :agentId) = agent;
-    final box = sent.box(machineId, agentId);
-    if (box.contains(text.trimRight())) return;
-    sent.edited(machineId, agentId, box.isEmpty ? text : '$text\n\n$box');
+    final sent = await (box?.send(widget.onSend) ?? widget.onSend(text));
+    if (!mounted) return;
+    setState(() => _sending = false);
+    if (sent && box == null) _text.clear();
   }
 
   @override

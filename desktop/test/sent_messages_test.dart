@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/sent_message_words.dart';
 import 'package:harness/state/sent_messages.dart';
 
-// Kept in step with the phone's (mobile/test/sent_messages_test.dart), which also has the picture and the file.
+// Kept in step with the phone's (mobile/test/sent_messages_test.dart), which also says what was attached.
 
 const _words =
     'The agent has a permission open. Answer it, then send this again.';
@@ -36,8 +36,8 @@ class _App {
   DateTime get now => _start.add(_time.elapsed);
 
   /// A message that leaves from anywhere but the box: the mic, a first task.
-  String send(String text, {String agent = 'a'}) =>
-      sent.begin('m', agent, text)!;
+  String send(String text, {String agent = 'a', bool attached = false}) =>
+      sent.begin('m', agent, text, attached: attached);
 
   void hear(String id, String state, [String? words]) =>
       sent.outcome('m', {'messageId': id, 'state': state, 'message': ?words});
@@ -92,17 +92,10 @@ class _Box {
     selection: TextSelection.collapsed(offset: text.length),
   );
 
-  /// Enter, up to the send that has not returned; [took] is that send returning.
-  String enter() => _app.sent.begin('m', _agent, text.trimRight())!;
-  void took(String text) => _box.took(text);
-
-  /// Enter, and the send returned.
+  /// Enter.
   String send([String? text]) {
     if (text != null) replace(text);
-    final sending = this.text;
-    final id = enter();
-    took(sending);
-    return id;
+    return _app.sent.begin('m', _agent, this.text.trimRight());
   }
 
   void close() {
@@ -231,25 +224,22 @@ void main() {
 
   _run('an outcome heard before the send returns leaves its text once', (app) {
     final box = _Box(app)..type('also update the changelog\n');
-    final id = box.enter();
+    final id = box.send();
     app.hear(id, 'refused', _words);
-    box.took('also update the changelog\n');
     expect(box.text, 'also update the changelog');
     expect(app.sent.returned('m', 'a'), 'also update the changelog');
     expect(app.line, (text: _words, error: true));
 
     // Sent while it was under way, with more typed meanwhile: that stays.
-    final again = box.enter();
+    final again = box.send();
     box.type(' now');
     app.hear(again, 'refused', _words);
-    box.took('also update the changelog');
     expect(box.text, 'also update the changelog\n\n now');
     expect(box.caret, box.text.length);
 
     // And `sent` before it returns leaves nothing.
     box.replace('yes');
-    app.hear(box.enter(), 'sent');
-    box.took('yes');
+    app.hear(box.send(), 'sent');
     expect(box.text, '');
   });
 
@@ -421,7 +411,7 @@ void main() {
   });
 
   test("the conversation's end is told by this device's clock", () {
-    final heardAt = DateTime(2026, 12, 23, 9);
+    final heardAt = DateTime(2026, 12, 23, 9, 0, 0, 250);
     for (final apart in const [Duration(minutes: 10), Duration(minutes: -10)]) {
       final theirs = heardAt.add(apart);
       int ago(int seconds) =>
@@ -617,9 +607,9 @@ void main() {
 
   _run('a box turned away or closed while its send is under way', (app) {
     final box = _Box(app);
-    // One that came back and is sent again: its copy leaves with the box.
+    // One that came back and is sent again: its copy leaves with it.
     app.hear(box.send('one'), 'refused', _words);
-    final id = box.enter();
+    final id = box.send();
     box.follow('b');
     expect(app.sent.box('m', 'a'), '');
     app.hear(id, 'refused', _words);
@@ -628,7 +618,7 @@ void main() {
 
     // The send failed: the text is not lost with the box.
     box.follow('a');
-    final failed = box.enter();
+    final failed = box.send();
     box.close();
     expect(app.sent.box('m', 'a'), '');
     app.sent.notSent(failed);
@@ -668,7 +658,7 @@ void main() {
 
   _run('a send that fails leaves the text once', (app) {
     final box = _Box(app)..type('one');
-    app.sent.notSent(box.enter());
+    app.sent.notSent(box.send());
     expect(box.text, 'one');
     app.after(3000);
     expect(app.line, isNull);
@@ -683,7 +673,7 @@ void main() {
     final id = box.send('two');
     app.sent.reconnected('m');
     app.read([]);
-    app.sent.notSent(box.enter());
+    app.sent.notSent(box.send());
     expect(box.text, 'two');
     expect(box.send(), id);
     expect(box.text, '');
@@ -794,8 +784,7 @@ void main() {
   _run('a computer that says no outcomes keeps nothing', (app) {
     app.answers = false;
     final box = _Box(app)..type('one');
-    expect(app.sent.begin('m', 'a', 'one'), isNull);
-    box.took('one');
+    box.send();
     expect(box.text, '');
     app.sent.reconnected('m');
     app.after(3000);
@@ -807,8 +796,7 @@ void main() {
     app.answers = true;
     app.hear(box.send('two'), 'refused', _words);
     app.answers = false;
-    expect(app.sent.begin('m', 'a', 'two'), isNull);
-    box.took('two');
+    box.send();
     expect(box.text, '');
   });
 
@@ -920,19 +908,19 @@ void main() {
     app,
   ) {
     final box = _Box(app)..type('one');
-    final id = box.enter();
+    final id = box.send();
     expect(box.text, '');
     box.type('next');
     app.sent.notSent(id);
     expect(box.text, 'one\n\nnext');
     // What became of it is heard first: it is there once, or not at all.
     box.replace('two');
-    final sent = box.enter();
+    final sent = box.send();
     app.hear(sent, 'sent');
     app.sent.notSent(sent);
     expect(box.text, '');
     box.replace('three');
-    final refused = box.enter();
+    final refused = box.send();
     app.hear(refused, 'refused', _words);
     app.sent.notSent(refused);
     expect(box.text, 'three');
@@ -1113,7 +1101,7 @@ void main() {
     (app) {
       app.answers = false;
       final box = _Box(app)..type('one');
-      final id = box.enter();
+      final id = box.send();
       expect(box.text, '');
       app.sent.notSent(id);
       expect(box.text, 'one');
@@ -1121,6 +1109,25 @@ void main() {
       expect(app.line, isNull);
     },
   );
+
+  _run('a message with a picture is found by its text', (app) {
+    void look(String text, String ask, {bool attached = true}) {
+      app.hear(app.send(text, attached: attached), 'unknown');
+      app.read([app.asked(ask)]);
+    }
+
+    look('this row', '[Image #1] this row');
+    look('this row', '/tmp/notes.md\n this  row');
+    final long = 'word ' * 2000;
+    look(long, '[Image #1] $long'.substring(0, 8000));
+    expect(app.sent.returned('m', 'a'), isNull);
+
+    // Another message that ends the same is not it, nor is one with nothing attached.
+    look('row', '[Image #1] this arrow');
+    expect(app.sent.returned('m', 'a'), 'row');
+    look('this row', '[Image #1] this row', attached: false);
+    expect(app.sent.returned('m', 'a'), 'row\n\nthis row');
+  });
 
   _run('typing rebuilds nothing', (app) {
     final box = _Box(app);

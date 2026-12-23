@@ -181,6 +181,9 @@ class TerminalSession extends ChangeNotifier {
   /// What became of the messages sent from here; null for a harness somebody shared, whose agent isn't this app's.
   SentMessages? sent;
 
+  /// A picture, a file or a paste is in the agent's own prompt since the last line went: the next message goes with it.
+  bool _attached = false;
+
   final Duration resyncTimeout;
 
   /// How long an upload may wait for the daemon to confirm another chunk before it is taken as
@@ -1275,18 +1278,27 @@ class TerminalSession extends ChangeNotifier {
     if (!acceptsInput) return false;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
-    final messageId = sent?.begin(machineId, agentId, content);
+    final messageId = sent?.begin(
+      machineId,
+      agentId,
+      content,
+      attached: _attached,
+    );
     var left = false;
     try {
       left = await send('message', {
         'content': content,
         'agentId': agentId,
         'mode': 'auto',
-        'messageId': ?messageId,
+        if (sent?.answers(machineId) ?? false) 'messageId': messageId,
         if (!kIsWeb && client?.kind == 'desktop') 'usageIntent': 'interactive',
       });
     } finally {
-      if (!left && messageId != null) sent?.notSent(messageId);
+      if (left) {
+        _attached = false;
+      } else if (messageId != null) {
+        sent?.notSent(messageId);
+      }
     }
     return left;
   }
@@ -1333,7 +1345,9 @@ class TerminalSession extends ChangeNotifier {
     );
     _pasteSentLast = true;
     final sent = await sendBinary(frame);
-    if (!sent && _isCurrent(generation)) {
+    if (sent) {
+      _attached = true;
+    } else if (_isCurrent(generation)) {
       transportLost('Terminal paste was not sent');
     }
     return sent;
@@ -1349,12 +1363,14 @@ class TerminalSession extends ChangeNotifier {
   /// at all, so sending it there would silently go nowhere.
   Future<bool> pasteImage(Uint8List pngBytes) async {
     if (pngBytes.isEmpty) return false;
-    return _uploadBytes(
+    final pasted = await _uploadBytes(
       uploadKind: 'image',
       filename: null,
       bytes: pngBytes,
       binaryKind: TerminalBinaryKind.imagePaste,
     );
+    if (pasted) _attached = true;
+    return pasted;
   }
 
   /// A dropped (non-image) FILE — sent as a chunked upload (see [_uploadBytes]) so the daemon can
@@ -1374,12 +1390,14 @@ class TerminalSession extends ChangeNotifier {
   Future<bool> pasteFile(String filename, Uint8List content) async {
     final name = p.windows.basename(filename);
     if (name.isEmpty || content.isEmpty) return false;
-    return _uploadBytes(
+    final pasted = await _uploadBytes(
       uploadKind: 'file',
       filename: name,
       bytes: content,
       binaryKind: TerminalBinaryKind.pasteFile,
     );
+    if (pasted) _attached = true;
+    return pasted;
   }
 
   /// Cancels whatever image/file upload is currently in flight on this pane, if any — the user's
@@ -1582,6 +1600,7 @@ class TerminalSession extends ChangeNotifier {
 
   void _onTerminalOutput(String data) {
     if (!acceptsInput || data.isEmpty) return;
+    if (data == '\r') _attached = false;
     final bytes = utf8.encode(data);
     final pasted = data.contains('\x1b[200~');
     final isBoundary =

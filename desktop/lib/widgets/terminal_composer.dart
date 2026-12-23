@@ -125,11 +125,13 @@ class _TerminalComposerState extends State<TerminalComposer> {
       if (!await session.sendComposerText(text)) {
         return;
       }
-      // The pane may have turned to another agent meanwhile, whose text this is not.
+      // A box that keeps its messages gave the text up as it went. The pane may have turned to another agent meanwhile,
+      // whose text this is not.
       if (mounted &&
+          _box == null &&
           widget.session.machineId == session.machineId &&
           widget.session.agentId == session.agentId) {
-        _box == null ? _controller.clear() : _box!.took(text);
+        _controller.clear();
       }
       onSubmitted?.call();
     } finally {

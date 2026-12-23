@@ -1785,7 +1785,7 @@ class TerminalSession extends ChangeNotifier {
       'content': content,
       'agentId': agentId,
       'mode': 'auto',
-      'messageId': ?messageId,
+      if (sent?.answers(machineId) ?? false) 'messageId': messageId,
     });
     if (left) {
       _lineSent();

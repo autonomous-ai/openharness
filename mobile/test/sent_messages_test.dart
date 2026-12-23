@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/state/sent_message_words.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
 
-// Kept in step with the Desktop's (desktop/test/sent_messages_test.dart), which has no picture or file.
+// Kept in step with the Desktop's (desktop/test/sent_messages_test.dart), which doesn't say what was attached.
 
 const _words =
     'The agent has a permission open. Answer it, then send this again.';
@@ -18,7 +18,7 @@ class _App {
 
   final FakeAsync _time;
   bool answers = true;
-  final reads = <String>[], needsBox = <String>[];
+  final reads = <String>[];
   final _pending = <Completer<ConversationEnd?>>[];
 
   late final sent = SentMessages(
@@ -29,7 +29,6 @@ class _App {
       _pending.add(read);
       return read.future;
     },
-    onNeedsBox: (machineId, agentId) => needsBox.add('$machineId/$agentId'),
     now: () => now,
   );
 
@@ -37,7 +36,7 @@ class _App {
 
   /// A message that leaves from anywhere but the box: the mic, a first task.
   String send(String text, {String agent = 'a', Attached? attached}) =>
-      sent.begin('m', agent, text, attached: attached)!;
+      sent.begin('m', agent, text, attached: attached);
 
   void hear(String id, String state, [String? words]) =>
       sent.outcome('m', {'messageId': id, 'state': state, 'message': ?words});
@@ -92,17 +91,10 @@ class _Box {
     selection: TextSelection.collapsed(offset: text.length),
   );
 
-  /// Enter, up to the send that has not returned; [took] is that send returning.
-  String enter() => _app.sent.begin('m', _agent, text.trimRight())!;
-  void took(String text) => _box.took(text);
-
-  /// Enter, and the send returned.
+  /// Enter.
   String send([String? text]) {
     if (text != null) replace(text);
-    final sending = this.text;
-    final id = enter();
-    took(sending);
-    return id;
+    return _app.sent.begin('m', _agent, this.text.trimRight());
   }
 
   void close() {
@@ -134,7 +126,6 @@ void main() {
     app.hear(id, 'sent');
     expect(app.line, isNull);
     expect(box.text, '');
-    expect(app.sent.needsBox('m', 'a'), isFalse);
     expect(app._time.pendingTimers, isEmpty);
 
     // One answered at once never shows it.
@@ -231,25 +222,22 @@ void main() {
 
   _run('an outcome heard before the send returns leaves its text once', (app) {
     final box = _Box(app)..type('also update the changelog\n');
-    final id = box.enter();
+    final id = box.send();
     app.hear(id, 'refused', _words);
-    box.took('also update the changelog\n');
     expect(box.text, 'also update the changelog');
     expect(app.sent.returned('m', 'a'), 'also update the changelog');
     expect(app.line, (text: _words, error: true));
 
     // Sent while it was under way, with more typed meanwhile: that stays.
-    final again = box.enter();
+    final again = box.send();
     box.type(' now');
     app.hear(again, 'refused', _words);
-    box.took('also update the changelog');
     expect(box.text, 'also update the changelog\n\n now');
     expect(box.caret, box.text.length);
 
     // And `sent` before it returns leaves nothing.
     box.replace('yes');
-    app.hear(box.enter(), 'sent');
-    box.took('yes');
+    app.hear(box.send(), 'sent');
     expect(box.text, '');
   });
 
@@ -421,7 +409,7 @@ void main() {
   });
 
   test("the conversation's end is told by this device's clock", () {
-    final heardAt = DateTime(2026, 12, 23, 9);
+    final heardAt = DateTime(2026, 12, 23, 9, 0, 0, 250);
     for (final apart in const [Duration(minutes: 10), Duration(minutes: -10)]) {
       final theirs = heardAt.add(apart);
       int ago(int seconds) =>
@@ -600,7 +588,6 @@ void main() {
     expect(other.text, '');
     expect(app.sent.line('m', 'b'), isNull);
     expect(app.sent.returned('m', 'b'), isNull);
-    expect(app.sent.needsBox('m', 'b'), isFalse);
     expect(app.sent.line('n', 'a'), isNull);
 
     // The box turns to another agent and back: what came back is there, with what was typed under it.
@@ -617,9 +604,9 @@ void main() {
 
   _run('a box turned away or closed while its send is under way', (app) {
     final box = _Box(app);
-    // One that came back and is sent again: its copy leaves with the box.
+    // One that came back and is sent again: its copy leaves with it.
     app.hear(box.send('one'), 'refused', _words);
-    final id = box.enter();
+    final id = box.send();
     box.follow('b');
     expect(app.sent.box('m', 'a'), '');
     app.hear(id, 'refused', _words);
@@ -628,7 +615,7 @@ void main() {
 
     // The send failed: the text is not lost with the box.
     box.follow('a');
-    final failed = box.enter();
+    final failed = box.send();
     box.close();
     expect(app.sent.box('m', 'a'), '');
     app.sent.notSent(failed);
@@ -668,7 +655,7 @@ void main() {
 
   _run('a send that fails leaves the text once', (app) {
     final box = _Box(app)..type('one');
-    app.sent.notSent(box.enter());
+    app.sent.notSent(box.send());
     expect(box.text, 'one');
     app.after(3000);
     expect(app.line, isNull);
@@ -683,7 +670,7 @@ void main() {
     final id = box.send('two');
     app.sent.reconnected('m');
     app.read([]);
-    app.sent.notSent(box.enter());
+    app.sent.notSent(box.send());
     expect(box.text, 'two');
     expect(box.send(), id);
     expect(box.text, '');
@@ -702,7 +689,6 @@ void main() {
     expect(app.sent.box('m', 'a'), 'spoken');
     app.hear(app.send('spoken'), 'sent');
     expect(app.sent.box('m', 'a'), '');
-    expect(app.sent.needsBox('m', 'a'), isFalse);
   });
 
   _run('an error line goes with the next send, its text, or the next turn', (
@@ -757,7 +743,6 @@ void main() {
     expect(told, 1);
     expect(box.text, '');
     expect(app.line, isNull);
-    expect(app.sent.needsBox('m', 'a'), isFalse);
     expect(app._time.pendingTimers, isEmpty);
     // The box goes on with the next account's agents.
     app.hear(box.send('three'), 'refused', _words);
@@ -794,8 +779,7 @@ void main() {
   _run('a computer that says no outcomes keeps nothing', (app) {
     app.answers = false;
     final box = _Box(app)..type('one');
-    expect(app.sent.begin('m', 'a', 'one'), isNull);
-    box.took('one');
+    box.send();
     expect(box.text, '');
     app.sent.reconnected('m');
     app.after(3000);
@@ -807,32 +791,9 @@ void main() {
     app.answers = true;
     app.hear(box.send('two'), 'refused', _words);
     app.answers = false;
-    expect(app.sent.begin('m', 'a', 'two'), isNull);
-    box.took('two');
+    box.send();
     expect(box.text, '');
   });
-
-  _run(
-    'the box asked for once text is back or an error stands, never for one that waits',
-    (app) {
-      final id = app.send('one');
-      app.hear(id, 'waiting', 'It waits for the turn to end.');
-      app.after(3000);
-      expect(app.sent.needsBox('m', 'a'), isFalse);
-      app.hear(id, 'sent');
-      app.hear(app.send('two'), 'cancelled');
-      expect(app.needsBox, isEmpty);
-
-      app.hear(app.send('three', agent: 'b'), 'refused', _words);
-      expect(app.needsBox, ['m/b']);
-      expect(app.sent.needsBox('m', 'b'), isTrue);
-      app.hear(app.send('four'), 'in_prompt', _words);
-      expect(app.needsBox, ['m/b', 'm/a']);
-      expect(app.sent.needsBox('m', 'a'), isTrue);
-      app.sent.turnStarted('m', 'a');
-      expect(app.sent.needsBox('m', 'a'), isFalse);
-    },
-  );
 
   _run(
     'a picture or a file left behind is said once, on a refusal and on not known',
@@ -947,19 +908,19 @@ void main() {
     app,
   ) {
     final box = _Box(app)..type('one');
-    final id = box.enter();
+    final id = box.send();
     expect(box.text, '');
     box.type('next');
     app.sent.notSent(id);
     expect(box.text, 'one\n\nnext');
     // What became of it is heard first: it is there once, or not at all.
     box.replace('two');
-    final sent = box.enter();
+    final sent = box.send();
     app.hear(sent, 'sent');
     app.sent.notSent(sent);
     expect(box.text, '');
     box.replace('three');
-    final refused = box.enter();
+    final refused = box.send();
     app.hear(refused, 'refused', _words);
     app.sent.notSent(refused);
     expect(box.text, 'three');
@@ -1140,7 +1101,7 @@ void main() {
     (app) {
       app.answers = false;
       final box = _Box(app)..type('one');
-      final id = box.enter();
+      final id = box.send();
       expect(box.text, '');
       app.sent.notSent(id);
       expect(box.text, 'one');
