@@ -332,18 +332,28 @@ class Terminal with Observable implements TerminalState, EscapeHandler {
     }
   }
 
-  // Handle a mouse event and return true if it was handled.
+  // Handle a mouse event and return true if it was handled. [motion]: the
+  // pointer entered [position] with [button] down. [shift], [alt], [ctrl]: the
+  // keys held with it, which the program is told of.
   bool mouseInput(
     TerminalMouseButton button,
     TerminalMouseButtonState buttonState,
-    CellOffset position,
-  ) {
+    CellOffset position, {
+    bool motion = false,
+    bool shift = false,
+    bool alt = false,
+    bool ctrl = false,
+  }) {
     final output = mouseHandler?.call(TerminalMouseEvent(
       button: button,
       buttonState: buttonState,
       position: position,
       state: this,
       platform: platform,
+      motion: motion,
+      shift: shift,
+      alt: alt,
+      ctrl: ctrl,
     ));
     if (output != null) {
       onOutput?.call(output);
