@@ -41,7 +41,7 @@ import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import type { LaunchAuthority, LaunchPreparation } from '../../lib/launchPreparation.js'
 import { createPendingLaunches, type PreparedCreation } from './pendingLaunches.js'
 import type { GuestCreate } from './guestCreate.js'
-import { notAnswering, parseHomeAsk, type HomeAsk } from './restartHome.js'
+import { defaultHome, notAnswering, parseHomeAsk, real, type HomeAsk } from './restartHome.js'
 import { accountHome } from '../../lib/accountHome.js'
 
 /** Creates an agent (core/agents/create.ts). The orchestrator creates through the same one. */
@@ -226,13 +226,21 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     return { state: 'failed', error: result.error, ...(preparedFolder ? { preparedFolder } : {}), ...(result.detail ? { detail: result.detail.slice(0, 2000) } : {}) }
   }
 
+  /** Whether [home], whose drive answered, is System default's own: moved by the login shell (CODEX_HOME, CLAUDE_CONFIG_DIR),
+   *  it is no account's, so it is never listed, and a create naming it stays there (as a restart does, restartHome.ts). */
+  const isDefaultHome = async (engine: 'claude' | 'codex', home: string): Promise<boolean> => {
+    const at = real(home), standard = at === null ? null : await defaultHome(engine)
+    return standard !== null && !await folderNotAnswering(standard) && real(standard) === at
+  }
   /** The Codex home a create launches in, by who asked: anyone but the owner's app in the folder this machine lists it as,
-   *  else System default (null); the owner's app in any folder that is there, else System default, and one on a drive that
-   *  does not answer as named. `not-answering` for anyone else's on a drive that does not answer: the list's look is
-   *  synchronous, so its drive is asked first. Each fallback says so in a line that names no folder. */
+   *  or System default's own as named, else System default (null); the owner's app in any folder that is there, else
+   *  System default, and one on a drive that does not answer as named. `not-answering` for anyone else's on a drive that
+   *  does not answer: the list's look is synchronous, so its drive is asked first. Each fallback says so in a line that
+   *  names no folder. */
   const codexHomeFor = async (codexHome: string, ownerApp: boolean): Promise<string | null | 'not-answering'> => {
     if (!ownerApp) {
       if (await folderNotAnswering(codexHome)) return 'not-answering'
+      if (await isDefaultHome('codex', codexHome)) return codexHome
       const listed = listedHomeOr?.('codex', codexHome) ?? null
       if (!listed) console.log('[launch] codex home not listed · System default')
       return listed
@@ -242,14 +250,15 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     console.log('[launch] codex home not there · System default')
     return null
   }
-  /** The Claude Code home a create launches in, whoever asked: one this machine lists, else System default (null), said in a
-   *  line that names no folder. `refused` for one under Harness's own `claude-profiles`, there or not: an old Desktop's "Add
-   *  Claude account" names one and creates an agent in it to `/login`, which on System default would replace System
-   *  default's sign-in (#5896). `refused` too for one on a drive that does not answer, as Codex's is: the list's look is
-   *  synchronous, so its drive is asked first. */
+  /** The Claude Code home a create launches in, whoever asked: one this machine lists, or System default's own as named,
+   *  else System default (null), said in a line that names no folder. `refused` for one under Harness's own
+   *  `claude-profiles`, there or not: an old Desktop's "Add Claude account" names one and creates an agent in it to
+   *  `/login`, which on System default would replace System default's sign-in (#5896). `refused` too for one on a drive
+   *  that does not answer, as Codex's is: the list's look is synchronous, so its drive is asked first. */
   const claudeHomeFor = async (claudeHome: string): Promise<string | null | 'refused'> => {
     if (!listedHomeOr) return claudeHome
     if (await folderNotAnswering(claudeHome)) return 'refused'
+    if (await isDefaultHome('claude', claudeHome)) return claudeHome
     const listed = listedHomeOr('claude', claudeHome)
     if (listed !== null) return listed
     if (underHarnessProfiles?.(claudeHome)) return 'refused'

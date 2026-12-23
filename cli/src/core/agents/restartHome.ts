@@ -97,7 +97,7 @@ const answers = async (home: string): Promise<boolean> => !await folderNotAnswer
 export const notAnswering = (): Refusal => refuse('INVALID_HOME', 'The computer this home is on does not answer. Nothing was stopped.')
 
 /** What [path] names, whatever links or case it is spelled with; null for nothing. */
-function real(path: string): string | null {
+export function real(path: string): string | null {
   try { return realpathSync.native(path) } catch { return null }
 }
 
