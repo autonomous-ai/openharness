@@ -291,16 +291,16 @@ export function inspectPane(engine: AgentEngine, capture: string, takeover: Take
  */
 const IDE_CONTEXT_CHIPS = /^(?:\[⧉ [^\]]+\]\s*)+$/u
 
+/** The row of the engine's prompt: its latest prompt marker, or Claude Code's boxed `>` on Windows. -1 with none. */
+export const promptRow = (rawLines: string[], engine: AgentEngine): number =>
+  Math.max(latestPromptLine(rawLines, engine), engine === 'claude' ? claudeWindowsComposer(rawLines) : -1)
+
 /**
  * The latest composer prompt line; picker rows use the same glyphs, but numbered rows are not prompts. Claude Code draws
  * its prompt's `❯` at the edge, as composer.ts and claudeBoxBottom read it, and its dialogs' `❯` indented: the Rewind
  * list's ` ❯ (current)`, italic as a placeholder is, read as the empty prompt once a short pane cut the conversation's
  * last message above it, and every message was typed into the list (#4872).
  */
-/** The row of the engine's prompt: its latest prompt marker, or Claude Code's boxed `>` on Windows. -1 with none. */
-export const promptRow = (rawLines: string[], engine: AgentEngine): number =>
-  Math.max(latestPromptLine(rawLines, engine), engine === 'claude' ? claudeWindowsComposer(rawLines) : -1)
-
 function latestPromptLine(rawLines: string[], engine: AgentEngine): number {
   const marks = promptMarker(engine)
   return rawLines.findLastIndex((line) => {

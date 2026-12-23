@@ -47,16 +47,18 @@ const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIM
 /** The words for work that goes on while no turn runs: Claude Code's background tasks and agents and its `/goal active`,
  *  Codex's `Pursuing goal` (0.160) and older `goal active`. */
 const WORK_GOES_ON = /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i
-/** The head of a row that starts something said: an answer's or a tool's bullet, a person's prompt, a spinner or the
- *  line a turn ends with. */
-const SAID = /^\s*[⏺●•❯›>✢✳✶✻✽·*]/u
-const SPINNER = /^\s*[✢✳✶✻✽·*]/u
+/** A row the agent itself starts at the screen's edge: an answer's or a tool's bullet, its spinner, or the line a turn
+ *  ends with. A person's line is not one: a `/model` typed while a background agent runs (Harness types it for a model
+ *  change) leaves the wait going on above it. Nor is an indented row (a list in an answer, a notice drawn at the right). */
+const SAID = /^[⏺●•✢✳✶✻✽·*]/u
+const SPINNER = /^[✢✳✶✻✽·*]/u
 /**
  * Whether the agent shows work that goes on while no turn runs, read where it draws its own state now (#6045): its prompt
- * and the rows under it, and above the prompt a wait line with nothing said after it (Claude Code's `✻ Waiting for 1
- * background agent to finish`). Words in the conversation never count: a wait line left above a later answer kept a
+ * and the rows under it, and above the prompt a wait line the agent has said nothing after (Claude Code's `✻ Waiting for 1
+ * background agent to finish`). Words said above the prompt no longer count: a wait line left above a later answer kept a
  * finished agent busy, and its account switch waited out its 30 minutes. With no prompt found the screen can't be told,
- * so the words count anywhere in its last rows, as before: a wrong idle could close or move someone's work.
+ * so the words count anywhere in its last rows, as before: a wrong idle could close or move someone's work. A draft in
+ * the composer, or a dialog in its place, can still read busy: that errs the safe way.
  */
 function workGoesOn(engine: AgentEngine, rows: string[]): boolean {
   const text = (from: number, to?: number) => stripVTControlCharacters(rows.slice(from, to).join('\n'))
