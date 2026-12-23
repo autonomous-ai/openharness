@@ -61,7 +61,7 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
-/** How long a new account's login waits, in all, for whose the others not known yet are: the person's sheet waits for it. An
+/** How long a new account's login waits, in all, for whose the others are that may have it: the person's sheet waits for it. An
  *  engine that doesn't answer is given up on after 5 s (lib/engineAccount.ts), one of its accounts after another. */
 const OTHERS_WAIT_MS = 20_000
 /** How long a tool's list does: an agent waits for it at its prompt. */
@@ -299,9 +299,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { id, engine } = account, identity = await identities.read(account, true)
     if (identity.state !== 'in') return false
     const others = (): Account[] => store.list(engine).filter((other) => other.id !== id && other.home !== null && !other.adding)
-    // One in which nobody is known to be signed in: somebody may have since it was read (#6013).
-    const unread = others().filter((other) => whose(other) === null && store.isThere(other.id))
-    await within(OTHERS_WAIT_MS, Promise.all(unread.map((other) => readNow(other, true))))
+    // Asked as they are now: one in which nobody is known to be signed in, as somebody may have since it was read (#6013), and
+    // one known by this login, as it may be signed out since, or somebody else's (#6033).
+    const unsure = others().filter((other) => [null, identity.key].includes(whose(other)) && store.isThere(other.id))
+    await within(OTHERS_WAIT_MS, Promise.all(unsure.map((other) => readNow(other, true))))
     const twin = others().some((other) => whose(other) === identity.key)
     if (!twin) await store.added(id)
     else {
