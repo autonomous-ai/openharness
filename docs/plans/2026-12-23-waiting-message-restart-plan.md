@@ -36,15 +36,15 @@ a Claude Code or Codex box are not joined to the next message after a restart.
 
 ## What this plan uses of #6057
 
-Checked in its core part, `review/6057` at `07eb3fce87`. Check again on its final head.
+Checked in its core part, `review/6057` at `518213f250`, which passed its core review. This branch is built on it.
 
 | Name | Used by |
 |---|---|
 | `message` takes `payload.messageId`; without a UUID there, nothing is told | T7 |
 | The frame `message_outcome`, `payload: { messageId, state, message? }`, sealed for the relay (`SEALED_FOR_WEB`) | T7 |
-| `MessageReceipt` (`lib/sessionInput.ts`): called with `(outcome, words?)`; also `waits`, `took` and `id`. `take()` wraps it, says it once, and keeps the unanswered ids on the controller, not on an agent's state | T3 |
-| `OUTCOME_STATES` (`core/input.ts`): `held` is `refused`, `withheld` is `in_prompt`, `ambiguous` is `unknown`. This plan needs no new outcome | T3 |
-| A message typed into Claude Code's or Codex's running turn says `took()` at once. A later outcome reaches the count, not the app | T3 |
+| `MessageReceipt` (`lib/sessionInput.ts`): called with `(outcome, words?)`, for the count and the app; `became(state, words?)` tells the app alone, where the outcome says less or something else; also `waits` and `id`. `take()` wraps it: the app hears the first ending only, and the unanswered ids are kept on the controller, not on an agent's state | T3 |
+| `OUTCOME_STATES` (`core/input.ts`): `held` is `refused`, `withheld` is `in_prompt`, `ambiguous` is `unknown`. `refused` is only for words that were not typed; `settle` already keeps a typed message from it. This plan needs no new outcome | T3 |
+| A message typed into Claude Code's or Codex's running turn says `became('sent')` at once. A later outcome reaches the count, not the app | T3 |
 | A refusal is said both ways, to the receipt and through `onError`, with the same words, as `error` stays for older apps | T3 |
 
 ## Every reader of a registry row, and the mark
