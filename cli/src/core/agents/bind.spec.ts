@@ -2752,6 +2752,43 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       await vi.waitFor(() => expect(run.deps.submitFirstTask).toHaveBeenCalledWith('a1', TASK))
     })
 
+    // Off its row, it is given back once the save that took it is done: too late for a registry that has closed (#6058).
+    it.each(['before its pass hands it over', 'before that pass commits'])('a stop that begins %s, a save slower than the rest of the stop: its row keeps it', async (when) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const row = pane({ sessionId: 'agent:main:plain', firstTask: TASK })
+      let closed = false, commit = () => {}, saved = () => {}
+      const { inputs: { input }, typed } = realInput(row, () => ready, { firstTask: {
+        untype: async () => {
+          if (closed) throw new Error('registry is closing')
+          delete row.firstTaskTyped
+          row.firstTask = TASK
+          return true
+        },
+        retype: async () => null, taken: async () => true,
+      } })
+      const run = handing(() => ready, { input, submitFirstTask: (id, task) => input.submitFirstTask(id, task) })
+      run.byAgent.set('a1', row)
+      vi.mocked(run.deps.registry.byProcess).mockReturnValue(row)
+      vi.mocked(run.deps.registry.afterTransaction).mockImplementation(((action: () => unknown) =>
+        new Promise((resolve) => { commit = () => resolve(action()) })) as never)
+      vi.mocked(run.deps.registry.takeFirstTask).mockImplementation(async () => {
+        await new Promise<void>((done) => { saved = done })
+        delete row.firstTask
+        row.firstTaskTyped = { text: TASK, at: 1 }
+        return TASK
+      })
+      const handedOver = when === 'before that pass commits'
+      if (!handedOver) await input.answerWaiting()
+      await run.binding.bindObservedAgent(tui())
+      expect(run.deps.registry.afterTransaction).toHaveBeenCalledTimes(handedOver ? 1 : 0)
+      await input.answerWaiting()
+      commit()
+      closed = true
+      saved()
+      await new Promise((done) => setImmediate(done))
+      expect([row.firstTask, row.firstTaskTyped, typed]).toEqual([TASK, undefined, []])
+    })
+
     it('a pane that moved to another key binds it, and hands the task to that session once its stream is up', async () => {
       // `/new` before the task was typed: the pane shows a session the agent is not bound to yet.
       const other = ready.replace(/session plain/g, 'session other')

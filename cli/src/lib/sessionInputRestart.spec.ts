@@ -379,6 +379,14 @@ describe('an agent\'s first task, off its row to be typed', () => {
     expect(back).toEqual([])
   })
 
+  it('expected after the stop began: its row is to keep it, and nothing waits for it', async () => {
+    const t = setup('openclaw')
+    expect(t.controller.expectFirstTask('a1')).toBe(true)
+    await t.controller.answerWaiting()
+    expect(t.controller.expectFirstTask('a1')).toBe(false)
+    expect(t.controller.firstTaskWaiting('a1')).toBe(false)
+  })
+
   it('handed over after the stop began: given back, and never typed', async () => {
     const { back, over } = row(), t = setup('openclaw', over)
     await t.controller.answerWaiting()
