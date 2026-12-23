@@ -20,31 +20,48 @@ String terminalCopyText(
   if (!dropMargin) return text;
 
   // getText already joins the rows the emulator soft-wrapped, so each line
-  // here is one row as the program wrote it.
-  final rows = text.split('\n');
+  // here is one row as the program wrote it. The rows are read in place, not
+  // split: a copy is on the hot path, and most copies hold a row that starts
+  // in column 0, which ends the search with nothing to drop.
   final startColumn = range.normalized.begin.x;
-  final leads = List<int>.filled(rows.length, 0);
   int? margin;
-  for (var i = 0; i < rows.length; i++) {
-    final row = rows[i];
-    var lead = 0;
-    while (lead < row.length && row.codeUnitAt(lead) == 0x20) {
-      lead++;
+  for (var start = 0; start <= text.length;) {
+    final end = _rowEnd(text, start);
+    final lead = _lead(text, start, end);
+    if (start + lead < end) {
+      final indent = start == 0 ? startColumn + lead : lead;
+      if (margin == null || indent < margin) margin = indent;
+      if (margin == 0) return text;
     }
-    leads[i] = lead;
-    if (lead == row.length) continue;
-    final indent = i == 0 ? startColumn + lead : lead;
-    if (margin == null || indent < margin) margin = indent;
+    start = end + 1;
   }
-  if (margin == null || margin == 0) return text;
+  if (margin == null) return text;
 
   final out = StringBuffer();
-  for (var i = 0; i < rows.length; i++) {
-    if (i > 0) out.write('\n');
-    final drop = i == 0
-        ? math.min(leads[0], math.max(0, margin - startColumn))
-        : math.min(margin, leads[i]);
-    out.write(rows[i].substring(drop));
+  for (var start = 0; start <= text.length;) {
+    final end = _rowEnd(text, start);
+    if (start > 0) out.write('\n');
+    final lead = _lead(text, start, end);
+    final drop = start == 0
+        ? math.min(lead, math.max(0, margin - startColumn))
+        : math.min(margin, lead);
+    out.write(text.substring(start + drop, end));
+    start = end + 1;
   }
   return out.toString();
+}
+
+/// Where the row starting at [start] ends: its newline, or the text's end.
+int _rowEnd(String text, int start) {
+  final end = text.indexOf('\n', start);
+  return end < 0 ? text.length : end;
+}
+
+/// The spaces the row from [start] to [end] begins with.
+int _lead(String text, int start, int end) {
+  var i = start;
+  while (i < end && text.codeUnitAt(i) == 0x20) {
+    i++;
+  }
+  return i - start;
 }
