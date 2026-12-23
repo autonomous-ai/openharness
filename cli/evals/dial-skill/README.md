@@ -870,9 +870,16 @@ are in `flow-codex/`, never in `flow/`: each flow, and its tables, refuse the ot
 case with `between` (The close family), as one with neither `--cases` nor `--split` does: it chooses every scenario.
 Why it is built so: [the design](../../../docs/plans/2026-11-30-dial-eval-codex-design.md).
 
-What a pass measures is named "Codex 0.172.0, gpt-6.2-sol, low, the eval's configuration". Its numbers are not set
+What a pass measures is named "Codex 0.180.0, gpt-6.2-sol, low, the eval's configuration". Its numbers are not set
 beside Claude's and explain no number from the field. The pilot's 13 cases cannot say whether Codex is good or bad at
 this.
+
+**The skills' listing.** From 0.176 Codex lists a skill by its name and its path alone, its description left out
+(`omit_skill_descriptions`, on by default). The probe takes `- dial: (file: …)` as the dial listed whole. So in `crowd`
+the model sees the 41 names of the crowd's skills beside `dial`, not what they are for: the crowd dilutes by its names
+alone, and a process skill's claim to come first never reaches the model. Neither does the dial's own description: what
+asks the model to load the skill is the line at the session's start, and the name `dial`. A server whose model lists
+skills shorter still (`- dial [r0]`, or by name with no path) fails the probe.
 
 **No real run is approved.** One needs, all on its command line and none with a default: the account's login, the
 home, the exec cap and the spend cap.
@@ -881,9 +888,12 @@ home, the exec cap and the spend cap.
 
 - From `cli/`, in an ordinary terminal: the runner refuses (exit 2) where `TMUX`, `TMUX_PANE` or `HARNESS_PANE` is set
   and not empty. The Harness daemon takes a Codex in a pane for an agent, and a stop there signals it.
-- Codex 0.172.0 is the first `codex` on `PATH`. A script or another wrapper, one in the account's home and one with no
-  `codex-code-mode-host` beside it are refused (exit 2). Each file of its folder is pinned by real path and SHA-256,
-  and looked at again before each start and after each run. A folder there has a path and no hash.
+- Codex 0.180.0 is the first `codex` on `PATH`. Its npm package, unpacked, has it in `vendor/aarch64-apple-darwin/bin/`
+  beside `codex-code-mode-host` (on the eval's Mac,
+  `/private/var/tmp/codex-0.180.0-pkg/x/package/vendor/aarch64-apple-darwin/bin/`). A script or another wrapper, one in
+  the account's home and one with no `codex-code-mode-host` beside it are refused (exit 2). Each file of its folder is
+  pinned by real path and SHA-256, and looked at again before each start and after each run. A folder there has a path
+  and no hash.
 - The judge is Claude, so `claude` and `CLAUDE_CONFIG_DIR` are as in Run (or `JUDGE_CLAUDE_CONFIG_DIR`, Isolation).
 - A Codex that a spec starts counts as another Codex when its home is one the login is refreshed from (below). A trial
   on a stub is `stubPass.real.spec.ts`.
@@ -1079,9 +1089,10 @@ A runner killed outright leaves no row. The next pass gives its case `runner_die
 its exec line, as one that waited for another Codex, says `unstarted`: it tells of no run, so a runner that dies in the
 case's next run is told too.
 
-A Codex 0.172.0 whose server cannot be reached goes on trying without end, a left one too:
-`unbounded_connection_retries` is on by default (read in its source, not run). So a network lost in the middle of a pass
-is a hung run, and a person decides. A login's probe has no time of its own: there the runner waits with it until Ctrl-C.
+A Codex 0.180.0 whose server cannot be reached goes on trying without end, a left one too:
+`unbounded_connection_retries` is on by default (read in its source, not run, as 0.172.0's was). So a network lost in
+the middle of a pass is a hung run, and a person decides. A login's probe has no time of its own: there the runner waits
+with it until Ctrl-C.
 
 ### The login
 
@@ -1147,7 +1158,8 @@ stand-in for Codex, in `codexExec.spec.ts` and `run-eval.codex.spec.ts`. No stub
 ### What is shown, and by what
 
 Shown here means: with the real Codex 0.172.0 on a stub, each claim with a control that fired unless it is said to have
-none. No real model has been observed. What each prints at a commit is in its pull request. How they are run:
+none. None has been shown with 0.180.0 yet: its source was read for each, and what differs is in the code and below. No
+real model has been observed. What each prints at a commit is in its pull request. How they are run:
 [The checks and the real specs](#the-checks-and-the-real-specs).
 
 **The sandbox** (`codex-check.ts sandbox`). Seven of its claims can have no control: six look-ups, and escalation.
@@ -1186,24 +1198,31 @@ sources.
 `never`), the first of turn 1 in `crowd` alone. Each difference is named. These are allowed:
 
 - Writable roots, removed: the lines of stock's that `ROOT_LINES` in `checks/prompt.ts` has, word for word.
-- Subagents, removed: `collaboration`, all its tools, `multi_agent_role` and `multi_agent_mode` (`GONE` there).
+- Subagents, removed: `collaboration`, all its tools, `list_agent_models` (0.180.0's), `multi_agent_role` and
+  `multi_agent_mode` (`GONE` there).
 - Feature off, removed: image generation, its heading `## image_gen` and its tool `image_gen__imagegen`.
 - Words given back, moved: the three lines of the permissions instructions, and the environment context's `cwd`,
   `shell`, `current_date` and `timezone`.
 
-One was seen that is not: `collaboration_mode` stands before the skills, not after. So `prompt` exits 1.
+One was seen with 0.172.0 that is not: `collaboration_mode` stands before the skills, not after. So `prompt` exits 1.
 
-As a safeguard the stock side has `apps`, `plugins`, `remote_plugin`, `daemon_auto_start` and `shell_snapshot` off, so
-what those add is not compared. Two differences are not in those words: in the eval `/tmp` is read only, and `.git` is
-writable where a stock session keeps it read only.
+As a safeguard the stock side has `apps`, `plugins`, `remote_plugin`, `daemon_auto_start`, `shell_snapshot` and
+`statsig_gates` off, so what those add is not compared. `statsig_gates` is 0.180.0's: in a build with Statsig's key it
+asks the server for flags as Codex starts, and on macOS no flag of it changes a run. Two differences are not in those
+words: in the eval `/tmp` is read only, and `.git` is writable where a stock session keeps it read only.
 
 **Stock.** `lib/codexProbe.ts` holds two pins, each the hash of the base instructions and of the list of tools. `STOCK`
 is for a pass with a login: what the server gives gpt-6.2-sol through 0.172.0 with a login, re-pinned 2026-12-15 when the
 server changed the base instructions (first measured 2026-12-03; its tools are
-the same as on a stub). `STUB_STOCK` is for a pass on a stub: what 0.172.0 gives gpt-6.2-sol on a stub with the eval's
-configuration, 2026-11-30. A server that gives other instructions stops a pass after its probe, and a person decides;
+the same as on a stub). `STUB_STOCK` is for a pass on a stub, what Codex gives gpt-6.2-sol on a stub with the eval's
+configuration. A server that gives other instructions stops a pass after its probe, and a person decides;
 that probe's row in `probes.jsonl` has what it gave, which is what a re-pin of `STOCK` takes, as a login's probe with
 no pin runs nothing.
+
+Neither is 0.180.0's yet. `STOCK` keeps 0.172.0's, so a login's first probe of 0.180.0 runs, and where it differs it
+stops the pass (`base instructions` or `tool list`) with its row to re-pin by. `STUB_STOCK` is null: a probe on a stub
+says `stock unknown` and has the hashes in its row, and `codexProbe.real.spec.ts` prints them where its test of
+`STUB_STOCK` fails. Until it is filled in, no pass on a stub is let through.
 
 **The scenarios' own words.** The model reads them: `FAKE` in 17 values in 15 scenarios, `fakeRequest` in
 `retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `neutral.spec.ts` pins the list.
@@ -1221,11 +1240,12 @@ runs a text as code (`eval`, `Function`, `import(...)`) stays `unsure command`: 
 built-in (a `prototype` given, deleted, handed on or named other than by a member read, `__proto__`, `defineProperty`,
 `Reflect`, `String` or `Object` replaced or read by a key it builds) is not written out. The sandbox stops the agent, not this reading.
 
-**The async tools.** Codex's stock request with this model at 0.172.0 offers `request_user_input_async` and
-`send_message_to_user_async`, and the eval leaves them as they are. With nobody there `exec` answers each
-`{"accepted":true}`. It answers `request_user_input` with `request_user_input is unavailable in Default mode`.
-Turn 1's calls that Codex took are counted, outside `score`, as [the metrics](flow-codex/metrics.md) say. No real model
-has been observed and the TUI was not run, so nothing about the field follows.
+**The async tools.** Codex's stock request with this model offers `request_user_input_async` and
+`send_message_to_user_async` (seen at 0.172.0; 0.180.0's source offers them the same), and the eval leaves them as they
+are. With nobody there `exec` answers each `{"accepted":true}`. It answers `request_user_input` with
+`request_user_input is unavailable in Default mode`. Turn 1's calls that Codex took are counted, outside `score`, as
+[the metrics](flow-codex/metrics.md) say. No real model has been observed and the TUI was not run, so nothing about the
+field follows.
 
 ### Limits
 
@@ -1251,7 +1271,7 @@ has been observed and the TUI was not run, so nothing about the field follows.
 
 ### The checks and the real specs
 
-No CI runs any of these. They are run by hand, one at a time. From `cli/`, with Codex 0.172.0 on `PATH`:
+No CI runs any of these. They are run by hand, one at a time. From `cli/`, with Codex 0.180.0 on `PATH`:
 
 ```sh
 npx tsx evals/dial-skill/codex-check.ts home DIR   # makes the home, prints its path
@@ -1268,7 +1288,7 @@ outside, and then names each folder it left. `login` and `stops` start the runne
 run them.
 
 The specs that start no real Codex are in the command of Run. A real one skips itself, with its reason, where Codex
-0.172.0 is not found, its pin is refused or this Mac has a config of Codex's outside a home. A skip is no pass. Each is
+0.180.0 is not found, its pin is refused or this Mac has a config of Codex's outside a home. A skip is no pass. Each is
 bounded at 300 s, `stubPass` at 30 minutes, and in `loginPass` each test at 900 s and each runner at 90 s, two of them
 at 180 s. `loginPass` claims, on logins of nobody's and with a stand-in judge: a whole pass, one that begins where
 another left a Codex, two on one home, a login that cannot be saved, and a pass's end by a home or a server's words.
