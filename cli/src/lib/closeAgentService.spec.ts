@@ -422,6 +422,12 @@ it('uses a known empty composer, not inactivity, to establish idle', () => {
   expect(inspectCloseActivity(row, `${screen}\n  ◎ /goal active (41m)`, false, false)).toBe('working')
   expect(inspectCloseActivity({ ...row, engine: 'claude' }, '❯\n  2 background tasks', false, false)).toBe('working')
 })
+it('reads an idle agy as idle, and one with a background task as working', () => {
+  const agy = (name: string) => inspectCloseActivity({ ...row, engine: 'agy' }, readFileSync(new URL(`../engines/agy/__fixtures__/${name}.txt`, import.meta.url), 'utf8'), false, false)
+  expect(agy('idle-after-turn-1.6.3-110x32')).toBe('idle')
+  expect(agy('idle-background-1.6.3-110x32')).toBe('working')
+  expect(agy('background-focused-1.6.3-110x32')).toBe('working')
+})
 
 it('a dialog on screen is the person\'s, even inside an open turn (#5479)', () => {
   // Claude Code asks which account at a resume or at a turn's API call: the turn stays open, and nothing works until
