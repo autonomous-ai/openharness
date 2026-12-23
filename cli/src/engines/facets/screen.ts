@@ -43,6 +43,13 @@ export interface QuestionView {
    * dialog is STILL OPEN — the watcher must not close it — and not enough to announce as a question.
    */
   partial?: boolean
+  /**
+   * A command's permission card (#6063): the command as the reader has it, never the model's description, and whether
+   * the reader is sure that is all of it (both ends of its box on the screen, or the hook's whole command). The question
+   * is then `permissionCard`'s line; the dial shows `command` alone.
+   */
+  command?: string
+  whole?: boolean
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
   enterSubmits?: boolean

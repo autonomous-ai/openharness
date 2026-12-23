@@ -1030,120 +1030,6 @@
    "stoppedGoal": false,
    "dialog": null
   },
-  "f5ffb133d1c943fe": {
-   "pane": {
-    "idle": false,
-    "plan": false,
-    "dialog": false,
-    "draft": false
-   },
-   "question": {
-    "kind": "question",
-    "question": "$ printf 'hi\\n' > /private/etc/harness-probe.txt",
-    "rows": [
-     {
-      "number": "1",
-      "label": "Yes, proceed (y)",
-      "checked": false
-     },
-     {
-      "number": "2",
-      "label": "Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)",
-      "checked": false
-     },
-     {
-      "number": "3",
-      "label": "No, and tell Codex what to do differently (esc)",
-      "checked": false
-     }
-    ],
-    "multi": false,
-    "typeRow": null,
-    "dialog": "Would you like to run the following command?\n\n  Environment: local\n\n  Reason: Allow creating /private/etc/harness-probe.txt containing the word hi?\n\n  $ printf 'hi\\n' > /private/etc/harness-probe.txt\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)\n  3. No, and tell Codex what to do differently (esc)"
-   },
-   "messageHold": "permission_open",
-   "teamHold": "team_waiting_user",
-   "activity": null,
-   "busy": false,
-   "stoppedGoal": false,
-   "dialog": null
-  },
-  "abe1d419df2b2fd7": {
-   "pane": {
-    "idle": false,
-    "plan": false,
-    "dialog": true,
-    "draft": true
-   },
-   "question": {
-    "kind": "question",
-    "question": "$ printf 'hi\\n' > /private/etc/harness-probe.txt",
-    "rows": [
-     {
-      "number": "1",
-      "label": "Yes, proceed (y)",
-      "checked": false
-     },
-     {
-      "number": "2",
-      "label": "Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)",
-      "checked": false
-     },
-     {
-      "number": "3",
-      "label": "No, and tell Codex what to do differently (esc)",
-      "checked": false
-     }
-    ],
-    "multi": false,
-    "typeRow": null,
-    "dialog": "Would you like to run the following command?\n\n  Environment: local\n\n  Reason: Allow creating /private/etc/harness-probe.txt containing the word hi?\n\n  $ printf 'hi\\n' > /private/etc/harness-probe.txt\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)\n  3. No, and tell Codex what to do differently (esc)"
-   },
-   "messageHold": "permission_open",
-   "teamHold": "team_waiting_user",
-   "activity": null,
-   "busy": false,
-   "stoppedGoal": false,
-   "dialog": null
-  },
-  "f88d3cad96c93c59": {
-   "pane": {
-    "idle": false,
-    "plan": false,
-    "dialog": false,
-    "draft": true
-   },
-   "question": {
-    "kind": "question",
-    "question": "$ printf 'hi\\n' > /private/etc/harness-probe.txt",
-    "rows": [
-     {
-      "number": "1",
-      "label": "Yes, proceed (y)",
-      "checked": false
-     },
-     {
-      "number": "2",
-      "label": "Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)",
-      "checked": false
-     },
-     {
-      "number": "3",
-      "label": "No, and tell Codex what to do differently (esc)",
-      "checked": false
-     }
-    ],
-    "multi": false,
-    "typeRow": null,
-    "dialog": "Would you like to run the following command?\n\n  Environment: local\n\n  Reason: Allow creating /private/etc/harness-probe.txt containing the word hi?\n\n  $ printf 'hi\\n' > /private/etc/harness-probe.txt\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)\n  3. No, and tell Codex what to do differently (esc)"
-   },
-   "messageHold": "permission_open",
-   "teamHold": "team_waiting_user",
-   "activity": null,
-   "busy": false,
-   "stoppedGoal": false,
-   "dialog": null
-  },
   "d45853c239085713": {
    "pane": {
     "idle": false,
@@ -3792,6 +3678,126 @@
    "busy": true,
    "stoppedGoal": false,
    "dialog": null
+  },
+  "2b9ad644bcc4a69b": {
+   "pane": {
+    "idle": false,
+    "plan": false,
+    "dialog": false,
+    "draft": false
+   },
+   "question": {
+    "kind": "question",
+    "question": "Approve Shell command: printf 'hi\\n' > /private/etc/harness-probe.txt",
+    "rows": [
+     {
+      "number": "1",
+      "label": "Yes, proceed (y)",
+      "checked": false
+     },
+     {
+      "number": "2",
+      "label": "Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)",
+      "checked": false
+     },
+     {
+      "number": "3",
+      "label": "No, and tell Codex what to do differently (esc)",
+      "checked": false
+     }
+    ],
+    "command": "printf 'hi\\n' > /private/etc/harness-probe.txt",
+    "whole": true,
+    "multi": false,
+    "typeRow": null,
+    "dialog": "Would you like to run the following command?\n\n  Environment: local\n\n  Reason: Allow creating /private/etc/harness-probe.txt containing the word hi?\n\n  $ printf 'hi\\n' > /private/etc/harness-probe.txt\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)\n  3. No, and tell Codex what to do differently (esc)"
+   },
+   "messageHold": "permission_open",
+   "teamHold": "team_waiting_user",
+   "activity": null,
+   "busy": false,
+   "stoppedGoal": false,
+   "dialog": null
+  },
+  "5b3c8e9e1aa3bb80": {
+   "pane": {
+    "idle": false,
+    "plan": false,
+    "dialog": true,
+    "draft": true
+   },
+   "question": {
+    "kind": "question",
+    "question": "Approve Shell command: printf 'hi\\n' > /private/etc/harness-probe.txt",
+    "rows": [
+     {
+      "number": "1",
+      "label": "Yes, proceed (y)",
+      "checked": false
+     },
+     {
+      "number": "2",
+      "label": "Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)",
+      "checked": false
+     },
+     {
+      "number": "3",
+      "label": "No, and tell Codex what to do differently (esc)",
+      "checked": false
+     }
+    ],
+    "command": "printf 'hi\\n' > /private/etc/harness-probe.txt",
+    "whole": true,
+    "multi": false,
+    "typeRow": null,
+    "dialog": "Would you like to run the following command?\n\n  Environment: local\n\n  Reason: Allow creating /private/etc/harness-probe.txt containing the word hi?\n\n  $ printf 'hi\\n' > /private/etc/harness-probe.txt\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)\n  3. No, and tell Codex what to do differently (esc)"
+   },
+   "messageHold": "permission_open",
+   "teamHold": "team_waiting_user",
+   "activity": null,
+   "busy": false,
+   "stoppedGoal": false,
+   "dialog": null
+  },
+  "39d5e9450284f22c": {
+   "pane": {
+    "idle": false,
+    "plan": false,
+    "dialog": false,
+    "draft": true
+   },
+   "question": {
+    "kind": "question",
+    "question": "Approve Shell command: printf 'hi\\n' > /private/etc/harness-probe.txt",
+    "rows": [
+     {
+      "number": "1",
+      "label": "Yes, proceed (y)",
+      "checked": false
+     },
+     {
+      "number": "2",
+      "label": "Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)",
+      "checked": false
+     },
+     {
+      "number": "3",
+      "label": "No, and tell Codex what to do differently (esc)",
+      "checked": false
+     }
+    ],
+    "command": "printf 'hi\\n' > /private/etc/harness-probe.txt",
+    "whole": true,
+    "multi": false,
+    "typeRow": null,
+    "dialog": "Would you like to run the following command?\n\n  Environment: local\n\n  Reason: Allow creating /private/etc/harness-probe.txt containing the word hi?\n\n  $ printf 'hi\\n' > /private/etc/harness-probe.txt\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)\n  3. No, and tell Codex what to do differently (esc)"
+   },
+   "messageHold": "permission_open",
+   "teamHold": "team_waiting_user",
+   "activity": null,
+   "busy": false,
+   "stoppedGoal": false,
+   "dialog": null
   }
  },
  "screens": {
@@ -3876,20 +3882,20 @@
    "terminal": "a630a63b91beaf55"
   },
   "lib/__fixtures__/permission-codex.txt": {
-   "opencode": "f5ffb133d1c943fe",
+   "opencode": "2b9ad644bcc4a69b",
    "cursor": "75377d5a3c7fb011",
    "kilo": "cbd27188233db0a5",
    "devin": "cbd27188233db0a5",
-   "hermes": "abe1d419df2b2fd7",
+   "hermes": "5b3c8e9e1aa3bb80",
    "amp": "cbd27188233db0a5",
-   "agy": "abe1d419df2b2fd7",
+   "agy": "5b3c8e9e1aa3bb80",
    "grok": "cbd27188233db0a5",
-   "copilot": "f5ffb133d1c943fe",
-   "commandcode": "abe1d419df2b2fd7",
-   "muse": "abe1d419df2b2fd7",
-   "pi": "f88d3cad96c93c59",
-   "openclaw": "f5ffb133d1c943fe",
-   "terminal": "abe1d419df2b2fd7"
+   "copilot": "2b9ad644bcc4a69b",
+   "commandcode": "5b3c8e9e1aa3bb80",
+   "muse": "5b3c8e9e1aa3bb80",
+   "pi": "39d5e9450284f22c",
+   "openclaw": "2b9ad644bcc4a69b",
+   "terminal": "5b3c8e9e1aa3bb80"
   },
   "lib/__fixtures__/permission-commandcode.txt": {
    "opencode": "d45853c239085713",
@@ -8272,7 +8278,7 @@
   "permission-agy+permission-claude-edit": "b0cc81159b1b5771",
   "permission-agy+permission-claude-plan": "a92584537a811d3d",
   "permission-agy+permission-claude": "c0dd119e48e94eca",
-  "permission-agy+permission-codex": "6f983a36e29c4028",
+  "permission-agy+permission-codex": "2360b149d370ba69",
   "permission-agy+permission-commandcode": "6dd373dcf409373f",
   "permission-agy+permission-copilot": "b582b1d98b85391f",
   "permission-agy+permission-cursor": "04c23d608099ad02",
@@ -8305,7 +8311,7 @@
   "permission-claude-edit+permission-agy": "f65aaced0e5a5996",
   "permission-claude-edit+permission-claude-plan": "6d05020420956098",
   "permission-claude-edit+permission-claude": "c0dd119e48e94eca",
-  "permission-claude-edit+permission-codex": "6f983a36e29c4028",
+  "permission-claude-edit+permission-codex": "2360b149d370ba69",
   "permission-claude-edit+permission-commandcode": "5904114a977787f5",
   "permission-claude-edit+permission-copilot": "76a85d80928e4e43",
   "permission-claude-edit+permission-cursor": "26c01c79e4de2b19",
@@ -8338,7 +8344,7 @@
   "permission-claude-plan+permission-agy": "3f248b970d04d2fa",
   "permission-claude-plan+permission-claude-edit": "8cade8dfacc3fb1c",
   "permission-claude-plan+permission-claude": "c0dd119e48e94eca",
-  "permission-claude-plan+permission-codex": "6f983a36e29c4028",
+  "permission-claude-plan+permission-codex": "2360b149d370ba69",
   "permission-claude-plan+permission-commandcode": "5904114a977787f5",
   "permission-claude-plan+permission-copilot": "51ab3c91bd1c7801",
   "permission-claude-plan+permission-cursor": "d5701f16891eff5b",
@@ -8371,7 +8377,7 @@
   "permission-claude+permission-agy": "f65aaced0e5a5996",
   "permission-claude+permission-claude-edit": "b0cc81159b1b5771",
   "permission-claude+permission-claude-plan": "7e8f853b31ca7e36",
-  "permission-claude+permission-codex": "6f983a36e29c4028",
+  "permission-claude+permission-codex": "2360b149d370ba69",
   "permission-claude+permission-commandcode": "6dd373dcf409373f",
   "permission-claude+permission-copilot": "a0dadc1854fa871d",
   "permission-claude+permission-cursor": "7c74daa52526e298",
@@ -8407,23 +8413,23 @@
   "permission-codex+permission-claude": "4e48b30c1dad1f5d",
   "permission-codex+permission-commandcode": "545912d5c8d0c481",
   "permission-codex+permission-copilot": "b582b1d98b85391f",
-  "permission-codex+permission-cursor": "d4bc88057a04be64",
-  "permission-codex+permission-devin-3000-11": "3981b2b26d995646",
-  "permission-codex+permission-devin": "c1b6d797ec8c07de",
-  "permission-codex+permission-grok": "edac47f590421c72",
+  "permission-codex+permission-cursor": "8c32b2f0d98dfcf4",
+  "permission-codex+permission-devin-3000-11": "06b17b1393f0b465",
+  "permission-codex+permission-devin": "80aa9b674da8903b",
+  "permission-codex+permission-grok": "5465a92c7f1493dd",
   "permission-codex+permission-hermes": "d0ab6e5ac8fd66c0",
   "permission-codex+permission-muse": "40b8189fff363f51",
   "permission-codex+permission-opencode": "1155dd877e95a7a9",
-  "permission-codex+question-agy": "736db5420863ddfc",
+  "permission-codex+question-agy": "c672f6a851755755",
   "permission-codex+question-codex": "842439e0876e65bf",
   "permission-codex+question-commandcode-review": "8c8ef279a72396ca",
   "permission-codex+question-commandcode": "d195f9b8d0a9b47a",
   "permission-codex+question-copilot": "4ba55136de872b83",
-  "permission-codex+question-devin-3000-11": "216fe128dbe239ac",
-  "permission-codex+question-devin-multi-3000-11": "f850531a6dcb261a",
-  "permission-codex+question-devin-multi": "fe30fe2e4adf3c04",
-  "permission-codex+question-devin": "5c67d4ee339d9328",
-  "permission-codex+question-grok": "b1cc03ca37589665",
+  "permission-codex+question-devin-3000-11": "f6c86a1de5df2d73",
+  "permission-codex+question-devin-multi-3000-11": "e84667f46f00dd34",
+  "permission-codex+question-devin-multi": "8a6a37f221f5c5c3",
+  "permission-codex+question-devin": "8e3564bdc586de61",
+  "permission-codex+question-grok": "3630fa542182348b",
   "permission-codex+question-hermes-lock": "eade40e0f1aaf197",
   "permission-codex+question-hermes": "499ecd8de97d8478",
   "permission-codex+question-kilo": "5410060f119581e2",
@@ -8438,7 +8444,7 @@
   "permission-commandcode+permission-claude-edit": "8cade8dfacc3fb1c",
   "permission-commandcode+permission-claude-plan": "6d05020420956098",
   "permission-commandcode+permission-claude": "c0dd119e48e94eca",
-  "permission-commandcode+permission-codex": "6f983a36e29c4028",
+  "permission-commandcode+permission-codex": "2360b149d370ba69",
   "permission-commandcode+permission-copilot": "76a85d80928e4e43",
   "permission-commandcode+permission-cursor": "e37f182f29540cac",
   "permission-commandcode+permission-devin-3000-11": "3bc76238d8ffc339",
@@ -8471,7 +8477,7 @@
   "permission-copilot+permission-claude-edit": "a971fb9e98467457",
   "permission-copilot+permission-claude-plan": "d324fc9db26b2fbd",
   "permission-copilot+permission-claude": "f0bb40e2b861c433",
-  "permission-copilot+permission-codex": "1562d127983e868f",
+  "permission-copilot+permission-codex": "2465ec4488046d4c",
   "permission-copilot+permission-commandcode": "1c7d11cf9b494549",
   "permission-copilot+permission-cursor": "fed9e51cd8f53e55",
   "permission-copilot+permission-devin-3000-11": "7eedeab88fe397a4",
@@ -8504,7 +8510,7 @@
   "permission-cursor+permission-claude-edit": "817a423abaf80edd",
   "permission-cursor+permission-claude-plan": "d5701f16891eff5b",
   "permission-cursor+permission-claude": "e3b00a0934f34f63",
-  "permission-cursor+permission-codex": "cde238fe912eb03a",
+  "permission-cursor+permission-codex": "bed89ce2947e49e2",
   "permission-cursor+permission-commandcode": "e37f182f29540cac",
   "permission-cursor+permission-copilot": "fed9e51cd8f53e55",
   "permission-cursor+permission-devin-3000-11": "e8b07e0fcad66517",
@@ -8537,7 +8543,7 @@
   "permission-devin-3000-11+permission-claude-edit": "8f1e36633dcfece5",
   "permission-devin-3000-11+permission-claude-plan": "49a180bb63924b32",
   "permission-devin-3000-11+permission-claude": "d6b3c6eab76d388e",
-  "permission-devin-3000-11+permission-codex": "a95059c6b568f0c1",
+  "permission-devin-3000-11+permission-codex": "0a9a49b9e2b68225",
   "permission-devin-3000-11+permission-commandcode": "3bc76238d8ffc339",
   "permission-devin-3000-11+permission-copilot": "7eedeab88fe397a4",
   "permission-devin-3000-11+permission-cursor": "426f6891464ba230",
@@ -8570,7 +8576,7 @@
   "permission-devin+permission-claude-edit": "a7b55d1d9e34ce89",
   "permission-devin+permission-claude-plan": "afef8b3a839cdbe4",
   "permission-devin+permission-claude": "6b4ad7205569be31",
-  "permission-devin+permission-codex": "a66c0402d536f3f9",
+  "permission-devin+permission-codex": "f36cbfc8724d03df",
   "permission-devin+permission-commandcode": "40d4fcc4e5b96b5b",
   "permission-devin+permission-copilot": "97790536a9da54dd",
   "permission-devin+permission-cursor": "5002464ffc4d66d0",
@@ -8603,7 +8609,7 @@
   "permission-grok+permission-claude-edit": "0d73416d75a28e2b",
   "permission-grok+permission-claude-plan": "9a7b8e2d8281e308",
   "permission-grok+permission-claude": "100f9a03612c73b3",
-  "permission-grok+permission-codex": "5c22ddd3a47e0353",
+  "permission-grok+permission-codex": "1e4d06d56cfcea33",
   "permission-grok+permission-commandcode": "3897dfd35ea393fb",
   "permission-grok+permission-copilot": "200ba1a63dfaab5b",
   "permission-grok+permission-cursor": "20ae1636d1f1c179",
@@ -8636,7 +8642,7 @@
   "permission-hermes+permission-claude-edit": "4970b990d9b3be47",
   "permission-hermes+permission-claude-plan": "2013b369698aa1e9",
   "permission-hermes+permission-claude": "4e48b30c1dad1f5d",
-  "permission-hermes+permission-codex": "6f983a36e29c4028",
+  "permission-hermes+permission-codex": "2360b149d370ba69",
   "permission-hermes+permission-commandcode": "3eee9c4046cc7741",
   "permission-hermes+permission-copilot": "51ab3c91bd1c7801",
   "permission-hermes+permission-cursor": "89712a8795b80a0a",
@@ -8669,7 +8675,7 @@
   "permission-muse+permission-claude-edit": "b0cc81159b1b5771",
   "permission-muse+permission-claude-plan": "a92584537a811d3d",
   "permission-muse+permission-claude": "c0dd119e48e94eca",
-  "permission-muse+permission-codex": "6f983a36e29c4028",
+  "permission-muse+permission-codex": "2360b149d370ba69",
   "permission-muse+permission-commandcode": "6dd373dcf409373f",
   "permission-muse+permission-copilot": "a0dadc1854fa871d",
   "permission-muse+permission-cursor": "044e4b9b353485f5",
@@ -8702,7 +8708,7 @@
   "permission-opencode+permission-claude-edit": "dd7aecd7eb2c2be1",
   "permission-opencode+permission-claude-plan": "85870c2ad97efbca",
   "permission-opencode+permission-claude": "18df3fbf6c334493",
-  "permission-opencode+permission-codex": "f57e6cf2dc6d5ca9",
+  "permission-opencode+permission-codex": "5a6e6dfdc71f56a9",
   "permission-opencode+permission-commandcode": "e8577c876aea66bb",
   "permission-opencode+permission-copilot": "d4a0f73b975eb24a",
   "permission-opencode+permission-cursor": "85612b4fbd191732",
@@ -8735,7 +8741,7 @@
   "question-agy+permission-claude-edit": "8cade8dfacc3fb1c",
   "question-agy+permission-claude-plan": "e63bac8e295adfbb",
   "question-agy+permission-claude": "c0dd119e48e94eca",
-  "question-agy+permission-codex": "6f983a36e29c4028",
+  "question-agy+permission-codex": "2360b149d370ba69",
   "question-agy+permission-commandcode": "5904114a977787f5",
   "question-agy+permission-copilot": "32fa7b7348bc6010",
   "question-agy+permission-cursor": "c215eb343bdd805f",
@@ -8768,7 +8774,7 @@
   "question-codex+permission-claude-edit": "8cade8dfacc3fb1c",
   "question-codex+permission-claude-plan": "6d05020420956098",
   "question-codex+permission-claude": "c0dd119e48e94eca",
-  "question-codex+permission-codex": "6f983a36e29c4028",
+  "question-codex+permission-codex": "2360b149d370ba69",
   "question-codex+permission-commandcode": "5904114a977787f5",
   "question-codex+permission-copilot": "51ab3c91bd1c7801",
   "question-codex+permission-cursor": "a0d02bd0e4f62e28",
@@ -8801,7 +8807,7 @@
   "question-commandcode-review+permission-claude-edit": "cb834c2e566d41b5",
   "question-commandcode-review+permission-claude-plan": "7c9f22877667bf8a",
   "question-commandcode-review+permission-claude": "7bc7fca05b08abc8",
-  "question-commandcode-review+permission-codex": "cde238fe912eb03a",
+  "question-commandcode-review+permission-codex": "bed89ce2947e49e2",
   "question-commandcode-review+permission-commandcode": "e8a68d8ca395a02b",
   "question-commandcode-review+permission-copilot": "0b695cb47c8b4b8e",
   "question-commandcode-review+permission-cursor": "e9669d65617776ec",
@@ -8834,7 +8840,7 @@
   "question-commandcode+permission-claude-edit": "cb834c2e566d41b5",
   "question-commandcode+permission-claude-plan": "7c9f22877667bf8a",
   "question-commandcode+permission-claude": "7bc7fca05b08abc8",
-  "question-commandcode+permission-codex": "cde238fe912eb03a",
+  "question-commandcode+permission-codex": "bed89ce2947e49e2",
   "question-commandcode+permission-commandcode": "e8a68d8ca395a02b",
   "question-commandcode+permission-copilot": "0b695cb47c8b4b8e",
   "question-commandcode+permission-cursor": "a119e6f58f3955b4",
@@ -8867,7 +8873,7 @@
   "question-copilot+permission-claude-edit": "314b7b3c67d2057a",
   "question-copilot+permission-claude-plan": "6f8c71ae5d0992d6",
   "question-copilot+permission-claude": "3038edebb917bd5e",
-  "question-copilot+permission-codex": "6f983a36e29c4028",
+  "question-copilot+permission-codex": "2360b149d370ba69",
   "question-copilot+permission-commandcode": "32d47ae685fb8407",
   "question-copilot+permission-copilot": "76a85d80928e4e43",
   "question-copilot+permission-cursor": "fea874610deecaa7",
@@ -8900,7 +8906,7 @@
   "question-devin-3000-11+permission-claude-edit": "07d438354da118b5",
   "question-devin-3000-11+permission-claude-plan": "61b177daa603aca2",
   "question-devin-3000-11+permission-claude": "4226ea194a06da9a",
-  "question-devin-3000-11+permission-codex": "a603a907737fde6f",
+  "question-devin-3000-11+permission-codex": "497a2a063577df42",
   "question-devin-3000-11+permission-commandcode": "5904114a977787f5",
   "question-devin-3000-11+permission-copilot": "76a85d80928e4e43",
   "question-devin-3000-11+permission-cursor": "1285b6453c43ce4d",
@@ -8933,7 +8939,7 @@
   "question-devin-multi-3000-11+permission-claude-edit": "f995c127e9898334",
   "question-devin-multi-3000-11+permission-claude-plan": "6f4fe952ad0dd284",
   "question-devin-multi-3000-11+permission-claude": "217ab51d6de87ec6",
-  "question-devin-multi-3000-11+permission-codex": "6808f27def488914",
+  "question-devin-multi-3000-11+permission-codex": "e55231ee14b74981",
   "question-devin-multi-3000-11+permission-commandcode": "5904114a977787f5",
   "question-devin-multi-3000-11+permission-copilot": "76a85d80928e4e43",
   "question-devin-multi-3000-11+permission-cursor": "8f4d1c15cd682374",
@@ -8966,7 +8972,7 @@
   "question-devin-multi+permission-claude-edit": "58261151cf97096a",
   "question-devin-multi+permission-claude-plan": "343f9f6f5c1958f9",
   "question-devin-multi+permission-claude": "901af49c2529bc27",
-  "question-devin-multi+permission-codex": "cb07ec5a0c5210a8",
+  "question-devin-multi+permission-codex": "4e0f7c84681d91ec",
   "question-devin-multi+permission-commandcode": "5904114a977787f5",
   "question-devin-multi+permission-copilot": "76a85d80928e4e43",
   "question-devin-multi+permission-cursor": "540763c2e01ce1cf",
@@ -8999,7 +9005,7 @@
   "question-devin+permission-claude-edit": "3357428b88904669",
   "question-devin+permission-claude-plan": "bbd931650b6a7f90",
   "question-devin+permission-claude": "99cc6f3495ccfdde",
-  "question-devin+permission-codex": "9ef03bd1cf1feca3",
+  "question-devin+permission-codex": "84a721dc2f196c54",
   "question-devin+permission-commandcode": "5904114a977787f5",
   "question-devin+permission-copilot": "76a85d80928e4e43",
   "question-devin+permission-cursor": "21ebfff538630d72",
@@ -9032,7 +9038,7 @@
   "question-grok+permission-claude-edit": "76d1d5cffb597a31",
   "question-grok+permission-claude-plan": "c14d52f536957cff",
   "question-grok+permission-claude": "ca3b00e6f663bb97",
-  "question-grok+permission-codex": "b1cc03ca37589665",
+  "question-grok+permission-codex": "3630fa542182348b",
   "question-grok+permission-commandcode": "df4f519912fedd5d",
   "question-grok+permission-copilot": "2c91562489e679fb",
   "question-grok+permission-cursor": "e9867516931b9005",
@@ -9065,7 +9071,7 @@
   "question-hermes-lock+permission-claude-edit": "8cade8dfacc3fb1c",
   "question-hermes-lock+permission-claude-plan": "f6604cc0302cfcf5",
   "question-hermes-lock+permission-claude": "c0dd119e48e94eca",
-  "question-hermes-lock+permission-codex": "6f983a36e29c4028",
+  "question-hermes-lock+permission-codex": "2360b149d370ba69",
   "question-hermes-lock+permission-commandcode": "5904114a977787f5",
   "question-hermes-lock+permission-copilot": "51ab3c91bd1c7801",
   "question-hermes-lock+permission-cursor": "b5b82a9d150ed260",
@@ -9098,7 +9104,7 @@
   "question-hermes+permission-claude-edit": "cb834c2e566d41b5",
   "question-hermes+permission-claude-plan": "edbe551b36d9a589",
   "question-hermes+permission-claude": "7bc7fca05b08abc8",
-  "question-hermes+permission-codex": "cde238fe912eb03a",
+  "question-hermes+permission-codex": "bed89ce2947e49e2",
   "question-hermes+permission-commandcode": "e8a68d8ca395a02b",
   "question-hermes+permission-copilot": "15aff97b54ea9cc2",
   "question-hermes+permission-cursor": "1255ec5e850c1021",
@@ -9131,7 +9137,7 @@
   "question-kilo+permission-claude-edit": "7ead372ea7960662",
   "question-kilo+permission-claude-plan": "bd5a812bcffa418c",
   "question-kilo+permission-claude": "2c4154eaede90734",
-  "question-kilo+permission-codex": "8eb06a31ad9535c4",
+  "question-kilo+permission-codex": "b3fef0fb5f201c23",
   "question-kilo+permission-commandcode": "04bc6af113464bf1",
   "question-kilo+permission-copilot": "e862ab19f82617c9",
   "question-kilo+permission-cursor": "56c832c03fbd5630",
@@ -9164,7 +9170,7 @@
   "question-multi+permission-claude-edit": "69e8eeb5995d866a",
   "question-multi+permission-claude-plan": "cd9e2f8e35c5b730",
   "question-multi+permission-claude": "af90dcde86084da9",
-  "question-multi+permission-codex": "1562d127983e868f",
+  "question-multi+permission-codex": "2465ec4488046d4c",
   "question-multi+permission-commandcode": "0089b7a3c20eecce",
   "question-multi+permission-copilot": "d9e7e0d37264dc41",
   "question-multi+permission-cursor": "7a5709031f75f960",
@@ -9197,7 +9203,7 @@
   "question-muse+permission-claude-edit": "1a9e6bc8032526ef",
   "question-muse+permission-claude-plan": "5d0fa0c8f7590ea9",
   "question-muse+permission-claude": "af90dcde86084da9",
-  "question-muse+permission-codex": "1562d127983e868f",
+  "question-muse+permission-codex": "2465ec4488046d4c",
   "question-muse+permission-commandcode": "99d08105d9841728",
   "question-muse+permission-copilot": "76a85d80928e4e43",
   "question-muse+permission-cursor": "502703c1db952eeb",
@@ -9230,7 +9236,7 @@
   "question-opencode-review+permission-claude-edit": "671d0368c715f0f9",
   "question-opencode-review+permission-claude-plan": "3c77787774650631",
   "question-opencode-review+permission-claude": "b42c20ce70f4fa49",
-  "question-opencode-review+permission-codex": "222698c18a932e4c",
+  "question-opencode-review+permission-codex": "79aea20446316a31",
   "question-opencode-review+permission-commandcode": "f3d71dbff5e5999f",
   "question-opencode-review+permission-copilot": "59de97362a77762f",
   "question-opencode-review+permission-cursor": "4eee79f2cbd05500",
@@ -9263,7 +9269,7 @@
   "question-opencode+permission-claude-edit": "671d0368c715f0f9",
   "question-opencode+permission-claude-plan": "3c77787774650631",
   "question-opencode+permission-claude": "b42c20ce70f4fa49",
-  "question-opencode+permission-codex": "222698c18a932e4c",
+  "question-opencode+permission-codex": "79aea20446316a31",
   "question-opencode+permission-commandcode": "f3d71dbff5e5999f",
   "question-opencode+permission-copilot": "59de97362a77762f",
   "question-opencode+permission-cursor": "fabe4a12d6063c69",
@@ -9296,7 +9302,7 @@
   "question-review+permission-claude-edit": "cb834c2e566d41b5",
   "question-review+permission-claude-plan": "7c9f22877667bf8a",
   "question-review+permission-claude": "7bc7fca05b08abc8",
-  "question-review+permission-codex": "cde238fe912eb03a",
+  "question-review+permission-codex": "bed89ce2947e49e2",
   "question-review+permission-commandcode": "e8a68d8ca395a02b",
   "question-review+permission-copilot": "0b695cb47c8b4b8e",
   "question-review+permission-cursor": "e9669d65617776ec",
@@ -9329,7 +9335,7 @@
   "question-single+permission-claude-edit": "26bf5a6694047e2d",
   "question-single+permission-claude-plan": "084e76be642d276b",
   "question-single+permission-claude": "10abb22f6f9a8ddd",
-  "question-single+permission-codex": "aa49b8c37bfc0374",
+  "question-single+permission-codex": "5ed8215e5cb4207e",
   "question-single+permission-commandcode": "793936825c632ea8",
   "question-single+permission-copilot": "15aff97b54ea9cc2",
   "question-single+permission-cursor": "fa93f2cbcd436057",
@@ -9362,7 +9368,7 @@
   "question-tabs+permission-claude-edit": "69e8eeb5995d866a",
   "question-tabs+permission-claude-plan": "cd9e2f8e35c5b730",
   "question-tabs+permission-claude": "af90dcde86084da9",
-  "question-tabs+permission-codex": "1562d127983e868f",
+  "question-tabs+permission-codex": "2465ec4488046d4c",
   "question-tabs+permission-commandcode": "0089b7a3c20eecce",
   "question-tabs+permission-copilot": "d9e7e0d37264dc41",
   "question-tabs+permission-cursor": "a5cfc2f14c312a1b",
