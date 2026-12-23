@@ -131,9 +131,11 @@
 // source's. A resume or fork of a conversation another account owns draws the account screen first (see
 // `accountScreen`), unless CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG is 1, which changes no owner (2.1.351).
 //
-// Four more, empty, refuse what is resumed there, and nothing begun there:
+// Five more, empty, refuse what is resumed there, and nothing begun there:
 //   - `refuse-resume`, both engines: it ends at once.
 //   - `refuse-owner`, Codex: it ends at once, in the words 0.175.0 holds for another account's thread.
+//   - `refuse-writer`, Codex: another app writes the conversation. It draws 0.175's lock screen and waits there for an R
+//     the person presses once that app lets go of it (the file is gone), with no exit.
 //   - `refuse-organization`, Claude Code: it resumes, and each turn is refused in 2.1.351's words for an organization whose
 //     policy keeps its conversations to itself. How the real one records that has not been seen: here as its other refusals.
 //   - `refuse-history`, Codex: it resumes, and each turn ends in the error OpenAI's API gives for another organization's
@@ -162,7 +164,7 @@
 // child in the same process group and terminal (`codexWrapper`).
 import { execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -730,12 +732,22 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // A conversation Codex archived (its rollout moved to `archived_sessions/`) is not resumed: Codex
   // refuses before its TUI is up (codex-rs app-server thread_processor.rs) until `codex unarchive <id>`
   // moves it back under `sessions/`.
+  // `codexResumeDrawMs`: Codex 0.175 draws its startup draft first, `Resuming session…` over a composer that takes a draft,
+  // while its server opens the conversation (tui/src/startup_draft.rs), then the conversation or its refusal (#5900). On the
+  // alternate screen, as Codex draws: a frame cleared on the main one goes into tmux's history, where a reader finds its
+  // composer over the screen drawn next.
+  if (engine === 'codex' && resumed && !fork && config.codexResumeDrawMs > 0) {
+    process.stdout.write('\x1b[?1049h\x1b[H\x1b[2J  >_ OpenAI Codex (v0.175.0)\r\n     loading\r\n  \x1b[2mResuming session…\x1b[0m\r\n\r\n\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\r\n\r\n  ? for shortcuts\r\n')
+    await new Promise((resolve) => setTimeout(resolve, config.codexResumeDrawMs))
+    process.stdout.write('\x1b[?1049l')
+  }
   if (engine === 'codex' && resumed && !fork) {
     // Codex 0.163.0 keeps a failed thread's writer in its shared app-server. A --no-daemon resume
     // stays alive on this lock screen without opening the conversation or sending SessionStart
     // (2026-10-19). A live terminal process alone therefore cannot prove that a restart succeeded.
     const writer = join(codexHome, 'app-server-daemon', 'fake-writer.json')
-    const locked = () => args.includes('--no-daemon') && existsSync(writer)
+    // `refuse-writer`: another app writes the conversation there, as 0.175 draws it (chatwidget/read_only.rs, #5900).
+    const locked = () => refuses('writer') || args.includes('--no-daemon') && existsSync(writer)
       && JSON.parse(readFileSync(writer, 'utf8')).threadId === resumed
     if (locked()) {
       process.stdout.write('This conversation is open in another app\r\nClose it there and press R to continue here.\r\n')
@@ -882,7 +894,18 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // A `!clear` created this one already.
     void released(mine.release).then(() => { if (unwritten === mine) createLate() })
   }
-  let transcript = resumed && !fork ? resumedFile : conversationFile(sessionId)
+  // Codex 0.175 names a resumed rollout by its real path: under a home whose `sessions` is a link (an added account's, to
+  // System default's, #5900), its state_5 `threads.rollout_path`, and so its hooks' `transcript_path`, are under the
+  // folder the link points to, not under the home it runs in (a real run, 2026-12-22). One it begins there keeps the home's.
+  const codexRealRollout = (file) => {
+    for (const top of ['sessions', 'archived_sessions']) {
+      const folder = join(codexHome, top)
+      if (!file.startsWith(`${folder}/`)) continue
+      try { return lstatSync(folder).isSymbolicLink() ? join(realpathSync(folder), relative(folder, file)) : file } catch { return file }
+    }
+    return file
+  }
+  let transcript = resumed && !fork ? engine === 'codex' ? codexRealRollout(resumedFile) : resumedFile : conversationFile(sessionId)
   mkdirSync(dirname(transcript), { recursive: true })
   // A fork's conversation is a new one: its transcript is new too.
   if (lateTranscript && (!resumed || fork)) holdTranscript()

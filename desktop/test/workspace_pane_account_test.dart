@@ -88,6 +88,9 @@ class _Computer extends WsConn {
   /// Not for a Harness from before, which answers that with its list.
   bool says = true;
 
+  /// Whether its list says its agents switch (#5982): a Harness from before Codex's switch, as 0.7.85, doesn't.
+  bool switchesAgents = true;
+
   /// The agents it was asked that of.
   final located = <Object?>[];
 
@@ -147,6 +150,7 @@ class _Computer extends WsConn {
           if (accounts.isNotEmpty)
             {
               'engine': engine,
+              if (switchesAgents) 'switchesAgents': true,
               'newAgents': accounts.first['id'],
               'accounts': [
                 for (final each in accounts)
@@ -390,8 +394,11 @@ class _Window {
       words(find.byKey(const ValueKey('model-section:Subscriptions')));
 
   /// The words of [account]'s row in the Models picker.
-  List<String> row(String account) =>
-      words(find.byKey(ValueKey('model:account:claude:${_id(account)}')));
+  List<String> row(String account, {String engine = 'claude'}) => words(
+    find.byKey(
+      ValueKey('model:account:$engine:${_id(account, engine: engine)}'),
+    ),
+  );
 }
 
 /// System default, which is Personal's, at 73% and in use, Work at 4%, and one Codex account.
@@ -544,7 +551,34 @@ void main() {
       },
     );
 
-    testWidgets('Codex shows, and a click opens nothing yet ($on)', (
+    // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way
+    // back (#5982).
+    testWidgets(
+      'Codex on a Harness that doesn\'t say it switches shows, and a click opens nothing ($on)',
+      (tester) async {
+        final studio = _studio(
+          codex: [
+            _account('default', engine: 'codex', used: 16),
+            _account(
+              'work',
+              engine: 'codex',
+              number: 1,
+              name: 'Work',
+              used: 30,
+            ),
+          ],
+        )..switchesAgents = false;
+        final window = _Window(tester, [studio], native: native);
+        await window.openAgent(studio, engine: 'codex', account: 'work');
+        await window.show();
+        expect(window.shown, 'Work 30%');
+        if (native) expect(window.nativeField!['interactive'], isFalse);
+        await window.click();
+        expect(window.modelsOpen, isFalse);
+      },
+    );
+
+    testWidgets('a Codex pane\'s click opens the Models picker too ($on)', (
       tester,
     ) async {
       final studio = _studio(
@@ -557,9 +591,12 @@ void main() {
       await window.openAgent(studio, engine: 'codex', account: 'work');
       await window.show();
       expect(window.shown, 'Work 30%');
-      if (native) expect(window.nativeField!['interactive'], isFalse);
+      if (native) expect(window.nativeField!['interactive'], isTrue);
       await window.click();
-      expect(window.modelsOpen, isFalse);
+      expect(window.modelsOpen, isTrue);
+      expect(window.heading, ['Subscriptions', 'pane: Builder a1 · Codex']);
+      expect(window.row('work', engine: 'codex').first, '●');
+      expect(window.row('default', engine: 'codex').first, 'System default');
     });
 
     testWidgets(

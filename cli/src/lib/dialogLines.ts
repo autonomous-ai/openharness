@@ -28,4 +28,7 @@ export const DIALOG_LINES: KnownLines<PersonDialog> = {
   verify: "Verify it's you?",
   // Codex's safety stops (#5653).
   safety: 'Review the safety stop?',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  open_elsewhere: 'Open in another app',
+  other_account: "Another account's conversation",
 }

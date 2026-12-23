@@ -2378,6 +2378,25 @@ describe('hook notify, a row with a home pending', () => {
     expect(w.rows()[0].launch).toEqual({ state: 'ready' })
   }, hookCase(2))
 
+  // Codex 0.175 names a resumed rollout by its real path: in an added account, whose `sessions` is a link to System
+  // default's, that is System default's folder (a real run, 2026-12-22). The hook reads it under its own home (#5900).
+  it('a Codex resumed in a home whose sessions are System default\'s, saying its rollout there: the row has it in its own home', async () => {
+    const w = world('codex'), own = w.home('a'), next = w.home('b'), shared = w.home('default')
+    w.share(own, shared); w.share(next, shared)
+    const real = w.transcript(shared), below = real.slice(join(shared, 'sessions').length + 1)
+    const was = join(own, 'sessions', below), now = join(next, 'sessions', below)
+    w.save({ codexHome: own, transcriptPath: was, launch: launch(next, now) })
+    await w.hook(next, real)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', codexHome: next, transcriptPath: now })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+    // And back: the home it came from, its own spelling again.
+    w.save({ codexHome: next, transcriptPath: now, launch: launch(own, was) })
+    await w.hook(own, real)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', codexHome: own, transcriptPath: was })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+  }, hookCase(2))
+
   it('a row whose process the daemon had found before it stopped is settled the same way', async () => {
     const w = world('claude'), next = w.home('b'), now = w.transcript(next)
     w.save({ transcriptPath: w.transcript(w.home('default')), launch: { ...launch(next, now), state: 'ready' },
@@ -4939,6 +4958,22 @@ describe('hook notify: what the hook says of its own environment', () => {
     expect(requests).toHaveLength(7)
     expect(headers.slice(1).map((sent) => sent[CODEX_HOME_HEADER])).toEqual(Array(6).fill(undefined))
   }, hookCase(7))
+
+  // Outside a pane the devices queue a dial's words under that home, as an added account's conversations are System
+  // default's by a link and a rollout's path says no account (cable/hosts/observed.ts queueHome, #5900).
+  it('says its Codex home in a body outside a pane: null for its default, and nothing for another engine', async () => {
+    const home = shortHome(), codexHome = join(home, '.codex-work')
+    const { port, requests } = await collect()
+    const stop = { hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/app' }
+    let sent = 0
+    for (const [engine, env] of [['codex', { CODEX_HOME: codexHome }], ['codex', {}], ['claude', { CODEX_HOME: codexHome }]] as const) {
+      await runHook({ port, engine, env: own({ HOME: home, ...env }), input: stop })
+      await received(requests, ++sent)
+    }
+    expect(requests.map(({ url, body }) => [url, body.codexHome])).toEqual([
+      ['/api/hook/observed', codexHome], ['/api/hook/observed', null], ['/api/hook/observed', undefined],
+    ])
+  }, hookCase(3))
 
   it('sends no value of a key or an endpoint, and no fact in the body', async () => {
     const secret = 'sk-or-v1-secret'

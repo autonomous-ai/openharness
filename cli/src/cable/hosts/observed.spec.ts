@@ -5205,6 +5205,22 @@ describe('ObservedSource and codex queue', () => {
     expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/home/u/.codex']])
   })
 
+  // An added account's conversations are System default's by a link (#5900): the scan's path, the file's real one, says
+  // System default's folder for every account's session, so it picks none; the first hook's own CODEX_HOME names the account.
+  it('a Codex session the scan found in a folder of several accounts\' waits for its hook to name the home', async () => {
+    const rollout = `/h/own/sessions/2026/11/15/rollout-2026-11-15T16-07-59-${THREAD}.jsonl`
+    const { actions } = fakeActions({ codexHomes: () => trusted('/h/added', '/h/own').map((home) => ({ ...home, shared: true })) })
+    const { src, open, owners, externals, ev } = setup({ actions })
+    open.set(THREAD, 'terminal')
+    owners.set(THREAD, { pid: 100, engine: 'codex' })
+    externals.set(THREAD, { cwd: '/work/proj', transcriptPath: rollout })
+    await src.scanOpen()
+    expect(src.capabilities(src.list()[0])).toMatchObject({ voice: false })
+    src.ingest(ev('session-start', { ...cx, transcriptPath: rollout, codexHome: '/h/added' }))
+    expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+    expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, '/h/added']])
+  })
+
   // `codex queue` loads the home's config.toml: the home is one of Harness's own lists (devices.ts), and a hook's path
   // only picks among them.
   describe('the home the queue runs under', () => {
@@ -5250,6 +5266,32 @@ describe('ObservedSource and codex queue', () => {
         expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
         expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, homes[0]]])
       }
+    })
+
+    // An added account's conversations are System default's by a link (#5900): the rollout's path is System default's for
+    // every account's session, and the hook's own CODEX_HOME names the account (hook/notify.mjs).
+    describe('in a conversations folder several accounts share', () => {
+      const hooked = (codexHome?: string | null) => {
+        const { actions } = fakeActions({ codexHomes: () => trusted('/h/added', '/h/own').map((home) => ({ ...home, shared: true })) })
+        const t = setup({ actions })
+        t.src.ingest(t.ev('session-start', { ...cx, transcriptPath: rolloutIn('/h/own'), ...codexHome === undefined ? {} : { codexHome } }))
+        return { ...t, actions }
+      }
+
+      it.each<[string, string | null, string]>([['the home its hook names', '/h/added', '/h/added'], ['its rollout\'s home for a hook that names its default', null, '/h/own']])(
+        'queues under %s', async (_, codexHome, home) => {
+          const { src, actions } = hooked(codexHome)
+          expect(await src.send(src.list()[0], 'next')).toEqual({ ok: true })
+          expect(actions.codexQueue.send.mock.calls).toEqual([[THREAD, 'next', false, home]])
+        })
+
+      it.each<[string, string | undefined]>([['no hook names one', undefined], ['its hook names one Harness does not trust', '/h/other']])(
+        'is no queue when %s', async (_, codexHome) => {
+          const { src, actions } = hooked(codexHome)
+          expect(src.capabilities(src.list()[0]).voice).toBe(false)
+          expect(await src.send(src.list()[0], 'next')).toEqual({ ok: false, reason: 'proj did not answer.' })
+          expect(actions.codexQueue.send).not.toHaveBeenCalled()
+        })
     })
 
     // What codexHomes says counts at once, a home added or dropped: its holds are trustedCodexHomes' (lib/codexProfiles.ts).

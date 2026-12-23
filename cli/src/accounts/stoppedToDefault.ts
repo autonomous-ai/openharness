@@ -9,12 +9,12 @@ import type { CoreDoor } from './coreDoor.js'
 import { rowsOn } from './folders.js'
 import type { Account, SwitchWhy } from './types.js'
 
-/** How many stopped agents one call takes to System default, and for how long: a Codex conversation is copied, which can
- *  take seconds. Those past either stay where they are. */
+/** How many stopped agents one call takes to System default, and for how long: each conversation is looked at on a disk
+ *  that may answer slowly. Those past either stay where they are. */
 export const STOPPED_MOST = 64, STOPPED_MS = 2 * 60_000
 
 export interface StoppedToDefaultDeps {
-  /** The switcher's own (switcher.ts `carry`): a Codex rollout copied, in turn with the switches' copies. */
+  /** The switcher's own (switcher.ts `carry`): the conversation found on System default, as a switch finds it. */
   carry(row: AgentView, from: Pick<Account, 'engine' | 'home'>, to: Pick<Account, 'engine' | 'home'>): Promise<{ path: string | null } | { why: SwitchWhy }>
   toDefault: CoreDoor['toDefault']
   now: () => number
@@ -28,8 +28,8 @@ export interface Stays { agentId: string; why: SwitchWhy | 'running' | 'later'; 
 
 /**
  * Takes the stopped agents of [rows] that are on [account] (its engine, and its home by the rule Remove counts by,
- * folders.ts `rowsOn`) to System default: the conversation carried there (Claude Code's is the one file already, Codex's
- * rollout is copied first; one never written has nothing to copy), then the record pointed at it by the core. Running
+ * folders.ts `rowsOn`) to System default: the conversation carried there (each engine's is the one file already, by the
+ * account's links, #5844 and #5900; one never written has nothing to carry), then the record pointed at it by the core. Running
  * agents are not its to move: they stay, `running`. Asked again, it moves only what is still on the account.
  *
  * #5896's walk calls it before it deletes a removed account's folder, and deletes none of `stays[].files`: those
@@ -48,7 +48,7 @@ export async function moveStoppedToDefault(deps: StoppedToDefaultDeps, account: 
     const carried = await deps.carry(row, account, standard)
     if ('why' in carried) { stay(row, carried.why); continue }
     const from = (engine === 'codex' ? row.codexHome : row.claudeHome) ?? account.home
-    // The core says where its conversation is there: the place the copy put it.
+    // The core says where its conversation is there: the place the carry found it.
     const done = await deps.toDefault(row.agentId, from).catch((error: unknown) => {
       deps.log(`[accounts] ${engine} stopped agent not moved · ${errorKind(error)}`)
       return 'refused' as const

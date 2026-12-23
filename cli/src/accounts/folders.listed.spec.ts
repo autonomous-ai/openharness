@@ -32,7 +32,7 @@ it.each(['claude', 'codex'] as const)('%s: a made folder is on the list before m
   const store = createAccountStore(data, { now: Date.now, home, env: async () => ({}) })
   const launch = { HOME: home, CODEX_HOME: join(home, '.codex') }
   const folders = createFolders({
-    store, dataDir: data, home, env: async () => launch, shellAnswers: async () => true,
+    store, dataDir: data, home, env: async () => launch, shellAnswers: async () => true, rows: async () => [],
     lists: createProfileLists({ own: () => true, accountHomes: store.homes, linkByHand: (_, write) => write() }),
     // A make signs nobody in or out, and reads no identity.
     door: { endSignIn: () => Promise.reject(new Error('not asked')), signInStands: () => Promise.reject(new Error('not asked')) },

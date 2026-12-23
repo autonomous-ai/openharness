@@ -1297,16 +1297,26 @@ describe('what the switch keeps', () => {
     const store = await started()
     await store.keepMove('claude', batch())
     await store.keepMove('claude', batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }))
-    await store.keepMove('codex', batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed: [{ agentId: 'agent-9', why: 'draft' }] }))
+    const stayed: Batch['stayed'] = [{ agentId: 'agent-9', why: 'draft' }, { agentId: 'agent-8', why: 'lab_refused', from: 'acc-k' }]
+    await store.keepMove('codex', batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed }))
     for (const each of [store, opened()]) {
       expect(each.moves(now)).toEqual([
         batch({ waiting: ['agent-3'], asked: 'agent-2', moved: ['agent-1'] }),
-        batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed: [{ agentId: 'agent-9', why: 'draft' }] }),
+        batch({ engine: 'codex', moveId: 'move-2', at: NOW + HOUR, now: true, stayed }),
       ])
       expect(each.moves(NOW + 24.5 * HOUR).map((one) => one.engine)).toEqual(['codex'])
     }
     await store.keepMove('claude', null)
     expect(opened().moves(now).map((one) => one.engine)).toEqual(['codex'])
+  })
+
+  it('reads the account one stayed back on only as an id: one that is none is left out, and the agent still stayed', async () => {
+    const store = await started()
+    await store.keepMove('codex', batch({ engine: 'codex' }))
+    const state = kept()
+    state.moves = [{ ...batch({ engine: 'codex' }), stayed: [{ agentId: 'agent-1', why: 'lab_refused', from: 7 }] }]
+    writeFileSync(file('accounts-state.json'), JSON.stringify(state), { mode: 0o600 })
+    expect(opened().moves(now)[0].stayed).toEqual([{ agentId: 'agent-1', why: 'lab_refused' }])
   })
 
   it('reads a kept Move all within its bounds: a record out of them is dropped, and so is an agent past 256', async () => {

@@ -29,8 +29,7 @@ import { readAuthSession } from '../lib/authSession.js'
 import { dialogLine, isPersonDialog } from '../cable/dialogLines.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
 import { accountsFollowed, asksForNext, clockOf, eventFields, eventSaid, limitEnd, restOf, waitedSaid, waitEnds, watchedAccount, type Accounts, type Happened, type LimitEnd } from './accountEvents.js'
-import { switchesAgents } from '../accounts/shared.js'
-import { accountOption, CODEX_STAYS, optioned, startOn, thereOf } from './switch.js'
+import { accountOption, optioned, thereOf } from './switch.js'
 import { accountLines, accountOf, agentAccounts, isOnAnother, nextAccountOf, shownOf, type AgentAccount } from './agentAccounts.js'
 import { buildContext, formatContext, type Context, type SpawnCount, type SpawnReason } from './context.js'
 import { formatNext, type NextStep } from './next.js'
@@ -160,7 +159,7 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
 export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TAB_SHARED', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
   'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY', 'CHILDREN_LIVE', 'CHILDREN_UNCHECKED',
   'SAME_LABEL', 'SIGNED_OUT', 'NO_ROOM', 'PAUSED', 'DRAFT', 'COMMANDS', 'TOO_SOON',
-  'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS', 'CODEX_STAYS'])
+  'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS'])
 
 /** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */
 export const tabStep = (env: NodeJS.ProcessEnv): string =>
@@ -1660,8 +1659,7 @@ function pushedBy(s: Setup) {
 
 /** The step that has [t]'s work go on on the account [label], from where this verb runs. */
 function goOnStep(env: NodeJS.ProcessEnv, t: Target, label: string, away: Away | null): NextStep {
-  const there = thereOf(t, away), { id, name = '', engine } = t.frame
-  if (engine && !switchesAgents(engine)) return { run: startOn(env, engine, label, there), when: `to start a new one there: ${CODEX_STAYS}` }
+  const there = thereOf(t, away), { id, name = '' } = t.frame
   return { run: optioned(env, 'switch', addressOf({ machineId: '', agentId: id, name, engine: '' }), [accountOption(label), ...there]), when: 'to have it go on there' }
 }
 
@@ -1746,9 +1744,12 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
       const settled = new Map<Target, Settled>()
       /** Those that ended at their account's limit. */
       const atLimit = new Map<Target, LimitEnd>()
-      /** Those that ended while their machine gave no answer for their account, with what it was told of that last: whether it is at
-       *  a limit isn't known (#5964). */
+      /** Those that ended while their machine gave no answer for their account, or could not read what they did last, with what it was
+       *  told of that last: whether it is at a limit isn't known (#5964, #6048). */
       const unanswered = new Map<Target, ReturnType<Accounts['now']>>()
+      /** Those of whom that is so, until their machine says how they stand: one held back for its switch is asked for again, and a
+       *  service that went down since says nothing of it (#6048). */
+      const unknown = new Set<Target>()
       /** Looked at last as working by the daemon's word: its next change, whatever it is, is pushed. */
       const pushedNext = new Set<Target>()
       const sawWorking = new Set<Target>()
@@ -1835,9 +1836,11 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
         const known = accounts.now(t), fresh = await accounts.fresh(t), rest = rests.get(t) ?? restOf(s.now)
         const its = fresh === 'unanswered' ? known : fresh
         rests.set(t, rest)
+        if (fresh === 'unanswered' || fresh?.unread) unknown.add(t)
+        else if (fresh) unknown.delete(t)
         const end = waitEnds(looked, its, rest.for(its))
         // Only where it ends, and where a limit would have changed its end: a stopped or failed one ends so whatever its account.
-        if (fresh === 'unanswered' && end && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) unanswered.set(t, its)
+        if (unknown.has(t) && end && (looked === 'idle' || looked === 'needs-input' || looked === 'limit')) unanswered.set(t, its)
         if (end !== 'limit') {
           // On its way to another account, it is looked at as if for the first time once it is there.
           if (!end) { pushedNext.delete(t); idle.delete(t) }

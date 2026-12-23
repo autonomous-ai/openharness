@@ -17,6 +17,9 @@ export interface Happened extends AccountEvent { next: string | null }
 /** A harness as both verbs have it (commands.ts `Target`). */
 export interface Followed { daemon: Pick<Daemon, 'request' | 'features'>; frame: { id: string; location?: string | null }; remote: boolean }
 
+/** How a harness stands, asked afresh. `unread`: its machine could not read what it did last, so with no limit it may stand at one. */
+export interface Fresh extends LabelledAgent { unread?: true }
+
 /** Higher than every number there is: answered at once, with all that is kept (accounts/events.ts). */
 const ALL = Number.MAX_SAFE_INTEGER
 /** As many harnesses as one ask can name. */
@@ -28,11 +31,15 @@ const HELD_MS = 30_000
 const AGAIN_MS = 25_000
 /** The same after one that had something to tell: the rest of it comes in the next seconds. */
 const MORE_MS = 3_000
-/** How long `fresh` waits for each of its asks, and for the first ask, which it waits for while that is on its way: `fresh` is what
- *  ends a wait or says what a watch saw. Past the service's own wait for a stop being worked (accounts/events.ts FRESH_MS, 1.5 s)
- *  and its answer. The 2 s the verbs give it beside today's was too little for a Windows core that runs every service in its process
- *  on a busy computer: a wait read no answer as no limit and said idle (#5964). */
+/** How long `fresh` waits for its machine to say how an agent stands, however often it asks, then for the events, and before that
+ *  for the first ask, while that is on its way: `fresh` is what ends a wait or says what a watch saw. Past the service's own wait for
+ *  a stop being worked (accounts/events.ts FRESH_MS, 1.5 s) and its answer. The 2 s the verbs give it beside today's was too little
+ *  for a Windows core that runs every service in its process on a busy computer: a wait read no answer as no limit and said idle
+ *  (#5964). */
 const FRESH_ANSWER_MS = 10_000
+/** How long after an answer that its machine had not read the agent `fresh` asks again. One whose read failed comes at once, so with
+ *  no pause the asks would follow each other for 10 s. With this they are 10 at most, and a limit is heard of within a second. */
+const UNREAD_MS = 1_000
 /** What a machine calls an account that was taken off since, or that nobody could tell (accounts/events.ts). */
 const UNKNOWN = 'Unknown account'
 
@@ -42,8 +49,8 @@ const isKnown = (label: string | null | undefined): label is string => !!label &
 
 /**
  * Follows [agentIds] on one machine's line, a live set, by one ask at a time that its service holds until something happens: then
- * [heard] is called. It keeps no timer, and what it asked ends with the line. An ask that fails is no news: the verb asks again at a
- * look, from the last number it was given.
+ * [heard] is called. It keeps no timer but `fresh`'s, and what it asked ends with the line. An ask that fails is no news: the verb
+ * asks again at a look, from the last number it was given.
  */
 export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet<string>, heard: () => void, now: () => number) {
   const standing = new Map<string, LabelledAgent>(), news = new Map<string, Happened[]>()
@@ -91,6 +98,22 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
     return isAnswered
   }
 
+  /** [id] by itself, asked again while its machine has not read what it did last and so can't tell that it is at no limit (#6048).
+   *  Once that was said, an answer without [id] doesn't take it back: its service went down, or has just started again. */
+  async function askedAfresh(id: string): Promise<AccountsAnswer | null | 'unanswered'> {
+    const until = now() + FRESH_ANSWER_MS
+    let isUnread = false
+    for (let ms = FRESH_ANSWER_MS; ms > 0; ms = until - now()) {
+      const asked = await accountsAsked(daemon, { agents: [id] }, ms)
+      if (asked === 'unanswered') return asked
+      const its = asked?.agents.get(id)
+      isUnread = !!asked?.unread || isUnread && !its
+      if (!isUnread || its?.limit || its?.switching) return asked
+      await new Promise((done) => { setTimeout(done, Math.min(UNREAD_MS, until - now())) })
+    }
+    return 'unanswered'
+  }
+
   /** Asks, unless an ask is on its way or it is too soon for another. */
   function look(): void {
     if (!asking && !isClosed && agentIds.size > 0 && now() >= againAt) asking = ask()
@@ -101,15 +124,16 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
     /** How it stood when it was last told. Null: not known. */
     now: (id: string): LabelledAgent | null => standing.get(id) ?? null,
     /** How it stands, asked afresh, with every event until then among its news. Null: nothing is known of it. `unanswered`: its
-     *  machine gave no answer in time, so whether it stands at a limit isn't known either. */
-    async fresh(id: string): Promise<LabelledAgent | null | 'unanswered'> {
+     *  machine gave no answer in time, or could not read the agent, so whether it stands at a limit isn't known either. One that is
+     *  being switched is given with `unread` instead, as its switch is known. */
+    async fresh(id: string): Promise<Fresh | null | 'unanswered'> {
       if (cursor === null && asking) {
         const isAnswered = await asking
         // It had its time, and hasn't answered.
         if (!isAnswered) return 'unanswered'
         if (cursor === null) return null
       }
-      const asked = await accountsAsked(daemon, { agents: [id] }, FRESH_ANSWER_MS)
+      const asked = await askedAfresh(id)
       if (asked === 'unanswered') { standing.delete(id); return asked }
       const answer = asked, its = answer?.agents.get(id)
       if (its) standing.set(id, its)
@@ -119,7 +143,7 @@ export function followAccounts(daemon: Followed['daemon'], agentIds: ReadonlySet
         // It tells the events alone: a stop that is being worked as it answers isn't in it.
         if (all) take(all, [], since)
       }
-      return its ?? null
+      return its ? { ...its, ...(answer?.unread && !its.limit ? { unread: true } : {}) } : null
     },
     /** What happened to it since the last time it was asked here. */
     news(id: string): Happened[] {
@@ -157,7 +181,7 @@ export function accountsFollowed(now: () => number, heard: () => void) {
       for (const { its } of lines.values()) its.look()
     },
     now: ({ daemon, frame }: Followed): LabelledAgent | null => lines.get(daemon)?.its.now(frame.id) ?? null,
-    fresh: async ({ daemon, frame }: Followed): Promise<LabelledAgent | null | 'unanswered'> => await lines.get(daemon)?.its.fresh(frame.id) ?? null,
+    fresh: async ({ daemon, frame }: Followed): Promise<Fresh | null | 'unanswered'> => await lines.get(daemon)?.its.fresh(frame.id) ?? null,
     news: ({ daemon, frame }: Followed): Happened[] => lines.get(daemon)?.its.news(frame.id) ?? [],
     stoppedAt: ({ daemon, frame }: Followed): number | null => lines.get(daemon)?.its.stoppedAt(frame.id) ?? null,
     close(): void { for (const { its } of lines.values()) its.close() },
