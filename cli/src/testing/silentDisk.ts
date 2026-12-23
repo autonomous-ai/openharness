@@ -3,7 +3,8 @@
  * it, by whatever link, waits until [answers], whose promise ends once each has its answer. [asks]: which of its questions do. `most`: how many waited at once, each on
  * a file thread of the process. And [held]: what the system refuses, each with its error, as Windows does for what another
  * process has open: a `rename`, `unlink` or `rmdir` and its path, as `rmdir /a/1`. A folder a walk moved aside
- * (accounts/folderRemoval.ts) is held by the path it had. In a spec:
+ * (accounts/folderRemoval.ts) is held by the path it had. And [unnumbered]: the path whose disk gives no file numbers, as some
+ * Windows drives. In a spec:
  * `vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))`.
  * So nothing that asks for a file with that module is imported here.
  */
@@ -18,7 +19,7 @@ const OF_THE_LINK = new Set<string>(['lstat', 'readlink', 'rename', 'rm', 'symli
 /** A volume of another computer, as this system names one. Nothing is there. */
 export const VOLUME = process.platform === 'win32' ? '\\\\computer.invalid\\share' : '/Volumes/computer.invalid'
 
-export const silentDisk = { path: '', asks: ASKS as readonly string[], asked: [] as string[], waiting: [] as (() => void)[], most: 0, held: {} as Record<string, string> }
+export const silentDisk = { path: '', asks: ASKS as readonly string[], asked: [] as string[], waiting: [] as (() => void)[], most: 0, held: {} as Record<string, string>, unnumbered: '' }
 const under = new Set<Promise<unknown>>()
 const refuse = (name: string, path: string): void => {
   const code = silentDisk.held[`${name} ${path.replace(/\.removing-(.+?)-[0-9a-f]{16}(?=[\\/]|$)/, '$1')}`]
@@ -26,7 +27,7 @@ const refuse = (name: string, path: string): void => {
 }
 
 export async function answers(): Promise<void> {
-  Object.assign(silentDisk, { path: '', asks: ASKS, asked: [], most: 0, held: {} })
+  Object.assign(silentDisk, { path: '', asks: ASKS, asked: [], most: 0, held: {}, unnumbered: '' })
   for (const go of silentDisk.waiting.splice(0)) go()
   while (under.size) await Promise.allSettled(under)
 }
@@ -50,7 +51,8 @@ export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {
       })
     }
     refuse(name, String(path))
-    return (actual[name] as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
+    const answer = await (actual[name] as (...args: unknown[]) => Promise<unknown>)(path, ...rest)
+    return name === 'stat' && path === silentDisk.unnumbered ? Object.assign(answer as object, { ino: 0n }) : answer
   }
   const rmdir: typeof FsPromises.rmdir = async (path, ...rest) => {
     refuse('rmdir', String(path))

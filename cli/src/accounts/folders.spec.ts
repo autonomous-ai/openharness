@@ -1842,6 +1842,20 @@ describe('a folder made that nobody signed in to, taken away', () => {
       expect(readdirSync(folder)).toEqual([ADDING])
     })
 
+    it('one that somebody signed in to right before its folder was to go', async () => {
+      const account = await adding()
+      let ended = false
+      await take(account, [], { door: { signInStands, endSignIn: async (id) => { await endSignIn(id); ended = true } }, env: async () => {
+        // The first time the shell is asked once its sign-ins are ended is for the walk.
+        if (ended) {
+          signIn(account.home)
+          isAdded(account.home)
+        }
+        return launch
+      } })
+      expect([signedIn(account.home), logged.at(-1)]).toEqual([true, '[accounts] claude folder not taken away · somebody signed in'])
+    })
+
     it('one the person linked, one that was signed in to once, or System default', async () => {
       const linked = await mine()
       rmSync(join(linked.home, 'fake-account.json'))
@@ -1943,6 +1957,32 @@ describe('a folder made whose login is another added account\'s, taken away', ()
     } }).takeTwin(account.id)).toBe('later')
     expect(existsSync(join(account.home, ADDING))).toBe(false)
     expect(logged).toEqual(expect.arrayContaining([`[accounts] claude folder not marked again · ${why}`, '[accounts] claude folder not taken away · EEXIST']))
+  })
+
+  it('its walk fails on a disk that can not say which folder is which: nothing is marked in one put at its path', async () => {
+    await kept('claude')
+    const account = await adding('claude')
+    signIn(account.home)
+    silentDisk.unnumbered = realpathSync(account.home)
+    expect(await folders({ platform: 'linux', removeFolder: async (_engine, folder) => {
+      renameSync(folder, join(dirname(folder), `.removing-2-${'0'.repeat(16)}`))
+      mkdirSync(folder)
+      throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' })
+    } }).takeTwin(account.id)).toBe('later')
+    expect(readdirSync(account.home)).toEqual([])
+    expect(logged).toContain('[accounts] claude folder not marked again · FOLDER_CHANGED')
+  })
+
+  it.each([['signed out', 0], ['walked', 2]])('one somebody signed in to right before it is %s stays, and is not asked for again', async (_, after) => {
+    await kept('claude')
+    const account = await adding('claude')
+    signIn(account.home)
+    let ends = 0
+    expect(await folders({ platform: 'linux', door: { signInStands, endSignIn: async (id) => { await endSignIn(id); ends++ } }, env: async () => {
+      if (ends === after) isAdded(account.home)
+      return launch
+    } }).takeTwin(account.id)).toBe('stays')
+    expect([signedIn(account.home), ends, logged.at(-1)]).toEqual([true, after, '[accounts] claude folder not taken away · somebody signed in'])
   })
 
   it('a link put in its place as it is asked for again stays, and is not asked for once more', async () => {
