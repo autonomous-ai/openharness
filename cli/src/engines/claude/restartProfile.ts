@@ -1,0 +1,201 @@
+/**
+ * What a Claude Code conversation runs now, as finished launch words for its restart (#6038): `--effort <level>`, and
+ * `--model <model>` when a `/model` came after its last reply. Claude Code's own resume runs the home's saved level and the
+ * last reply's model, so an agent at `max` on one account came back at the other's `high` (the #6038 kit, 2.1.357 on the
+ * stubs). The rules are the issue's table (comment 7990055176), with the leader's cuts (7990968898):
+ *
+ * - The newest `/effort` or `/model` record that names a level decides the effort, however its replies ran since: two
+ *   sessions on one home run their own levels (note 1), and a `/model` that names none keeps it (note 2).
+ * - `/effort auto` runs the model's default: the level most replies since it ran at, with none, nothing.
+ * - With no such record, the level most of the newest 5 own replies ran at, an ultrathink or a skill turn left out.
+ * - A model only from a `/model` newer than the last reply: Claude Code loses one with no turn after it (note 4).
+ *
+ * Only the agent's own records count: a `type:"user"` output whose `parentUuid` is its own command's `uuid`, one `promptId`,
+ * neither a sidechain's. What a person pastes or a tool returns can hold the same words, never that pair. Words this
+ * reader does not know are no record, and it looks further back. It reads the file backwards, its newest READ_BYTES at
+ * most, and holds no more than a few levels and ids.
+ */
+import { scanRecordsBackward } from '../../lib/transcriptTail.js'
+import { storedLaunchModel } from '../../lib/launchModel.js'
+import { transcriptStat } from '../kit/transcriptOpen.js'
+import { flattenContent, record, text, versionAtLeast } from '../kit/runtime.js'
+import type { RestartAnswer, RestartAsk } from '../worker/restartProtocol.js'
+import { CLAUDE_ULTRACODE_MIN_VERSION, normalizeClaudeDisplay } from './runtimeProfile.js'
+
+/** How far back from the end the walk reads. This Mac's agents' files were 0.2 to 250 MB, most over 88 MB, so a file over
+ *  the bound is decided by its newest part rather than passing nothing. 256 MiB walked in about 430 ms (Mac Studio, warm). */
+export const READ_BYTES = 256 * 1024 * 1024
+/** A record longer than this is passed over unread: a command's output or a reply is a few hundred bytes, and a long tool
+ *  result holds nothing this reads. So a walk holds at most about 2 MiB. */
+export const RECORD_BYTES = 1024 * 1024
+/** Outputs kept aside until their command is met. Claude Code writes the command just before its output, so a real one
+ *  waits one record; what stays longer is a prompt with an output's words, and the longest-waiting goes first. */
+const PENDING_OUTPUTS = 8
+const REPLIES = 5
+
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+const LEVEL = LEVELS.join('|')
+/** Claude Code 2.1.357's own words for each (the #6038 kit, out2 and out4). */
+const SET_EFFORT = new RegExp(`^Set effort level to (${LEVEL})(?=\\s|$)`)
+const SET_AUTO = /^Effort level set to auto$/
+const ULTRACODE = /^Ultracode on\b/
+const STAYS = new RegExp(`\\bEffort stays (${LEVEL})\\b`)
+/** The name a `/model` output quotes (``Set model to `Sonnet 5.6` and saved…``, 2.1.357). Read here alone for now: the
+ *  runtime reader's normalizeClaudeDisplay takes no backticks yet, a finding held for the leader (#6038). */
+const QUOTED_MODEL = /^Set model to `([^`\n]+)`/
+/** A quoted name counts only whole: an alias, a model id, or a family and its version as the picker writes them. */
+const WHOLE_NAME = /^(?:(?:default|best|fable|opus|sonnet|haiku)(?:\[1m\])?|claude-[a-z0-9._:-]+(?:\[1m\])?|(?:Fable|Opus|Sonnet|Haiku) \d+(?:\.\d+)*(?: \(1M context\))?)$/i
+const PICKED_EFFORT = new RegExp(`\\bwith \`(${LEVEL})\` effort$`)
+const COMMAND = /^<command-name>\/(effort|model)<\/command-name>\n[ \t]*<command-message>\1<\/command-message>\n[ \t]*<command-args>([^<\n]*)<\/command-args>$/
+const OUTPUT = /^<local-command-stdout>([^<]*)<\/local-command-stdout>$/
+const SKILL = 'Base directory for this skill:'
+
+/** Only a line holding one of these is parsed. Inside a JSON string its quotes are escaped, so no text holds one, and the
+ *  request records (`api-request-blob`, `api-request-route`), which hold the conversation's text, are passed over unread. */
+const MARKERS = ['"type":"user"', '"type":"assistant"', '"ultrathink_effort"', '"ultra_effort_exit"'].map((marker) => Buffer.from(marker))
+
+interface Output { promptId: string; words: string }
+type Found = { effort: string | null; rule: RestartAnswer['rule'] }
+
+/** The level most of [levels] ran at, newest first, a tie going to the newer. */
+function most(levels: readonly string[]): string | null {
+  const counts = new Map<string, number>()
+  for (const level of levels) counts.set(level, (counts.get(level) ?? 0) + 1)
+  const top = Math.max(0, ...counts.values())
+  return levels.find((level) => counts.get(level) === top) ?? null
+}
+
+/** A command's model, by its args, else by the name its output quotes when that maps whole; null for any other. */
+function modelOf(args: string, words: string): string | null {
+  const quoted = QUOTED_MODEL.exec(words)?.[1] ?? ''
+  const named = args.trim() || (WHOLE_NAME.test(quoted) ? normalizeClaudeDisplay(quoted) : null)
+  const model = named ? storedLaunchModel({ model: named, effort: null })?.model : null
+  return model && model !== 'default' ? model : null
+}
+
+/**
+ * [ask]'s launch words, or null when its file says nothing to pass, cannot be read, changed under the walk, or the walk
+ * reached [until]. [walk] is the core's walk; a test hands its own.
+ */
+export async function claudeRestartArgs(ask: RestartAsk, until: number, walk = scanRecordsBackward): Promise<RestartAnswer | null> {
+  let size: number, file: { device: string; inode: string }
+  try {
+    const info = await transcriptStat(ask.transcriptPath, process.platform, { bigint: true })
+    size = Number(info.size)
+    file = { device: String(info.dev), inode: String(info.ino) }
+  } catch {
+    return null
+  }
+  const floor = Math.max(0, size - READ_BYTES)
+
+  const pending = new Map<string, Output>()
+  /** The levels of the turns met whole, newest first, and those of the turn being walked, whose prompt is still ahead. */
+  const levels: string[] = []
+  let turn: Array<{ id: string; level: string }> = []
+  let turnLeftOut = false
+  let ultraEnded = false
+  let found: Found | null = null
+  let model: string | null = null
+  let modelDecided = false
+  let late = false
+
+  const since = (): string[] => [...levels, ...(turnLeftOut ? [] : turn.map((reply) => reply.level))].slice(0, REPLIES)
+  const endTurn = () => {
+    if (!turnLeftOut) for (const reply of turn) if (levels.length < REPLIES) levels.push(reply.level)
+    turn = []
+    turnLeftOut = false
+  }
+  /** The effort an own command's output decides, or undefined when its words are none this reads. */
+  const effortOf = (kind: string, words: string): Found | undefined => {
+    if (kind === 'model') {
+      const picked = PICKED_EFFORT.exec(words)?.[1]
+      return picked ? { effort: picked, rule: 'command' } : undefined
+    }
+    const level = SET_EFFORT.exec(words)?.[1]
+    if (level) return { effort: level, rule: 'command' }
+    if (SET_AUTO.test(words)) return { effort: most(since()), rule: 'auto' }
+    if (!ULTRACODE.test(words)) return undefined
+    // After `ultra_effort_exit` the session runs the level ultracode named, not ultracode.
+    if (ultraEnded) {
+      const stays = STAYS.exec(words)?.[1]
+      return stays ? { effort: stays, rule: 'command' } : undefined
+    }
+    return { effort: versionAtLeast(ask.cliVersion, CLAUDE_ULTRACODE_MIN_VERSION) ? 'ultracode' : 'xhigh', rule: 'command' }
+  }
+
+  const visitRecord = (line: Buffer): boolean => {
+    if (!MARKERS.some((marker) => line.includes(marker))) return false
+    let raw: unknown
+    try { raw = JSON.parse(line.toString('utf8')) } catch { return false }
+    const r = record(raw)
+    if (!r || r.isSidechain !== false) return false
+    if (r.type === 'attachment') {
+      const kind = record(r.attachment)?.type
+      if (kind === 'ultrathink_effort') turnLeftOut = true
+      if (kind === 'ultra_effort_exit') ultraEnded = true
+      return false
+    }
+    const message = record(r.message)
+    if (r.type === 'assistant') {
+      if (text(message?.model) === '<synthetic>') return false
+      // The first own reply met is the last one: Claude Code's resume runs its model.
+      modelDecided = true
+      const id = text(message?.id), level = text(r.effort)
+      if (!found && id && (LEVELS as readonly string[]).includes(level) && turn.length < REPLIES && !turn.some((reply) => reply.id === id)) {
+        turn.push({ id, level })
+      }
+      return !!found
+    }
+    if (r.type !== 'user') return false
+    const content = message?.content
+    const uuid = text(r.uuid)
+    const output = pending.get(uuid)
+    if (output) pending.delete(uuid)
+    if (r.isMeta === true) {
+      if (flattenContent(content).startsWith(SKILL)) turnLeftOut = true
+      return false
+    }
+    if (typeof content !== 'string') {
+      // A tool's result is inside its turn; anything else a person sent starts one.
+      if (!Array.isArray(content) || !content.some((item) => record(item)?.type === 'tool_result')) endTurn()
+      return false
+    }
+    endTurn()
+    const command = output && text(r.promptId) === output.promptId ? COMMAND.exec(content) : null
+    if (command) {
+      const [, kind, args] = command
+      if (!found) found = effortOf(kind, output!.words) ?? null
+      if (kind === 'model' && !modelDecided) {
+        model = modelOf(args, output!.words)
+        modelDecided = true
+      }
+      return !!found && modelDecided
+    }
+    const words = OUTPUT.exec(content)?.[1]
+    const parent = text(r.parentUuid), promptId = text(r.promptId)
+    if (words !== undefined && parent && promptId) {
+      if (pending.size === PENDING_OUTPUTS) pending.delete(pending.keys().next().value!)
+      pending.set(parent, { promptId, words })
+    }
+    return false
+  }
+
+  try {
+    const whole = await walk(ask.transcriptPath, size, (line, offset) => {
+      if (Date.now() >= until) { late = true; return true }
+      // A record that starts past the bound is not read, nor any older one.
+      if (offset < floor) return true
+      return visitRecord(line)
+    }, RECORD_BYTES, undefined, file)
+    if (!whole || late) return null
+  } catch {
+    return null
+  }
+  if (!found) {
+    const effort = most(since())
+    found = { effort, rule: 'replies' }
+  }
+  const args = [...(found.effort ? ['--effort', found.effort] : []), ...(model ? ['--model', model] : [])]
+  if (!args.length) return null
+  return { args, rule: found.effort ? found.rule : 'command' }
+}

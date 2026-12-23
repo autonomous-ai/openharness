@@ -9,7 +9,7 @@ import { addOption, currentPaneUi, encodeRuntimeProfile, flattenContent, parseVe
 const CLAUDE_EFFORTS = new Set(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'])
 const BASIC_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 const CLAUDE_ALIASES = ['default', 'opus', 'fable', 'sonnet', 'haiku'] as const
-const CLAUDE_ULTRACODE_MIN_VERSION: [number, number, number] = [2, 1, 209]
+export const CLAUDE_ULTRACODE_MIN_VERSION: [number, number, number] = [2, 1, 209]
 
 function confirmsClaudeAutoEffort(content: string): boolean {
   return [
@@ -19,7 +19,7 @@ function confirmsClaudeAutoEffort(content: string): boolean {
   ].some((pattern) => pattern.test(content))
 }
 
-function normalizeClaudeDisplay(value: string): string | null {
+export function normalizeClaudeDisplay(value: string): string | null {
   const cleaned = value
     .replace(/\u001b\[[0-9;]*m/g, '')
     .replace(/\s+\(default\).*$/i, '')
