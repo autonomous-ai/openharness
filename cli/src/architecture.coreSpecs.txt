@@ -368,6 +368,7 @@ engines/kit/projectFolder.spec.ts
 engines/kit/questionPane.spec.ts
 engines/kit/resumeRepair.spec.ts
 engines/kit/runtime.spec.ts
+engines/kit/screen.spec.ts
 engines/kit/sessionIdentity.spec.ts
 engines/kit/sessionLocation.spec.ts
 engines/kit/statusLine.spec.ts
