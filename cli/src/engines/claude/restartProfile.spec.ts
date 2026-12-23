@@ -1,0 +1,312 @@
+/**
+ * Claude Code's restart read (#6038): the launch words a conversation's own file gives its restart. The fixtures are cut
+ * from the kit's real 2.1.357 records on the stubs (made-up text, ids and paths); the records the tests add are copies of
+ * theirs, so every field is one Claude Code writes.
+ */
+import { mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { boundaryChanged } from '../../lib/transcriptBoundary.js'
+import { scanRecordsBackward } from '../../lib/transcriptTail.js'
+import { claudeRestartArgs, READ_BYTES, RECORD_BYTES } from './restartProfile.js'
+
+type Rec = Record<string, any>
+const SID = '7c6e2f10-6038-4000-8000-000000000001'
+
+const fixture = (name: string): Rec[] => readFileSync(new URL(`./__fixtures__/restart-${name}-2.1.357.jsonl`, import.meta.url), 'utf8')
+  .split('\n').filter(Boolean).map((line) => JSON.parse(line))
+const textOf = (r: Rec): string => typeof r.message?.content === 'string' ? r.message.content : ''
+/** The records up to the first whose own text holds [words], that one too. */
+const through = (records: Rec[], words: string): Rec[] => {
+  const at = records.findIndex((r) => textOf(r).includes(words))
+  if (at < 0) throw new Error(`no record holds ${words}`)
+  return records.slice(0, at + 1)
+}
+/** [records] with each one [pick] chooses changed by [change], on a copy. */
+const edited = (records: Rec[], pick: (r: Rec) => boolean, change: (r: Rec) => void): Rec[] =>
+  records.map((r) => { const copy = structuredClone(r); if (pick(copy)) change(copy); return copy })
+
+const EFFORT = fixture('effort')
+const S1 = fixture('two-sessions'), S2 = fixture('two-sessions-other')
+const PICKER = fixture('picker'), AUTO = fixture('auto'), UNKNOWN = fixture('unknown'), CLEAR = fixture('clear')
+const SUBAGENT = fixture('subagent')
+
+// Real records the tests copy: a typed prompt, a reply, an ultrathink turn's attachment, a skill's two records, the end
+// of ultracode, and an /effort's caveat, command and output.
+const PROMPT = EFFORT.find((r) => textOf(r) === 'Made-up prompt (t4).')!
+const REPLY = EFFORT.find((r) => r.type === 'assistant')!
+const ULTRATHINK = EFFORT.find((r) => r.attachment?.type === 'ultrathink_effort')!
+const SKILL = EFFORT.filter((r) => r.promptId && r.promptId === EFFORT.find((s) => textOf(s).startsWith('<command-message>lowskill'))?.promptId
+  && r.type === 'user')
+const EXIT = EFFORT.find((r) => r.attachment?.type === 'ultra_effort_exit')!
+const MAX_TRIPLE = (() => {
+  const output = EFFORT.findIndex((r) => textOf(r).startsWith('<local-command-stdout>Set effort level to max'))
+  return EFFORT.slice(output - 2, output + 1)
+})()
+
+let made = 0
+const fresh = (): string => `0000aaaa-6038-4000-8000-${(++made).toString(16).padStart(12, '0')}`
+/** Records in their order, each linked to the one before it as Claude Code links them. */
+const linked = (...groups: Rec[][]): Rec[] => {
+  const out = groups.flat().map((r) => structuredClone(r))
+  for (let i = 1; i < out.length; i++) if ('parentUuid' in out[i]) out[i].parentUuid = out[i - 1].uuid
+  return out
+}
+/** One turn of the agent's own: its prompt (a skill's, if asked), an ultrathink's attachment if asked, and one reply at
+ *  [level] written as [records] records of one message. */
+const turn = (level: string, { ultrathink = false, skill = false, records = 1 } = {}): Rec[] => {
+  const promptId = fresh()
+  const prompt = skill ? SKILL.map((r) => ({ ...r, uuid: fresh(), promptId }))
+    : [{ ...PROMPT, uuid: fresh(), promptId, message: { ...PROMPT.message, content: 'Made-up prompt.' } }]
+  const marker = ultrathink ? [{ ...ULTRATHINK, uuid: fresh() }] : []
+  const id = `msg_6038${made.toString().padStart(8, '0')}`
+  const replies = Array.from({ length: records }, () => ({ ...REPLY, uuid: fresh(), effort: level, message: { ...REPLY.message, id } }))
+  return [...prompt, ...marker, ...replies]
+}
+/** A copy of a real command's three records, its own promptId, each [change]d. */
+const again = (records: Rec[], change: (r: Rec) => void = () => {}): Rec[] => {
+  const promptId = fresh()
+  return records.map((r) => { const copy = { ...structuredClone(r), uuid: fresh(), promptId }; change(copy); return copy })
+}
+
+let dir: string | undefined
+afterEach(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true })
+  dir = undefined
+  vi.restoreAllMocks()
+})
+const fileOf = (content: Rec[] | string): string => {
+  dir ??= mkdtempSync(join(tmpdir(), 'claude-restart-'))
+  const path = join(dir, `${SID}.jsonl`)
+  writeFileSync(path, typeof content === 'string' ? content : content.map((r) => JSON.stringify(r)).join('\n') + '\n')
+  return path
+}
+const askOf = (content: Rec[] | string, cliVersion: string | null = '2.1.357') =>
+  ({ sessionId: SID, transcriptPath: fileOf(content), cliVersion })
+const read = (content: Rec[] | string, cliVersion: string | null = '2.1.357') =>
+  claudeRestartArgs(askOf(content, cliVersion), Date.now() + 10_000)
+
+describe('what a Claude Code conversation runs now, as its restart\'s launch words (#6038)', () => {
+  it('the newest /effort record wins over later replies', async () => {
+    // t0 ran at medium, then `/effort xhigh`.
+    expect(await read(through(EFFORT, 'Set effort level to xhigh'))).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  it('a record older than the replies still wins: replies at high after /effort xhigh pass xhigh', async () => {
+    const after = S1.findIndex((r) => textOf(r).includes('Set effort level to xhigh'))
+    const high = edited(S1, (r) => r.type === 'assistant' && S1.findIndex((s) => s.uuid === r.uuid) > after, (r) => { r.effort = 'high' })
+    expect(await read(high)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    // The kit's whole run: `/effort max`, then a restart with no flag, whose replies ran at the home's levels.
+    expect(await read(EFFORT)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+  })
+
+  it('max and the picker\'s "with X effort" count as records', async () => {
+    expect(await read(through(EFFORT, 'Set effort level to max'))).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await read(through(PICKER, 'with `high` effort')))
+      .toEqual({ args: ['--effort', 'high', '--model', 'claude-sonnet-5-6'], rule: 'command' })
+    expect(await read(through(EFFORT, 'with `high` effort')))
+      .toEqual({ args: ['--effort', 'high', '--model', 'claude-opus-5-6'], rule: 'command' })
+  })
+
+  it('an /effort record holds across a /model that names no effort', async () => {
+    expect(await read(through(S1, 'Set model to `Sonnet 5.6`')))
+      .toEqual({ args: ['--effort', 'xhigh', '--model', 'sonnet'], rule: 'command' })
+    expect(await read(S1)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  it('ultracode where its Claude Code takes it, else xhigh', async () => {
+    const on = through(EFFORT, 'Ultracode on')
+    expect(await read(on, '2.1.357')).toEqual({ args: ['--effort', 'ultracode'], rule: 'command' })
+    expect(await read(on, '2.1.209')).toEqual({ args: ['--effort', 'ultracode'], rule: 'command' })
+    expect(await read(on, '2.1.205')).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    expect(await read(on, null)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  it('an ultracode ended by ultra_effort_exit passes max', async () => {
+    const ended = linked(through(EFFORT, 'Ultracode on'), [{ ...EXIT, uuid: fresh() }])
+    expect(await read(ended)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await read(linked(ended, turn('low')))).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+  })
+
+  it('auto with replies since: their most common level; with none: no effort', async () => {
+    expect(await read(AUTO)).toEqual({ args: ['--effort', 'medium'], rule: 'auto' })
+    expect(await read(linked(AUTO, turn('high'), turn('low'), turn('high')))).toEqual({ args: ['--effort', 'high'], rule: 'auto' })
+    // The xhigh reply before it is not looked for: auto removed that level.
+    expect(await read(through(AUTO, 'Effort level set to auto'))).toBeNull()
+  })
+
+  it('a /model newer than the last reply names the model, by its args or the picker\'s exact name; another name, none', async () => {
+    expect(await read(through(EFFORT, 'Set model to `Sonnet 5.6` and saved')))
+      .toEqual({ args: ['--effort', 'ultracode', '--model', 'sonnet'], rule: 'command' })
+    const picked = through(PICKER, 'with `medium` effort')
+    expect(await read(picked)).toEqual({ args: ['--effort', 'medium', '--model', 'claude-sonnet-5-6'], rule: 'command' })
+    const other = edited(picked, (r) => textOf(r).includes('with `medium` effort'), (r) => {
+      r.message.content = r.message.content.replace('`Sonnet 5.6`', '`Sonnet 5.6 Turbo`')
+    })
+    expect(await read(other)).toEqual({ args: ['--effort', 'medium'], rule: 'command' })
+    const shaped = edited(through(S1, 'Set model to `Sonnet 5.6`'), (r) => textOf(r).includes('Sonnet'), (r) => {
+      r.message.content = r.message.content.replace('`Sonnet 5.6`', '`a$b`')
+    })
+    const typed = edited(shaped, (r) => textOf(r).includes('<command-args>sonnet'), (r) => {
+      r.message.content = r.message.content.replace('<command-args>sonnet', '<command-args>a$b')
+    })
+    expect(await read(typed)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  it('a /model older than the last reply names none', async () => {
+    expect(await read(S1)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    // `/model haiku`, then a reply on haiku: Claude Code keeps the reply's model.
+    expect((await read(through(EFFORT, 'Made-up prompt (t6).')))?.args).not.toContain('--model')
+  })
+
+  it('with no effort record, most of the last 5 replies, leaving out an ultrathink and a skill turn, a tie to the newer', async () => {
+    expect(await read(S2)).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    // The newest 5: high, medium, medium, low, low. Six would make it low.
+    expect(await read(linked(turn('low'), turn('low'), turn('low'), turn('medium'), turn('medium'), turn('high'))))
+      .toEqual({ args: ['--effort', 'medium'], rule: 'replies' })
+    expect(await read(linked(turn('high'), turn('max'), turn('high'), turn('max')))).toEqual({ args: ['--effort', 'max'], rule: 'replies' })
+    expect(await read(linked(turn('medium'), turn('medium'), turn('xhigh', { ultrathink: true }), turn('xhigh', { ultrathink: true }),
+      turn('max', { skill: true }), turn('max', { skill: true }), turn('max', { skill: true }), turn('high'))))
+      .toEqual({ args: ['--effort', 'medium'], rule: 'replies' })
+  })
+
+  it('a reply\'s records count once', async () => {
+    expect(await read(linked(turn('high'), turn('high'), turn('max', { records: 3 })))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+  })
+
+  it('no record and no reply: null', async () => {
+    expect(await read(through(UNKNOWN, 'Unknown option: off'))).toBeNull()
+    expect(await read([PROMPT])).toBeNull()
+    expect(await read('')).toBeNull()
+  })
+
+  it('a cleared conversation\'s new file before its first reply: null', async () => {
+    expect(await read(through(CLEAR, 'Made-up prompt (c1).'))).toBeNull()
+    // After it: the reply's level, and the /model after that reply.
+    expect(await read(CLEAR)).toEqual({ args: ['--effort', 'max', '--model', 'sonnet'], rule: 'replies' })
+  })
+
+  it('two sessions on one home: each file answers its own level', async () => {
+    expect(await read(S1)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    expect(await read(S2)).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+  })
+
+  it('Cancelled and Unknown option are no record: it reads further back', async () => {
+    // S2's newest record is a cancelled /effort.
+    expect(await read(S2)).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    const unknown = through(UNKNOWN, 'Unknown option: off').filter((r) => r.type === 'user')
+    expect(await read(linked(through(EFFORT, 'Set effort level to xhigh'), again(unknown))))
+      .toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  it('ignores a prompt or tool result that holds the command\'s words', async () => {
+    const words = MAX_TRIPLE.map(textOf)
+    const pasted = { ...PROMPT, uuid: fresh(), promptId: fresh(), message: { ...PROMPT.message, content: words[2] } }
+    const whole = { ...PROMPT, uuid: fresh(), promptId: fresh(), message: { ...PROMPT.message, content: words.join('\n') } }
+    const result = EFFORT.find((r) => Array.isArray(r.message?.content) && r.message.content[0]?.type === 'tool_result')!
+    const tool = { ...structuredClone(result), uuid: fresh(),
+      message: { ...result.message, content: [{ ...result.message.content[0], content: [{ type: 'text', text: words.join('\n') }] }] } }
+    expect(await read(linked(S2, [pasted]))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    expect(await read(linked(S2, [whole]))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    expect(await read(linked(S2, [tool]))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+    // Linked as Claude Code links a command's output, but of another prompt.
+    const other = linked(S2, again(MAX_TRIPLE, (r) => { if (textOf(r).startsWith('<local-command-stdout>')) r.promptId = fresh() }))
+    expect(await read(other)).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+  })
+
+  it('ignores a sidechain\'s records', async () => {
+    const side = again(MAX_TRIPLE, (r) => { r.isSidechain = true })
+    expect(await read(linked(S2, SUBAGENT, side))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+  })
+
+  it('passes over a half-written last line', async () => {
+    const half = JSON.stringify(again(MAX_TRIPLE)[2]).slice(0, -40)
+    expect(await read(S1.map((r) => JSON.stringify(r)).join('\n') + '\n' + half)).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+    // And Windows' line ends.
+    expect(await read(S1.map((r) => JSON.stringify(r)).join('\r\n') + '\r\n')).toEqual({ args: ['--effort', 'xhigh'], rule: 'command' })
+  })
+
+  it('answers nothing when the file was replaced or shrank under the walk', async () => {
+    const ask = askOf(S1)
+    const until = Date.now() + 10_000
+    expect(await claudeRestartArgs(ask, until, async () => false)).toBeNull()
+    expect(await claudeRestartArgs(ask, until, async () => { throw boundaryChanged() })).toBeNull()
+    const other = join(dir!, 'other.jsonl')
+    writeFileSync(other, S1.map((r) => JSON.stringify(r)).join('\n') + '\n')
+    const replaced: typeof scanRecordsBackward = (path, ...rest) => { renameSync(other, path); return scanRecordsBackward(path, ...rest) }
+    expect(await claudeRestartArgs(ask, until, replaced)).toBeNull()
+    const shrunk: typeof scanRecordsBackward = (path, ...rest) => { truncateSync(path, 100); return scanRecordsBackward(path, ...rest) }
+    expect(await claudeRestartArgs(askOf(S1), until, shrunk)).toBeNull()
+    // A file not there, or not a file.
+    expect(await claudeRestartArgs({ ...ask, transcriptPath: join(dir!, 'gone.jsonl') }, until)).toBeNull()
+    expect(await claudeRestartArgs({ ...ask, transcriptPath: dir! }, until)).toBeNull()
+  })
+
+  it('reads only the newest 256 MiB', async () => {
+    const ask = askOf(S2)
+    const size = READ_BYTES + 4 * 1024 * 1024
+    truncateSync(ask.transcriptPath, size)
+    const line = (r: Rec) => Buffer.from(JSON.stringify(r))
+    const [caveat, command, output] = again(MAX_TRIPLE)
+    output.parentUuid = command.uuid
+    let walked: { end: number; max?: number } | undefined
+    const walk: typeof scanRecordsBackward = async (_path, end, visit, max) => {
+      walked = { end, max }
+      const records: Array<[Rec, number]> = [[REPLY, size - 100], [PROMPT, size - 200], [output, size - READ_BYTES - 10],
+        [command, size - READ_BYTES - 20], [caveat, size - READ_BYTES - 30]]
+      for (const [r, offset] of records) if (visit(line({ ...r, effort: r === REPLY ? 'low' : r.effort }), offset)) return true
+      return true
+    }
+    expect(await claudeRestartArgs(ask, Date.now() + 10_000, walk)).toEqual({ args: ['--effort', 'low'], rule: 'replies' })
+    expect(walked).toEqual({ end: size, max: RECORD_BYTES })
+  })
+
+  it('passes over a record over 1 MiB unread', async () => {
+    const big = again(MAX_TRIPLE, (r) => {
+      if (textOf(r).startsWith('<local-command-stdout>')) r.message.content = r.message.content.replace('Maximum', 'x'.repeat(RECORD_BYTES))
+    })
+    expect(await read(linked(S2, big))).toEqual({ args: ['--effort', 'high'], rule: 'replies' })
+  })
+
+  it('stops at its time and answers null', async () => {
+    expect(await claudeRestartArgs(askOf(S1), Date.now() - 1)).toBeNull()
+    let now = 1_000
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const walk: typeof scanRecordsBackward = async (path, end, visit, ...rest) =>
+      scanRecordsBackward(path, end, (record, offset) => { now += 1_000; return visit(record, offset) }, ...rest)
+    expect(await claudeRestartArgs(askOf(S1), 5_000, walk)).toBeNull()
+  })
+
+  it('never parses an api-request-blob line', async () => {
+    const parse = vi.spyOn(JSON, 'parse')
+    expect(await read(EFFORT)).toEqual({ args: ['--effort', 'max'], rule: 'command' })
+    const parsed = parse.mock.calls.map(([text]) => String(text))
+    expect(parsed.length).toBeGreaterThan(0)
+    expect(parsed.filter((text) => text.startsWith('{"type":"api-request'))).toEqual([])
+  })
+})
+
+describe.runIf(process.env.RUN_PERF === '1')('the walk\'s time, warm (#6038)', () => {
+  /** A file of [bytes] from the kit's records with every command left out: no record, so the walk goes all the way. */
+  const filler = (bytes: number): string => {
+    const block = EFFORT.filter((r) => !textOf(r).startsWith('<')).map((r) => JSON.stringify(r)).join('\n') + '\n'
+    return block.repeat(Math.ceil(bytes / Buffer.byteLength(block))).slice(0, bytes).replace(/[^\n]*$/, '')
+  }
+  const time = async (paths: string[]): Promise<number> => {
+    const start = performance.now()
+    await Promise.all(paths.map((path) => claudeRestartArgs({ sessionId: SID, transcriptPath: path, cliVersion: '2.1.357' }, Date.now() + 60_000)))
+    return Math.round(performance.now() - start)
+  }
+
+  it('100 MB, 256 MiB, and four 256 MiB at once', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'claude-restart-perf-'))
+    const small = join(dir, 'small.jsonl'), large = [0, 1, 2, 3].map((n) => join(dir!, `large-${n}.jsonl`))
+    writeFileSync(small, filler(100_000_000))
+    const big = filler(READ_BYTES)
+    for (const path of large) writeFileSync(path, big)
+    await time([small])
+    const numbers = { '100 MB': await time([small]), '256 MiB': await time([large[0]]), 'four 256 MiB': await time(large) }
+    console.log('restart read, warm, ms:', JSON.stringify(numbers))
+  }, 300_000)
+})
