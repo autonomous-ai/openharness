@@ -216,6 +216,8 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
     const next = ({ window }: LabelledLimit): string | null => {
       if (window === 'other' || !on || !isEngine(engine)) return null
       const there = offered.get(engine)!, who = there.find(({ account }) => account.id === on)?.identity, key = who?.state === 'in' ? who.key : null
+      // A Codex account that is none to go to is none to leave either: its conversations are its own still (#5900).
+      if (engine === 'codex' && !who) return null
       const { to } = nextAccount({ key, model: stand!.found.model ?? model }, there, store.cooldowns(now()), now(), store.paused(engine))
       return to && labelOf(to)
     }

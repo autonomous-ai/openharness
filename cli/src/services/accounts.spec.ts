@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -11,6 +11,7 @@ import { createAccountStore } from '../accounts/store.js'
 import type { Account, AccountEngine, AccountState, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { HISTORY_FOLDERS } from '../accounts/claudeHistory.js'
+import { CODEX_HISTORY_FOLDERS } from '../accounts/codexHistory.js'
 import { harnessPath } from '../config/harnessHome.js'
 import { ADDING, isAdded, isAnothers, signInOver } from '../lib/addingAccount.js'
 import type { EngineAccountDeps } from '../lib/engineAccount.js'
@@ -1499,10 +1500,14 @@ describe('an account removed, with agents on it', () => {
   const ROLLOUT = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`
   const codexPlaces = (): string => harnessPath('codex-profiles', home)
   const codexIdOf = (name: string): string => name === 'default' ? idOf('codex default') : profileId('codex', join(codexPlaces(), name))
-  /** A Codex account as this release makes one. */
+  /** A Codex account as this release makes one: its conversations are System default's, by its links (codexHistory.ts). */
   const codexAccount = async (name: string): Promise<string> => {
     const path = join(codexPlaces(), name)
     mkdirSync(path, { recursive: true })
+    for (const part of CODEX_HISTORY_FOLDERS) {
+      mkdirSync(join(home, '.codex', part), { recursive: true })
+      symlinkSync(join(home, '.codex', part), join(path, part), 'junction')
+    }
     await linkCodexProfile(path)
     return path
   }
@@ -1781,7 +1786,9 @@ describe('an account removed, with agents on it', () => {
     service = started({ now: () => clock, rows: async () => all, door: { ...CORE, usage: async () => null,
       signInStands: async () => 'none', endSignIn: async () => { people.work = { state: 'out' } }, toDefault: async (agentId, from) => {
         toDefault.push([agentId, from, null])
-        all = all.map((each) => each.agentId === agentId ? { ...each, claudeHome: null } : each)
+        // As the core does: on System default, in its conversation there.
+        all = all.map((each) => each.agentId === agentId
+          ? { ...each, claudeHome: null, transcriptPath: join(home, '.claude', 'projects', 'p', basename(each.transcriptPath!)) } : each)
         clock += 3 * MINUTE
         return 'done'
       } } })
@@ -1790,18 +1797,17 @@ describe('an account removed, with agents on it', () => {
   })
 
   // Stopped agents never hold an account: one whose conversation can't go is left where it is, and named.
-  it("a stopped one whose conversation can't be copied stays where it is, its record and files untouched, and the account goes", async () => {
+  it("a stopped one whose conversation can't be carried stays where it is, its record and files untouched, and the account goes", async () => {
     const cx = await codexAccount('cx'), transcriptPath = join(cx, ROLLOUT)
-    mkdirSync(dirname(transcriptPath), { recursive: true })
-    writeFileSync(transcriptPath, rollout(CODEX_ID))
-    // System default goes on in another rollout of that conversation already.
-    mkdirSync(dirname(join(home, '.codex', ROLLOUT)), { recursive: true })
-    writeFileSync(join(home, '.codex', ROLLOUT), `${rollout(CODEX_ID)}${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user' } })}\n`)
+    // Its rollout is no file: no switch takes it (copy.ts).
+    mkdirSync(transcriptPath, { recursive: true })
+    writeFileSync(join(transcriptPath, 'part'), rollout(CODEX_ID))
     all.push({ agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: cx, transcriptPath, registeredAt: 1, active: false } as AgentView)
     begin()
     const before = all[0]
-    expect(await remove('cx')).toEqual({ ok: true, stays: [{ agentId: 'codex', why: 'other_copy' }] })
-    expect([toDefault, all, readFileSync(transcriptPath, 'utf8')]).toEqual([[], [before], rollout(CODEX_ID)])
+    expect(await remove('cx')).toEqual({ ok: true, stays: [{ agentId: 'codex', why: 'unsure' }] })
+    // Its file is System default's, by the account's link, which went with the folder.
+    expect([toDefault, all, readFileSync(join(home, '.codex', ROLLOUT, 'part'), 'utf8')]).toEqual([[], [before], rollout(CODEX_ID)])
     expect(await listed()).not.toContain(codexIdOf('cx'))
     expect(logged).toContain('[accounts] codex stopped agents to System default · 0 · 1 stays')
   })
@@ -4525,6 +4531,43 @@ describe('a new agent on an account by its label', () => {
     const service = await named()
     expect(await ask(service, {}, asker)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(asked).toEqual([])
+  })
+})
+
+// One made before #5900 keeps its conversations in its own folder. The service brings them at its start, asking the core's
+// rows whether an agent runs there: one that does could write a conversation as it moves (folders.ts).
+describe('a Codex account an earlier release made, at a start (#5900)', () => {
+  const ROLLOUT = join('sessions', '2026', '12', '22', 'rollout-2026-12-22T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl')
+  /** Its folder as that release left it: made by Harness, linked, and its `sessions` a folder of its own with a rollout. */
+  const earlier = async (): Promise<string> => {
+    const made = join(harnessPath('codex-profiles', home), '1')
+    mkdirSync(dirname(join(made, ROLLOUT)), { recursive: true })
+    writeFileSync(join(made, ROLLOUT), '{"a":1}\n')
+    expect(await linkCodexProfile(made)).not.toHaveProperty('error')
+    return made
+  }
+  const codex = (agentId: string, made: string, active: boolean) => ({ agentId, engine: 'codex', active, codexHome: made }) as AgentView
+  /** A service whose System default is this case's own, never the run's home, and whose core lists [rows]. */
+  const at = (...rows: AgentView[]): Service => started({ rows: async () => rows, env: async () => ({ PATH: '', CODEX_HOME: join(home, '.codex') }) })
+  const history = (): string | undefined => logged.find((line) => line.includes('[accounts] codex history'))
+
+  it("its conversations move into System default's once no agent that runs uses it", async () => {
+    const made = await earlier()
+    at(codex('a1', made, false))
+    await vi.waitFor(() => { expect(history()).toBeDefined() })
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
+    expect(realpathSync(join(made, 'sessions'))).toBe(realpathSync(join(home, '.codex', 'sessions')))
+  })
+
+  it('with an agent that runs there, nothing moves, and the next start brings them once it stopped', async () => {
+    const made = await earlier()
+    at(codex('a1', made, true))
+    await vi.waitFor(() => { expect(history()).toContain('in use') })
+    expect([lstatSync(join(made, 'sessions')).isSymbolicLink(), existsSync(join(home, '.codex', ROLLOUT))]).toEqual([false, false])
+    logged = []
+    at(codex('a1', made, false))
+    await vi.waitFor(() => { expect(history()).toBeDefined() })
+    expect(readFileSync(join(home, '.codex', ROLLOUT), 'utf8')).toBe('{"a":1}\n')
   })
 })
 

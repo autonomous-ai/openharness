@@ -133,7 +133,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const store = createAccountStore(core.dataDir, { now, home, env: () => env().catch(() => process.env) })
   const lists = createProfileLists({ own: ownAccount, accountHomes: store.homes, linkByHand: (path, write) => folders.linkByHand(path, write) })
   const folders = createFolders({
-    store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, home,
+    store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, rows: async () => eachOnce(await rows()), home,
     addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
     removeEnded: (engine, end) => { core.count?.(`account_remove_${engine}_${end}`) }, statusEndedByHarness,
   })

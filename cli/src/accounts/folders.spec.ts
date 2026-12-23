@@ -13,6 +13,7 @@ import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
 import { linkClaudeProfile, unlinkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
+import { CODEX_HISTORY_FOLDERS } from './codexHistory.js'
 import { linkCodexProfile, unlinkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
@@ -81,10 +82,10 @@ beforeEach(() => {
     logins.push(login)
     return login
   }, undefined, undefined, () => {}, () => {}, () => {})
-  // The history step's own line is claudeHistory.spec's.
+  // The history steps' own lines are claudeHistory.spec's and codexHistory.spec's.
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => {
     const said = line.map(String).join(' ')
-    if (!said.startsWith('[accounts] claude history ·')) logged.push(said)
+    if (!/^\[accounts\] (?:claude|codex) history ·/.test(said)) logged.push(said)
   })
 })
 
@@ -140,7 +141,7 @@ const identities = () => createIdentities({
 /** The service as it starts, or starts again. */
 const folders = (over: Partial<FoldersDeps> = {}) => createFolders({
   store, dataDir: data, home, env: async () => launch, identities: identities(), door: { endSignIn, signInStands }, lists: { link, unlink },
-  shellAnswers: async () => true,
+  shellAnswers: async () => true, rows: async () => [],
   start: (asked) => { started.push(asked); const run = startEngine(asked); ran.push(run); return run },
   ...over,
 })
@@ -386,6 +387,22 @@ describe('at a start', () => {
     expect(readdirSync(join(project(source), 'memory')).sort()).toEqual(['since.md', 'user.md'])
     expect(readFileSync(join(project(source), 'a-conversation.jsonl'), 'utf8')).toBe('{"uuid":"1"}\n')
     expect(realpathSync(join(account.home, 'projects'))).toBe(realpathSync(join(source, 'projects')))
+  }, SLOW)
+
+  // One made before #5900 keeps its conversations in its own folder: they move once no agent runs on it.
+  it("a Codex account's conversations join System default's once no agent that runs uses it", async () => {
+    const rollout = 'sessions/2026/12/22/rollout-2026-12-22T10-00-00-019b0000-0000-7000-8000-000000000001.jsonl'
+    const account = await made('codex')
+    // As an earlier release left it: its own folder, not a link.
+    rmSync(join(account.home, 'sessions'))
+    mkdirSync(dirname(join(account.home, rollout)), { recursive: true })
+    writeFileSync(join(account.home, rollout), '{"a":1}\n')
+    const running = row({ engine: 'codex', agentId: 'running', active: true, codexHome: account.home })
+    await folders({ rows: async () => [running] }).setUpAll()
+    expect(lstatSync(join(account.home, 'sessions')).isSymbolicLink()).toBe(false)
+    await folders({ rows: async () => [{ ...running, active: false }] }).setUpAll()
+    expect(readFileSync(join(home, '.codex', rollout), 'utf8')).toBe('{"a":1}\n')
+    expect(realpathSync(join(account.home, 'sessions'))).toBe(realpathSync(join(home, '.codex', 'sessions')))
   }, SLOW)
 
   // The step begins with its look at the history: a Remove that came then went on as if no setup came, and the setup wrote
@@ -1618,14 +1635,14 @@ describe('a folder made that nobody signed in to, taken away', () => {
     const before = readdirSync(theirs, { recursive: true }).sort()
     const account = await adding(engine)
     expect(readFileSync(join(account.home, 'skills', 'linked', 'mine.md'), 'utf8')).toBe('Mine.')
-    // Claude Code's is System default's own skills folder, linked whole (#5844).
-    expect(lstatSync(join(account.home, 'skills')).isSymbolicLink()).toBe(engine === 'claude')
+    // System default's own skills folder, linked whole (#5844, #5900).
+    expect(lstatSync(join(account.home, 'skills')).isSymbolicLink()).toBe(true)
     expect(existsSync(setupRecord(account))).toBe(true)
     await take(account)
     expect([there(engine), added(engine), existsSync(setupRecord(account))]).toEqual([[], [], false])
     expect(readFileSync(join(mine, 'mine.md'), 'utf8')).toBe('Mine.')
-    // What linking the history makes there (claudeHistory.ts) is empty, and nothing else changed.
-    const history = new Set([...HISTORY_FOLDERS, 'history.jsonl'])
+    // What linking the history makes there (claudeHistory.ts, codexHistory.ts) is empty, and nothing else changed.
+    const history = new Set<string>(engine === 'claude' ? [...HISTORY_FOLDERS, 'history.jsonl'] : CODEX_HISTORY_FOLDERS)
     expect(readdirSync(theirs, { recursive: true, encoding: 'utf8' }).filter((path) => !history.has(path)).sort()).toEqual(before)
     await store.look()
     expect([added(engine), newStore().list(engine).length]).toEqual([[], 1])
@@ -1983,6 +2000,24 @@ describe('an account removed', () => {
         expect(await folders().remove(account.id, async () => rows, STAYS)).toEqual({ error: 'IN_USE', agents: ['running', 'stopped'] })
         expect([started, ended, signedIn(account.home), added('claude').length]).toEqual([[], [], true, 1])
       })
+
+    // Its conversation's file is System default's, by the link: the home its path names is the one it runs in (#5900).
+    it.each(ENGINES)('%s: by the home its conversation\'s path names, where that conversation is System default\'s', async (engine) => {
+      const account = await made(engine)
+      const [folder, file] = engine === 'codex' ? ['sessions', 'sessions/2026/12/22/r.jsonl'] : ['projects', 'projects/p/s.jsonl']
+      mkdirSync(join(root, 'shared', folder), { recursive: true })
+      rmSync(join(account.home, folder), { recursive: true, force: true })
+      symlinkSync(join(root, 'shared', folder), join(account.home, folder), 'junction')
+      mkdirSync(dirname(join(account.home, file)), { recursive: true })
+      writeFileSync(join(account.home, file), '{}')
+      const rows = [row({ engine, agentId: 'running', active: true, transcriptPath: join(account.home, file) })]
+      expect(await folders().remove(account.id, async () => rows, STAYS)).toEqual({ error: 'IN_USE', agents: ['running'] })
+    })
+
+    it.each(ENGINES)('%s: one that runs and says no home at all may be on it', async (engine) => {
+      const account = await made(engine)
+      expect(await folders().remove(account.id, async () => [row({ engine, agentId: 'running', active: true })], STAYS)).toEqual({ error: 'IN_USE', agents: ['running'] })
+    })
 
     // The accounts service moves them to System default first (services/accounts.ts, #5895).
     it('they are taken off it first, and those still on it then hold it', async () => {
