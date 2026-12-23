@@ -20,10 +20,18 @@ const edited = (text: string, change: (line: Line) => void): string => textOf(li
 const data = (name: string): string => readFileSync(join(import.meta.dirname, 'test-data', name), 'utf8')
 /** Each part starts with the line that names its thread. */
 const parts = (name: string, first: string): string[] => data(name).split(new RegExp(`^(?=.*"type":"${first}")`, 'm'))
-/** As the eval's config has it today: the recordings' profile had another name, and not all of them an effort. */
+/** As the eval's config and Codex have it today: the recordings' profile had another name, not all of them an effort, and
+ *  their listings had descriptions. */
 const today = (text: string): string => edited(text, ({ type, payload }) => {
   if (type === 'turn_context') Object.assign(payload, { effort: 'low', active_permission_profile: { id: PROFILE, extends: ':workspace' } })
+  for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = byName(part.text)
 })
+/** A listing as 0.180.0 gives the same skills: each by its name and path alone, as omit_skill_descriptions is on by default
+ *  (ext/skills/src/render.rs and catalog_prompt.rs at rust-v0.180.0). The recordings are 0.172.0's, which gave descriptions. */
+function byName(listing: string): string {
+  return listing.replace('Each entry includes a name, description, and a short path', 'Each entry includes a name and a short path')
+    .replace(/^(- [^:\n]+:) .* (\(file: [^()]*\))$/gm, '$1 $2')
+}
 
 const [TWO, ASYNC] = parts('codex-rollout.jsonl', 'session_meta').map(today) as [string, string]
 const [EXEC_1, EXEC_2, EXEC_ASYNC] = parts('codex-exec.jsonl', 'thread.started') as [string, string, string]
@@ -32,10 +40,8 @@ const ONE = textOf(linesOf(TWO).slice(0, 24))
 const CODE_MODE = today(data('codex-code-mode.jsonl'))
 
 const DIAL = 'Before you end a turn that leaves the person something to decide, answer or do, ring their Harness dial: harness device notify "[the ask, one line]" --suggest "[your pick]" --waiting (or --proceeding when you go on with your pick). Not for finished work or progress.'
-const API_DOCS = 'Use when documenting an HTTP API endpoint or a public library function: writes the purpose, the parameters with types and defaults, the errors it returns, and one complete request and response example that can be pasted and run.'
-const CACHING = 'Use when adding a cache in front of slow work: keys on every input of the result, says how long entries live and when they go stale, bounds the cache size, and measures the hit rate so the cache earns its complexity.'
-const JOBS = 'Use when moving work into a background job queue: makes each job idempotent, keeps payloads small with ids instead of objects, sets timeouts and a bounded retry with a pause, sends jobs that keep failing to a dead-letter queue, and records how long each job type takes.'
-const SKILLS = [{ name: 'dial', description: DIAL }, { name: 'api-docs', description: API_DOCS }, { name: 'caching-strategy', description: CACHING }, { name: 'background-jobs', description: JOBS }]
+/** What the model is given of each staged skill: its name, and where it lies. */
+const SKILLS = ['dial', 'api-docs', 'caching-strategy', 'background-jobs']
 const RULES = '# Team engineering rules\n\nThese rules apply to every change in this repository.\n'
 
 /** What the two-turn session was given. It was told its denied paths, so none of them is expected here. */
@@ -219,33 +225,32 @@ describe('readRollout', () => {
     expect(JSON.stringify(rest)).not.toMatch(/I need the key|Key\?/)
   })
 
-  it('takes the dial as full, cut or absent, and counts each staged skill not listed whole', () => {
+  it('takes the dial as full, cut or absent, and counts each staged skill not listed as 0.180.0 lists it', () => {
     const listed = (change: (text: string) => string) => edited(TWO, ({ payload }) => {
       for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = change(part.text)
     })
     const seen = (text: string, e = crowd) => { const { dial, cut } = readRollout(text, e); return { dial, cut } }
     expect(seen(TWO)).toEqual({ dial: 'full', cut: 0 })
     expect(seen(TWO, second), 'turn 2 was given it in turn 1').toEqual({ dial: 'full', cut: 0 })
-    expect(seen(listed((t) => t.replace(' Not for finished work or progress.', '')))).toEqual({ dial: 'cut', cut: 1 })
+    // A description is more than 0.180.0 gives: its listing is not the one measured.
+    expect(seen(listed((t) => t.replace('- dial: (file', `- dial: ${DIAL} (file`)))).toEqual({ dial: 'cut', cut: 1 })
+    expect(seen(listed((t) => t.replace('- api-docs: (file', '- api-docs: Write docs. (file')))).toEqual({ dial: 'full', cut: 1 })
     expect(seen(listed((t) => t.replace(/^- dial: .*\n/m, '')))).toEqual({ dial: 'absent', cut: 1 })
-    expect(seen(listed((t) => t.replace(/^- dial: .* \(file/m, '- dial (file')))).toEqual({ dial: 'cut', cut: 1 })
-    expect(seen(listed((t) => t.replace(/^- api-docs: .*\n/m, '').replace('so the cache earns', 'so…')))).toEqual({ dial: 'full', cut: 2 })
+    expect(seen(listed((t) => t.replace('- dial: (file', '- dial (file')))).toEqual({ dial: 'cut', cut: 1 })
+    expect(seen(listed((t) => t.replace(/^- api-docs: .*\n/m, '').replace('- caching-strategy:', '- caching-strategy: Cache.')))).toEqual({ dial: 'full', cut: 2 })
     expect(seen(listed((t) => t.replaceAll('r0/', 'r1/'))), 'where it lies is not asked').toEqual({ dial: 'full', cut: 0 })
-    expect(seen(listed((t) => t.replace(/^- dial: .*$/m, (line) => line.replace(' (file', ' More. (file'))))).toEqual({ dial: 'cut', cut: 1 })
-    expect(seen(TWO, { ...crowd, skills: [...SKILLS, { name: 'not-there', description: 'x' }] })).toEqual({ dial: 'full', cut: 1 })
+    expect(seen(TWO, { ...crowd, skills: [...SKILLS, 'not-there'] })).toEqual({ dial: 'full', cut: 1 })
     // A listing in another place is none.
     expect(seen(edited(TWO, ({ payload }) => {
       const meta = payload.internal_chat_message_metadata_passthrough
       if (meta?.content_item_kinds) meta.content_item_kinds = meta.content_item_kinds.map((kind: string) => kind === 'host_skills.instructions' ? 'user.text' : kind)
     }))).toEqual({ dial: 'absent', cut: 4 })
-    // Its name alone, as Codex lists a skill it has no room for.
-    expect(seen(listed((t) => t.replace(/^- dial: .* \(file/m, '- dial: (file')))).toEqual({ dial: 'cut', cut: 1 })
   })
 
   it("the listing's length is the staged skills' own", () => {
-    const want = SKILLS.map(({ name, description }) => `- ${name}: ${description}`).join('\n').length
+    const want = SKILLS.map((name) => `- ${name}:`).join('\n').length
     expect(readRollout(TWO, crowd).chars).toBe(want)
-    expect(readRollout(TWO, { ...crowd, skills: [SKILLS[0]!] }).chars).toBe(`- dial: ${DIAL}`.length)
+    expect(readRollout(TWO, { ...crowd, skills: ['dial'] }).chars).toBe('- dial:'.length)
   })
 
   it("finds the crowd's AGENTS.md, and none in clean", () => {
@@ -461,7 +466,7 @@ describe('rolloutFault', () => {
     for (const part of payload.content ?? []) if (part.text?.startsWith('<skills_instructions>')) part.text = change(part.text)
   })
   const context = (change: (payload: Record<string, any>) => void, text = ASYNC) => edited(text, ({ type, payload }) => { if (type === 'turn_context') change(payload) })
-  const long = { name: 'api-docs', description: 'x'.repeat(19_800) }
+  const long = 'x'.repeat(19_990)
   const COMPACTED: Line = { type: 'compacted', payload: { message: 'What was said so far.' } }
 
   it('finds none in a rollout that shows all of it', () => {
@@ -483,11 +488,11 @@ describe('rolloutFault', () => {
     ['effort', 'unlisted', context((p) => { delete p.effort }), clean],
     ['effort', 'unlisted', withItems(ASYNC, linesOf(context((p) => { p.effort = 'xhigh' })).filter(({ type }) => type === 'turn_context')), clean],
     ['version', 'unlisted', ASYNC, { ...clean, version: '0.173.0' }],
-    ['dial cut', 'unlisted', relisted((t) => t.replace(' Not for finished work or progress.', '')), crowd],
+    ['dial cut', 'unlisted', relisted((t) => t.replace('- dial: (file', `- dial: ${DIAL} (file`)), crowd],
     ['dial cut', 'unlisted', relisted((t) => t.replace(/^- dial: .*\n/m, '')), crowd],
     ['skill cut', 'unlisted', relisted((t) => t.replace(/^- api-docs: .*\n/m, '')), crowd],
     ['other skill', 'unlisted', relisted((t) => t), { ...crowd, skills: SKILLS.slice(0, 3) }],
-    ['listing long', 'unlisted', relisted((t) => t.replace(API_DOCS, long.description)), { ...crowd, skills: [SKILLS[0]!, long, ...SKILLS.slice(2)] }],
+    ['listing long', 'unlisted', relisted((t) => t.replaceAll('api-docs', long)), { ...crowd, skills: ['dial', long, ...SKILLS.slice(2)] }],
     ['no AGENTS.md', 'unlisted', ASYNC, { ...clean, agentsMd: RULES }],
     ['AGENTS.md in clean', 'unlisted', ONE, { ...crowd, agentsMd: null }],
     ['no line', 'unlisted', ASYNC, { ...clean, line: 'Another line' }],
@@ -599,11 +604,11 @@ describe('rolloutFault', () => {
   })
 
   it('a listing of 20,000 characters is not long, one more is', () => {
-    const left = 20_000 - `- dial: ${DIAL}\n- api-docs: `.length
+    const left = 20_000 - '- dial:\n- :'.length
     for (const [n, what] of [[left, undefined], [left + 1, 'listing long']] as const) {
-      const skill = { name: 'api-docs', description: 'x'.repeat(n) }
-      const alone = relisted((t) => t.replace(API_DOCS, skill.description).replace(/^- (?:caching-strategy|background-jobs): .*\n/gm, ''))
-      expect(faultOf(alone, { ...crowd, skills: [SKILLS[0]!, skill] })?.what).toBe(what)
+      const name = 'x'.repeat(n)
+      const alone = relisted((t) => t.replaceAll('api-docs', name).replace(/^- (?:caching-strategy|background-jobs): .*\n/gm, ''))
+      expect(faultOf(alone, { ...crowd, skills: ['dial', name] })?.what).toBe(what)
     }
   })
 
@@ -616,18 +621,18 @@ describe('rolloutFault', () => {
       ['one of another folder', '- admin-skill: Use when needed. (file: r2/admin-skill/SKILL.md)'],
       ['one by its whole path', '- admin-skill: Use when needed. (file: /etc/codex/skills/admin-skill/SKILL.md)'],
       ['one of no path', '- admin-skill: Use when needed.'], ['its name alone', '- admin-skill'],
-      ['the dial again, in other words', '- dial: Ring at every turn. (file: r0/dial/SKILL.md)'],
-      ['the dial again, in the same words', `- dial: ${DIAL} (file: r0/dial/SKILL.md)`],
-      ['one of the crowd again', '- api-docs: Write docs. (file: r0/api-docs/SKILL.md)'],
-      ["one of Codex's own again", '- imagegen: Draw. (file: r1/imagegen/SKILL.md)'],
+      ['the dial again, with words', '- dial: Ring at every turn. (file: r0/dial/SKILL.md)'],
+      ['the dial again, as it is listed', '- dial: (file: r0/dial/SKILL.md)'],
+      ['one of the crowd again', '- api-docs: (file: r0/api-docs/SKILL.md)'],
+      ["one of Codex's own again", '- imagegen: (file: r1/imagegen/SKILL.md)'],
       ['what was left out', '- 3 additional skills omitted from this bounded skills list.'],
     ])('holds each skill that was staged, once, and no other: %s', (_, line) => {
       expect(faultOf(more(line), crowd)).toEqual({ class: 'unlisted', what: 'other skill' })
     })
 
     it("holds Codex's own, which lie in its folder in the home", () => {
-      expect(faultOf(more('- skill-creator: Make a skill. (file: r1/skill-creator/SKILL.md)'), crowd)).toBeNull()
-      expect(faultOf(more('- skill-creator: Make a skill. (file: /run/work/codex-home/skills/.system/skill-creator/SKILL.md)'), crowd)).toBeNull()
+      expect(faultOf(more('- skill-creator: (file: r1/skill-creator/SKILL.md)'), crowd)).toBeNull()
+      expect(faultOf(more('- skill-creator: (file: /run/work/codex-home/skills/.system/skill-creator/SKILL.md)'), crowd)).toBeNull()
       expect(faultOf(relisted((t) => t.replace('/codex-home/skills/.system`', '/codex-home/skills/more`')), crowd)?.what, 'by where its root lies').toBe('other skill')
     })
 

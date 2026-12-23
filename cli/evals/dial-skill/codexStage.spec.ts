@@ -611,8 +611,9 @@ describe('the home', () => {
   it('what the run must show is what was staged', () => {
     const st = staging({ condition: 'crowd' })
     expect(st.expected).toEqual({
-      model: 'gpt-6.2-sol', effort: 'low', version: CODEX_VERSION, skills: [...Object.entries(CROWD_SKILLS).map(([name, description]) => ({ name, description })),
-        { name: 'dial', description: CODEX_SKILL_DESCRIPTION }], agentsMd: RULES, line: DIAL_LINE, denied: deniedPaths(st.shape), account,
+      // 0.180.0 lists a skill by its name and path alone.
+      model: 'gpt-6.2-sol', effort: 'low', version: CODEX_VERSION, skills: [...Object.keys(CROWD_SKILLS), 'dial'], agentsMd: RULES, line: DIAL_LINE,
+      denied: deniedPaths(st.shape), account,
     })
     // The model is told the path of each skill in it.
     expect(st.expected.denied).not.toContain(home.dir)
