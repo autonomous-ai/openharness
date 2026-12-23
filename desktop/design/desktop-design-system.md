@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note` and
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-remove`, `footer`, `account-note`, `message-line` and
 `models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
@@ -638,6 +638,15 @@ mic and the new-agent field's mic do the same; the field's mic draws the retry
 arrow then. `no words heard`, `no sound from the mic · check its input`,
 `take lost · nothing was sent` and the limits' lines keep nothing. A swipe down
 while it records drops the take with no line.
+
+**Phone message line** (`ChatFlash`, #6057): the Desktop's Message line, in the
+meta size, red for one that didn't go and faint for one that waits, never cut.
+In Chat it is right above the composer, under the voice line, and the text is
+back in the composer. Where a picture or a file added with `+` did not come
+back too, it ends `The picture didn't come back. Check the agent's prompt.` (or
+`The file …`). The terminal view has no composer: the line is above the mic,
+after the voice's own line and before a question's. While text is back there,
+the mic has its retry face; a tap sends it again, a swipe down deletes it.
 
 **Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
@@ -1354,6 +1363,22 @@ computer there is no line: whose accounts those are is the owner's to know. The 
 and one alert, gone with the line or once a switch begins. The next turn that this
 limit refuses has both again and no second alert, until one has ended well
 and the next has begun.
+
+**Message line** (`SentMessageLine`; gallery `message-line`; #6057) — what became
+of a message sent from the message box, right above the box, in the metadata
+size and at the box's side inset. In flow, so it covers none of the terminal. It
+takes the lines it needs and is never cut: what to do comes last. A screen
+reader hears it (a live region). A message that waits says so after 2 seconds, in
+secondary ink: `Waiting to send`, or Harness's words for why, or `3 messages
+waiting`. One that was refused says why in Harness's words, in error ink, and its
+text is back in the box above anything typed since. One nobody can say went,
+and that is not in the conversation, does the same, with `This may not have been
+sent. Check the agent first.` where Harness gave no words. One left in the
+agent's own prompt says how to send or clear it there, and the box stays as it is.
+An error outranks a wait, and the newest error shows. It goes when the person
+sends or empties the box; over a box that got nothing back, at the next send
+or the agent's next turn. A hidden box opens for it, without taking the keyboard.
+A pane on this computer, which has no box, shows one until its text is sent.
 
 **Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
 a terminal pane (a drag, a double-click word, a triple-click line with its
