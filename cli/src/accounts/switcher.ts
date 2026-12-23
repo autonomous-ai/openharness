@@ -280,7 +280,8 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The agent ended, or so it seems while the core starts again. What its row said goes, and a switch that nothing was closed
    *  for, but not one that waits for it, as the person picked that by name. */
   gone(agentId: string): void
-  /** The agent runs, or another thing of it changed: a switch that wasn't gone on with as the core didn't know it yet, is now. */
+  /** The agent runs, or another thing of it changed: a switch that wasn't gone on with as the core didn't know it yet, is now,
+   *  and so is the row of one that waits for a sign-in (#6030). */
   back(row: AgentView): void
   /** The agents on their way to that account, but for one picked by name whose agent doesn't run. */
   goingTo(id: string): string[]
@@ -290,8 +291,8 @@ export function createSwitcher(deps: SwitchDeps): {
    *  when the accounts can't be read. */
   next(engine: AccountEngine, from: Whose): Promise<ReturnType<typeof nextAccount>>
   /** A turn of that agent ended, in an [error] or not. One that waits for it goes on. The first one after a switch says whether
-   *  the lab took the conversation. */
-  turnEnded(row: AgentView, error: boolean): void
+   *  the lab took the conversation. [error] null: its conversation couldn't be read, which shows nothing of its login. */
+  turnEnded(row: AgentView, error: boolean | null): void
   /** The agent came to rest with no turn that ended, as when the person answered a question: one that waits is looked at again. */
   rests(agentId: string): void
   /** The account [id]'s login works here again, as it was signed in to through Harness or another login is there now (#6030). */
@@ -1481,6 +1482,8 @@ export function createSwitcher(deps: SwitchDeps): {
       job?.lands?.()
       if (job?.away) wake(job)
       if (record) takeUp(record, row)
+      // The core finds its agents again after a restart one by one, later than the resume.
+      else if (!job) void standing([row]).catch((error: unknown) => { log(`[accounts] claude agent not looked at · ${errorKind(error)}`) })
     },
     cancel,
     gone(agentId) {
@@ -1502,7 +1505,7 @@ export function createSwitcher(deps: SwitchDeps): {
         if (job.spoke) job.erred = error ? row : undefined
         return wake(job)
       }
-      if (!error && store.needsSignIn(row.engine as AccountEngine).size) {
+      if (error === false && store.needsSignIn(row.engine as AccountEngine).size) {
         void worked(row).catch((failed: unknown) => { log(`[accounts] ${row.engine} mark not looked at · ${errorKind(failed)}`) })
       }
       if (!was) return

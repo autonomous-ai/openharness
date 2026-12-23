@@ -1917,6 +1917,69 @@ describe('an account whose login no longer works here (#6030)', () => {
     await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
   })
 
+  // Signed in to outside Harness, as by `claude auth login`.
+  it.each([['the same login', Y], ['another login', W]])('reads signed in, its mark gone, as a read after one that said signed out finds %s', async (_, key) => {
+    await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
+    people.spare = { state: 'out' }
+    const service = started()
+    expect((await spare(service, { refresh: idOf('spare') })).state).toBe('out')
+    people.spare = signedIn(key)
+    await spare(service, { refresh: idOf('spare') })
+    await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
+    expect((await spare(service)).state).toBe('in')
+  })
+
+  // As after a /login in its pane: the turn that works of an agent there, one Harness never switched too, is heard, and only
+  // while the account is marked.
+  it('follows the turns of the agents on it, one never switched too, while it is marked', async () => {
+    const session = '00000000-0000-4000-8000-000000000009', path = join(places(), 'spare', 'projects', 'p', `${session}.jsonl`)
+    mkdirSync(dirname(path), { recursive: true })
+    const line = (type: string, content: unknown) => `${JSON.stringify({ type, isSidechain: false, timestamp: new Date().toISOString(), message: { role: type, content } })}\n`
+    writeFileSync(path, line('user', 'go on'))
+    const two = { agentId: 'two', engine: 'claude', sessionId: session, claudeHome: join(places(), 'spare'), transcriptPath: path,
+      model: null, registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
+    await kept().loginExpired('claude', idOf('spare'), 'agent-9', null)
+    // With nobody to follow, the line closes.
+    let closed = 0
+    const service = started({ rows: async () => [two], local: async () => ({ machineId: 'here', request: vi.fn(), close: () => { closed++ }, watch: async (agentIds, heard) => {
+      turns = { agentIds, end: (agentId) => { heard(agentId, { type: 'turn_ended', payload: {} }) }, answered: noneFollows }
+      return true
+    } }) })
+    service.tell({ kind: 'running', session: two })
+    await vi.waitFor(() => { expect(turns.agentIds).toEqual(['two']) })
+    appendFileSync(path, line('assistant', [{ type: 'text', text: 'Done.' }]))
+    turns.end('two')
+    await vi.waitFor(() => { expect([...kept().needsSignIn('claude')]).toEqual([]) })
+    await vi.waitFor(() => { expect(closed).toBe(1) })
+  })
+
+  // With no mark, or another account's, nobody more than today: no agent of this case was switched, so none.
+  it.each([['no account', null], ['another account', 'work']])('follows no agent on an account that isn\'t marked, with %s marked', async (_, other) => {
+    const session = '00000000-0000-4000-8000-000000000009', path = join(places(), 'spare', 'projects', 'p', `${session}.jsonl`)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, '')
+    const two = { agentId: 'two', engine: 'claude', sessionId: session, claudeHome: join(places(), 'spare'), transcriptPath: path,
+      model: null, registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
+    if (other) await kept().loginExpired('claude', idOf(other), 'agent-9', null)
+    const service = started({ rows: async () => [two] })
+    service.tell({ kind: 'running', session: two })
+    await list(service)
+    await settled()
+    expect(turns.agentIds).toEqual([])
+  })
+
+  it('keeps the mark as a turn there ends whose conversation can\'t be read', async () => {
+    const two = { agentId: 'two', engine: 'claude', sessionId: '00000000-0000-4000-8000-000000000009', claudeHome: join(places(), 'spare'),
+      transcriptPath: null, model: null, registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
+    await kept().loginExpired('claude', idOf('spare'), 'agent-9', null)
+    const service = started({ rows: async () => [two] })
+    service.tell({ kind: 'running', session: two })
+    await vi.waitFor(() => { expect(turns.agentIds).toEqual(['two']) })
+    turns.end('two')
+    await settled()
+    expect([...kept().needsSignIn('claude')]).toEqual([idOf('spare')])
+  })
+
   it('reads signed in once another login is there, and that one\'s mark goes too', async () => {
     await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
     const service = started()
@@ -1945,6 +2008,19 @@ describe('an account whose login no longer works here (#6030)', () => {
     rmSync(join(places(), 'spare'), { recursive: true })
     expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ ok: true })
     expect([...kept().needsSignIn('claude')]).toEqual([])
+  })
+
+  it('a Remove whose mark can\'t be dropped is done all the same, and says so', async () => {
+    await kept().loginExpired('claude', idOf('spare'), 'agent-1', null)
+    const service = started()
+    await list(service)
+    rmSync(join(places(), 'spare'), { recursive: true })
+    // Where the file is written, a folder that nothing is written over.
+    const state = join(root, 'data', 'accounts-state.json')
+    rmSync(state)
+    mkdirSync(join(state, 'in the way'), { recursive: true })
+    expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ ok: true })
+    expect(logged.some((line) => line.startsWith('[accounts] mark not dropped · '))).toBe(true)
   })
 })
 

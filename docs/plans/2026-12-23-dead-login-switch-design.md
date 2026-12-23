@@ -91,12 +91,15 @@ fake login (#6030, the stub comment):
   so the devices process rings once for it, as for `lab_refused`.
 - **The mark goes** on `signInOver` for that account's folder (a sign-in through Harness; System default's, which has no
   folder of Harness's, comes with no folder and its engine), on a fresh identity read that
-  shows another login in that folder, or on a turn that ends with no error of any agent on that account, one Harness
-  never switched too, also after a restart (as after a `/login` in its pane). When it goes, the rows that say
+  shows another login in that folder or a login after a read that said nobody (a sign-in outside Harness), or on a turn
+  read to have ended with no error of any agent on that account, one Harness never switched too, also after a restart (as
+  after a `/login` in its pane); a turn whose conversation can't be read shows nothing. While an account is marked, the
+  service follows the turns of the agents on it too, within the bound it follows agents by; with no mark, none more. When it goes, the rows that say
   `login_expired` for that account clear, and each running agent on it whose conversation still ends at that refusal is
   told to continue, once: only the call that drops the mark tells.
-- **After a restart** nothing more is stored: the mark is kept, and the conversation says the rest. `resume` gives each
-  running agent on a marked account whose conversation ends at that refusal its `login_expired` row back, with no stop,
+- **After a restart** nothing more is stored: the mark is kept, and the conversation says the rest. `resume`, and `back` as the core
+  finds an agent later, give each running agent on a marked account whose conversation ends at that refusal its
+  `login_expired` row back, with no stop,
   no count and no ring.
 - **Counts.** The switch ends `refused`, and the row's why is counted once, as each refused why is (#5993):
   `account_switch_refused_login_expired`. `login_expired` joins `ACCOUNT_SWITCH_WHYS` in the CLI's and the backend's

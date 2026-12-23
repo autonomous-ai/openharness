@@ -238,9 +238,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       }
       if (state) switched.add(agentId)
       else switched.delete(agentId)
-      // No more than so many are followed: those that wait need it, and then the last ones.
-      const waits = (id: string): number => switcher.state(id)?.show === 'waiting' ? 0 : 1
-      turns.follow([...switched].reverse().sort((a, b) => waits(a) - waits(b)))
+      follow()
       inConversation(agentId)
       mark(agentId)
       asks.changed(agentId)
@@ -254,6 +252,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     marked: () => {
       choices.again()
       toldDials()
+      onMarked()
     },
     wentBack: (reason) => { core.count?.(`account_codex_went_back_${reason}`) },
     unknownMenu: () => { core.count?.('account_limit_menu_unknown') },
@@ -262,6 +261,27 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   })
   /** The agents whose switch has something to say, and may hear the end of a turn. */
   const switched = new Set<string>()
+  /** The running agents on an account whose login no longer works here, while one is marked: a turn of theirs that works says
+   *  it works again, as after a /login in a pane (#6030). */
+  let markedAgents: string[] = []
+  /** No more than so many are followed: those that wait need it, then the last ones, then those on a marked account. */
+  function follow(): void {
+    const waits = (id: string): number => switcher.state(id)?.show === 'waiting' ? 0 : 1
+    turns.follow([...[...switched].reverse().sort((a, b) => waits(a) - waits(b)), ...markedAgents.filter((id) => !switched.has(id))])
+  }
+  /** Which agents are on a marked account, looked at again as an agent runs or a mark comes or goes. One at a time. */
+  let looking = Promise.resolve()
+  function onMarked(): void {
+    looking = looking.then(async () => {
+      const marks = store.needsSignIn('claude')
+      const on = marks.size ? [...running.values()].filter(({ engine }) => engine === 'claude') : []
+      const accounts = store.list('claude'), found = await Promise.all(on.map((row) => accountOf(row, accounts, { home, env })))
+      const next = on.filter((_, i) => marks.has(found[i]?.id ?? '')).map(({ agentId }) => agentId)
+      if (next.join() === markedAgents.join()) return
+      markedAgents = next
+      follow()
+    }).catch((error: unknown) => { log(`marked agents not looked at · ${errorKind(error)}`) })
+  }
   const turns = createTurnWatch({
     open: local, log: (line) => { console.log(line) },
     ended: (agentId) => { void turnEnded(agentId) },
@@ -360,7 +380,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       if (stands === 'running' || taking.has(id)) identity = { state: 'unknown' }
       else await failures.of('not kept as added', store.added(id))
     }
-    const before = whose(account), kept = seen.get(id)?.windows ?? []
+    const before = whose(account), kept = seen.get(id)?.windows ?? [], wasRead = seen.has(id)
     // Nobody's, or unknown: the store keeps whose it was, so that the row still shows which account to sign in to.
     if (identity.state !== 'in') {
       seen.set(id, { identity, windows: identity.state === 'unknown' ? kept : [] })
@@ -368,8 +388,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }
     const { key } = identity
     seen.set(id, before === key ? { identity, windows: kept, read: seen.get(id)?.read } : { identity, windows: [] })
-    // Another login there: the one whose login no longer worked has left (#6030).
-    if (before !== null && before !== key && store.needsSignIn(account.engine).has(id)) void switcher.signedIn(account.engine, id)
+    // Another login there, or one again after a read that said nobody, as by a sign-in outside Harness: the login works (#6030).
+    // Not on the first read of a folder whose login was never kept.
+    if (before !== key && (before !== null || wasRead) && store.needsSignIn(account.engine).has(id)) void switcher.signedIn(account.engine, id)
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
 
@@ -526,8 +547,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const row = running.get(agentId)
     if (!row) return
     const { engine, transcriptPath } = row
-    // One that can't be read is taken for a turn that went well: the row's line goes, and nothing else.
-    const error = transcriptPath !== null && await tailOf(transcriptPath).then((lines) => endedInError(engine as AccountEngine, lines), () => false)
+    // One that can't be read is taken for a turn that went well: the row's line goes, and nothing else. Not as one that shows a
+    // login works (#6030).
+    const error = transcriptPath === null ? null : await tailOf(transcriptPath).then((lines) => endedInError(engine as AccountEngine, lines), () => null)
     switcher.turnEnded(row, error)
   }
 
@@ -608,6 +630,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       watch.row(event.session)
       mark(event.session.agentId)
       switcher.back(event.session)
+      if (store.needsSignIn('claude').size) onMarked()
     } else if (event.kind === 'running') {
       left(event.session.agentId)
       core.agents.publishFrame?.(event.session, {})
@@ -845,7 +868,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const answer = await folders.remove(id, async () => eachOnce(await rows()), leave)
     if (!('ok' in answer)) return answer
     // Its mark goes with it (#6030).
-    if (engine) await store.signedIn(engine, id).catch((error: unknown) => { log(`mark not dropped · ${errorKind(error)}`) })
+    if (engine && await store.signedIn(engine, id).catch((error: unknown) => { log(`mark not dropped · ${errorKind(error)}`) })) onMarked()
     // Added again, it is read again.
     seen.delete(id)
     choices.again()
@@ -1014,6 +1037,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   void (async () => {
     await store.look()
+    // The agents that ran before the marks were read.
+    onMarked()
     void folders.setUpAll()
     await connected
     // What an earlier release left, once the core says where the agents are: a folder they are on is theirs until they move.

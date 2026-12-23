@@ -2737,6 +2737,32 @@ describe('a login that no longer works (#6030)', () => {
       expect(switcher.state('agent-1')).toBeNull()
     })
 
+    // After a restart the core finds its agents later, one by one: each that stands at that refusal has its row back then.
+    it.each<[string, (row: AgentView) => AgentView[]]>([
+      ['as it doesn\'t run yet', (row) => [{ ...row, active: false }]],
+      ['as it isn\'t there yet', () => []],
+    ])('after the service started again, the row comes back once the core finds the agent, %s at the resume', async (_, listed) => {
+      await stands()
+      await open()
+      await switcher.resume(listed(rowOf()))
+      expect(switcher.state('agent-1')).toBeNull()
+      switcher.back(rowOf())
+      await until(() => switcher.state('agent-1') !== null)
+      expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'login_expired', to: id('b') })
+    })
+
+    // Only a turn read to have worked shows that login works.
+    it('not as a turn ends whose conversation can\'t be read', async () => {
+      await start('b', 'c')
+      agent('agent-1', { on: 'b' })
+      agent('agent-2', { on: 'c', n: 2 })
+      for (const name of ['b', 'c']) await store.loginExpired('claude', id(name), 'agent-9', null)
+      switcher.turnEnded(rowOf(), null)
+      switcher.turnEnded(rowOf('agent-2'), false)
+      await until(() => remade === 1)
+      expect(marked()).toEqual([id('b')])
+    })
+
     it('not where it wasn\'t marked: nobody is told', async () => {
       await stands()
       await switcher.signedIn('claude', id('default'))
