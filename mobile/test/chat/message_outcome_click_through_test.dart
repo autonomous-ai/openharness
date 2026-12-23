@@ -1184,6 +1184,25 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('a first task held as its agent ends is still meant for it', (
+      tester,
+    ) async {
+      final phone = await open(tester, chat: false, firstTask: true);
+      phone.leaving = Completer()..complete(false);
+      await tester.tap(find.byKey(FirstSessionSuggestion.sendKey));
+      await frames(tester);
+      expect(phone.micFace, VoiceMicFace.retry);
+
+      phone.leaving = null;
+      phone.session.setEngineId('terminal');
+      await frames(tester);
+      await tester.tap(_mic);
+      await frames(tester);
+      expect(phone.messages.last['content'], firstTaskIdeas.first);
+      expect(phone.messages.last['engine'], 'claude');
+      await phone.close();
+    });
+
     testWidgets('opened as chat, the text is in its box', (tester) async {
       final phone = await open(tester, chat: false);
       await phone.speak(_text);
