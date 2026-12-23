@@ -261,8 +261,8 @@ agent uses is left for the next start.
     makes, the walks and a Remove's last step wait on. A link asked during a Remove is refused; a
     Remove asked during a link takes that link's text off the list too.
   - **By the folder itself:** every mark on it goes, of either engine, by whatever path its record has it, also while it is
-    System default. The link is written once no mark is left. The mark of an account being added goes too, so it is not
-    taken away when nobody signs in.
+    System default. The link is written once no mark is left. The mark of an account being added goes too, in its
+    folder and in its record, so it is not taken away when nobody signs in, or as a login another account has.
   - Linked as the other engine, a folder still on the first engine's list is a new account there too.
   - **Order:** the marks are dropped and saved, then the list is written, then the link is answered. A stop between the
     two leaves a folder that is no account and is not marked. A drop that can't be saved, or records that can't be read,

@@ -604,6 +604,10 @@ export function createFolders({
       // Else it would be one being added, which goes when nobody signs in to it ([takeUnused]).
       await answered(path, () => rm(join(path, ADDING), { force: true }))
       const at = await look(path)
+      // Its record too: a look that can't read the mark goes by that (#6013).
+      for (const each of ENGINES.flatMap((engine) => store.list(engine))) {
+        if (each.adding && isSame(at, await look(each.home!))) await store.added(each.id)
+      }
       for (const texts of Object.values(listedBefore)) {
         for (const text of [...texts]) if (isSame(at, await look(text))) texts.delete(text)
       }

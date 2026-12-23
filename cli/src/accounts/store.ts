@@ -498,7 +498,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     added: (id) => change(accounts, async (draft) => {
       const folder = draft.folders.find((each) => each.id === id)
       if (!folder?.adding) return
-      await rm(join(folder.home!, ADDING), { force: true })
+      await answered(folder.home!, () => rm(join(folder.home!, ADDING), { force: true }))
       delete folder.adding
     }),
     forget: (id) => change(accounts, (draft) => {
