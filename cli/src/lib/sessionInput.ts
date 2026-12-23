@@ -209,9 +209,10 @@ interface InputState {
   cancelled?: boolean
   /** The prompt of a turn that began while a message was being written: it may be that message's own, and is read once it is. */
   observedStart?: string
-  /** The last write asked for, a delivery's checks before its first included. `stopped`: a Stop that began since has pressed its
-   *  key, so nothing awaits what it typed. A write that began after the Stop did is another one, however late the key goes in. */
-  attempt?: { stopped?: true }
+  /** The last write asked for, a delivery's checks before its first included. `stopped`: a Stop that began since has asked for its
+   *  key, with this answer, so nothing awaits what it typed. A write that began after the Stop did is another one, however late
+   *  the key goes in. */
+  attempt?: { stopped?: TerminalActionResult['dispatch'] }
   /** The teammates' words typed since a message last found no turn open, that one's included, whose turn was not seen to begin:
    *  a Stop may put them back in the box ([interrupt]). Never a program's reply for the person (`team:reply:`,
    *  messages/mailbox.ts), whose words are theirs. The last MAX_QUEUE_ITEMS. */
@@ -1268,17 +1269,18 @@ export class SessionInputController {
 
   /** A Stop's key is in: what a teammate typed and was not seen read may be in the box, for the next message to send first. One
    *  whose Enter never went in was never sent, and those the engine queued before it come back in its place: it goes back to its
-   *  mailbox, and only they are kept. */
-  private teamBack(sessionId: string, state: InputState): void {
+   *  mailbox, and only they are kept. A [key] refused moved nothing: what waits in the box stays kept as it was. */
+  private teamBack(sessionId: string, state: InputState, key: TerminalActionResult['dispatch']): void {
     const { teamSession: session, teamUnread: texts } = state
-    if (!session || !texts.length) return
+    if (!session || !texts.length || key === 'not_started' || key === 'rejected') return
     this.deps.left?.back(session, texts)
     if (!state.teamHeld || texts.length === 1) return
     state.teamHeld = false
     state.teamUnread = texts.slice(0, -1)
     // Its own words were kept as it was typed, and give way only once said, above, to be a teammate's (core/leftInBox.ts `back`).
     this.deps.left?.back(session, state.teamUnread)
-    this.notTyped(sessionId, session, state, 'team_waiting_control')
+    // Not known to be in, the key may have left that one in the box: tried again, it could be read twice.
+    if (key === 'executed') this.notTyped(sessionId, session, state, 'team_waiting_control')
   }
 
   /**
@@ -1385,14 +1387,13 @@ export class SessionInputController {
         return false
       }
       const result = await this.deps.sendKey(session.agentId, 'C-c')
-      const pressed = typeof result === 'boolean' ? result : result.dispatch === 'executed'
-      if (attempt) attempt.stopped = true
-      // With no key pressed the last one is in the box still: tried again, it could be read twice.
-      if (!pressed) state.teamHeld = false
+      // One that throws never reached the pane: the terminals answer for a key they wrote.
+      const key = typeof result !== 'boolean' ? result.dispatch : result ? 'executed' : 'possibly_executed'
+      if (attempt) attempt.stopped = key
       // First, as what it gives back to its mailbox is not over.
-      if (this.states.get(sessionId) === state) this.teamBack(sessionId, state)
+      if (this.states.get(sessionId) === state) this.teamBack(sessionId, state, key)
       this.interrupted(sessionId, state)
-      return pressed
+      return key === 'executed'
     } finally { release() }
   }
 
@@ -1696,7 +1697,7 @@ export class SessionInputController {
           state.teamSession = structuredClone(session)
           state.teamHeld = enterWithheldReason(written) !== null
           // Its key went in first, with this one not among those told of then.
-          if (state.attempt?.stopped) this.teamBack(sessionId, state)
+          if (state.attempt?.stopped) this.teamBack(sessionId, state, state.attempt.stopped)
         }
       }
       // One that waited for its Enter is typed into the turn running by then, not the one it was pasted in.
