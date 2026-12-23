@@ -3,9 +3,8 @@
  * Such a folder holds links into System default's (its history, its shared setup), so each entry is looked at by `lstat`
  * alone and no link is followed: the link goes, and what it leads to stays, unread. What holds the person's conversations
  * stays too: a history kept apart, a clash or entries still to move beside a link (claudeHistory.ts), prompts of the
- * account's own, Codex's sessions and those kept apart (codexHistory.ts), and the conversations of agents left on the
- * account (stoppedToDefault.ts). The rest
- * goes, bottom up, and the folder itself once it is empty.
+ * account's own, Codex's sessions and those kept apart ([KEPT]), and the conversations of agents left on the account
+ * (stoppedToDefault.ts). The rest goes, bottom up, and the folder itself once it is empty.
  *
  * The walk stays on the folder's own disk: a folder on another, mounted in it, is kept as it is.
  *
@@ -27,7 +26,6 @@ import { ADDING } from '../lib/addingAccount.js'
 import { within } from '../lib/pathContainment.js'
 import { answered, answeredAt, close } from './answered.js'
 import { HISTORY_FOLDERS } from './claudeHistory.js'
-import { KEPT } from './codexHistory.js'
 import { onceFree } from './files.js'
 import { isOne, see } from './store.js'
 import type { AccountEngine } from './types.js'
@@ -65,12 +63,14 @@ export interface RemovalIo {
 const FILES: RemovalIo = { platform: process.platform, lstat, opendir, realpath, unlink, rmdir, rename }
 const BIG = { bigint: true } as const
 const PROMPTS = 'history.jsonl'
+/** Where a Codex account's history step keeps the conversations that differ from System default's of the same name (#5930).
+ *  They are nowhere else. */
+export const KEPT = 'harness-kept'
 /** A clash, or entries still to move, beside a history link: `<name>.harness-merge[-N][.offset]` and
  *  `<name>.harness-replaced[-N]` (claudeHistory.ts). They are conversations. */
 const WAITING = /\.harness-(merge|replaced)(-\d+)?(\.offset)?$/
 /** Each engine's history at the top of its folder, kept while it is no link. Not Claude Code's `sessions`: that is the live
- *  processes of the folder's engines. Codex's [KEPT]: the conversations its history step kept apart, as System default
- *  has others of their names (codexHistory.ts). */
+ *  processes of the folder's engines. */
 const HISTORY: Record<AccountEngine, readonly string[]> = {
   claude: HISTORY_FOLDERS,
   codex: [launch.resumeRepair!.sessions.folder, sessionStore.sessions.archived!, KEPT],

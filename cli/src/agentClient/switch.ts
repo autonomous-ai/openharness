@@ -10,10 +10,11 @@ import { isName } from '../accounts/shared.js'
 import type { SwitchWhy } from '../accounts/types.js'
 import { hour24, localOffsetMin } from '../cable/dialClock.js'
 import { resetWhen } from '../cable/quotaStop.js'
+import { shownOneLine } from '../lib/cleanText.js'
 import { engineName } from '../messages/model.js'
 import { addressOf, EXIT, machineOf, machineOption, opened, ORPHAN, REFUSED_CODES, run, shellWord, step, target, UsageError, wantsJson, words, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
 import { AgentClientError } from './daemon.js'
-import type { Frame } from './model.js'
+import { shownName, type Frame } from './model.js'
 import type { NextStep } from './next.js'
 
 export const SWITCH_USAGE = `Usage: harness switch [<name>] --account <label> [--now] [--machine <name>] [--json]
@@ -210,7 +211,8 @@ function stoppedIn({ stoppedTurn, commands, survivors }: Record<string, unknown>
 }
 
 async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true; now?: true }, { command, there }: ReturnType<typeof commandsFor>): Promise<Said> {
-  const name = nameOf(t)
+  // Its name in what is said to it as it is, on one line (`shownName`); --json and the steps keep the name as sent.
+  const name = nameOf(t), called = shownName(name, t.frame.id)
   // Its machine has no agent of that id to be asked about.
   const answer: Record<string, unknown> = t.frame.location === 'cloud' ? { error: 'NO_ACCOUNTS' }
     : await t.daemon.request('accounts_switch', { agentId: t.frame.id, ...want }, ANSWER_MS)
@@ -225,19 +227,19 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
       return { ...its, result: 'waiting', line: `Switches to ${account} when this turn ends, in the same conversation. Then you are told to go on.` }
     }
     switch (state) {
-      case 'waiting': return { ...its, result: 'waiting', next, line: `${name} switches to ${account} when its turn ends, within 30 minutes. ${hear}` }
-      case 'moving': return { ...its, result: 'switching', next, line: `${name} is still switching to ${account}. ${hear}` }
+      case 'waiting': return { ...its, result: 'waiting', next, line: `${called} switches to ${account} when its turn ends, within 30 minutes. ${hear}` }
+      case 'moving': return { ...its, result: 'switching', next, line: `${called} is still switching to ${account}. ${hear}` }
       case 'done': {
         const stopped = stoppedIn(answer)
-        if (!stopped) return { ...its, result: 'switched', line: `${name} is on ${account} now, same conversation.` }
+        if (!stopped) return { ...its, result: 'switched', line: `${called} is on ${account} now, same conversation.` }
         const { commands, survivors } = stopped
         return { ...its, result: 'switched', stopped, line: [
-          `${name}: stopped its turn, now on ${account} · same conversation${commands ? ` · stopped ${counted(commands, 'command')}` : ''}`,
-          '  It waits; send it a message to go on.',
+          `${called}: stopped its turn, now on ${account} · same conversation${commands ? ` · stopped ${counted(commands, 'command')}` : ''}`,
+          '  It is told to go on.',
           ...survivors ? [`  ${counted(survivors, 'command')} didn't stop.`] : [],
         ].join('\n') }
       }
-      case 'already': return { ...its, result: 'already_there', line: `${name} is already on ${account}.` }
+      case 'already': return { ...its, result: 'already_there', line: `${called} is already on ${account}.` }
     }
   }
   const facts: Facts = {
@@ -257,7 +259,9 @@ export const labelIn = (value: unknown): string | null => typeof value === 'stri
 
 function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next, stopped }: Said): number {
   if (json) s.out(JSON.stringify({ agent, result, from, account, ...stopped, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
-  else (code ? s.err : s.out)(line)
+  // A refusal's line names the harness as sent (`detail`): in text, on one line as it is.
+  else if (code) s.err(shownOneLine(line))
+  else s.out(line)
   if (!code) return EXIT.ok
   return code === 'NOT_IN_PANE' || code === 'NOW_ON_SELF' ? EXIT.usage : REFUSED_CODES.has(code) ? EXIT.refused : EXIT.failed
 }

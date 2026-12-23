@@ -73,31 +73,30 @@ String elsewhereTitle(AccountElsewhere account) =>
 String accountName(EngineAccount account) =>
     account.isDefault ? kSystemDefault : _name(account.name, account.number);
 
-/// The account an agent of [engine] on [machineId] runs on, by its folder [home], as a row about the agent names it. Null
+/// The account an agent of [engine] runs on, by its folder [home], as a row about the agent names it. Null
 /// where [accounts], that computer's of [engine], are fewer than two: nobody needs one named then. No folder, or one that
 /// is no listed account's (it was removed), is System default's: where such an agent goes back to (#5895).
 String? agentAccountLabel(
   List<EngineAccount> accounts,
-  String machineId,
   AccountEngine engine,
   String? home,
 ) {
   if (accounts.length < 2) return null;
-  final id = home == null ? null : _folderId(machineId, engine, home);
+  final id = home == null ? null : _folderId(engine, home);
   final account = accounts.where((each) => each.id == id).firstOrNull;
   return account == null ? kSystemDefault : accountName(account);
 }
 
 /// Each folder's account id, hashed once: a catalog of thousands of agents has a few folders among them, and a hash for
 /// each row tripled its rebuild. At most [_folderIdsKept].
-final _folderIds = <(String, AccountEngine, String), String>{};
+final _folderIds = <(AccountEngine, String), String>{};
 const _folderIdsKept = 256;
 
-String _folderId(String machineId, AccountEngine engine, String home) {
-  final key = (machineId, engine, home);
+String _folderId(AccountEngine engine, String home) {
+  final key = (engine, home);
   if (_folderIds[key] case final id?) return id;
   if (_folderIds.length >= _folderIdsKept) _folderIds.clear();
-  return _folderIds[key] = swarmProfileId(machineId, engine.name, home);
+  return _folderIds[key] = accountId(engine.name, home);
 }
 
 String _title(String? name, int? number) {
@@ -133,7 +132,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     case AccountState.missing:
       return kFolderNotFound;
     case AccountState.unknown:
-      return "Couldn't check the sign-in";
+      return account.unknownLine ?? "Couldn't check the sign-in";
     case AccountState.signedIn:
   }
   if (isLimited(account, now)) {
@@ -491,7 +490,7 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    // Made by a Now, it stays: the agent rests at its prompt, and nothing was typed for the person.
+    // Made by a Now, it stays: its turn was stopped, which the person is told (#5869).
     AgentAccountShow.moved when state.stoppedTurn => [
       to == null ? kSwitchedAccounts : 'On $to',
       'stopped its turn to switch',

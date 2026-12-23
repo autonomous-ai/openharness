@@ -1,0 +1,13 @@
+{
+  "about": "An account's id is the first 16 lowercase hex of sha256 over the UTF-8 bytes of \":\" + engine + \":\" + its folder's path, or \"default\" for System default.",
+  "vectors": [
+    { "engine": "claude", "pathOrDefault": "default", "id": "94f419e212902b56" },
+    { "engine": "codex", "pathOrDefault": "default", "id": "23e25eed06d3e1ee" },
+    { "engine": "claude", "pathOrDefault": "/home/me/.claude-work", "id": "05835171fd043574" },
+    { "engine": "codex", "pathOrDefault": "/home/me/.codex-a", "id": "797d17df460c5c61" },
+    { "engine": "codex", "pathOrDefault": "/home/me/.codex-b", "id": "b660403fe02650c4" },
+    { "engine": "claude", "pathOrDefault": "C:\\Users\\me\\.claude-work", "id": "111c947a302900ea" },
+    { "engine": "codex", "pathOrDefault": "C:\\Users\\me\\.codex", "id": "a09a994e5990bdb4" },
+    { "engine": "claude", "pathOrDefault": "/home/th\u1ea3o/.claude-work", "id": "b18d7953ff67931d" }
+  ]
+}

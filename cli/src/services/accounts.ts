@@ -125,13 +125,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return writeSetting({ fetch: daemonFetch(core.dataDir, port), port, headers: () => localCredentialHeaders(core.dataDir) })(enabled)
     },
   } = deps
-  // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
   // A login shell that failed or was slow is no error: all here go by what this process knows until it is asked again, a
   // minute later (lib/loginShellEnv.ts). An error itself still leaves a list; whoever else asks for it says so.
-  const store = createAccountStore(core.dataDir, {
-    machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
-  })
-  const lists = createProfileLists({ machineId: () => core.daemon.machineId(), own: ownAccount, accountHomes: store.homes })
+  const store = createAccountStore(core.dataDir, { now, home, env: () => env().catch(() => process.env) })
+  const lists = createProfileLists({ own: ownAccount, accountHomes: store.homes })
   const folders = createFolders({
     store, door, lists, identities, dataDir: core.dataDir, env, shellAnswers, rows: async () => eachOnce(await rows()), home,
     addEnded: (engine, end) => { core.count?.(`account_add_${engine}_${end}`) },
@@ -659,6 +656,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
           usage,
           // Asked, and nothing said of either of its limits: the Desktop says so, where a row not read yet is blank (#5819).
           ...(identity.state === 'in' && seen.get(id)?.read && !usage.some(({ window }) => window !== 'model') ? { usageUnavailable: true } : {}),
+          // The daemon's own words for an unknown one, which the apps show in place of theirs (#6006).
+          ...(identity.state === 'unknown' && identity.unknownLine ? { unknownLine: identity.unknownLine } : {}),
           ...(key !== null && first < i ? { sameAs: accounts[first].id } : {}),
           // A key two rows share is counted on its first.
           ...(running ? { agents: key !== null && first === i ? running.get(key) ?? [] : [] } : {}),
@@ -996,7 +995,7 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
 /** A switch that went through asks nothing of the person, so its agent's row says nothing of it: a line that stayed until the
  *  agent's next turn ended was found unclear, and never seemed to go (#5852). The switcher keeps it for the tools and the dials.
  *  Sent as no row from here, every app shows none for it, older ones too. One a Now made stays: its turn was stopped and
- *  nothing typed for it, so the agent rests at its prompt, and a command that outlived the stop is said there (#5869). */
+ *  the agent is told to go on and which commands stopped (#5926), and a command that outlived the stop is said there (#5869). */
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 /** An agent that stays on the account, by a switch's reason or `working`, as its turn runs. With a switch's `resetsAt` and

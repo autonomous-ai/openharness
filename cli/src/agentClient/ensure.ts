@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { posix, win32 } from 'node:path'
+import { shownOneLine } from '../lib/cleanText.js'
 import { engineName } from '../messages/model.js'
 import {
   EXIT, exactly, inspect, list, named, opened, programOf, refuseAgentWithToken, resumedAgent, run, STARTING_MS, UsageError, wantsJson, words,
@@ -117,7 +118,7 @@ export function ensureCommand(argv: readonly string[], deps: EnsureDeps): Promis
             ...(why ? { why: why.text, whyCode: why.code } : {}),
             ...(accountUnread ? { accountUnread } : {}),
             ...(up.started ? { daemonStarted: true, daemonStartMs: up.ms } : {}) }
-          s.out(json ? JSON.stringify(answer) : `${name}: ${result}${why ? ` (${why.text})` : ''} · ${engineName(engine)} · ${state} · ${s.now() - began} ms`)
+          s.out(json ? JSON.stringify(answer) : shownOneLine(`${name}: ${result}${why ? ` (${why.text})` : ''} · ${engineName(engine)} · ${state} · ${s.now() - began} ms`))
           return EXIT.ok
         }
         // Live by its row, and its engine checked: the daemon learns of an engine killed, or of its pane gone, only on a
@@ -224,7 +225,7 @@ export function ensureCommand(argv: readonly string[], deps: EnsureDeps): Promis
             catch { /* said by harness new already */ }
           }
           // What harness new said of it is in its lines, which are not printed.
-          if (line.accountUnread === true) s.err(unreadLine(o.machine, name))
+          if (line.accountUnread === true) s.err(shownOneLine(unreadLine(o.machine, name)))
           return say('new', { ...agent, engine: agent.engine ?? engine }, why, undefined, line.accountUnread === true)
         }
       }, LOCK_WAIT_MS)

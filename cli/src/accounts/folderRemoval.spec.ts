@@ -153,7 +153,7 @@ describe('removeFolder', () => {
     expect(tree(sd)).toEqual(before)
   })
 
-  // `harness-kept`: the conversations its history step kept apart as they differ from System default's (codexHistory.ts).
+  // `harness-kept`: the conversations its history step keeps apart as they differ from System default's (#5930).
   it('Codex keeps sessions, archived_sessions and harness-kept', async () => {
     const codex = join(root, 'codex-profiles', '1')
     put(join(codex, 'sessions', '2026', '12', '22', 'rollout-a.jsonl'), '{"a":1}\n')

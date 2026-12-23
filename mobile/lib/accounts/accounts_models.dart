@@ -94,7 +94,7 @@ class AgentAccountState {
   /// Its background commands can't be counted on its computer (Windows), so a Now says it stops them, with no count.
   final bool uncounted;
 
-  /// A switch was made at once: the agent's turn was stopped for it, and it rests at its prompt.
+  /// A switch was made at once: the agent's turn was stopped for it, and it is told to go on (#5926).
   final bool stoppedTurn;
 
   /// The background commands still running after a switch made at once.
@@ -121,7 +121,7 @@ class AgentAccountState {
     if (show == null || said != null && why == null) return null;
     // A switch that went through asks nothing, and its line stayed until the agent's next turn ended (#5852). This
     // release's daemon sends none; an older one's is none here too.
-    // One a Now made stays: the agent rests at its prompt, as its turn was stopped (#5869).
+    // One a Now made stays: its turn was stopped (#5869).
     if (show == AgentAccountShow.moved &&
         why == null &&
         value['stoppedTurn'] != true)
@@ -351,13 +351,11 @@ class AccountUsage {
   }
 }
 
-/// A profile (an engine account of a machine), as the CLI, the backend and
-/// this app all name it: the first 16 hex characters of
-/// sha256(`<machineId>:<engine>:<realpath>`), or `...:default` for the engine's
-/// default account. Same contract as the CLI's `profileId`, and the Desktop's.
-String swarmProfileId(String machineId, String engine, String pathOrDefault) =>
-    hexOf(sha256(utf8.encode('$machineId:$engine:$pathOrDefault')))
-        .substring(0, 16);
+/// An engine account's id, as the daemon makes it on every computer: the first 16 hex characters of
+/// sha256(`:<engine>:<folder>`), or `:<engine>:default` for System default. The CLI's `profileId` (claudeHomes.ts) and
+/// the Desktop's `accountId`, pinned by the shared vector (account-id-vectors.json).
+String accountId(String engine, String pathOrDefault) =>
+    hexOf(sha256(utf8.encode(':$engine:$pathOrDefault'))).substring(0, 16);
 
 /// One account folder of a computer. Its email, organization and plan are not read: the phone shows none.
 class EngineAccount {
@@ -372,6 +370,7 @@ class EngineAccount {
     this.limitedUntil,
     this.usage,
     this.usageUnavailable = false,
+    this.unknownLine,
     this.made = true,
     this.agents,
     this.paused = false,
@@ -408,6 +407,10 @@ class EngineAccount {
   /// CLI never says it.
   final bool usageUnavailable;
 
+  /// Why its computer couldn't check the sign-in, in that computer's words, while [state] is unknown (#6006). Null: it has
+  /// no reason to give, or a CLI too old to say one.
+  final String? unknownLine;
+
   /// The person's own agents on that computer that run on it and could move to another, by id (#5820). Null: a Harness too
   /// old to say. A key two rows share has them on its first row.
   final List<String>? agents;
@@ -439,6 +442,7 @@ class EngineAccount {
         limitedUntil: limitedUntil,
         usage: usage,
         usageUnavailable: usageUnavailable,
+        unknownLine: unknownLine,
         made: made,
         agents: agents,
         paused: paused,
@@ -470,6 +474,7 @@ class EngineAccount {
       limitedUntil: _time(value['limitedUntil']),
       usage: AccountUsage._listFrom(value['usage'], now),
       usageUnavailable: value['usageUnavailable'] == true,
+      unknownLine: _text(value['unknownLine']),
       made: value['made'] != false,
       agents: value['agents'] is List
           ? [for (final id in _list(value['agents'], _agentsMost)) ?_text(id)]

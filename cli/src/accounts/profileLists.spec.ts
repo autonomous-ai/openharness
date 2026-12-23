@@ -15,7 +15,6 @@ import type { AccountEngine } from './types.js'
 // Read through the alias, the package's proxy runs once rather than at every read (architecture.failureLogs.spec.ts).
 import ts = typescript
 
-const MACHINE = 'machine-1'
 const OWNER: Asker = { local: true, owner: true }
 const GUEST: Asker = { local: false, owner: false, guest: 'kim@example.invalid' }
 /** Another account this computer is shared with: an owner here, but not this computer's person. */
@@ -35,7 +34,7 @@ afterEach(() => {
 const folder = (name: string): string => { const path = join(root, name); mkdirSync(path, { recursive: true }); return path }
 /** [homes]: the paths the account records hold, by engine. */
 const lists = (lib: Partial<ProfileListFunctions> = {}, homes: Partial<Record<AccountEngine, string[]>> = {}): ProfileLists =>
-  createProfileLists({ machineId: () => MACHINE, lib, own: OWN, accountHomes: (engine) => new Set(homes[engine] ?? []) })
+  createProfileLists({ lib, own: OWN, accountHomes: (engine) => new Set(homes[engine] ?? []) })
 const ask = async (on: ProfileLists, type: string, payload: Record<string, unknown> = {}, asker = OWNER) =>
   await on.requests[type]!(payload, asker)
 
@@ -44,7 +43,7 @@ describe('one writer of the lists', () => {
     const work = folder('work')
     let looked!: () => void
     const looks = new Promise<void>((resolve) => { looked = resolve })
-    const service = lists({ linkClaude: async (path, machineId) => { await looks; return linkClaudeProfile(path, machineId) } })
+    const service = lists({ linkClaude: async (path) => { await looks; return linkClaudeProfile(path) } })
     const linking = service.link('claude', work)
     const unlinking = service.unlink('claude', work)
     looked()
@@ -121,11 +120,11 @@ describe('the requests the models service answered, here (#5896)', () => {
   it('claude_profile_link and claude_profiles_list answer as the models service did', async () => {
     const work = folder('work')
     const service = lists()
-    const profile = { id: profileId(MACHINE, 'claude', work), path: work, label: 'work' }
+    const profile = { id: profileId('claude', work), path: work, label: 'work' }
     expect(await ask(service, 'claude_profile_link', { path: work })).toEqual({ profile })
     expect(await ask(service, 'claude_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
     const { profiles } = await ask(service, 'claude_profiles_list', { observedPaths: [7] }) as { profiles: unknown[] }
-    expect(profiles[0]).toMatchObject({ id: profileId(MACHINE, 'claude', 'default'), default: true })
+    expect(profiles[0]).toMatchObject({ id: profileId('claude', 'default'), default: true })
     expect(profiles).toContainEqual(profile)
   })
 
@@ -139,8 +138,8 @@ describe('the requests the models service answered, here (#5896)', () => {
     expect(await ask(service, 'codex_profile_link', { path: work })).toEqual({ profile: { path: work, label: 'work' } })
     expect(await ask(service, 'codex_profile_link', { path: 42 })).toEqual({ error: 'INVALID_PATH' })
     expect(await ask(service, 'codex_profiles_list', { observedPaths: [work, 7] })).toEqual({ profiles: [
-      { path: work, label: 'Codex', id: profileId(MACHINE, 'codex', work) },
-      { path: standard, label: 'Codex', id: profileId(MACHINE, 'codex', 'default'), default: true },
+      { path: work, label: 'Codex', id: profileId('codex', work) },
+      { path: standard, label: 'Codex', id: profileId('codex', 'default'), default: true },
     ] })
     expect(listed).toHaveBeenLastCalledWith([work], undefined, expect.any(Number))
   })

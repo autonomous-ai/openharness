@@ -158,6 +158,16 @@ describe('the list by label', () => {
       expect((await claude())[0].state).toBe(shown)
     })
 
+  it("an unknown one has its identity's line, which the service alone words, and the others none (#6006)", async () => {
+    const line = "Codex may be waiting for keychain access. Allow it, then refresh."
+    const { claude } = world({
+      accounts: [standard(), added('home', { name: 'Home' })],
+      identities: { 'id-default': { state: 'unknown', unknownLine: line }, 'id-home': { state: 'unknown' } },
+    })
+    const [first, home] = await claude()
+    expect([first, 'unknownLine' in home]).toMatchObject([{ label: 'System default', state: 'unknown', unknownLine: line }, false])
+  })
+
   it('a window whose reset has passed is none, never 0%, and the other stays', async () => {
     const { its, claude } = world({ accounts: [standard()], readings: { 'key-default': [five(100, { resetsAt: NOW, at: NOW - DAY }), week(61)] } })
     expect(await claude()).toMatchObject([{ state: 'ready', fiveHour: null, week: { usedPercent: 61 }, readAt: NOW }])

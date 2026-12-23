@@ -12,6 +12,7 @@ import type { AccountEngine } from '../accounts/types.js'
 import { replyAge } from '../cable/noticeReply.js'
 import { QUOTA_LIMIT } from '../cable/quotaStop.js'
 import { AuthSessionError, readAuthSession } from '../lib/authSession.js'
+import { shownOneLine } from '../lib/cleanText.js'
 import { resolveNewMachine, type NewMachine } from '../lib/newCommand.js'
 import { engineName } from '../messages/model.js'
 import { addressOf, EXIT, list, machineOf, named, opened, PS_MACHINES_MAX, run, target, UsageError, wantsJson, words, yoursOn, type Away, type ClientDeps, type Opened, type Setup, type Target } from './commands.js'
@@ -180,6 +181,8 @@ function noAccounts(error: unknown): { state: State; code: string; detail: strin
 const isEngine = (value: unknown): value is AccountEngine => value === 'claude' || value === 'codex'
 const time = (value: unknown): number | null => { const at = positive(value); return at !== null && at <= TIME_MAX ? at : null }
 const modelIn = (value: unknown): string | null => typeof value === 'string' && QUOTA_LIMIT.test(value) ? value : null
+/** Longer than the service's own line for an unknown sign-in (accounts/identity.ts). */
+const UNKNOWN_LINE_MAX = 160
 const STATES: ReadonlySet<unknown> = new Set<LabelledAccount['state']>(['ready', 'limited', 'signed_out', 'no_subscription', 'missing', 'unknown'])
 
 function windowIn(value: unknown): LabelledWindow | null {
@@ -191,6 +194,10 @@ function windowIn(value: unknown): LabelledWindow | null {
 function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
   const its = fields(value), label = labelIn(its.label), limited = fields(its.limited), ends = time(limited.until)
   if (label === null) return null
+  // Another machine's words: on one line, shown as all such text is (`shownOneLine`), and no longer than a line its
+  // service writes. Cleaned before it is judged, so one of unshown characters alone leaves the plain words.
+  const unknownLine = its.state === 'unknown' && typeof its.unknownLine === 'string' ? shownOneLine(its.unknownLine) : ''
+  const agents = arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map(shownOneLine)
   return {
     label, state: STATES.has(its.state) ? its.state as LabelledAccount['state'] : 'unknown',
     fiveHour: windowIn(its.fiveHour), week: windowIn(its.week), readAt: time(its.readAt),
@@ -199,9 +206,11 @@ function accountIn(value: unknown, agentId?: string): LabelledAccount | null {
       const model = modelIn(fields(each).model), until = time(fields(each).until)
       return model !== null && until !== null ? { model, until } : []
     }),
-    agents: arrayIn(its.agents).filter((name) => typeof name === 'string').slice(0, AGENTS_MAX).map((name) => name.replace(/\p{Cc}+/gu, ' ')),
-    moreAgents: positive(its.moreAgents) ?? 0, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
+    // A name with nothing left to show is counted with the ones not named, never kept as an empty one.
+    agents: agents.filter(Boolean),
+    moreAgents: (positive(its.moreAgents) ?? 0) + agents.filter((name) => !name).length, newAgents: its.newAgents === true, yours: agentId !== undefined && its.yours === true,
     ...(its.paused === true ? { paused: true as const } : {}),
+    ...(unknownLine ? { unknownLine: clip(unknownLine, UNKNOWN_LINE_MAX) } : {}),
   }
 }
 const arrayIn = (value: unknown): unknown[] => Array.isArray(value) ? value : []
@@ -284,14 +293,14 @@ const SIGN_IN: Partial<Record<LabelledAccount['state'], string>> = {
 }
 
 /** What is left of an account, and what keeps agents off it. */
-function leftOf({ state, fiveHour, week, readAt, limited, limitedModels, paused }: LabelledAccount, now: number): string {
+function leftOf({ state, fiveHour, week, readAt, limited, limitedModels, paused, unknownLine }: LabelledAccount, now: number): string {
   const used = (name: string, window: LabelledWindow | null): string =>
     window ? `${name} ${Math.round(window.usedPercent)}% used${window.resetsAt === null ? '' : `, resets ${until(window.resetsAt, now)}`}` : ''
   const windows = [used('5h', fiveHour), used('week', week)].filter(Boolean).join(' · ')
   const isRead = state === 'ready' || state === 'limited' || state === 'unknown'
   return [
     paused && 'paused',
-    SIGN_IN[state],
+    unknownLine ?? SIGN_IN[state],
     windows ? `${windows}${readAt !== null && now - readAt > OLD_MS ? ` (${replyAge(readAt, now)})` : ''}` : isRead && 'usage unknown',
     limited ? `Limited until ${until(limited.until, now)}` : state === 'limited' && 'Limited',
     ...limitedModels.map((each) => `${each.model} limited until ${until(each.until, now)}`),
@@ -300,18 +309,20 @@ function leftOf({ state, fiveHour, week, readAt, limited, limitedModels, paused 
 
 /** Who runs on an account, as `harness ps` names them: the caller, [you], first and by that word. */
 function whoOn({ agents, moreAgents, yours }: LabelledAccount, you: string | undefined): string {
-  const mine = yours ? agents.indexOf(you!) : -1, more = yours && mine < 0 ? moreAgents - 1 : moreAgents
+  // The names are kept as shown (`accountIn`), so the caller's is looked for as shown.
+  const mine = yours && you !== undefined ? agents.indexOf(shownOneLine(you)) : -1, more = yours && mine < 0 ? moreAgents - 1 : moreAgents
   const names = [...(yours ? ['you'] : []), ...agents.filter((_, i) => i !== mine).map((name) => clip(name, 32))].join(', ')
   return more > 0 ? `${names} and ${more} more` : names
 }
 
 function textOf({ machine, current, state, detail, engines }: Told, you: string | undefined, now: number): string {
-  if (!engines) return `${machine}: ${state === 'unreachable' ? 'unreachable. ' : state === 'not_asked' ? 'not asked. ' : ''}${detail}`
-  const width = Math.max(...engines.flatMap(({ accounts }) => accounts.map(({ label }) => label.length)))
-  return [`${machine}${current ? ' (this machine)' : ''}`, ...engines.filter(({ accounts }) => accounts.length).flatMap(({ engine, accounts }) =>
+  // Its machine's name and the labels on one line each (`shownOneLine`), the labels' column counted as shown.
+  if (!engines) return shownOneLine(`${machine}: ${state === 'unreachable' ? 'unreachable. ' : state === 'not_asked' ? 'not asked. ' : ''}${detail}`)
+  const width = Math.max(...engines.flatMap(({ accounts }) => accounts.map(({ label }) => shownOneLine(label).length)))
+  return [`${shownOneLine(machine)}${current ? ' (this machine)' : ''}`, ...engines.filter(({ accounts }) => accounts.length).flatMap(({ engine, accounts }) =>
     [`  ${engineName(engine)}`, ...accounts.flatMap((each) => {
       const who = whoOn(each, you)
-      return [`    ${each.label.padEnd(width)}   ${leftOf(each, now)}${each.newAgents ? ' · new agents' : ''}`, ...(who ? [`      ${who}`] : [])]
+      return [`    ${shownOneLine(each.label).padEnd(width)}   ${leftOf(each, now)}${each.newAgents ? ' · new agents' : ''}`, ...(who ? [`      ${who}`] : [])]
     })])].join('\n')
 }
 
@@ -361,7 +372,7 @@ async function nextAccount(s: Setup, o: Opened, engine: AccountEngine, forName: 
       return `No ${after === null ? '' : 'other '}${name} account is signed in on ${machine}. Ask the person to add one or sign in: ${people}.`
     }
     if (json) s.out(JSON.stringify({ machine, engine, after, next, firstReset, ...(next ? {} : { code: 'NONE_HAS_ROOM', ...(paused ? { paused: true } : {}) }) }, isoTimes, 1))
-    else (next ? s.out : s.err)(said())
+    else (next ? s.out : s.err)(shownOneLine(said()))
     return next ? EXIT.ok : EXIT.failed
   } finally {
     if (t?.remote) t.daemon.close()

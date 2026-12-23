@@ -35,6 +35,7 @@ import { CODEX_HISTORY_FOLDERS } from '../engines/kit/claudeHistoryLink.js'
 import { errorKind } from '../lib/log.js'
 import { answered } from './answered.js'
 import { asideOf, drop, makeLink, onceFree, removePart } from './files.js'
+import { KEPT } from './folderRemoval.js'
 import { anotherName, overlapping } from './samePlace.js'
 import { COORDINATION, holdWriterLocks, type LockDeps, type WriterLocks } from './writerLocks.js'
 
@@ -42,8 +43,6 @@ import { COORDINATION, holdWriterLocks, type LockDeps, type WriterLocks } from '
  *  core's own list, as it reads an agent's conversation through these links on Windows (engines/kit/claudeHistoryLink.ts). */
 export { CODEX_HISTORY_FOLDERS }
 const [SESSIONS, ARCHIVED, LOCKS] = CODEX_HISTORY_FOLDERS
-/** Where a conversation of the account's that differs from System default's of the same name is kept. */
-export const KEPT = 'harness-kept'
 const PLAIN = launch.resumeRepair!.sessions.suffix
 const PACKED = PLAIN + sessionStore.compression!.suffix
 /** A rollout's name. Its thread names a writer lock, so it is taken only in the shape Codex gives a thread's id. */

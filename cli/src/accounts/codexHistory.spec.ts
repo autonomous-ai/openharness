@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { isCodexShared, KEPT, onAnotherComputer, shareCodexHistory, switchable } from './codexHistory.js'
+import { isCodexShared, onAnotherComputer, shareCodexHistory, switchable } from './codexHistory.js'
+import { KEPT } from './folderRemoval.js'
 import { holdWriterLocks, lockedFiles } from './writerLocks.js'
 
 /** The moves that cross a disk, by the end of their source: their rename fails as the system's does then. */

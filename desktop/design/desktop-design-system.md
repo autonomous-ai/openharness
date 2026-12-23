@@ -721,8 +721,9 @@ an account.` as the row's note.
 **Phone's automatic switch** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/automatic_setting.dart`, #5897): the Desktop's `Switch accounts
 automatically`, first on Settings ▸ Accounts, in its own group: a `SettingsRow` with
-the same line, the amber `Beta` tag and the platform's own switch at the right, and
-the warning under it in warning ink after a 14-point triangle mark. The same
+the same line, the amber `Beta` tag and the platform's own switch at the right, the
+Desktop's second line in secondary ink, and the warning under it in warning ink after
+a 14-point triangle mark. The same
 `switch_accounts` experiment, read straight from the backend as the page comes in
 front, on a pull, and at `desk_changed` while the page is open. A tap shows the new
 state at once; a refused write turns it back, with the Desktop's words in error ink
@@ -1327,8 +1328,8 @@ menu, and a press does what it said as it was pressed. With the arrows mark: `Sw
 and `Cancel` (a turn that hasn't ended in 30 minutes says `Its turn didn't end in 30 minutes. Try again.`),
 `Switching to Work…`, and `Switched to Work. Check that it went on.` where it may not have. A switch
 that went through asks nothing, so the line goes, but for one made by `Now`. `Now` stops the turn and switches at once; it reads `Now · stops 2 commands` where background
-commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent then waits at its
-prompt, as Harness types nothing for it: `On Work · stopped its turn to switch`, with ` · 1 command didn't
+commands run, and sends that count, or `Now · stops its commands` where they can't be counted (Windows). The press is the consent: no dialog follows. The agent is then told to go
+on, with the background commands that stopped named: `On Work · stopped its turn to switch`, with ` · 1 command didn't
 stop` where one outlived it. A Codex agent's waiting switch has `Cancel` alone. A switch that was not made says why, such as `Send or clear your
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
@@ -1375,7 +1376,9 @@ one the person paused, then its email, organization and plan. Right, in a 300-po
 over its Usage bar, then refresh and ⋯. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
 API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
-also while its folder's disk doesn't answer. One nobody has read says nothing, never
+also while its folder's disk doesn't answer. Where its computer says why, the line is
+the computer's words instead: a Mac whose Codex check Harness ended says `Codex may be
+waiting for keychain access. Allow it, then refresh.`, wrapped in the column. One nobody has read says nothing, never
 0%; one read with nothing said of its limits is `Usage unavailable`. The last figure stands until its window's reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour. At its limit the line is
@@ -1391,8 +1394,10 @@ sign-in begun; one that could not begin says why beside `Add account`.
 **Switch accounts automatically** (`SwitchAccountsToggle`; gallery `accounts`) — the
 first thing on Settings ▸ Accounts: a raised `SettingRow` with an amber `Beta` tag,
 `At a usage limit, agents move to the account whose limit resets soonest, and carry on.`,
-its switch, and under them the warning `The labs may treat this as avoiding their
-limits and lock the account.` in warning ink after a 14-point triangle mark. It is
+its switch, then a second line in the detail's style, `A switch restarts the agent:
+its background commands stop, and it is told to start them again.` (#5926), and under
+them the warning `The labs may treat this as avoiding their limits and lock the
+account.` in warning ink after a 14-point triangle mark. It is
 the account's `switch_accounts` experiment, one choice for all its computers, and is
 not listed in Settings ▸ Experimental. A click shows the new state at once; a
 refused write turns it back, with the reason in error ink and `Refresh`. Until the

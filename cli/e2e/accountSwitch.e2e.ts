@@ -486,6 +486,10 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: a folder that Harness made',
   })
 })
 
+
+/** The message to go on, with the background commands a switch stopped named after it (#5926). */
+const TOLD_STOPPED = /^Continue where you left off\. .+ The switch stopped your background commands: .+\. Start again the ones you still need\.$/
+
 describe('claude: its memory (#5832)', () => {
   it('is there when it goes on under another account, and what it learns there is the person\'s', async () => {
     const a = await on!.systemDefault('claude'), b = await on!.account('claude')
@@ -681,7 +685,9 @@ describe('claude: an agent goes on under another account', () => {
       expect(await agent.switched(stop, { mayEnd: 1 })).toBeUndefined()
       await runsOn(agent, b, before)
       expect(IsolatedDaemon.alive(first)).toBe(false)
-      expect(agent.said(b, GO_ON)).toBe(1)
+      // Told to go on once, with the command that stopped named (#5926).
+      await until('it to be told to go on', () => agent.told(b).length === 1, 60_000, 100)
+      expect(agent.told(b)).toEqual([expect.stringMatching(TOLD_STOPPED)])
     } finally { writeFileSync(release, '') }
   })
 
@@ -744,9 +750,9 @@ describe('claude: Now, for an agent whose turn goes on (#5869)', () => {
     await until('its turn', () => agent.said(a, '!holdtool step 1') === 1, 30_000, 20)
     return { a, b, agent, before, pid, release }
   }
-  const STOPPED = 'reviewer: stopped its turn, now on Work · same conversation · stopped 1 command\n  It waits; send it a message to go on.'
+  const STOPPED = 'reviewer: stopped its turn, now on Work · same conversation · stopped 1 command\n  It is told to go on.'
 
-  it('harness switch --now: one Esc, the stopped turn on the new account whole, no new turn, and the command gone', async () => {
+  it('harness switch --now: one Esc, the stopped turn on the new account whole, told to go on with its command named, and the command gone', async () => {
     const { b, agent, before, pid, release } = await atWork(), pressed = escapes(), from = on!.d.log().length
     try {
       expect(await harness('switch', 'reviewer', '--account', 'Work', '--now')).toEqual({ code: 0, out: STOPPED, err: '' })
@@ -755,8 +761,10 @@ describe('claude: Now, for an agent whose turn goes on (#5869)', () => {
       const moved = readFileSync(agent.transcript(b)!, 'utf8')
       for (const kept of ['!holdtool step 1', '[Request interrupted by user for tool use]', '[Request interrupted by user]']) expect(moved).toContain(kept)
       expect(IsolatedDaemon.alive(pid)).toBe(false)
-      // It waits for the person: nothing was typed for it, and no turn began.
-      expect([agent.said(b, GO_ON), (await agent.row()).activity?.state]).toEqual([0, 'idle'])
+      // Told to go on, as at a limit, with the command that stopped named (#5926).
+      await until('it to be told to go on', () => agent.told(b).length === 1, 60_000, 100)
+      expect(agent.told(b)).toEqual([expect.stringMatching(TOLD_STOPPED)])
+      await until('it to rest', async () => (await agent.row()).activity?.state === 'idle', 60_000, 100)
       await agent.turn('after it')
       expect(agent.said(b, 'after it')).toBe(1)
     } finally { writeFileSync(release, '') }

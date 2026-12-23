@@ -48,6 +48,8 @@ export interface LabelledAccount {
   yours: boolean
   /** The person keeps it for other work: no "next" takes it. Left out when it isn't. */
   paused?: true
+  /** Why it is `unknown`, in the service's words (accounts/identity.ts). Left out where there are none. */
+  unknownLine?: string
 }
 
 export interface LabelDeps extends DefaultsDeps {
@@ -134,7 +136,7 @@ export function createLabels(deps: LabelDeps): {
   /** The account whose [folders] these are. */
   async function labelled(folders: readonly Account[], on: ReadonlyMap<string, readonly AgentView[]>, agentId?: string): Promise<LabelledAccount> {
     const account = folders.find(({ id }) => deps.identity(id).state === 'in') ?? folders[0]
-    const { engine } = account, { state } = deps.identity(account.id), key = lastKey(account), at = now()
+    const { engine } = account, identity = deps.identity(account.id), { state } = identity, key = lastKey(account), at = now()
     const windows = key === null ? [] : await deps.reading(engine, key) ?? []
     const limits = key === null ? [] : [...store.cooldowns(at), ...fromReading(engine, key, windows, at).cool].filter((each) => each.key === key)
     const limit = key === null ? null : blocked(key, null, limits, at)
@@ -142,9 +144,9 @@ export function createLabels(deps: LabelDeps): {
     const five = its('five_hour'), week = its('seven_day')
     const agents = folders.flatMap(({ id }) => deps.identity(id).state === 'apiKey' ? [] : on.get(id) ?? [])
     // By whose it was too, as the app's list: one signed out stays paused.
-    const listed = key ?? account.key
+    const listed = key ?? account.key, shownAs = limit ? 'limited' : STATES[state]
     return {
-      label: labelOf(account), state: limit ? 'limited' : STATES[state],
+      label: labelOf(account), state: shownAs,
       fiveHour: shown(five), week: shown(week),
       readAt: five || week ? Math.min(...[five, week].map((each) => each?.at ?? Infinity)) : null,
       limited: limit && { by: limit.window === 'five_hour' ? '5h' : 'week', until: limit.until },
@@ -154,6 +156,7 @@ export function createLabels(deps: LabelDeps): {
       newAgents: folders.some(({ id }) => id === store.picked(engine).account.id),
       yours: agents.some((row) => row.agentId === agentId),
       ...(listed !== null && store.paused(engine).has(listed) ? { paused: true as const } : {}),
+      ...(shownAs === 'unknown' && identity.state === 'unknown' && identity.unknownLine ? { unknownLine: identity.unknownLine } : {}),
     }
   }
 
