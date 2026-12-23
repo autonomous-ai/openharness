@@ -285,24 +285,24 @@ export function createAutomatic(deps: AutomaticDeps): {
       moving.set(agentId, { engine })
       end = await taken.ended
     } finally { moving.delete(agentId) }
-    const why = end === 'done' ? null : switcher.state(agentId)?.why ?? 'unsure'
+    const state = switcher.state(agentId), why = end === 'done' ? null : state?.why ?? 'unsure'
     if (why === null) done(run, agentId, null)
-    else stays(run, agentId, why)
+    else stays(run, agentId, why, state?.back ? state.from : undefined)
   }
 
-  /** [agentId] of [run] stays, for [why]. The account at its limit or signed out takes none of the rest either: they stay for the
-   *  same reason, and none of their turns is stopped. */
-  function stays(run: Run, agentId: string, why: SwitchWhy): void {
-    done(run, agentId, why)
+  /** [agentId] of [run] stays, for [why], [from] the account it is back on. The account at its limit or signed out takes none
+   *  of the rest either: they stay for the same reason, and none of their turns is stopped. */
+  function stays(run: Run, agentId: string, why: SwitchWhy, from?: string): void {
+    done(run, agentId, why, from)
     if (TAKES_NONE.has(why)) for (const [other, each] of waiting) if (each.batch === run) done(run, other, why)
   }
 
   /** What became of [agentId] of [run]: moved (null), stayed with [why], or neither, as it is no longer the person's to move. */
-  function done(run: Run, agentId: string, why: SwitchWhy | null | undefined): void {
+  function done(run: Run, agentId: string, why: SwitchWhy | null | undefined, from?: string): void {
     if (waiting.get(agentId)?.batch === run) leave(agentId)
     if (run.kept.asked === agentId) run.kept.asked = null
     if (why === null) run.kept.moved.push(agentId)
-    else if (why !== undefined) run.kept.stayed.push({ agentId, why })
+    else if (why !== undefined) run.kept.stayed.push({ agentId, why, ...(from ? { from } : {}) })
     keep(run)
     if (runs.get(run.kept.engine) === run && !run.kept.asked && !inLine(run).length) {
       const { moved, stayed } = run.kept

@@ -38,8 +38,9 @@ void main() {
     int running = 3,
     bool names = true,
     DateTime? limitedUntil,
+    String engine = 'claude',
   }) => FakeAccounts({
-    'claude': [
+    engine: [
       {
         ...accountJson('system', name: 'Own'),
         if (names) 'agents': [for (var i = 1; i <= running; i++) 'a$i'],
@@ -198,6 +199,44 @@ void main() {
     expect(find.textContaining('Unsent text'), findsOneWidget);
     await close(tester, rig);
   });
+
+  // Codex agents move as Claude Code's, to a Codex account (#5900): each that stayed, as its line says it.
+  testWidgets(
+    'a Codex Move all: each Codex agent that stayed, in Codex\'s words',
+    (tester) async {
+      final accounts = studio(engine: 'codex')
+        ..moving = {
+          'codex': {
+            'moveId': 'g',
+            'to': 'work',
+            'left': 0,
+            'moved': <String>[],
+            'stayed': [
+              {'agentId': 'a1', 'why': 'lab_refused', 'from': 'system'},
+              {'agentId': 'a2', 'why': 'lab_refused'},
+              {'agentId': 'a3', 'why': 'not_ready'},
+            ],
+          },
+        };
+      final rig = await phone(tester, accounts);
+      await openAccounts(tester, rig.app);
+      expect(find.text('0 moved · 3 stayed'), findsOneWidget);
+      expect(
+        find.textContaining(
+          "Codex can't continue this conversation on Work. Still on System default.",
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          RegExp(r"Codex can't continue this conversation on Work$"),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Not ready just now'), findsOneWidget);
+      await close(tester, rig);
+    },
+  );
 
   testWidgets('at its limit, Move all agents here is dimmed, with its reset', (
     tester,

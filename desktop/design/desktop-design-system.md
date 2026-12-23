@@ -733,7 +733,7 @@ An account's sheet has `Move all agents here` while agents run there on other ac
 on Mac Studio` asks first as on the Desktop: the platform's alert, with the Desktop's
 words and buttons, the last one filled (#5820). Under the account's row, `Moving · 7
 left` with `Stop`; once it ends, `10 moved · 1 stayed` and a line for each that stayed,
-`Builder03: Unsent text`.
+`Builder03: Unsent text`, a lab's refusal as on the Desktop.
 
 **Phone's Pause** (`mobile/lib/phone/accounts_page.dart`,
 `mobile/lib/accounts/account_lines.dart`, #5904): as on the Desktop. A paused account's
@@ -1444,7 +1444,8 @@ asks `Move 6 agents to Work?`, the computer, `2 are working. Background commands
 them again.` and `Cancel`, `When idle` and, filled, `Now`; with none working, the line alone and `Move`. Return
 cancels. Under the account, in its row and in the accounts menu, `Moving · 7 left` in secondary tabular figures with
 `Stop`; once it ends, `10 moved · 1 stayed`, whose tooltip names each agent that stayed and why (`Unsent text`, `Work
-hit its limit`), one per line. The other computers are folded
+hit its limit`; a lab's refusal as its agent's line says it, `Codex can't continue this conversation on Work. Still on
+Personal.`), one per line. Codex's Move all moves Codex agents to a Codex account, with the same words. The other computers are folded
 under `Other machines`, their names beside it, with the same rows. `Add Claude
 account…` in New Harness for one of them opens the page with it unfolded and in
 view.

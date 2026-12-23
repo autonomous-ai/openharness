@@ -460,6 +460,7 @@ class _EngineState extends State<_Engine> {
             : MoveProgress(
                 moving: moving,
                 to: accountName(account),
+                engine: widget.engine,
                 nameOf: (agentId) =>
                     widget.accounts.agentNameOf(computer.id, agentId),
                 onStop: () => unawaited(

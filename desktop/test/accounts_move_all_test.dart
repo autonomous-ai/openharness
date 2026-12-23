@@ -23,19 +23,27 @@ const _line =
 
 /// One computer's accounts service: System default, with [running] agents on it, and Work, with none.
 class _Daemon extends WsConn {
-  _Daemon(String id, {this.counts = true, this.running = 3, this.limited})
-    : super(
-        wsBaseUrl: 'ws://fixture.invalid',
-        autonomousEnv: 'test',
-        machineId: id,
-        accessTokenProvider: (_, _) async => '',
-        onAuthFailure: (_) {},
-        onEvent: (_) {},
-        onStatus: (_) {},
-      );
+  _Daemon(
+    String id, {
+    this.counts = true,
+    this.running = 3,
+    this.limited,
+    this.engine = 'claude',
+  }) : super(
+         wsBaseUrl: 'ws://fixture.invalid',
+         autonomousEnv: 'test',
+         machineId: id,
+         accessTokenProvider: (_, _) async => '',
+         onAuthFailure: (_) {},
+         onEvent: (_) {},
+         onStatus: (_) {},
+       );
 
   /// Whether it names the agents on each account: an older Harness doesn't.
   final bool counts;
+
+  /// The engine whose accounts these are: the other has none.
+  final String engine;
   final int running;
 
   /// Until when Work is at its limit.
@@ -79,15 +87,15 @@ class _Daemon extends WsConn {
     if (type == 'accounts_list' && payload['left'] == true) {
       return {
         'engines': [
-          {'engine': 'claude', 'left': moving?['left'] ?? 0, 'moving': ?moving},
-          {'engine': 'codex', 'left': 0},
+          {'engine': engine, 'left': moving?['left'] ?? 0, 'moving': ?moving},
+          {'engine': engine == 'claude' ? 'codex' : 'claude', 'left': 0},
         ],
       };
     }
     return {
       'engines': [
         {
-          'engine': 'claude',
+          'engine': engine,
           'newAgents': inUse,
           'left': moving?['left'] ?? 0,
           'moving': ?moving,
@@ -127,6 +135,7 @@ class _Fixture {
     bool counts = true,
     int running = 3,
     DateTime? limited,
+    this.engine = 'claude',
   }) {
     app = AppNotifier(
       config: AppConfig.dev,
@@ -137,6 +146,7 @@ class _Fixture {
         counts: counts,
         running: running,
         limited: limited,
+        engine: engine,
       ),
     );
     addTearDown(app.dispose);
@@ -151,16 +161,19 @@ class _Fixture {
       ..nodeOnline = true
       ..localOnly = here
       ..connectionStatus = ConnectionStatus.connected
-      ..agents = const [
-        Agent(id: 'a1', name: 'Fix the login', engine: 'claude'),
-        Agent(id: 'a2', name: 'Write the docs', engine: 'claude'),
-        Agent(id: 'a3', name: 'Tidy the tests', engine: 'claude'),
+      ..agents = [
+        Agent(id: 'a1', name: 'Fix the login', engine: engine),
+        Agent(id: 'a2', name: 'Write the docs', engine: engine),
+        Agent(id: 'a3', name: 'Tidy the tests', engine: engine),
       ];
     app.machineStates['m'] = state;
   }
 
   late final MachineState state;
   final WidgetTester tester;
+
+  /// Whose accounts and agents these are.
+  final String engine;
   late final AppNotifier app;
   _Daemon? _daemon;
 
@@ -213,7 +226,7 @@ class _Fixture {
         'agent': {
           'id': 'a1',
           'name': 'Fix the login',
-          'engine': 'claude',
+          'engine': engine,
           'terminal': {'available': true},
           'accountState': {'show': 'moving', 'from': 'default', 'to': 'work'},
         },
@@ -316,6 +329,40 @@ void main() {
           expect(find.text('Moving · 3 left'), findsNothing);
           expect(find.text('2 moved · 1 stayed'), findsOneWidget);
           expect(find.byTooltip('Fix the login: Unsent text'), findsOneWidget);
+        },
+      );
+
+      // Codex agents move as Claude Code's, to a Codex account (#5900): the same words, and each that stayed as its line says it.
+      testWidgets(
+        'a Codex Move all: the same count, and each Codex agent that stayed in Codex\'s words',
+        (tester) async {
+          final f = _Fixture(tester, here: here, engine: 'codex');
+          await f.show();
+          await f.use();
+          expect(find.text(_line), findsOneWidget);
+          await f.press('Move all');
+          expect(f.asked, [
+            {..._use, 'engine': 'codex'},
+            {..._move, 'engine': 'codex'},
+          ]);
+          await f.moved({
+            'left': 0,
+            'moved': <String>[],
+            'stayed': [
+              {'agentId': 'a1', 'why': 'lab_refused', 'from': 'default'},
+              {'agentId': 'a2', 'why': 'lab_refused'},
+              {'agentId': 'a3', 'why': 'two_panes'},
+            ],
+          });
+          expect(find.text('0 moved · 3 stayed'), findsOneWidget);
+          expect(
+            find.byTooltip(
+              "Fix the login: Codex can't continue this conversation on Work. Still on System default.\n"
+              "Write the docs: Codex can't continue this conversation on Work\n"
+              'Tidy the tests: Open in two places',
+            ),
+            findsOneWidget,
+          );
         },
       );
 

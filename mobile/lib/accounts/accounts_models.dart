@@ -665,8 +665,9 @@ class MoveAll {
   final int left;
   final List<String> moved;
 
-  /// Each agent that stayed, by its id, and why: null for a reason only a newer Harness knows.
-  final List<({String agentId, SwitchWhy? why})> stayed;
+  /// Each agent that stayed, by its id, and why: null for a reason only a newer Harness knows. [from]: the account it is
+  /// back on, as Codex refused it on [to] (#5900).
+  final List<({String agentId, SwitchWhy? why, String? from})> stayed;
 
   bool get ended => left == 0;
 
@@ -692,6 +693,7 @@ class MoveAll {
               why: SwitchWhy.values
                   .where((why) => why.code == each['why'])
                   .firstOrNull,
+              from: _text(each['from']),
             ),
       ],
     );

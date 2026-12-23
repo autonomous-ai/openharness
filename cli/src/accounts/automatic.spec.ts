@@ -449,6 +449,18 @@ describe('Move all', () => {
     expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: [], stayed: [{ agentId: 'a', why: 'draft' }, { agentId: 'b', why: 'commands' }] })
   })
 
+  // Codex refused one there (#5900): back where it was, the batch's line says so, and where; one left there, nowhere.
+  it('one Codex refused on that account stays with the account it is back on, and one still there with none', async () => {
+    agents = [on('a', K, { engine: 'codex' }), on('b', K, { engine: 'codex' })]
+    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW, now: false })).toBe(2)
+    await settle()
+    states.a = { show: 'refused', why: 'lab_refused', from: 'acc-k', to: TO.id, back: true }
+    await done('went_back')
+    states.b = { show: 'refused', why: 'lab_refused', from: 'acc-k', to: TO.id }
+    await done('went_back')
+    expect(automatic.batch('codex')?.stayed).toEqual([{ agentId: 'a', why: 'lab_refused', from: 'acc-k' }, { agentId: 'b', why: 'lab_refused' }])
+  })
+
   it('goes past the background commands it read, as the person was told they stop', async () => {
     agents = [on('a'), on('b')]
     looks = { a: { ...IDLE, commands: 2 } }

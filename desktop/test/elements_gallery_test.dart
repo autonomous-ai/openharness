@@ -19,7 +19,7 @@ import 'package:harness/accounts/account_lines.dart'
         staysLine;
 import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/accounts_models.dart'
-    show AccountEngine, EngineAccount, MoveAll, SwitchWhy;
+    show AccountEngine, EngineAccount, EngineAccounts, MoveAll, SwitchWhy;
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -1954,7 +1954,7 @@ class _AccountsElements extends StatelessWidget {
                 moveId: 'g',
                 to: 'work',
                 moved: ['b1', 'b2'],
-                stayed: [(agentId: 'b3', why: SwitchWhy.draft)],
+                stayed: [(agentId: 'b3', why: SwitchWhy.draft, from: null)],
               ),
             ])
               SizedBox(
@@ -1962,6 +1962,7 @@ class _AccountsElements extends StatelessWidget {
                 child: MoveProgress(
                   moving: moving,
                   to: 'Work',
+                  engine: const EngineAccounts(engine: AccountEngine.claude),
                   nameOf: (_) => 'Builder03',
                   onStop: () {},
                 ),

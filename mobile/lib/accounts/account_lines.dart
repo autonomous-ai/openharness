@@ -221,8 +221,13 @@ String movingLeft(int left) => 'Moving · $left left';
 
 String movedLine(int moved, int stayed) => '$moved moved · $stayed stayed';
 
-/// Why an agent stayed where it was, after its name. [to]: the account it was to go to.
-String stayedWhy(SwitchWhy? why, String to) => switch (why) {
+/// Why an agent of [engine] stayed, after its name. [to]: the account it was to go to; [back]: the one it is back on.
+String stayedWhy(
+  SwitchWhy? why,
+  String to, {
+  required AccountEngine engine,
+  String? back,
+}) => switch (why) {
   SwitchWhy.draft => 'Unsent text',
   SwitchWhy.commands => 'Background commands',
   SwitchWhy.otherCopy => 'Another copy is there',
@@ -231,7 +236,11 @@ String stayedWhy(SwitchWhy? why, String to) => switch (why) {
   SwitchWhy.busy || SwitchWhy.waited => 'Still working',
   SwitchWhy.disk => 'Not enough disk space',
   SwitchWhy.wentBack => "$to didn't start",
-  SwitchWhy.labRefused => "Can't continue on $to",
+  // As its agent's line says it (#5900).
+  SwitchWhy.labRefused => [
+    "${engine.label} can't continue this conversation on $to",
+    if (back != null) 'Still on $back.',
+  ].join('. '),
   SwitchWhy.stopped => 'Stopped',
   SwitchWhy.noRoom => '$to hit its limit',
   SwitchWhy.historyApart => 'History on another disk',

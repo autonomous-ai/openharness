@@ -3676,6 +3676,19 @@ describe('an agent that stops at its limit', () => {
             expect(rows(await list(service), 'id', 'agents')).toEqual(expect.arrayContaining([[idOf('work'), ['member-1', 'member-2']], [idOf('spare'), []]]))
           })
 
+          // Each engine's Move all takes its own agents alone, to its own account (#5900): agentsOf reads that engine's accounts only.
+          it('a Codex agent is on no Claude Code row and moves with no Claude Code Move all, nor Claude Code agents with Codex\'s', async () => {
+            team = [...team, row({ agentId: 'codex-1', engine: 'codex', sessionId: '01a20001-1111-7222-8333-444455556677', claudeHome: null, codexHome: null })]
+            await crew()
+            expect(rows(await list(service), 'id', 'agents')).toEqual(expect.arrayContaining([[idOf('work'), ['member-1', 'member-2']], [idOf('spare'), []]]))
+            expect(await service.ask('accounts_update', { engine: 'codex', action: 'move', id: idOf('codex default'), moveId: 'move-0' })).not.toHaveProperty('error')
+            await settled()
+            expect(restarts).toEqual([])
+            await use()
+            await moved(1, 2)
+            expect(restarts.map(({ row: { agentId } }) => agentId)).toEqual(['member-1', 'member-2'])
+          })
+
           it('moves the agents on other accounts to that one, one after another, as a tap each; new agents start where they did', async () => {
             await crew()
             const answer = await use()

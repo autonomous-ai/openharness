@@ -825,8 +825,9 @@ function moveFrom(entry: unknown): Batch | null {
   return {
     engine, moveId, to, at, now, waiting: ids(waiting), asked, moved: ids(moved),
     stayed: items(stayed).flatMap((each) => {
-      const { agentId, why } = fields(each)
-      return isId(agentId) && typeof why === 'string' && /^[a-z_]{1,32}$/.test(why) ? [{ agentId, why: why as SwitchWhy }] : []
+      const { agentId, why, from } = fields(each)
+      return isId(agentId) && typeof why === 'string' && /^[a-z_]{1,32}$/.test(why)
+        ? [{ agentId, why: why as SwitchWhy, ...(isId(from) ? { from } : {}) }] : []
     }).slice(0, AGENTS_MAX),
   }
 }
