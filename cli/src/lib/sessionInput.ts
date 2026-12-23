@@ -274,7 +274,8 @@ interface InputState {
   /** Cancels still pressing their Ctrl-C: a message sent meanwhile waits for it, in `held` (`interrupting`). */
   cancelling: number
   /** What those cancels hold, to go on once they are done: writes that were already on their way first, then
-   *  messages sent since, each in the order it came. */
+   *  messages sent since, each in the order it came. Of a forgotten agent too, where each does nothing, but that a write
+   *  waiting for the key ([finishTyped]) ends. */
   afterCancel: { writes: Array<() => void>; sent: Array<() => void> }
   settling: boolean
   queue: QueuedInput[]
@@ -1466,7 +1467,6 @@ export class SessionInputController {
         item.receipt?.('agent_gone', GONE)
       }
       state.held = []
-      state.afterCancel = { writes: [], sent: [] }
       state.cancelled = true
     }
     this.states.delete(sessionId)
