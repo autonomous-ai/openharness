@@ -18,9 +18,12 @@ export const LOOK_MS = 2_000
 /** That wait is this many short ones in a row: a hold of the loop, in which no answer can be read, uses up one of them
  *  and not the disk's whole time. */
 const TICK_MS = 100
-/** How long at most, the loop free again, where the process's file threads are all taken, as right after a start: its wait
- *  for one is not the disk's. */
+/** A disk is waited for longer while the process's file threads are all taken, as right after a start: the wait for a
+ *  thread is not the disk's. This long in all, counted by the short waits, so a hold of the loop hardly counts. */
 const BUSY_MS = 10_000
+/** By the clock, holds and all, no longer wait begins after this: a loop held again and again would stretch `BUSY_MS` to
+ *  minutes. Over `BUSY_MS`, so that one long hold still leaves the disk its longer wait. */
+const LAST_LOOK_MS = 15_000
 /** The computer's own disk answers within this when a thread is free. */
 const AT_ONCE_MS = 100
 /** More links than this on one way are a circle. */
@@ -61,11 +64,12 @@ async function inTime<T>(question: Question, ask: () => Promise<T>, late?: (answ
     // Judged once the loop has polled: held past the time, it runs its timers before it sees an answer that is there.
     const wait = (): void => look(() => setImmediate(() => { void judge() }))
     const judge = async (): Promise<void> => {
-      const busy = held.has(question) && ticks * TICK_MS < BUSY_MS && await isBusy(look)
+      const busy = held.has(question) && ticks * TICK_MS < BUSY_MS && performance.now() - began < LAST_LOOK_MS && await isBusy(look)
       clearTimeout(timer)
       if (!held.has(question)) return
       if (busy) return wait()
       const waited = performance.now() - began
+      // Held is how late the timers were: a computer that slept meanwhile counts too.
       console.log(`[accounts] disk given up on · waited ${Math.round(waited)} ms · loop held ${Math.round(waited - ticks * TICK_MS)} ms`)
       question.silent = true
       letGo()
@@ -89,7 +93,7 @@ function started<T>(ask: () => Promise<T>): Promise<T> {
 
 /** Whether the process's file threads are all taken. They are given in turn, so once the computer's own disk, asked now,
  *  has answered, whatever was asked before had its thread. Waited for by [look], so its time counts to `BUSY_MS`. A hold
- *  meanwhile reads as taken: the disk is looked at once more. */
+ *  of the loop meanwhile reads as taken, each time: the disk is then waited for again. */
 async function isBusy(look: (done: () => void) => void): Promise<boolean> {
   const began = performance.now()
   await Promise.race([stat(process.platform === 'win32' ? systemRoot() : '/').catch(() => {}), new Promise<void>((done) => look(done))])
