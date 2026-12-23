@@ -563,13 +563,16 @@ export function createFolders({
   /** [step] in turn, while [place] is marked removed still and its folder is the one that was, or none. Null: it isn't. The
    *  person linked it again by hand ([linkByHand]): the account it is now has the same id. Or another folder is at its path,
    *  as when it was [gone] before, or it can't be told from one: that may be the person's, so the mark alone goes, and it is
-   *  an account again, to be removed as any. */
+   *  an account again, to be removed as any. An earlier release's mark doesn't say which folder it was, but its `keySince` is
+   *  no later than the removal, once anybody had signed in: a folder born after it is another. */
   const whileMarked = <T>(place: Place, gone: boolean, step: () => Promise<T>): Promise<T | null> => inTurn(async () => {
     const mark = store.removedFolders().find(({ id }) => id === place.id)
     if (!mark) return null
     if (await isThere(place.home)) {
       const was = gone ? '' : mark.removedFolder
-      if (was !== undefined && (!was || was !== await folderIn(place.home))) {
+      const isOther = was !== undefined ? !was || was !== await folderIn(place.home)
+        : mark.keySince !== undefined && (await answered(place.home, () => stat(place.home))).birthtimeMs > mark.keySince
+      if (isOther) {
         await dropMark(place)
         log(`[accounts] ${place.engine} old removal dropped · another folder may be at its path`)
         return null

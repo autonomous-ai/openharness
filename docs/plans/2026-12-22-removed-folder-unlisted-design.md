@@ -246,9 +246,13 @@ agent uses is left for the next start.
     and the folder is an account again, which the person can remove.
   - So a removed folder that was restored or moved back (a new inode or birth time) comes back as a listed account, and is
     never deleted for the old Remove.
-  - **What this leaves:** a mark an earlier release made has no such word, and is finished by its path as before. A person
-    who put another folder at that path, or their own files in the old one, before this release's first start, and did not
-    link it since, loses it to that start. An older CLI ignores the word, and drops it when it writes the file.
+  - **A mark an earlier release made** has no such word, but the record of an account somebody had signed in to has the time
+    of its removal, or of a sign-out before it (`keySince`). A folder at the path born after that is another, and is left
+    the same way.
+  - **What this leaves:** such a mark with no `keySince` (nobody ever signed in), or on a disk that gives no birth time, is
+    finished by its path as before: a person who put another folder there before this release's first start, and did not
+    link it since, loses it to that start. So does one who moved there a folder older than the removal, or put their own
+    files in the removed one. An older CLI ignores the word, and drops it when it writes the file.
 - **Linked again by hand, it is the person's** (`claude_profile_link`, `codex_profile_link`; not Harness's own link of a
   folder it makes). They want it: nothing in it is deleted for a removal from before, in this start or a later one. It is
   a new account: nobody's sign-in, name or number, and no setup record, from before. A folder of the person's keeps its own
@@ -384,7 +388,8 @@ nothing new. Remove for another computer, from this Desktop, runs on that comput
      A drop that can't be saved, a turn that doesn't come, a link during a Remove or its late sign-out, and a folder that
      goes itself are refused, with the list as it was. A Remove asked while the list is written takes the new text off.
    - **Another folder at a removed one's path** is left whole and on its list, its mark gone, and so is one that can't be
-     told from it; a mark of an earlier release is finished as before.
+     told from it. A mark of an earlier release leaves a folder born since the removal; an older one, or one with no time
+     to tell by, is finished as before.
 10. **Create into an unlisted home**, three cases for Claude:
     - an unlisted folder under Harness's `claude-profiles` is refused `INVALID_CLAUDE_HOME`, there or not, in any
       letters and with either separator on Windows;

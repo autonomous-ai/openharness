@@ -136,7 +136,7 @@ export interface AccountStore {
   has(id: string): boolean
   /** The folders marked removed whose record is kept, for what a removal left to finish. [linked]: whether the last look
    *  found its path on its engine's list. */
-  removedFolders(): readonly (Pick<Folder, 'id' | 'engine' | 'made' | 'linked' | 'removedFolder'> & { home: string })[]
+  removedFolders(): readonly (Pick<Folder, 'id' | 'engine' | 'made' | 'linked' | 'keySince' | 'removedFolder'> & { home: string })[]
   /** Every folder record but System default's, in any state. [real]: what its path really was, as last looked at. */
   folders(): readonly (Pick<Folder, 'id' | 'engine' | 'real' | 'made' | 'removed'> & { home: string })[]
   /** The texts the folder [id] is listed by, as the last look found them: its own, another with a separator at its end, a
@@ -500,8 +500,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       draft.folders = draft.folders.filter((each) => each.id !== id || each.home === null)
     }),
     has: (id) => accounts.kept().folders.some((folder) => folder.id === id && folder.home !== null),
-    removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, removed, removedFolder }) =>
-      removed && home !== null ? [{ id, engine, home, made, linked, removedFolder }] : []),
+    removedFolders: () => accounts.kept().folders.flatMap(({ id, engine, home, made, linked, keySince, removed, removedFolder }) =>
+      removed && home !== null ? [{ id, engine, home, made, linked, keySince, removedFolder }] : []),
     folders: () => accounts.kept().folders.flatMap(({ id, engine, home, real, made, removed }) =>
       home !== null ? [{ id, engine, home, real, made, removed }] : []),
     homes: (engine) => new Set(accounts.kept().folders.flatMap((folder) =>
