@@ -274,6 +274,9 @@ static void send_hello(void)
     // This dial files a `question` with `tier: "list"` as a silent row once the welcome lists `question.tier`. An
     // older daemon ignores the field and never sends the tier.
     msg_string(&root, "questionTier", "v1");
+    // This dial holds a question of QUESTION_TEXT_BYTES and pages it (#6066), so the daemon may send one that long.
+    // An older daemon ignores the field and keeps sending the longer ones to the desktop.
+    msg_string(&root, "questionLong", "v1");
     // This dial shows the Needs you rows and answers them once the welcome lists `needs` (Diego, 2026-11-30). An older
     // daemon ignores the field and sends today's question frames and drawer rows.
     msg_string(&root, "needs", "v1");

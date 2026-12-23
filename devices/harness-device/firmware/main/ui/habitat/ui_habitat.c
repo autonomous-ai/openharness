@@ -181,6 +181,7 @@ typedef struct {
     bool multi, can_text, read;
     char draft[48];
     uint8_t selected;
+    uint16_t rows;   // the prompt's rows (prompt_rows), laid out once when it is loaded
 } question_item_t;
 typedef struct {
     char agent[ID_MAX], request[80], name[64];
@@ -1834,7 +1835,7 @@ static const char *prompt_take(const char **cursor, const ht_font_t *font, int w
     return last;
 }
 // Each row of `text` in `w` px, the wrapped ones narrower by their hang. With `f`, draws `lines` of them from row
-// `skip` at (x, y). Returns how many rows there are.
+// `skip` at (x, y). Returns how many rows there are; with `f`, only as far as it laid out.
 static int prompt_rows_in(ht_scene_t *f, int x, int y, int w, int lines, int skip, const char *text)
 {
     const ht_font_t *font = focus_face_for(UI_FONT);
@@ -1846,7 +1847,9 @@ static int prompt_rows_in(ht_scene_t *f, int x, int y, int w, int lines, int ski
         const char *start = p, *end = prompt_take(&p, font, w - hang);
         // It went on from the row before unless that one ended its line.
         wrapped = p > start && p[-1] != '\n' && *p;
-        if (row++ < skip || !f || shown >= lines) continue;
+        if (row++ < skip || !f) continue;
+        // The page is full: the rows after it are not laid out for a frame, which only draws.
+        if (shown >= lines) return row;
         char line[HT_TEXT_BYTES];
         size_t n = (size_t)(end - start);
         if (n >= sizeof line) n = sizeof line - 1;
@@ -1867,11 +1870,11 @@ static int question_fit(void)
 }
 static bool question_reads(const question_item_t *q)
 {
-    return !q->read && prompt_rows(q->prompt) > question_fit();
+    return !q->read && q->rows > question_fit();
 }
 static void question_page(ht_scene_t *f, const question_item_t *q)
 {
-    int fit = question_fit(), rows = prompt_rows(q->prompt), last = rows > fit ? rows - fit : 0;
+    int fit = question_fit(), rows = q->rows, last = rows > fit ? rows - fit : 0;
     if (s.offset > last) s.offset = last;
     if (s.offset < 0) s.offset = 0;
     prompt_rows_in(f, FACE_CX(348), 298 - fit * 38, 348, fit, s.offset, q->prompt);
@@ -2915,7 +2918,7 @@ static void question_move(int delta)
         int step=s.q.drag>0 ? 1 : -1; s.q.drag-=step*40;
         question_item_t *q=&s.q.item[s.q.index];
         const char *value=s.view==QUESTION ? q->prompt : s.view==CHOICE ? q->options[s.q.choice] : q->answer;
-        int last=s.view==QUESTION ? prompt_rows(value)-question_fit() : question_rows(value)-Q_ROWS; if (last<0) last=0;
+        int last=s.view==QUESTION ? q->rows-question_fit() : question_rows(value)-Q_ROWS; if (last<0) last=0;
         if (step>0 && s.offset<last) {
             // Its last row is on screen with this step: from here on it may be answered (#6066). The finger that
             // brought it there is still down where the answers now are: its lift presses nothing.
@@ -4883,6 +4886,8 @@ static void question_load(const cJSON *questions)
             COPY(q->options[q->count++],option->valuestring);
         }
         if (!q->count) s.q.supported=false;
+        // Laid out once, here: 1,000 bytes are too many to wrap again at every frame of a drag.
+        q->rows=(uint16_t)prompt_rows(q->prompt);
         // Read to its end on an earlier visit: the same agent's question in the same words.
         uint32_t words=question_words(q->prompt);
         if (!strcmp(s.q.read_agent,s.q.agent)) for (int i=0;i<QUESTION_MAX;i++) if (s.q.read_words[i]==words) q->read=true;

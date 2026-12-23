@@ -5957,7 +5957,7 @@ int main(int argc, char **argv) {
     scene_take(); portrait(dir,"find-named");
     reset(); s.view=QUESTION; s.q.valid=s.q.supported=true; s.q.count=1; s.q.revision=1;
     strcpy(s.q.agent,"a"); strcpy(s.q.token,"token-a"); strcpy(s.q.name,"Research helper");
-    strcpy(s.q.item[0].prompt,"One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight");
+    strcpy(s.q.item[0].prompt,"One\nTwo\nThree\nFour\nFive\nSix\nSeven\nEight"); s.q.item[0].rows=(uint16_t)prompt_rows(s.q.item[0].prompt);
     s.q.item[0].count=3;
     strcpy(s.q.item[0].options[0],"This file"); strcpy(s.q.item[0].options[1],"Whole project"); strcpy(s.q.item[0].options[2],"Leave it");
     scene_take(); habitat_touch(true,233,270,1000); habitat_touch(true,233,150,1100); habitat_touch(false,233,150,1180);
@@ -6234,7 +6234,7 @@ int main(int argc, char **argv) {
         #define FOCUS_QUESTION() do { reset(); ht_character_select(&character, HT_CHARACTER_FOCUS); \
             s.view=QUESTION; s.q.valid=s.q.supported=true; s.q.count=1; s.q.revision=1; strcpy(s.q.agent,"a"); \
             strcpy(s.q.token,"token-a"); strcpy(s.q.name,"Research helper"); \
-            strcpy(s.q.item[0].prompt,"Which database should the retry queue use? It must survive a restart, stay quick under load, and be easy to back up on a laptop."); \
+            strcpy(s.q.item[0].prompt,"Which database should the retry queue use? It must survive a restart, stay quick under load, and be easy to back up on a laptop."); s.q.item[0].rows=(uint16_t)prompt_rows(s.q.item[0].prompt); \
             s.q.item[0].count=3; strcpy(s.q.item[0].options[0],"This file only"); \
             strcpy(s.q.item[0].options[1],"Thêm phần kiểm tra cho toàn bộ dự án"); strcpy(s.q.item[0].options[2],"Leave it as it is"); } while (0)
         FOCUS_QUESTION(); s.q.item[0].can_text = true; FOCUS_PAGE("lit-question");

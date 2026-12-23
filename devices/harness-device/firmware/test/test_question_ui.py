@@ -25,6 +25,7 @@ code = r'''
 #include <string.h>
 #include <stdlib.h>
 #include <assert.h>
+#include <time.h>
 #include "../../cable_features.h"
 static bool cable_client_supports(uint32_t features) { (void)features; return true; }
 '''
@@ -319,6 +320,37 @@ static void long_questions(const char *dir) {
     COPY(s.q.read_agent,"b");again("a",long_question);assert(!s.q.item[0].read && !offers(A_QUESTION_CHOICES));
     question_move(10000);
 }
+static int us_order(const void *a,const void *b) { long x=*(const long *)a,y=*(const long *)b;return (x>y)-(x<y); }
+/** One question frame as the dial makes it, timed: the scene, its damage against the frame before, the damage rastered. */
+static long question_frame_us(ht_scene_t *previous,bool first) {
+    static uint16_t patch[HT_WIDTH*HT_HEIGHT];static ht_scene_t scene;
+    struct timespec start,end;clock_gettime(CLOCK_MONOTONIC,&start);
+    ht_scene_clear(&scene,BG);s.hit_count=0;render_question(&scene);
+    ht_damage_t damage;ht_damage(first ? NULL : previous,&scene,&damage);
+    for(int i=0;i<damage.count;i++) ht_raster(&scene,damage.rect[i],patch);
+    clock_gettime(CLOCK_MONOTONIC,&end);
+    *previous=scene;
+    return (end.tv_sec-start.tv_sec)*1000000L+(end.tv_nsec-start.tv_nsec)/1000;
+}
+/** Rule 4's numbers for the question page, with no dial. It prints, never fails: the harness builds with UBSan, so a
+ *  number is only compared with one from the same machine and flags. A question of [bytes], read row by row to its
+ *  end and back. */
+static void question_timing(int bytes) {
+    enum { PASSES=20 };
+    static long frame_us[PASSES*2*80];static ht_scene_t previous;
+    static char words[QUESTION_TEXT_BYTES+1];
+    const char *part="npm run build -- --mode production && ";
+    words[0]=0;while((int)(strlen(words)+strlen(part))<=bytes) strcat(words,part);
+    fresh(false,words);assert(s.q.supported);
+    question_move(100000);int last=s.offset,frames=0;assert(last<80);
+    for(int pass=0;pass<PASSES;pass++) for(int step=0;step<=2*last;step++) {
+        s.offset=step<=last ? step : 2*last-step;
+        frame_us[frames]=question_frame_us(&previous,!frames);frames++;
+    }
+    qsort(frame_us,(size_t)frames,sizeof *frame_us,us_order);
+    printf("question page: %d bytes, %d places, %ld us a frame, %ld us max, %d frames, state %zu bytes\n",
+        (int)strlen(words),last+1,frame_us[frames/2],frame_us[frames-1],frames,sizeof(question_t));
+}
 int main(int argc,char **argv) {
     const char *dir=argc>1 ? argv[1] : NULL;
     reset(false);assert(s.q.item[0].can_text);recording();
@@ -335,6 +367,7 @@ int main(int argc,char **argv) {
     assert(s.view==QUESTION);act(A_QUESTION_REVIEW,0);assert(s.view==ANSWER_REVIEW && s.q.item[0].draft[0]);
     act(A_QUESTION_BACK,0);act(A_QUESTION_CHOICES,0);act(A_CHOICE,1);assert(!s.q.item[0].draft[0] && s.q.item[0].selected==2);
     long_questions(dir);
+    question_timing(255);question_timing(QUESTION_TEXT_BYTES);
     reset(false);assert(prompt_rows(long_question)>6);render(dir,"question");
     question_move(10000);assert(s.offset==prompt_rows(long_question)-question_fit());render(dir,"question-end");
     act(A_ANSWER,0);assert(!queued_answers); // Prompt never sends, and no default is selected.

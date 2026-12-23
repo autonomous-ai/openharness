@@ -210,6 +210,9 @@ int main(void) {
       assert(cJSON_IsString(filter)&&!strcmp(filter->valuestring,"v1"));
       const cJSON *tier=cJSON_GetObjectItemCaseSensitive(hello,"questionTier");
       assert(cJSON_IsString(tier)&&!strcmp(tier->valuestring,"v1"));
+      // questionLong v1: this dial holds a question of 1,000 bytes and pages it (#6066).
+      const cJSON *longer=cJSON_GetObjectItemCaseSensitive(hello,"questionLong");
+      assert(cJSON_IsString(longer)&&!strcmp(longer->valuestring,"v1"));
       const cJSON *needs=cJSON_GetObjectItemCaseSensitive(hello,"needs");
       assert(cJSON_IsString(needs)&&!strcmp(needs->valuestring,"v1"));cJSON_Delete(hello); }
     fail_send=true;assert(!send_json(msg("ping")));assert(live==retained);
