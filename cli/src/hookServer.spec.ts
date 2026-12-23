@@ -477,11 +477,14 @@ describe('process-owned hook server', () => {
     // Answered 503 at once, the mod asked again only a minute later, and a dial plugged in meanwhile had no poll to take
     // its words (core/deviceHookCalls.ts).
     it('/api/hook/inbox holds a poll while no dial watches, and answers it 200 {} once one does', async () => {
+      // Red (#6071): who is calling answered 1.2 s late, as a busy Mac's lsof does.
+      const late = globalThis.setTimeout
+      const peerAccount = () => new Promise<boolean>((resolve) => { late(() => resolve(true), 1_200) })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
       onTestFinished(() => { vi.useRealTimers() })
       let watching = false
       const calls = createDeviceHookCalls({ ready: () => watching, devices: () => undefined, newId: () => 'p1' })
-      const { base, headers } = await start({ onInbox: calls.onInbox })
+      const { base, headers } = await start({ onInbox: calls.onInbox }, { peerAccount })
       let answered = false
       const response = post(base, INBOX, headers, JSON.stringify(POLL)).finally(() => { answered = true })
       await vi.waitFor(() => expect(calls.open().polls).toBe(1))
