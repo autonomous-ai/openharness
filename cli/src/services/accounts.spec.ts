@@ -1070,7 +1070,7 @@ describe('an account', () => {
       expect(await isAnothers()!(folder!)).toBe(refused)
       // Forgotten, as a store read afresh says.
       const known = async (): Promise<boolean> => {
-        const fresh = createAccountStore(join(root, 'data'), { machineId: '', now: Date.now, home, env: async () => ({}) })
+        const fresh = createAccountStore(join(root, 'data'), { now: Date.now, home, env: async () => ({}) })
         await fresh.look()
         return fresh.list('claude').some((each) => each.id === id)
       }
