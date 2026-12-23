@@ -129,8 +129,7 @@ class EscapeParser {
     'E'.charCode: _escHandleNextLine,
     'H'.charCode: _escHandleTabSet,
     'M'.charCode: _escHandleReverseIndex,
-    'P'.charCode:
-        _escHandleStringSequence, // DCS (incl. Sixel, tmux passthrough)
+    'P'.charCode: _escHandleDcs, // DCS (incl. Sixel, tmux passthrough)
     '_'.charCode: _escHandleStringSequence, // APC
     '^'.charCode: _escHandleStringSequence, // PM
     'X'.charCode: _escHandleStringSequence, // SOS
@@ -155,9 +154,21 @@ class EscapeParser {
   /// used to paint `tmux;]11;?` into the pane: `ESC P` was an unknown escape, then
   /// `tmux;` printed, then the body's doubled `ESC ESC` was eaten as another
   /// unknown escape, then `]11;?` printed too.
+  ///
+  /// One thing in them is for us: a request to copy (OSC 52) that a program
+  /// wrapped for tmux, as Codex sends it. See [_readWrapped].
   bool _escHandleStringSequence() {
     _string = Ascii.P;
     _stringEsc = false;
+    _wrapped = -1;
+    _readString();
+    return true;
+  }
+
+  bool _escHandleDcs() {
+    _string = Ascii.P;
+    _stringEsc = false;
+    _wrapped = 0;
     _readString();
     return true;
   }
@@ -166,13 +177,19 @@ class EscapeParser {
   /// or SOS, 0 for none.
   var _string = 0;
 
+  /// How much of [_wrappedCopy] the DCS being read has begun with, all of it
+  /// while its copy request is read, one more once that has ended, and -1 for
+  /// a string that is no copy request.
+  var _wrapped = -1;
+
   /// Whether the string's last byte read was an ESC, which may begin its ST.
   var _stringEsc = false;
 
   /// Reads the string sequence [_string] began up to its end. A write that
   /// ends first leaves it open, and the next write goes on from there: each
   /// write costs only its own bytes. A DCS, APC, PM or SOS keeps nothing, as
-  /// none is drawn; an OSC keeps at most [_oscMaxBytes].
+  /// none is drawn, but for a wrapped copy request; that and an OSC keep at
+  /// most [_oscMaxBytes].
   ///
   /// Only `ESC \` (ST) ends a DCS, APC, PM or SOS: tmux DOUBLES every ESC
   /// inside its body, so stopping at the first one would hand the rest back to
@@ -192,6 +209,12 @@ class EscapeParser {
           return _endString();
         }
         if (char == Ascii.backslash) return _endString();
+        // A doubled ESC is one ESC of the wrapped text; any other is none.
+        if (char != Ascii.ESC) {
+          _wrapped = -1;
+        } else if (_wrapped >= 0) {
+          _readWrapped(char);
+        }
         continue;
       }
 
@@ -200,37 +223,82 @@ class EscapeParser {
         continue;
       }
 
-      if (!isOsc) continue;
+      if (!isOsc) {
+        if (_wrapped >= 0) _readWrapped(char);
+        continue;
+      }
 
       if (char == Ascii.BEL) {
         _osc.add(_oscParam.toString());
         return _endString();
       }
-
-      // Counted as tmux counts them, in UTF-8 bytes; past the limit nothing
-      // more is kept, and the OSC is dropped at its end.
-      _oscBytes += char < 0x80
-          ? 1
-          : char < 0x800
-              ? 2
-              : char < 0x10000
-                  ? 3
-                  : 4;
-      if (_oscBytes > _oscMaxBytes) continue;
-
-      if (char == Ascii.semicolon) {
-        _osc.add(_oscParam.toString());
-        _oscParam.clear();
-      } else {
-        _oscParam.writeCharCode(char);
-      }
+      _keepOsc(char);
     }
   }
+
+  /// Adds [char] to the OSC being read.
+  void _keepOsc(int char) {
+    // Counted as tmux counts them, in UTF-8 bytes; past the limit nothing
+    // more is kept, and the OSC is dropped at its end.
+    _oscBytes += char < 0x80
+        ? 1
+        : char < 0x800
+            ? 2
+            : char < 0x10000
+                ? 3
+                : 4;
+    if (_oscBytes > _oscMaxBytes) return;
+
+    if (char == Ascii.semicolon) {
+      _osc.add(_oscParam.toString());
+      _oscParam.clear();
+    } else {
+      _oscParam.writeCharCode(char);
+    }
+  }
+
+  /// Reads [char] of a DCS, its ESC no longer doubled: a copy request wrapped
+  /// for tmux is `tmux;`, the OSC 52 up to its BEL or ST, and nothing more.
+  void _readWrapped(int char) {
+    if (_wrapped < _wrappedCopy.length) {
+      if (char != _wrappedCopy.codeUnitAt(_wrapped)) {
+        _wrapped = -1;
+      } else if (++_wrapped == _wrappedCopy.length) {
+        _osc
+          ..clear()
+          ..add('52');
+        _oscParam.clear();
+        _oscBytes = '52;'.length;
+        _wrappedEsc = false;
+      }
+      return;
+    }
+    final ends = _wrappedEsc ? char == Ascii.backslash : char == Ascii.BEL;
+    if (_wrapped > _wrappedCopy.length || (_wrappedEsc && !ends)) {
+      _wrapped = -1;
+    } else if (ends) {
+      _osc.add(_oscParam.toString());
+      _wrapped++;
+    } else if (char == Ascii.ESC) {
+      _wrappedEsc = true;
+    } else {
+      _keepOsc(char);
+    }
+  }
+
+  /// Whether the wrapped request's last character read was an ESC, which only
+  /// its ST has.
+  var _wrappedEsc = false;
 
   void _endString() {
     final isOsc = _string == Ascii.closeBracket;
     _string = 0;
-    if (isOsc && _oscBytes <= _oscMaxBytes) _runOsc();
+    if (_oscBytes > _oscMaxBytes) return;
+    if (isOsc) {
+      _runOsc();
+    } else if (_wrapped > _wrappedCopy.length) {
+      handler.unknownOSC(_osc[0], _osc.sublist(1), wrapped: true);
+    }
   }
 
   /// `ESC 7` Save Cursor (DECSC)
@@ -1394,6 +1462,10 @@ int _csiReads(int finalByte) => switch (finalByte) {
 /// its end and does nothing (a title it sets stays as it was, and the text
 /// after it draws); only this much of it is ever held.
 const _oscMaxBytes = 1048575;
+
+/// How a DCS that wraps a copy request for tmux begins, its ESC no longer
+/// doubled.
+const _wrappedCopy = 'tmux;\x1b]52;';
 
 class _Csi {
   /// Whether the last write ended inside this command: the next write goes on

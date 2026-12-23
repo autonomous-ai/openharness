@@ -1258,6 +1258,30 @@ class TerminalSession extends ChangeNotifier {
     // duplicate cursor reply to ConPTY makes PSReadLine eat the first key.
     result.onCursorPositionReport = (_) {};
     result.onResize = (width, height, _, _) => resize(width, height);
+    // A keyframe is written before this, so what it holds copies nothing.
+    result.onPrivateOSC = _onPrivateOsc;
+  }
+
+  /// The length and hash of the last plain copy request, until another comes:
+  /// Claude Code sends each copy plain and then wrapped, which is one copy.
+  (int, int)? _plainCopy;
+
+  /// A program asks to copy text (OSC 52), as Claude Code's and Codex's
+  /// `/copy`, tmux and an editor set up for it do. A request to read the
+  /// clipboard (`?`) is never answered, nor one to clear it (empty).
+  void _onPrivateOsc(String code, List<String> args, {bool wrapped = false}) {
+    if (code != '52' || args.length != 2) return;
+    final [target, payload] = args;
+    // No target is the clipboard too: tmux's own copy names none.
+    if (target.isNotEmpty && !target.contains('c')) return;
+    if (payload.isEmpty || payload == '?') return;
+    final copy = (payload.length, payload.hashCode);
+    final paired = wrapped && copy == _plainCopy;
+    _plainCopy = wrapped ? null : copy;
+    if (paired) return;
+    if (_viewport case final TerminalCopyViewport viewport) {
+      viewport.copyForProgram(payload, wrapped: wrapped);
+    }
   }
 
   /// Sends a composed message as one turn.
