@@ -9,6 +9,7 @@ import { waitingCommands } from './waitingCommands.js'
 const ID = '0b9d2f64-1111-4222-8333-9089182c8add'
 let home: string, path: string
 beforeEach(() => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   home = realpathSync(mkdtempSync(join(tmpdir(), 'agy-waiting-')))
   path = agyTranscriptPath(home, ID)!
   mkdirSync(dirname(path), { recursive: true })
@@ -33,6 +34,12 @@ describe('the commands that wait', () => {
     expect(await waiting(asks, runs('git status'), result)).toEqual([])
     expect(await waiting(asks, runs('git status'), { type: 'SYSTEM_MESSAGE', content: 'x' })).toEqual([])
     expect(await waiting(asks, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'ask_question', args: { CommandLine: 'git status' } }] })).toEqual([])
+  })
+
+  it('are none when another tool waits beside them', async () => {
+    const both = runs('git status')
+    both.tool_calls.push({ name: 'write_file', args: {} } as never)
+    expect(await waiting(asks, both)).toEqual([])
   })
 
   it('one left without a result before the person wrote again is over', async () => {
@@ -89,12 +96,18 @@ describe('the file they are read from', () => {
 
   it('is this user\'s, and nobody else can write it', async () => {
     writeFileSync(path, text(asks, runs('git status')))
-    chmodSync(path, 0o666)
-    expect(await read()).toBeNull()
+    for (const mode of [0o666, 0o664]) { chmodSync(path, mode); expect(await read()).toBeNull() }
     chmodSync(path, 0o600)
     expect(await read()).toEqual(['git status'])
     vi.spyOn(process, 'getuid').mockReturnValue(process.getuid!() + 1)
     expect(await read()).toBeNull()
+  })
+
+  it('that can\'t be read is said once a conversation, by the error\'s kind alone', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const id = ID.replace('0b', '2b'), missing = agyTranscriptPath(home, id)!
+    for (let k = 0; k < 2; k++) expect(await waitingCommands(missing, id, { home, platform: 'linux' })).toBeNull()
+    expect(warn.mock.calls).toEqual([['[engine agy] a command\'s record can\'t be read · ENOENT']])
   })
 
   it('is not read on Windows, where it was never measured', async () => {

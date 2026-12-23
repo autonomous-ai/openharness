@@ -975,6 +975,8 @@ export class QuestionWatcher {
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
   private lastWords = new Map<string, string>() // sessionId → its words, kept only when it is a question (questionWords)
+  /** The dialog of the open card, when its command was known whole. */
+  private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
   /** Watched sessions a hook said wait, with no dialog of this turn read since. */
   private readonly told = new Set<string>()
@@ -1601,6 +1603,7 @@ export class QuestionWatcher {
     this.lastId.clear()
     this.idKey.clear()
     this.lastWords.clear()
+    this.wholeDialog.clear()
     this.misses.clear()
   }
 
@@ -1673,6 +1676,7 @@ export class QuestionWatcher {
     this.unjoined.delete(sessionId)
     this.lastId.delete(sessionId)
     this.lastWords.delete(sessionId)
+    this.wholeDialog.delete(sessionId)
     this.misses.delete(sessionId)
     this.shown.delete(sessionId)
     this.answered.delete(sessionId)
@@ -1725,6 +1729,7 @@ export class QuestionWatcher {
       this.lastId.delete(sessionId)
       this.idKey.delete(sessionId)
       this.lastWords.delete(sessionId)
+      this.wholeDialog.delete(sessionId)
       // What was known of that question goes with its id: the same dialog drawn again is a question asked again.
       this.answered.delete(sessionId)
       this.kept.delete(sessionId)
@@ -1877,6 +1882,9 @@ export class QuestionWatcher {
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
     if (this.last.get(sessionId) === fingerprint) return
+    // The same dialog, its command no longer known whole: the engine's record couldn't be read this once. The card stays; an
+    // answer reads both again before a key is typed.
+    if (view.whole === false && view.dialog && this.lastId.has(sessionId) && this.wholeDialog.get(sessionId) === view.dialog) return
     const seen = this.last.has(sessionId)
     this.last.set(sessionId, fingerprint)
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
@@ -1998,6 +2006,8 @@ export class QuestionWatcher {
     const held = this.lastId.get(sessionId)
     if (held?.startsWith('d_')) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)
+    if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
+    else this.wholeDialog.delete(sessionId)
     // Announced now, it waits: an answer that went in before was to an earlier asking. Told again to a client that
     // joined, a question kept past its turn is still the one kept, and still read for the window only.
     this.answered.delete(sessionId)

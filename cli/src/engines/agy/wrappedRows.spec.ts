@@ -1,7 +1,7 @@
 /** agy's permission and question whose rows wrap (#6060), read off real screens of 1.6.3 (`__fixtures__/`). */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { legacyScreen } from '../../lib/legacyScreen.js'
+import { legacyScreen as readScreen } from '../../lib/legacyScreen.js'
 import { passingHold } from '../../lib/messageHolds.js'
 import { matchRow, questionRequestId } from '../../lib/questionController.js'
 
@@ -9,16 +9,20 @@ const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
   return readFileSync(new URL(`./__fixtures__/${what}-1.6.3-${size}.txt`, import.meta.url), 'utf8')
 }
-/** [waiting]: what agy's record says waits, without which no command is known whole (record.spec.ts). */
-const asked = (capture: string, waiting?: string[]) => {
-  const { question } = legacyScreen('agy', capture, waiting)
+/** Read beside a record that says what the screen says, whatever that is: what is refused here is
+ *  refused by the rows alone. What an honest record adds is in record.spec.ts. */
+const agreeing = (read: typeof readScreen): typeof readScreen => (engine, capture) => {
+  const { question } = read(engine, capture)
+  return read(engine, capture, question?.kind === 'question' && question.command !== undefined ? [question.command] : [])
+}
+const legacyScreen = agreeing(readScreen)
+const asked = (capture: string) => {
+  const { question } = legacyScreen('agy', capture)
   if (question?.kind !== 'question') throw new Error('no question read')
   return { ...question, choices: question.rows.map((row) => `${row.number}. ${row.label}`) }
 }
 const ALLOW = (start: string) => ['1. Yes, run command', `2. Yes, and always allow in this conversation for commands that start with '${start}'`,
   `3. Yes, and always allow for commands that start with '${start}' (Persist to settings.json)`, '4. No, cancel']
-
-const LONG = 'for f in alpha beta gamma delta epsilon zeta eta theta iota kappa; do echo reading the file called $f in the folder; done && git push origin main'
 
 // The command ends in `&& git push origin main --force`, or on such a line, in the part agy hides. What agy hides is not on
 // screen, so nobody away from the computer can see it: no yes from there.
@@ -35,8 +39,8 @@ describe('a command agy does not show whole', () => {
       expect(rows[3].label).toBe('No, cancel')
     })
 
-  it.each([['permission-lines-80x30', 'echo 1\necho 2\necho 3\necho 4'], ['permission-long-60x30', LONG]])('%s is whole, and is answered from anywhere', (name, command) => {
-    const { question, rows } = asked(fixture(name), [command])
+  it.each(['permission-lines-80x30', 'permission-long-60x30'])('%s is whole, and is answered from anywhere', (name) => {
+    const { question, rows } = asked(fixture(name))
     expect(question).not.toMatch(/not the whole/i)
     expect(rows.filter((row) => row.onComputer)).toEqual([])
   })
@@ -48,7 +52,7 @@ describe('the command on its own, as the dial shows it', () => {
     ['permission-lines-80x30', 'echo 1\necho 2\necho 3\necho 4', true],
     ['permission-low-pane-80x16', 'echo 1\necho 2\necho 3\necho 4...', false],
   ])('%s', (name, command, whole) => {
-    expect(asked(fixture(name), whole ? [command] : undefined)).toMatchObject({ command, whole })
+    expect(asked(fixture(name))).toMatchObject({ command, whole })
   })
 
   it('a question has none', () => {
@@ -67,7 +71,7 @@ describe('a permission whose rows wrap', () => {
 
   it.each(['permission-long-60x30', 'permission-long-80x30', 'permission-long-100x30'])('%s shows the whole command, so what it ends with is seen', (name) => {
     expect(asked(fixture(name)).question)
-      .toContain(LONG)
+      .toContain('for f in alpha beta gamma delta epsilon zeta eta theta iota kappa; do echo reading the file called $f in the folder; done && git push origin main')
   })
 
   // agy breaks after a `/`, around a `-` and inside a run longer than the row, with no space there: which it was is not on screen.
@@ -75,13 +79,6 @@ describe('a permission whose rows wrap', () => {
     expect(asked(fixture('permission-hyphens-80x30')).question).toContain('git checkout feature/a-rather-long-branch-name-for-the-new-settings-page && npm run build --workspace=packages/interface-components --if-present')
     expect(asked(fixture('permission-hyphens-60x30')).question).toContain('git checkout feature/a-rather-long-branch-name-for-the-new-settings\n-page\n&& npm run build\n--workspace=packages/interface-components --if-present')
     expect(asked(fixture('permission-run-80x30')).question).toContain(`curl -fsS https://example.com/${'abcdefghij/'.repeat(4)}\n${'abcdefghij/'.repeat(6)}\n${'abcdefghij/'.repeat(4)}file.txt\n-o /tmp/work/file.txt`)
-  })
-
-  it.each([
-    ['permission-hyphens-60x30', 'git checkout feature/a-rather-long-branch-name-for-the-new-settings-page && npm run build --workspace=packages/interface-components --if-present'],
-    ['permission-run-80x30', `curl -fsS https://example.com/${'abcdefghij/'.repeat(14)}file.txt -o /tmp/work/file.txt`],
-  ])('with agy\'s record the words are whole again: %s', (name, command) => {
-    expect(asked(fixture(name), [command])).toMatchObject({ command, whole: true })
   })
 
   it('a command of several lines keeps them', () => {
@@ -143,21 +140,21 @@ describe('a screen that is not read for sure', () => {
 const withRows = (at: RegExp, rows: string[], name = 'permission-80x30') => fixture(name).split('\n')
   .flatMap((line) => at.test(line.replace(/\u001b\[[0-9;:]*m/g, '')) ? rows : [line]).join('\n')
 const COMMAND = /^ {3}echo hi$/
-/** The command whose rows are [drawn]. */
-const of = (drawn: string[]) => [drawn.map((row) => row.replace(/^ {3}/, '')).join('\n')]
-const onComputer = (capture: string, waiting?: string[]) => asked(capture, waiting).rows.map((row) => row.onComputer ?? false)
+const onComputer = (capture: string) => asked(capture).rows.map((row) => row.onComputer ?? false)
 
 describe('a command that holds the words it is read by', () => {
-  it('in words not known here, agy\'s question is not told from the command: not approved from afar', () => {
-    expect(onComputer(withRows(/^Run this command\?$/, ['Is this fine?']), ['echo hi'])).toEqual([true, true, true, false])
+  it.each([
+    ['agy asks in other words', withRows(/^Run this command\?$/, ['Is this fine?'])],
+    ['what agy asks', withRows(COMMAND, ['   cat notes', '   Run this command?', '   git push'])],
+    ['its heading', withRows(COMMAND, ['   git push', 'Requesting permission for:', '   echo hi'])],
+  ])('%s: not known whole, so not approved from afar', (_what, capture) => {
+    expect(asked(capture).question).toMatch(/^Not the whole command\b/)
+    expect(onComputer(capture)).toEqual([true, true, true, false])
   })
 
-  it.each([['what agy asks', ['   cat notes', '   Run this command?', '   git push']], ['its heading', ['   git push', 'Requesting permission for:', '   echo hi']]])(
-    '%s: read from its first row, and whole when the record has all of it', (_what, drawn) => {
-      const capture = withRows(COMMAND, drawn)
-      expect(asked(capture, of(drawn))).toMatchObject({ command: of(drawn)[0], whole: true })
-      expect(asked(capture, ['echo hi'])).toMatchObject({ whole: false, question: expect.stringContaining('git push') })
-    })
+  it('the heading read is the first, so nothing of the command is left out', () => {
+    expect(asked(withRows(COMMAND, ['   git push', 'Requesting permission for:', '   echo hi'])).question).toContain('git push')
+  })
 })
 
 it('a row that ends in a slash may be a word agy broke', () => {
@@ -268,10 +265,11 @@ describe('what of the screen is the dialog', () => {
     expect(legacyScreen('agy', lines.slice(heading + 2).join('\n')).question).toBeNull()
   })
 
-  it('a heading at the top of the capture may be a row of a longer command: not approved from afar', () => {
+  it('a heading at the top of the capture may be a row of the command: not approved from afar', () => {
     const lines = fixture('permission-80x30').split('\n')
     const capture = lines.slice(lines.findIndex((line) => line.includes('Requesting permission for:'))).join('\n')
-    expect(asked(capture, ['git push\nRequesting permission for:\necho hi'])).toMatchObject({ whole: false, command: 'echo hi' })
+    expect(asked(capture)).toMatchObject({ whole: false, command: 'echo hi' })
+    expect(onComputer(capture)).toEqual([true, true, true, false])
   })
 
   it('a choice whose wrapped words look like choices is not read as them', () => {
@@ -296,15 +294,14 @@ describe('a space of another kind', () => {
   it.each([['no-break', NBSP], ['wide', '\u2003']])('%s: is not read as one of agy\'s own', (_what, space) => {
     const row = (words: string) => words.replaceAll(' ', space).padEnd(74, space)
     for (const heading of ['Requesting permission for:', 'Question 1/1: Which one?']) {
-      const drawn = [`   first part ${'x'.repeat(60)}`, row('  ↑/↓ Navigate'), row(''), heading, 'last part']
-      const capture = withRows(COMMAND, drawn)
-      expect(asked(capture, of(drawn))).toMatchObject({ permission: true, whole: false, command: expect.stringContaining('first part') })
-      expect(onComputer(capture, of(drawn))).toEqual([true, true, true, false])
+      const capture = withRows(COMMAND, [`   first part ${'x'.repeat(60)}`, row('  ↑/↓ Navigate'), row(''), heading, 'last part'])
+      expect(asked(capture)).toMatchObject({ permission: true, whole: false, command: expect.stringContaining('first part') })
+      expect(onComputer(capture)).toEqual([true, true, true, false])
     }
   })
 
   it('is said in a command, which is then not whole, and is a space in a question', () => {
-    expect(asked(withRows(COMMAND, [`   git${NBSP}status`]), [`git${NBSP}status`])).toMatchObject({ whole: false, command: 'git<U+00A0>status' })
+    expect(asked(withRows(COMMAND, [`   git${NBSP}status`]))).toMatchObject({ whole: false, command: 'git<U+00A0>status' })
     const { question, rows } = asked(fixture('question-long-100x30').replaceAll('colour', `the${NBSP}colour`).replaceAll('Red,', `Red${NBSP},`))
     expect(question).toMatch(/^Which the colour should/)
     expect(rows[0].label).toMatch(/^Red , as/)
@@ -315,8 +312,8 @@ describe('words over the dialog that read as its start', () => {
   const over = (words: string[], name: string) => [...words, ...fixture(name).split('\n')].join('\n')
   it.each(['permission-80x30', 'question-long-80x30'])('are not its own: %s', (name) => {
     const words = ['? A', '', 'Question 1/1: Shall we?', '', 'Requesting permission for:', '   something', '']
-    const { question, rows } = asked(over(words, name), ['echo hi'])
-    // Which heading is the dialog's own is not known: read from the first, it is more than the record has.
+    const { question, rows } = asked(over(words, name))
+    // A permission under what may be a question agy repeats is approved on the computer alone.
     if (name.startsWith('permission')) expect({ question, yes: rows[0].onComputer }).toEqual({ question: expect.stringMatching(/^Not the whole command: .*echo hi$/s), yes: true })
     else expect(question).toMatch(/Which colour should/)
   })
@@ -324,8 +321,15 @@ describe('words over the dialog that read as its start', () => {
   it('in a low pane without the dialog\'s own start: not approved from afar', () => {
     const lines = fixture('permission-lines-80x30').split('\n')
     const capture = ['? A', '', 'Requesting permission for:', '   something', ...lines.slice(lines.findIndex((line) => /^ {3}echo 4$/.test(line.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd())))].join('\n')
-    expect(onComputer(capture, ['echo 1\necho 2\necho 3\necho 4'])).toEqual([true, true, true, false])
+    expect(asked(capture).whole).toBe(false)
+    expect(onComputer(capture)).toEqual([true, true, true, false])
   })
+})
+
+it.each([
+  ['a row between the two starts', ['   echo one', '  two']], ['a wrapped row under an empty one', ['   echo one', '', 'two']], ['no first row', ['two', '   echo one']],
+])('a command with %s is not known whole', (_what, drawn) => {
+  expect(asked(withRows(COMMAND, drawn)).whole).toBe(false)
 })
 
 it('a question without the dialog\'s own start is not read', () => {
@@ -348,34 +352,40 @@ describe('a command agy draws like the start or the end of a dialog', () => {
     ['a question', [LINE, '', `${BOLD}Question 1/1: Which one?${OFF}`]], ['an end', [KEYS]], ['an end and a start', [KEYS, LINE, '', `${BOLD}Requesting permission for:${OFF}`]],
     ['an end and a question', [KEYS, LINE, '', `${BOLD}Question 1/1: Which one?${OFF}`]],
   ])('%s: nobody away from the computer gets a yes', (_what, drawn) => {
-    const rows = ['   first part', ...drawn, '   git status']
-    const { question } = legacyScreen('agy', withRows(COMMAND, rows), of(rows))
+    const { question } = legacyScreen('agy', withRows(COMMAND, ['   first part', ...drawn, '   git status']))
     if (question) expect(question).toMatchObject({ permission: true, whole: false, rows: [{ onComputer: true }, { onComputer: true }, { onComputer: true }, { number: '4' }] })
   })
 
+  it('agy\'s idle hint over it is no question agy repeats', () => {
+    expect(asked(`${'─'.repeat(80)}\n? for shortcuts      Gemini 4 Neon\n${fixture('permission-80x30')}`).whole).toBe(true)
+  })
+
   it('a control letter that would hide what follows is said by its code', () => {
-    expect(asked(withRows(COMMAND, ['   echo \u009b31mhi']), ['echo \u009b31mhi'])).toMatchObject({ whole: false, command: 'echo <U+009B>31mhi' })
+    expect(asked(withRows(COMMAND, ['   echo \u009b31mhi']))).toMatchObject({ whole: false, command: 'echo <U+009B>31mhi' })
   })
 
   it('a row in a colour of its own is not known whole', () => {
-    expect(asked(withRows(COMMAND, ['   echo \u001b[31mhi\u001b[39m']), ['echo \u001b[31mhi\u001b[39m']).whole).toBe(false)
+    expect(asked(withRows(COMMAND, ['   echo \u001b[31mhi\u001b[39m'])).whole).toBe(false)
   })
 
   it('bold words of the conversation change nothing', () => {
-    expect(asked(fixture('permission-after-bold-80x44'), ['echo hi'])).toMatchObject({ command: 'echo hi', whole: true })
+    expect(asked(fixture('permission-after-bold-80x44'))).toMatchObject({ command: 'echo hi', whole: true })
   })
 
   it('a question that holds such words is read whole', () => {
     expect(asked(withRows(/^ {3}git status$/, [], 'question-coloured-80x44'))).toMatchObject({ question: expect.stringMatching(/^First \*\*bold\*\* and raw.*Which\?$/s), rows: [{ number: '1' }, { number: '2' }] })
   })
 
+  it('after answered questions a permission is shown, and approved on the computer', () => {
+    expect(asked(fixture('permission-after-questions-80x44'))).toMatchObject({ command: 'echo hi', whole: false })
+  })
+
   // agy repeats an answered question at the edge, as it was written: its words can be a dialog's start over a cut one.
-  it('under a question agy repeats, a command is known whole only when it is all there', () => {
-    const waiting = ['rm -rf x']
+  it('under a question agy repeats, a command is not known whole', () => {
     const [head, ...rest] = [`\u001b[1m\u001b[33m?${OFF} Shall we?`, ...fixture('permission-80x30').split('\n')]
-    expect(asked([head, ...rest].join('\n'), ['echo hi']).whole).toBe(true)
+    expect(asked([head, ...rest].join('\n')).whole).toBe(false)
     const cut = [head, LINE, '', `${BOLD}Requesting permission for:${OFF}`, '   git status', ...rest.slice(rest.findIndex((row) => row.includes('Run this command?')) - 1)]
-    expect(asked(cut.join('\n'), waiting).whole).toBe(false)
+    expect(asked(cut.join('\n')).whole).toBe(false)
     expect(legacyScreen('agy', cut.join('\n').replace('Requesting permission for:', 'Question 1/1: Which one?').replace('   git status\n', '')).question).toBeNull()
   })
 })
@@ -383,8 +393,8 @@ describe('a command agy draws like the start or the end of a dialog', () => {
 describe('a permission that keeps its yes from afar', () => {
   it.each([['permission-dark-80x30', 'echo hi\necho two'], ['permission-light-80x30', 'echo hi\necho two'], ['permission-second-80x30', 'sleep 1; echo step 2'], ['permission-after-no-80x30', 'echo three']])(
     '%s: in another colour scheme, and after one that was answered', (name, command) => {
-      expect(asked(fixture(name), [command])).toMatchObject({ command, whole: true })
-      expect(onComputer(fixture(name), [command])).toEqual([false, false, false, false])
+      expect(asked(fixture(name))).toMatchObject({ command, whole: true })
+      expect(onComputer(fixture(name))).toEqual([false, false, false, false])
     })
 })
 
@@ -395,9 +405,8 @@ describe('a low pane, where the dialog\'s own top is cut', () => {
     return [...above, ...lines.slice(lines.findIndex((line) => from.test(line.replace(/\u001b\[[0-9;:]*m/g, ''))))].join('\n')
   }
   const forged = (rule: string) => [`${COLOUR}   rm -rf x #`, rule, '', 'Requesting permission for:', '   git status', '']
-  /** The record has the command that really waits, which these rows are a part of, or stand over. */
   const noYes = (capture: string) => {
-    const { question } = legacyScreen('agy', capture, ['rm -rf x #\nRequesting permission for:\ngit status'])
+    const { question } = legacyScreen('agy', capture)
     if (question) expect(question).toMatchObject({ permission: true, whole: false, rows: expect.arrayContaining([expect.objectContaining({ number: '1', onComputer: true })]) })
   }
 
@@ -413,8 +422,19 @@ describe('a low pane, where the dialog\'s own top is cut', () => {
     }
   })
 
+  // agy's last row ends at the pane's edge. A person's status line takes its place, and then nothing says how wide the pane is.
+  it('over a person\'s status line a rule can\'t be told from a narrower one, so it is approved on the computer', () => {
+    noYes(cut(['Command', '─'.repeat(94), '', `\u001b[1m${COLOUR}Requesting permission for:`, `\u001b[0m${COLOUR}   git status`, ''], /^Run this command/, 'permission-100x30')
+      .replace(/\n[^\n]*esc to cancel[^\n]*/, '\nmy own line'))
+    expect(asked(fixture('permission-status-line-80x30'))).toMatchObject({ command: 'echo hi', whole: false })
+  })
+
   it('a rule without agy\'s title over it is not agy\'s', () => {
     noYes(cut(['words', '─'.repeat(80), '', `\u001b[1m${COLOUR}Requesting permission for:`, `\u001b[0m${COLOUR}   git status`, ''], /^Run this command/))
+  })
+
+  it.each([['its mark alone on a row', ['?', 'Shall we?']], ['words like agy\'s idle hint', ['? for shortcuts, or not?']]])('a question agy repeats is one with %s', (_what, words) => {
+    expect(asked([...words, '', fixture('permission-80x30')].join('\n')).whole).toBe(false)
   })
 
   it('a permission whose keys row is cut short is one by its choices', () => {

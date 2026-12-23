@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util'
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { describe, expect, it, vi } from 'vitest'
@@ -1372,7 +1373,7 @@ describe('every captured dialog keeps its requestId', () => {
   // single dialog may change id: a moved id is a question re-announced to every client, and an answer in
   // flight refused as stale. A new fixture is pinned here by being added to the folder.
   const PINNED: Record<string, string> = {
-    'permission-agy.txt': 'q_e10837b4',
+    'permission-agy.txt': 'q_cce585f6',
     'permission-claude-edit.txt': 'q_1e726361',
     'permission-claude-plan.txt': 'q_5a686475',
     'permission-claude.txt': 'q_3e2bb796',
@@ -1470,7 +1471,11 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
     for (const other of ALL.filter((name) => name !== file)) {
       // The whole capture under the other's whole capture, and this dialog alone right under the other's.
       const under = [[paneOf(other), paneOf(file)], [paneOf(other).trimEnd(), own]].map((both) => readIn(file, both.join('\n')))
-      expect({ other, under }).toEqual({ other, under: [alone, alone] })
+      // Under the end of a dialog, which a command can hold, or a row that reads as a question agy repeats, an agy command is
+      // approved on the computer alone (#6060).
+      if (file === 'permission-agy.txt' && /^(?: {2}↑\/↓ Navigate|\? )/m.test(stripVTControlCharacters(paneOf(other)))) {
+        for (const read of under) expect(read).toMatchObject({ permission: true, whole: false, rows: [{ onComputer: true }, { onComputer: true }, { onComputer: true }, { number: '4' }] })
+      } else expect({ other, under }).toEqual({ other, under: [alone, alone] })
     }
   })
 })

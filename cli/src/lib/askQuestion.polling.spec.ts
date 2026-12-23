@@ -209,6 +209,31 @@ describe('a reset (a device joined) keeps the question it must close', () => {
     expect(h.onQuestionGone.mock.calls).toEqual([['s1', id]])
   })
 
+  it('a card known whole stays while a read of the same dialog can\'t say so, and goes with another', async () => {
+    const view = (dialog: string, whole: boolean) => ({ kind: 'question', permission: true, command: 'echo hi', whole, dialog, multi: false, typeRow: null,
+      question: whole ? 'Approve: echo hi' : 'Not the whole command: Approve: echo hi', rows: [{ number: '1', label: 'Yes', checked: false }, { number: '2', label: 'No', checked: false }] }) as QuestionView
+    const readPane = vi.fn(async () => ({ question: view('one', true), dialog: null }))
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn()
+    const watcher = new QuestionWatcher({ getSession: () => ({ sessionId: 's1', agentId: 'a1', engine: 'agy', active: true }) as RegisteredSession,
+      capture: async () => 'pane', hasDevice: () => true, readPane, onQuestion, onQuestionGone })
+    watchers.push(watcher)
+    watcher.start('s1')
+    await vi.advanceTimersByTimeAsync(1_500)
+    readPane.mockResolvedValueOnce({ question: view('one', false), dialog: null })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    readPane.mockResolvedValue({ question: view('two', false), dialog: null })
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(onQuestion).toHaveBeenCalledTimes(2)
+    readPane.mockResolvedValue({ question: view('one', false), dialog: null })
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(onQuestion).toHaveBeenCalledTimes(3)
+    readPane.mockResolvedValue({ question: view('one', true), dialog: null })
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(onQuestion).toHaveBeenCalledTimes(4)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+  })
+
   it('after a reset, a removed agent\'s question is closed at the next poll', async () => {
     const h = harness()
     const id = await announced(h)

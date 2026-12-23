@@ -32,10 +32,10 @@ describe('a yes from afar', () => {
     expect(card(fixture('permission-80x30'), ['echo hi', 'echo hi'])).toMatchObject(yes)
   })
 
-  // The screen alone could not tell these from a start that a command draws.
-  it.each(['permission-status-line-80x30', 'permission-after-questions-80x44'])('comes back on %s', (name) => {
+  // The record gives no yes that the rows alone wouldn't.
+  it.each(['permission-status-line-80x30', 'permission-after-questions-80x44', 'permission-dots-80x30', 'permission-lines-hidden-80x30'])('is not there on %s, whatever the record says', (name) => {
     const { command } = card(fixture(name))
-    expect(card(fixture(name), [command!])).toEqual({ command, ...yes })
+    expect(card(fixture(name), [command!])).toMatchObject(no)
   })
 
   it.each(['\u001b[8m', '\u001b]0;', '\r', '\b', '\t', '\u00a0', '\u3164', '\u200b', '\u202e', '\ue000'])('is not there for a command holding %j', (letter) => {
@@ -62,10 +62,30 @@ describe('the command on the card', () => {
     expect(card(capture, [`${shown}\nexport KEY=${key}`]).command).toBe(`${shown}\nexport KEY=[secret]`)
   })
 
+  it('has a key of several rows masked as one, and is approved on the computer', () => {
+    const row = 'aB3dE5fG7hJ9kLmN'.repeat(4)
+    const key = `-----BEGIN PRIVATE KEY-----\n${row}\n${row}\n-----END PRIVATE KEY-----`
+    const capture = fixture('permission-lines-hidden-80x30')
+    const shown = card(capture).command!.split('\n').slice(0, -1).join('\n')
+    const read = card(capture, [`${shown}\n${key}\nmake`])
+    expect(read.command).toBe(`${shown}\n[secret]\nmake`)
+    const short = fixture('permission-80x30').replaceAll('echo hi', 'echo ://a:bcdefgh@')
+    expect(card(short, ['echo ://a:bcdefgh@'])).toEqual({ command: 'echo ://a:[secret]@', ...no })
+  })
+
   it('stays the screen\'s when the record\'s is too long for a card', () => {
     const capture = fixture('permission-lines-hidden-80x30')
     const { command } = card(capture)
     const shown = command!.split('\n').slice(0, -1).join('\n')
     expect(card(capture, [`${shown}\n${'x'.repeat(20_000)}`]).command).toBe(command)
   })
+})
+
+it('two commands with the same letters are two requests', () => {
+  const dialog = (command: string) => {
+    const { question } = legacyScreen('agy', fixture('permission-80x30'), [command])
+    return question?.kind === 'question' ? question.dialog : null
+  }
+  expect(dialog('echo hi')).toBe(dialog('echo hi'))
+  expect(dialog('echo\nhi')).not.toBe(dialog('echo hi'))
 })
