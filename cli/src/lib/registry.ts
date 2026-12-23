@@ -52,7 +52,7 @@ import { OPENCLAW_KEY } from '../engines/openclaw/contract.js'
 import { bootChanged, currentBootId } from './bootId.js'
 import { AtomicWriteUnconfirmed, atomicWriteJson, readPrivateStateFile, secureStateDirectory } from './secureState.js'
 import { REGISTRY_WRITE_DEADLINE_MS, RegistryPersistenceUnavailable, RegistryWriteQueue, prepareRegistryImage, privateRegistryDirectory, readPrivateRegistryFile, registryFileLock, type RegistryWriteDeadline } from './registryPersistence.js'
-import { mergeTerminalRuntimes, primaryRuntime, processIdentityKey, sameProcessIdentity, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
+import { mergeTerminalRuntimes, primaryRuntime, processIdentityKey, processIdentityOf, sameProcessIdentity, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import type { HookTerminalHint, ProcessIdentity, TerminalRuntimeRef } from './terminalTypes.js'
 import { externalReservations, externalResumePending, externalResumeIds, parseExternalResume, type ExternalResumeIntent } from './externalResume.js'
 import type { StartedBy } from './agentAttribution.js'
@@ -338,6 +338,12 @@ export interface RegisteredSession {
    */
   firstTaskTyped?: { text: string; at: number }
   /**
+   * Harness's words may still be in this agent's box, typed into the engine process named here: set, read and ended by
+   * core/leftInBox.ts, so a daemon restarted since never sends the next message joined to them. Only while the row has
+   * that process (`storedWordsInBox`). It holds nothing of the words, not even their length, and is never on the frame.
+   */
+  wordsInBox?: WordsInBox
+  /**
    * The creation receipt that made this row (a create's intent, a fork's receipt): the one a held first launch is
    * recovered from, its task read there and never put on the row (2026-11-25). Written once at registration, never on
    * the agent's frame. Dropped once a launch of the row is confirmed (an engine ran, a hook bound a session, its engine
@@ -455,6 +461,9 @@ export interface RegisteredSession {
    */
   lastOpenedAt?: number
 }
+
+/** The process Harness typed the words into, and when the mark was set (ms epoch). */
+export interface WordsInBox { process: ProcessIdentity; at: number }
 
 /** A saved row's `touchedAt`, which rows saved before 2026-09-27 call `updatedAt`. */
 function savedTouchedAt(row: { touchedAt?: unknown; updatedAt?: unknown }): number | null {
@@ -780,7 +789,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
   // `forkedFrom` is out too, so an invalid one is dropped rather than spread back in as-is.
   // `swarmSkill` is a Swarm role a build before the Swarm was deleted (2026-11-14) saved: dropped, and gone from the file at
   // its next write. Remove it from here on or after 2027-01-14.
-  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
+  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, wordsInBox: rawWordsInBox, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
   const lastOpenedAt = normalizedOpenedAt(rawOpenedAt)
   // Out of the spread for the same reason: a half-formed record is dropped, never relaunched with.
   const scmLaunch = parseScmLaunchRecord(rawScmLaunch)
@@ -792,6 +801,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
     ...rest,
     ...(externalResume ? { externalResume } : {}),
     ...storedFirstTask(row),
+    ...storedWordsInBox(rawWordsInBox, row.processIdentity),
     ...(validCreationId(rawCreationId) ? { creationId: rawCreationId } : {}),
     ...(openclawLocal ? { openclawLocal } : {}),
     ...(earlierSessionIds ? { earlierSessionIds } : {}),
@@ -857,6 +867,16 @@ function storedFirstTask(row: { firstTask?: unknown; firstTaskTyped?: unknown })
   const { text, at } = row.firstTaskTyped && typeof row.firstTaskTyped === 'object' ? row.firstTaskTyped as Record<string, unknown> : {}
   if (typeof text === 'string' && text && typeof at === 'number' && Number.isFinite(at) && at > 0) return { firstTaskTyped: { text, at } }
   return typeof row.firstTask === 'string' && row.firstTask ? { firstTask: row.firstTask } : {}
+}
+
+/**
+ * The mark that words may be in the box, for a row whose engine is [process]: only whole, and only while that is the
+ * process they were typed into, as another one has another box. Copied field by field, so nothing else rides along.
+ */
+function storedWordsInBox(value: unknown, process: ProcessIdentity | null | undefined): Pick<RegisteredSession, 'wordsInBox'> {
+  const { process: typedInto, at } = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof WordsInBox, unknown>>
+  if (!validProcessIdentity(typedInto) || !sameProcessIdentity(typedInto, process)) return {}
+  return typeof at === 'number' && Number.isFinite(at) && at > 0 ? { wordsInBox: { process: processIdentityOf(typedInto), at } } : {}
 }
 
 /** The mark is kept only as `true` beside a home: anything else on disk is dropped, and the home is exported as before. */
@@ -1599,6 +1619,7 @@ class Registry {
         const now = Date.now()
         const active = !rebooted && raw.active !== false
         const launch = normalizedLaunch(raw.launch)
+        const processIdentity = !rebooted && validProcessIdentity(raw.processIdentity) ? raw.processIdentity : null
         const s: RegisteredSession = {
           schemaVersion: 2,
           active,
@@ -1616,6 +1637,7 @@ class Registry {
           ...storedHermesHomeDerived(raw),
           ...(typeof raw?.openclawStateDir === 'string' && raw.openclawStateDir ? { openclawStateDir: raw.openclawStateDir } : {}),
           ...storedFirstTask(raw),
+          ...storedWordsInBox(raw.wordsInBox, processIdentity),
           ...(validCreationId(raw.creationId) ? { creationId: raw.creationId } : {}),
           ...(storedOpenclawLocal(raw.openclawLocal) ? { openclawLocal: storedOpenclawLocal(raw.openclawLocal) } : {}),
           ...(earlierSessionKeys(raw.earlierSessionIds) ? { earlierSessionIds: earlierSessionKeys(raw.earlierSessionIds) } : {}),
@@ -1661,7 +1683,7 @@ class Registry {
           source: bound && typeof raw.source === 'string' ? raw.source : null,
           cliVersion: typeof raw.cliVersion === 'string' ? raw.cliVersion : null,
           model: modelString(raw.model),
-          processIdentity: !rebooted && validProcessIdentity(raw.processIdentity) ? raw.processIdentity : null,
+          processIdentity,
           registeredAt: typeof raw.registeredAt === 'number' ? raw.registeredAt : now,
           touchedAt: savedTouchedAt(raw) ?? now,
           lastHookAt: typeof raw.lastHookAt === 'number' ? raw.lastHookAt : (savedTouchedAt(raw) ?? now),
@@ -1868,6 +1890,7 @@ class Registry {
         candidate.primaryRuntimeKey = selectedRuntimeKey(candidate.runtimes, input.primaryRuntimeKey || candidate.primaryRuntimeKey)
         if (!candidate.sessionId || !candidate.cwd) candidate.cwd = input.cwd ?? candidate.cwd
         candidate.processIdentity = processIdentity
+        if (!storedWordsInBox(candidate.wordsInBox, processIdentity).wordsInBox) delete candidate.wordsInBox
         candidate.active = true
         // A home still pending is settled with its transcript, by the engine's own hook: filled here, the row would keep
         // the old home's transcript beside the new home.
@@ -2514,6 +2537,7 @@ class Registry {
       // brings marked, never carried onto another home (which a relaunch would then fail to export).
       const hermesHomeDerived = !!hermesHome && (!!input.hermesHome && input.hermesHomeDerived
         || hermesHome === existing?.hermesHome && existing.hermesHomeDerived)
+      const boundProcess = validProcessIdentity(input.processIdentity) ? input.processIdentity : existing?.processIdentity ?? null
       const entry: RegisteredSession = {
         schemaVersion: 2,
         active: existing && isTerminalEngine(existing.engine) ? true : existing?.active ?? true,
@@ -2589,6 +2613,8 @@ class Registry {
         ...(existing?.firstTask ? { firstTask: existing.firstTask } : {}),
         // And the one typed and not yet confirmed: dropped here, a daemon restarted next would not know it was typed.
         ...(existing?.firstTaskTyped ? { firstTaskTyped: existing.firstTaskTyped } : {}),
+        // And that words may be in its box: a bind clears no box, and the next message would be sent joined to them.
+        ...storedWordsInBox(existing?.wordsInBox, boundProcess),
         dsh: existing?.dsh ?? null,
         dshRuntime: existing?.dshRuntime ?? null,
         agent: existing?.agent ?? null,
@@ -2610,7 +2636,7 @@ class Registry {
         // Keep alias reservations and profile arguments across the first hook and daemon restart.
         ...(existing?.externalResume && existing.engine === engine ? { externalResume: existing.externalResume } : {}),
         ...(existing?.terminalHost || existing && isTerminalEngine(existing.engine) ? { terminalHost: true } : {}),
-        processIdentity: validProcessIdentity(input.processIdentity) ? input.processIdentity : existing?.processIdentity ?? null,
+        processIdentity: boundProcess,
         registeredAt: existing?.registeredAt ?? now,
         touchedAt: now,
         lastHookAt: now,
@@ -2803,6 +2829,8 @@ class Registry {
       if (!separateShell) console.log(`[agent] ${sid(original.agentId)} first task dropped · its engine exited before it was typed`)
     }
     delete entry.firstTaskTyped
+    // Its box went with the engine.
+    delete entry.wordsInBox
     delete entry.creationId
     this.clearBinding(entry)
     delete entry.resumeOnly
@@ -3135,6 +3163,7 @@ class Registry {
     const before = rowFingerprint(persistedRow(session))
     this.drop(session)
     session.processIdentity = processIdentity
+    if (!storedWordsInBox(session.wordsInBox, processIdentity).wordsInBox) delete session.wordsInBox
     // A Codex's argv, which cannot change under a running process, is the truth for this pid, and an engine with no
     // gateway Harness can see says null. Undefined (Claude Code, OpenCode and Hermes, whose hook says it, or a
     // relaunch) keeps what the row knew.
@@ -3156,6 +3185,7 @@ class Registry {
     if (!session.processIdentity) return true
     this.drop(session)
     session.processIdentity = null
+    delete session.wordsInBox
     session.touchedAt = Date.now()
     this.index(session)
     this.save()
@@ -3170,6 +3200,21 @@ class Registry {
     if (bypassPermission) session.bypassPermission = true
     else delete session.bypassPermission
     session.touchedAt = Date.now()
+    this.save()
+    return true
+  }
+
+  /** Marks that Harness's words may be in this agent's box, or with null that they are not (`wordsInBox`). False, and
+   *  nothing changed, for a mark of a process that is not the row's. `touchedAt` stays: this is nothing the agent did. */
+  setWordsInBox(agentId: string, mark: WordsInBox | null): boolean {
+    this.writer.assertOpen()
+    const session = this.agents.get(agentId)
+    if (!session) return false
+    const { wordsInBox } = storedWordsInBox(mark, session.processIdentity)
+    if (mark && !wordsInBox) return false
+    if (rowFingerprint(session.wordsInBox) === rowFingerprint(wordsInBox)) return true
+    if (wordsInBox) session.wordsInBox = wordsInBox
+    else delete session.wordsInBox
     this.save()
     return true
   }

@@ -38,7 +38,9 @@ export class StoppedAgentStore {
       const raw = JSON.parse(readPrivateStateFile(join(this.directory, `${agentId}.json`), 1024 * 1024))
       if (raw.version !== 1) return null
       const session = strictPersistedRow(raw.session)
-      return session?.agentId === agentId ? session : null
+      if (session?.agentId !== agentId) return null
+      delete session.wordsInBox
+      return session
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
       throw new Error('Could not read the saved stopped harness.')
@@ -162,6 +164,8 @@ export class StoppedAgentStore {
     delete snapshot.evidenceRevision
     // The agent that ended in a shell's pane belongs to that pane; a stopped shell opened again is a new pane.
     delete snapshot.previousAgentId
+    // The box went with the engine that was stopped.
+    delete snapshot.wordsInBox
     // A snapshot without a tmux pane omits the legacy alias just like registry persistence.
     if (!snapshot.tmuxPane) delete (snapshot as Partial<RegisteredSession>).tmuxPane
     atomicWriteJson(join(this.directory, `${session.agentId}.json`), { version: 1, session: snapshot }, 'trust')
