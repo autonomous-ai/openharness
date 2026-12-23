@@ -417,10 +417,40 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
     if (CODEX_HIDDEN_RE.test(line)) { whole = false; return '\u2026' }
     return (i === 0 ? line.replace(CODEX_DOLLAR_RE, '') : line.replace(/^ {2}/, '')).trimEnd()
   }))
-  // Its `don't ask again` row names the command's start: one it doesn't begin with is another's.
-  const named = lines.slice(start).join('\n').match(CODEX_NAMED_RE)?.[1]
+  // Its `don't ask again` row names the command's start, its words quoted as Codex quotes them (`'…'` for `"…"`): one
+  // whose words the command doesn't begin with is another's.
+  // The row wraps at a space, which its wrap's indent stands for.
+  const named = lines.slice(start).join('\n').match(CODEX_NAMED_RE)?.[1].replace(/\n\s*/g, ' ')
   const command = rows.join('\n')
-  return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && (named === undefined || command.startsWith(named)) }
+  return { header: CODEX_HEADER, command, whole: whole && rows.length > 0 && (named === undefined || startsWithWords(command, named)) }
+}
+
+/** A shell text's words, its quotes taken off as a shell takes them; null where a quote is left open. */
+function shellWords(text: string): string[] | null {
+  const words: string[] = []
+  let word: string | null = null
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (/\s/.test(c)) { if (word !== null) words.push(word); word = null; continue }
+    word ??= ''
+    if (c === '\\') { if (++i < text.length) word += text[i]; continue }
+    if (c === "'" || c === '"') {
+      const end = text.indexOf(c, i + 1)
+      if (end < 0) return null
+      word += c === '"' ? text.slice(i + 1, end).replace(/\\([\\"$`])/g, '$1') : text.slice(i + 1, end)
+      i = end
+      continue
+    }
+    word += c
+  }
+  if (word !== null) words.push(word)
+  return words
+}
+
+/** Whether [command]'s words begin with [start]'s. */
+function startsWithWords(command: string, start: string): boolean {
+  const all = shellWords(command), first = shellWords(start)
+  return all !== null && first !== null && first.length > 0 && first.every((word, k) => all[k] === word)
 }
 
 /** The engines whose approvals offer a yes from afar only where the reader knows the dialog (#6063). */
@@ -469,22 +499,26 @@ function claudeKnown(lines: string[], start: number): boolean {
 // Codex's approvals but a command's that keep their yes from afar, each by its title and its own rows to the letter, one
 // a line, which no command's dialog has (0.178.0 fixtures, the same words in 0.180.0's binary). The plan's row 2 is
 // gone when no plan was approved.
-const CODEX_KNOWN: { title: RegExp; rows: RegExp }[] = [
+const CODEX_KNOWN: { title: RegExp; rows: RegExp; titled?: true }[] = [
   { title: /^ {2}Would you like to make the following edits\?\s*$/,
     rows: /^Yes, proceed \(y\)\nYes, and don't ask again for these files \(a\)\nNo, and tell Codex what to do differently \(esc\)$/ },
   { title: /^ {2}Implement this plan\?\s*$/,
     rows: /^Yes, implement this plan\b.*(?:\nYes, clear context and implement\b.*)?\nNo, stay in Plan mode\b.*$/ },
+  // An MCP server's tool, named with its server: the card reads its title, which names both (mcp-tool-approval-0.178.0).
+  { title: /^ {2}Allow the \S.* MCP server to run tool ".+"\?\s*$/, rows: /^Allow\b.*\nAllow for this session\b.*\nAlways allow\b.*\nCancel\b.*$/, titled: true },
 ]
 // Every title a Codex dialog asks under: a pane with two is not read as either.
-const CODEX_TITLE_RE = /^\s*(?:Would you like to |Do you want to |Implement this plan\?)/
+const CODEX_TITLE_RE = /^\s*(?:Would you like to |Do you want to |Implement this plan\?|Allow the \S.* MCP server to )/
 
-/** Whether the dialog whose first row is at `start` is one of Codex's that CODEX_KNOWN names, alone on its pane. */
-function codexKnown(lines: string[], start: number, rows: QuestionRow[]): boolean {
+/** The question a known dialog of Codex's whose first row is at `start` is carded by, alone on its pane: its own, or
+ *  its title where that is what names it; null for any other. */
+function codexKnown(lines: string[], start: number, rows: QuestionRow[], question: string): string | null {
   const titles = lines.slice(0, start).flatMap((line, i) => CODEX_TITLE_RE.test(line) ? [i] : [])
-  if (titles.length !== 1) return false
+  if (titles.length !== 1) return null
   const known = CODEX_KNOWN.find((dialog) => dialog.title.test(lines[titles[0]]))
-  return known !== undefined && known.rows.test(rows.map((row) => row.label).join('\n'))
-    && !lines.slice(titles[0] + 1, start).some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))
+  if (known === undefined || !known.rows.test(rows.map((row) => row.label).join('\n'))
+    || lines.slice(titles[0] + 1, start).some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))) return null
+  return known.titled ? lines[titles[0]].trim() : question
 }
 
 /**
@@ -498,9 +532,10 @@ function placeApproval(found: FoundDialog & { start?: number }, lines: string[],
   // The model's own question, with the row to type an answer in (Claude Code) or its Enter to submit (Codex): a row of it
   // answers the model and runs nothing.
   if (view.typeRow || view.enterSubmits) return { view, at }
-  const known = start !== undefined && (engine === 'claude' ? claudeKnown(lines, start) : codexKnown(lines, start, view.rows))
-  if (known) return { view, at }
-  const declineRow = view.rows.find((row) => /^No\b/.test(row.label))?.number
+  if (start !== undefined && engine === 'claude' && claudeKnown(lines, start)) return { view, at }
+  const question = start !== undefined && engine === 'codex' ? codexKnown(lines, start, view.rows, view.question) : null
+  if (question !== null) return { view: { ...view, question }, at }
+  const declineRow = view.rows.find((row) => /^(?:No|Cancel)\b/.test(row.label))?.number
   return { view: { ...view, unplaced: true, rows: view.rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }) }, at }
 }
 

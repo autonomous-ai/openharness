@@ -39,8 +39,8 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   - Either way, a row the engine cut with `…` makes it not whole.
   - Its own rows are anchored where no word of the model's can be: Claude Code's frame and dashed rules from the pane's
     first column, Codex's title in its own column. A frame or a title drawn in the words or the command is the words.
-  - Codex's `don't ask again for commands that start with` row names the command's start: one it doesn't start with
-    makes the card not whole.
+  - Codex's `don't ask again for commands that start with` row names the command's start, its words quoted as Codex
+    quotes them (`'…'` for `"…"`): one whose words the command doesn't begin with makes the card not whole.
 - **Rows:** a row's label may repeat a command's own words, and its wrap can read as a row (`1. No, stop`), whose digit
   presses another. A numbered line at or right of the label it hangs under is that label; rows run 1, 2, 3, or the
   dialog isn't read. A footer's words inside a row (a folder named `enter to confirm`) are no footer. Read as Claude
@@ -61,11 +61,12 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   | Codex 0.178.0 / 0.180.0 | Command | its command read whole | `Approve Shell command: <command>` |
   | | Edits (`Would you like to make the following edits?`) | the only title in the pane, and its three rows to the letter | the destination |
   | | Plan (`Implement this plan?`) | its title and its rows | its question |
+  | | An MCP server's tool (`Allow the <server> MCP server to run tool "<tool>"?`) | its title and its four rows | its title |
 
   Left out, so approved on the computer: Claude Code's network request outside the sandbox and any other heading or
   older layout (before 2.1.347, no dashed rules); a tool use naming no server and tool; Codex's network access, its
   input sent to a terminal (a command too, not shown whole), its permissions request, and its credit-limit question.
-  An MCP server's tool in Codex is a question, not an approval, and reads as before. The model's own questions (Claude
+  Their No, or Cancel, stays free. The model's own questions (Claude
   Code's with a row to type in, Codex's with Enter to submit) are no approvals.
 - **What a mask hides is not seen:** a card whose command or rows lost anything to masking, a row at a time or as one
   text (as the dial masks it), is not whole. So is a command with room that pushes the rest out of sight on a small card

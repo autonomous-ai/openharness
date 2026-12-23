@@ -97,6 +97,9 @@ describe('the dialogs it knows keep their yes from afar', () => {
     ['codex', 'approval-command-ordinary-0.180.0-100x30.txt', 'Approve Shell command: touch ordinary.txt'],
     ['codex', 'approval-patch-0.178.0-100x30.txt', 'Destination: <tmp>/work/notes.txt'],
     ['codex', 'plan-implementation-0.178.0-100x30.txt', 'Implement this plan?'],
+    ['codex', 'mcp-tool-approval-0.178.0-100x30.txt', 'Allow the fake MCP server to run tool "publish"?'],
+    ['codex', 'mcp-tool-approval-0.178.0-60x20.txt', 'Allow the fake MCP server to run tool "publish"?'],
+    ['codex', 'codex-0.178.0-approval-100x30.txt', 'Approve Shell command: python3 -c "import time; time.sleep(40)" && echo capture-done'],
   ])('%s %s', (engine, name, question) => {
     const view = read(engine, own(engine, name))
     expect(view?.question).toBe(question)
