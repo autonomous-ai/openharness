@@ -219,6 +219,40 @@ function frameTop(lines: string[], start: number, floor: number): number {
   return -1
 }
 
+/** What a command's permission card is made of, read by an engine's own reader (#6063, #6060). */
+export interface PermissionCardInput {
+  /** The prompt's heading as the engine draws it: `Bash command`, `Bash command · from the worker agent`. */
+  header: string
+  /** The command, its rows joined by the engine's reader with their line breaks; never the model's description. */
+  command: string
+  /** Whether the reader is sure this is all of it: the hook's whole command, or both ends of its box on the screen. */
+  whole: boolean
+  rows: QuestionRow[]
+  /** The number of the row that declines, answered from anywhere; null when the dialog has none Harness knows. */
+  declineRow: string | null
+}
+
+// Letters a person cannot see on a card: control letters but the line break, and format letters (bidi overrides and
+// isolates, marks, zero-width spaces and joiners, the byte order mark), and the line and paragraph separators. Each is
+// shown as its code: dropped, `echo safe<RLO>; rm -rf ~` reads as another command than the one that runs.
+const UNSEEN = /(?!\n)[\p{Cc}\p{Cf}\u2028\u2029]/gu
+const shownWhole = (text: string): string =>
+  text.replace(UNSEEN, (letter) => `<U+${letter.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`)
+
+/**
+ * A command's permission card: the heading and the command itself, whole, with no cut. When the reader is not sure it
+ * has the whole command it says so first, and every row that approves (an "always allow" too) is answered on the
+ * computer, where the person sees what runs; the declining row stays free.
+ */
+export function permissionCard({ header, command, whole, rows, declineRow }: PermissionCardInput): { question: string; rows: QuestionRow[] } {
+  const line = `${shownWhole(header)}: ${shownWhole(command)}`
+  if (whole) return { question: line, rows }
+  return {
+    question: `Not the whole command: ${line}`,
+    rows: rows.map((row) => row.number === declineRow ? row : { ...row, onComputer: true }),
+  }
+}
+
 /** Keep a synthesised title inside the device's `text[200]` buffer, with the tail marked as cut. */
 function clipTitle(value: string): string {
   return value.length <= 160 ? value : `${value.slice(0, 159)}\u2026`
