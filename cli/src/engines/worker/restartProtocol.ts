@@ -71,6 +71,12 @@ const ENGINES: ReadonlyMap<string, EngineWords> = new Map([
   }],
 ])
 
+/** How long the worker reads for: the ms the core had left as it sent the ask (its queue and the worker's start spent), at
+ *  most RESTART_WAIT_MS, so a read never holds a slot past the core's wait. An ask with no whole number there is an
+ *  older core's, which waits RESTART_WAIT_MS. None left, 0 or less, is refused unread. */
+export const restartWait = (waitMs: unknown): number =>
+  Number.isSafeInteger(waitMs) ? Math.min(RESTART_WAIT_MS, waitMs as number) : RESTART_WAIT_MS
+
 /** The worker's check of the core's ask, before it reads: the session's own file, by an absolute, bounded path. */
 export function restartAsk(engine: string, v: unknown): v is RestartAsk {
   const words = ENGINES.get(engine)

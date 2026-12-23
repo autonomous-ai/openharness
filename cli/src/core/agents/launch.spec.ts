@@ -51,7 +51,7 @@ const running = (over: Partial<RegisteredSession> = {}): RegisteredSession =>
   session({ transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', ...over })
 /** The restart read as main.ts wires it: the real transport, and [worker] for the engine worker's link. */
 function restartReads(worker: (method: string) => Promise<Record<string, unknown>>) {
-  const call = vi.fn((_service: string, method: string) => worker(method))
+  const call = vi.fn((_service: string, method: string, _payload: Record<string, unknown>, _waitMs: number) => worker(method))
   const transport = createSnapshotTransport({ call }, { version: RESTART_VERSION, capabilities: RESTART_CAPABILITIES, capability: 'restart',
     inFlight: RESTART_IN_FLIGHT, queued: RESTART_QUEUED, waitMs: RESTART_WAIT_MS, replyBytes: RESTART_REPLY_BYTES })
   transport.connected('engine-claude')

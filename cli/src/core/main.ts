@@ -2632,7 +2632,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     launchOverridesDeps,
     setGridLaunch: (agentId, launch) => registry.setGridLaunch(agentId, launch),
     prepareResume: resumeRepairs.prepare,
-    readRunning: (engine, ask) => restartReads.read(engine, RESTART_READ, { ...ask }, answer => restartAnswer(engine, answer)),
+    readRunning: (engine, ask) => restartReads.read(engine, RESTART_READ, waitMs => ({ ...ask, waitMs }), answer => restartAnswer(engine, answer)),
     runningHosted: isolatedLive,
   })
   const relaunchOverrides = launchHelpers.relaunchOverrides
