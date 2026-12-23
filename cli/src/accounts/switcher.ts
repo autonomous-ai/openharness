@@ -311,6 +311,10 @@ export function createSwitcher(deps: SwitchDeps): {
   const jobs = new Map<string, Job>()
   const queue: Job[] = []
   const states = new Map<string, Shown>()
+  /** agentId → the account whose sign-in line its person put off with Not now (#6030): not shown again for that account,
+   *  however its row changes, until that account is signed in to. Kept in memory: a service that starts again may show it
+   *  once more. At most STATES_MAX, the oldest going first. */
+  const putOff = new Map<string, string>()
   /** The agents whose switch is over, though its record may be on the disk yet, or for good when it can't be taken off. */
   const over = new Set<string>()
   /** When an agent's ask last had each agent restarted. In memory alone: this service starts again seldom, and an agent can then
@@ -1002,6 +1006,7 @@ export function createSwitcher(deps: SwitchDeps): {
     })
     if (!dropped) return
     for (const [agentId, { state, by }] of [...states]) if (state.why === 'login_expired' && state.to === id) show({ agentId, by }, null)
+    for (const [agentId, to] of [...putOff]) if (to === id) putOff.delete(agentId)
     const there = await rowsOf(engine, id).catch((error: unknown) => {
       log(`[accounts] ${engine} agents not looked at · ${errorKind(error)}`)
       return []
@@ -1044,8 +1049,8 @@ export function createSwitcher(deps: SwitchDeps): {
     const accounts = store.list('claude'), launch = await deps.env()
     await Promise.all(rows.filter((row) => row.active && row.engine === 'claude' && !states.has(row.agentId)).map(async (row) => {
       const on = await whichOf(accounts, row, launch)
-      if (!on || !marked.has(on.id) || !await standsExpired(row)) return
-      if (jobs.has(row.agentId) || states.has(row.agentId)) return
+      if (!on || !marked.has(on.id) || putOff.get(row.agentId) === on.id || !await standsExpired(row)) return
+      if (jobs.has(row.agentId) || states.has(row.agentId) || putOff.get(row.agentId) === on.id) return
       show({ agentId: row.agentId, by: 'auto' }, { show: 'refused', why: 'login_expired', to: on.id })
     }))
   }
@@ -1518,6 +1523,11 @@ export function createSwitcher(deps: SwitchDeps): {
     dismiss(agentId, stopId) {
       const was = states.get(agentId)
       if (!was || jobs.has(agentId) || was.state.stop !== stopId || stopId === undefined && was.state.show !== 'refused') return false
+      if (was.state.why === 'login_expired' && was.state.to) {
+        putOff.delete(agentId)
+        putOff.set(agentId, was.state.to)
+        if (putOff.size > STATES_MAX) putOff.delete(putOff.keys().next().value!)
+      }
       show({ agentId, by: was.by }, null)
       return true
     },

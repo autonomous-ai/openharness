@@ -2737,6 +2737,22 @@ describe('a login that no longer works (#6030)', () => {
       expect(switcher.state('agent-1')).toBeNull()
     })
 
+    // The PO: Not now holds. The next hook, or opening the agent, changes its row; its sign-in line stays away. The
+    // sign-in still tells the agent to go on. A daemon that starts again may show it once more.
+    it('a Not now holds as its row changes, and the sign-in still tells the agent to go on', async () => {
+      await stands()
+      const { stop } = switcher.state('agent-1')!
+      expect(switcher.dismiss('agent-1', stop)).toBe(true)
+      const changedRow = { ...rowOf(), model: 'another-model' }
+      switcher.back(changedRow)
+      await switcher.resume([changedRow])
+      switcher.back(rowOf())
+      await switcher.resume([rowOf()])
+      expect(switcher.state('agent-1')).toBeNull()
+      await switcher.signedIn('claude', id('b'))
+      expect([said.map(({ text }) => text), switcher.state('agent-1'), marked()]).toEqual([[MESSAGE], null, []])
+    })
+
     // After a restart the core finds its agents later, one by one: each that stands at that refusal has its row back then.
     it.each<[string, (row: AgentView) => AgentView[]]>([
       ['as it doesn\'t run yet', (row) => [{ ...row, active: false }]],
