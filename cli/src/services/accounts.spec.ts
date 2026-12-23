@@ -1321,7 +1321,7 @@ describe('an account', () => {
           silentDisk.held = {}
           // As accounts/adding.ts asks for it again.
           stands = 'left'
-          signInOver(folder!)
+          signInOver(folder!, false, 'claude')
           await vi.waitFor(() => expect(made()).toEqual(['work']), RETRIED)
         })
 
@@ -1370,7 +1370,7 @@ describe('an account', () => {
         /** Has it asked for again now, as accounts/adding.ts does each 5 minutes. */
         const again = (folder: string): void => {
           stands = 'left'
-          signInOver(folder)
+          signInOver(folder, false, 'claude')
         }
         beforeEach(() => { signsIn(join(places(), 'work'), 'ada') })
 
@@ -1406,7 +1406,7 @@ describe('an account', () => {
             while (!after()) await loopTurn()
             for (let i = 0; i < 2; i++) expect(rows(await list(here), 'id')).toEqual(onlyWork())
           }
-          signInOver(folder)
+          signInOver(folder, false, 'claude')
           for (let i = 0; i < 2; i++) expect(rows(await list(here), 'id')).toEqual(onlyWork())
           for (const n of [1, 2, 3]) {
             await round(() => tries() > n)
@@ -1593,7 +1593,7 @@ describe('an account', () => {
         expect(await isRefused(folder!).catch(() => false)).toBe(false)
         isAdded(folder!)
         stands = 'done'
-        signInOver(folder!)
+        signInOver(folder!, false, 'claude')
         expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'unknown'])
         isTold = true
         for (let i = 0; i < 2; i++) expect(rows(await list(service, { refresh: id }), 'id', 'state')).toContainEqual([id, 'in'])
