@@ -337,7 +337,7 @@ const RUN_MS = 60_000
 
 /** Off on the stock side too, as a safeguard: each reaches out or goes on by itself, or leaves a folder in the home that
  *  the door takes for another's. What each would add to a stock request is not compared. */
-export const STOCK_OFF: readonly string[] = ['apps', 'plugins', 'remote_plugin', 'daemon_auto_start', 'shell_snapshot']
+export const STOCK_OFF: readonly string[] = ['apps', 'plugins', 'remote_plugin', 'daemon_auto_start', 'shell_snapshot', 'statsig_gates']
 
 const ACCEPTED = '{"accepted":true}'
 const NO_TOOL = 'no_such_tool'

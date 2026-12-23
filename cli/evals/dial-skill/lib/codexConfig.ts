@@ -23,7 +23,7 @@ export const START_ANSWER: HarnessAnswer = {
 
 /** What reaches out by itself, what only an app or a browser has, and what keeps a credential by a word of the keyring's. */
 export const FEATURES_OFF: readonly string[] = ['apps', 'plugins', 'remote_plugin', 'daemon_auto_start', 'browser_use', 'browser_use_external',
-  'computer_use', 'image_generation', 'in_app_browser', 'shell_snapshot', 'skill_mcp_dependency_install', 'tool_suggest', 'secret_auth_storage']
+  'computer_use', 'image_generation', 'in_app_browser', 'shell_snapshot', 'skill_mcp_dependency_install', 'tool_suggest', 'secret_auth_storage', 'statsig_gates']
 
 // Every key of 0.172.0's config that chooses where a credential is kept, by its source at rust-v0.172.0 (its folder codex-rs):
 // key · line · what it is of.

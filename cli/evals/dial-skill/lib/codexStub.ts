@@ -30,6 +30,7 @@ import type { AddressInfo } from 'node:net'
 //   GET /wham/security-setup · app-server/src/message_processor.rs:2045 · its client
 //   POST /accounts/switch-workspace-token · login/src/auth/manager/workspace_switching.rs:154 · its client
 //   POST /wham/remote/control/server/enroll · app-server/src/lib.rs:887 · remote control
+//   POST /api/codex/statsig/bootstrap · core/src/statsig.rs:48 at rust-v0.180.0 · statsig_gates, in a build with Statsig's key
 //
 // Not found: what the server's own answers hold, and so what its listed models or its layers of config change in a run.
 // Only the built-in provider is sent to the workspace's origin (model-provider-info/src/lib.rs:715).
