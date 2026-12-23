@@ -85,8 +85,12 @@ describe('the menu after a turn that ended on a usage limit', () => {
 
   const LIMIT_MENU_351 = ['usage-limit-menu-2.1.351-100x30.txt', 'usage-limit-menu-2.1.351-80x24.txt', 'usage-limit-menu-2.1.351-60x20.txt']
 
+  /** #6018: 2.1.357's menu for an account out of usage credits, its third row `Add funds to continue with usage credits`. */
+  const LIMIT_MENU_FUNDS_357 = ['usage-limit-menu-funds-2.1.357-100x30.txt', 'usage-limit-menu-funds-2.1.357-80x24.txt',
+    'usage-limit-menu-funds-2.1.357-60x20.txt']
+
   it('reads every usage-limit capture here', () => {
-    expect([...LIMIT_MENU, ...LIMIT_MENU_351].sort())
+    expect([...LIMIT_MENU, ...LIMIT_MENU_351, ...LIMIT_MENU_FUNDS_357].sort())
       .toEqual(readdirSync(new URL('./__fixtures__/', import.meta.url)).filter(name => name.startsWith('usage-limit-')).sort())
   })
 
@@ -118,6 +122,16 @@ describe('the menu after a turn that ended on a usage limit', () => {
     expect({ messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question, rows: view?.rows.map(row => row.label) })
       .toEqual({ messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'What do you want to do?',
         rows: ['Stop and wait for limit to reset', wait, 'Upgrade your plan'] })
+  })
+
+  // At 60 columns its wait row wraps after `Dec 26 at`, and the reader joins the wrap.
+  it.each(LIMIT_MENU_FUNDS_357)('reads 2.1.357\'s %s as an open question that holds every message', (name) => {
+    const read = screen.inspect(own(name))
+    const view = read.question?.kind === 'question' ? read.question : null
+    expect({ messageHold: read.messageHold, teamHold: read.teamHold, question: view?.question, rows: view?.rows.map(row => row.label) })
+      .toEqual({ messageHold: 'question_open', teamHold: 'team_waiting_user', question: 'What do you want to do?',
+        rows: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 26 at 8am',
+          'Add funds to continue with usage credits'] })
   })
 })
 

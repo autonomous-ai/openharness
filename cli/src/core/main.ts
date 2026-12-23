@@ -1702,6 +1702,10 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     state: () => ({ desk: appPaneAgents, foreground: appWindowForeground, swarms: appSwarmsLatest, unread: appUnreadLatest,
       focus: windowFocus(), engines: registry.active().map((agent) => agent.engine), commanders: backend.hasCommander(), questions: asking.openQuestionFrames() }),
   })
+  // Its port from the start: its process connects, and is told what the windows said by then, as soon as the socket answers.
+  // Set once the core was wired, a second or more later, the port missed what a window said in between: after a restart
+  // the dial had no tabs until the window said them again (#6029).
+  if (outOfProcess.has('devices')) ports.devices = devicesLink.port
   // The Wi-Fi device in the devices' process (core/wifiLink.ts): its sessions' requests and what the agents do,
   // in order; on each connection, what the core holds for it (core/wifi.ts).
   const wifiLink = createWifiLink({
@@ -3463,10 +3467,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (⌘K's too) with the lane to the owner's other machines, the voice router and the Devices tab. Behind
   // their port: a device that fails costs the devices, never a session. Deliberately not fatal and not
   // blocking: an unplugged cable is this daemon's ordinary state.
-  // In their own process they are told everything the windows said as they connect (core/devicesLink.ts):
-  // said here too, it reached a dial still opening its port, before its greeting.
-  if (outOfProcess.has('devices')) ports.devices = devicesLink.port
-  else {
+  // In their own process their port is set as its link is made, and they are told everything the windows said as they
+  // connect (core/devicesLink.ts).
+  if (!outOfProcess.has('devices')) {
     serviceHost.start('devices', (core, started) => inline!.startDevices(core, started, {
       logsDir: env.HARNESS_LOGS_DIR, testDialPort: harnessd.HARNESSD_TEST_DIAL_PORT,
       dialSerials: process.env.HARNESS_DIAL_SERIALS?.split(',').map((serial) => serial.trim()).filter(Boolean),

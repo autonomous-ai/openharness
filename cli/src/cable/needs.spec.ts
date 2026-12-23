@@ -1019,7 +1019,7 @@ describe("the usage-limit menu's row (#5326)", () => {
     { key: 'upgrade', label: 'Upgrade' }] as const
   const MENU = {
     question: QUESTION, opts: [...OPTS],
-    labels: { stop: QUESTION.options[0], wait: QUESTION.options[1], upgrade: QUESTION.options[2] },
+    labels: { stop: QUESTION.options[0], wait: QUESTION.options[1] },
   }
   /** A desk whose first dial has been there for long: a pane question it hears is new. */
   const plugged = () => {
@@ -1093,8 +1093,19 @@ describe("the usage-limit menu's row (#5326)", () => {
   it('upgrade sends nothing: its line says where, and stop or wait may still be picked', () => {
     const { needs, id, row } = menu()
     expect(needs.pick(id, 'upgrade')).toEqual({ key: 'upgrade', agentId: 'a1' })
-    expect(row().text).toBe('Upgrade on your computer.')
+    expect(row().text).toBe('Choose on your computer.')
     expect(needs.pick(id, 'stop')).toMatchObject({ key: 'stop' })
+  })
+
+  // #6018: a menu of two rows has no choice after stop and wait, and a pick of one is none.
+  it('with no other choice on its card, a pick of one is none', () => {
+    const d = plugged()
+    d.needs.pane('a1', 'r1', LINE, 'question', { menu: { ...MENU, question: { ...QUESTION, options: QUESTION.options.slice(0, 2) },
+      opts: OPTS.slice(0, 2) } })
+    const id = d.needs.rows().find(({ act }) => act === 'm')!.id
+    expect(d.needs.pick(id, 'upgrade')).toBeUndefined()
+    expect(d.row().text).toBe(LINE)
+    expect(d.needs.pick(id, 'stop')).toMatchObject({ key: 'stop', label: 'Stop and wait for limit to reset' })
   })
 
   it('a pick of an unknown key, another row or a question with no menu is none', () => {
@@ -1211,7 +1222,7 @@ describe("the row of an agent at its account's limit (#5661)", () => {
     options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 14 at 3:45pm', 'Upgrade your plan'] }
   const MENU: PaneMenu = {
     question: MENU_QUESTION, resets: CLOCK + 3_600_000, opts: [{ key: 'stop', label: 'Stop and wait' }],
-    labels: { stop: MENU_QUESTION.options[0]!, wait: MENU_QUESTION.options[1]!, upgrade: MENU_QUESTION.options[2]! },
+    labels: { stop: MENU_QUESTION.options[0]!, wait: MENU_QUESTION.options[1]! },
   }
   const ask = (over: Partial<ChoiceAsk> = {}): ChoiceAsk => ({
     stop: STOP, go: GO, host: 'harness', rings: vi.fn(() => true),
@@ -1560,7 +1571,7 @@ describe("another computer's own row (#5683)", () => {
   const MENU: PaneMenu = {
     question: { key: 'What do you want to do?', q: 'What do you want to do?', multi: false, options: ['Stop', 'Wait', 'Upgrade'] },
     opts: [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue' }, { key: 'upgrade', label: 'Upgrade' }],
-    labels: { stop: 'Stop', wait: 'Wait', upgrade: 'Upgrade' },
+    labels: { stop: 'Stop', wait: 'Wait' },
   }
   const STOP = { line: LINE, host: 'harness', rings: () => true }
   /** B's row [local] as this host holds it under [row]: what B's post carries of it (noticePosts.ts), and B's newAt as

@@ -669,6 +669,65 @@ describe("Claude Code's limit menu, waited at", () => {
   })
 })
 
+// #6018: Claude Code 2.1.357 ends the menu in another row than `Upgrade your plan` (cable/limitMenu.ts). It is closed and
+// waited at all the same, by its first and second rows, and never by a row after them.
+describe("Claude Code's limit menu of usage credits (#6018)", () => {
+  const daemon = nothingLeft()
+  const Q = 'What do you want to do?', ASKS = { activity: 'needs_input' }
+  const STOP = 'Stop and wait for limit to reset', WAIT = 'Wait here, then continue automatically at Dec 26 at 8am'
+  const FORMS: Array<[string, string[]]> = [
+    ['usage credits', [STOP, WAIT, 'Switch to usage credits']],
+    ['funds for usage credits', [STOP, WAIT, 'Add funds to continue with usage credits']],
+    ['two rows', [STOP, WAIT]],
+    ['four rows', [STOP, WAIT, 'Switch to usage credits', 'Upgrade your plan']],
+  ]
+
+  it.each(FORMS)('of %s is closed by its first row, named with every row', async (_, rows) => {
+    let activity = 'needs_input'
+    const { core, sent } = daemon((type) => {
+      if (type === 'question_response') activity = 'idle'
+      return type === 'agent_close' ? { activity } : { ok: true }
+    }, [], () => [question(rows)])
+    expect(await core.closeLimitMenu(ROW)).toBe(true)
+    expect(sent.slice(0, 2)).toEqual([INSPECT, { type: 'question_response', payload: { agentId: AGENT, answers: { [Q]: STOP },
+      expectedQuestions: [{ key: Q, q: Q, options: rows, multi: false }] } }])
+  })
+
+  it.each(FORMS)('of %s is waited at by its second row, named with every row', async (_, rows) => {
+    const { core, sent } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true }, [], () => [question(rows)])
+    expect(await core.waitAtLimitMenu(ROW, rows)).toBe(true)
+    expect(sent).toEqual([INSPECT, { type: 'question_response', payload: { agentId: AGENT, answers: { [Q]: WAIT },
+      expectedQuestions: [{ key: Q, q: Q, options: rows, multi: false }] } }])
+  })
+
+  it.each(FORMS)("of %s: the core's own answer presses its first row to close it and its second to wait, never another", async (_, rows) => {
+    for (const [ask, pressed] of [['close', '1'], ['wait', '2']] as const) {
+      const applied: string[] = []
+      const view: PaneView = { kind: 'question', question: Q, multi: false, typeRow: null,
+        rows: rows.map((label, at) => ({ number: String(at + 1), label, checked: false })) }
+      const answers = new AskQuestionController({
+        getSession: () => ROW as never, capture: async () => '', readQuestion: async () => applied.length ? null : view, wait: async () => {},
+        sendKey: async () => true, sendText: async () => true, acquireControl: () => () => {},
+        questionControlFor: () => ({ apply: async (step) => { applied.push(step.kind === 'select' ? step.row.number : step.kind); return true } }),
+      })
+      const core = createCoreDoor(async (asked) => {
+        asked?.(AGENT, question(rows).payload)
+        return { machineId: 'm1', close: () => {}, request: async (type, payload) =>
+          type === 'question_response' ? { ...await answers.answer(payload!) } : applied.length ? { activity: 'idle' } : ASKS }
+      })
+      expect(await (ask === 'close' ? core.closeLimitMenu(ROW) : core.waitAtLimitMenu(ROW, rows))).toBe(true)
+      expect(applied).toEqual([pressed])
+    }
+  })
+
+  // An agent's own question in the same words has a row to type into, and Claude Code's menu none.
+  it.each(FORMS)("is never taken for an agent's own question in the words of %s", async (_, rows) => {
+    const { core, types } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true }, [], () => [question(rows, { canText: true })])
+    expect([await core.closeLimitMenu(ROW), await core.waitAtLimitMenu(ROW, rows)]).toEqual([false, false])
+    expect(types()).toEqual(['agent_close', 'agent_close'])
+  })
+})
+
 describe('a restart into another home', () => {
   const daemon = nothingLeft()
   const ask = { row: ROW, sessionId: 'session-1', home: '/fixture/b', bytes: 120, commandsMayEnd: 0, creationId: 'creation-0000001' }
