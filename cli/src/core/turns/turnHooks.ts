@@ -14,7 +14,6 @@
  */
 import { hooksFor } from '../../engines/hooks.js'
 import type { HookStop, HookTurnContext } from '../../engines/facets/hooks.js'
-import { RunningSubagents, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX } from '../../engines/kit/runningSubagents.js'
 import { isOtherEngine, STOP_RULES } from '../../engines/otherEngines.js'
 import type { OtherStreams } from '../engines/otherStreams.js'
 import type { TurnRecaps } from './recaps.js'
@@ -24,6 +23,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import type { SessionNormalizers } from '../transcripts/normalizers.js'
 import type { TranscriptRead } from '../transcripts/ingest.js'
 import { isProgressEvent, type TurnActivity } from '../../lib/turnActivity.js'
+import { RunningSubagents, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX } from '../../engines/kit/runningSubagents.js'
 
 // Claude's Stop hook fires when the agent finishes, but the transcript can lag a moment behind
 // (docs: "the transcript file may lag behind the in-memory conversation"). Acting immediately races
