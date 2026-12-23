@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { harnessRoot } from '../config/harnessHome.js'
 import { LINKED_FILE as CLAUDE_LINKED, profileId } from '../lib/claudeHomes.js'
+import { ADDING } from '../lib/addingAccount.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
@@ -324,6 +325,85 @@ describe('the folders', () => {
       expect(names(store)).toEqual(['default', 'a', 'b'])
     })
     expect(await store.use('claude', id(store, 'a'))).toBe(false)
+  })
+
+  // An account that is being added is taken for one that was only once its folder says so (#6013).
+  describe('being added, whose mark can not be read', () => {
+    const isAdding = (store: AccountStore) => store.list('claude').slice(1).map(({ adding }) => adding === true)
+    /** A folder as Harness makes one for an account. */
+    const madeFolder = (): string => {
+      const path = join(harnessRoot('data', home), 'claude-profiles', '1')
+      mkdirSync(path, { recursive: true })
+      writeFileSync(join(path, ADDING), '')
+      linkClaudeProfile(path)
+      return path
+    }
+    /** What [ask] comes to when its look has seen [folder] and waits for its mark, once [then] is done. */
+    async function asIts<T>(folder: string, ask: () => Promise<T>, then: () => unknown): Promise<T> {
+      silent.folder = join(folder, ADDING)
+      const asked = ask()
+      // Not by `waitFor`, which moves a fake clock on.
+      while (silent.looks === 0) await new Promise((resolve) => { setImmediate(resolve) })
+      await then()
+      silent.answer()
+      return asked
+    }
+    /** The time a disk is waited for goes by before it answers. */
+    async function late(folder: string, ask: () => Promise<unknown>): Promise<void> {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      await asIts(folder, ask, () => vi.advanceTimersByTimeAsync(LOOK_MS))
+    }
+
+    it('as its folder goes just then: it is still being added', async () => {
+      const store = opened(), path = madeFolder()
+      await store.add('claude', path)
+      expect(isAdding(store)).toEqual([true])
+      await asIts(path, () => store.look(), () => { rmSync(path, { recursive: true }) })
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    it('as its disk does not answer: it is still being added', async () => {
+      const store = opened(), path = madeFolder()
+      await store.add('claude', path)
+      await late(path, () => store.look())
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    it('as its disk does not answer when it was just made: it is being added', async () => {
+      const store = opened(), path = madeFolder()
+      await late(path, () => store.add('claude', path))
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    // Windows wants a right to make a link to a file.
+    it.skipIf(process.platform === 'win32')('as what is in its place leads nowhere: it is still being added', async () => {
+      const store = opened(), path = madeFolder()
+      await store.add('claude', path)
+      rmSync(join(path, ADDING))
+      symlinkSync(ADDING, join(path, ADDING))
+      await store.look()
+      expect(isAdding(store)).toEqual([true])
+    })
+
+    it('and once it can: one with no mark is an account, also asked for again as its disk does not answer', async () => {
+      const store = opened(), path = madeFolder()
+      await store.add('claude', path)
+      rmSync(join(path, ADDING))
+      await store.look()
+      expect(isAdding(store)).toEqual([false])
+      await late(path, () => store.add('claude', path))
+      expect(isAdding(store)).toEqual([false])
+    })
+
+    it('as its disk does not answer when a look first finds it: it is an account until the mark can be read', async () => {
+      const store = opened(), path = madeFolder()
+      await late(path, () => store.look())
+      expect(isAdding(store)).toEqual([false])
+      vi.useRealTimers()
+      silent.folder = ''
+      await store.look()
+      expect(isAdding(store)).toEqual([true])
+    })
   })
 
   // The ids the apps compute from a folder, with no machine id (#5962).
