@@ -11,14 +11,10 @@ import { quotaLine, quotaStop, resetWhen } from './quotaStop.js'
  *     2. Wait here, then continue automatically at Dec 17 at 3:50pm
  *     3. Upgrade your plan
  *
- * Its first two rows are always these; what comes after them is the account's (#6018). Claude Code 2.1.357's binary
- * names, beside `What do you want to do?` and `tengu_rate_limit_options_menu_shown`, a choice for each of: stop
- * (`Stop and wait for limit to reset`), wait (`Wait here, then continue automatically at`), and six others a row may
- * offer (`_select_switch_model`, `_select_juniper_tide`, `_select_cedar_ember`, `_select_extra_usage`, `_admin_ask`,
- * `_select_upgrade`). Seen drawn: `Upgrade your plan` (2.1.346, 2.1.351), `Switch to usage credits` (#6018's pane) and
- * `Add funds to continue with usage credits` (`usage-limit-menu-funds-2.1.357-*`). Which rows show, and in what words,
- * the binary does not say (its code is compiled), so the menu is known by its question and its first two rows alone,
- * with up to six more after them.
+ * Its first two rows are always these; what comes after them is the account's (#6018). Seen drawn: `Upgrade your plan`
+ * (2.1.346, 2.1.351), `Switch to usage credits` (#6018's pane) and `Add funds to continue with usage credits`
+ * (`usage-limit-menu-funds-2.1.357-*`). So the menu is known by its question and its first two rows alone, with up to six
+ * more rows after them, as Claude Code 2.1.357's binary names six other choices.
  *
  * Pure: no daemon state and no clock of its own. The devices make it a Needs you card the person picks a row on.
  */
@@ -46,7 +42,7 @@ const QUESTION = /^What do you want to do\?$/
 // changes. A wrapped row reaches here with its lines joined, so spaces are read as any run of white space.
 const STOP = /^Stop and wait for (?:the )?limit to reset\b/i
 const WAIT = /^Wait here, then continue\b/i
-/** Stop, wait and the six other choices the binary names. */
+/** Stop, wait and the six other choices Claude Code's binary names. */
 const ROWS_MAX = 8
 /** The answer that picks [key] of the menu's [rows], as they were read: its first has Claude Code stop, its second wait there
  *  and go on by itself. Null: they are no such menu's, or [key] is neither, as Harness never picks a row after them: each
