@@ -1432,6 +1432,8 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     r.whileTyping(() => { r.t.box = '[Pasted text #1 +32 lines]'; r.input.cancel('a1') })
     await r.send(Array.from({ length: 32 }, (_, row) => `row ${row}`).join('\n'))
     r.whileTyping()
+    // A label does not say whose words it holds, so the box is asked for the whole three seconds.
+    await pass(3_000)
     await r.send('the build is red')
     expect(r.events.slice(-2)).toEqual(['team:msg:2 queued', 'team:msg:2 rejected'])
     await r.send('go on', 'app')

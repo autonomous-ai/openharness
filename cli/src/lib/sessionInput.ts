@@ -125,6 +125,9 @@ const LEASE_RETRY_MS = 250
  */
 const STOP_LOOK_MS = 250
 const STOP_DRAWN_MS = 1_000
+/** The same while the box does not say. The next message waits behind this anyway, and is itself refused at an open dialog or an
+ *  unread screen. */
+const STOP_UNREAD_MS = 3_000
 // Re-observe briefly while a submitted prompt awaits a transcript event. Reaching this limit is not
 // evidence of rejection: Claude can hold an accepted follow-up while background agents finish.
 const SUBMIT_MAX_OBSERVES = 5
@@ -794,7 +797,7 @@ export class SessionInputController {
       if (!state.attempt?.keyIn || !stands()) return false
       held = await left.holds(agentId, state.teamUnread)
       if (!stands()) return false
-    } while (held?.length !== 0 && (state.cancelling || now() - since < STOP_DRAWN_MS))
+    } while (held?.length !== 0 && (state.cancelling || now() - since < (held ? STOP_DRAWN_MS : STOP_UNREAD_MS)))
     const gone = held?.length === 0
     state.teamUnread = gone ? state.teamUnread.slice(0, -1) : [...held ?? [text!]]
     left.back(state.teamSession!, state.teamUnread, text)
