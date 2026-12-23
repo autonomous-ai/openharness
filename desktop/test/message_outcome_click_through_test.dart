@@ -81,6 +81,9 @@ class _Computer extends WsConn {
       },
   ];
 
+  /// While set, its list of agents is still on its way.
+  Completer<List<_Json>>? listing;
+
   /// What was asked in `a1`'s conversation, and how long before the app reads it.
   final conversation = <({String ask, Duration ago})>[];
 
@@ -111,7 +114,7 @@ class _Computer extends WsConn {
       'available': true,
       'features': features ?? (throw const WsRequestTimeout('fixture')),
     },
-    'agents_list' => {'agents': agents},
+    'agents_list' => {'agents': await listing?.future ?? agents},
     'session_tail' => _tail(payload),
     _ => const {},
   };
@@ -368,6 +371,15 @@ class _Desk {
     app.connectionStatusForTest('m1', ConnectionStatus.connected);
     await settle();
     expect(_panes['a1']!.session!.acceptsInput, isTrue);
+  }
+
+  /// The computer goes or is back while the app's connection stays up, as a browser's does.
+  Future<void> nodeStatus({required bool online}) async {
+    await app.handleMachineEventForTest('m1', {
+      'type': 'node_status',
+      'payload': {'online': online},
+    });
+    await settle();
   }
 
   Future<void> look(String agentId) async {
@@ -694,6 +706,85 @@ void main() {
       await desk.close();
     },
   );
+
+  testWidgets(
+    'a computer back is asked once its agents are listed: until then a new agent has no conversation here',
+    (tester) async {
+      final desk = _Desk(tester);
+      await desk.open();
+      desk.app.stateOf('m1')!.agents = [
+        for (final agent in desk.computer.agents)
+          Agent.fromJson({...agent, 'sessionId': null}),
+      ];
+      await desk.send(_text);
+      desk.computer.conversation.add((ask: _text, ago: Duration.zero));
+      await desk.loseConnection();
+      final listing = desk.computer.listing = Completer();
+      desk.app.connectionStatusForTest('m1', ConnectionStatus.connected);
+      await desk.settle();
+      desk.expectNoLine();
+      expect(desk.box, '');
+
+      desk.computer.listing = null;
+      listing.complete(desk.computer.agents);
+      await desk.settle();
+      expect(desk.computer.tails, ['s-a1']);
+      desk.expectNoLine();
+      expect(desk.box, '');
+      await desk.close();
+    },
+  );
+
+  testWidgets('a list that failed and then changed nothing still asks', (
+    tester,
+  ) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    await desk.send(_text);
+    await desk.loseConnection();
+    final listing = desk.computer.listing = Completer();
+    desk.app.connectionStatusForTest('m1', ConnectionStatus.connected);
+    await desk.settle();
+    desk.computer.listing = null;
+    listing.completeError(StateError('fixture'));
+    await desk.settle();
+    expect(desk.computer.tails, isEmpty);
+    desk.expectNoLine();
+
+    await desk.app.syncAgentsIfChangedForTest('m1');
+    await desk.settle();
+    expect(desk.computer.tails, ['s-a1']);
+    desk.expectLine(_notKnown);
+    expect(desk.box, _text);
+    await desk.close();
+  });
+
+  testWidgets('a computer back on a connection that stayed up is asked once', (
+    tester,
+  ) async {
+    final desk = _Desk(tester);
+    await desk.open();
+    await desk.send(_text);
+    await desk.nodeStatus(online: false);
+    expect(desk.computer.tails, isEmpty);
+    desk.expectNoLine();
+
+    await desk.nodeStatus(online: true);
+    desk.expectLine(_notKnown);
+    expect(desk.box, _text);
+    expect(desk.computer.tails, ['s-a1']);
+
+    // What is sent after the return is not looked for.
+    await desk.type('');
+    await desk.send('second');
+    await desk.nodeStatus(online: true);
+    await desk.app.syncAgentsIfChangedForTest('m1');
+    await desk.settle();
+    desk.expectNoLine();
+    expect(desk.box, '');
+    expect(desk.computer.tails, ['s-a1']);
+    await desk.close();
+  });
 
   testWidgets(
     'sent again unedited keeps its id; edited, or once its outcome was heard, it gets a new one',
