@@ -284,6 +284,10 @@ version written 0.175.0), plain text with no escapes. **The layout is assumed, n
 | approval-command-rows-0.180.0-{100x30,80x24}.txt | the same | a command of six rows, from its `$ ` on |
 | approval-command-rows-cut-0.180.0-{100x12,80x10}.txt | 100 × 12, 80 × 10 | the same in a short pane: `[… 12 lines] ^a view all` in the command's place |
 | approval-command-breaks-0.180.0-100x30.txt | 100 × 30 | a reason with line breaks and a `$ `: Codex draws it on one row |
+| approval-patch-0.180.0-80x24.txt | 80 × 24 | edits adding `/work/release.txt`: `Destination:` and the file on one row |
+| approval-patch-long-0.180.0-60x20.txt | 60 × 20 | the same for a file in two long folders: the destination over three rows under `Destination:` |
+| mcp-tool-approval-0.180.0-60x20.txt | 60 × 20 | the stand-in MCP server `fake`'s tool `publish`, its title on one row under `Field 1/1` |
+| mcp-tool-approval-long-0.180.0-60x20.txt | 60 × 20 | the same with a long server and tool name: the title over three rows |
 
 Real captures of Codex 0.180.0 in a throwaway home, in a container with no network, against a stand-in model that asks
 for the command; each closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.

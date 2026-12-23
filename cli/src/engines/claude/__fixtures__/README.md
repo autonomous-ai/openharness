@@ -366,6 +366,10 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | permission-fetch-2.1.357-100x30.txt | the same | a web fetch of `example.invalid` |
 | permission-{search,mcp}-2.1.357-100x30.txt | the same | `Tool use`: a web search, and a stand-in MCP server's tool `fake — Publish Tool: (MCP)` |
 | permission-exit-plan-2.1.357-100x30.txt | the same | `Exit plan mode?` under its own `▔` frame |
+| permission-{edit,fetch}-2.1.357-60x20.txt, permission-read-2.1.357-80x24.txt | 60 × 20, 80 × 24 | the same in a smaller pane: the blank rows over the dashed rule gone |
+| permission-edit-long-2.1.357-80x24.txt | 80 × 24 | an edit to a file in two long folders: the file over two rows behind a `│ ` gutter |
+| permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
+| permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
 
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.

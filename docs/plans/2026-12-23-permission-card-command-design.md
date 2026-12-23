@@ -55,7 +55,7 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   | Claude Code 2.1.357 | Command (`Bash command`, `PowerShell command`, a teammate's) | its command read whole | `Approve Bash command: <command>` |
   | | Edit file, Create file, Edit notebook | heading, two dashed rules, `Do you want to make this edit to …?` / `Do you want to create …?` | `Approve Edit file: <file>` |
   | | Read file (outside the folder) | heading, `Do you want to proceed?` | `Approve Read file: Read(<path>)` |
-  | | Fetch | heading, `Do you want to allow Claude to fetch this content?` | the question, the host in it |
+  | | Fetch | its address on its own `url:` row, read, cut and masked as a command is | `Approve Fetch: <address>` |
   | | Tool use: an MCP server's tool, a web search | heading and its row naming `<server> — <tool> (MCP)` or the search | `Approve Tool use: <server> — <tool> (MCP)` |
   | | Plan: `Exit plan mode?`, `Ready to code?` | its frame and title | its question |
   | Codex 0.178.0 / 0.180.0 | Command | its command read whole | `Approve Shell command: <command>` |

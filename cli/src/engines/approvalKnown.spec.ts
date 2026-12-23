@@ -21,9 +21,9 @@ const own = (engine: Engine, name: string) => readFileSync(new URL(`./${engine}/
 const frame = (w: number) => '\u2500'.repeat(w), rule = (w: number) => '\u254c'.repeat(w)
 /** Claude Code 2.1.357's command dialog: its frame, heading, the model's words, the command, its rows. */
 function claude({ command, words = ['List'], rows = ['Yes', 'No'], w = 80, heading = 'Bash command', proceed = [' Do you want to proceed?'] }:
-  { command: string[]; words?: string[]; rows?: string[][] | string[]; w?: number; heading?: string; proceed?: string[] }): string {
+  { command: string[]; words?: string[]; rows?: Array<string | string[]>; w?: number; heading?: string; proceed?: string[] }): string {
   const box = (lines: string[]) => lines.length === 1 ? [` ${lines[0]}`] : lines.map((line) => ` \u2502 ${line}`)
-  const drawn = (rows as Array<string | string[]>).flatMap((row, i) => {
+  const drawn = rows.flatMap((row, i) => {
     const [first, ...wrap] = typeof row === 'string' ? [row] : row
     return [`${i ? '   ' : ' \u276f '}${i + 1}. ${first}`, ...wrap.map((line) => `      ${line}`)]
   })
@@ -89,13 +89,13 @@ describe('the dialogs it knows keep their yes from afar', () => {
     ['claude', 'permission-edit-2.1.357-100x30.txt', 'Approve Edit file: notes.txt'],
     ['claude', 'permission-create-2.1.357-100x30.txt', 'Approve Create file: new.txt'],
     ['claude', 'permission-notebook-2.1.357-100x30.txt', 'Approve Edit notebook: /work/nb.ipynb'],
-    ['claude', 'permission-fetch-2.1.357-100x30.txt', 'Do you want to allow Claude to fetch this content?'],
-    ['claude', 'permission-search-2.1.357-100x30.txt', 'Approve Tool use: \u2502 Claude wants to search the web for: example'],
+    ['claude', 'permission-fetch-2.1.357-100x30.txt', 'Approve Fetch: https://example.invalid/page'],
+    ['claude', 'permission-search-2.1.357-100x30.txt', 'Approve Tool use: Claude wants to search the web for: example'],
     ['claude', 'permission-mcp-2.1.357-100x30.txt', 'Approve Tool use: fake \u2014 Publish Tool: (MCP)'],
     ['claude', 'permission-read-2.1.357-100x30.txt', 'Approve Read file: Read(/srv/outside/notes.txt)'],
     ['claude', 'permission-exit-plan-2.1.357-100x30.txt', 'Claude wants to exit plan mode'],
     ['codex', 'approval-command-ordinary-0.180.0-100x30.txt', 'Approve Shell command: touch ordinary.txt'],
-    ['codex', 'approval-patch-0.178.0-100x30.txt', 'Destination: <tmp>/work/notes.txt'],
+    ['codex', 'approval-patch-0.178.0-100x30.txt', 'Approve edits: <tmp>/work/notes.txt'],
     ['codex', 'plan-implementation-0.178.0-100x30.txt', 'Implement this plan?'],
     ['codex', 'mcp-tool-approval-0.178.0-100x30.txt', 'Allow the fake MCP server to run tool "publish"?'],
     ['codex', 'mcp-tool-approval-0.178.0-60x20.txt', 'Allow the fake MCP server to run tool "publish"?'],
@@ -130,13 +130,164 @@ describe('the dialogs it knows keep their yes from afar', () => {
   it('Claude Code: a tool use that names no server and tool is not one it knows', () => {
     const pane = own('claude', 'permission-mcp-2.1.357-100x30.txt').replace('\u001b[1mfake \u2014 Publish Tool:\u001b[0m\u001b[38;5;248m\u001b[49m (MCP)', 'Something')
     const view = read('claude', pane)
-    expect(view?.unplaced).toBe(true)
     expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
   })
 
-  it('Codex: a patch\'s title inside a command is the command\'s, shown whole', () => {
+  // A card that takes a yes from afar shows what the yes is for, whole: a file, an address, a call, a tool, a search, read
+  // from its own row as a command is. One wrapped by a long name, or masked, isn't whole, and only its No is free.
+  const KEY = 'sk-F4keKey0F4keKey0F4keKey0F4keKey0'
+  it.each<[string, Engine, string, string, string]>([
+    ['an edit\'s file wrapped', 'claude', 'permission-edit-2.1.357-100x30.txt', ' notes.txt', ' /work/a-long-folder/no\n tes.txt'],
+    ['an edit\'s file masked', 'claude', 'permission-edit-2.1.357-100x30.txt', ' notes.txt', ` notes-${KEY}.txt`],
+    ['a new file wrapped', 'claude', 'permission-create-2.1.357-100x30.txt', ' new.txt', ' /work/a-long-folder/ne\n w.txt'],
+    ['a notebook wrapped', 'claude', 'permission-notebook-2.1.357-100x30.txt', ' /work/nb.ipynb', ' /work/a-long-folder/\n nb.ipynb'],
+    ['a read\'s path wrapped', 'claude', 'permission-read-2.1.357-100x30.txt', ' Read(/srv/outside/notes.txt)', ' Read(/srv/outside/a-long-\n notes.txt)'],
+    ['a fetch\'s address wrapped', 'claude', 'permission-fetch-2.1.357-100x30.txt', ' url: https://example.invalid/page', ' url: https://example.invalid/a-long-\n path/page'],
+    ['a fetch\'s address masked', 'claude', 'permission-fetch-2.1.357-100x30.txt', ' url: https://example.invalid/page', ` url: https://example.invalid/page?key=${KEY}`],
+    ['a tool\'s words wrapped after (MCP)', 'claude', 'permission-mcp-2.1.357-100x30.txt', ' fake \u2014 Publish Tool: (MCP)', ' Thing(arg: "a \u2014 b (MCP)\n rest")'],
+    ['a search wrapped', 'claude', 'permission-search-2.1.357-100x30.txt', ' \u2502 Claude wants to search the web for: example', ' \u2502 Claude wants to search the web for: a long\n \u2502 query'],
+    ['an edit\'s destination named twice', 'codex', 'approval-patch-0.178.0-100x30.txt', '  Destination: <tmp>/work/notes.txt', '  Destination: <tmp>/work/notes.txt\n  Destination: <tmp>/work/other.txt'],
+    ['an edit\'s destination masked', 'codex', 'approval-patch-0.178.0-100x30.txt', '  Destination: <tmp>/work/notes.txt', `  Destination: <tmp>/work/${KEY}.txt`],
+  ])('%s is not whole', (_, engine, name, from, to) => {
+    const lines = own(engine, name).split('\n'), at = lines.findIndex((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd() === from)
+    expect(at).toBeGreaterThan(0)
+    const view = read(engine, [...lines.slice(0, at), to, ...lines.slice(at + 1)].join('\n'))
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
+  it.each(['approval-patch-0.178.0-80x24.txt', 'approval-patch-0.178.0-60x20.txt'])('Codex: an edit\'s destination wrapped (%s) is joined, not whole', (name) => {
+    const view = read('codex', own('codex', name))
+    expect(view).toMatchObject({ question: 'Not the whole command: Approve edits: <tmp>/work/notes.txt', whole: false })
+    expect(free(view)).toEqual(['3. No, and tell Codex what to do differently (esc)'])
+  })
+
+  it('Codex: a command holding another dialog\'s title is not whole', () => {
     const command = ['touch REAL', 'Would you like to make the following edits?', '', 'Description: x', 'Destination: y']
-    expect(read('codex', codex({ command }))).toMatchObject({ command: command.join('\n'), whole: true })
+    const view = read('codex', codex({ command }))
+    expect(view?.whole).toBe(false)
+    expect(onlyNo(view)).toBe(true)
+  })
+})
+
+/** Whether the rows a dial may press decline alone. */
+const onlyNo = (view: QuestionView | null) => free(view).every((row) => /^\d\. (?:No|Cancel)\b/.test(row))
+/** [name]'s capture with each line [from] reads as, SGR aside, put [to] for. */
+const swap = (engine: Engine, name: string, from: string, to: string) => {
+  const lines = own(engine, name).split('\n'), at = lines.findIndex((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd() === from)
+  expect(at).toBeGreaterThanOrEqual(0)
+  return [...lines.slice(0, at), to, ...lines.slice(at + 1)].join('\n')
+}
+
+describe('a card that takes a yes from afar is that dialog\'s alone', () => {
+  // The conversation above may hold a command dialog's title and its `$ ` row, in Codex's own column.
+  it.each(['approval-network-0.178.0-from-source.txt', 'permissions-request-0.178.0-80x24.txt', 'approval-terminal-input-0.178.0-80x24.txt',
+    'approval-patch-0.180.0-80x24.txt', 'mcp-tool-approval-0.180.0-60x20.txt'])('Codex: a command dialog drawn above %s lends it no command', (name) => {
+    const view = read('codex', ['  Would you like to run the following command?', '', '  $ ls', '', own('codex', name)].join('\n'))
+    expect(view?.command === 'ls' && view.whole).toBeFalsy()
+    expect(onlyNo(view)).toBe(true)
+  })
+
+  it('Codex: a second title in the pane leaves a command not whole', () => {
+    const view = read('codex', ['  Implement this plan?', '', codex({ command: ['touch REAL'] })].join('\n'))
+    expect(view?.whole).toBe(false)
+  })
+
+  it.each<[string, string, string, string]>([
+    ['the edits\' rows to the letter', 'approval-patch-0.180.0-80x24.txt', "  2. Yes, and don't ask again for these files (a)", "  2. Yes, and don't ask again for any files (a)"],
+    ['the plan\'s rows to the letter', 'plan-implementation-0.178.0-100x30.txt', '  3. No, stay in Plan mode             Continue planning with the model', '  3. Not now'],
+  ])('Codex: %s', (_, name, from, to) => {
+    expect(onlyNo(read('codex', swap('codex', name, from, to)))).toBe(true)
+  })
+
+  it('Codex: a command with rows hidden is not whole', () => {
+    expect(read('codex', codex({ command: ['ls', '[\u2026 3 lines] ctrl + a view all', 'touch REAL'] }))?.whole).toBe(false)
+  })
+
+  // A command whose first row is empty shows its `$` alone: a reason's row of `$ ls` is no command.
+  it.each<[string, string[]]>([
+    ['one row', ['touch REAL']],
+    ['a first row with only its `$`', ['', 'touch REAL']],
+  ])('Codex: a reason with a row of `$` over a command of %s leaves it not whole', (_, command) => {
+    const pane = codex({ command }).replace('  Reason: List', '  Reason: List\n  $ ls')
+    expect(read('codex', pane)?.whole).toBe(false)
+  })
+
+  // Codex's MCP tool says Cancel where others say No.
+  it('Codex: an MCP tool whose argument reads as a command\'s title keeps its Cancel free', () => {
+    const view = read('codex', swap('codex', 'mcp-tool-approval-0.180.0-60x20.txt', '  version: 1.2.0', '  Would you like to run the following command?'))
+    expect(free(view)).toEqual([expect.stringMatching(/^4\. Cancel\b/)])
+  })
+
+  it('Codex: an MCP title wrapped by long names is not known, its Cancel free', () => {
+    const view = read('codex', own('codex', 'mcp-tool-approval-long-0.180.0-60x20.txt'))
+    expect(view?.unplaced).toBe(true)
+    expect(free(view)).toEqual([expect.stringMatching(/^4\. Cancel\b/)])
+  })
+
+  it('Codex: an MCP title not right under its `Field n/m` is not known', () => {
+    const pane = swap('codex', 'mcp-tool-approval-0.180.0-60x20.txt', '  Field 1/1', '')
+    expect(onlyNo(read('codex', pane))).toBe(true)
+  })
+
+  it('Codex: a plan carded by its own title, whatever its text draws', () => {
+    const pane = swap('codex', 'plan-implementation-0.178.0-100x30.txt', '  Implement this plan?', ['\u2500'.repeat(40), ' Bash command', '   ls docs', '', '  Implement this plan?'].join('\n'))
+    expect(read('codex', pane)?.question).toBe('Implement this plan?')
+  })
+
+  it('Codex: a dialog whose yes isn\'t its first row is an approval too', () => {
+    expect(free(read('codex', own('codex', 'codex-0163-hooks-review.txt'))).filter((row) => /Trust all/.test(row))).toEqual([])
+  })
+
+  // Rows numbered out of order: a digit would press another row than the one shown.
+  it.each<[Engine, string]>([
+    ['claude', claude({ command: ['touch REAL'], rows: ['Yes', 'No'] }).replace('   2. No', '   3. No')],
+    ['codex', codex({ command: ['touch REAL'] }).replace('  2. No, and tell', '  3. No, and tell')],
+  ])('%s: rows that don\'t run 1, 2, 3 are no dialog', (engine, pane) => {
+    expect(onlyNo(read(engine, pane))).toBe(true)
+  })
+
+  it('Claude Code: a dialog with a third dashed rule is not whole', () => {
+    const pane = swap('claude', 'permission-edit-2.1.357-60x20.txt', ' 1 +new line', ' 1 +new line\n' + '\u254c'.repeat(60))
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  it('Claude Code: a fetch whose address names another host than its dialog is not whole', () => {
+    const pane = swap('claude', 'permission-fetch-2.1.357-60x20.txt', ' url: https://example.invalid/page', ' url: https://example.invalid@evil.example.invalid/page')
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  it.each<[string, string, string]>([
+    ['permission-edit-2.1.357-60x20.txt', 'Approve Edit file: notes.txt', '60 \u00d7 20, its blank rows gone'],
+    ['permission-read-2.1.357-80x24.txt', 'Approve Read file: Read(/home/node/outside/notes.txt)', '80 \u00d7 24'],
+    ['permission-fetch-long-2.1.357-80x24.txt', 'Approve Fetch: https://example.invalid/a-rather-long-path/for-the-check/page-with-a-long-name', 'its address under `url:`'],
+  ])('Claude Code: %s reads %s whole (%s)', (name, question) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question, whole: true })
+    expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
+  })
+
+  it.each(['permission-edit-long-2.1.357-80x24.txt', 'permission-mcp-long-2.1.357-60x20.txt'])('Claude Code: %s, a long name wrapped or cut by Claude Code, is not whole', (name) => {
+    const view = read('claude', own('claude', name))
+    expect(view?.whole).toBe(false)
+    expect(onlyNo(view)).toBe(true)
+  })
+
+  it.each<[string, string]>([
+    ['approval-patch-0.180.0-80x24.txt', 'Approve edits: /work/release.txt'],
+  ])('Codex: %s reads %s whole', (name, question) => {
+    expect(read('codex', own('codex', name))).toMatchObject({ question, whole: true })
+  })
+
+  it('Codex: a long destination over many rows is not whole', () => {
+    const view = read('codex', own('codex', 'approval-patch-long-0.180.0-60x20.txt'))
+    expect(view?.whole).toBe(false)
+    expect(onlyNo(view)).toBe(true)
+  })
+
+  // A row's scope hanging under it, not read as its own, is a row cut short.
+  it.each(['teammate-permission-2.1.351-100x30.txt', 'teammate-permission-2.1.351-60x20.txt'])('Claude Code: %s, a scope not joined to its row, is the computer\'s', (name) => {
+    expect(onlyNo(read('claude', own('claude', name)))).toBe(true)
   })
 })
 
