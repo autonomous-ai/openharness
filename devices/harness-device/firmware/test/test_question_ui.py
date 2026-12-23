@@ -279,6 +279,8 @@ static void long_questions(const char *dir) {
     fresh(false,lines);
     int margin=row_x("Allow:");assert(margin>=0 && row_x("npm ci")==margin && row_x("npm run build")==margin);
     assert(row_x("origin main")==margin+PROMPT_HANG);
+    // With no line of its own, every row starts at the margin.
+    fresh(false,real);assert(prompt_rows(real)>5 && row_x("Allow:")==margin && row_x("fetch")==margin);
     // A word wider than its row breaks after the last / . - _ : = that fits, never inside a name where one is.
     const char *path="/Users/ada/work/harness-openharness-monorepo/packages/desktop-app/build/output/release-candidate.tar.gz";
     const ht_font_t *face=focus_face_for(UI_FONT);const char *at=path,*end=prompt_take(&at,face,348);
@@ -300,7 +302,7 @@ static void long_questions(const char *dir) {
     question_move(10000);render(dir,"long-end");
     fresh(false,lines);render(dir,"command-lines");
     permission=false;
-    const char *rows5="The importer found two date formats in the old files. Keep each one as it is, or rewrite every date as it copies?";
+    const char *rows5="The importer found two date formats in the old files. Keep each one as it is, or rewrite every date to the ISO form as it copies?";
     fresh(false,rows5);assert(prompt_rows(rows5)==5 && offers(A_QUESTION_CHOICES));render(dir,"five-rows");
     fresh(false,six);render(dir,"six-rows-start");question_move(40);render(dir,"six-rows-end");
     // In a set its line stays, and the page holds four rows under it.

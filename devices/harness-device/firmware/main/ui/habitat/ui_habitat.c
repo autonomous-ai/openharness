@@ -1807,8 +1807,9 @@ static uint32_t question_words(const char *text)
 /*
  * A QUESTION'S ROWS, WHICH ARE MOSTLY A COMMAND'S (#6066). Two things the other pages' wrap doesn't do:
  *
- * - a row that only wrapped starts PROMPT_HANG px to the right, so a new line of the command, which starts at the
- *   margin, is told from one that went on;
+ * - in a question with lines of its own, a row that only wrapped starts PROMPT_HANG px to the right, so a new line
+ *   of the command, which starts at the margin, is told from one that went on. With no line break in it every row
+ *   starts at the margin: there is nothing to tell apart;
  * - a word wider than its row, as a path is, breaks after the last `/ . - _ : =` that fits, and only with none of
  *   them at a letter.
  */
@@ -1839,9 +1840,9 @@ static int prompt_rows_in(ht_scene_t *f, int x, int y, int w, int lines, int ski
     const ht_font_t *font = focus_face_for(UI_FONT);
     const char *p = text ? text : "";
     int row = 0, shown = 0;
-    bool wrapped = false;
+    bool wrapped = false, lined = strchr(p, '\n') != NULL;
     while (*p) {
-        int hang = wrapped ? PROMPT_HANG : 0;
+        int hang = wrapped && lined ? PROMPT_HANG : 0;
         const char *start = p, *end = prompt_take(&p, font, w - hang);
         // It went on from the row before unless that one ended its line.
         wrapped = p > start && p[-1] != '\n' && *p;
