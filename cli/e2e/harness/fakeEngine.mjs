@@ -90,7 +90,8 @@
 // it puts before the task (`[from …, the harness that started you. …]`), as an agent acts on its task, not on that line.
 // Everything else is echoed as the answer. Codex's `/model` is not a prompt: it opens 0.160's model
 // picker over the `models_cache.json` in its CODEX_HOME, and a choice in it is applied to the turns
-// that follow (see `openModelPicker`).
+// that follow, recorded once the thread has had a turn, and the reasoning screen's Enter saves it to
+// config.toml (see `openModelPicker`).
 //
 // Which release is installed is the config's business, so a test can update an engine in place by
 // rewriting its wrapper: `version` is what it reports and writes, `without` lists the flags and
@@ -971,7 +972,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // The model passed on either engine's command line outranks the fixture default, as in the real CLI.
   // Codex writes its model and effort in each turn's context; Claude writes its model in the transcript.
   const modelAt = args.findIndex((arg) => arg === '-m' || arg === '--model')
-  const before = keepsAccounts && resumed ? lastRun(engine, resumedFile) : {}
+  // Codex 0.172.0 and 0.180.0, on the stubs (#6038): a resume restores the thread's model and effort only when its launch
+  // names none of a model, a provider or an effort (merge_persisted_resume_metadata). Else each is the launch's, else the
+  // home's config.toml: Harness's `-c model_provider=…` alone has it run the home's.
+  const namesSettings = engine === 'codex' && args.some((arg, at) => arg === '-m' || arg === '--model'
+    || ['-c', '--config'].includes(args[at - 1]) && /^(model|model_provider|model_reasoning_effort)\s*=/.test(arg))
+  const before = keepsAccounts && resumed && !namesSettings ? lastRun(engine, resumedFile) : {}
   const settings = keepsAccounts ? settingsRun(engine, ownHome) : {}
   const model = (modelAt >= 0 && args[modelAt + 1]) || before.model || settings.model
   // Claude Code 2.1.357, on the stubs (#6038): a start or a resume runs `--effort`, else the level the home saved for the model
@@ -987,6 +993,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
     ? taken || settingsRun(engine, ownHome, claudeStart).effort || 'medium'
     : (keepsAccounts && effortOf(args)) || before.effort || settings.effort || 'high'
   let current = { model: model || config.codexModel || 'gpt-6', effort }
+  /** What a Codex turn's context calls its effort: `effort` from 0.172.0 (0.172.0 and 0.180.0 write no `reasoning_effort`, in
+   *  every rollout of the #6038 kit), `reasoning_effort` before. */
+  const CODEX_EFFORT_KEY = versionAtLeast(version, [0, 172, 0]) ? 'effort' : 'reasoning_effort'
   let claudeModel = claudeStart ?? (model || config.claudeModel || 'claude-opus-5-5')
   let ultracode = engine === 'claude' && effort === 'ultracode'
   let claudeEffort = ultracode ? 'xhigh' : effort
@@ -1916,9 +1925,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   }
   const closePicker = () => { erasePicker(); picker = null; drawComposer() }
   /** Applies a model and effort to the thread, as Codex does once a choice is accepted: the settings
-   *  update its app server answers with `thread_settings_applied` (protocol.rs `ThreadSettingsAppliedEvent`). */
-  const applyChoice = (model, effort) => {
+   *  update its app server answers with `thread_settings_applied` (protocol.rs `ThreadSettingsAppliedEvent`). A thread
+   *  with no turn yet has no rollout to write it in: its first turn runs the choice, and nothing says it before (0.180.0 on
+   *  the stubs, #6038). [saved]: the choice is Codex's default, saved to config.toml for new sessions too. */
+  const applyChoice = (model, effort, saved = false) => {
     current = { model, effort }
+    if (saved) saveCodexDefault(model, effort)
+    if (!existsSync(transcript) || !readFileSync(transcript, 'utf8').includes('"type":"turn_context"')) { closePicker(); return }
     codex('event_msg', {
       type: 'thread_settings_applied',
       thread_id: sessionId,
@@ -1928,6 +1941,20 @@ export async function run(engine, config = {}, { native = false } = {}) {
       },
     })
     closePicker()
+  }
+  /** The reasoning screen's Enter, `enter default`, as 0.180.0 saves it on the stubs (#6038): `model` and
+   *  `model_reasoning_effort` in config.toml, each in its own line's place (else above the first table), the rest kept. */
+  const saveCodexDefault = (model, effort) => {
+    const file = join(codexHome, 'config.toml'), text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+    const tableAt = text.search(/^\[/m), rest = tableAt < 0 ? '' : text.slice(tableAt)
+    let top = tableAt < 0 ? text : text.slice(0, tableAt), missing = ''
+    for (const [key, value] of [['model', model], ['model_reasoning_effort', effort]]) {
+      const line = `${key} = ${JSON.stringify(value)}`, own = new RegExp(`^${key}\\s*=.*$`, 'm')
+      if (own.test(top)) top = top.replace(own, line)
+      else missing += `${line}\n`
+    }
+    writeFileSync(`${file}.${process.pid}`, `${missing}${top}${rest}`)
+    renameSync(`${file}.${process.pid}`, file)
   }
   const view = (id, header, items, selected = items.findIndex((item) => item.current)) =>
     ({ id, header, items, selected: Math.max(0, selected), top: 0 })
@@ -1945,7 +1972,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const describe = (effort) => preset.efforts.find((option) => option.effort === effort)?.description ?? ''
     const items = ordinary.map((effort) => ({
       name: `${effortLabel(effort)}${effort === defaultChoice ? ' (default)' : ''}`, description: describe(effort),
-      current: onModel && effort === highlight, accept: () => applyChoice(preset.model, effort),
+      // Enter is the default where `s` is offered beside it (the footer's `enter default · s session`).
+      current: onModel && effort === highlight, accept: () => applyChoice(preset.model, effort, preset.model !== LUNA_RESERVE_MODEL),
       secondary: preset.model === LUNA_RESERVE_MODEL ? null : () => applyChoice(preset.model, effort),
     }))
     if (advanced.length) {
@@ -2195,7 +2223,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   /** A Codex turn's first records: its start, what it runs and the person's prompt. */
   const codexAsked = (prompt) => {
     codex('event_msg', { type: 'task_started', turn_id: open })
-    codex('turn_context', { turn_id: open, model: current.model, reasoning_effort: current.effort, collaboration_mode: { mode: 'default' } })
+    codex('turn_context', { turn_id: open, model: current.model, [CODEX_EFFORT_KEY]: current.effort, collaboration_mode: { mode: 'default' } })
     codex('event_msg', { type: 'item_completed', turn_id: open, item: { type: 'UserMessage', id: open, content: [{ type: 'text', text: prompt, text_elements: [] }] } })
   }
   /**
@@ -2492,7 +2520,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       codex('event_msg', { type: 'item_completed', turn_id: open, item: { type: 'SubAgentActivity', id, kind: 'started', agent_thread_id: thread, agent_path: path } })
       codex('response_item', { type: 'function_call_output', call_id: id, output: JSON.stringify({ task_name: path }) })
       child('event_msg', { type: 'task_started', turn_id: `${thread}-1` })
-      if (keepsAccounts) child('turn_context', { turn_id: `${thread}-1`, model, reasoning_effort: effort, collaboration_mode: { mode: 'default' } })
+      if (keepsAccounts) child('turn_context', { turn_id: `${thread}-1`, model, [CODEX_EFFORT_KEY]: effort, collaboration_mode: { mode: 'default' } })
       child('response_item', { type: 'function_call', call_id: `${thread}-ls`, name: 'exec_command', arguments: JSON.stringify({ cmd: 'ls' }) })
       child('response_item', { type: 'function_call_output', call_id: `${thread}-ls`, output: 'one\ntwo\nthree' })
       child('event_msg', { type: 'task_complete', turn_id: `${thread}-1`, last_agent_message: `${name} found 3 files` })

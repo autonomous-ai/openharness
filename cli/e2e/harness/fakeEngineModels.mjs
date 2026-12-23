@@ -5,7 +5,8 @@
 //     rollout both), else the home's settings (Claude Code's `settings.json`: `model`, and the level of the model it runs,
 //     `modelSettings.<model id>.effortLevel`; Codex's `config.toml`: `model`, `model_reasoning_effort`). Claude Code 2.1.357
 //     takes its effort from the home alone, else `medium`: never from the conversation, and never from a top-level
-//     `effortLevel` (#6038, the kit's runs on the stubs).
+//     `effortLevel`. Codex 0.172.0 and 0.180.0 take what the conversation ran only when the command line names no model,
+//     provider or effort (#6038, the kit's runs on the stubs).
 //   - A `!spawn`ed one's: in Claude Code the model it was asked for, else its definition's (`agents/<name>.md`: `model`,
 //     `effort`), else the agent's; in Codex what its own rollout ran.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -42,8 +43,11 @@ export function settingsRun(engine, home, runs) {
 export function lastRun(engine, transcript) {
   const records = recordsOf(transcript)
   if (engine === 'codex') {
-    const turn = records.findLast((record) => record.type === 'turn_context')?.payload
-    return { model: turn?.model, effort: turn?.reasoning_effort }
+    // The later of the last turn's context and the last settings change, a pick with no turn since. A turn's context names
+    // its effort `effort` from 0.172.0, `reasoning_effort` before (#6038).
+    const last = records.findLast((record) => record.type === 'turn_context' || record.payload?.type === 'thread_settings_applied')
+    const ran = last?.type === 'turn_context' ? last.payload : last?.payload.thread_settings
+    return { model: ran?.model, effort: ran?.effort ?? ran?.reasoning_effort }
   }
   // `<synthetic>`: a line Claude Code wrote itself, as a refusal. A subagent's records are never the agent's. Each reply says the
   // effort its turn ran at (2.1.357's top-level `effort`).
