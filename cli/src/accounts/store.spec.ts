@@ -395,10 +395,14 @@ describe('the folders', () => {
       expect(isAdding(store)).toEqual([false])
     })
 
-    it('as its disk does not answer when a look first finds it: it is an account, as nobody has just made it', async () => {
+    it('as its disk does not answer when a look first finds it: it is an account until the mark can be read', async () => {
       const store = opened(), path = madeFolder()
       await late(path, () => store.look())
       expect(isAdding(store)).toEqual([false])
+      vi.useRealTimers()
+      silent.folder = ''
+      await store.look()
+      expect(isAdding(store)).toEqual([true])
     })
   })
 
