@@ -280,7 +280,7 @@ describe('SessionInputController', () => {
         inject: async () => withheld, sendKey, onError, onSubmitted, onDelivery, beforeTeamWrite: async () => null })
       controller.submit('s1', 'a message from the app')
       await vi.advanceTimersByTimeAsync(30_000)
-      expect(onError).toHaveBeenCalledWith('s1', 'Claude Code asked for permission just as your message was typed, so it was not sent; it waits in Claude Code\'s prompt. Answer the request in the app or in its terminal, then press Enter in its terminal to send the message, or clear it there.')
+      expect(onError).toHaveBeenCalledWith('s1', 'Not sent: Claude Code asked for permission first. Answer it, then press Enter in its terminal to send your message, or clear it there.')
       expect(onSubmitted).not.toHaveBeenCalled()
       expect(sendKey).not.toHaveBeenCalled()
       // With a receipt: refused with the reason; a team's, without telling a person.
@@ -4086,7 +4086,7 @@ describe('a message the app gave an id', () => {
     ['its box went unread too long', 'held', 'Not sent: Claude Code\'s prompt can\'t be read and may hold an earlier message. Restart Claude Code, then send again.',
       async t => { t.send(); await pass(0) }, 'claude', { inject: async () => terminalActionNotStarted(LEFT_UNREADABLE) }],
     ['a move that ends uncertain', 'held', 'This harness is held until the daemon restarts.', async t => { t.gate.hold('h1'); t.send(); await t.gate.refuse('h1') }],
-    ['typed, its Enter not pressed', 'withheld', 'Claude Code asked for permission just as your message was typed, so it was not sent; it waits in Claude Code\'s prompt. Answer the request in the app or in its terminal, then press Enter in its terminal to send the message, or clear it there.',
+    ['typed, its Enter not pressed', 'withheld', 'Not sent: Claude Code asked for permission first. Answer it, then press Enter in its terminal to send your message, or clear it there.',
       async t => { t.send(); await pass(0) }, 'claude', { inject: async () => terminalEnterWithheld('permission_open') }],
     ['the paste failed', 'paste_failed', 'The message could not be delivered to the agent.', async t => { t.send(); await pass(0) }, 'claude', { inject: async () => false }],
     ['its pane could never send it', 'not_submitted', NOT_ACCEPTED, async t => { t.send(); await pass(PANE_WAIT_MAX_MS + 1_000) }, 'openclaw',

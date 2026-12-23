@@ -405,10 +405,10 @@ describe('what the person is told', () => {
 })
 
 describe('what the person is told when their message was typed and its Enter withheld', () => {
-  it('says what opened, that the message waits unsent in the prompt, and what sends or clears it', () => {
-    expect(messageWithheldText('codex', 'question_open')).toBe('Codex asked you a question just as your message was typed, so it was not sent; it waits in Codex\'s prompt. Answer the question in the app or in its terminal, then press Enter in its terminal to send the message, or clear it there.')
-    expect(messageWithheldText('claude', 'prompt_hidden')).toBe('Claude Code\'s screen could not be read as your message was typed, so it was not sent; it waits in Claude Code\'s prompt. Press Enter in its terminal to send the message, or clear it there.')
-    expect(messageWithheldText('gemini', 'menu_open')).toContain('opened another screen just as your message was typed, so it was not sent')
+  it('says what opened first, that the message is not sent, and what sends or clears it', () => {
+    expect(messageWithheldText('codex', 'question_open')).toBe('Not sent: Codex asked you a question first. Answer it, then press Enter in its terminal to send your message, or clear it there.')
+    expect(messageWithheldText('claude', 'prompt_hidden')).toBe('Not sent: Claude Code\'s screen could not be read. Press Enter in its terminal to send your message, or clear it there.')
+    expect(messageWithheldText('codex', 'menu_open')).toBe('Not sent: Codex opened another screen first. Finish it in its terminal, then press Enter there to send your message, or clear it.')
   })
 
   it('says what a message Harness will send itself waits for, and never that a screen opened when none was read (#5716)', () => {
