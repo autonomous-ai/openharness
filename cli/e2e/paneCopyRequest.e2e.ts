@@ -50,7 +50,9 @@ afterEach(async () => {
 
 it('a copy request in a pane on another computer reaches the client whole, and an attach repeats none', async () => {
   fleet = await startFleet({ mutual: true })
-  const { a, b } = fleet
+  const { a, b, backend } = fleet
+  // A request for a computer that is not on the relay yet is never answered.
+  await until('both machines connected to the backend', () => backend.nodeUp(a.machineId) && backend.nodeUp(b.machineId), 30_000)
   const connect = async () => {
     const client = await LocalClient.connect(a.daemon, { machineId: b.machineId })
     clients.push(client)
