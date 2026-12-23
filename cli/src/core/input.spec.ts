@@ -1125,8 +1125,8 @@ function afterEnter(shown: Array<string | null>, { idle = false, policy = ASKS, 
     /** Each capture after the Enter, which of them were read for a dialog and handed to the engine, and the words with them. */
     looks: [] as Array<string | null>, read: [] as Array<string | null>, asked: [] as string[], askedOf: [] as string[],
     /** What happens as a look is captured, as it is read, as the engine is asked, and while a key waits for the pane's lease. */
-    onLook: undefined as (() => void) | undefined, onRead: undefined as (() => void) | undefined,
-    onAsk: undefined as (() => void) | undefined, leased: undefined as (() => void) | undefined,
+    onLook: undefined as (() => unknown) | undefined, onRead: undefined as (() => void) | undefined,
+    onAsk: undefined as (() => void) | undefined, leased: undefined as (() => unknown) | undefined,
     keyResult: ok,
   }
   let enteredAt: number | null = null
@@ -1146,7 +1146,7 @@ function afterEnter(shown: Array<string | null>, { idle = false, policy = ASKS, 
       const look = shown[Math.min(t.looks.length, shown.length - 1)]!
       // No two looks are one string, so that what was read and what was asked are told apart.
       const capture = look && `${look} #${t.looks.length + 1}`
-      t.looks.push(capture); t.onLook?.()
+      t.looks.push(capture); await t.onLook?.()
       return capture
     }),
     submitTerminalAction: vi.fn(async (_id: string, text: string, options?: SubmitOptions): Promise<TerminalActionResult> => {
@@ -1158,7 +1158,7 @@ function afterEnter(shown: Array<string | null>, { idle = false, policy = ASKS, 
     }),
     keyTerminalAction: vi.fn(async (_id: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
       // The pane's lease is waited for, then [allowed] is asked, as terminals/control.ts does.
-      await Promise.resolve(); t.leased?.()
+      await Promise.resolve(); await t.leased?.()
       if (allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
       if (t.keyResult.dispatch !== 'not_started') t.keys.push(`${key} at ${since()}`)
       return t.keyResult
@@ -1267,6 +1267,20 @@ describe('the key an engine names after a message\'s Enter', () => {
     expect(refused.t).toMatchObject({ keys: [], looks: ['row #1'] })
     expect(refused.left.has('h1')).toBe(false)
     expect(said('log').at(-1)).toBe('[inject] h1 next key · none · looks=1 · 0 ms')
+  })
+
+  // The check of the lease asks a probe that fails again for seconds (lib/terminalBackendCoordinator.ts), as a capture can be
+  // read late: meanwhile the person may have queued a message or begun a draft, which the key would send.
+  it.each(['onLook', 'leased'] as const)('presses nothing for a screen a second old by then, and presses it for one a moment old (%s)', async (slow) => {
+    const after = async (ms: number) => {
+      const a = afterEnter(['row'])
+      a.t[slow] = () => new Promise((settle) => setTimeout(settle, ms))
+      expect(await a.send()).toEqual({ result: ok, ended: ms })
+      expect(a.t.looks).toEqual(['row #1'])
+      return a.t.keys
+    }
+    expect(await after(1_000)).toEqual([])
+    expect(await after(400)).toEqual(['M-m at 400'])
   })
 
   it('presses it for a message typed while its engine started, whose first conversation was bound since', async () => {
