@@ -168,7 +168,7 @@ function agent(agentId = 'agent-1', { on = 'default', n = 1, lines = limited(NOW
 async function codex(): Promise<string> {
   await start()
   mkdirSync(folder('b'))
-  linkCodexProfile(folder('b'))
+  await linkCodexProfile(folder('b'))
   await open()
   for (const name of ['default', 'b']) signedIn.set(name, { state: 'in', key: keyOf(name), email: null, organization: null, plan: null })
   const path = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`, transcriptPath = join(folder('default', 'codex'), path)
@@ -300,7 +300,7 @@ async function start(...names: string[]): Promise<void> {
       mkdirSync(join(folder('default'), part), { recursive: true })
       symlinkSync(join(folder('default'), part), join(folder(name), part), 'junction')
     }
-    linkClaudeProfile(folder(name))
+    await linkClaudeProfile(folder(name))
   }
   await open()
   for (const [i, name] of ['default', ...names].entries()) {
@@ -1151,7 +1151,7 @@ describe('the copy and the restart', () => {
     await start('b')
     const made = join(harnessRoot('data', home), 'claude-profiles', 'm')
     mkdirSync(made, { recursive: true })
-    linkClaudeProfile(made)
+    await linkClaudeProfile(made)
     await open()
     signedIn.set('m', { state: 'in', key: keyOf('m'), email: 'person9@example.invalid', organization: null, plan: null })
     await store.setKey(id('m'), keyOf('m'))
@@ -3246,7 +3246,7 @@ describe('an account that is gone to', () => {
   it.skipIf(!existsSync(tmpdir().toUpperCase()))('in other letters than the disk\'s is the one it came to', async () => {
     await codex()
     rmSync(CODEX_LINKED, { force: true })
-    linkCodexProfile(join(home, 'B'))
+    await linkCodexProfile(join(home, 'B'))
     await open()
     signedIn.set('B', { state: 'in', key: keyOf('b'), email: null, organization: null, plan: null })
     instead = [async ({ home: into }, as) => {

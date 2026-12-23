@@ -154,7 +154,7 @@ describe('a change made here', () => {
     for (const name of ['work', 'home']) {
       const path = join(root, 'studio', 'home', name)
       mkdirSync(path)
-      linkClaudeProfile(path)
+      await linkClaudeProfile(path)
     }
     await studio.store.look()
     const id = (name: string) => studio.store.list('claude').find(({ home }) => home !== null && basename(home) === name)!.id
@@ -782,7 +782,7 @@ describe('what crosses between computers', () => {
     for (const self of [studio, macbook]) {
       const path = join(root, self.id, 'home', 'work')
       mkdirSync(path)
-      linkClaudeProfile(path)
+      await linkClaudeProfile(path)
       await self.store.look()
       const id = self.store.list('claude')[1].id
       const shared = await self.store.setKey(id, W)

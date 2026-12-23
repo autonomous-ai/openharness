@@ -261,19 +261,21 @@ describe('an account signed in on another computer', () => {
     expect(await row('claude', account.id)).toMatchObject({ state: 'in', email: 'joan@example.invalid' })
   })
 
-  it('Cancel, then remove: no login left, the folder signed out with its files there, and nothing of it on the list', async () => {
+  it('Cancel, then remove: no login left, signed out, then its folder deleted and off the list', async () => {
     const account = await added('claude', 'mary')
     signedInAs(account.home, claudeAccount('mary'))
-    writeFileSync(join(account.home, 'a-file-of-theirs'), 'kept')
+    writeFileSync(join(account.home, 'a-file-of-theirs'), 'gone with it')
     expect(await row('claude', account.id)).toMatchObject({ state: 'in' })
     const { operation } = await begun(account.id)
     const login = logins(b).at(-1)!
     expect(await ask({ ...operation, cancel: true })).toMatchObject({ state: 'cancelled' })
+    const listed = (): string[] => JSON.parse(readFileSync(join(b.dataDir, 'claude-profiles.json'), 'utf8'))
+    expect(listed()).toContain(account.home)
     expect(await onB.request('accounts_remove', { id: account.id }, 60_000)).toMatchObject({ ok: true })
     expect(IsolatedDaemon.alive(login.pid)).toBe(false)
     expect(commands(b).at(-1)).toMatchObject({ args: 'auth logout', home: account.home })
-    expect(signedIn(account.home)).toBeNull()
-    expect(readFileSync(join(account.home, 'a-file-of-theirs'), 'utf8')).toBe('kept')
+    expect(existsSync(account.home)).toBe(false)
+    expect(listed()).not.toContain(account.home)
     expect(JSON.stringify(await list(onB))).not.toContain(account.id)
     expect(await ask({ operationId: randomUUID(), account: account.id, start: true })).toMatchObject({ error: 'ACCOUNT_NOT_FOUND' })
   })
