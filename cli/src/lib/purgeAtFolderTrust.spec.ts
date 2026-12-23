@@ -142,6 +142,21 @@ it('still refuses an unused chat held at a dialog drawn mid-conversation (#5640)
   expect(registry.byAgent(row.agentId)).toBeDefined()
 })
 
+// agy's screens mark nothing as drawn before a conversation, its trust question among them, so a delete of an unused one
+// proves nothing of its conversation and stops it as any other (#6050).
+const agyTrust = readFileSync(new URL('../engines/agy/__fixtures__/trust-1.6.3-110x32.txt', import.meta.url), 'utf8')
+
+it('stops an unused agy at its trust question without a word on its conversation (#6050)', async () => {
+  Object.assign(row, { engine: 'agy' })
+  atFolderTrust.mockImplementation(s => showsBeforeConversation(readInlineScreen, async () => agyTrust, s))
+  expect(await atFolderTrust(row)).toBe(false)
+  const stop = vi.fn(async () => {})
+  await deleteIt(new PurgeAgentService({ live: id => registry.byAgent(id), sessions: () => [], stopped, worktrees: () => WORKSPACES_OFF,
+    checkpoints: new SessionCheckpointStore(join(root, 'checkpoints')), restarting: () => false, deleted: vi.fn(), atFolderTrust, atEmptyComposer,
+    inspect: async () => ({ bytes: 0 }), stop }))
+  expect(stop).toHaveBeenCalledExactlyOnceWith(row.agentId, { current: expect.any(Function) })
+})
+
 /**
  * "Devices" (Codex, dsh autonomous/devices), put back by a daemon restart (2026-10-22): no id, no transcript, never bound,
  * no hook since, `resumeOnly`, an empty composer. Delete refused it for the same two reasons as above.

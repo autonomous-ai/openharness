@@ -2,10 +2,13 @@ import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { screenFor } from '../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CloseAgentService, inspectCloseActivity as inspectCloseReading, type CloseActivity, type CloseAgentServiceDeps, type AgentCloseRequest, type Inspected } from './closeAgentService.js'
-import type { PersonDialog } from '../engines/facets/screen.js'
+import type { PersonDialog, ScreenReading } from '../engines/facets/screen.js'
+import { teamHold } from '../engines/kit/screen.js'
+import { submissionPolicy } from '../engines/submissionPolicies.js'
+import { ENGINES } from '../engines/types.js'
 import * as TAKEOVER from './__fixtures__/takeoverScreens.js'
 import { registry, type RegisteredSession } from './registry.js'
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { env } from '../config/env.js'
 import { SessionCheckpointStore } from './sessionCheckpoint.js'
@@ -567,6 +570,69 @@ it.each([
 ])('retains unknown turn state with %j', change => {
   const session = { ...row, sessionId: '', transcriptPath: null, ...change }
   expect(inspectCloseActivity(session, '›\n\n  100% context left', undefined, false)).toBe('unknown')
+})
+
+/** A screen with nothing on it that waits, works or holds a message; [idle]: whether its empty prompt was seen. */
+const quiet = (idle: boolean, hold: string | null = null): ScreenReading => ({ activity: null, busy: false, stoppedGoal: false,
+  pane: { idle, plan: false, dialog: false, draft: false }, question: null, messageHold: null, teamHold: hold, dialog: null })
+const unused = { sessionId: '', transcriptPath: null, boundAt: null }
+
+// An engine typed into while it works has no hold there, so no hold is not idle: only its prompt seen idle says it (#6050).
+it('reads a screen with no hold and no idle prompt as unknown, its turn closed', () => {
+  expect(inspectCloseReading(row, quiet(false), false, false)).toBe('unknown')
+})
+
+it('reads an unused chat with no hold and no idle prompt on its screen as unknown', () => {
+  expect(inspectCloseReading({ ...unused, engine: 'claude' }, quiet(false), undefined, false)).toBe('unknown')
+})
+
+it('reads Claude Code\'s wait for a limit\'s reset as idle by its hold, before its prompt is asked (#5661)', () => {
+  expect(inspectCloseReading({ ...row, engine: 'claude' }, quiet(false, 'team_waiting_limit'), false, false)).toBe('idle')
+})
+
+it.each(ENGINES)('reads an unused %s at its idle prompt as idle exactly when Harness reads its box', engine => {
+  expect(inspectCloseReading({ ...unused, engine }, quiet(true), undefined, false)).toBe(submissionPolicy(engine) ? 'idle' : 'unknown')
+  expect(inspectCloseReading({ ...unused, engine }, quiet(true), false, false)).toBe('idle')
+})
+
+/** Every screen the repository has: the engines' fixtures, and the panes the other engines' golden holds whole. */
+const screens = (): Array<{ name: string; text: string }> => {
+  const src = join(import.meta.dirname, '..')
+  const golden = JSON.parse(readFileSync(join(src, 'engines', '__fixtures__', 'other-screens.golden.json'), 'utf8')) as { inputs: Array<{ id: string; text?: string }> }
+  return [
+    ...[...ENGINES.map(engine => join('engines', engine, '__fixtures__')), join('lib', '__fixtures__')].flatMap(folder =>
+      existsSync(join(src, folder)) ? readdirSync(join(src, folder)).filter(name => name.endsWith('.txt'))
+        .map(name => ({ name: join(folder, name), text: readFileSync(join(src, folder, name), 'utf8') })) : []),
+    ...golden.inputs.flatMap(({ id, text }) => text === undefined ? [] : [{ name: id, text }]),
+  ]
+}
+
+// What the test of the prompt must not change: an engine whose screen read idle still does. The kit holds every pane
+// whose prompt is not idle, so none of them gets there without one.
+it('leaves no engine\'s real idle screen unknown: a screen with no hold shows its idle prompt', () => {
+  const all = screens()
+  expect(all.length).toBeGreaterThan(500)
+  const pane = { idle: false, plan: false, dialog: false, draft: false }
+  for (const engine of ENGINES) {
+    const holds = new Set(all.flatMap(({ text }) => [false, true].map(typesWhileBusy => teamHold(engine, text, pane, null, typesWhileBusy))))
+    expect([...holds], engine).toEqual(['team_waiting_idle'])
+    // agy's box may take a message with no idle prompt seen, so its idle screens are named below.
+    if (engine === 'agy') continue
+    const read = all.map(({ name, text }) => ({ name, reading: screenFor(engine).inspect(text) }))
+    expect(read.filter(({ reading }) => reading.teamHold === null && !reading.pane.idle).map(({ name }) => name), engine).toEqual([])
+  }
+})
+
+// The other `idle-*` screens show no idle hint Harness can read (a status line of the person's in its place), or a
+// background task.
+it('reads agy\'s own screens as idle where its idle prompt can be read, and no other', () => {
+  const folder = join(import.meta.dirname, '..', 'engines', 'agy', '__fixtures__')
+  const idle = readdirSync(folder).sort().filter(name => name.endsWith('.txt')
+    && inspectCloseActivity({ ...row, engine: 'agy' }, readFileSync(join(folder, name), 'utf8'), false, false) === 'idle')
+  expect(idle).toEqual(['after-cancel-1.6.3-110x32', 'after-quote-1.6.3-110x46', 'after-skip-1.6.3-110x52',
+    'after-turn-1.6.3-110x32', 'error-card-1.6.3-110x36', 'esc-hint-1.6.3-110x40', 'first-1.6.3-110x32', 'first-1.6.3-30x24',
+    'first-1.6.3-42x18', 'gauge-1.6.3-110x30', 'plan-1.6.3-110x32', 'short-1.6.3-80x9', 'side-card-1.6.3-110x40',
+    'stacked-statusline-1.6.3-110x30', 'vim-normal-1.6.3-110x30'].map(name => `idle-${name}.txt`))
 })
 
 it.each(['working', 'draft', 'unknown'] as const)('retains an unused chat that becomes %s while saving', async activity => {
