@@ -22,6 +22,8 @@ const TASK = /^[> ] ● \[\d\d:\d\d:\d\d\] .*\brunning$/
 /** The keys of a list or a dialog of agy's own. A picker's are headed `Keyboard:`. */
 const KEYS = /^\s*(?:Keyboard: )?↑\/↓ Navigate\b/
 const LIST_KEYS = /^\s*↑\/↓ Navigate\b/
+/** A row of a list, `>` on the one picked: never at the edge, as a dialog's words are. */
+const LIST_ROW = /^(?:> |  )/
 
 interface Box { shell: boolean; text: string; placeholder: boolean; tasks: string[]; footer: string; list: boolean }
 
@@ -54,7 +56,7 @@ function liveBox(lines: string[], raw: string[]): Box | null {
     if (tasks.length && under.shift() !== lines[top]) return null
     // An open `/` or `@` list ends on its keys, over the footer.
     const keys = under.findIndex((row) => LIST_KEYS.test(row))
-    const list = /(?:^|\s)[/@]/.test(text) && keys >= 0 && keys >= under.length - 2
+    const list = /(?:^|\s)[/@]/.test(text) && keys >= 0 && keys >= under.length - 2 && under.slice(0, keys).every((row) => LIST_ROW.test(row))
     // The footer is one row, whatever it says: a person can put a status line of their own there.
     if (!list && (under.length > 1 || KEYS.test(under[0] ?? '') || under[0]?.startsWith('>'))) return null
     return { shell: lines[top + 1].startsWith('!'), text, placeholder: allColoured(raw.slice(top + 1, bottom)), tasks, footer: under.at(-1) ?? '', list }
