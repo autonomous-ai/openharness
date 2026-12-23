@@ -333,12 +333,12 @@ several agents. The skill has the same.
 {"machine", "engine", "after", "next", "firstReset", "code"?: "NONE_HAS_ROOM", "paused"?: true}     with --next
 ```
 
-`harness switch [<name>] --account <label> [--now]` (`harness_switch`) moves a Claude Code agent to another account on its machine,
+`harness switch [<name>] --account <label> [--now]` (`harness_switch`) moves a Claude Code or Codex agent to another account on its machine,
 in the same pane and conversation, as the person's own [switch](#accounts) does. With no name it moves the agent that asks,
 when its turn ends, and then tells it to go on. Nothing asks the person first: Claude Code and Codex run both commands and
-both tools without a question. Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account. Codex
-agents can't be switched yet: nobody has seen a real one go on with a conversation from another account's folder. A new one
-starts there with `harness new codex --account <label>`.
+both tools without a question. Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account. A Codex
+agent goes on in the same conversation, which is one file under every account; when Codex refuses it there, it goes back to
+the account it was on: `lab_refused` for another account's conversation, `went_back` for one open in another app.
 
 An agent that works is moved when its turn ends, within 30 minutes, and an answer comes within 25 s: `harness wait` says how
 it ended. One that waits on a choice in its terminal is moved once the person answers it, and the line says so.
@@ -360,12 +360,11 @@ waiting. It is never for the agent that asks: its own switch happens when its tu
 |---|---|---|
 | `UNKNOWN_ACCOUNT` | No account has that label, or it has an `@` | 1 |
 | `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM`, `PAUSED` | As for `harness new --account` | 5 |
-| `CODEX_STAYS` | A Codex agent: the line says how to start a new one there | 5 |
 | `NO_ACCOUNTS` | Another engine, an API key, a local or API model | 5 |
 | `DRAFT`, `COMMANDS` | It has unsent text, or background commands that would stop | 5 |
 | `TOO_SOON` | An agent moved it less than 10 minutes ago | 5 |
 | `ALREADY` | The person's own switch is under way | 5 |
-| `TWO_PANES` | Its conversation is open in another pane | 5 |
+| `TWO_PANES` | Its conversation is open in another pane, or another app holds it (a Codex app-server, say) | 5 |
 | `NOT_YOURS`, `NOT_RUNNING` | It is a guest's or another account's, or it was closed | 5 |
 | `NOT_IN_PANE` | No name, and not in a Harness pane | 2 |
 | `NOW_ON_SELF` | `--now` for the agent that asks | 2 |
@@ -566,11 +565,13 @@ A harness waiting on a question or a permission is shown as `needs the person` (
 a sign-in, Codex's update prompt or its model prompt, which also covers its required model switch and its rate-limit
 nudge; Claude Code's bypass-mode warning, API key, organization settings, a held message from another session, an MCP
 server's input, a costly resume, usage credits, auto mode's can't-check prompt or fullscreen offer; Codex's background
-server's screens, its Windows sandbox setup, its user verification or its safety stop) is shown as
+server's screens, its Windows sandbox setup, its user verification, its safety stop, or its refusal of a conversation
+another app writes or another account made) is shown as
 `needs you · <line>`, in Harness's own line (`Choose a Claude account`, `Trust this folder?`, `Sign in`, `Update
 Codex?`, `Switch model?`, `Allow bypass mode?`, `Use this API key?`, `Approve org settings?`, `Deliver a held
 message?`, `Answer an MCP server`, `Resume this conversation?`, `Use usage credits?`, `Stay in auto mode?`, `Try
-fullscreen?`, `Fix Codex's server?`, `Set up the sandbox?`, `Verify it's you?`, `Review the safety stop?`), never the
+fullscreen?`, `Fix Codex's server?`, `Set up the sandbox?`, `Verify it's you?`, `Review the safety stop?`, `Open in another app`,
+`Another account's conversation`), never the
 dialog's words; JSON adds `needsYou: <line>`. `ps` reads the screens of at most 16 live harnesses, an agent's own
 first, and lists each in `show`'s state; the rest keep their list's state.
 An agent Harness cannot follow until the person acts is shown as `held`, with what to do

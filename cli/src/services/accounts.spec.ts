@@ -343,6 +343,7 @@ describe('the list', () => {
     const answer = await started().ask('accounts_list')
     expect(answer).toEqual({ engines: [{
       engine: 'claude',
+      switchesAgents: true,
       accounts: [
         { id: idOf('claude default'), key: W, number: null, name: null, made: false, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)], agents: [] },
         { id: idOf('work'), key: X, number: 1, name: null, made: true, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)], agents: [] },
@@ -350,9 +351,17 @@ describe('the list', () => {
       newAgents: idOf('claude default'), left: 0, notHere: [],
     }, {
       engine: 'codex',
-      accounts: [{ id: idOf('codex default'), key: null, number: null, name: null, made: false, email: null, organization: null, plan: null, state: 'out', inUse: true, limitedUntil: null, usage: [] }],
+      switchesAgents: true,
+      accounts: [{ id: idOf('codex default'), key: null, number: null, name: null, made: false, email: null, organization: null, plan: null, state: 'out', inUse: true, limitedUntil: null, usage: [], agents: [] }],
       newAgents: idOf('codex default'), left: 0, notHere: [],
     }] })
+  })
+
+  // An app offers a Codex switch only on a computer whose list says so: Harness 0.7.85 takes an app's tap on a Codex agent
+  // and copies its conversation, with no writer's lock looked at and no way back (#5982).
+  it("says of each engine that its agents switch here, Codex's too", async () => {
+    const { engines } = await started().ask('accounts_list') as { engines: Json[] }
+    expect(engines.map(({ engine, switchesAgents }) => [engine, switchesAgents])).toEqual([['claude', true], ['codex', true]])
   })
 
   // The apps name System default by this id with no machine id; the core's process has one (#5962).
@@ -1860,6 +1869,25 @@ describe('an account removed, with agents on it', () => {
     expect(await remove()).toEqual({ error: 'IN_USE', agents: ['one'] })
     go()
   })
+
+  // Codex's own count of how its switch went back, beside the switch's end and its why (#5900).
+  it('a Codex agent whose engine starts again on its own account went back, and is counted so once', async () => {
+    const cx = await codexAccount('cx'), transcriptPath = join(home, '.codex', ROLLOUT)
+    mkdirSync(dirname(transcriptPath), { recursive: true })
+    writeFileSync(transcriptPath, rollout(CODEX_ID))
+    const row = { agentId: 'codex', engine: 'codex', sessionId: CODEX_ID, codexHome: join(home, '.codex'), claudeHome: null, transcriptPath,
+      model: null, registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
+    all.push(row)
+    begin({ restart: async ({ row: { agentId }, home: to, sessionId }) => { restarts.push([agentId, to]); return { ran: 'old', sessionId } } })
+    service.tell({ kind: 'running', session: row })
+    expect(await service.ask('accounts_switch', { agentId: 'codex', to: codexIdOf('cx') })).toEqual({ state: 'moving' })
+    const ends = () => counted.filter((metric) => metric.startsWith('account_switch_') || metric.startsWith('account_codex_'))
+    await soon(() => expect(ends()).toHaveLength(3))
+    await settled()
+    expect(restarts).toEqual([['codex', cx]])
+    expect(ends().toSorted()).toEqual(['account_codex_went_back_launch', 'account_switch_codex_tap_went_back', 'account_switch_refused_went_back'])
+    for (const metric of ends()) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
+  })
 })
 
 describe("the account's own people alone", () => {
@@ -2831,6 +2859,18 @@ describe('an agent that stops at its limit', () => {
       await tap(id)
       await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'two_panes', stop: id }))
       expect(restarts).toEqual([])
+    })
+
+    // A Codex home on a volume that doesn't answer can't say whether another app writes the conversation (writerLocks.ts):
+    // gone ahead, the switch could resume it beside its writer (#5982's review). Not ready, as the check before a switch says:
+    // nothing moved, so it never went back, and another try may go.
+    it('a home that does not answer the look: it is not switched, and refused as not ready', async () => {
+      const id = await offeredOne()
+      real.elsewhere = async () => { throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }) }
+      await tap(id)
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'not_ready', stop: id }))
+      expect(restarts).toEqual([])
+      expect(counted.filter((metric) => metric.includes('went_back'))).toEqual([])
     })
 
     it.each<[string, () => Promise<null>, string]>([
@@ -4027,6 +4067,19 @@ describe('an agent that stops at its limit', () => {
           it('each account row names the person\'s agents here that could move from it, by id alone', async () => {
             await crew()
             expect(rows(await list(service), 'id', 'agents')).toEqual(expect.arrayContaining([[idOf('work'), ['member-1', 'member-2']], [idOf('spare'), []]]))
+          })
+
+          // Each engine's Move all takes its own agents alone, to its own account (#5900): agentsOf reads that engine's accounts only.
+          it('a Codex agent is on no Claude Code row and moves with no Claude Code Move all, nor Claude Code agents with Codex\'s', async () => {
+            team = [...team, row({ agentId: 'codex-1', engine: 'codex', sessionId: '01a20001-1111-7222-8333-444455556677', claudeHome: null, codexHome: null })]
+            await crew()
+            expect(rows(await list(service), 'id', 'agents')).toEqual(expect.arrayContaining([[idOf('work'), ['member-1', 'member-2']], [idOf('spare'), []]]))
+            expect(await service.ask('accounts_update', { engine: 'codex', action: 'move', id: idOf('codex default'), moveId: 'move-0' })).not.toHaveProperty('error')
+            await settled()
+            expect(restarts).toEqual([])
+            await use()
+            await moved(1, 2)
+            expect(restarts.map(({ row: { agentId } }) => agentId)).toEqual(['member-1', 'member-2'])
           })
 
           it('moves the agents on other accounts to that one, one after another, as a tap each; new agents start where they did', async () => {

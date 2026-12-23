@@ -6397,6 +6397,7 @@ class AppNotifier extends ChangeNotifier {
               agentAccountLine(
                 choice.state,
                 engine: choice.engine,
+                switchesAgents: choice.switchesAgents,
                 computer: machine.machine.displayName,
                 from: choice.from,
                 to: choice.to,

@@ -365,10 +365,11 @@ it('builds a lock\'s path only from a thread id in the shape Codex gives one', a
 
 // A file's number is read whole: past 2^53 a Number would take it for its neighbour's (#5007). The device is left aside: on
 // btrfs a subvolume's files show another device to a stat than /proc/locks says, and a lock held there must not be missed.
-it('reads /proc/locks by the number of the file each lock is on, whole', () => {
+// An open file description's lock names no process (`-1`).
+it('reads /proc/locks by the number of the file each lock is on, whole, and who holds it', () => {
   expect(lockedFiles('1: FLOCK  ADVISORY  WRITE 4242 08:01:131074 0 EOF\n2: POSIX  ADVISORY  READ 77 fd:00:12 0 EOF\n'
-    + '3: -> FLOCK ADVISORY WRITE 4243 103:1a2:9007199254740993 0 EOF\n'))
-    .toEqual(new Set([131074n, 12n, 9007199254740993n]))
+    + '3: -> FLOCK ADVISORY WRITE 4243 103:1a2:9007199254740993 0 EOF\n4: OFDLCK ADVISORY WRITE -1 08:01:131074 0 EOF\n'))
+    .toEqual(new Map([[131074n, [4242, -1]], [12n, [77]], [9007199254740993n, [4243]]]))
 })
 
 it('on Linux, a lock is held when /proc/locks names its file\'s number, whatever device the line says', async () => {

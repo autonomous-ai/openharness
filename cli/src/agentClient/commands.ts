@@ -29,8 +29,7 @@ import { readAuthSession } from '../lib/authSession.js'
 import { dialogLine, isPersonDialog } from '../cable/dialogLines.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
 import { accountsFollowed, asksForNext, clockOf, eventFields, eventSaid, limitEnd, restOf, waitedSaid, waitEnds, watchedAccount, type Accounts, type Happened, type LimitEnd } from './accountEvents.js'
-import { switchesAgents } from '../accounts/shared.js'
-import { accountOption, CODEX_STAYS, optioned, startOn, thereOf } from './switch.js'
+import { accountOption, optioned, thereOf } from './switch.js'
 import { accountLines, accountOf, agentAccounts, isOnAnother, nextAccountOf, shownOf, type AgentAccount } from './agentAccounts.js'
 import { buildContext, formatContext, type Context, type SpawnCount, type SpawnReason } from './context.js'
 import { formatNext, type NextStep } from './next.js'
@@ -160,7 +159,7 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
 export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TAB_SHARED', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
   'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY', 'CHILDREN_LIVE', 'CHILDREN_UNCHECKED',
   'SAME_LABEL', 'SIGNED_OUT', 'NO_ROOM', 'PAUSED', 'DRAFT', 'COMMANDS', 'TOO_SOON',
-  'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS', 'CODEX_STAYS'])
+  'ALREADY', 'TWO_PANES', 'NO_ACCOUNTS'])
 
 /** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */
 export const tabStep = (env: NodeJS.ProcessEnv): string =>
@@ -1660,8 +1659,7 @@ function pushedBy(s: Setup) {
 
 /** The step that has [t]'s work go on on the account [label], from where this verb runs. */
 function goOnStep(env: NodeJS.ProcessEnv, t: Target, label: string, away: Away | null): NextStep {
-  const there = thereOf(t, away), { id, name = '', engine } = t.frame
-  if (engine && !switchesAgents(engine)) return { run: startOn(env, engine, label, there), when: `to start a new one there: ${CODEX_STAYS}` }
+  const there = thereOf(t, away), { id, name = '' } = t.frame
   return { run: optioned(env, 'switch', addressOf({ machineId: '', agentId: id, name, engine: '' }), [accountOption(label), ...there]), when: 'to have it go on there' }
 }
 

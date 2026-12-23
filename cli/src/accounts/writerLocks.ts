@@ -13,7 +13,8 @@ import type { BigIntStats } from 'node:fs'
 import { constants } from 'node:fs'
 import { open, readdir, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
-import { answered } from './answered.js'
+import { run } from '../lib/sessionSearch/externals/support.js'
+import { answered, isNoAnswer, noAnswer } from './answered.js'
 
 const FOLDER = 'thread-writer-locks'
 /** Codex takes it before a thread's lock: while it is held, no Codex of the folder takes one. */
@@ -26,6 +27,9 @@ const HELD = new Set(['EAGAIN', 'EWOULDBLOCK', 'EBUSY', 'EPERM', 'EACCES'])
 export const LOCKS_MAX = 10_000
 /** A thread's id as Codex gives one (a UUID): a lock's path is made of nothing else, so none leads out of its folder. */
 const THREAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** How long `lsof` is waited for: it reads every process's files. */
+const LSOF_MS = 5_000
+const LSOF = '/usr/sbin/lsof'
 
 export interface WriterLocks {
   /** Lets each go, for Codex to take again. */
@@ -40,6 +44,8 @@ export interface LockDeps {
   platform?: NodeJS.Platform
   /** The text of `/proc/locks`, for a test. */
   procLocks?: () => Promise<string>
+  /** Who has those files open, for a test. */
+  lsof?: (paths: readonly string[]) => Promise<number[] | null>
 }
 
 /**
@@ -122,18 +128,59 @@ async function isAnyHeld(paths: readonly string[], procLocks: () => Promise<stri
   return files.some(({ ino }) => locked.has(ino))
 }
 
-/** The numbers of the files `/proc/locks` lists as locked, by any process and of any kind: `1: FLOCK ADVISORY WRITE 4242
- *  08:01:131074 0 EOF` is the file 131074. Read whole, as bigints: a Number past 2^53 is its neighbour's too (#5007). The
- *  device is left aside, so this is no `nativeFileKey`: on btrfs the line names a subvolume's file by the file system's
- *  device, and a stat by the subvolume's, so the two never meet. A file of another device taken for locked only waits for
- *  the next call; a lock missed could let a move take a rollout from under its writer. */
-export function lockedFiles(text: string): Set<bigint> {
-  const numbers = new Set<bigint>()
+/** The files `/proc/locks` lists as locked, by any process and of any kind, by their numbers, and who holds each: `1: FLOCK
+ *  ADVISORY WRITE 4242 08:01:131074 0 EOF` is the file 131074, held by 4242. An open file description's lock names no
+ *  process (`-1`). Numbers read whole, as bigints: a Number past 2^53 is its neighbour's too (#5007). The device is left
+ *  aside, so this is no `nativeFileKey`: on btrfs the line names a subvolume's file by the file system's device, and a
+ *  stat by the subvolume's, so the two never meet. A file of another device taken for locked only waits for the next call;
+ *  a lock missed could let a move take a rollout from under its writer. */
+export function lockedFiles(text: string): Map<bigint, number[]> {
+  const files = new Map<bigint, number[]>()
   for (const line of text.split('\n')) {
-    const file = /^\d+:\s+(?:->\s+)?\S+\s+\S+\s+\S+\s+\d+\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/.exec(line)?.[1]
-    if (file) numbers.add(BigInt(file))
+    const [, pid, file] = /^\d+:\s+(?:->\s+)?\S+\s+\S+\s+\S+\s+(-?\d+)\s+[0-9a-f]+:[0-9a-f]+:(\d+)\s/.exec(line) ?? []
+    if (!file) continue
+    const ino = BigInt(file)
+    files.set(ino, [...files.get(ino) ?? [], Number(pid)])
   }
-  return numbers
+  return files
+}
+
+/** The processes that hold the writer lock of [thread] in one of [homes]: by `lsof` on a Mac, where Codex's `flock` is an open
+ *  file, and by `/proc/locks` on Linux. Null: that can't be told, as on Windows, where a holder can't be named, or as a read
+ *  failed. None when there is no such lock. Each home is asked as every folder of the accounts is (answered.ts): one on a volume
+ *  that doesn't answer held the switch's look, and lsof would wait on it too (#5982's review). It is left out; with no holder
+ *  seen in the others, this rejects as no answer, which the switch takes for busy. */
+export async function lockHolders(homes: readonly string[], thread: string,
+  { platform = process.platform, procLocks = readProcLocks, lsof = readLsof }: LockDeps = {}): Promise<number[] | null> {
+  if (!THREAD_ID.test(thread) || platform === 'win32') return null
+  let silent = false
+  const files = (await Promise.all(homes.map(async (home) => {
+    const path = join(home, FOLDER, `${thread}.lock`)
+    const file = await answered(path, () => stat(path, { bigint: true })).catch((error: NodeJS.ErrnoException): BigIntStats | null => {
+      if (error.code === 'ENOENT') return null
+      if (!isNoAnswer(error)) throw error
+      silent = true
+      return null
+    })
+    return file && { path, file }
+  }))).filter((each): each is { path: string; file: BigIntStats } => each !== null)
+  const holders = !files.length ? [] : platform === 'linux' ? onLinux(files, await procLocks())
+    : await lsof([...new Set(files.map(({ path }) => path))])
+  if (silent && !holders?.length) throw noAnswer()
+  return holders
+}
+
+/** Who holds [files], as `/proc/locks` says: a pid as `lsof`'s are read, none for an open file description's (`-1`). */
+const onLinux = (files: readonly { file: BigIntStats }[], text: string): number[] => {
+  const locked = lockedFiles(text)
+  return [...new Set(files.flatMap(({ file }) => locked.get(file.ino) ?? []).filter((pid) => Number.isSafeInteger(pid) && pid > 0))]
+}
+
+/** The pids that have one of [paths] open: `lsof -t` prints nothing and exits 1 for none. The system's own, never one first on
+ *  the PATH, as every caller that names a process by it. */
+async function readLsof(paths: readonly string[]): Promise<number[] | null> {
+  const out = await run(LSOF, ['-t', '--', ...paths], LSOF_MS)
+  return out === null ? null : [...new Set(out.split('\n').map(Number).filter((pid) => Number.isSafeInteger(pid) && pid > 0))]
 }
 
 async function readProcLocks(): Promise<string> {

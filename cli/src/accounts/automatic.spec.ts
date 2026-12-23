@@ -320,14 +320,17 @@ describe('the automatic setting', () => {
       expect([ids(), automatic.left('claude'), followed]).toEqual([['a'], 0, []])
     })
 
-    // Nobody has seen a Codex go on with a conversation from another account's folder (accounts/shared.ts `switchesAgents`):
-    // new Codex agents start on the next account, and the running ones stay.
-    it('moves no Codex agent: neither at its own stop nor for its account\'s limit', async () => {
+    // A Codex agent switches as a Claude Code one does (#5900): at its own stop, and for its account's limit.
+    it('moves a Codex agent at its own stop, and the others on its account for its limit', async () => {
       agents = [on('x', K, { engine: 'codex' }), on('y', K, { engine: 'codex' })]
-      automatic.stop(row('x', { engine: 'codex' }), stopOf('x', { engine: 'codex' }))
+      const stop = stopOf('x', { engine: 'codex' })
+      automatic.stop(row('x', { engine: 'codex' }), stop)
+      expect(asked.map(({ want }) => want)).toEqual([{ row: row('x', { engine: 'codex' }), stop, to: null, by: 'auto' }])
+      await done()
       cools(limit({ engine: 'codex' }))
       await settle()
-      expect([asked, automatic.left('codex'), followed]).toEqual([[], 0, []])
+      expect(ids()).toEqual(['x', 'y'])
+      expect(open().map(({ want }) => [want.row.engine, want.by, want.stop])).toEqual([['codex', 'auto', null]])
     })
 
     it('turned off on another computer: the account is asked before each move, and the rest stay', async () => {
@@ -423,12 +426,17 @@ describe('Move all', () => {
     expect(automatic.batch('claude')).toMatchObject({ moveId: 'm2', moved: ['b', 'c'] })
   })
 
-  it('counts and moves none on that account, a guest\'s, one on an API key or a local model, nor a Codex agent', async () => {
+  it('counts and moves none on that account, a guest\'s, one on an API key or a local model, nor another engine\'s', async () => {
     agents = [on('a', L), on('b', K, { guest: 'g' }), on('c', null), on('d', K, { grid: {} as AgentView['grid'] }), on('e', K, { engine: 'codex' })]
     expect(await move()).toBe(0)
-    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW, now: false })).toBe(0)
     await settle()
-    expect([asked, automatic.batch('claude'), automatic.batch('codex')]).toEqual([[], null, null])
+    expect([asked, automatic.batch('claude')]).toEqual([[], null])
+  })
+
+  // Codex agents switch as Claude Code's (#5900): Move all of Codex moves them.
+  it('moves a Codex agent in Codex\'s own batch', async () => {
+    agents = [on('a', L), on('e', K, { engine: 'codex' })]
+    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW, now: false })).toBe(1)
   })
 
   it('one the switch leaves stays, with the switch\'s own reason: unsent text is never cleared', async () => {
@@ -440,6 +448,18 @@ describe('Move all', () => {
     states.b = { show: 'refused', why: 'commands', commands: 2 }
     await done('refused')
     expect(automatic.batch('claude')).toMatchObject({ left: 0, moved: [], stayed: [{ agentId: 'a', why: 'draft' }, { agentId: 'b', why: 'commands' }] })
+  })
+
+  // Codex refused one there (#5900): back where it was, the batch's line says so, and where; one left there, nowhere.
+  it('one Codex refused on that account stays with the account it is back on, and one still there with none', async () => {
+    agents = [on('a', K, { engine: 'codex' }), on('b', K, { engine: 'codex' })]
+    expect(await automatic.moveAll({ engine: 'codex', to: { ...TO, engine: 'codex' }, moveId: 'm', at: NOW, now: false })).toBe(2)
+    await settle()
+    states.a = { show: 'refused', why: 'lab_refused', from: 'acc-k', to: TO.id, back: true }
+    await done('went_back')
+    states.b = { show: 'refused', why: 'lab_refused', from: 'acc-k', to: TO.id }
+    await done('went_back')
+    expect(automatic.batch('codex')?.stayed).toEqual([{ agentId: 'a', why: 'lab_refused', from: 'acc-k' }, { agentId: 'b', why: 'lab_refused' }])
   })
 
   it('goes past the background commands it read, as the person was told they stop', async () => {

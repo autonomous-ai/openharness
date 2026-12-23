@@ -892,15 +892,15 @@ describe('several at once', () => {
   })
 
   it.each<[string, NodeJS.ProcessEnv, string]>([
-    ['here', {}, 'harness new codex --account Work'],
-    ['on another machine', {}, 'harness new codex --account Work --machine office'],
-    ['on another machine', { HARNESS_VIA_MCP: '1' }, 'harness_start (agent: "codex", account: "Work", machine: "office")'],
-  ])('a Codex agent is not switched yet: %s, the next step starts a new one on the account with room %j', async (where, env, step) => {
+    ['here', {}, 'harness switch bob --account Work'],
+    ['on another machine', {}, 'harness switch bob --account Work --machine office'],
+    ['on another machine', { HARNESS_VIA_MCP: '1' }, 'harness_switch (name: "bob", account: "Work", machine: "office")'],
+  ])('a Codex agent is switched as a Claude Code one is (#5900): %s, the next step switches it %j', async (where, env, step) => {
     const p = place(where)
     p.bob.frames = p.bob.frames.map((each) => each.id === 'bob' ? { ...each, engine: 'codex' } : each)
     const its = await ran(waitCommand, [...p.at, 'bob'], p.here, { office: p.office, env,
       then: { 10_000: () => { p.bob.idles('bob'); p.bob.service.tell('bob', { kind: 'limit', limit: LIMIT }, { account: 'Personal', limit: STANDS }) } } })
-    expect([its.code, its.out.at(-1)]).toEqual([EXIT.needsInput, `Next: ${step}  (to start a new one there: Codex agents can't be switched yet)`])
+    expect([its.code, its.out.at(-1)]).toEqual([EXIT.needsInput, `Next: ${step}  (to have it go on there)`])
   })
 
   it('the example of the guide shows what wait prints, and takes its next step', async () => {

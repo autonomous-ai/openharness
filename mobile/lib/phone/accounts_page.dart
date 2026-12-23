@@ -402,6 +402,7 @@ class _ComputerAccounts extends StatelessWidget {
                           _MoveLine(
                             moving: moving,
                             to: accountName(account),
+                            engine: engine,
                             nameOf: (agentId) =>
                                 accounts.agentNameOf(_id, agentId),
                             onStop: () => unawaited(
@@ -727,12 +728,22 @@ class _MoveLine extends StatelessWidget {
   const _MoveLine({
     required this.moving,
     required this.to,
+    required this.engine,
     required this.nameOf,
     required this.onStop,
   });
 
   final MoveAll moving;
   final String to;
+
+  /// The accounts of the engine it moves, which name the one an agent is back on.
+  final EngineAccounts engine;
+
+  String? _named(String? id) =>
+      switch (engine.accounts.where((each) => each.id == id).firstOrNull) {
+        final account? => accountName(account),
+        null => null,
+      };
   final String? Function(String agentId) nameOf;
   final VoidCallback onStop;
 
@@ -750,9 +761,9 @@ class _MoveLine extends StatelessWidget {
                   movedLine(moving.moved.length, moving.stayed.length),
                   style: style,
                 ),
-                for (final (:agentId, :why) in moving.stayed)
+                for (final (:agentId, :why, :from) in moving.stayed)
                   Text(
-                    '${nameOf(agentId) ?? kAnAgent}: ${stayedWhy(why, to)}',
+                    '${nameOf(agentId) ?? kAnAgent}: ${stayedWhy(why, to, engine: engine.engine, back: _named(from))}',
                     style: style,
                   ),
               ],

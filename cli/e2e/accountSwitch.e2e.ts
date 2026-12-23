@@ -12,6 +12,7 @@ import { sid } from '../src/lib/log.js'
 import { AccountAgent, AccountsDaemon, fileOf, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
 import type { Frame } from './harness/client.js'
 import { IsolatedDaemon, sourcesCli, until } from './harness/daemon.js'
+import { FakeBackend } from './harness/fakeBackend.js'
 import { holdPaste, holdStart, refuseResumes, releaseTurn, type HomeEngine } from './harness/movedHomes.js'
 
 const ACCOUNT_SCREEN = 'This session belongs to another account'
@@ -59,7 +60,9 @@ async function runsOn(agent: AccountAgent, at: TestAccount, before: Json, file =
   const row = await agent.row()
   expect(row).toMatchObject({ id: agent.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active' })
   expect(row[agent.engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(at.home ?? (agent.engine === 'codex' ? at.files : null))
-  expect(agent.engines()).toHaveLength(1)
+  // A resumed Codex draws its startup draft before it opens the conversation (`codexResumeDrawMs`), as an engine that went
+  // back does after the switch's end.
+  await until('one engine on the conversation', () => agent.engines().length === 1, 10_000, 20)
   expect(await agent.screen()).not.toContain(ACCOUNT_SCREEN)
   expect(fileOf(agent.transcript(at))).toBe(file)
 }
@@ -571,8 +574,7 @@ describe('claude: one conversation under every account (#5844)', () => {
 })
 
 describe('claude: an agent goes on under another account', () => {
-  // An added account with System default's sign-in: its agent leaves it, and it can be removed (#5893). Codex's agents
-  // switch by a tap on a limit alone (CODEX_STAYS).
+  // An added account with System default's sign-in: its agent leaves it, and it can be removed (#5893).
   it("to System default from an added account of the same sign-in, as harness switch asks: it moves, and the account it left is removed", async () => {
     const engine = 'claude', sd = await on!.systemDefault(engine), a = await on!.account(engine, { as: sd }), agent = await AccountAgent.begin(on!, a)
     const before = await agent.row()
@@ -818,12 +820,42 @@ describe('codex: an agent goes on under another account', () => {
     expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(a, 'gone on with there')]).toEqual([1, 0, 0])
   })
 
+  // Codex 0.175 names a resumed rollout by its real path: on an added account, whose `sessions` is System default's, the hook
+  // says System default's folder for the conversation (a real run, 2026-12-22). Every way back and forth still goes.
+  it('back and forth, a to b to a to b: the same conversation and pane each time, a turn answered after each', async () => {
+    const { a, b, agent } = await pair('codex'), before = await agent.row()
+    for (const [i, to] of [b, a, b].entries()) {
+      const { answer, mark } = await agent.tap({ to: to.id })
+      expect(answer, `switch ${i + 1}`).toEqual({ state: 'moving' })
+      expect(await agent.ended(mark), `switch ${i + 1}`).toBeUndefined()
+      await runsOn(agent, to, before)
+      await agent.turn(`after switch ${i + 1}`)
+      expect(agent.said(to, `after switch ${i + 1}`)).toBe(1)
+    }
+    expect(agent.said(a, GO_ON)).toBe(0)
+  })
+
   it('Codex refuses the other account at the launch: the agent is back on its own, and the row says so', async () => {
     const { a, b, agent } = await pair('codex'), before = await agent.row()
     refuses(b, 'owner')
     const { stop } = await agent.limit()
     expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'went_back', stop, from: a.id, to: b.id })
     await runsOn(agent, a, before)
+    await agent.turn('after it')
+    expect(['after it', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 1], [0, 0]])
+  })
+
+  // Codex 0.175 at a conversation another process writes: "This conversation is open in another app", "Close it there and press
+  // R to continue here.", and no exit. Harness never presses R, which would take it from that app: the agent goes back to its
+  // own account, in the same conversation, and the row says so.
+  it('another app writes its conversation there: nothing is pressed, and it goes back to its own account', async () => {
+    const { a, b, agent } = await pair('codex'), before = await agent.row(), { d } = on!
+    refuses(b, 'writer')
+    const { stop } = await agent.limit(), from = d.log().length
+    expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'went_back', stop, from: a.id, to: b.id })
+    expect(d.log().slice(from)).toContain('[accounts] codex switch · tap · went back · active_writer')
+    await runsOn(agent, a, before)
+    expect(await agent.screen()).not.toContain('Close it there and press R to continue here.')
     await agent.turn('after it')
     expect(['after it', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 1], [0, 0]])
   })
@@ -855,5 +887,31 @@ describe('codex: an agent goes on under another account', () => {
     expect(parent.said(b, 'before the limit')).toBe(1)
     // The parent itself goes on where it was.
     expect((await parent.row()).codexHome).toBe(parent.a.home)
+  })
+})
+
+// The automatic setting is the account's (`switch_accounts`), which only a daemon signed in to Harness reads: its own daemon,
+// signed in to the fake backend with the setting on.
+describe('codex: the automatic setting moves it (#5900)', () => {
+  it('at a limit, with no tap: the same conversation on the other account, told once to go on', async () => {
+    const backend = await FakeBackend.start(), machine = { machineId: 'auto-machine', computerId: 'auto-computer', name: 'Mac Studio', token: 'auto-token' }
+    backend.addMachine(machine)
+    backend.setExperiment('switch_accounts', true)
+    const auto = await AccountsDaemon.start({ backend, machine })
+    try {
+      const a = await auto.systemDefault('codex'), b = await auto.account('codex')
+      const agent = await AccountAgent.begin(auto, a), before = await agent.row(), from = auto.d.log().length
+      agent.send('!limit five_hour')
+      await until('it on the other account', async () => (await agent.row()).codexHome === b.home || null, 120_000, 250)
+      await until('told once to go on', () => agent.said(b, GO_ON) === 1 || null, 60_000, 100)
+      expect(await agent.row()).toMatchObject({ id: agent.id, sessionId: before.sessionId, tmuxPane: before.tmuxPane, status: 'active' })
+      expect(agent.engines()).toHaveLength(1)
+      expect(fileOf(agent.transcript(b))).toBe(fileOf(agent.transcript(a)))
+      // Its end is logged once the turn it was told to go on with is read, which can come after that turn.
+      await until('its end logged', () => auto.d.log().slice(from).includes('[accounts] codex switch · auto · done') || null, 60_000, 100)
+    } finally {
+      await auto.close()
+      await backend.close()
+    }
   })
 })

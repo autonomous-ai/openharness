@@ -34,9 +34,10 @@ import { createIdentities } from '../accounts/identity.js'
 import { createProfileLists } from '../accounts/profileLists.js'
 import { agentsOn, createLabels, isOnOne } from '../accounts/labels.js'
 import { blocked, newest, nextAccount, untilOf } from '../accounts/rules.js'
-import { isName, nameOf, switchesAgents } from '../accounts/shared.js'
+import { isName, nameOf } from '../accounts/shared.js'
 import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, isCount, launchEnv, readAccountKeys } from '../accounts/store.js'
+import { isNoAnswer } from '../accounts/answered.js'
 import { isHeldElsewhere } from '../accounts/holders.js'
 import { backgroundOf } from '../accounts/background.js'
 import { createSwitcher, inTime, tailOf, type Background } from '../accounts/switcher.js'
@@ -203,6 +204,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     openElsewhere: async (row, homes) => {
       const held = await isHeldElsewhere(row, homes).catch((error: unknown) => {
+        // A home that doesn't answer may hold a writer's lock no one can see: the switch is refused as not ready, never gone
+        // ahead beside that writer (writerLocks.ts, #5982's review).
+        if (isNoAnswer(error)) throw error
         log(`who has the conversation open not read · ${errorKind(error)}`)
         return null
       })
@@ -236,6 +240,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       core.count?.(`account_switch_${engine}_${by}_${end}`)
       if (refused) core.count?.(`account_switch_refused_${refused}`)
     },
+    wentBack: (reason) => { core.count?.(`account_codex_went_back_${reason}`) },
     unknownMenu: () => { core.count?.('account_limit_menu_unknown') },
     background,
     stays: stillOn,
@@ -652,10 +657,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return { engines: ENGINES.map((engine, i) => engineShown(engine, starts[i].id, running[i])) }
   }
 
-  /** How many of the person's agents here run on each account, by its key, for Move all's count (#5820): only for an engine
-   *  whose agents switch. Null: none to say, or they can't be read, and the list says nothing of it. */
+  /** How many of the person's agents here run on each account, by its key, for Move all's count (#5820), Codex's as
+   *  Claude Code's (#5900). Null: none to say, or they can't be read, and the list says nothing of it. */
   async function runningOn(engine: AccountEngine): Promise<Map<string, string[]> | null> {
-    if (!switchesAgents(engine)) return null
     try {
       const byKey = new Map<string, string[]>()
       for (const { row, key } of await agentsOf(engine)) if (key !== null && isOnOne(row)) byKey.set(key, [...byKey.get(key) ?? [], row.agentId])
@@ -675,6 +679,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const same = accounts.slice(1).find((_, i) => keys[0] !== null && keys[i + 1] === keys[0])
     return {
       engine,
+      // Its agents switch to another of these accounts in their conversation, Codex's too (#5900). The apps offer a Codex
+      // switch only where a list says so: Harness 0.7.85 took an app's tap on a Codex agent and copied its conversation,
+      // with no writer's lock looked at and no way back (#5982).
+      switchesAgents: true,
       accounts: accounts.map(({ id, key: kept, number, name, made }, i) => {
         const key = keys[i], first = keys.indexOf(key), listed = key ?? kept
         const identity = identityOf(id), usage = newest(read.filter((each) => each.key === key).map((each) => each.windows))

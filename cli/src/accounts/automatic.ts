@@ -11,7 +11,6 @@
  *   never two of them asked for at once, so a tap waits behind one at most. An idle one goes when its turn comes; a busy one
  *   waits outside the line until its turn ends, which the daemon tells (turns.ts). Not a guest's, nor one on an API key or on a
  *   local, shared or API model, nor one the person picked an account for since the limit.
- * - **Codex agents** stay, at their own stop too: none switches yet (shared.ts `switchesAgents`). New ones start on the next account.
  * - **Turned off**, what was not asked for yet stays, and so does what was asked for and has not reached the restart: only the one
  *   that restarts its agent goes on to its end.
  *
@@ -27,7 +26,6 @@ import { TOOL_WATCH_MAX_AGENTS } from '../core/toolWatches.js'
 import { errorKind } from '../lib/log.js'
 import type { Look } from './coreDoor.js'
 import { isOnOne } from './labels.js'
-import { switchesAgents } from './shared.js'
 import { blocked } from './rules.js'
 import type { createSwitcher } from './switcher.js'
 import type { Account, AccountEngine, Batch, Cooldown, Stop, SwitchWhy } from './types.js'
@@ -222,8 +220,6 @@ export function createAutomatic(deps: AutomaticDeps): {
 
   /** Puts in line the agents on the account of [limit]. */
   async function gather(limit: Cooldown): Promise<void> {
-    // An engine whose agents can't switch moves none: its new agents start on the next account (services/accounts.ts).
-    if (!switchesAgents(limit.engine)) return
     let agents
     try { agents = await deps.agents(limit.engine) } catch (error) {
       log(`[accounts] automatic · agents not read · ${errorKind(error)}`)
@@ -289,24 +285,24 @@ export function createAutomatic(deps: AutomaticDeps): {
       moving.set(agentId, { engine })
       end = await taken.ended
     } finally { moving.delete(agentId) }
-    const why = end === 'done' ? null : switcher.state(agentId)?.why ?? 'unsure'
+    const state = switcher.state(agentId), why = end === 'done' ? null : state?.why ?? 'unsure'
     if (why === null) done(run, agentId, null)
-    else stays(run, agentId, why)
+    else stays(run, agentId, why, state?.back ? state.from : undefined)
   }
 
-  /** [agentId] of [run] stays, for [why]. The account at its limit or signed out takes none of the rest either: they stay for the
-   *  same reason, and none of their turns is stopped. */
-  function stays(run: Run, agentId: string, why: SwitchWhy): void {
-    done(run, agentId, why)
+  /** [agentId] of [run] stays, for [why], [from] the account it is back on. The account at its limit or signed out takes none
+   *  of the rest either: they stay for the same reason, and none of their turns is stopped. */
+  function stays(run: Run, agentId: string, why: SwitchWhy, from?: string): void {
+    done(run, agentId, why, from)
     if (TAKES_NONE.has(why)) for (const [other, each] of waiting) if (each.batch === run) done(run, other, why)
   }
 
   /** What became of [agentId] of [run]: moved (null), stayed with [why], or neither, as it is no longer the person's to move. */
-  function done(run: Run, agentId: string, why: SwitchWhy | null | undefined): void {
+  function done(run: Run, agentId: string, why: SwitchWhy | null | undefined, from?: string): void {
     if (waiting.get(agentId)?.batch === run) leave(agentId)
     if (run.kept.asked === agentId) run.kept.asked = null
     if (why === null) run.kept.moved.push(agentId)
-    else if (why !== undefined) run.kept.stayed.push({ agentId, why })
+    else if (why !== undefined) run.kept.stayed.push({ agentId, why, ...(from ? { from } : {}) })
     keep(run)
     if (runs.get(run.kept.engine) === run && !run.kept.asked && !inLine(run).length) {
       const { moved, stayed } = run.kept
@@ -361,7 +357,7 @@ export function createAutomatic(deps: AutomaticDeps): {
     },
     stop(row, stop) {
       const { agentId } = row
-      if (!isOn || !switchesAgents(row.engine) || stops.has(stop.id) || !isOnOne(row) || deps.pickedAt(agentId) >= stop.at) return
+      if (!isOn || stops.has(stop.id) || !isOnOne(row) || deps.pickedAt(agentId) >= stop.at) return
       remember(stops, stop.id, stop.at, STOPS_MAX)
       remember(stoppedAt, agentId, stop.at, STOPS_MAX)
       leave(agentId)
@@ -384,7 +380,7 @@ export function createAutomatic(deps: AutomaticDeps): {
     async moveAll({ engine, to, moveId, at, now: hurried }) {
       const was = runs.get(engine)
       if (was?.kept.moveId === moveId) return count(was)
-      if (asking.get(engine) === moveId || !switchesAgents(engine)) return 0
+      if (asking.get(engine) === moveId) return 0
       asking.set(engine, moveId)
       let agents
       try { agents = await deps.agents(engine) } catch (error) {

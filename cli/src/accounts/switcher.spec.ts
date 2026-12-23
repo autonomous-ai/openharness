@@ -79,6 +79,7 @@ let changed: string[]
 /** How each agent's switch was told to stand as it changed, each once in a row. */
 let stands: string[]
 let ends: [AccountEngine, SwitchBy, string][]
+let wentBack: string[]
 /** The limit menus that no form knows, as they were counted. */
 let menus: number
 /** Each record as it was saved. One whose step is in [unsaved] isn't: that disk is full, or fails as it says. */
@@ -297,6 +298,8 @@ let offers = false
 const leaving = new Set<string>()
 /** The agents whose conversation an engine has open that no row says, and the folders that were looked in for one. */
 const elsewhere = new Set<string>()
+/** What the look at who has a conversation open throws, as a home that doesn't answer makes it (services/accounts.ts). */
+let elsewhereFails: Error | null
 const looked: string[][] = []
 /** The switch as the service has it, over the store as it is on the disk. [names]: the accounts added, in their order. */
 async function start(...names: string[]): Promise<void> {
@@ -353,6 +356,7 @@ async function open(): Promise<void> {
     reading: async (_, key) => readings.get(key) ?? null,
     openElsewhere: async ({ agentId }, homes) => {
       looked.push([...homes])
+      if (elsewhereFails) throw elsewhereFails
       return elsewhere.has(agentId)
     },
     leaving: (account) => leaving.has(account),
@@ -366,6 +370,7 @@ async function open(): Promise<void> {
       if (its !== stands.at(-1)) stands.push(its)
     },
     ended: (engine, by, end) => { ends.push([engine, by, end]) },
+    wentBack: (reason) => { wentBack.push(reason) },
     unknownMenu: () => { menus++ },
     background: async ({ agentId }) => {
       const count = commands.get(agentId)
@@ -373,7 +378,7 @@ async function open(): Promise<void> {
       const lines = namedLines.get(agentId) ?? Array.from({ length: count ?? 0 }, (_, at) => `job ${at + 1}`)
       return { count: lines.length, lines, left: async () => lines.map((_, at) => at < surviving) }
     },
-    stays: (from, to, why) => ['draft', 'unsure', 'lab_refused'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
+    stays: (from, to, why) => ['draft', 'unsure'].includes(why) ? null : `Still on ${nameOf(from)}: ${to ? nameOf(to) : 'gone'} ${why}`,
   }
   switcher = createSwitcher(deps)
 }
@@ -418,14 +423,14 @@ const untouched = (agentId = 'agent-1', on = 'default'): void => {
 const copies = (): number => did.calls.filter((call) => call === 'copy').length
 
 beforeEach(() => {
-  leaving.clear(); elsewhere.clear(); offers = false; looked.length = 0
+  leaving.clear(); elsewhere.clear(); elsewhereFails = null; offers = false; looked.length = 0
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-switch-')))
   home = join(root, 'home'); data = join(root, 'data')
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
   mkdirSync(data, { mode: 0o700 })
   now = NOW
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, listing: () => undefined })
-  signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; saved = []; unsaved = new Map()
+  signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; wentBack = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
   pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0; namedLines = new Map()
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
@@ -1257,6 +1262,17 @@ describe('the copy and the restart', () => {
     expect(looked).toEqual([[folder('default'), folder('b')], [folder('default'), folder('b')]])
   })
 
+  // A home that doesn't answer can't say who writes the conversation: nothing moves, and another try may go (#5982's review).
+  it('one whose homes don\'t answer who has it open is not switched: not ready, before and during the switch', async () => {
+    await start('b')
+    const row = agent()
+    elsewhereFails = Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })
+    expect(await switcher.check(row, account('b'), 0, 'tap')).toEqual({ why: 'not_ready' })
+    expect(await switched()).toBe('refused')
+    untouched()
+    expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, 'not_ready'])
+  })
+
   it('one conversation in two panes is not switched', async () => {
     await start('b')
     const row = agent()
@@ -1453,6 +1469,80 @@ describe('the copy and the restart', () => {
     expect([said.length, restarts.length]).toEqual([1, 2])
     expect(restarts[1]).toMatchObject({ home: null, sessionId: CODEX_ID })
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
+  })
+
+  describe('Codex refuses the conversation on the account it went to (#5900)', () => {
+    /** Codex 0.175 at a resume it refuses: the conversation is open in another app, or another ChatGPT account made it. */
+    const refuses = (dialog: 'open_elsewhere' | 'other_account'): Look => ({ state: 'asks', dialog, commands: 0 })
+    /** The core's restart, and what the new engine shows once it is there. */
+    const shows = (look: Look): typeof instead[0] => async (_, as) => { const ran = await as(); does(look); return ran }
+    /** A core that brings back an agent from Codex's own screen: nothing is held there, and nothing typed. */
+    const leaves = (then?: Look): typeof instead[0] => async (_, as) => { does(IDLE); const ran = await as(); if (then) does(then); return ran }
+
+    // Another account's conversation is the lab's refusal, back where it was (#5982's review): nothing to go back to.
+    it.each([
+      ['open_elsewhere', 'active_writer', { why: 'went_back' }],
+      ['other_account', 'account_check', { why: 'lab_refused', back: true }],
+    ] as const)(
+      'at its %s screen it goes back to its own account, in the same conversation: nothing is pressed, nothing said', async (dialog, reason, row) => {
+        await codex()
+        instead = [shows(refuses(dialog)), leaves()]
+        expect(await switched({ stop: codexStop() })).toBe('went_back')
+        expect([restarts.length, pressed, said]).toEqual([2, [], []])
+        expect(restarts[1]).toMatchObject({ home: null, sessionId: CODEX_ID })
+        expect(rowOf()).toMatchObject({ codexHome: folder('default', 'codex'), sessionId: CODEX_ID })
+        expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: codexStop().id, from: id('default', 'codex'), to: id('b', 'codex'), ...row })
+        expect(logged).toContain(`[accounts] codex switch · tap · went back · ${reason}`)
+        expect([ends, wentBack]).toEqual([[['codex', 'tap', 'went_back']], [reason]])
+      })
+
+    it('the other app holds it on the way back too, as Windows names no holder: it waits there, on its own account', async () => {
+      await codex()
+      instead = [shows(refuses('open_elsewhere')), leaves(refuses('open_elsewhere'))]
+      expect(await switched({ stop: codexStop() })).toBe('went_back')
+      expect([restarts.length, pressed]).toEqual([2, []])
+      expect(rowOf()).toMatchObject({ codexHome: folder('default', 'codex') })
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'two_panes' })
+    })
+
+    it.each([['open_elsewhere', 'two_panes'], ['other_account', 'lab_refused']] as const)(
+      'a core that restarts no agent at its %s screen leaves it there: the row says why, and nothing is pressed', async (dialog, why) => {
+        await codex()
+        instead = [shows(refuses(dialog))]
+        expect(await switched({ stop: codexStop() })).toBe('went_back')
+        expect([restarts.length, pressed, said]).toEqual([2, [], []])
+        expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
+      })
+
+    it('one that asked for itself and is back where it was, as Codex refused it there, is told once that it stays', async () => {
+      await codex()
+      writeFileSync(rowOf().transcriptPath!, codexTurn(NOW - MINUTE))
+      instead = [shows(refuses('other_account')), leaves()]
+      const asked = ask({ to: account('b', 'codex'), named: true, stop: null, by: 'agent', self: true })
+      if ('error' in asked) throw new Error(asked.error)
+      switcher.turnEnded(rowOf(), false)
+      expect(await asked.ended).toBe('went_back')
+      expect(said.map(({ text }) => text)).toEqual(['Still on default: b lab_refused'])
+    })
+
+    it('one Codex refused on the account it went to, and that stays there, is told nothing: it is not where it was', async () => {
+      await codex()
+      writeFileSync(rowOf().transcriptPath!, codexTurn(NOW - MINUTE))
+      instead = [shows(refuses('other_account'))]
+      const asked = ask({ to: account('b', 'codex'), named: true, stop: null, by: 'agent', self: true })
+      if ('error' in asked) throw new Error(asked.error)
+      switcher.turnEnded(rowOf(), false)
+      expect(await asked.ended).toBe('went_back')
+      expect([switcher.state('agent-1')?.why, said]).toEqual(['lab_refused', []])
+    })
+
+    it('a launch that ends is sent back by the core, and counted so', async () => {
+      await codex()
+      instead = [async () => ({ ran: 'old', sessionId: CODEX_ID })]
+      expect(await switched({ stop: codexStop() })).toBe('went_back')
+      expect(logged).toContain('[accounts] codex switch · tap · went back · launch')
+      expect(wentBack).toEqual(['launch'])
+    })
   })
 
   it('that never says its conversation is taken for the one it was asked for, 5 s later', async () => {
@@ -2794,6 +2884,14 @@ describe('an agent at work that was picked an account for', () => {
     // Under another name it isn't known whose limit it was: no stop to go on from.
     expect(said).toHaveLength(messages)
     expect('stop' in switcher.state('agent-1')!).toBe(messages === 1)
+  })
+
+  // A Codex agent asks through the same check as a Claude Code one (#5900), so a paused account is no agent's there too (#5904).
+  it('a Codex account the person paused: an agent\'s ask is refused paused, the person\'s goes', async () => {
+    await codex()
+    await store.pause('codex', keyOf('b'), true)
+    expect(await switcher.check(rowOf(), account('b', 'codex'), 0, 'agent')).toEqual({ why: 'paused' })
+    expect(await switcher.check(rowOf(), account('b', 'codex'), 0, 'tap')).toBeNull()
   })
 
   it('waits 30 minutes at most, by one timer for all that wait', async () => {
