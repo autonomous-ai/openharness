@@ -18,7 +18,7 @@ import type { AgentView } from '../core/api.js'
 import { accountOf } from './choices.js'
 import type { CoreDoor } from './coreDoor.js'
 import { byLabel, labelOf } from './labels.js'
-import { isName, switchesAgents } from './shared.js'
+import { isName } from './shared.js'
 import type { AccountStore, DefaultsDeps } from './store.js'
 import { HOLD_MS, inTime, type createSwitcher } from './switcher.js'
 import type { Account, AccountEngine, Identity, SwitchWhy } from './types.js'
@@ -95,7 +95,6 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     if (engine !== 'claude' && engine !== 'codex' || row.grid || row.gateway) return { error: 'NO_ACCOUNTS' }
     const to = await meant(engine, label)
     if ('error' in to) return to
-    if (!switchesAgents(engine)) return { error: 'CODEX_STAYS', account: labelOf(to) }
     const accounts = store.list(engine)
     // `--now` is the consent to stop the commands that run as it is asked: one that starts later stops nothing.
     const mayEnd = hurried ? await commands(row) : 0
@@ -130,10 +129,10 @@ export function createAskByLabel({ store, switcher, door, commands, rows, identi
     return waits && !hurried ? { state: 'waiting', ...both, ...(doing === 'asks' ? { asks: true } : {}) } : null
   }
 
-  function refusal(its: Way, why: SwitchWhy, { resetsAt, commands }: { resetsAt?: number; commands?: number }): Answer {
+  function refusal(its: Way, why: SwitchWhy, { resetsAt, commands, back }: { resetsAt?: number; commands?: number; back?: true }): Answer {
     return {
       error: why.toUpperCase(), ...labelled(its),
-      ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}),
+      ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}), ...(back ? { back } : {}),
     }
   }
 
@@ -226,6 +225,8 @@ const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
   history_apart: (to) => `${to} keeps its history on another disk`,
   not_ready: (to) => `the switch to ${to} couldn't be made just now`,
   paused: (to) => `${to} is paused`,
+  // Said only of one back where it was, which Codex alone is (switcher.ts `refusedThere`, #5900).
+  lab_refused: (to) => `Codex can't continue this conversation on ${to}`,
 }
 
 /** What an agent that ended its turn to be switched is told when it stays on [from]. Null: nothing. */

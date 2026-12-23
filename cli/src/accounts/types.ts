@@ -105,7 +105,8 @@ export type SwitchWaits = 'turn' | 'queue'
  *  `moved`, those it stopped. `uncounted`: of `waiting`, its background commands can't be counted here (Windows), and a Now
  *  stops any it runs. `stoppedTurn`: a Now stopped its turn to switch it. `survivors`: commands that still ran after.
  *  `paused`: of `none`, only a Pause kept an account from being offered, so not every account is at its limit (#5904); its
- *  `resetsAt` is then the agent's own, and it has no `to`. */
+ *  `resetsAt` is then the agent's own, and it has no `to`. `back`: of `refused` `lab_refused`, it is on `from` again, as Codex
+ *  refused the conversation on `to` (#5900): nothing to go back to. */
 export interface AccountState {
   show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
   stop?: string
@@ -118,6 +119,7 @@ export interface AccountState {
   stoppedTurn?: true
   survivors?: number
   paused?: true
+  back?: true
 }
 
 /** A switch under way, saved before each step. */
@@ -151,9 +153,10 @@ export interface SwitchRecord {
 export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'no_account'
 
 /** A Move all as it is kept, so that a daemon that restarts goes on with it (store.ts, automatic.ts). [to]: the account's id.
- *  [waiting]: those not asked for yet, in order. [asked]: the one whose switch is under way. */
+ *  [waiting]: those not asked for yet, in order. [asked]: the one whose switch is under way. A [stayed] one's `from`: the
+ *  account it is back on, as Codex refused it on [to] (`AccountState.back`, #5900). */
 export interface Batch {
   /** [now]: the person said Now, and a working agent's turn is stopped rather than waited for. */
   engine: AccountEngine; moveId: string; to: string; at: number; now: boolean
-  waiting: string[]; asked: string | null; moved: string[]; stayed: { agentId: string; why: SwitchWhy }[]
+  waiting: string[]; asked: string | null; moved: string[]; stayed: { agentId: string; why: SwitchWhy; from?: string }[]
 }

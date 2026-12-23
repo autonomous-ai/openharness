@@ -82,6 +82,8 @@ export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'updat
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
   | 'safety'
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  | 'open_elsewhere' | 'other_account'
 /** A dialog the engine waits on the person to answer in its terminal (#5479, Claude Code's own screens #5622): a code,
  *  never its words. */
 export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
@@ -90,6 +92,8 @@ export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
   | 'safety'
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  | 'open_elsewhere' | 'other_account'
 export type PaneModal = PaneTakeover | 'permission' | 'menu' | null
 export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'rewind_picker_open' | 'transcript_open'
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
@@ -100,6 +104,8 @@ export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'r
   | 'daemon_open' | 'sandbox_open' | 'verify_open'
   // Codex's safety stops (#5653).
   | 'safety_open'
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  | 'open_elsewhere_open' | 'other_account_open'
 /** A question queued under the working line while the turn goes on (#5520), as an engine's reader sees the pane. */
 export interface QueuedReading {
   /** `? N question(s)` with its own `<key> to answer` hint; key null when Harness cannot name it. */
@@ -129,6 +135,9 @@ export interface ScreenReading {
   /** Present, and `true`, only beside a dialog of a kind the engine draws before it takes a first prompt (#5640): the
    *  core closes or deletes an unused chat held there by this flag alone, and names no kind. Absent otherwise. */
   beforeConversation?: boolean
+  /** Present, and `true`, only beside a dialog by which the engine refused to open its conversation here (#5900): no work
+   *  runs there, so a restart into another home may stop it, by this flag alone, naming no kind. Absent otherwise. */
+  refusesConversation?: boolean
   /** A queued question's part of the pane; absent when none of it shows, and for an engine that queues none (#5520). */
   queued?: QueuedReading
 }

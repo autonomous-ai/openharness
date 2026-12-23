@@ -1,4 +1,5 @@
-/// The & menu marks the account an agent runs on, and reads each account's usage, by the ids its daemon makes (#5962).
+/// The & menu reads each account's usage by the ids its daemon makes (#5962). A Codex agent's own accounts are its model
+/// chip's, which marks its own (#5900): here its engine is one row, the current one.
 library;
 
 import 'package:flutter/material.dart';
@@ -40,7 +41,7 @@ Finder _row(String title, [String detail = '']) => find.bySemanticsLabel(
 );
 
 /// Opens the & menu from the agent's pane on [connection]'s computer, as a person does, waits for its account rows,
-/// and checks them.
+/// and checks them: Codex is one row, marked as the agent's, with no row per account.
 Future<void> _menu(
   WidgetTester tester,
   _Daemon connection,
@@ -54,10 +55,15 @@ Future<void> _menu(
     app.adoptSessionForTest(terminal('a0', <TerminalBinaryFrame>[]));
     await mount(tester, app);
     await tester.tap(find.byKey(const ValueKey('pane-agent-control')));
-    for (var i = 0; i < 40 && _row('Codex · A').evaluate().isEmpty; i++) {
+    for (
+      var i = 0;
+      i < 40 && _row('Claude · System default').evaluate().isEmpty;
+      i++
+    ) {
       await tester.pump(const Duration(milliseconds: 50));
     }
-    expect(_row('Codex · A'), findsOneWidget);
+    expect(_row('Codex', 'Current agent'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Codex · ')), findsNothing);
     await check(connection);
   } finally {
     await tester.pumpWidget(const SizedBox());
@@ -105,42 +111,19 @@ void main() {
       ];
 
     testWidgets(
-      'the & menu marks a Codex agent\'s own account and shows System default\'s usage',
+      'the & menu shows System default\'s usage, read with its row\'s id',
       (tester) => _menu(tester, daemon(), codexHome: '/home/me/.codex-a', (
         connection,
       ) async {
-        expect(_row('Codex · A', 'Current agent'), findsOneWidget);
-        expect(_row('Codex · System default', 'Current agent'), findsNothing);
-        expect(_row('Codex · B', 'Current agent'), findsNothing);
         expect(_row('Claude · System default', '88% used'), findsOneWidget);
         expect(connection.asked, isNotEmpty);
         expect(connection.asked, everyElement(isIn(connection._ids)));
       }),
     );
-
-    testWidgets(
-      'a Codex agent on System default with no folder is marked',
-      (tester) => _menu(tester, daemon(), (_) async {
-        expect(_row('Codex · System default', 'Current agent'), findsOneWidget);
-        expect(_row('Codex · A', 'Current agent'), findsNothing);
-      }),
-    );
-
-    testWidgets(
-      'a Codex agent on System default that reports System default\'s folder is marked',
-      (tester) => _menu(tester, daemon(), codexHome: '${homeDir()}/.codex', (
-        _,
-      ) async {
-        expect(_row('Codex · System default', 'Current agent'), findsOneWidget);
-        expect(_row('Codex · A', 'Current agent'), findsNothing);
-      }),
-    );
   });
 
-  // A non-default account's mark with these ids is not tested: an older Windows daemon keeps today's effect until it
-  // updates (the spec's "Mixed versions").
   group('ids as Windows made them before (with a machine id)', () {
-    _Daemon daemon({String? codexDefault}) => _Daemon()
+    _Daemon daemon() => _Daemon()
       ..claudeRows = [
         {
           'id': '71dc90339553114c',
@@ -158,7 +141,7 @@ void main() {
       ..codexRows = [
         {
           'id': '07f54db4cdffbb30',
-          'path': codexDefault ?? '${homeDir()}/.codex',
+          'path': '${homeDir()}/.codex',
           'label': 'Default',
           'default': true,
         },
@@ -179,40 +162,6 @@ void main() {
         expect(connection.asked, isNotEmpty);
         expect(connection.asked, everyElement(isIn(connection._ids)));
       }),
-    );
-
-    testWidgets(
-      'a Codex agent on System default with no folder is marked',
-      (tester) => _menu(tester, daemon(), (_) async {
-        expect(_row('Codex · System default', 'Current agent'), findsOneWidget);
-        expect(_row('Codex · A', 'Current agent'), findsNothing);
-      }),
-    );
-
-    testWidgets(
-      'a Codex agent on System default that reports System default\'s folder is marked',
-      (tester) => _menu(tester, daemon(), codexHome: '${homeDir()}/.codex', (
-        _,
-      ) async {
-        expect(_row('Codex · System default', 'Current agent'), findsOneWidget);
-        expect(_row('Codex · A', 'Current agent'), findsNothing);
-      }),
-    );
-
-    testWidgets(
-      'a Codex agent on System default whose folder is written as Windows writes it is marked',
-      (tester) => _menu(
-        tester,
-        daemon(codexDefault: r'C:\Users\me\.codex'),
-        codexHome: r'C:\Users\me\.codex',
-        (_) async {
-          expect(
-            _row('Codex · System default', 'Current agent'),
-            findsOneWidget,
-          );
-          expect(_row('Codex · A', 'Current agent'), findsNothing);
-        },
-      ),
     );
   });
 }

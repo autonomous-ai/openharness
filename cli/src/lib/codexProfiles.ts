@@ -73,6 +73,9 @@ export const OWN_HOMES_MS = 1_000
 export interface TrustedCodexHome {
   home: string
   sessions: string
+  /** Its sessions folder is another own home's too, by the folder it really is: an added account's conversations are System
+   *  default's by a link (#5900), so which account a session there runs under is for its hook to say, never its path. */
+  shared?: boolean
 }
 
 function realOrNull(path: string): string | null {
@@ -112,18 +115,28 @@ export function trustedCodexHomes(
     if (ownAt !== undefined && at - ownAt < OWN_HOMES_MS) return trusted
     ownAt = at
     const homes = new Set<string>()
+    const realOf = (path: string): string | null => {
+      let resolved = reals.get(path)
+      if (resolved === undefined) reals.set(path, resolved = real(path))
+      return resolved
+    }
+    /** Each own home's sessions folder as it really is, and the homes, by their real path, whose folder each is. */
+    const folders = new Map<string, string>(), holders = new Map<string, Set<string>>()
     for (const home of own()) {
-      let resolved = reals.get(home)
-      if (resolved === undefined) reals.set(home, resolved = real(home))
+      const resolved = realOf(home), folder = realOf(resolve(home, 'sessions'))
       homes.add(home)
       if (resolved !== null) homes.add(resolved)
+      if (folder === null) continue
+      for (const each of [home, resolved ?? home]) folders.set(each, folder)
+      holders.set(folder, (holders.get(folder) ?? new Set()).add(resolved ?? home))
     }
     for (const home of linked) homes.add(home)
     // A stable sort: of two homes as deep, the one listed first stays first.
     trusted = [...homes].map((home) => {
-      const sessions = resolve(home, 'sessions')
-      return { home, sessions, depth: sessions.split(sep).filter(Boolean).length }
-    }).sort((a, b) => b.depth - a.depth).map(({ home, sessions }) => ({ home, sessions }))
+      const sessions = resolve(home, 'sessions'), folder = folders.get(home)
+      const shared = folder !== undefined && holders.get(folder)!.size > 1
+      return { home, sessions, ...shared ? { shared } : {}, depth: sessions.split(sep).filter(Boolean).length }
+    }).sort((a, b) => b.depth - a.depth).map(({ depth: _, ...home }) => home)
     return trusted
   }
 }

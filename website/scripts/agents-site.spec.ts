@@ -124,9 +124,11 @@ describe("the pages and skill agents read", () => {
     for (const call of agentCalls(text, html)) expect(call.line.split(/\s--\s/)[0], call.line).not.toMatch(/\s@[A-Za-z]/);
   });
 
-  it.each([["/agents", page], ["/llms.txt", llms], ["SKILL.md", skill]] as const)("%s names the accounts' tools, says a switch is for Claude Code, and never asks for an email", (_, text) => {
+  it.each([["/agents", page], ["/llms.txt", llms], ["SKILL.md", skill]] as const)("%s names the accounts' tools, says a switch moves Claude Code and Codex agents, and never asks for an email", (_, text) => {
     for (const tool of ["harness_accounts", "harness_switch"]) expect(text).toContain(tool);
-    expect(text).toContain("Codex agents can't be switched yet");
+    // A Codex agent switches too, from #5982 (#5900): it goes on in the same conversation.
+    expect(text).toContain("a Claude Code or Codex agent");
+    expect(text).not.toContain("can't be switched");
     expect(text).not.toMatch(/e-?mail/i);
   });
 

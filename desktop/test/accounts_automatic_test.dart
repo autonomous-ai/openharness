@@ -23,6 +23,10 @@ typedef _Json = Map<String, dynamic>;
 const _title = 'Switch accounts automatically';
 const _line =
     'At a usage limit, agents move to the account whose limit resets soonest, and carry on.';
+
+/// What a switch does to an agent's background commands (#5926).
+const _restarts =
+    'A switch restarts the agent: its background commands stop, and it is told to start them again.';
 const _warning =
     'The labs may treat this as avoiding their limits and lock the account.';
 
@@ -206,13 +210,13 @@ class _Fixture {
 }
 
 void main() {
-  testWidgets('it is off at first, marked Beta, with both lines', (
+  testWidgets('it is off at first, marked Beta, with its lines', (
     tester,
   ) async {
     final f = _Fixture(tester);
     await f.show();
     expect(f.toggle, findsOneWidget);
-    for (final words in [_title, 'Beta', _line, _warning]) {
+    for (final words in [_title, 'Beta', _line, _restarts, _warning]) {
       expect(
         find.descendant(of: f.toggle, matching: find.text(words)),
         findsOneWidget,

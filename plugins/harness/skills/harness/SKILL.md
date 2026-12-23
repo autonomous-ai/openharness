@@ -119,8 +119,8 @@ harness switch [<name>] --account <label>           # a Claude Code agent, or yo
 ## Accounts and limits
 
 The person may have several Claude Code and Codex accounts. You read their quota, start harnesses on them and switch
-Claude Code agents between them by the labels `harness accounts` gives; Codex agents can't be switched yet. Anthropic or
-OpenAI may see moving at a limit as avoiding it, and lock an account.
+a Claude Code or Codex agent between them by the labels `harness accounts` gives. Anthropic or OpenAI may see moving at
+a limit as avoiding it, and lock an account.
 
 ```
 Before heavy work:    harness accounts. Yours has no room: harness switch --account <label>, then end your turn.

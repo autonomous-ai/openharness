@@ -134,6 +134,35 @@ describe('parseObservedHook: relayed', () => {
     })
 })
 
+// A Codex hook says the home it runs under (hook/notify.mjs ownCodexHome), null for its default: the devices queue a dial's
+// words under it, as an added account's conversations are System default's by a link (#5900). The core hands it on, bounded.
+describe('parseObservedHook: codexHome', () => {
+  const codex = { ...full, engine: 'codex', transcriptPath: '/home/u/.codex/sessions/r.jsonl' }
+
+  it.each([['a home', '/home/u/.harness/codex-profiles/3'], ['its default', null]])('takes %s on a Codex event, and hands it on', (_, codexHome) => {
+    const body = { ...codex, codexHome }
+    expect(parseObservedHook(body)).toStrictEqual(body)
+    const forward = vi.fn(() => true)
+    expect(createObservedHook({ forward, now: () => 7 }).onObserved(body)).toBe('ok')
+    expect(forward).toHaveBeenCalledWith(body)
+  })
+
+  it('a Codex event without one has no such key', () => {
+    expect(parseObservedHook(codex)).toStrictEqual(codex)
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a relative home', { ...codex, codexHome: 'relative' }],
+    ['one over 1,024 characters', { ...codex, codexHome: `/${'x'.repeat(1024)}` }],
+    ['one with a control character', { ...codex, codexHome: '/bad\u0007x' }],
+    ['one that is no text', { ...codex, codexHome: 7 }],
+    ['one on another engine\'s event', { ...full, codexHome: '/home/u/.codex-work' }],
+    ['one on an asked event', { engine: 'codex', sessionId: 's1', event: 'asked', codexHome: '/home/u/.codex-work' }],
+  ])('refuses %s', (_, body) => {
+    expect(parseObservedHook(body)).toBeNull()
+  })
+})
+
 // The hook says the session's own name for itself (hook/notify.mjs); the core lets that one bounded string through, on
 // session-start and turn-start only, and keeps none of it.
 describe('parseObservedHook: title', () => {

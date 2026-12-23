@@ -239,8 +239,13 @@ String movingLeft(int left) => 'Moving · $left left';
 
 String movedLine(int moved, int stayed) => '$moved moved · $stayed stayed';
 
-/// Why an agent stayed where it was, after its name. [to]: the account it was to go to.
-String stayedWhy(SwitchWhy? why, String to) => switch (why) {
+/// Why an agent of [engine] stayed, after its name. [to]: the account it was to go to; [back]: the one it is back on.
+String stayedWhy(
+  SwitchWhy? why,
+  String to, {
+  required AccountEngine engine,
+  String? back,
+}) => switch (why) {
   SwitchWhy.draft => 'Unsent text',
   SwitchWhy.commands => 'Background commands',
   SwitchWhy.otherCopy => 'Another copy is there',
@@ -250,7 +255,11 @@ String stayedWhy(SwitchWhy? why, String to) => switch (why) {
   SwitchWhy.asks => 'Asking you',
   SwitchWhy.disk => 'Not enough disk space',
   SwitchWhy.wentBack => "$to didn't start",
-  SwitchWhy.labRefused => "Can't continue on $to",
+  // As its agent's line says it (#5900).
+  SwitchWhy.labRefused => [
+    "${engine.label} can't continue this conversation on $to",
+    if (back != null) 'Still on $back.',
+  ].join('. '),
   SwitchWhy.stopped => 'Stopped',
   SwitchWhy.noRoom => '$to hit its limit',
   SwitchWhy.historyApart => 'History on another disk',
@@ -437,10 +446,11 @@ String goBackLabel(String? from) =>
 
 /// What the pane of an agent of [engine] on [computer] says of its account, to its owner. [from], [to]: what the state's
 /// two accounts are called, or null for one nobody can name. [asks]: a question is open in its terminal now, which a switch that
-/// waits waits for (#6023). Null: nothing.
+/// waits waits for (#6023). [switches]: its computer switches it ([AccountChoice.switches]). Null: nothing.
 String? agentAccountLine(
   AgentAccountState state, {
   required AccountEngine engine,
+  bool switches = true,
   required String computer,
   required String? from,
   required String? to,
@@ -451,9 +461,7 @@ String? agentAccountLine(
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
   final limit = _atLimit(_hitLimit(state.isAlone ? engine.label : from), reset);
-  if (state.show == AgentAccountShow.choice && !engine.switchesAgents) {
-    return limit;
-  }
+  if (state.show == AgentAccountShow.choice && !switches) return limit;
   if (why == SwitchWhy.unsure && state.show == AgentAccountShow.moved) {
     return 'Switched to ${to ?? 'the next account'}. Check that it went on.';
   }
@@ -467,6 +475,10 @@ String? agentAccountLine(
       reset: reset,
       commands: state.commands,
     );
+    // Codex refused it there, and it is where it was (#5900).
+    if (state.back && said != null) {
+      return '$said. Still on ${from ?? 'this account'}.';
+    }
     // Also where more commands run than it had said: that one asks again.
     return state.show == AgentAccountShow.choice ||
             why == SwitchWhy.commands && state.stop != null
@@ -494,7 +506,7 @@ String? agentAccountLine(
     ].join(' '),
     AgentAccountShow.moving =>
       '${['Switching', if (to != null) 'to $to'].join(' ')}…',
-    // Made by a Now, it stays: the agent rests at its prompt, and nothing was typed for the person.
+    // Made by a Now, it stays: its turn was stopped, which the person is told (#5869).
     AgentAccountShow.moved when state.stoppedTurn => [
       to == null ? kSwitchedAccounts : 'On $to',
       'stopped its turn to switch',

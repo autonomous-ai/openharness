@@ -92,7 +92,7 @@ Part 5's queue takes a hand-asked batch beside the automatic one: `moveAll({ eng
 - Each agent goes through `switcher.ask` with `by: 'tap'`, so a batch move outranks an automatic one, as a tap does.
   It is never held by `heldUntil`, as a person's switch is not.
 - Not counted, and not moved: an agent already on `to`, a guest's, one on an API key or on no subscription, one the
-  person picked another account for after the batch began, and every Codex agent (`switchesAgents`).
+  person picked another account for after the batch began. Codex agents move as Claude Code's (#5900).
 - Each agent's outcome comes from its switch's end and its state's `why`: moved, or stayed with that reason. Still
   working after the switch's own wait is the switch's `busy` or `waited`.
 - When `to` reaches its limit midway, the switch refuses with `no_room`, and the rest stay with that reason.

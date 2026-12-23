@@ -160,9 +160,9 @@ export class NativePaths {
    * A Windows path: drive-absolute only (`C:\…`), never a UNC share, a device path (`\\?\`, `\\.\`) or a drive-relative
    * one. NTFS gives Node no owner or mode bits to trust a hook file by. What protects it is the profile's ACL and the
    * route itself, so no step may be a link: Harness refuses what Node reports as a symbolic link (symlinks and
-   * junctions), and never follows it (spec section 4), but for one: an added Claude Code account's history folder, linked
-   * to System default's of its name (claudeHistoryLink.ts), followed once to a folder reached with no link. `..` is then
-   * lexical. A `:` after the drive (an alternate data stream) is refused.
+   * junctions), and never follows it (spec section 4), but for one: an added account's history folder, Claude Code's or
+   * Codex's, linked to System default's of its name (claudeHistoryLink.ts), followed once to a folder reached with no
+   * link. `..` is then lexical. A `:` after the drive (an alternate data stream) is refused.
    */
   private *walkWindows(path: string, missingOkay: boolean): Generator<string, Location, Part> {
     let steps = windowsSteps(path), linkAt = -1

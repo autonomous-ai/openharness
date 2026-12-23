@@ -88,8 +88,7 @@ What stops a round of switches, an agent's ask for another account after another
   `switcher.ts`). The hold is in memory: after a restart of the service one more move may come sooner.
 - An account at its limit is refused (`NO_ROOM`), so with every account spent nothing moves. Asks for one agent go one after
   another (`askByLabel.ts`), and the same ask twice moves it once.
-- A person's switch is never held, and goes before an agent's. No label moves a Codex agent yet, whoever asks
-  (`switchesAgents` in `shared.ts`).
+- A person's switch is never held, and goes before an agent's.
 
 `HARNESSD_SERVICES` names a subset to run in their own processes, by service or by process.
 `HARNESSD_SERVICES=none` runs every service in the core's process, for debugging or a quick way back. How
