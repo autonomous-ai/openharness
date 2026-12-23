@@ -3581,6 +3581,54 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     controller.forget('s1')
   })
 
+  // The app's Stop on a real Codex 0.175.0 and 0.180.0, by their screens through Harness (#6069): Ctrl-C quits a Codex that is
+  // idle, so a Stop that lands as its turn ends lost the agent; Esc ends the turn, and presses nothing on an idle one.
+  describe.each(['0.175.0', '0.180.0'])("Codex %s's Stop (#6069)", (version) => {
+    const screen = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "engines", "codex", "__fixtures__", `stop-${name}-${version}-80x24.txt`), "utf8")
+    // Each key moves the pane on to its next screen, as Codex redraws after it.
+    const stopping = (screens: Array<string | null>) => {
+      const keys: string[] = [], onError = vi.fn()
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return true },
+        capture: async () => screens[Math.min(keys.length, screens.length - 1)], onError })
+      return { controller, keys, onError }
+    }
+
+    it.each(['working-command', 'working-answer', 'approval'])('presses Esc once, never Ctrl-C, on %s', async (name) => {
+      const t = stopping([screen(name), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    it.each(['idle', 'interrupted-command-left'])('presses nothing on %s: its turn is over, and Ctrl-C would quit Codex', async (name) => {
+      const t = stopping([screen(name)])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual([])
+      expect(t.onError).not.toHaveBeenCalled()
+    })
+
+    it('closes a list open in the box with its first Esc, the words in it kept, then ends the turn with one more', async () => {
+      const t = stopping([screen('list-open-working'), screen('list-closed-working'), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape', 'Escape'])
+    })
+
+    it('presses Esc once for a Stop pressed twice', async () => {
+      const t = stopping([screen('working-command'), screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+    })
+
+    it('presses nothing on a screen it cannot read, and says the Stop did not reach the agent', async () => {
+      const t = stopping([null])
+      t.controller.cancel('s1')
+      await vi.waitFor(() => expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.'))
+      expect(t.keys).toEqual([])
+    })
+  })
+
   // Seen once in seven Codex Stop runs (2026-11-10): a message sent within a second of Stop was typed while the
   // Ctrl-C was still on its way, then the cancel's bookkeeping, done after the key, settled it as cancelled and
   // dropped its submit check, so it was received and never typed into a turn.
