@@ -6,7 +6,7 @@ import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
+import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, STOPPED_FIRST, type LeftEnd, type MessageOutcome, type MessageReceipt, type SessionInputDeps } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
 import type { RegisteredSession } from './registry.js'
@@ -3801,6 +3801,47 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       typing()
       expect(await settle(stopped)).toBe(true)
       expect(t.keys).toEqual(['Escape'])
+      t.controller.forget('s1')
+    })
+
+    // As a look at a box finds its words there at last, and presses it.
+    it('reads again while a late Enter goes in, and once it went in', async () => {
+      let entered!: () => void, looks = 0
+      const enter = new Promise<void>((resolve) => { entered = resolve })
+      const t = reading((ms) => ms < 1_900 ? screen('idle') : screen('working-command'), {
+        inject: async () => terminalEnterWithheld('screen_unreadable'),
+        left: { ...nothingLeft(), has: () => looks === 0, look: async () => { looks++; await enter; return { end: 'sent', result: { state: 'succeeded', dispatch: 'executed' } as never } } } })
+      t.controller.submit('s1', 'hello')
+      await vi.advanceTimersByTimeAsync(1_010)
+      const stopped = t.controller.cancelConfirmed('s1')
+      await vi.advanceTimersByTimeAsync(300)
+      entered()
+      expect(await settle(stopped)).toBe(true)
+      expect(t.keys).toEqual(['Escape'])
+      t.controller.forget('s1')
+    })
+
+    // It is never sent, so no turn of it can come. Waited for, the Stop stood still until its time was up, and the write with it,
+    // which asks the box what became of its words only once the Stop's key is in (#6050).
+    it.each<[string, TerminalActionResult | null, string[]]>([
+      ['in its checks', null, []], ['not pasted yet', terminalActionNotStarted(STOPPED_FIRST), ['queued', 'rejected']],
+      ['pasted, its Enter held back', terminalEnterWithheld('stopped'), ['queued', 'unknown']],
+    ])('waits for no turn of a message %s as it came: nothing goes on, said at once', async (_where, answer, said) => {
+      let asked = false, written!: () => void, answered: boolean | null = null
+      const typed = new Promise<TerminalActionResult>((resolve) => { written = () => resolve(answer!) }), events: string[] = []
+      const t = reading(() => screen('idle'), { beforeTeamWrite: () => answer ? Promise.resolve(null) : new Promise(() => {}),
+        injectTeam: () => { asked = true; return typed }, left: { ...nothingLeft(), has: () => asked, stopped: () => asked },
+        onDelivery: ({ state }) => { events.push(state) } })
+      t.controller.submit('s1', 'hello', 'team:1')
+      await vi.advanceTimersByTimeAsync(1)
+      void t.controller.cancelConfirmed('s1').then((ok) => { answered = ok })
+      await vi.advanceTimersByTimeAsync(50)
+      written()
+      await vi.advanceTimersByTimeAsync(200)
+      expect(answered).toBe(false)
+      expect(t.keys).toEqual([])
+      await vi.advanceTimersByTimeAsync(500)
+      if (answer) expect(events).toEqual(said)
       t.controller.forget('s1')
     })
 
