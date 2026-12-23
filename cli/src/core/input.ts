@@ -24,8 +24,10 @@ import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { ScreenReading } from '../engines/facets/screen.js'
+import type { NextKey } from '../engines/facets/submission.js'
 import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { terminalLogicalKey } from '../lib/terminalBackendCoordinator.js'
+import { TMUX_KEYS } from '../lib/terminalKeys.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 import { LeftInBox } from './leftInBox.js'
@@ -35,7 +37,7 @@ type Frame = { type: string; agentId?: string; dbSessionId?: string; payload: Re
 
 export interface InputDeps {
   readScreen: ScreenReader
-  /** Claude Code's and Codex's reading of a prompt typed into their pane, from their worker (core/engines/submissions.ts). */
+  /** An engine's own reading of a prompt typed into its pane, and the key it names after its Enter (core/engines/submissions.ts). */
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
   byAgent: (agentId: string) => RegisteredSession | undefined
@@ -97,9 +99,10 @@ export interface InputDeps {
  * it, mid-turn) keeps the Enter from being pressed, which would answer it, and the text waits in the
  * composer, unsent, kept in [left] until it is finished or let go: nothing is typed behind it meanwhile (#5716).
  * A list of suggestions opened by the message itself is no reason. `submitTerminalAction` is called here and
- * nowhere else in this file, and input.spec.ts keeps it so.
+ * nowhere else in this file, and input.spec.ts keeps it so. An engine whose policy says so names the key after that Enter
+ * (`keyAfterEnter`), asked here alone too, in the message's own write (#6050).
  */
-export function messageWriter({ readScreen, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen'>, left?: LeftInBox) {
+export function messageWriter({ readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen' | 'submission'>, left?: LeftInBox) {
   return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null): Promise<TerminalActionResult> => {
     const session = resolve(id)
     if (!session) return terminalActionNotStarted('terminal agent is unavailable')
@@ -125,6 +128,8 @@ export function messageWriter({ readScreen, resolve, terminal: { captureTerminal
     if (reason) return terminalActionNotStarted(reason)
     promptTyped?.(session, capture, screen)
     const going = left?.going(session.agentId)
+    // The record as it is typed under, for the looks after the Enter: a row changes in place, another process in the pane included.
+    const asked = submission.policy(session.engine)?.keyAfterEnter ? structuredClone(session) : null
     const settled = async (): Promise<string | null> => {
       if (pasteComesAsKeys(session.engine)) {
         const landed = await pasteOnScreen(async () => {
@@ -157,9 +162,57 @@ export function messageWriter({ readScreen, resolve, terminal: { captureTerminal
         await new Promise((settle) => setTimeout(settle, ENTER_CHECK_RETRY_MS))
       }
     }
+    /**
+     * Presses the key the engine's own code names once the message's Enter is in, still under the lock its paste took. One
+     * capture gives both what is open on the pane and the engine's answer, so a key goes only to a screen just read, and never
+     * into a dialog. A second Enter waits for the last look: until then the engine may not have drawn the first. On a box
+     * emptied since, it does nothing (measured). Words that stay in the box are [left]'s. The message is written by now, and
+     * a throw would have it written again: it ends here.
+     */
+    const pressNext = async (typed: RegisteredSession): Promise<void> => {
+      const allowed = (): boolean => going?.() !== false
+      /** Undefined, no answer: the pane was not read, or something is open that would take the key. */
+      const look = async (): Promise<NextKey | null | undefined> => {
+        const capture = await captureTerminal(id)
+        if (capture === null) return undefined
+        const read = launchBound(typed, resolve(id))
+        const open = (await readScreen(read, capture))?.messageHold
+        return open === null || open === 'popup_open' ? submission.nextKey(read, capture, text) : undefined
+      }
+      const pressed: NextKey[] = []
+      let looks = 0
+      let answer: NextKey | null = null
+      // Never the wall clock, which can be set back: the pane's lock is held all the while.
+      const began = performance.now()
+      let from = began
+      try {
+        while (allowed()) {
+          const last = performance.now() - from >= NEXT_KEY_MS
+          looks++
+          const key = await look()
+          if (key !== undefined) answer = key
+          if (key === 'alt-m' || (key === 'enter' && last && !pressed.length)) {
+            const { dispatch } = await keyTerminalAction(id, TMUX_KEYS[key], allowed)
+            if (dispatch === 'not_started' || dispatch === 'rejected') break
+            pressed.push(key)
+            if (key === 'alt-m') break
+            from = performance.now()
+            continue
+          }
+          // Idle before the paste, it has no turn to queue the message behind, so no row will come.
+          if (last || (key === null && screen.pane.idle)) break
+          await new Promise((settle) => setTimeout(settle, NEXT_KEY_LOOK_MS))
+        }
+        if (answer === 'enter') left?.typed(launchBound(typed, resolve(id)), text, { stopped: !allowed(), entered: true })
+        console.log(`[inject] ${sid(id)} next key · ${pressed.join(' ') || 'none'} · looks=${looks} · ${Math.round(performance.now() - began)} ms`)
+      } catch (error) {
+        console.warn(`[inject] ${sid(id)} next key failed · ${errorKind(error)}`)
+      }
+    }
     // A Stop while it was typed is asked last: its Enter would begin a turn behind it.
     const result = await submitTerminalAction(id, text, { beforeEnter: async () => await settled() ?? (going?.() === false ? 'stopped' : null) })
     if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: going?.() === false })
+    if (asked && result.dispatch === 'executed') await pressNext(asked)
     return result
   }
 }
@@ -167,6 +220,9 @@ export function messageWriter({ readScreen, resolve, terminal: { captureTerminal
 /** How long the check before a message's Enter asks again after a read that says nothing: 3 s. */
 const ENTER_CHECK_TRIES = 12
 const ENTER_CHECK_RETRY_MS = 250
+/** How often, and how long, the pane is looked at for the key after a message's Enter: its row was measured 10 to 60 ms after. */
+const NEXT_KEY_LOOK_MS = 100
+const NEXT_KEY_MS = 300
 
 /**
  * What holds a message from an OpenClaw pane as read: one the pane cannot send yet (Gateway not connected, history not
