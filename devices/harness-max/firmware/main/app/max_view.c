@@ -794,8 +794,8 @@ static void chip_at(ht_scene_t *s, int x, int y, const char *text, max_state_t s
 }
 
 // An engine's pet in `scene`, centred on cx with its feet on `feet`, at zoom8 from `side` down until its ink is at
-// most `room` tall; with no pet, its 72 px logo or the Pro's default mark. `started`: when a scene that plays once began
-// (Talk's sending one). Returns the ms until its next beat.
+// most `room` tall; with no pet, its 72 px logo or the Pro's default mark. `started`: when the scene began,
+// which times a scene that plays once (Talk's sending one) and ASK's "?" bubble. Returns the ms until its next beat.
 static uint32_t pet_from(ht_scene_t *s, const char *engine, pod_scene_t scene, int cx, int feet, int side, int room,
                          unsigned zoom8, uint32_t now_ms, uint32_t started)
 {
@@ -817,7 +817,7 @@ static uint32_t pet_from(ht_scene_t *s, const char *engine, pod_scene_t scene, i
     return UINT32_MAX;
 }
 
-// pet_from for a scene that loops: its start is as good as boot. The player reads an age past int32 as 0, which would
+// pet_from for every scene but Talk's: its start is as good as boot. The player reads an age past int32 as 0, which would
 // freeze the "?" bubble after 24.8 days up: the start keeps only the clock's top bit, so the age stays below 2^31 (and is
 // the clock itself before then).
 static uint32_t pet_at(ht_scene_t *s, const char *engine, pod_scene_t scene, int cx, int feet, int side, int room,
