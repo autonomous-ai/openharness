@@ -845,7 +845,8 @@ export async function run(usage: string, deps: ClientDeps, json: (argv: readonly
   s.err = (text) => err(shownLines(text))
   try { return await body(s) } catch (error) {
     if (error instanceof UsageError) {
-      if (error.message) s.err(error.message)
+      // One line, as the other errors: a harness's name in it (one in its maker's cloud) would add a line of its own.
+      if (error.message) s.err(shownOneLine(error.message))
       ;(error.message ? s.err : s.out)(usage)
       return error.message ? EXIT.usage : EXIT.ok
     }
@@ -2480,7 +2481,7 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
       else {
         s.out(shownOneLine(kept.length ? `${name} on ${t.machine}: deleted. Everything Harness kept of it is erased.`
           : `${name} on ${t.machine}: deleted. Its conversation and everything Harness kept of it are erased.`))
-        for (const k of kept) s.out(k.reason)
+        for (const k of kept) s.out(shownOneLine(k.reason))
       }
       for (const computer of notKept) s.err(shownOneLine(`${computer.name} did not keep them: they close with ${name}.`))
       return EXIT.ok
