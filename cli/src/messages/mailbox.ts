@@ -29,6 +29,7 @@ import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import type { PaneInbox } from './inbox.js'
 import type { DeliveryCode } from './messageLines.js'
 import { deliveryLine, expiredReason, LIMITS, ownReason, paneNotice, why, type DeliveryStatus, type Message, type Why } from './model.js'
+import { REPLIED_TAB } from './replyLocal.js'
 import type { LocalDelivery, MessageStore } from './store.js'
 
 export const PUMP_MS = 2_000
@@ -384,7 +385,9 @@ export class Mailbox {
       if (this.now() < delivery.nextTryAt) continue
       if (!this.deps.inbox.reclaim(delivery.pane, delivery.key)) continue
       delivery.tries += 1
-      delivery.attempt = { id: `team:msg:${delivery.key}:${delivery.tries}`, at: this.now() }
+      // The person's own words, from a program, are never sent by themselves after a Stop, as a teammate's are (lib/sessionInput.ts).
+      const whose = message.tabId === REPLIED_TAB ? 'reply' : 'msg'
+      delivery.attempt = { id: `team:${whose}:${delivery.key}:${delivery.tries}`, at: this.now() }
       this.deps.store.saveNow()
       this.deps.deliver(delivery.agentId, this.deps.text(delivery, message), delivery.attempt.id)
     }

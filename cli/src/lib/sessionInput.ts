@@ -191,7 +191,8 @@ interface InputState {
    *  key, so nothing awaits what it typed. A write that began after the Stop did is another one, however late the key goes in. */
   attempt?: { stopped?: true }
   /** The teammates' words typed since a message last found no turn open, that one's included, whose turn was not seen to begin:
-   *  a Stop may put them back in the box ([interrupt]). The last MAX_QUEUE_ITEMS. */
+   *  a Stop may put them back in the box ([interrupt]). Never a program's reply for the person (`team:reply:`,
+   *  messages/mailbox.ts), whose words are theirs. The last MAX_QUEUE_ITEMS. */
   teamUnread: string[]
   /** The agent's record as the last of them was typed: another process has another box. */
   teamSession?: RegisteredSession
@@ -1547,7 +1548,7 @@ export class SessionInputController {
       !this.typesWhileBusy(session.engine), () => { if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageBehindText(session.engine)) })
       if (wasTyped(written) && this.states.get(sessionId) === state) {
         if (!intoRunningTurn && !state.turnOpen) state.teamUnread = []
-        if (deliveryId.startsWith('team:') && this.typesWhileBusy(session.engine)) {
+        if (deliveryId.startsWith('team:') && !deliveryId.startsWith('team:reply:') && this.typesWhileBusy(session.engine)) {
           state.teamUnread = [...state.teamUnread, content].slice(-MAX_QUEUE_ITEMS)
           state.teamSession = structuredClone(session)
           // Its key went in first, with this one not among those told of then.
