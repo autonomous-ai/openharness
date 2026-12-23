@@ -81,6 +81,9 @@ class _Computer extends WsConn {
   /// Whose accounts it has.
   String engine = 'claude';
 
+  /// Whether its list says its agents switch (#5982): a Harness from before Codex's switch, as 0.7.85, doesn't.
+  bool switchesAgents = true;
+
   List<_Json> get switches => [
     for (final (type, payload) in asked)
       if (type == 'accounts_switch') payload,
@@ -124,6 +127,7 @@ class _Computer extends WsConn {
         'engines': [
           {
             'engine': engine,
+            if (switchesAgents) 'switchesAgents': true,
             'accounts': [
               {'id': 'default', 'key': 'd', 'name': 'Ada', 'state': 'in'},
               {
@@ -1140,6 +1144,61 @@ void main() {
             'action': 'now',
             'mayEnd': 0,
           }, reason: engine);
+        }
+      }
+    },
+  );
+
+  // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way back
+  // (#5982): a computer whose list doesn't say its agents switch is offered none, as before #5900.
+  testWidgets(
+    'a Codex agent on a Harness that doesn\'t say it switches is offered no switch, here and elsewhere',
+    (tester) async {
+      const limit = 'System default hit its limit (resets 3:45 pm)';
+      for (final on in ['studio', 'book']) {
+        for (final (engine, offered) in [('codex', false), ('claude', true)]) {
+          final pane = _Pane(tester, on: on)
+            ..computer.engine = engine
+            ..computer.switchesAgents = false;
+          pane.app.openAccounts = (_, {signInTo}) {};
+          await pane.open(_choice());
+          expect(pane.line, limit);
+          expect(pane.buttons, [if (offered) 'Switch to Work', 'Not now']);
+          if (offered) continue;
+          for (final (state, shown) in [
+            (_choice(commands: 2), '$limit | Not now'),
+            (_choice(why: 'signed_out'), '$limit | Not now'),
+            (
+              {..._choice(), 'show': 'none'},
+              'Every Codex account hit its limit · Work resets 3:45 pm | Not now',
+            ),
+            (
+              {'show': 'waiting', 'from': 'default', 'to': 'work'},
+              'Switches to Work when this turn ends | Cancel',
+            ),
+            (
+              {'show': 'moving', 'from': 'default', 'to': 'work'},
+              'Switching to Work…',
+            ),
+            (
+              _refused('draft', stop: 'stop-1'),
+              'Send or clear your text first | Not now',
+            ),
+            (
+              _refused('signed_out'),
+              'Sign in to Work on ${on == 'studio' ? 'Mac Studio' : 'Ada’s MacBook'} | Not now',
+            ),
+            (
+              _refused('lab_refused'),
+              "Codex can't continue this conversation on Work | Go back to System default",
+            ),
+          ]) {
+            await pane.frame(state);
+            expect(pane.shown, shown);
+          }
+          await pane.frame(_choice());
+          await pane.tap('Not now');
+          expect(pane.computer.switches.single['action'], 'dismiss');
         }
       }
     },

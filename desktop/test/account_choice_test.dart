@@ -539,12 +539,50 @@ void main() {
     expect(f.choice()!.signsIn, isFalse);
   });
 
+  // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way back
+  // (#5982): to a computer whose list doesn't say its agents switch, none is sent, as before #5900, and the rest is.
+  test('no switch is sent for a Codex agent to a Harness that doesn\'t say it switches, and the rest is', () async {
+    final f = _Fixture();
+    final list = _list();
+    (list['engines'] as List).single['engine'] = 'codex';
+    await f.listed(list: list);
+    const engine = AccountEngine.codex;
+    final waiting = _state(AgentAccountShow.waiting, to: 'lab', stop: null);
+    for (final (state, tap) in [
+      (_choice, SwitchTap.go),
+      (waiting, SwitchTap.now),
+    ]) {
+      f.frame(state, engine: engine);
+      await f.tap(tap);
+      expect(f.choice()!.busy, isFalse);
+      expect(f.choice()!.error, 'Update Harness on studio.');
+    }
+    final lab = f.controller.of('studio').single.accounts.last;
+    final answer = await f.controller.switchAgent('studio', 'a1', to: lab);
+    expect(answer.error, 'Update Harness on studio.');
+    expect(f.sent('accounts_switch'), isEmpty);
+    for (final (state, tap) in [
+      (_choice, SwitchTap.dismiss),
+      (waiting, SwitchTap.cancel),
+      (
+        _state(AgentAccountShow.refused, why: SwitchWhy.labRefused),
+        SwitchTap.back,
+      ),
+    ]) {
+      f.frame(state, engine: engine);
+      await f.tap(tap);
+      expect(f.sent('accounts_switch').last['action'], tap.name);
+    }
+  });
+
   test('a Codex agent is switched as a Claude Code one is', () async {
     const engine = AccountEngine.codex;
     Future<_Fixture> codex() async {
       final f = _Fixture();
       final list = _list();
-      (list['engines'] as List).single['engine'] = 'codex';
+      (list['engines'] as List).single
+        ..['engine'] = 'codex'
+        ..['switchesAgents'] = true;
       await f.listed(list: list);
       return f;
     }

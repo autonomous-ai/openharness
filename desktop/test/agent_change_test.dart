@@ -141,6 +141,9 @@ class ProfileConnection extends SwitchConnection {
   var plainUsage = false;
   Map<String, dynamic> linkReply = {'error': 'NOT_FOUND'};
 
+  /// Whether its list says its Codex agents switch (#5982): a Harness from before Codex's switch, as 0.7.85, doesn't.
+  var codexSwitches = true;
+
   /// The Claude account new agents use, where the machine has accounts.
   String? newClaudeAgents;
   var claudeAgentsGone = false;
@@ -208,6 +211,7 @@ class ProfileConnection extends SwitchConnection {
             },
             {
               'engine': 'codex',
+              if (codexSwitches) 'switchesAgents': true,
               'accounts': _roster('codex', _codexRows),
               'newAgents': accountId('codex', 'default'),
             },
@@ -1664,10 +1668,89 @@ void main() {
       expect(search.rows.last.addsClaudeAccount, isTrue);
     });
 
+    // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way
+    // back (#5982): there a Codex agent's accounts are rows, each a new conversation, as before #5900.
+    test('a Codex agent on a Harness that doesn\'t say it switches has one row per account of every engine', () async {
+      for (final (home, own) in [
+        (null, 'Codex · System default'),
+        ('/home/me/.codex-a', 'Codex · A'),
+      ]) {
+        final connection = ProfileConnection()..codexSwitches = false;
+        final app = fixture(connection, sourceEngine: 'codex', codexHome: home);
+        app.stateOf('m')!.localOnly = true;
+        // Its list, as a window reads it once its computer connects.
+        await app.accounts.refresh('m');
+        addTearDown(app.dispose);
+        final search = SwarmSearchController(app, []);
+        addTearDown(search.dispose);
+        search.setQuery('&');
+        search.setAgentSelection('m', 'a0');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final titles = [for (final r in search.rows) r.title];
+        expect(
+          titles,
+          containsAll([
+            'Claude · System default',
+            'Claude · Work',
+            'Codex · System default',
+            'Codex · A',
+            'Codex · B',
+          ]),
+        );
+        expect(titles, isNot(contains('Codex')));
+        expect(search.rows.singleWhere((r) => r.current).title, own);
+        final a = search.rows.firstWhere((r) => r.title == 'Codex · A');
+        expect(a.detail, '40% used');
+        expect(a.agentProfile, '/home/me/.codex-a');
+      }
+    });
+
+    test('a Codex agent on a Harness that doesn\'t say it switches changes to another of its accounts in a new conversation', () async {
+      final connection = ProfileConnection()..codexSwitches = false;
+      final app = fixture(connection, sourceEngine: 'codex');
+      app.stateOf('m')!.localOnly = true;
+      // Its list, as a window reads it once its computer connects.
+      await app.accounts.refresh('m');
+      addTearDown(app.dispose);
+      app.stateOf('m')!.engines.replace(const [
+        EngineAvailability(
+          engine: 'codex',
+          installed: true,
+          supportsCodexHome: true,
+        ),
+      ]);
+      await app.addAgentToSwarm('m', 'a0');
+      expect(
+        app.changeAgentStops('m', 'a0', 'codex', profile: '/home/me/.codex-b'),
+        isTrue,
+      );
+      // The one it is on is no change.
+      expect(
+        app.changeAgentStops('m', 'a0', 'codex', profile: 'default'),
+        isFalse,
+      );
+      expect(
+        await app.changeAgent('m', 'a0', 'codex', profile: 'default'),
+        isNull,
+      );
+      expect(connection.events, isEmpty);
+      expect(
+        await app.changeAgent('m', 'a0', 'codex', profile: '/home/me/.codex-b'),
+        isNull,
+      );
+      expect(connection.events, ['save/stop', 'start']);
+      expect(
+        connection.creations.single,
+        containsPair('codexHome', '/home/me/.codex-b'),
+      );
+    });
+
     test('a Codex agent, whose chip switches it too, has one row of its own engine, and one per account of another', () async {
       final connection = ProfileConnection();
       final app = fixture(connection, sourceEngine: 'codex');
       app.stateOf('m')!.localOnly = true;
+      // Its list, as a window reads it once its computer connects.
+      await app.accounts.refresh('m');
       addTearDown(app.dispose);
       final search = SwarmSearchController(app, []);
       addTearDown(search.dispose);
@@ -1695,6 +1778,8 @@ void main() {
         final connection = ProfileConnection();
         final app = fixture(connection, sourceEngine: engine);
         app.stateOf('m')!.localOnly = true;
+        // Its list, as a window reads it once its computer connects.
+        await app.accounts.refresh('m');
         addTearDown(app.dispose);
         await app.addAgentToSwarm('m', 'a0');
         expect(

@@ -238,6 +238,30 @@ void main() {
     },
   );
 
+  // A Harness that doesn't say its Codex agents switch (0.7.85) would copy each conversation (#5982): no Move all there,
+  // and Use moves nothing.
+  testWidgets(
+    'a Codex Move all only where its computer says Codex agents switch',
+    (tester) async {
+      for (final says in [true, false]) {
+        final accounts = studio(engine: 'codex')..switchesAgents = says;
+        final rig = await phone(tester, accounts);
+        await openAccounts(tester, rig.app);
+        await tapInView(tester, find.text('Work'));
+        await frames(tester);
+        expect(find.text(_here), says ? findsOneWidget : findsNothing);
+        await tester.tap(find.text('Use on Mac Studio'));
+        await frames(tester);
+        if (says) await press(tester, 'Move all');
+        expect(updates(rig), [
+          {'engine': 'codex', 'action': 'use', 'id': 'work'},
+          if (says) {...move, 'engine': 'codex'},
+        ], reason: '$says');
+        await close(tester, rig);
+      }
+    },
+  );
+
   testWidgets('at its limit, Move all agents here is dimmed, with its reset', (
     tester,
   ) async {

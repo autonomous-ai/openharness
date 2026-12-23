@@ -28,6 +28,7 @@ void main() {
     bool paused = false,
     bool back = false,
     AccountEngine engine = AccountEngine.claude,
+    bool switchesAgents = true,
     bool h24 = false,
     bool asks = false,
   }) => agentAccountLine(
@@ -44,6 +45,7 @@ void main() {
       back: back,
     ),
     engine: engine,
+    switchesAgents: switchesAgents,
     computer: 'Mac Studio',
     from: from,
     to: to,
@@ -89,6 +91,27 @@ void main() {
       line(choice, why: SwitchWhy.signedOut, resetsAt: resets),
       'Personal hit its limit (resets 3:45 pm) · Sign in to Work on Mac Studio',
     );
+  });
+
+  // On a computer that doesn't say its Codex agents switch (Harness 0.7.85), as before #5900 (#5982).
+  test('a Codex limit is said alone where no switch is offered', () {
+    for (final (why, commands) in [
+      (null, 0),
+      (null, 2),
+      (SwitchWhy.signedOut, 0),
+    ]) {
+      expect(
+        line(
+          AgentAccountShow.choice,
+          why: why,
+          commands: commands,
+          resetsAt: resets,
+          engine: AccountEngine.codex,
+          switchesAgents: false,
+        ),
+        'Personal hit its limit (resets 3:45 pm)',
+      );
+    }
   });
 
   test('a Codex limit says what Claude Code\'s does', () {

@@ -88,6 +88,9 @@ class _Computer extends WsConn {
   /// Not for a Harness from before, which answers that with its list.
   bool says = true;
 
+  /// Whether its list says its agents switch (#5982): a Harness from before Codex's switch, as 0.7.85, doesn't.
+  bool switchesAgents = true;
+
   /// The agents it was asked that of.
   final located = <Object?>[];
 
@@ -147,6 +150,7 @@ class _Computer extends WsConn {
           if (accounts.isNotEmpty)
             {
               'engine': engine,
+              if (switchesAgents) 'switchesAgents': true,
               'newAgents': accounts.first['id'],
               'accounts': [
                 for (final each in accounts)
@@ -544,6 +548,33 @@ void main() {
         await window.settle();
         expect(window.shown, 'System default 73%');
         expect(work.id, isNot(personal.id));
+      },
+    );
+
+    // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way
+    // back (#5982).
+    testWidgets(
+      'Codex on a Harness that doesn\'t say it switches shows, and a click opens nothing ($on)',
+      (tester) async {
+        final studio = _studio(
+          codex: [
+            _account('default', engine: 'codex', used: 16),
+            _account(
+              'work',
+              engine: 'codex',
+              number: 1,
+              name: 'Work',
+              used: 30,
+            ),
+          ],
+        )..switchesAgents = false;
+        final window = _Window(tester, [studio], native: native);
+        await window.openAgent(studio, engine: 'codex', account: 'work');
+        await window.show();
+        expect(window.shown, 'Work 30%');
+        if (native) expect(window.nativeField!['interactive'], isFalse);
+        await window.click();
+        expect(window.modelsOpen, isFalse);
       },
     );
 

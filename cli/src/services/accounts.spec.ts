@@ -343,6 +343,7 @@ describe('the list', () => {
     const answer = await started().ask('accounts_list')
     expect(answer).toEqual({ engines: [{
       engine: 'claude',
+      switchesAgents: true,
       accounts: [
         { id: idOf('claude default'), key: W, number: null, name: null, made: false, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max', state: 'in', inUse: true, limitedUntil: null, usage: [read(10)], agents: [] },
         { id: idOf('work'), key: X, number: 1, name: null, made: true, email: 'grace@example.invalid', organization: 'Example Org', plan: 'pro', state: 'in', inUse: false, limitedUntil: null, usage: [read(40)], agents: [] },
@@ -350,9 +351,17 @@ describe('the list', () => {
       newAgents: idOf('claude default'), left: 0, notHere: [],
     }, {
       engine: 'codex',
+      switchesAgents: true,
       accounts: [{ id: idOf('codex default'), key: null, number: null, name: null, made: false, email: null, organization: null, plan: null, state: 'out', inUse: true, limitedUntil: null, usage: [], agents: [] }],
       newAgents: idOf('codex default'), left: 0, notHere: [],
     }] })
+  })
+
+  // An app offers a Codex switch only on a computer whose list says so: Harness 0.7.85 takes an app's tap on a Codex agent
+  // and copies its conversation, with no writer's lock looked at and no way back (#5982).
+  it("says of each engine that its agents switch here, Codex's too", async () => {
+    const { engines } = await started().ask('accounts_list') as { engines: Json[] }
+    expect(engines.map(({ engine, switchesAgents }) => [engine, switchesAgents])).toEqual([['claude', true], ['codex', true]])
   })
 
   // The apps name System default by this id with no machine id; the core's process has one (#5962).

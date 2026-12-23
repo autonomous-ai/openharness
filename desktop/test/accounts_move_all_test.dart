@@ -29,6 +29,7 @@ class _Daemon extends WsConn {
     this.running = 3,
     this.limited,
     this.engine = 'claude',
+    this.switches = true,
   }) : super(
          wsBaseUrl: 'ws://fixture.invalid',
          autonomousEnv: 'test',
@@ -44,6 +45,9 @@ class _Daemon extends WsConn {
 
   /// The engine whose accounts these are: the other has none.
   final String engine;
+
+  /// Whether its list says its agents switch (#5982): a Harness from before Codex's switch, as 0.7.85, doesn't.
+  final bool switches;
   final int running;
 
   /// Until when Work is at its limit.
@@ -96,6 +100,7 @@ class _Daemon extends WsConn {
       'engines': [
         {
           'engine': engine,
+          if (switches) 'switchesAgents': true,
           'newAgents': inUse,
           'left': moving?['left'] ?? 0,
           'moving': ?moving,
@@ -136,6 +141,7 @@ class _Fixture {
     int running = 3,
     DateTime? limited,
     this.engine = 'claude',
+    bool switches = true,
   }) {
     app = AppNotifier(
       config: AppConfig.dev,
@@ -147,6 +153,7 @@ class _Fixture {
         running: running,
         limited: limited,
         engine: engine,
+        switches: switches,
       ),
     );
     addTearDown(app.dispose);
@@ -363,6 +370,30 @@ void main() {
             ),
             findsOneWidget,
           );
+        },
+      );
+
+      // Harness 0.7.85 names no Codex agent on an account, and its Move all moves none; one that named them would still
+      // copy their conversations (#5982). Its Codex Use asks nothing, as before #5900.
+      testWidgets(
+        'a Codex Move all on a Harness that doesn\'t say its agents switch: Use as before, and no Move all',
+        (tester) async {
+          final f = _Fixture(
+            tester,
+            here: here,
+            engine: 'codex',
+            switches: false,
+          );
+          await f.show();
+          await tester.tap(find.byTooltip('More for Work'));
+          await tester.pumpAndSettle();
+          expect(find.text('Move all agents here'), findsNothing);
+          await tester.tap(find.text('Use'));
+          await tester.pumpAndSettle();
+          expect(find.text(_line), findsNothing);
+          expect(f.asked, [
+            {..._use, 'engine': 'codex'},
+          ]);
         },
       );
 

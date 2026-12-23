@@ -535,31 +535,93 @@ void main() {
       expect(f.asked.last.payload['to'], 'id-to');
     });
 
-    test('a switch with no account to go to is none; one of Codex is sent as Claude Code\'s', () async {
+    test('a switch with no account to go to is none', () async {
       final f = _Fixture()..frame({...choiceState}..remove('to'));
       unawaited(f.controller.answer(f.choice()!, SwitchTap.go));
       expect(f.asked.where((each) => each.type == 'accounts_switch'), isEmpty);
-      f.controller.agentRead(
-        'm',
-        'c',
-        AccountEngine.codex,
-        AgentAccountState.read(choiceState)!,
-      );
-      unawaited(f.controller.answer(f.choice('m', 'c')!, SwitchTap.go));
-      expect(
-        [
-          for (final each in f.asked)
-            if (each.type == 'accounts_switch') each.payload,
-        ],
-        [
-          {
-            'agentId': 'c',
-            'stop': choiceState['stop'],
-            'action': 'switch',
-            'to': choiceState['to'],
-          },
-        ],
-      );
+    });
+
+    // A Codex agent's frame reads its computer's list, which says whether Codex agents switch there (#5982). Where it
+    // doesn't (Harness 0.7.85, which would copy the conversation), a switch is never sent: it says to update Harness there.
+    // Back is sent either way: it is the way out of a refused switch, not an offer.
+    test(
+      'a Codex switch is sent only where its computer says Codex agents switch',
+      () async {
+        for (final says in [true, false]) {
+          final f = _Fixture();
+          f.controller.agentRead(
+            'm',
+            'c',
+            AccountEngine.codex,
+            AgentAccountState.read(choiceState)!,
+          );
+          await f.answerLast('accounts_list', {
+            'engines': [
+              {
+                'engine': 'codex',
+                'accounts': [accountJson('system'), accountJson('id-to')],
+                'newAgents': 'system',
+                if (says) 'switchesAgents': true,
+              },
+            ],
+          });
+          expect(f.controller.switchesAgents('m', AccountEngine.codex), says);
+          List<Json> sent() => [
+            for (final each in f.asked)
+              if (each.type == 'accounts_switch') each.payload,
+          ];
+          unawaited(f.controller.answer(f.choice('m', 'c')!, SwitchTap.go));
+          await pumpEventQueue();
+          expect(sent(), [
+            if (says)
+              {
+                'agentId': 'c',
+                'stop': choiceState['stop'],
+                'action': 'switch',
+                'to': choiceState['to'],
+              },
+          ], reason: '$says');
+          expect(
+            f.choice('m', 'c')!.error,
+            says ? isNull : 'Update Harness on Mac Studio.',
+          );
+          if (says) continue;
+          f.controller.agentRead(
+            'm',
+            'c',
+            AccountEngine.codex,
+            AgentAccountState.read({...choiceState, 'show': 'waiting'})!,
+          );
+          await f.controller.answer(f.choice('m', 'c')!, SwitchTap.now);
+          expect(sent(), isEmpty);
+          expect(f.choice('m', 'c')!.error, 'Update Harness on Mac Studio.');
+          final to = f.controller.of('m').single.accounts.last;
+          expect(await f.controller.switchAgent('m', 'c', to: to), (
+            refused: null,
+            error: 'Update Harness on Mac Studio.',
+          ));
+          expect(sent(), isEmpty);
+          f.controller.agentRead(
+            'm',
+            'c',
+            AccountEngine.codex,
+            AgentAccountState.read({
+              ...choiceState,
+              'show': 'refused',
+              'why': 'lab_refused',
+            })!,
+          );
+          unawaited(f.controller.answer(f.choice('m', 'c')!, SwitchTap.back));
+          await pumpEventQueue();
+          expect(sent().single['action'], 'back');
+        }
+      },
+    );
+
+    test("Claude Code's agents switch on a computer whose list says nothing of it, and before any list", () async {
+      final f = _Fixture();
+      expect(f.controller.switchesAgents('m', AccountEngine.claude), isTrue);
+      expect(f.controller.switchesAgents('m', AccountEngine.codex), isFalse);
     });
 
     test('an offer or a limit that is over follows the new state, with no error', () async {
