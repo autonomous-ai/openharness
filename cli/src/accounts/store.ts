@@ -259,23 +259,29 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const seen = linked.filter((each) => each !== null)
     const isDefault = (each: Seen): boolean => standards.some((own) => own && isOne(own, each))
     defaults[engine] = new Set(seen.filter(isDefault).map((each) => each.home))
-    const marked = new Set(await Promise.all(seen.map(async (each) => await hasMark(each.home) ? each.real : '')))
+    const marks = await Promise.all(seen.map((each) => hasMark(each.home)))
     const reals = [...new Set(seen.filter((each) => !isDefault(each)).map((each) => each.real))]
     // First by the folder itself, so that a path that now leads elsewhere takes no other folder's name with it.
     const known = reals.map((real) => take((folder) => folder.real === real))
     reals.forEach((real, i) => {
       const ways = seen.filter((each) => each.real === real)
       const folder = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path)) ?? newFolder(engine, '')
-      if (!draft.folders.includes(folder)) draft.folders.push(folder)
+      const isNew = !draft.folders.includes(folder)
+      if (isNew) draft.folders.push(folder)
       const way = ways.find((each) => each.home === folder.home) ?? ways[0]
       rekey(folder, profileId(engine, way.path), moves)
       Object.assign(folder, {
         home: way.home, real, linked: true, there: true,
         made: harness !== null && isInside(harness.real, real),
       })
-      if (adding !== undefined && ways.some((each) => each.home === adding)) delete folder.removed
+      const isAsked = adding !== undefined && ways.some((each) => each.home === adding)
+      if (isAsked) delete folder.removed
+      const said = marks.filter((_, at) => seen[at].real === real)
+      // One that can't be told is as it was known, and one just made is being added: taken for an account by that, a login
+      // another one has would be kept in it (#6013).
+      const isMarked = said.includes(true) || !said.includes(false) && (folder.adding ?? (isNew && isAsked))
       // Only one that Harness made says so, and that nobody was ever signed in to.
-      if (folder.made && marked.has(real) && folder.key === null && folder.account === undefined) folder.adding = true
+      if (folder.made && isMarked && folder.key === null && folder.account === undefined) folder.adding = true
       else delete folder.adding
       if (!folder.removed) stand(draft, folder, deps.now())
     })
@@ -629,8 +635,14 @@ async function seenAt(home: string): Promise<Seen | null> {
   }
 }
 
-const hasMark = (home: string): Promise<boolean> =>
-  answered(home, () => stat(join(home, ADDING))).then(() => true, () => false)
+/** Whether the folder [home] has the mark of one that is being added. Null: it can't be told, as its disk doesn't answer, or
+ *  the folder itself went since it was seen. */
+const hasMark = (home: string): Promise<boolean | null> =>
+  answered(home, () => stat(join(home, ADDING)).then(() => true, async (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    await stat(home)
+    return false
+  })).catch(() => null)
 
 /** The folders linked for [engine]. Throws, as for a disk that doesn't answer, while their list can't be read: that says
  *  nothing of what is on it. The other readers take it for an empty one (lib/claudeHomes.ts, lib/codexHomes.ts). */

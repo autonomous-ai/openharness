@@ -61,6 +61,9 @@ const ASK_WAIT_MS = 1_000
 const ASKED_FOR_STOP_MS = 10 * 60_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
+/** How long a new account's login waits, in all, for whose the others not read yet are: the person's sheet waits for it. An
+ *  engine that doesn't answer is given up on after 5 s (lib/engineAccount.ts), one of its accounts after another. */
+const OTHERS_WAIT_MS = 20_000
 /** How long a tool's list does: an agent waits for it at its prompt. */
 const LABELS_WAIT_MS = 5_000
 /** When the dials are told again after they did not hear, twice as long each time, up to the longest. */
@@ -139,17 +142,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
     keep: store.added,
   })
-  // A sign-in into a new account's folder whose login another added account has is not kept: two added accounts of one
-  // login leave a switch between them nowhere to go (#5899). One with System default's login is kept.
   whetherAnothers(async (folder) => {
     await store.look()
     const account = all().find((each) => each.adding && each.home === folder)
     if (!account) return false
     const identity = await identities.read(account, true)
-    if (identity.state !== 'in') return false
-    const twin = store.list(account.engine).some((other) => other.id !== account.id && other.home !== null && !other.adding && whose(other) === identity.key)
-    if (twin) void folders.takeTwin(account.id)
-    return twin
+    return identity.state === 'in' && !await keeps(account, identity.key)
   })
   const exchange = createExchange({
     store, machines, linked, open, now, signedIn: async () => { store.requireRead(); return ENGINES.flatMap(signedIn) },
@@ -287,10 +285,56 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const elsewhere = (engine: AccountEngine) => store.elsewhere().flatMap(({ machineId, accounts }) =>
     accounts.filter((each) => each.engine === engine).map((each) => ({ ...each, machineId })))
 
+  /** Those being taken away as another's login: whatever is read meanwhile, none of them is kept. */
+  const taking = new Set<string>()
+
+  /** Keeps [account], which is being added and is signed in as [key], or has it taken away: two added accounts of one login
+   *  leave a switch between them nowhere to go (#5899). One with System default's login is kept. The one rule for the end of
+   *  its sign-in and for a read with no sign-in under way ([judgedByRead]). One at a time: of two signed in to one login at
+   *  once, the second finds the first. */
+  function keeps(account: Account, key: string): Promise<boolean> {
+    const done = judged.then(() => judge(account, key))
+    judged = done.catch(() => {})
+    return done
+  }
+  let judged: Promise<unknown> = Promise.resolve()
+  async function judge({ id, engine }: Account, key: string): Promise<boolean> {
+    if (taking.has(id)) return false
+    const others = (): Account[] => store.list(engine).filter((other) => other.id !== id && other.home !== null && !other.adding)
+    // Nobody may have read them since the service started, or their engine didn't answer then: asked afresh, as an unknown
+    // stands for up to half an hour (#6013).
+    const unread = others().filter((other) => other.key === null && identityOf(other.id).state === 'unknown')
+    await within(OTHERS_WAIT_MS, Promise.all(unread.map((other) => readNow(other, true))))
+    if (!others().some((other) => whose(other) === key)) {
+      await store.added(id)
+      return true
+    }
+    taking.add(id)
+    void folders.takeTwin(id).catch((error: unknown) => { log(`a login added already not taken away · ${errorKind(error)}`) })
+      .finally(() => { taking.delete(id) })
+    return false
+  }
+
+  /** Who is signed in to [account], which is being added and in which a read found a login. While a sign-in into it runs or
+   *  is asked about, that one's end judges it, and a read says nothing of it (#6013). With none, as after a restart in the
+   *  middle of it, nobody else would. Unknown: it is no account, or not yet. */
+  async function judgedByRead(account: Account): Promise<Identity> {
+    const stands = await door.signInStands(account.id)
+    if (stands === 'running') return { state: 'unknown' }
+    // Afresh: what is known of this folder may be of one that was there before it.
+    const identity = await identities.read(account, true)
+    if (stands === 'done') await store.added(account.id)
+    else if (identity.state === 'in' && !await keeps(account, identity.key)) return { state: 'unknown' }
+    return identity
+  }
+
   /** Who is signed in to [account]'s folder, now known here and in the store. `changed`: the records, for the others. */
   async function whoIs(account: Account, fresh: boolean, failures: Failures): Promise<{ identity: Identity; changed: SharedAccount[] }> {
     const { id } = account
-    const identity = await failures.of('identity not read', identities.read(account, fresh)) ?? { state: 'unknown' }
+    let identity = await failures.of('identity not read', identities.read(account, fresh)) ?? { state: 'unknown' }
+    if (account.adding && identity.state === 'in') {
+      identity = await failures.of('not told whether it is added', judgedByRead(account)) ?? { state: 'unknown' }
+    }
     const before = whose(account), kept = seen.get(id)?.windows ?? []
     // Nobody's, or unknown: the store keeps whose it was, so that the row still shows which account to sign in to.
     if (identity.state !== 'in') {
@@ -298,7 +342,6 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return { identity, changed: [] }
     }
     const { key } = identity
-    if (account.adding) await failures.of('not kept as added', store.added(id))
     seen.set(id, before === key ? { identity, windows: kept, read: seen.get(id)?.read } : { identity, windows: [] })
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
