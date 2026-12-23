@@ -3,15 +3,15 @@
  * waits on, where a fixed time would stop it at whichever step the machine had reached. The tmux first on the daemon's
  * PATH is a script that hands every call to the real one; an armed call is held before the real tmux has it, or after it
  * did its work and before the daemon hears so. A held call whose daemon has gone ends without running: no tmux command of
- * a killed core arrives late. The daemon's own deadline on the call still runs (2 s to keep a pane, 5 s to respawn one).
+ * a killed core arrives late. The daemon's own deadline on the call still runs (2 s to keep a pane, 5 s to respawn or make one).
  */
 import { existsSync, mkdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { until, type IsolatedDaemon } from './daemon.js'
 
 /** What the script looks for in a call: the swap's keep of its pane, asked right before the old engine is stopped, and
- *  its respawn. */
-const CALLS = { keepPane: 'remain-on-exit on', respawn: 'respawn-pane' } as const
+ *  its respawn; and a pane made for an agent, which a start that restores one waits for with its socket already open. */
+const CALLS = { keepPane: 'remain-on-exit on', respawn: 'respawn-pane', createPane: 'new-session' } as const
 
 export class TmuxGate {
   private constructor(private readonly folder: string) {}

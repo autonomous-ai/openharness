@@ -607,16 +607,20 @@ describe('claude: an agent goes on under another account', () => {
     expect(['before the limit', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 1], [1, 1]])
   })
 
-  it('with the limit menu open: it is closed first, by its own "stop and wait"', async () => {
-    const { b, agent } = await pair('claude'), before = await agent.row(), { d } = on!
-    const { stop } = await agent.limit('weekly'), keys = join(d.root, 'question-keys-claude')
-    await until('the limit menu', async () => (await agent.screen()).includes('Stop and wait for limit to reset'), 15_000, 20)
-    rmSync(keys, { force: true })
-    expect(await agent.switched(stop)).toBeUndefined()
-    expect(readFileSync(keys, 'utf8')).toMatch(/^(?:1|Enter)\n/)
-    await runsOn(agent, b, before)
-    expect(agent.said(b, GO_ON)).toBe(1)
-  })
+  // The menu's forms the fake draws (fakeEngine.mjs `!limit`): 2.1.351's, and 2.1.357's for an account out of usage credits, with
+  // the third row #6018's pane had or the one its capture has. Its third row spends or asks for money: never picked (#6018).
+  it.each([['Upgrade your plan', 'upgrade'], ['Switch to usage credits', 'credits'], ['Add funds to continue with usage credits', 'funds']])(
+    'with the limit menu open (%s): it is closed first, by its own "stop and wait", and never by a later row', async (last, form) => {
+      const { b, agent } = await pair('claude'), before = await agent.row(), { d } = on!
+      const keys = join(d.root, 'question-keys-claude'), picks = join(d.root, 'limit-menu-picks')
+      const { stop } = await agent.limit(`weekly ${form}`)
+      await until('the limit menu', async () => (await agent.screen()).includes(last), 15_000, 20)
+      for (const file of [keys, picks]) rmSync(file, { force: true })
+      expect(await agent.switched(stop)).toBeUndefined()
+      expect([readFileSync(keys, 'utf8'), readFileSync(picks, 'utf8')]).toEqual([expect.stringMatching(/^(?:1|Enter)\n/), '1\n'])
+      await runsOn(agent, b, before)
+      expect(agent.said(b, GO_ON)).toBe(1)
+    })
 
   it("with a question of its own in that menu's words: nothing is pressed, and it moves once the person has answered", async () => {
     const { a, b, agent } = await pair('claude'), before = await agent.row(), { d } = on!

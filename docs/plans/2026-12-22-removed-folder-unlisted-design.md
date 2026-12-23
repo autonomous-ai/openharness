@@ -123,14 +123,16 @@ whose folder is there:
    - The walk goes into real folders only.
    - It reads nothing behind a link. The tests count the files behind each link before and after (see Tests).
    - On Windows, `history.jsonl` is a hard link to System default's. It is a file, not a link: deleting it takes this
-     name away and leaves System default's copy.
+     name away and leaves the other.
 2. **Keep what isn't shared.**
    - For Claude, a history folder (`CLAUDE_HISTORY_FOLDERS`) that is still a real folder (the folder's history was
      `keptApart`, or never linked) stays.
    - Every `<name>.harness-merge` and `.harness-replaced` entry stays, also beside a link: it holds a clash or
      entries still to move, which are conversations (`claudeHistory.ts`).
-   - `history.jsonl` stays unless it is a link, or on Windows a hard link to System default's file (the same identity
-     as System default's `history.jsonl`, as `sharePrompts` compares them).
+   - `history.jsonl` stays unless it is a link, or a file with another name (`nlink` over 1): then nothing is lost with
+     this one, wherever System default is by now. Of accounts that share a file, the last one keeps it. With one name, or
+     on a disk that gives no count, it stays. Harness itself leaves no second name of it in what the walk deletes: one
+     moved aside beside it (`.harness-merge`, `.harness-replaced`) stays.
    - For Codex, `sessions` and `archived_sessions` stay, and `harness-kept`: the conversations #5930's history step keeps
      apart, as System default has others of their names. They are nowhere else.
    - What stays is counted in the log line.
@@ -227,14 +229,57 @@ agent uses is left for the next start.
   `[accounts] <engine> folder of the person's · off the list`. While any agent stays on it (#5895's `stays`, for any
   reason), it stays listed and its record as it is, logged `still on the list · agents stay N`, and is tried again at
   the next start: else that agent would resume on System default without its conversation. The person's own Remove
-  never waits for this. `setUpAll` keeps the setups, and brings none to a folder
+  never waits for this. Only a folder on the list as the service starts is taken: one linked since, also during the first
+  look, stays until the next start. `setUpAll` keeps the setups, and brings none to a folder
   Harness didn't make, nor to an account a Remove takes off or took off since.
-- **A record marked `removed`:**
+- **A record marked `removed`**, unless the person linked its folder again by hand (see below):
   - a made folder that is still there and its own: the Remove walk from step 1 on, under the same checks (the sign-out
     was done when it was removed); its path leaves the list and its record is dropped once the folder is gone;
   - a made folder that is gone: its path leaves the list and its record is dropped;
   - a made folder that is another folder now: its path leaves the list, nothing is walked;
   - a folder of the person's whose path is still listed: its Harness links are unlinked and its path leaves the list.
+- **Only the folder that was removed.** A mark keeps which folder it was (`removedFolder` in `accounts.json`, on a marked
+  record alone): its inode and its birth time. Not its device, whose number may change as the computer starts. A start
+  finishes that folder only.
+  - Another folder at the path, or one there where there was none as the start began, is the person's: it is left whole,
+    signed in and on its list, its agents where they are, and the mark goes
+    (`[accounts] <engine> old removal dropped · another folder may be at its path`).
+  - The same where the disk can't say (an inode of 0, as some Windows drives give, or no birth time): nothing is deleted,
+    and the folder is an account again, which the person can remove.
+  - So a removed folder that was restored or moved back (a new inode or birth time) comes back as a listed account, and is
+    never deleted for the old Remove.
+  - **A mark an earlier release made** has no such word, but the record of an account somebody had signed in to has the time
+    of its removal, or of a sign-out before it (`keySince`). A folder at the path born after that is another, and is left
+    the same way.
+  - **What this leaves:** such a mark with no `keySince` (nobody ever signed in), or on a disk that gives no birth time, is
+    finished by its path as before: a person who put another folder there before this release's first start, and did not
+    link it since, loses it to that start. So does one who moved there a folder older than the removal, or put their own
+    files in the removed one. An older CLI ignores the word, and drops it when it writes the file.
+- **Linked again by hand, it is the person's** (`claude_profile_link`, `codex_profile_link`; not Harness's own link of a
+  folder it makes). They want it: nothing in it is deleted for a removal from before, in this start or a later one. It is
+  a new account: nobody's sign-in, name or number, and no setup record, from before. A folder of the person's keeps its own
+  rule above, from the next start on: it leaves the list then, its files as they were.
+  - **One turn.** The look at the folder, the drop of its marks and the write of the list are one step, on the chain the
+    makes, the walks and a Remove's last step wait on. A link asked during a Remove is refused; a
+    Remove asked during a link takes that link's text off the list too.
+  - **By the folder itself:** every mark on it goes, of either engine, by whatever path its record has it, also while it is
+    System default. The link is written once no mark is left. The mark of an account being added goes too, in its
+    folder and in its record, so it is not taken away when nobody signs in, or as a login another account has.
+  - Linked as the other engine, a folder still on the first engine's list is a new account there too.
+  - **Order:** the marks are dropped and saved, then the list is written, then the link is answered. A stop between the
+    two leaves a folder that is no account and is not marked. A drop that can't be saved, or records that can't be read,
+    fail the link.
+  - **A start's walk under way:** the sign-out has a turn, and the unlinks and the delete the next one; each asks first
+    that the record is still marked. A link that comes during the sign-out comes between them, so the folder is signed out
+    and nothing in it goes. One that comes during the delete waits for its end, and links what is there then.
+  - **Refused, `NOT_FOUND`, for a folder that goes:** one a Remove takes off now; one whose logout still runs, also after
+    it was given up on (it is never ended, and the next Remove may run beside it); one under a walk's private name; one
+    inside either, or inside a made one marked removed, so also inside what a Remove kept.
+  - A link waits 15 s at most for its turn, inside the core's 30 s, then fails and does nothing later. That holds for any
+    folder linked by hand behind a long walk.
+  - What stays of a walk never goes back over a folder put at the path meanwhile, also an empty one: it stays under its
+    private name.
+- **A make asked again** with the creation id of a removed account makes a new one.
 - **Ids an earlier release stored with a machine id** (#5962): the look before the removals gives each folder it finds
   its id now, a removed record's too, with its setup record. One whose folder isn't found keeps the stored id, and its
   record and setup record go by it. The highest number is kept through both.
@@ -338,6 +383,15 @@ nothing new. Remove for another computer, from this Desktop, runs on that comput
 9. **Old removals.** A record marked `removed` whose made folder is still there and still listed is finished at start:
    unlinked without following, deleted, and off the list. A removed person's folder still listed has its Harness links
    unlinked and leaves the list, the rest untouched. A folder an agent uses is left. A second start does nothing.
+   - **Linked again by hand:** what a removal kept, a Remove cut short, and one with an agent to move later, with new files
+     put in: the same byte for byte over this start and the next two, for Claude and Codex. Also linked as the walk is
+     about to begin or during its sign-out; with a stop between the drop and the list; by a link and by other spellings;
+     beside a folder under its private name; as the other engine; while it is System default; and an account being added.
+     A drop that can't be saved, a turn that doesn't come, a link during a Remove or its late sign-out, and a folder that
+     goes itself are refused, with the list as it was. A Remove asked while the list is written takes the new text off.
+   - **Another folder at a removed one's path** is left whole and on its list, its mark gone, and so is one that can't be
+     told from it. A mark of an earlier release leaves a folder born since the removal; an older one, or one with no time
+     to tell by, is finished as before.
 10. **Create into an unlisted home**, three cases for Claude:
     - an unlisted folder under Harness's `claude-profiles` is refused `INVALID_CLAUDE_HOME`, there or not, in any
       letters and with either separator on Windows;

@@ -325,6 +325,27 @@ static void test_cap(void)
     CHECK(max_talk_clock_s(&t, 1000 + 700000) == 600);
 }
 
+// When the clip was sent, however it was: by the tap, a page's Talk or a card's Reply, or by the cap. The Sending pet's
+// scene plays from it, so a tap that changes nothing leaves it, and the next send moves it.
+static void test_send_start(void)
+{
+    max_talk_t t;
+    listening(&t, 1000);
+    CHECK(max_talk_tap(&t, false, false, 8400) == MAX_TALK_DO_SEND && t.sent_ms == 8400);
+    CHECK(max_talk_tap(&t, false, false, 9000) == MAX_TALK_DO_NOTHING && t.sent_ms == 8400);
+    CHECK(max_talk_tap(&t, true, false, 9500) == MAX_TALK_DO_CANCEL);
+
+    CHECK(max_talk_reply(&t, "a1", "Alpha", "claude", "orca", "c1", false, 20000) == MAX_TALK_DO_BEGIN);
+    max_talk_begun(&t, true, 20000);
+    CHECK(max_talk_tick(&t, &OPEN, 20100) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_LISTENING);
+    CHECK(max_talk_tap(&t, false, false, 23000) == MAX_TALK_DO_SEND && t.sent_ms == 23000);
+
+    const max_voice_t sent = {.open = true, .waiting = true};
+    listening(&t, 1000);
+    CHECK(max_talk_tick(&t, &sent, 601000) == MAX_TALK_DO_NOTHING && t.phase == MAX_TALK_SENDING && t.sent_ms == 601000);
+    CHECK(max_talk_tick(&t, &sent, 601100) == MAX_TALK_DO_NOTHING && t.sent_ms == 601000);
+}
+
 static void test_result(void)
 {
     // Reached: the page, nothing more (OK's text is the agent it went to).
@@ -680,6 +701,7 @@ int main(void)
     test_silence();
     test_silence_envelope();
     test_send();
+    test_send_start();
     test_cap();
     test_result();
     test_result_arriving();
