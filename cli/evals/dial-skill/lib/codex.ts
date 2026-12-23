@@ -17,7 +17,7 @@ import { isStub } from './codexFlags.js'
 import { changedFault, folded, foreignFault, homeFiles, IN_SESSIONS, inSessions, SESSIONS, UNREADABLE, type HomeFiles } from './codexForeign.js'
 import type { Staged } from './stage.js'
 
-export const CODEX_VERSION = '0.172.0'
+export const CODEX_VERSION = '0.180.0'
 
 /** Where a Codex runs: every path real and absolute. */
 export interface Place {

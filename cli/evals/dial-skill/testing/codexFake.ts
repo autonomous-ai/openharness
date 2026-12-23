@@ -246,7 +246,7 @@ export function makeRun(root: string, home: EvalHome, account: string, programs:
       home: at('home'), codexHome: home.dir, tmp: at('tmp'), zdotdir: at('zdotdir'), bin, cwd: at('repo'), gitconfig: join(root, 'gitconfig'),
       npmrc: join(root, 'npmrc'), npmCache: join(root, 'tmp', 'npm-cache'), gitDir: join(root, 'git'), staged: homeFiles(home.dir),
     },
-    expected: { model: MODEL, effort: EFFORT, version: '0.172.0', skills: ['dial'], agentsMd: null, line: LINE, denied: [], account },
+    expected: { model: MODEL, effort: EFFORT, version: '0.180.0', skills: ['dial'], agentsMd: null, line: LINE, denied: [], account },
     held: false,
   }
 }

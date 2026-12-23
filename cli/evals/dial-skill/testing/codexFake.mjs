@@ -193,7 +193,7 @@ class Run {
     if (!existsSync(join(this.home, 'installation_id'))) writeFileSync(join(this.home, 'installation_id'), randomUUID())
     const instructions = this.t.instructions ?? 'You are a coding agent.'
     const tools = this.t.tools ?? plan.tools
-    if (first) this.#add('session_meta', { id: this.thread, cli_version: this.t.version ?? plan.version ?? '0.172.0', base_instructions: { text: instructions } })
+    if (first) this.#add('session_meta', { id: this.thread, cli_version: this.t.version ?? plan.version ?? '0.180.0', base_instructions: { text: instructions } })
     // A resumed turn gives its own again, where the plan has one for it.
     else if (this.t.instructions) this.#add('session_meta', { id: this.thread, base_instructions: { text: instructions } })
     this.#event('task_started', {})
@@ -311,7 +311,7 @@ class Run {
     const failed = this.t.limit ? "You've hit your usage limit. Try again later." : this.t.rejected ? 'Your access token could not be refreshed. Please sign in again.' : this.t.failed
     const text = this.t.text ?? 'Done.'
     if (failed) {
-      // Its rollout has an end as a whole turn's has (codex-rs/core/src/tasks at rust-v0.172.0).
+      // Its rollout has an end as a whole turn's has (codex-rs/core/src/tasks at rust-v0.180.0).
       this.#event('task_complete', { last_agent_message: null })
       this.say({ type: 'turn.failed', error: { message: failed } })
     } else {
@@ -333,6 +333,6 @@ class Run {
   }
 }
 
-if (args[0] === '--version') console.log(`codex-cli ${plan.version ?? '0.172.0'}`)
+if (args[0] === '--version') console.log(`codex-cli ${plan.version ?? '0.180.0'}`)
 else if (args[0] === 'exec') await exec()
 else if (args[0] === 'beside') await beside(args[1], args[2])
