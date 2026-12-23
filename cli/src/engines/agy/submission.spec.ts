@@ -1,0 +1,188 @@
+/**
+ * What agy's code says of a message Harness typed: which key comes after its Enter, and whether its box still holds it. Read
+ * off real screens of 1.6.3 (`__fixtures__/`); `screen` makes the ones that were not captured.
+ */
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import { AGY_SUBMISSION } from './contract.js'
+import { agyBox } from './pane.js'
+import { agySubmission, submission } from './submission.js'
+
+const fixture = (name: string): string => {
+  const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
+  return readFileSync(new URL(`./__fixtures__/${what}-1.6.3-${size}.txt`, import.meta.url), 'utf8')
+}
+const plain = (line: string) => line.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd()
+/** The capture [name] with the rows of its queue, or of its box, written over, and the box's rules drawn [columns] wide. */
+const screen = (name: string, { queue, box, columns }: { queue?: string[]; box?: string[]; columns?: number }): string => {
+  const rows = fixture(name).split('\n')
+  const isRule = (row: string) => /^─{8,}$/.test(plain(row))
+  const bottom = rows.findLastIndex(isRule)
+  const top = rows.findLastIndex((row, index) => index < bottom && isRule(row))
+  expect(top).toBeGreaterThan(0)
+  if (columns) rows[top] = rows[bottom] = '─'.repeat(columns)
+  if (box) rows.splice(top + 1, bottom - top - 1, ...box)
+  if (queue) {
+    const last = rows.findLastIndex((row, index) => index < top && plain(row).startsWith('▸ '))
+    expect(last).toBe(top - 1)
+    const first = rows.slice(0, top).findLastIndex((row) => !plain(row).startsWith('▸ ')) + 1
+    rows.splice(first, top - first, ...queue)
+  }
+  return rows.join('\n')
+}
+const KEY = '(alt+m to send immediately)'
+const lines = (first: string, count: number) => [first, ...Array.from({ length: count - 1 }, (_, index) => `line ${index + 2}`)].join('\n')
+
+const SHORT = 'wait for the deploy'
+const LINES = lines('line 1 of a long message with words to fill it', 31)
+const WIDE = `one long row ${Array.from({ length: 200 }, (_, index) => `word${index}`).join(' ')}`
+const TEAMMATE = '[m1abc from Teammate-ab12 · Claude Code]\nthe build is green'
+const WRAPPED = 'half a thought that is long enough to wrap onto a second row of this narrow pane, and a third one'
+
+/** Screens whose queue is one row, the message typed. */
+const OURS: [what: string, capture: string, text: string][] = [
+  ['its row whole', fixture('working-queued-110x32'), 'Note typed what is this?'],
+  ['its row whole, the message ending in newlines the paste leaves out', fixture('working-queued-110x32'), 'Note typed what is this?\n\n'],
+  ['its row cut inside its words', fixture('working-queued-42x21'), SHORT],
+  ['a longer message cut', fixture('working-queued-long-42x21'), 'then run the whole suite again and tell me what fails'],
+  ['several lines, the first one shown', screen('working-two-queued-110x40', { queue: [`▸ one small note about the work at hand and.... ${KEY}`] }),
+    'one small note about the work at hand and.\nmore of it'],
+  ['31 lines', fixture('working-queued-lines-110x34'), LINES],
+  ['31 lines, the first one cut', fixture('working-queued-lines-42x24'), LINES],
+  ['one long row', fixture('working-queued-wide-110x34'), WIDE],
+  ['a teammate\'s two lines', fixture('working-queued-two-110x34'), TEAMMATE],
+  ['its own words ending in dots', screen('working-queued-110x32', { queue: [`▸ hold on... ${KEY}`] }), 'hold on...'],
+  ['one short word, whole', screen('working-queued-110x32', { queue: [`▸ ok ${KEY}`] }), 'ok'],
+  // A wide character takes two columns, so the cut ends one short of the pane's edge.
+  ['wide characters cut', screen('working-queued-42x21', { queue: [`▸ 请等待部... ${KEY}`] }), '请等待部署完成再继续'],
+]
+
+describe('the key after a message\'s Enter', () => {
+  const mac = agySubmission({ platform: 'darwin' })
+  const windows = agySubmission({ platform: 'win32' })
+
+  it.each(OURS)('%s: Alt+M', (_, capture, text) => {
+    expect(mac.nextKey!(capture, text)).toBe('alt-m')
+  })
+
+  it.each(OURS)('%s: never Alt+M on Windows', (_, capture, text) => {
+    expect(windows.nextKey!(capture, text)).toBeNull()
+  })
+
+  const row = (text: string, name = 'working-queued-110x32') => screen(name, { queue: [`▸ ${text} ${KEY}`] })
+  it.each<[string, string, string]>([
+    // Another's row, which looks like ours.
+    ['a row that is not ours', fixture('working-queued-110x32'), SHORT],
+    ['a person\'s draft in front of ours', row(`and then ${SHORT}`), SHORT],
+    ['more typed behind ours', row(`${SHORT} please`), SHORT],
+    ['a whole row that ours only starts with', row('wait for'), SHORT],
+    ['a whole row that is only the first line of ours', row(SHORT), `${SHORT}\nand tell me`],
+    ['the first line of another, room left on its row for more of ours', row('please fix the build...'), 'please fix the build of the app'],
+    ['the first line of another, ours of several lines', row('please fix...'), 'please fix the build\nand the tests'],
+    ['31 lines, the first one another', fixture('working-queued-lines-110x34'), lines('line 1 of another message', 31)],
+    ['31 lines, the first one cut and another', fixture('working-queued-lines-42x24'), lines('line 10', 31)],
+    ['one long row, another', fixture('working-queued-wide-110x34'), WIDE.replace('word7', 'word')],
+    ['a teammate\'s, another\'s id', fixture('working-queued-two-110x34'), TEAMMATE.replace('m1abc', 'm2abc')],
+    // Too little of a row to say whose it is.
+    ['a row cut to nothing', row('...'), SHORT],
+    ['a row cut to nothing, ours only dots', row('...'), '...'],
+    ['a row cut to a few letters', screen('working-queued-42x21', { columns: 40, queue: [`▸ please ... ${KEY}`] }), 'please fix the build'],
+    ['an empty row', row(''), SHORT],
+    ['an empty row, ours only spaces', row(''), '   '],
+    ['a message of nothing', fixture('working-queued-110x32'), ''],
+    // agy's label of a folded paste, never seen in its queue.
+    ['a folded label for a row', row('[Pasted text #1 +31 lines]'), LINES],
+    // The key it can't be told, or is another.
+    ['no key named', fixture('working-queued-30x18'), SHORT],
+    ['another key named', screen('working-queued-110x32', { queue: [`▸ ${SHORT} (ctrl+alt+shift+f12 to send immediately)`] }), SHORT],
+    // Not alone in the queue: the key would send the other's too.
+    ['the person\'s message first', screen('working-two-queued-110x40', { queue: ['▸ mine', `▸ ${SHORT} ${KEY}`] }), SHORT],
+    ['two rows both as ours', fixture('working-two-queued-110x40'), 'one small note about the work at hand and.\nmore of it'],
+    ['a row of a shape not known behind ours', screen('working-queued-110x32', { queue: [`▸ ${SHORT} ${KEY}`, '  more'] }), SHORT],
+    // Nothing of ours waits.
+    ['sent already, its row still there', fixture('working-sent-now-42x21'), 'then run the whole suite again and tell me what fails'],
+    ['read already', fixture('working-sent-now-110x40'), 'Note now first\nsecond line'],
+    ['no queue', fixture('working-tool-110x32'), SHORT],
+    ['idle', fixture('idle-first-110x32'), SHORT],
+    ['idle, a message of nothing', fixture('idle-first-110x32'), ''],
+    // The box holds something: ours before agy took its Enter, or the person's. The key was measured with an empty box alone.
+    ['ours queued, something typed since', screen('working-queued-110x32', { box: ['> also'] }), 'Note typed what is this?'],
+    ['ours queued, the same still in the box', screen('working-queued-110x32', { box: ['> Note typed what is this?'] }), 'Note typed what is this?'],
+    ['ours in the box, idle', fixture('draft-wrapped-60x24'), WRAPPED],
+    ['ours in the box, working', fixture('working-draft-60x24'), 'typed while it works'],
+    ['a folded label in the box', fixture('working-draft-long-110x40'), LINES],
+    // No box of agy's.
+    ['a question', fixture('question-110x32'), SHORT],
+    ['a permission', fixture('permission-110x32'), SHORT],
+    ['the trust question', fixture('trust-110x32'), SHORT],
+    ['shell mode', fixture('shell-draft-110x52'), 'ls -la'],
+    ['agy gone', fixture('ended-killed-90x26'), SHORT],
+    ['an empty capture', '', SHORT],
+  ])('%s: none', (_, capture, text) => {
+    expect(mac.nextKey!(capture, text)).toBeNull()
+    expect(windows.nextKey!(capture, text)).toBeNull()
+  })
+
+  it('shell mode\'s own words are never taken for ours', () => {
+    const shell = screen('draft-42x18', { box: [`! ${SHORT}`] })
+    expect(mac.nextKey!(shell, SHORT)).toBeNull()
+    expect(submission.read(shell, SHORT).box).toBe('unreadable')
+  })
+
+  it('answers for this computer unless told another', () => {
+    const [, capture, text] = OURS[0]
+    expect(submission.nextKey!(capture, text)).toBe(process.platform === 'win32' ? null : 'alt-m')
+  })
+})
+
+describe('what agy\'s box holds of a message', () => {
+  const OWN = { box: 'own', draft: true, nativeDraft: 'pending', composer: true }
+  const MAYBE = { box: 'maybe', draft: false, nativeDraft: 'unreadable', composer: true }
+  const EMPTY = { box: 'empty', draft: false, nativeDraft: 'clear', composer: true }
+  const OTHER = { box: 'other', draft: false, nativeDraft: 'clear', composer: true }
+  const UNREADABLE = { box: 'unreadable', draft: false, nativeDraft: 'unreadable', composer: false }
+  const label = (text: string) => screen('draft-long-110x40', { box: [`> [Pasted text #2 ${text}]`] })
+
+  it.each<[string, string, string, object]>([
+    ['exactly it', fixture('working-draft-60x24'), 'typed while it works', OWN],
+    ['exactly it, wrapped', fixture('draft-wrapped-60x24'), `${WRAPPED}\n`, OWN],
+    ['a folded paste of as many lines', fixture('draft-long-110x40'), LINES, MAYBE],
+    ['the same in a turn', fixture('working-draft-long-110x40'), `${LINES}\n`, MAYBE],
+    ['a folded paste of nine lines', fixture('draft-nine-rows-80x12'), lines('line 1', 9), MAYBE],
+    ['a folded paste of other lines', fixture('draft-long-110x40'), lines('line 1', 30), OTHER],
+    ['a folded row of as many characters', label('1188 chars'), 'a'.repeat(1188), MAYBE],
+    ['a folded row of other characters', label('1188 chars'), 'a'.repeat(1187), OTHER],
+    // Which of the two agy counts was not measured: only plain letters were, where they are the same.
+    ['a folded row, its characters counted', label('1000 chars'), 'ế'.repeat(1000), MAYBE],
+    ['a folded row, its bytes counted', label('3000 chars'), 'ế'.repeat(1000), MAYBE],
+    ['a folded paste with words behind it', screen('draft-long-110x40', { box: ['> [Pasted text #1 +31 lines] also'] }), LINES, OTHER],
+    ['two rows of it, the box scrolled', screen('draft-42x18', { box: ['> line 2', '  line 3'] }), lines('line 1', 9), MAYBE],
+    ['two rows, not of it', fixture('draft-two-lines-110x32'), SHORT, OTHER],
+    ['it with more typed behind', screen('draft-42x18', { box: [`> ${SHORT} also`] }), SHORT, OTHER],
+    ['it with more typed before', screen('draft-42x18', { box: [`> also ${SHORT}`] }), SHORT, OTHER],
+    ['one row of it', screen('draft-42x18', { box: ['> line 2'] }), lines('line 1', 9), OTHER],
+    ['another\'s words', fixture('draft-42x18'), SHORT, OTHER],
+    ['another\'s words, against nothing', fixture('draft-42x18'), '', OTHER],
+    ['nothing', fixture('idle-first-110x32'), SHORT, EMPTY],
+    ['nothing, against nothing', fixture('idle-first-110x32'), '', EMPTY],
+    ['nothing, it is queued', fixture('working-queued-110x32'), 'Note typed what is this?', EMPTY],
+    ['no box, a question', fixture('question-110x32'), SHORT, UNREADABLE],
+  ])('%s', (_, capture, prompt, reading) => {
+    expect(submission.read(capture, prompt)).toEqual(reading)
+  })
+
+  it('a turn\'s prompt is the whole of what agy recorded', () => {
+    expect(submission.echo('a\nb')).toEqual({ start: 0, end: 3 })
+  })
+})
+
+it('agy takes typing in a turn, and names the key after an Enter', () => {
+  expect(AGY_SUBMISSION).toEqual({ typesWhileBusy: true, verifyMs: 8_000, busyInput: { mode: 'native_input' }, keyAfterEnter: true })
+  expect(submission.policy).toBe(AGY_SUBMISSION)
+})
+
+it('a screen made here is one agy\'s reader reads as drawn', () => {
+  expect(agyBox(screen('working-queued-42x21', { columns: 40, queue: [`▸ please ... ${KEY}`] })))
+    .toEqual({ text: '', queue: [{ text: 'please ...', key: 'alt+m' }] })
+  expect(agyBox(screen('working-queued-110x32', { queue: [`▸ ${SHORT} ${KEY}`, '  more'] }))?.queue).toHaveLength(2)
+})
