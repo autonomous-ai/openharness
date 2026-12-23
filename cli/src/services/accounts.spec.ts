@@ -1260,7 +1260,48 @@ describe('an account', () => {
         })
       })
 
-      it("is refused by the login the other is known by, though it can't be read now: its engine is not asked", async () => {
+      // What was last read of the other may be over: only what it is now has the new one refused (#6033).
+      it.each<[string, Identity, Identity, boolean, [string, boolean][]]>([
+        ['signed out since', signedIn(X), { state: 'out' }, false, [['1', true], ['work', true]]],
+        ["somebody else's since", signedIn(X), signedIn(Y), false, [['1', true], ['work', true]]],
+        ['not told now', signedIn(X), { state: 'unknown' }, true, [['1', true], ['work', true]]],
+        ["somebody else's as last read", signedIn(Y), signedIn(Y), false, [['1', true]]],
+      ])('is told by the other as it is now, %s, each engine asked once at most', async (_, was, is, refused, reads) => {
+        const endSignIn = vi.fn(async () => {}), service = started(notSignedOut(endSignIn))
+        people.work = was
+        await list(service)
+        const { id, home: folder } = await adds(service), file = join(folder!, 'session.jsonl')
+        writeFileSync(file, 'kept')
+        people = { 1: signedIn(X), work: is }
+        asked = []
+        expect(await isRefused(folder!)).toBe(refused)
+        expect(asked).toEqual(reads)
+        if (refused) return
+        stands = 'done'
+        expect(rows(await list(service), 'id', 'state')).toContainEqual([id, 'in'])
+        expect([readFileSync(file, 'utf8'), endSignIn.mock.calls]).toEqual(['kept', []])
+      })
+
+      it('waits 20 s for the other to say so, then goes by what was last read of it', async () => {
+        let isAsked = false
+        const service = started({ identities: { read: (account, fresh) => {
+          if (nameOf(account) !== 'work' || !fresh) return Promise.resolve(people[nameOf(account)] ?? { state: 'out' })
+          isAsked = true
+          return new Promise(() => {})
+        } } })
+        await list(service)
+        const { folder } = await twin(service), answers: boolean[] = []
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        void isRefused(folder).then((answer) => { answers.push(answer) })
+        while (!isAsked && !answers.length) await loopTurn()
+        await vi.advanceTimersByTimeAsync(19_999)
+        expect(answers).toEqual([])
+        await vi.advanceTimersByTimeAsync(1)
+        while (!answers.length) await loopTurn()
+        expect(answers).toEqual([true])
+      })
+
+      it("is refused by the login the other is known by, though it can't be read now: its engine is asked once", async () => {
         const service = started()
         await list(service)
         people.work = { state: 'unknown' }
@@ -1268,7 +1309,7 @@ describe('an account', () => {
         const { folder } = await twin(service)
         asked = []
         expect(await isRefused(folder)).toBe(true)
-        expect(asked).toEqual([['1', true]])
+        expect(asked).toEqual([['1', true], ['work', true]])
       })
 
       // The Desktop lists after each add, so that each is read as signed out before either is signed in to.
