@@ -884,9 +884,14 @@ export class SessionInputController {
   private settle(state: InputState, outcome: MessageOutcome, words?: string, wentIn = false): void {
     const receipt = state.awaitingReceipt
     state.awaitingReceipt = undefined
-    if (wentIn && !state.ambiguousDispatch && COMMAND.test(state.awaitingContent ?? '')) receipt?.became?.('sent')
+    if (this.commandSent(state, wentIn)) receipt?.became?.('sent')
     else if (outcome === 'not_submitted' || outcome === 'runtime_gone' || (outcome === 'taken' && state.ambiguousDispatch)) receipt?.became?.('unknown', NOT_CONFIRMED)
     receipt?.(outcome, words)
+  }
+
+  /** Whether the message awaited is a slash command that was sent ([settle]). */
+  private commandSent(state: InputState, wentIn: boolean): boolean {
+    return wentIn && !state.ambiguousDispatch && COMMAND.test(state.awaitingContent ?? '')
   }
 
   /**
@@ -2253,15 +2258,17 @@ export class SessionInputController {
     if (agentId && state.awaitingContent !== null) this.deps.left?.keep(agentId, state.awaitingContent)
   }
 
-  /** [wentIn] as [settle] takes it. */
+  /** [wentIn] as [settle] takes it. A slash command that was sent is in no box, and what it opened is what the person asked
+   *  for: called unsure, they would send it again, into that. */
   private failAmbiguousSubmission(sessionId: string, state: InputState, wentIn = false): void {
-    this.keepGivenUp(sessionId, state)
+    const sent = this.commandSent(state, wentIn)
+    if (!sent) this.keepGivenUp(sessionId, state)
     this.finishDelivery(sessionId, state, 'unknown', 'dispatch_ambiguous')
     this.settle(state, 'ambiguous', NOT_CONFIRMED, wentIn)
     state.awaitingFingerprint = null
     state.awaitingContent = null
     state.ambiguousDispatch = false
-    this.deps.onError(sessionId, NOT_CONFIRMED)
+    if (!sent) this.deps.onError(sessionId, NOT_CONFIRMED)
   }
 
   private drainOne(sessionId: string, state: InputState): void {
