@@ -539,12 +539,12 @@ describe('the probe', () => {
 
   // A run of Codex alone says what they are (codexProbe.real.spec.ts, and the server with a login): here, that none is changed unseen.
   it('holds the stock that was measured, and no other', () => {
+    // 0.172.0's with a login: a login's probe of 0.180.0 runs, and its row is what a re-pin takes.
     expect(OWN).toEqual({
       instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
     })
-    expect(STUB_STOCK).toEqual({
-      instructions: 'aa47d2dee261594c4944241b646088730d74d87afa4da8d2da0554540a5e7623', tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
-    })
+    // 0.180.0's on a stub is not measured: a stub's probe says so, and its row is what a re-pin takes.
+    expect(STUB_STOCK).toBeNull()
   })
 
   describe('the stock it holds, by the runner', () => {
@@ -552,9 +552,9 @@ describe('the probe', () => {
     const [stubSha, loginSha, toolsSha] = [...seen.measured.values()]
     const gives = (instructions: string): void => edit({ swap: [[INSTRUCTIONS, instructions]], add: [toolsLine(JSON.parse(tools))] })
 
-    it('with no login, what 0.172.0 gives on a stub passes', async () => {
+    it('with no login, what a stub gives is compared with nothing until it is pinned, and the row has it', async () => {
       gives(onStub)
-      expect(await rowOf({ stock: 'own' })).toMatchObject({ failure: null, stub: true, base_instructions_sha256: stubSha, tools_sha256: toolsSha })
+      expect(await rowOf({ stock: 'own' })).toMatchObject({ failure: 'stock unknown', stub: true, base_instructions_sha256: stubSha, tools_sha256: toolsSha })
     })
 
     it('with a login, what the server gives a login passes, and what a stub gives stops it', async () => {
@@ -565,8 +565,8 @@ describe('the probe', () => {
     })
   })
 
-  it('compares with the stock the code holds, and the fake is not 0.172.0', async () => {
-    expect(await rowOf({ stock: 'own' })).toMatchObject({ failure: 'base instructions' })
+  it('compares with the stock the code holds, and the fake is not what was measured', async () => {
+    expect(await rowOf({ login: true, stock: 'own' })).toMatchObject({ failure: 'base instructions' })
   })
 
   it.each<Partial<Stock>>([{ instructions: TOOLS_SHA }, { tools: INSTRUCTIONS_SHA }])('each hash is compared with its own: %j', async (other) => {
