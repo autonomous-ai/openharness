@@ -39,15 +39,27 @@ describe.each(['0.175.0', '0.180.0'])('Codex %s, as its Stop reads it', (version
 // earlier turn's left running as well, and its Stop leaves the count as it was.
 describe.each(['0.175.0', '0.180.0'])('Codex %s, the commands its Stop leaves running', (version) => {
   it.each([
-    ['working-command', { background: 1, ownCommand: true }],
-    ['working-command-earlier-left', { background: 2 }],
+    ['working-command', { background: 1, commandRunning: true }],
+    ['working-command-earlier-left', { background: 2, commandRunning: true }],
     ['interrupted-command-left', { background: 1 }],
     ['interrupted-earlier-left', { background: 2 }],
-    ['words-in-box-working', { background: 1, ownCommand: true }],
-    ['message-waiting', { background: 1, ownCommand: true }],
+    ['words-in-box-working', { background: 1, commandRunning: true }],
+    ['message-waiting', { background: 1, commandRunning: true }],
     ['working-answer', {}], ['idle', {}], ['approval', {}], ['question', {}],
   ] as const)('%s', (name, left) => {
     const r = screen.inspect(readFileSync(new URL(`./__fixtures__/stop-${name}-${version}-80x24.txt`, import.meta.url), 'utf8'))
-    expect({ background: r.background, ownCommand: r.ownCommand }).toEqual({ background: undefined, ownCommand: undefined, ...left })
+    expect({ background: r.background, commandRunning: r.commandRunning }).toEqual({ background: undefined, commandRunning: undefined, ...left })
+  })
+})
+
+// Codex's own words saying "Running" are no command of the turn's: read as one, a Stop would type /stop and end an earlier
+// turn's command too.
+describe.each(['0.175.0', '0.180.0'])('Codex %s, its words that say Running', (version) => {
+  it('reads no command running from a message of Codex that says it runs something', () => {
+    const working = readFileSync(new URL(`./__fixtures__/stop-working-command-${version}-80x24.txt`, import.meta.url), 'utf8')
+    const said = working.split('\n').map((line) => /Running\x1b\[0m/.test(line) ? '\x1b[2m• \x1b[0mRunning the tests now.' : line).join('\n')
+    expect(said).not.toBe(working)
+    expect(screen.inspect(said).commandRunning).toBeUndefined()
+    expect(screen.inspect(said).background).toBe(1)
   })
 })

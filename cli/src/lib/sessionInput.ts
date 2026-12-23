@@ -17,8 +17,6 @@ const MAX_QUEUE_ITEMS = 8
 const MAX_QUEUE_BYTES = 24 * 1024
 /** The longest a cancel holds the messages sent while its Ctrl-C is on its way (`interrupting`). */
 const CANCEL_HOLD_MS = 5_000
-/** A declared Stop that cannot read the engine's screen, or reads one no key stops: it pressed nothing, and settles nothing
- *  (#6069). */
 /** A key the terminal wrote, or may have. */
 function keyWentIn(result: boolean | TerminalActionResult): boolean {
   return typeof result === 'boolean' ? result : result.dispatch === 'executed' || result.dispatch === 'possibly_executed'
@@ -29,9 +27,12 @@ function stopGoesOn(stop: StopPolicy, screen: ScreenReading): boolean {
   return screen.busy || (!!screen.messageHold && stop.over.includes(screen.messageHold))
 }
 
+/** A declared Stop that cannot read the engine's screen, or reads one no key stops: it pressed nothing, and settles nothing
+ *  (#6069). */
 class StopUnsure extends Error {
-  /** [told]: the engine's own words for why, which the person reads in place of the general line. */
-  constructor(readonly told?: string) { super('no key stops this turn as its screen stands'); this.name = 'StopUnsure' }
+  /** [told]: the engine's own words for why, which the person reads in place of the general line. [after]: the Stop that
+   *  was pressing as this one came, which said all there is to say. */
+  constructor(readonly told?: string, readonly after?: StopUnsure) { super('no key stops this turn as its screen stands'); this.name = 'StopUnsure' }
 }
 /** How often, and how far apart, a declared Stop reads the screen again: after its key closed a list over the box, and
  *  while a turn just sent may not show yet. */
@@ -45,6 +46,10 @@ const STOP_READ_MS = 3_000
 const STOP_SHOWN_MS = 1_500
 /** How long after a Stop that pressed nothing a message's turn that shows late is stopped once it does (#6069). */
 const LATE_STOP_MS = 30_000
+/** The part of [CANCEL_HOLD_MS] a declared Stop keeps spare: for the agent's check before its reads, and its key's write. */
+const STOP_HOLD_SPARE_MS = 1_000
+/** The time a declared Stop keeps for typing the engine's command ([StopPolicy.endsBackground]) before the hold ends. */
+const STOP_COMMAND_MS = 500
 const ITEM_TTL_MS = 5 * 60_000
 // The window for an engine that declares none of its own (engines/submissionPolicies.ts declares Claude
 // Code's and Codex's, with the reasons).
@@ -242,8 +247,8 @@ interface InputState {
   /** A Stop that pressed nothing while a message's Enter had gone in: that message's turn, should it show by [until], is
    *  stopped then ([onTurnStarted]). Anything the person sends ends it. */
   lateStop?: { fingerprint: string, until: number }
-  /** The Stop pressed now is the app's, for a turn that showed late ([lateStop]). */
-  lateFiring?: boolean
+  /** How many messages the person sent: one sent after a Stop began is their later work. */
+  sends?: number
   /** The message typed whose Enter waits ([finishTyped]), until it is finished or the person stops the agent. */
   typedHeld?: object
   /** Has a message waiting on words left in the box look again now ([whileLeft]), once it no longer looks each second. */
@@ -874,7 +879,7 @@ export class SessionInputController {
     const said = sayOnce(receipt)
     // Sent after a Stop, it is work the person began: no Stop of theirs ends it.
     const pending = this.states.get(sessionId)
-    if (pending) pending.lateStop = undefined
+    if (pending) { pending.lateStop = undefined; pending.sends = (pending.sends ?? 0) + 1 }
     this.states.get(sessionId)?.wake?.()
     if (this.refuseHeldMessage(sessionId, deliveryId, said)) return
     // An agent changing host has no pane to type into until the move ends: the message waits, as itself, and
@@ -1099,10 +1104,7 @@ export class SessionInputController {
     // A turn of other words is the person's: the Stop's late key is for the message it found sent and not started.
     const late = state.lateStop
     state.lateStop = undefined
-    if (late && this.deps.restop && this.now() <= late.until && fingerprint(userMessage) === late.fingerprint) {
-      state.lateFiring = true
-      this.deps.restop(sessionId)
-    }
+    if (late && this.now() <= late.until && fingerprint(userMessage) === late.fingerprint) void this.lateStop(sessionId, state)
     const session = this.controlSession(sessionId)
     // An exact echo of the typed prompt needs no reading. Anything else is, for an engine whose worker
     // reads its submissions, that engine's to unwrap (Claude Code 2.1.283 records a bracketed paste inside
@@ -1227,7 +1229,7 @@ export class SessionInputController {
   cancel(sessionId: string): Promise<boolean> {
     return this.interrupt(sessionId, true).then(() => true, (error) => {
       console.warn(`[inject] ${sid(sessionId)} cancel failed · ${errorKind(error)}`)
-      this.deps.onError(sessionId, (error instanceof StopUnsure && error.told) || 'Stop did not reach this agent.')
+      if (!(error instanceof StopUnsure && error.after)) this.deps.onError(sessionId, (error instanceof StopUnsure && error.told) || 'Stop did not reach this agent.')
       return false
     })
   }
@@ -1292,35 +1294,38 @@ export class SessionInputController {
    * The Stop's key: Ctrl-C, or the engine's declared one, read from its screen first (#6069). Nothing is pressed where the
    * screen shows nothing going on, as the turn ended meanwhile and a key would reach the engine's box: that reads as not
    * pressed. Where no key is known to be right (the screen unreadable, or read too late, or one no key stops) it throws, and
-   * nothing is settled, as nothing was stopped. One declared Stop at a time: a second, pressed meanwhile, presses nothing,
-   * as two Ctrl-C would clear the message the first put back in the box, or quit Codex. After the key the screen is read
-   * until it shows the turn ended, and what the key left running is ended or said ([leftRunning]).
+   * nothing is settled, as nothing was stopped. One declared Stop at a time: a second, pressed meanwhile, presses nothing and
+   * ends as the first did, as two Ctrl-C would clear the message the first put back in the box, or quit Codex. After the
+   * key the screen is read until it shows the turn ended, and what the key left running is ended or said ([leftRunning]).
+   * Every read and what it types end before the messages held behind the key go on ([CANCEL_HOLD_MS]).
    */
   private async pressStop(id: string, session: RegisteredSession, state: InputState): Promise<boolean | TerminalActionResult> {
     const policy = this.deps.submission.policy(session.engine)
     const stop = policy?.stop
     if (!policy || !stop) return this.deps.sendKey(session.agentId, 'C-c')
-    // Pressed by the app for a turn that showed late ([lateStop]): only while the person has nothing of theirs in the box.
-    const late = state.lateFiring === true
-    state.lateFiring = false
     if (state.stopping) {
-      await state.stopping.catch(() => {})
+      // Not stopped by the first, so not by this one: the person is told once, by the first.
+      await state.stopping.catch((error: unknown) => { throw new StopUnsure(undefined, error instanceof StopUnsure ? error : undefined) })
       return terminalActionNotStarted('a Stop is pressing')
     }
+    const holdEnd = this.now() + CANCEL_HOLD_MS - STOP_HOLD_SPARE_MS
+    const sends = state.sends
     const pressing = (async () => {
-      const { key, before } = await this.stopKey(session, stop, state, policy.verifyMs, late)
+      const { key, before } = await this.stopKey(session, stop, state, policy.verifyMs, holdEnd)
       if (key === null) {
         // A message whose Enter went in may draw its turn after the start time: that turn, and only it, is stopped once it
-        // shows, for a short while ([onTurnStarted]).
-        if (!late && state.awaitingFingerprint !== null) state.lateStop = { fingerprint: state.awaitingFingerprint, until: this.now() + LATE_STOP_MS }
+        // shows, for a short while ([onTurnStarted]). One sent while this Stop read is the person's later work: none then.
+        if (state.awaitingFingerprint !== null && state.sends === sends) {
+          state.lateStop = { fingerprint: state.awaitingFingerprint, until: this.now() + LATE_STOP_MS }
+        }
         return terminalActionNotStarted('nothing goes on')
       }
       // Nothing waits between the last read and the key: what it read is what the key meets.
       const result = await this.deps.sendKey(session.agentId, key)
       if (!keyWentIn(result)) return result
-      const after = await this.stopShown(session, stop)
+      const after = await this.stopShown(session, stop, holdEnd)
       // Ctrl-C put the waiting message back in the box: the person's, which no command is typed behind.
-      if (key === stop.key) await this.leftRunning(id, session, stop, before, after)
+      if (key === stop.key) await this.leftRunning(id, session, stop, before, after, holdEnd)
       return result
     })()
     state.stopping = pressing
@@ -1332,15 +1337,17 @@ export class SessionInputController {
    * chose by. It throws when no key is known to be right: the screen unreadable, read past [STOP_READ_MS], a list over the
    * box that stays, a turn this record holds open that the screen does not show, or one no key stops as the screen stands,
    * with the engine's words for it. [startMs]: how long a turn being sent, just sent, or open by this record may take to
-   * show, which the screen is read again for before nothing going on is believed. [late]: pressed by the app, not the
-   * person, so never over words of theirs in the box.
+   * show, which the screen is read again for before nothing going on is believed.
    */
-  private async stopKey(session: RegisteredSession, stop: StopPolicy, state: InputState, startMs: number, late: boolean): Promise<{ key: string | null, before: ScreenReading }> {
-    const deadline = this.now() + STOP_READ_MS
-    const read = () => this.stopRead(session, deadline)
+  private async stopKey(session: RegisteredSession, stop: StopPolicy, state: InputState, startMs: number, holdEnd: number): Promise<{ key: string | null, before: ScreenReading }> {
+    const deadline = Math.min(this.now() + STOP_READ_MS, holdEnd)
+    const read = async () => {
+      const screen = await this.stopRead(session, deadline)
+      if (!screen) throw new StopUnsure()
+      return screen
+    }
     const goesOn = (screen: ScreenReading) => stopGoesOn(stop, screen)
     let screen = await read()
-    if (late && (screen.pane.draft || this.deps.left?.has(session.agentId))) return { key: null, before: screen }
     if (screen.messageHold && stop.closes.includes(screen.messageHold)) {
       const closed = await this.deps.sendKey(session.agentId, stop.key)
       if (closed === false || (typeof closed !== 'boolean' && closed.dispatch !== 'executed')) throw new StopUnsure()
@@ -1371,21 +1378,28 @@ export class SessionInputController {
     return { key: stop.waitingKey, before: screen }
   }
 
-  /** The screen as a declared Stop reads it; unreadable, or read past [deadline], no key is known to be right. */
-  private async stopRead(session: RegisteredSession, deadline: number): Promise<ScreenReading> {
-    const capture = await this.deps.capture?.(session.agentId).catch(() => null) ?? null
-    const screen = capture === null ? null : await this.deps.readScreen(this.readingSession(session), capture).catch(() => null)
-    // Past the deadline the held messages may be typed under the key: a key chosen now is not known to be right.
-    if (!screen || this.now() > deadline) throw new StopUnsure()
-    return screen
+  /** The screen as a declared Stop reads it by [deadline]; null when it can't be, captured or read, by then. */
+  private async stopRead(session: RegisteredSession, deadline: number): Promise<ScreenReading | null> {
+    const capture = await this.by(deadline, this.deps.capture?.(session.agentId) ?? Promise.resolve(null))
+    return capture === null ? null : this.by(deadline, this.deps.readScreen(this.readingSession(session), capture))
+  }
+
+  /** [work]'s answer, or null when it fails or has not answered by [deadline]. */
+  private by<T>(deadline: number, work: Promise<T | null>): Promise<T | null> {
+    const left = deadline - this.now()
+    if (left <= 0) { work.catch(() => {}); return Promise.resolve(null) }
+    return new Promise<T | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), left)
+      work.then((value) => { clearTimeout(timer); resolve(value) }, () => { clearTimeout(timer); resolve(null) })
+    })
   }
 
   /** The screen once it shows the turn ended, read for [STOP_SHOWN_MS] after the key; still going on, the person is told
    *  the engine didn't stop, and nothing is settled. */
-  private async stopShown(session: RegisteredSession, stop: StopPolicy): Promise<ScreenReading> {
-    const deadline = this.now() + STOP_SHOWN_MS
+  private async stopShown(session: RegisteredSession, stop: StopPolicy, holdEnd: number): Promise<ScreenReading> {
+    const deadline = Math.min(this.now() + STOP_SHOWN_MS, holdEnd)
     for (;;) {
-      const screen = await this.stopRead(session, deadline).catch(() => null)
+      const screen = await this.stopRead(session, deadline)
       if (!screen) throw new StopUnsure(stop.notStoppedText)
       if (!stopGoesOn(stop, screen)) return screen
       await this.pause(STOP_REDRAW_MS)
@@ -1394,24 +1408,42 @@ export class SessionInputController {
 
   /**
    * What the key left running in the background ([ScreenReading.background]). Only the command the turn waited on, with
-   * nothing in the box and nothing asked, read so again right before it: the engine's own command ends it. Anything else,
-   * from before the turn or behind the person's words, is theirs to end, and they are told how.
+   * nothing in the box and nothing asked, read so again right before it and in time: the engine's own command ends it.
+   * Anything else, from before the turn or behind the person's words, is theirs to end, and they are told how.
    */
-  private async leftRunning(id: string, session: RegisteredSession, stop: StopPolicy, before: ScreenReading, after: ScreenReading): Promise<void> {
+  private async leftRunning(id: string, session: RegisteredSession, stop: StopPolicy, before: ScreenReading, after: ScreenReading, holdEnd: number): Promise<void> {
     if (!after.background) return
-    let seen = after
-    const own = (screen: ScreenReading) => before.ownCommand === true && screen.background === 1
+    // One running after the key, and the turn's own command live before it (its count may be cut off on a narrow pane).
+    const own = (screen: ScreenReading) => before.commandRunning === true && (before.background ?? 1) === 1 && screen.background === 1
     const clear = (screen: ScreenReading) => !screen.busy && !screen.pane.draft && !screen.messageHold
+    let seen = after, unsent = false
     if (own(after) && clear(after) && this.deps.injectCommand) {
-      const again = await this.stopRead(session, this.now() + STOP_READ_MS).catch(() => null)
+      const again = await this.stopRead(session, holdEnd - STOP_COMMAND_MS)
       if (again && own(again) && clear(again)) {
         const typed = await this.deps.injectCommand(session.agentId, stop.endsBackground).catch(() => false)
-        if (typed === true || (typeof typed !== 'boolean' && typed.dispatch === 'executed')) return
+        // Maybe typed: told nothing, as it may have ended them all.
+        if (typed === true || (typeof typed !== 'boolean' && typed.dispatch !== 'not_started' && typed.dispatch !== 'rejected')) return
+        unsent = typeof typed !== 'boolean' && typed.reason === BOX_NOT_EMPTY
       }
       if (again) seen = again
       if (!seen.background) return
     }
-    this.deps.onError(id, !seen.pane.draft ? stop.leftRunning.others : own(seen) ? stop.leftRunning.unsent : stop.leftRunning.both)
+    this.deps.onError(id, !(unsent || seen.pane.draft) ? stop.leftRunning.others : own(seen) ? stop.leftRunning.unsent : stop.leftRunning.both)
+  }
+
+  /**
+   * The app's own Stop for the turn of a message a Stop found sent and not started ([InputState.lateStop]), once it shows:
+   * only while it shows going on, with nothing of the person's in the box and nothing sent since. Their work goes on.
+   */
+  private async lateStop(sessionId: string, state: InputState): Promise<void> {
+    const session = this.controlSession(sessionId)
+    const stop = session && this.deps.submission.policy(session.engine)?.stop
+    if (!session || !stop || !this.deps.restop) return
+    const sends = state.sends
+    const screen = await this.stopRead(session, this.now() + STOP_READ_MS)
+    if (!screen || !stopGoesOn(stop, screen) || screen.pane.draft || this.deps.left?.has(session.agentId)) return
+    if (state.sends !== sends || this.states.get(sessionId) !== state) return
+    this.deps.restop(sessionId)
   }
 
   private now(): number { return (this.deps.now ?? Date.now)() }

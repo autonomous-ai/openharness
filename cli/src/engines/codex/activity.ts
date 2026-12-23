@@ -24,21 +24,30 @@ export function messagesWaiting(screen: string): boolean {
  *  terminal running · /ps to view · /stop to close`). The command a turn waits on counts among them, an earlier turn's
  *  left running counts too, and a Stop leaves the count as it was: 0.175.0 and 0.180.0 alike (#6069). */
 const BACKGROUND = /\b(\d{1,3}) background terminals? running\b/
-/** The command the turn waits on now, drawn right above the working line (`• Running sleep 30`, or `▸ Running …` beside
- *  words in the box); a command left running in the background reads `Started` there instead. */
-const LIVE_COMMAND = /^\s*[•◦▸]\s+Running\s/
+/** The command the turn waits on now, drawn right above the working line as Codex draws a command's cell: its bullet, then
+ *  `Running` in bold (`• \x1b[1mRunning\x1b[0m sleep 30`), or dim beside words in the box (`\x1b[2m    ▸ Running sleep 33`).
+ *  A command left running in the background reads `Started` there instead. Codex's own words saying "Running …" are never
+ *  drawn so: read as no command, their Stop types no /stop. Read on the capture with its styles, as the Stop takes it. */
+const LIVE_COMMAND = /^(?:\x1b\[[0-9;]*m)*\s*[•◦](?:\x1b\[[0-9;]*m)*\s+\x1b\[1mRunning\x1b\[0m\s|^\x1b\[2m\s+▸ Running\s/
 
-export function backgroundCommands(screen: string): { count: number, own: boolean } | null {
-  const lines = footer(screen)
-  const count = Number(lines.map((line) => BACKGROUND.exec(line)?.[1]).findLast((found) => found !== undefined) ?? 0)
-  if (!count) return null
-  const working = workingAt(lines)
-  const above = working > 0 ? lines.slice(0, working).findLast((line) => line.trim() !== '') : undefined
-  return { count, own: count === 1 && above !== undefined && LIVE_COMMAND.test(above) }
+export function backgroundCommands(screen: string): number {
+  return Number(footer(screen).map((line) => BACKGROUND.exec(line)?.[1]).findLast((found) => found !== undefined) ?? 0)
+}
+
+/** Whether the turn waits on a command now, its cell live right above the working line. */
+export function commandRunning(screen: string): boolean {
+  const raw = screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').split(/\r?\n/).slice(-16)
+  const working = workingAt(raw.map(plain))
+  const above = working > 0 ? raw.slice(0, working).findLast((line) => plain(line).trim() !== '') : undefined
+  return above !== undefined && LIVE_COMMAND.test(above)
+}
+
+function plain(line: string): string {
+  return line.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
 }
 
 function footer(screen: string): string[] {
-  return screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/).slice(-16)
+  return plain(screen.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')).split(/\r?\n/).slice(-16)
 }
 
 function workingAt(lines: string[]): number {

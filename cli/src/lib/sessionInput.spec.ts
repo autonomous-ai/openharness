@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionInputController, type SessionInputDeps } from './sessionInput.js'
 import { readOpenclawScreen } from '../engines/openclaw/contract.js'
 import { MoveGate } from './hostMove/gate.js'
@@ -3710,6 +3710,20 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.commands).toEqual(['/stop'])
     })
 
+    it('sends /stop on a narrow pane, its working line cut before the count', async () => {
+      const narrow = screen('working-command').replace(/ · 1 background terminal running[^\n]*/, ' · 1 background termin…')
+      const t = reads([narrow, screen('interrupted-command-left')])
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.commands).toEqual(['/stop'])
+    })
+
+    it('says to clear the box first when /stop is refused for words typed into it meanwhile', async () => {
+      const t = reads([screen('working-command'), screen('interrupted-command-left')], {
+        injectCommand: async () => ({ state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }) })
+      expect(await t.controller.cancelConfirmed('s1')).toBe(true)
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', left.unsent)
+    })
+
     // A message put back in the box is the person's: no /stop types behind it (#6057 says what waits there).
     it('sends no /stop after the Ctrl-C that put a waiting message back in the box', async () => {
       const t = reads([screen('message-waiting'), screen('words-in-box-interrupted')])
@@ -3840,9 +3854,11 @@ describe('optional lamp delivery preserves legacy behavior', () => {
 
     // Builder12, on part 1: a message whose turn shows only after the Stop's start time would run, the Stop said and done.
     describe('a turn that shows after its Stop pressed nothing', () => {
-      const late = (shown: () => string) => {
+      // The app's late Stop goes as the person's does (core/turns/cancel.ts).
+      const late = (shown: (ms: number, keys: readonly string[]) => string | null, over: Partial<SessionInputDeps> = {}) => {
         const restop = vi.fn()
-        const t = reading(shown, { restop })
+        const t = reading(shown, { restop, ...over })
+        restop.mockImplementation((id: string) => { void t.controller.cancel(id) })
         return { ...t, restop }
       }
       const stoppedEarly = async (t: ReturnType<typeof late>) => {
@@ -3850,57 +3866,141 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         expect(await settle(t.controller.cancelConfirmed('s1'))).toBe(false)
         expect(t.keys).toEqual([])
       }
+      let turn: 'none' | 'shown' | 'words' = 'none'
+      const codex = (_ms: number, keys: readonly string[]) => keys.length ? screen('interrupted-command-left')
+        : turn === 'shown' ? screen('working-command') : turn === 'words' ? screen('words-in-box-working') : screen('idle')
+      beforeEach(() => { turn = 'none' })
 
-      it('is stopped when it is that very message\'s turn, within the late time', async () => {
-        const t = late(() => screen('idle'))
+      it('is stopped with Esc when it is that very message\'s turn, within the late time, and only once', async () => {
+        const t = late(codex)
         await stoppedEarly(t)
         await vi.advanceTimersByTimeAsync(20_000)
+        turn = 'shown'
         t.controller.onTurnStarted('s1', 'hello')
+        t.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
         expect(t.restop).toHaveBeenCalledExactlyOnceWith('s1')
-        t.controller.onTurnStarted('s1', 'hello')
-        expect(t.restop).toHaveBeenCalledOnce()
+        expect(t.keys).toEqual(['Escape'])
         t.controller.forget('s1')
       })
 
       it('is let run after the late time, or when it is a turn of other words', async () => {
-        const t = late(() => screen('idle'))
+        const t = late(codex)
         await stoppedEarly(t)
+        turn = 'shown'
         t.controller.onTurnStarted('s1', 'something else')
         t.controller.onTurnStarted('s1', 'hello')
-        const u = late(() => screen('idle'))
+        turn = 'none'
+        const u = late(codex)
         await stoppedEarly(u)
         await vi.advanceTimersByTimeAsync(31_000)
+        turn = 'shown'
         u.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
         expect(t.restop).not.toHaveBeenCalled()
         expect(u.restop).not.toHaveBeenCalled()
         t.controller.forget('s1'); u.controller.forget('s1')
       })
 
-      it('is let run once the person sends anything after the Stop', async () => {
-        const t = late(() => screen('idle'))
+      it('is let run once the person sends anything after the Stop, even while it reads', async () => {
+        const t = late(codex)
         await stoppedEarly(t)
         t.controller.submit('s1', 'go on')
         await vi.advanceTimersByTimeAsync(1)
+        turn = 'shown'
         t.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
         expect(t.restop).not.toHaveBeenCalled()
-        t.controller.forget('s1')
+        // Sent while the Stop still read the screen for the turn: held, typed after it, and the person's.
+        turn = 'none'
+        const u = late(codex)
+        await u.sent('hello')
+        const stopped = u.controller.cancelConfirmed('s1')
+        await vi.advanceTimersByTimeAsync(300)
+        u.controller.submit('s1', 'go on')
+        expect(await settle(stopped)).toBe(false)
+        turn = 'shown'
+        u.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
+        expect(u.restop).not.toHaveBeenCalled()
+        t.controller.forget('s1'); u.controller.forget('s1')
       })
 
-      it('presses nothing on it once the person\'s words are in the box', async () => {
-        let shown = screen('idle')
-        const t = late(() => shown)
-        t.restop.mockImplementation((id: string) => t.controller.cancel(id))
+      it('presses nothing, touches nothing and says nothing once the person\'s words are in the box', async () => {
+        const kept = { has: vi.fn(() => false), look: vi.fn(), keep: vi.fn(), stop: vi.fn(), turnStarted: vi.fn(async () => {}),
+          stopped: vi.fn(() => false), entered: vi.fn(() => false), forget: vi.fn() }
+        const t = late(codex, { left: kept as unknown as SessionInputDeps['left'] })
         await stoppedEarly(t)
-        shown = screen('words-in-box-working')
+        turn = 'words'
         t.controller.onTurnStarted('s1', 'hello')
         await vi.advanceTimersByTimeAsync(4_000)
-        expect(t.keys).toEqual([])
-        shown = screen('working-command')
+        const u = late(codex, { left: { ...kept, has: vi.fn(() => true) } as unknown as SessionInputDeps['left'] })
+        turn = 'none'
+        await stoppedEarly(u)
+        kept.stop.mockClear()
+        turn = 'shown'
+        u.controller.onTurnStarted('s1', 'hello')
+        await vi.advanceTimersByTimeAsync(4_000)
+        for (const each of [t, u]) {
+          expect(each.restop).not.toHaveBeenCalled()
+          expect(each.keys).toEqual([])
+          expect(each.onError).not.toHaveBeenCalled()
+        }
+        expect(kept.stop).not.toHaveBeenCalled()
+        t.controller.forget('s1'); u.controller.forget('s1')
+      })
+
+      it('says nothing when the turn is over by the time it reads', async () => {
+        const t = late(codex)
+        await stoppedEarly(t)
         t.controller.onTurnStarted('s1', 'hello')
         await vi.advanceTimersByTimeAsync(4_000)
-        expect(t.keys).toEqual([])
+        expect(t.restop).not.toHaveBeenCalled()
+        expect(t.onError).not.toHaveBeenCalled()
         t.controller.forget('s1')
       })
+    })
+
+    it('ends a second Stop as the first: not stopped, told once', async () => {
+      const t = reading(() => screen('working-command'))
+      t.controller.setTurnOpen('s1', true)
+      const first = t.controller.cancel('s1')
+      await vi.advanceTimersByTimeAsync(200)
+      const second = t.controller.cancel('s1')
+      expect(await settle(Promise.all([first, second]))).toEqual([false, false])
+      expect(t.keys).toEqual(['Escape'])
+      expect(t.onError).toHaveBeenCalledExactlyOnceWith('s1', "Codex didn't stop. Press Esc in its terminal.")
+      t.controller.forget('s1')
+    })
+
+    it('types no /stop once the messages held behind its key would go on, its reads slow', async () => {
+      const commands: string[] = []
+      let pressed = false
+      const t = reading(() => null, {
+        sendKey: async () => { pressed = true; return true },
+        injectCommand: async (_id, line) => { commands.push(line); return true },
+        capture: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 1_300))
+          return pressed ? screen('interrupted-command-left') : screen('working-command')
+        },
+      })
+      const stopped = t.controller.cancelConfirmed('s1')
+      expect(await settle(stopped, 6_000)).toBe(true)
+      expect(commands).toEqual([])
+      t.controller.forget('s1')
+    })
+
+    it('presses nothing on a screen whose capture never answers, and a later Stop still goes', async () => {
+      let hung = true
+      const t = reading(() => null, { capture: () => hung ? new Promise<string>(() => {}) : Promise.resolve(screen('working-command')) })
+      t.controller.cancel('s1')
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(t.onError).toHaveBeenCalledWith('s1', 'Stop did not reach this agent.')
+      hung = false
+      void t.controller.cancel('s1')
+      await vi.advanceTimersByTimeAsync(10)
+      expect(t.keys).toEqual(['Escape'])
+      t.controller.forget('s1')
     })
 
     it('types a message sent while it reads the screen after its key, and keeps it', async () => {

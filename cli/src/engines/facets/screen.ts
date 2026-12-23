@@ -146,9 +146,9 @@ export interface ScreenReading {
   /** How many commands the engine runs in the background, as it counts them, the command the turn waits on among them
    *  (Codex's `1 background terminal running`): what a Stop leaves running (#6069). Absent when it shows none. */
   background?: number
-  /** Present, and `true`, only when [background] is 1 and that one is the command the turn waits on now: a Stop then
-   *  leaves running only what this turn started. Absent otherwise. */
-  ownCommand?: true
+  /** Present, and `true`, while the turn waits on a command it runs, drawn as the engine draws a command's cell: with
+   *  [background] 1, the one a Stop leaves running is this turn's (#6069). Absent otherwise. */
+  commandRunning?: true
 }
 /** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
  *  a question queued while the turn goes on (#5520). */

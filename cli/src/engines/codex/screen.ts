@@ -1,5 +1,5 @@
 import { stoppedGoal } from './stoppedGoal.js'
-import { activity, backgroundCommands, messagesWaiting } from './activity.js'
+import { activity, backgroundCommands, commandRunning, messagesWaiting } from './activity.js'
 import type { EngineScreen, PaneTakeover, PaneView, ScreenReading } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
@@ -28,9 +28,9 @@ export function inspectRuntimePane(capture: string) {
 }
 export const paneModal = (capture: string) => readModal('codex', capture, takeover)
 // What a Stop reads of the commands left running (#6069).
-function background(capture: string): Pick<ScreenReading, 'background' | 'ownCommand'> {
-  const found = backgroundCommands(capture)
-  return found ? { background: found.count, ...(found.own && { ownCommand: true as const }) } : {}
+function background(capture: string): Pick<ScreenReading, 'background' | 'commandRunning'> {
+  const count = backgroundCommands(capture)
+  return { ...(count > 0 && { background: count }), ...(commandRunning(capture) && { commandRunning: true as const }) }
 }
 export const screen: EngineScreen = {
   inspect(capture) {
