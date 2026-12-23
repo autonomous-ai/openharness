@@ -1271,26 +1271,27 @@ describe('a removed folder linked again by hand (#5896)', () => {
     expect([...linkedFolders('claude')]).toEqual([b])
   }, SLOW)
 
-  // The start finds it on the list as it was, and takes its agents off, while a link has the turn: its last step asks again.
+  // The start finds it on the list as it was while a link has the turn: its last step asks again.
   it("a folder of the person's whose link is under way as the start comes to it: it stays", async () => {
-    const [a, b] = [await mine('claude', 'a'), await mine('claude', 'b')], ats = [held(), held()], goes = [held(), held()], service = folders()
-    const leave = async ({ home: own }: { home: string }): Promise<{ stays: Stays[] }> => {
-      const which = own === a.home ? 0 : 1
-      ats[which]!.settle()
-      await goes[which]!.promise
-      return { stays: [] }
-    }
+    const [a, b] = [await mine('claude', 'a'), await mine('claude', 'b')], at = held(), go = held(), service = folders()
     // An agent runs on the first, which so takes no turn.
-    const start = service.finishRemovals(async () => [row({ active: true, claudeHome: a.home })], leave)
-    await ats[0]!.promise
+    const start = service.finishRemovals(async () => [row({ active: true, claudeHome: a.home })], async ({ home: own }) => {
+      if (own === a.home) {
+        at.settle()
+        await go.promise
+      }
+      return { stays: [] }
+    })
+    await at.promise
     Object.assign(silentDisk, { path: b.home, asks: ['rm'] })
     const linking = byHand(service, 'claude', b.home)
     await vi.waitFor(() => { expect(silentDisk.asked).toHaveLength(1) }, WAIT)
-    goes[0]!.settle()
-    await ats[1]!.promise
+    // The start's look at the accounts is the first thing it does once it has found the second on that list.
+    const look = vi.spyOn(store, 'look')
+    go.settle()
+    await vi.waitFor(() => { expect(look).toHaveBeenCalled() }, WAIT)
     await answers()
     expect(await linking).toEqual(linkedOk('claude'))
-    goes[1]!.settle()
     await start
     expect([listed('claude', a.home), listed('claude', b.home)]).toEqual([true, true])
   })

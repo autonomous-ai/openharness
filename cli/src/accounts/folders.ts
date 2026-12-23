@@ -107,7 +107,8 @@ export interface Folders {
    *  walked. Then a folder of the person's that was on the list as the service started is removed as [remove] does it,
    *  its agents given to [leave] first; then each folder marked removed whose path is still listed, or whose record is
    *  kept while its folder is gone, is finished as Remove finishes one, but for the sign-out, done as it was removed. One
-   *  linked by hand meanwhile ([linkByHand]) is marked no more, and is left whole; so is another folder at its path.
+   *  linked by hand meanwhile ([linkByHand]) is marked no more, and is left whole; so is what may be another folder at its
+   *  path.
    *  [leave] moves the stopped agents on a folder to System default before anything of it goes, and never moves a
    *  running one: a folder an agent runs in, one with agents to move `later`, and one of the person's that any agent
    *  stays on are left as they are for the next start. Never rejects. */
@@ -153,7 +154,8 @@ export function createFolders({
   const making = new Map<string, Promise<Made>>()
   /** The removals under way, by account: [atStart], the start's own. */
   const removing = new Map<string, { atStart: boolean; run: Promise<object> }>()
-  /** The sign-outs under way, each its own: one may go on after its Remove answered, beside the next Remove's. */
+  /** The sign-outs under way, each its own, until its logout has ended: one given up on still runs, also after its Remove
+   *  answered and beside the next Remove's. */
   const signingOut = new Set<{ id: string }>()
   const isLeaving = (id: string): boolean => removing.has(id) || [...signingOut].some((each) => each.id === id)
   /** The paths of the accounts those found, until each is over. A take-away under way may forget such a record
@@ -284,6 +286,9 @@ export function createFolders({
    *  not yet seen so, goes from this computer alone where it can: a file in the folder, which goes with it. In a Mac's
    *  keychain only its own logout clears it. */
   async function signOut(id: string, engine: AccountEngine, real: string, twin: boolean): Promise<boolean> {
+    const out = { id }
+    signingOut.add(out)
+    let logout: Promise<unknown> = Promise.resolve()
     try {
       // One that waits at its page goes on for 15 minutes, and its browser would sign the folder in again.
       await endSignIns(id)
@@ -300,7 +305,13 @@ export function createFolders({
         await endSignIns(id)
         return true
       }
-      const run = engineRunner({ engine, bin: engineBin(engine), env: under(account, launch), cwd: home, maxBytes: OUTPUT_MAX, dataDir, log }, { start })
+      const run = engineRunner({ engine, bin: engineBin(engine), env: under(account, launch), cwd: home, maxBytes: OUTPUT_MAX, dataDir, log }, {
+        start: (asked) => {
+          const begun = start(asked)
+          logout = begun.ended
+          return begun
+        },
+      })
       const answer = await run(LOGOUT[engine], logoutMs)
       // What the logout says is not taken. But with a key set, in the shell or in the folder's settings, an engine is never
       // said to be signed out: then it is the logout's own end.
@@ -315,7 +326,7 @@ export function createFolders({
     } catch (error) {
       log(`[accounts] ${engine} sign-out failed · ${errorKind(error)}`)
       return false
-    }
+    } finally { void logout.then(() => signingOut.delete(out)) }
   }
 
   /** [signOut], answered in its time. One that takes longer goes on by itself, and its account is on the list still, signed
@@ -323,9 +334,7 @@ export function createFolders({
   async function signedOut(id: string, engine: AccountEngine, real: string, twin: boolean): Promise<boolean> {
     const over = new AbortController()
     const late = delay(signOutMs, 'late' as const, { signal: over.signal }).catch(() => false)
-    const out = { id }
-    signingOut.add(out)
-    const answer = await Promise.race([signOut(id, engine, real, twin).finally(() => signingOut.delete(out)), late])
+    const answer = await Promise.race([signOut(id, engine, real, twin), late])
     over.abort()
     if (answer === 'late') log(`[accounts] ${engine} sign-out failed · not over in its time`)
     return answer === true
@@ -530,12 +539,14 @@ export function createFolders({
     // person's is theirs alone. One Harness made whose folder is gone still has its record to drop.
     const gone = !await isThere(place.home)
     if (!place.linked && !(place.made && gone)) return null
+    // Before its agents are asked for: those on another folder at its path are the person's, and stay there.
+    if (!await whileMarked(place, false, async () => true)) return null
     const off = await agentsOff(place, rows, leave)
     if (!('stays' in off)) throw Object.assign(new Error('in use'), { code: off.error })
     if (staysAtStart(place, off.stays)) return null
     // Signed out as its Remove was asked, but an agent left on it for a start may have signed it in since: it is signed out
-    // again, as Remove does, before anything of it goes. In a turn of its own, held until that is really over: a link by
-    // hand that comes meanwhile has the next one, and the folder is then left. Not while an agent is still to move.
+    // again, as Remove does, before anything of it goes. In a turn of its own: a link by hand that comes meanwhile has the
+    // next one, and the folder is then left. Not while an agent is still to move.
     if (place.made && !off.stays.some(({ why }) => why === 'later')) await whileMarked(place, gone, async () => {
       const { real } = await whereMade(place)
       if (real && (await identities.read(place, true)).state !== 'out' && !await signOut(place.id, place.engine, real, false)) {
@@ -551,16 +562,16 @@ export function createFolders({
 
   /** [step] in turn, while [place] is marked removed still and its folder is the one that was, or none. Null: it isn't. The
    *  person linked it again by hand ([linkByHand]): the account it is now has the same id. Or another folder is at its path,
-   *  as when it was [gone] before: that is the person's, so the mark alone goes. Where that can't be told, nothing does. */
+   *  as when it was [gone] before, or it can't be told from one: that may be the person's, so the mark alone goes, and it is
+   *  an account again, to be removed as any. */
   const whileMarked = <T>(place: Place, gone: boolean, step: () => Promise<T>): Promise<T | null> => inTurn(async () => {
     const mark = store.removedFolders().find(({ id }) => id === place.id)
     if (!mark) return null
     if (await isThere(place.home)) {
-      const was = gone ? '' : mark.removedFolder, now = await folderIn(place.home)
-      if (was === null || was && !now) throw Object.assign(new Error('which folder is not known'), { code: 'FOLDER_NOT_KNOWN' })
-      if (was !== undefined && was !== now) {
+      const was = gone ? '' : mark.removedFolder
+      if (was !== undefined && (!was || was !== await folderIn(place.home))) {
         await dropMark(place)
-        log(`[accounts] ${place.engine} old removal dropped · another folder`)
+        log(`[accounts] ${place.engine} old removal dropped · another folder may be at its path`)
         return null
       }
     }
@@ -588,7 +599,7 @@ export function createFolders({
         for (const each of marked) await dropMark(each)
       }
       // Else it would be one being added, which goes when nobody signs in to it ([takeUnused]).
-      await rm(join(path, ADDING), { force: true })
+      await answered(path, () => rm(join(path, ADDING), { force: true }))
       const at = await look(path)
       for (const texts of Object.values(listedBefore)) {
         for (const text of [...texts]) if (isSame(at, await look(text))) texts.delete(text)
