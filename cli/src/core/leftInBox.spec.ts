@@ -1218,6 +1218,23 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // Its write waited for that Enter still, with nobody told, and all that was sent after it waited behind.
+    it.each(['teammate', 'app'] as const)('its screen not read, as the %s\'s waits there for its Enter: what comes next is not held up unsaid', async (from) => {
+      const r = atWork('codex')
+      r.whileTyping(() => { r.t.readable = false })
+      await r.send(LAST, from)
+      r.whileTyping()
+      await pass(15_000)
+      await r.stop()
+      expect(r.said.at(-1)).toBe('Stop did not reach this agent.')
+      r.t.readable = true
+      const next = await r.ask('go on')
+      await pass(5_000)
+      expect(r.t).toMatchObject(from === 'app' ? { box: LAST, queue: [], keys: [] } : { box: '', queue: [LAST, 'go on'], keys: ['Enter'] })
+      expect(next.told()).toEqual([from === 'app' ? ['waiting', messageBehindText('codex')] : ['sent']])
+      r.done()
+    })
+
     it('nothing going on, one typed as the Stop came: it stays there, and goes before the next message', async () => {
       const r = atWork('codex')
       r.t.working = false
