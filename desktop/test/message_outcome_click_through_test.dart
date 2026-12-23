@@ -244,6 +244,7 @@ class _Desk {
                   viewportSize: Size(width, height),
                   compactHeader: compact,
                   composerVisible: pane.composerVisible,
+                  composerOpenedItself: pane.composerOpenedItself,
                   firstTask: pane.firstTask,
                   onFirstTaskSubmitted: pane.firstTask == null
                       ? null

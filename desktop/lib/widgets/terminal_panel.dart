@@ -229,6 +229,9 @@ class TerminalPanel extends StatefulWidget {
 
   /// Whether this tile's composer is showing, for a remote machine or a first-run draft.
   final bool composerVisible;
+
+  /// It was shown for what came back of a message, not by the person ([TerminalPane.composerOpenedItself]).
+  final bool composerOpenedItself;
   final String? firstTask;
   final VoidCallback? onFirstTaskSubmitted;
   final bool readOnly;
@@ -277,6 +280,7 @@ class TerminalPanel extends StatefulWidget {
     this.focusRequest = 0,
     this.focusByUser = true,
     this.composerVisible = false,
+    this.composerOpenedItself = false,
     this.firstTask,
     this.onFirstTaskSubmitted,
     this.readOnly = false,
@@ -626,9 +630,10 @@ class _TerminalPanelState extends State<TerminalPanel>
     // Showing or hiding the box changes how many rows the terminal has. Re-measure so the remote
     // grid is resized to what is actually on screen.
     if (oldWidget.composerVisible != widget.composerVisible) {
-      // One that opens for what came back leaves the keyboard where the person has it.
+      // One that opens by itself leaves the keyboard and what is being read where the person has them.
       _afterTerminalMounted(
-        claimFocus: !widget.composerVisible || !_sentNow().needsBox,
+        claimFocus: !widget.composerOpenedItself,
+        scrollToEnd: !widget.composerOpenedItself,
       );
     }
     if (oldWidget.focused && !widget.focused) _closePassage(rebuild: false);
@@ -687,24 +692,27 @@ class _TerminalPanelState extends State<TerminalPanel>
   /// including this very computer. What separates them is whether the machine's computerId is this
   /// one, which is what puts it on the loopback transport.
   bool get _showsComposer {
-    final machineState = widget.notifier.stateOf(widget.session.machineId);
-    return (machineState?.isLocalMachine != true ||
+    return (!_onThisComputer ||
             widget.firstTask != null ||
             _sentNow().needsBox) &&
         widget.composerVisible;
   }
 
+  bool get _onThisComputer =>
+      widget.notifier.stateOf(widget.session.machineId)?.isLocalMachine == true;
+
   /// What became of the messages sent to this agent, as the last frame showed it.
   ({SentLine? line, bool needsBox}) _builtSent = (line: null, needsBox: false);
 
-  /// The line over the message box, and whether a pane with no box of its own shows one: for that line, for text that
-  /// came back, and for as long as anything is written in it.
+  /// The line under the terminal, and whether a pane with no box of its own shows one: for text that came back or is
+  /// left in the agent's prompt, and for as long as anything is written in it.
   ({SentLine? line, bool needsBox}) _sentNow() {
     final TerminalSession(:sent, :machineId, :agentId) = widget.session;
     return (
       line: sent?.line(machineId, agentId),
       needsBox:
           sent != null &&
+          _onThisComputer &&
           (sent.needsBox(machineId, agentId) ||
               sent.box(machineId, agentId).isNotEmpty),
     );
@@ -2609,6 +2617,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     _builtSent = _sentNow();
     final sentLine = _builtSent.line;
     final showComposer = _showsComposer;
+    final paneHeight = widget.viewportSize?.height ?? double.infinity;
     // Over a Background: each part paints its own fill at this opacity (the
     // header, the screen) or solid (the composer), over nothing — a fill
     // underneath them all would stack with theirs.
@@ -2961,23 +2970,33 @@ class _TerminalPanelState extends State<TerminalPanel>
                   onPressed: widget.onToggleComposer!,
                 ),
               ),
+            // Not only over the box: with it hidden, or none here, a message that waits would look sent.
+            if (sentLine != null)
+              Container(
+                width: double.infinity,
+                color: grid.AppPalette.windowBg,
+                padding: EdgeInsets.only(bottom: showComposer ? 0 : 6),
+                constraints: BoxConstraints(maxHeight: paneHeight / 3),
+                // Its end is what to do.
+                child: SingleChildScrollView(
+                  primary: false,
+                  reverse: true,
+                  child: SentMessageLine(sentLine),
+                ),
+              ),
             // Solid whatever the pane opacity: this is where you type.
             if (showComposer)
               ColoredBox(
                 color: grid.AppPalette.windowBg,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (sentLine != null) SentMessageLine(sentLine),
-                    TerminalComposer(
-                      session: session,
-                      focusNode: _composerFocus,
-                      initialText: widget.firstTask ?? '',
-                      onSubmitted: widget.onFirstTaskSubmitted,
-                      inputEnabled: !widget.readOnly && !session.readOnly,
-                      onPasteNonText: _paste,
-                    ),
-                  ],
+                child: TerminalComposer(
+                  session: session,
+                  focusNode: _composerFocus,
+                  initialText: widget.firstTask ?? '',
+                  onSubmitted: widget.onFirstTaskSubmitted,
+                  inputEnabled: !widget.readOnly && !session.readOnly,
+                  onPasteNonText: _paste,
+                  // The words over it need the room on a small pane.
+                  maxLines: sentLine != null && paneHeight < 400 ? 2 : 6,
                 ),
               ),
           ],

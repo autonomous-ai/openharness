@@ -5123,7 +5123,9 @@ class AppNotifier extends ChangeNotifier {
   void toggleComposer(int paneId) {
     for (final pane in panes) {
       if (pane.id != paneId) continue;
-      pane.composerVisible = !pane.composerVisible;
+      pane
+        ..composerVisible = !pane.composerVisible
+        ..composerOpenedItself = false;
       _persistLayout();
       notifyListeners();
       return;
@@ -5176,7 +5178,9 @@ class AppNotifier extends ChangeNotifier {
         .toList();
     if (hidden.isEmpty) return;
     for (final pane in hidden) {
-      pane.composerVisible = true;
+      pane
+        ..composerVisible = true
+        ..composerOpenedItself = true;
     }
     _persistLayout();
     notifyListeners();
@@ -19119,6 +19123,8 @@ class AppNotifier extends ChangeNotifier {
       _stopOfflineRetry(machineId);
       if (!machine.isLocalMachine) _connectionOf(machineId)?.wake('online');
       if (wasOnline == false) {
+        // A connection stays up through its computer's restart, and the list can say it is back before `node_status`.
+        machine._sentMessagesDue = true;
         _markSessionsUnreachable(
           machine,
           'Harness reconnected; restoring terminal…',
@@ -23547,10 +23553,6 @@ class AppNotifier extends ChangeNotifier {
         break;
       case 'node_status':
         final online = payload['online'] == true;
-        // A browser's connection stays up through its computer's restart.
-        if (online && machine.nodeOnline == false) {
-          machine._sentMessagesDue = true;
-        }
         await _applyNodeStatus(machine, online, why: 'node_status');
         break;
       case 'machine_select_error':

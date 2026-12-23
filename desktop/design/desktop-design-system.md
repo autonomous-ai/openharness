@@ -1368,9 +1368,12 @@ and the next has begun.
 
 **Message line** (`SentMessageLine`; gallery `message-line`; #6057) — what became
 of a message sent from the message box, right above the box, in the metadata
-size and at the box's side inset. In flow, so it covers none of the terminal. It
-takes the lines it needs and is never cut: what to do comes last. A screen
-reader hears it (a live region). A message that waits says so after 2 seconds, in
+size and at the box's side inset. With the box hidden, or none there, it is at
+the pane's foot. In flow, so it covers none of the terminal. It takes the lines
+it needs and is never cut: what to do comes last. Taller than a third of its
+pane, it scrolls, its end in sight; on a pane under 400 points high the box
+shows two lines of its text while the line stands. A screen reader hears it (a
+live region). A message that waits says so after 2 seconds, in
 secondary ink: `Waiting to send`, or Harness's words for why, or `3 messages
 waiting`. One that was refused says why in Harness's words, in error ink, and its
 text is back in the box above anything typed since. One nobody can say went,
@@ -1381,8 +1384,10 @@ An error outranks a wait, and the newest error shows. While the text that came
 back stands in the box its line stays, and goes as that text is sent or the box
 is emptied; where nothing came back, or the person changed it, at the next send
 or the agent's next turn. A send that fails brings the text back with its line.
-A hidden box opens for it, without taking the keyboard.
-A pane on this computer, which has no box, shows one until its text is sent.
+A hidden box opens for text that came back or is left in the agent's prompt,
+never for a message that waits; it takes neither the keyboard nor the reader's
+place in the terminal. A pane on this computer, which has no box, shows one then,
+until its text is sent.
 
 **Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
 a terminal pane (a drag, a double-click word, a triple-click line with its

@@ -29,6 +29,7 @@ class TerminalComposer extends StatefulWidget {
     this.initialText = '',
     this.onSubmitted,
     this.onPasteNonText,
+    this.maxLines = 6,
   });
 
   final TerminalSession session;
@@ -37,6 +38,9 @@ class TerminalComposer extends StatefulWidget {
   final String initialText;
   final VoidCallback? onSubmitted;
   final Future<void> Function()? onPasteNonText;
+
+  /// How many lines of the text show; the rest scrolls.
+  final int maxLines;
 
   @override
   State<TerminalComposer> createState() => _TerminalComposerState();
@@ -320,7 +324,7 @@ class _TerminalComposerState extends State<TerminalComposer> {
                         focusNode: widget.focusNode,
                         enabled: enabled,
                         minLines: 1,
-                        maxLines: 6,
+                        maxLines: widget.maxLines,
                         // The message is going to a terminal, so it is shown in the terminal's own face:
                         // what is typed here should look like what will land over there.
                         style: terminalStyle
