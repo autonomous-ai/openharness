@@ -47,10 +47,10 @@ class _App {
     _time.flushMicrotasks();
   }
 
-  ({String ask, DateTime at}) asked(
+  ({String ask, DateTime at, bool dated}) asked(
     String text, [
     Duration ago = Duration.zero,
-  ]) => (ask: text, at: now.subtract(ago));
+  ]) => (ask: text, at: now.subtract(ago), dated: true);
 
   SentLine? get line => sent.line('m', 'a');
   void after(int milliseconds) =>
@@ -430,8 +430,16 @@ void main() {
           'lastAsk': {'turn': 4, 'at': ago(9), 'ask': 'fix it'},
         }, heardAt),
         [
-          (ask: 'fix it', at: heardAt.subtract(const Duration(seconds: 9))),
-          (ask: '', at: heardAt.subtract(const Duration(seconds: 2))),
+          (
+            ask: 'fix it',
+            at: heardAt.subtract(const Duration(seconds: 9)),
+            dated: true,
+          ),
+          (
+            ask: '',
+            at: heardAt.subtract(const Duration(seconds: 2)),
+            dated: true,
+          ),
         ],
       );
       // A long turn leaves its ask above the rows.
@@ -444,7 +452,11 @@ void main() {
           ],
           'lastAsk': {'turn': 4, 'at': ago(9), 'ask': 'fix it'},
         }, heardAt)!.first,
-        (ask: 'fix it', at: heardAt.subtract(const Duration(seconds: 9))),
+        (
+          ask: 'fix it',
+          at: heardAt.subtract(const Duration(seconds: 9)),
+          dated: true,
+        ),
       );
     }
     expect(conversationEnd(null, heardAt), isNull);

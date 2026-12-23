@@ -9,8 +9,8 @@ import 'sent_message_words.dart';
 // Kept in step with the phone's (mobile/lib/state/sent_messages.dart), which also says what was attached and waits for
 // the terminal before it sends.
 
-/// The conversation's end: what was asked, and when by THIS device's clock.
-typedef ConversationEnd = List<({String ask, DateTime at})>;
+/// The conversation's end: what was asked, and when by THIS device's clock; one not [dated], then at the latest.
+typedef ConversationEnd = List<({String ask, DateTime at, bool dated})>;
 
 /// A `session_tail` answer heard at [heardAt]; null for a refusal or no answer. A row that can't be dated is left out.
 ConversationEnd? conversationEnd(
@@ -32,7 +32,8 @@ ConversationEnd? conversationEnd(
     // After a long turn its ask is above the rows.
     for (final row in [if (last is Map && !rows.any(isLast)) last, ...rows])
       if (row case {'ask': final String ask})
-        if (at(row) case final num at) (ask: ask, at: here(at)),
+        if (at(row) case final num at)
+          (ask: ask, at: here(at), dated: row['at'] != null),
   ];
 }
 
@@ -130,6 +131,9 @@ class _Agent {
   /// The error lines that stand, the newest last.
   final errors = <_Message>[];
 
+  /// The last one known to have gone: an ask with no time of its own that reads the same is its.
+  _Message? last;
+
   bool reading = false;
   Timer? timer;
 
@@ -226,7 +230,11 @@ class SentMessages extends ChangeNotifier {
     agent.messages
       ..removeWhere(again.contains)
       ..add(message);
-    if (agent.messages.length > maxPerAgent) agent.messages.removeAt(0);
+    if (agent.messages.length > maxPerAgent) {
+      // One that went before one with a text to lose.
+      final went = agent.messages.indexWhere((message) => message.gone);
+      agent.messages.removeAt(math.max(0, went));
+    }
     _changed(agent);
     return message.id;
   }
@@ -266,6 +274,7 @@ class SentMessages extends ChangeNotifier {
       case 'sent' || 'cancelled' || 'in_prompt':
         message.heard = true;
         _gone(agent, message);
+        agent.last = message;
         if (state != 'sent') agent.messages.remove(message);
         if (state == 'in_prompt') _fail(agent, message, words);
       case 'refused':
@@ -445,14 +454,19 @@ class SentMessages extends ChangeNotifier {
     for (final message in [...went, ...others]) {
       final asked = message.look == _Look.now;
       if (!asked && (message.given || message.settled)) continue;
+      final last = identical(agent.last, message) ? null : agent.last;
       final line = end.indexWhere(
-        (row) => !row.at.isBefore(message.since) && message.isLine(row.ask),
+        (row) =>
+            !row.at.isBefore(message.since) &&
+            message.isLine(row.ask) &&
+            (row.dated || last?.isLine(row.ask) != true),
       );
       if (line >= 0) end.removeAt(line);
       if (!asked) continue;
       message.look = _Look.no;
       if (line >= 0) {
         _gone(agent, message);
+        agent.last = message;
       } else if (message.place != _Place.back || message.heard) {
         // Why it waited is not why it may not have gone.
         _giveBack(agent, message, message.heard ? message.words : null);
