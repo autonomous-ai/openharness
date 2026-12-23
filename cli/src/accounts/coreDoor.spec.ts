@@ -442,8 +442,8 @@ describe("Claude Code's limit menu, closed", () => {
   const STOP = { type: 'question_response', payload: { agentId: AGENT, ...limitMenuAnswer(MENU, 'stop') } }
 
   // It was open before this service was: the line is told of it as it opens.
-  it.each<[Record<string, unknown>, boolean]>([
-    [{ ok: true }, true], [{ error: 'STALE_QUESTION', detail: 'x' }, false], [{ error: 'ANSWER_BUSY' }, false], [{}, false],
+  it.each<[Record<string, unknown>, 'closed' | null]>([
+    [{ ok: true }, 'closed'], [{ error: 'STALE_QUESTION', detail: 'x' }, null], [{ error: 'ANSWER_BUSY' }, null], [{}, null],
   ])('by its first row and all it shows, answered %j', async (reply, closed) => {
     let activity = 'needs_input'
     const { core, sent } = daemon((type) => {
@@ -456,16 +456,18 @@ describe("Claude Code's limit menu, closed", () => {
     expect(sent.slice(2)).toEqual(closed ? [{ type: 'agents_watch', payload: { agentIds: [AGENT] } }, INSPECT] : [])
   })
 
-  it.each<[string, unknown]>([
-    ['another in its words', question(['Stop and wait for the build', 'Wait here, then continue', 'Skip it'])],
-    ['one with its first and last rows', question(MENU.with(1, 'Buy more'))],
+  it.each<[string, unknown, 'unknown' | null]>([
+    ['another in its words', question(['Stop and wait for the build', 'Wait here, then continue', 'Skip it']), 'unknown'],
+    ['one with its first and last rows', question(MENU.with(1, 'Buy more')), 'unknown'],
+    // As Claude Code 2.1.357 can draw it (#6023): no row of it waits, so none is pressed.
+    ['a limit menu that no form knows', question(['Stop and wait for limit to reset', "Don't continue automatically", 'Switch to usage credits']), 'unknown'],
     // Claude Code's own menu has no such row, and each question of an agent's has.
-    ['one with all its rows that takes any text', question(MENU, { canText: true })],
-    ['one of another agent beside one that has none of its rows', question(['Tea', 'Coffee'])],
-    ['a dialog that names no question', { type: 'commander_question', agentId: AGENT, payload: { requestId: 'd_1', questions: [], dialog: 'login' } }],
-  ])("is never taken for an agent's own question: %s", async (_, asked) => {
+    ['one with all its rows that takes any text', question(MENU, { canText: true }), null],
+    ['one of another agent beside one that has none of its rows', question(['Tea', 'Coffee']), 'unknown'],
+    ['a dialog that names no question', { type: 'commander_question', agentId: AGENT, payload: { requestId: 'd_1', questions: [], dialog: 'login' } }, null],
+  ])("is never taken for another question, and says whether that is a menu: %s", async (_, asked, found) => {
     const { core, types } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true }, [], () => [question(MENU, {}, 'agent-2'), asked])
-    expect(await core.closeLimitMenu(ROW)).toBe(false)
+    expect(await core.closeLimitMenu(ROW)).toBe(found)
     expect(types()).toEqual(['agent_close'])
   })
 
@@ -474,7 +476,7 @@ describe("Claude Code's limit menu, closed", () => {
     ['stands at a dialog that has a name', { activity: 'needs_input', dialog: 'permission' }],
   ])('is not looked for further where the agent %s', async (_, look) => {
     const { core, types } = daemon(() => look, [], () => [question(MENU)])
-    expect(await core.closeLimitMenu(ROW)).toBe(false)
+    expect(await core.closeLimitMenu(ROW)).toBeNull()
     expect(types()).toEqual(['agent_close'])
   })
 
@@ -492,17 +494,17 @@ describe("Claude Code's limit menu, closed", () => {
     lines.find((line) => !line.ended)!.push('commander_question')
     await tick()
     expect(types().filter((type) => type === 'question_response')).toHaveLength(1)
-    expect(await closed).toBe(true)
+    expect(await closed).toBe('closed')
   })
 
   it('that the core never tells of is given up after 10 s, with nothing pressed', async () => {
     const { core, types } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true })
-    let closed: boolean | undefined
+    let closed: 'closed' | 'unknown' | null | undefined
     void core.closeLimitMenu(ROW).then((answer) => { closed = answer })
     await tick(9_999)
     expect(closed).toBeUndefined()
     await tick(1)
-    expect([closed, types().includes('question_response')]).toEqual([false, false])
+    expect([closed, types().includes('question_response')]).toEqual([null, false])
   })
 
   it('rejects when the line breaks as it is looked for', async () => {
@@ -514,14 +516,14 @@ describe("Claude Code's limit menu, closed", () => {
   it('is waited for until the core has let it go', async () => {
     let activity = 'needs_input'
     const { core, lines, types } = daemon((type) => type === 'agent_close' ? { activity } : { ok: true }, [], () => [question(MENU)])
-    let closed: boolean | undefined
+    let closed: 'closed' | 'unknown' | null | undefined
     void core.closeLimitMenu(ROW).then((answer) => { closed = answer })
     await tick(500)
     expect([closed, types().at(-1)]).toEqual([undefined, 'agent_close'])
     activity = 'idle'
     lines.at(-1)!.push('commander_question_close')
     await tick()
-    expect(closed).toBe(true)
+    expect(closed).toBe('closed')
   })
 
   it.each<[string, Answer, Answer]>([
@@ -536,12 +538,12 @@ describe("Claude Code's limit menu, closed", () => {
     }, [], () => [question(MENU)])
     const closed = core.closeLimitMenu(ROW)
     await tick(10_000)
-    expect(await closed).toBe(true)
+    expect(await closed).toBe('closed')
   })
 
   it('asks nothing of a Codex, which has no such menu', async () => {
     const { core, lines } = daemon(() => ({ ok: true }))
-    expect(await core.closeLimitMenu({ ...ROW, engine: 'codex' })).toBe(false)
+    expect(await core.closeLimitMenu({ ...ROW, engine: 'codex' })).toBeNull()
     expect(lines).toEqual([])
   })
 
@@ -567,7 +569,7 @@ describe("Claude Code's limit menu, closed", () => {
       asked?.(AGENT, question(MENU).payload)
       return { machineId: 'm1', request, close }
     })
-    expect(await core.closeLimitMenu(ROW)).toBe(typed !== null)
+    expect(await core.closeLimitMenu(ROW)).toBe(typed === null ? null : 'closed')
     expect(applied).toEqual(typed === null ? [] : [typed])
     expect(request.mock.calls.find(([type]) => type === 'question_response')![1]).toMatchObject({ requestId: '' })
     expect(close).toHaveBeenCalledTimes(open.mock.calls.length)
@@ -688,7 +690,7 @@ describe("Claude Code's limit menu of usage credits (#6018)", () => {
       if (type === 'question_response') activity = 'idle'
       return type === 'agent_close' ? { activity } : { ok: true }
     }, [], () => [question(rows)])
-    expect(await core.closeLimitMenu(ROW)).toBe(true)
+    expect(await core.closeLimitMenu(ROW)).toBe('closed')
     expect(sent.slice(0, 2)).toEqual([INSPECT, { type: 'question_response', payload: { agentId: AGENT, answers: { [Q]: STOP },
       expectedQuestions: [{ key: Q, q: Q, options: rows, multi: false }] } }])
   })
@@ -715,7 +717,7 @@ describe("Claude Code's limit menu of usage credits (#6018)", () => {
         return { machineId: 'm1', close: () => {}, request: async (type, payload) =>
           type === 'question_response' ? { ...await answers.answer(payload!) } : applied.length ? { activity: 'idle' } : ASKS }
       })
-      expect(await (ask === 'close' ? core.closeLimitMenu(ROW) : core.waitAtLimitMenu(ROW, rows))).toBe(true)
+      expect(await (ask === 'close' ? core.closeLimitMenu(ROW) : core.waitAtLimitMenu(ROW, rows))).toBe(ask === 'close' ? 'closed' : true)
       expect(applied).toEqual([pressed])
     }
   })
@@ -723,7 +725,7 @@ describe("Claude Code's limit menu of usage credits (#6018)", () => {
   // An agent's own question in the same words has a row to type into, and Claude Code's menu none.
   it.each(FORMS)("is never taken for an agent's own question in the words of %s", async (_, rows) => {
     const { core, types } = daemon((type) => type === 'agent_close' ? ASKS : { ok: true }, [], () => [question(rows, { canText: true })])
-    expect([await core.closeLimitMenu(ROW), await core.waitAtLimitMenu(ROW, rows)]).toEqual([false, false])
+    expect([await core.closeLimitMenu(ROW), await core.waitAtLimitMenu(ROW, rows)]).toEqual([null, false])
     expect(types()).toEqual(['agent_close', 'agent_close'])
   })
 })

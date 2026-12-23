@@ -6402,6 +6402,7 @@ class AppNotifier extends ChangeNotifier {
                 to: choice.to,
                 now: DateTime.now(),
                 h24: h24,
+                asks: machine.blockedAgents.containsKey(agent.id),
               );
   }
 
