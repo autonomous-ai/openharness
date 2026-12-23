@@ -5,6 +5,7 @@ import 'package:harness/usage/ledger/ledger_scanner.dart';
 import 'package:harness/usage/ledger/ledger_types.dart';
 import 'package:harness/usage/ledger/opencode_ledger_scanner.dart';
 import 'package:harness/usage/ledger/usage_overview.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'support/test_home.dart';
@@ -134,9 +135,10 @@ void main() {
       useEnvironment({'XDG_DATA_HOME': fixture.path});
       final result = await OpenCodeLedgerScanner().scan({});
       expect(result.status, LedgerStatus.ok);
+      // Joined as the platform joins it: with `\` on Windows (#6047).
       expect(
         result.sources.single.path,
-        '${fixture.path}/opencode/opencode.db',
+        p.join(fixture.path, 'opencode', 'opencode.db'),
       );
     },
   );
