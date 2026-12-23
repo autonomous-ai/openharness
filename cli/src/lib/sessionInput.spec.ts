@@ -3972,7 +3972,7 @@ describe('a message the app gave an id', () => {
   const message = (id: string | undefined = 'm1') => {
     const said: unknown[][] = []
     const receipt: MessageReceipt = Object.assign((...ending: [MessageOutcome, string?]) => { said.push(ending) }, {
-      id, waits: (words: string) => { said.push(['waits', words]) }, took: () => { said.push(['took']) } })
+      id, waits: (words: string) => { said.push(['waits', words]) }, became: (...ending: [string, string?]) => { said.push(ending.filter((part) => part !== undefined)) } })
     return { said, receipt }
   }
 
@@ -4025,7 +4025,7 @@ describe('a message the app gave an id', () => {
     taken('cancelled')
     taken('started')
     taken.waits!('too late')
-    taken.took!()
+    taken.became!('sent')
     expect(first.said).toEqual([['cancelled']])
     expect(controller.take('a1', message().receipt)).not.toBeNull()
   })
@@ -4034,12 +4034,12 @@ describe('a message the app gave an id', () => {
   it.each<[string, unknown[][], (t: Run) => unknown]>([
     ['its turn began', [['started']], t => t.controller.onTurnStarted('s1', 'hello')],
     ['it left the composer', [['taken']], () => pass(120_000)],
-    ['a running turn took it', [['took']], () => {}],
-    ['and that turn ended', [['took'], ['taken']], t => t.controller.onTurnEnded('s1')],
-    ['and the person stopped that turn', [['took'], ['cancelled']], t => t.controller.cancelConfirmed('s1')],
+    ['a running turn took it', [['sent']], () => {}],
+    ['and that turn ended', [['sent'], ['taken']], t => t.controller.onTurnEnded('s1')],
+    ['and the person stopped that turn', [['sent'], ['cancelled']], t => t.controller.cancelConfirmed('s1')],
   ])('a copy of a message already sent is answered sent, and not typed: %s', async (_how, said, drive) => {
     const t = setup(), copies = [message(), message()]
-    t.controller.setTurnOpen('s1', said[0]![0] === 'took')
+    t.controller.setTurnOpen('s1', said[0]![0] === 'sent')
     t.send()
     await pass(0)
     await drive(t)
@@ -4047,7 +4047,7 @@ describe('a message the app gave an id', () => {
     await pass(120_000)
     expect(t.said).toEqual(said)
     // Told, and counted as nothing: it is the message counted already.
-    expect(copies.map(copy => copy.said)).toEqual([[['took']], [['took']]])
+    expect(copies.map(copy => copy.said)).toEqual([[['sent']], [['sent']]])
     expect(t.inject).toHaveBeenCalledTimes(1)
     t.controller.forget('s1')
   })
@@ -4301,9 +4301,9 @@ describe('a message the app gave an id', () => {
       t.controller.setTurnOpen('s1', true)
       t.send()
       await pass(0)
-      expect(t.said).toEqual([['took']])
+      expect(t.said).toEqual([['sent']])
       t.controller.onTurnEnded('s1')
-      expect(t.said).toEqual([['took'], ['taken']])
+      expect(t.said).toEqual([['sent'], ['taken']])
       t.controller.forget('s1')
     })
 
@@ -4313,7 +4313,7 @@ describe('a message the app gave an id', () => {
       t.send()
       await pass(0)
       await t.controller.cancelConfirmed('s1')
-      expect(t.said).toEqual([['took'], ['cancelled']])
+      expect(t.said).toEqual([['sent'], ['cancelled']])
       t.controller.forget('s1')
     })
 
@@ -4331,7 +4331,7 @@ describe('a message the app gave an id', () => {
       await pass(0)
       expect(t.said).toEqual([])
       t.controller.onTurnEnded('s1')
-      expect(t.said).not.toContainEqual(['took'])
+      expect(t.said).not.toContainEqual(['sent'])
       expect(t.said.at(-1)).toEqual(['taken'])
       t.controller.forget('s1')
     })
@@ -4360,7 +4360,7 @@ describe('a message the app gave an id', () => {
       const t = setup(engine, over), said = await sendAll(t, words)
       t.controller.onTurnStarted('s1', prompt)
       await pass(0)
-      expect(said).toEqual([...words.slice(1).map(() => [['taken']]), [['took'], ['prompt_mismatch']]])
+      expect(said).toEqual([...words.slice(1).map(() => [['taken']]), [['sent'], ['prompt_mismatch']]])
       t.controller.forget('s1')
     })
 
@@ -4379,7 +4379,7 @@ describe('a message the app gave an id', () => {
       await pass(0)
       t.controller.onTurnStarted('s1', 'one')
       await pass(0)
-      expect(later.said).toEqual([['took'], ['prompt_mismatch']])
+      expect(later.said).toEqual([['sent'], ['prompt_mismatch']])
       t.controller.forget('s1')
     })
 
@@ -4409,7 +4409,7 @@ describe('a message the app gave an id', () => {
       await pass(0)
       t.controller.submit('s1', 'two', undefined, again.receipt)
       await pass(60_000)
-      expect(again.said).toEqual([['took']])
+      expect(again.said).toEqual([['sent']])
       expect(t.inject).toHaveBeenCalledTimes(2)
       t.controller.forget('s1')
     })
@@ -4480,7 +4480,7 @@ describe('a message the app gave an id', () => {
       ['a draft, on an engine whose record is compared whole', 'commandcode', ask, `About the login page: ${ask}`],
       ['a draft, the message sent with Windows line ends', 'claude', 'first line\r\nsecond line', 'a draft first line\nsecond line'],
     ])('it is sent, and counted as before: %s', async (_held, engine, content, prompt) => {
-      expect(await began(engine, content, prompt)).toEqual([['took'], ['prompt_mismatch']])
+      expect(await began(engine, content, prompt)).toEqual([['sent'], ['prompt_mismatch']])
     })
 
     it.each<[string, string, string]>([
@@ -4498,9 +4498,9 @@ describe('a message the app gave an id', () => {
     const t = setup('terminal', { capture: async () => '$ hello\nzsh: command not found: hello\n$ ' })
     t.send()
     await pass(0)
-    expect(t.said).toEqual([['took']])
+    expect(t.said).toEqual([['sent']])
     await pass(60_000)
-    expect(t.said).toEqual([['took'], ['not_submitted', NOT_ACCEPTED]])
+    expect(t.said).toEqual([['sent'], ['not_submitted', NOT_ACCEPTED]])
     expect(t.onError.mock.calls).toEqual([['s1', NOT_ACCEPTED]])
     const unsure = setup('terminal', { inject: async () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }) })
     unsure.send()
@@ -4530,7 +4530,7 @@ describe('a message the app gave an id', () => {
       ['it left a screen that shows no box', 'commandcode', '/model', { capture: async () => 'Pick a model' }, ['ambiguous', NOT_CONFIRMED]],
       ['a plugin\'s, with words after it', 'codex', '/my-plugin:check_all the build', { capture: async () => MENU }, ['ambiguous', NOT_CONFIRMED]],
     ])('whose Enter went in is sent, and counted as before: %s', async (_how, engine, content, over, counted) => {
-      expect(await run(engine, content, over)).toEqual([['took'], counted])
+      expect(await run(engine, content, over)).toEqual([['sent'], counted])
     })
 
     it('typed into a running turn it is told so once', async () => {
@@ -4539,7 +4539,7 @@ describe('a message the app gave an id', () => {
       t.controller.submit('s1', '/compact', undefined, receipt)
       await pass(0)
       t.controller.onTurnEnded('s1')
-      expect(said).toEqual([['took'], ['taken']])
+      expect(said).toEqual([['sent'], ['taken']])
       t.controller.forget('s1')
     })
 
@@ -4556,7 +4556,7 @@ describe('a message the app gave an id', () => {
       ['its agent was closed', 'claude', '/exit', {}, ['ambiguous'], t => t.controller.forget('s1')],
     ])('is not said to be sent when nothing shows it: %s', async (_how, engine, content, over, ending, drive) => {
       const said = await run(engine, content, over, drive)
-      expect(said).not.toContainEqual(['took'])
+      expect(said).not.toContainEqual(['sent'])
       expect(said.at(-1)).toEqual(ending)
     })
   })

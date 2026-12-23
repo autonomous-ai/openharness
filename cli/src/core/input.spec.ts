@@ -1080,7 +1080,7 @@ describe('what became of a message, told to the app that sent it', () => {
 
   it('one a running turn took is sent at once, and its count still comes at the turn\'s end', () => {
     const { usage, receipt, told } = sent()
-    receipt!.took!()
+    receipt!.became!('sent')
     expect(told()).toEqual([frame('sent')])
     expect(usage).not.toHaveBeenCalled()
     receipt!('taken')

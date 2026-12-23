@@ -19,7 +19,7 @@ import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { MoveGate } from '../lib/hostMove/gate.js'
-import { BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, OPENCLAW_NOT_READY, SessionInputController, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
 import { passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -410,11 +410,13 @@ export function createInput(deps: InputDeps) {
   return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest, told }
 }
 
-/** What an app is told of its message (#6057): `in_prompt`, typed, its Enter not pressed, and still in the agent's own prompt. */
+/** What an app is told of its message (#6057): `refused`, nothing of it was typed; `in_prompt`, typed, and still in the agent's
+ *  own prompt; `unknown`, typed, and not seen taken. */
 export type OutcomeState = 'sent' | 'refused' | 'in_prompt' | 'unknown' | 'cancelled'
 /** `waiting` ends nothing: why it waits, told before its ending. */
 export type TellOutcome = (state: OutcomeState | 'waiting', words?: string) => void
 
+/** Where the controller tells the app nothing else first ([MessageReceipt.became]). */
 const OUTCOME_STATES: Record<MessageOutcome, OutcomeState> = {
   started: 'sent', taken: 'sent',
   agent_gone: 'refused', runtime_gone: 'refused', held: 'refused', not_submitted: 'refused', paste_failed: 'refused',
@@ -427,11 +429,11 @@ const MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** [usage] itself without a UUID in [messageId]; else a receipt that tells the apps once and [usage] as before. */
 export function outcomeReceipt(tell: TellOutcome, messageId: unknown, usage?: MessageReceipt): MessageReceipt | undefined {
   if (typeof messageId !== 'string' || !MESSAGE_ID.test(messageId)) return usage
-  let took = false
+  let told = false
   return Object.assign((outcome: MessageOutcome, words?: string): void => {
     // A count that fails is its own loss. `invalid` never reached the controller, which has the words for the rest.
-    try { usage?.(outcome) } finally { if (!took) tell(OUTCOME_STATES[outcome], outcome === 'invalid' ? NOT_DELIVERED : words) }
-  }, { id: messageId, waits: (words: string) => tell('waiting', words), took: () => { took = true; tell('sent') } })
+    try { usage?.(outcome) } finally { if (!told) tell(OUTCOME_STATES[outcome], outcome === 'invalid' ? NOT_DELIVERED : words) }
+  }, { id: messageId, waits: (words: string) => tell('waiting', words), became: (state: OutcomeState, words?: string) => { told = true; tell(state, words) } })
 }
 
 /**
@@ -453,8 +455,8 @@ export function createCloudMessage({ owns, deliver, take, told }: {
     const answer = deliver(target, typeof payload.content === 'string' ? payload.content : '')!
     if (receipt) void answer.then((result) => {
       if (result.ok) receipt('taken')
-      // Off, or slower than the core waits: it may have taken it.
-      else if (result.error === 'SERVICE_UNAVAILABLE') receipt('ambiguous', result.detail)
+      // Off, or slower than the core or its service waits: it may have taken it, so its "Try again" is not said.
+      else if (result.error === 'SERVICE_UNAVAILABLE' || result.error === 'UNREACHABLE') receipt('ambiguous', NOT_CONFIRMED)
       else receipt('paste_failed', result.detail ?? NOT_DELIVERED)
     })
     return true
