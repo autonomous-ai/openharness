@@ -587,9 +587,9 @@ engine's normal login. Each has a folder of its own, which the engine is given a
 one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
 `accounts_remove`, to the computer's owner alone; the Desktop shows them in Settings ▸ Accounts. Removing an account
 signs a folder Harness made out with the engine's own logout, then deletes it. Each link in it goes, never what it leads
-to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions` and
-`archived_sessions`, and the conversations of agents that could not move to System default. A folder the person linked is
-never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
+to, and what holds conversations stays there: Claude Code's history kept apart, Codex's `sessions`,
+`archived_sessions` and `harness-kept`, and the conversations of agents that could not move to System default. A folder the
+person linked is never signed out nor deleted: only the links Harness put in it to System default's go. Either leaves its engine's list.
 Each row of `accounts_list` says which it is (`made`), so the Desktop's Remove says what goes. Every text the folder is
 listed by leaves the list, and the number of a folder Harness made is never given to another: the next account made has
 a new folder and a new id, and a request naming the removed one's id answers `NOT_FOUND`.

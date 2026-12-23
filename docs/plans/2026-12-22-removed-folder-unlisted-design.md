@@ -27,7 +27,8 @@ coherent).
 - **The resume, restart and restore side** (an agent whose record names the removed home): that is #5895 (Builder10).
   This item shares #5895's one rule for falling back to System default and adds no second one.
 - **Which agents block Remove, and switching running agents first:** #5895.
-- **Sharing Codex's history** (R6): until then, a Codex folder's `sessions` and `archived_sessions` stay.
+- **Sharing Codex's history** (R6): until then, a Codex folder's `sessions` and `archived_sessions` stay, and its
+  `harness-kept` also after.
 - **The phone** (R8).
 - **Folders an old Desktop made under `claude-profiles` and never linked** (before #5722). They are not adopted: they
   leave every picker, and an agent on one falls back by #5895's rule.
@@ -130,7 +131,8 @@ whose folder is there:
      entries still to move, which are conversations (`claudeHistory.ts`).
    - `history.jsonl` stays unless it is a link, or on Windows a hard link to System default's file (the same identity
      as System default's `history.jsonl`, as `sharePrompts` compares them).
-   - For Codex, `sessions` and `archived_sessions` stay.
+   - For Codex, `sessions` and `archived_sessions` stay, and `harness-kept`: the conversations #5930's history step keeps
+     apart, as System default has others of their names. They are nowhere else.
    - What stays is counted in the log line.
 3. **Delete.** Bottom-up, by the same walk, of what is left.
    - Only for an account whose `made` is true, and whose real folder is right under Harness's `<engine>-profiles` and
@@ -279,9 +281,9 @@ folder: it only refuses a create into one of Harness's own folders that is unlis
 > Its folder and sign-in are deleted. Its conversations stay.
 
 The dialog already names the computer. "Its conversations stay" holds in every case: shared Claude history lives in
-System default's folder, and history kept apart, or Codex's `sessions`, stays in the account's folder. A folder of
-the person's can be listed a while (until a start takes it off): for it the confirm says "Its files stay." instead,
-as nothing of it is deleted or signed out.
+System default's folder, and history kept apart, or Codex's `sessions` and `harness-kept`, stays in the
+account's folder. A folder of the person's can be listed a while (until a start takes it off): for it the confirm says
+"Its files stay." instead, as nothing of it is deleted or signed out.
 
 - The design doc's accounts entry and the gallery (`test/elements_gallery_test.dart`) change in the same PR.
 - `test/accounts_actions_test.dart`'s Remove click-through asserts the new words.
@@ -301,7 +303,7 @@ nothing new. Remove for another computer, from this Desktop, runs on that comput
    - The test counts every file behind each link before and after, and the counts are equal.
    - It runs on macOS and Linux (symbolic links) and on Windows (junctions) in CI.
 2. **History that isn't shared stays.** A real `projects` folder (`keptApart`) and its files are kept, and the log
-   counts it. For Codex, `sessions` is kept.
+   counts it. For Codex, `sessions` and `harness-kept` are kept.
 3. **A folder Harness didn't make is never deleted.** The walk's check refuses one whose `made` is false, and one whose
    real folder is not right under Harness's `<engine>-profiles` (a link put in its place): nothing in it is touched.
    - **Its Harness links go, and the rest stays.** A person's folder holds links to System default's `projects` and
