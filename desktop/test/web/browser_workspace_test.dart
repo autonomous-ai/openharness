@@ -311,7 +311,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Harness like a boss.'), findsOneWidget);
+    expect(find.text('Tmux IMproved'), findsOneWidget);
     expect(find.byType(WebDownloadButton), findsOneWidget);
     expect(tester.takeException(), isNull);
     final tabs = app.swarms.length;
