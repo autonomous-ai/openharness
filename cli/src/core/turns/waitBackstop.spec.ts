@@ -131,6 +131,31 @@ describe('the wait backstop: a turn whose engine said it still waits', () => {
     expect(gone.deps.captureTerminal).not.toHaveBeenCalled()
     expect(none.deps.captureTerminal).not.toHaveBeenCalled()
     expect(drained.deps.emit).not.toHaveBeenCalled()
+    // The drain ended the turn (an Esc step): no wait is left, so no work goes on.
+    expect(drained.backstop.waits('s1')).toBe(false)
+  })
+
+  it('a close whose drain meets a newer arm leaves the turn, and the newer watch, as they are', async () => {
+    let drained: () => void = () => {}
+    const { deps, backstop } = setup()
+    vi.mocked(deps.drain).mockImplementationOnce(() => new Promise<void>((resolve) => { drained = resolve }))
+    backstop.armWaitWatch('s1', WATCH)
+    await vi.advanceTimersByTimeAsync(15_000)
+    backstop.armWaitWatch('s1', WATCH)
+    drained()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(deps.emit).not.toHaveBeenCalled()
+    expect(backstop.waits('s1')).toBe(true)
+  })
+
+  it('says no work goes on once the turn ended between two checks, as Esc ends it', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { normalizer, backstop } = setup({ captureTerminal: vi.fn(async () => RUNS) })
+    backstop.armWaitWatch('s1', WATCH)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(backstop.waits('s1')).toBe(true)
+    normalizer.turnOpen = false
+    expect(backstop.waits('s1')).toBe(false)
   })
 
   it('is cleared by a real Stop, and a new arm replaces the one waiting', async () => {

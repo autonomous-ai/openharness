@@ -46,8 +46,10 @@ export function createWaitBackstop({ streams, bySession, captureTerminal, drain,
   const close = async (sessionId: string, watch: Watch, why: string): Promise<void> => {
     const stream = streams.get(sessionId)
     await drain(sessionId)
-    if (watches.get(sessionId) !== watch || streams.get(sessionId) !== stream || !stream?.turnOpen) return
+    if (watches.get(sessionId) !== watch) return
+    // This watch is done either way: the drain ended the turn (an Esc step, a replaced stream), or it closes here.
     watches.delete(sessionId)
+    if (streams.get(sessionId) !== stream || !stream?.turnOpen) return
     console.log(`[turn] ${sid(sessionId)} closed by its wait watch · ${bySession(sessionId)?.engine} · ${why}`)
     emit(sessionId, await streams.close(sessionId, {}))
   }
@@ -87,8 +89,9 @@ export function createWaitBackstop({ streams, bySession, captureTerminal, drain,
   /**
    * The engine said it still waits and no real Stop came since: its work goes on with nothing in the transcript, as a
    * lead's subagents do (core/turns/activity.ts `atWork`). Without it the open turn read `unknown` 30 s into a wait,
-   * as agy's pane shows nothing busy then (measured in the real run, #6051).
+   * as agy's pane shows nothing busy then (measured in the real run, #6051). Only while that turn is open: an Esc that
+   * ends it between two checks ends the work at once, not at the next check.
    */
-  const waits = (sessionId: string): boolean => watches.has(sessionId)
+  const waits = (sessionId: string): boolean => watches.has(sessionId) && !!streams.get(sessionId)?.turnOpen
   return { clearWaitWatch, armWaitWatch, waits }
 }
