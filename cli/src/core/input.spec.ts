@@ -479,6 +479,30 @@ describe('the session input controller\'s dependencies', () => {
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 hi'])
   })
 
+  // Its key goes in while the write still reads the pane: typed behind that look, the message could be cleared from the box
+  // unread, its Enter going into an empty one (#6050).
+  it('types no team turn behind a Stop that came since it was asked for: as it waits for the pane, checks the engine or reads the screen', async () => {
+    const run = deps(), left = new LeftInBox(run.deps)
+    let stopAt = ''
+    const step = (name: string): void => { if (stopAt === name) { stopAt = ''; left.stop('a1') } }
+    const { validateTerminal, captureTerminal } = run.deps.terminal
+    run.deps.terminal.validateTerminal = async (session) => { step('checked'); return validateTerminal(session) }
+    run.deps.terminal.captureTerminal = async (id) => { step('read'); return captureTerminal(id) }
+    const wired = sessionInputDeps(run.deps, () => ({ legacyWrite: async (_id, write) => { step('waited'); return write() } }), left)
+    for (const at of ['waited', 'checked', 'read']) {
+      stopAt = at
+      expect(await wired.injectTeam!('a1', at, 'd1'), at).toEqual(terminalActionNotStarted('team_waiting_control'))
+      // Asked for again after that Stop, it is typed.
+      expect(await wired.injectTeam!('a1', at, 'd1'), at).toBe(ok)
+    }
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 waited', 'submit a1 checked', 'submit a1 read'])
+    // Another agent's Stop is not its own, and a person's message is typed as it was.
+    left.stop('cx')
+    expect(await wired.injectTeam!('a1', 'hi', 'd1')).toBe(ok)
+    stopAt = 'read'
+    expect(await wired.inject('a1', 'from the app')).toBe(ok)
+  })
+
   // #4836: `harness send` to a Claude Code at work was refused here as `team_waiting_idle`, and waited for its next
   // tool call or the turn's end. Claude Code and Codex take typing while a turn runs, as a person's.
   it('writes a team turn into a working Claude Code or Codex with an empty composer at once', async () => {

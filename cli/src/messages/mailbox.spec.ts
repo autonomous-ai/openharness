@@ -1129,7 +1129,7 @@ describe('an agent whose engine has no messages hook (#6050)', () => {
 // Through the core's whole input path (core/input.ts), into an agent at work. On a real one a Stop 0.1 s after the send lost
 // the message: never typed, nothing logged, and its sender read it delivered, unconfirmed (#6050).
 describe('a Stop while a message is on its way into the pane', () => {
-  type Moment = 'its process is checked' | 'its pane is looked at' | 'the pane\'s lease is refused' | 'it is typed' | 'its Enter is in' | 'it is over'
+  type Moment = 'its process is checked' | 'its pane is looked at' | 'the pane\'s lease is refused' | 'its write reads the pane' | 'it is typed' | 'its Enter is in' | 'it is over'
   const TEXT = '[m0000001] review 3f2a9c1', rule = '─'.repeat(40)
   const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -1154,7 +1154,7 @@ describe('a Stop while a message is on its way into the pane', () => {
         validateTerminal: async () => { at('its process is checked', seen.checks++ === 0); await wait(10); return true },
         captureTerminal: async () => {
           const look = ++seen.looks
-          at('its pane is looked at', look === 1)
+          at('its pane is looked at', look === 1); at('its write reads the pane', look === 2)
           await wait(10)
           return ['● Done.', '', rule, `❯ ${pane.box}`, rule, '  ? for shortcuts'].join('\n')
         },
@@ -1205,6 +1205,8 @@ describe('a Stop while a message is on its way into the pane', () => {
       ['its pane is looked at', 200, { box: '', read: [TEXT], sender: WAITS }],
       ['the pane\'s lease is refused', 5, { box: '', read: [TEXT], sender: ['delivered'] }],
       ['the pane\'s lease is refused', 400, { box: '', read: [TEXT], sender: WAITS }],
+      ['its write reads the pane', 5, { box: '', read: [TEXT], sender: WAITS }],
+      ['its write reads the pane', 200, { box: '', read: [TEXT], sender: WAITS }],
       // Typed, it is not sent again: what the box still holds is the person's to send.
       ['it is typed', 200, { box: clears ? '' : TEXT, read: [], sender: UNCONFIRMED }],
       ['its Enter is in', 200, { box: TEXT, read: [], sender: UNCONFIRMED }],
