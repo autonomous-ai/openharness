@@ -676,6 +676,19 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    // agy records a tab as four spaces: its turn was not known for that message's, and the box read as the person's own (#6050).
+    it('one with a tab was read, the next not: only that one goes first', async () => {
+      const r = atWork(engine)
+      await r.send('review\t3f2a9c1')
+      await r.send('the build is red')
+      r.turn(r.t.queue.shift()!.replace('\t', '    '))
+      await r.stop()
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: ['the build is red'], queue: ['go on'] })
+      r.done()
+    })
+
     it('two read as one turn are over: the next one a Stop puts back goes first', async () => {
       const r = atWork(engine)
       await r.send('review 3f2a9c1')

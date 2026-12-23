@@ -4007,6 +4007,13 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       ['a later one read since, and so those before it', async (r) => { await r.team(A); await r.team(B); await r.team('c'); r.controller.onTurnStarted('s1', B) }, ['c']],
       ['two read as one since', async (r) => { await r.team(A); await r.team(B); await r.team('c'); r.controller.onTurnStarted('s1', `${A}\n${B}`) }, ['c']],
       ['another turn begun since', async (r) => { await r.team(A); r.controller.onTurnStarted('s1', 'something else') }, [A]],
+      // agy records a tab as four spaces: its turn was not known for that message's, which stayed on the list (#6050).
+      ['one with a tab began the turn', async (r) => { r.controller.onTurnEnded('s1'); await r.team('a\tb'); r.controller.onTurnStarted('s1', 'a    b'); await r.team(B) }, [B]],
+      ['one with a tab read since', async (r) => { await r.team('a\tb'); await r.team(B); r.controller.onTurnStarted('s1', 'a    b') }, [B]],
+      ['two read as one since, a tab in each', async (r) => { await r.team('a\tb'); await r.team('c\td'); await r.team(B); r.controller.onTurnStarted('s1', 'a    b\nc    d') }, [B]],
+      // Alike but for their spaces, they are read in their order: a turn is the first one's, and the next stays.
+      ['two alike but for their spaces, one read since', async (r) => { await r.team('a\tb'); await r.team('a b'); r.controller.onTurnStarted('s1', 'a    b') }, ['a b']],
+      ['two alike but for their spaces, the turn as the second is written', async (r) => { await r.team('a\tb'); await r.team('a    b'); r.controller.onTurnStarted('s1', 'a    b') }, ['a    b']],
       ['typed with no turn open, after one never seen read', async (r) => { await r.team(A); r.controller.onTurnEnded('s1'); await r.team(B) }, [B]],
       ['typed as its turn changed to the next', async (r) => {
         await r.team(A)
@@ -4041,6 +4048,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
     it.each<[string, (r: Running) => Promise<void>]>([
       ['nothing was sent', async () => {}],
       ['they were read', async (r) => { await r.team(A); r.controller.onTurnStarted('s1', A) }],
+      ['two alike but for their spaces were read', async (r) => { await r.team('a\tb'); await r.team('a b'); r.controller.onTurnStarted('s1', 'a    b'); r.controller.onTurnStarted('s1', 'a b') }],
       ['the person\'s own alone', async (r) => { r.controller.submit('s1', A); await r.tick() }],
       ['a dial\'s alone', async (r) => { r.controller.submit('s1', A, 'd1'); await r.tick() }],
       ['the person\'s own was typed with no turn open since', async (r) => { await r.team(A); r.controller.onTurnEnded('s1'); r.controller.submit('s1', 'go on'); await r.tick() }],
