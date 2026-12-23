@@ -303,6 +303,24 @@ describe('cable session stopping', () => {
     expect(port.events).not.toContain('written')
   })
 
+  // As a firmware image's slices do: each is taken in time, and the next is always there.
+  it('stop: a port that always has a next write is closed after LAST_WRITE_MS, from the stop and not from each write', async () => {
+    const { session, port } = await idle()
+    port.held = true
+    const sending = (async () => { while (!port.events.includes('closed')) await session.toast({ kind: 'answer_here' }) })()
+    const stopping = session.stop()
+    for (let taken = 1; taken <= 9; taken++) {
+      await vi.advanceTimersByTimeAsync(10)
+      port.take()
+      await due()
+      expect(port.events).toEqual(Array(taken).fill('written'))
+    }
+    await vi.advanceTimersByTimeAsync(10)
+    await due()
+    expect(port.events.at(-1)).toBe('closed')
+    await Promise.all([stopping, sending])
+  }, 5_000)
+
   it('stop: a write that fails meanwhile ends the wait', async () => {
     const { session, port } = await idle()
     port.held = true

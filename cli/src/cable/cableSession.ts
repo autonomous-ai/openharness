@@ -238,8 +238,9 @@ const VOICE_WAIT_MS = 65_000
 const VOICE_RETRY_BY_MS = VOICE_WAIT_MS - 10_000
 
 /** How long a stop waits, in all, for what is being written before the port closes: a dial that takes nothing must not hold
- *  it. At the 238 KB/s measured on a dial the largest frame, 8 KB, takes about 35 ms. After the wait for the core's answers
- *  (paneDelivery.ts `SETTLE_WITHIN_MS`) it leaves about 300 ms of the 1.5 s a service has to stop. */
+ *  it. At the 238 KB/s measured while a firmware image was sent (devices/harness-device/firmware/main/audio_capture.h) the
+ *  largest frame, 8 KB, takes about 35 ms. After the wait for the core's answers (paneDelivery.ts `SETTLE_WITHIN_MS`) it
+ *  leaves about 300 ms of the 1.5 s a service has to stop. */
 const LAST_WRITE_MS = 100
 
 /** A voice turn longer than this is a stuck dial, not a person talking. Both dials stop at 600 s on a tick after the
