@@ -170,10 +170,15 @@ typedef struct {
     uint32_t busy_ms, last_busy;
     int tokens;
 } agent_t;
+// THE MOST A QUESTION MAY BE, AND WHY 1,000 (#6066). A question is mostly a command to approve. Of 37,431 shell
+// commands Claude Code ran on one Mac in seven days, 255 bytes held 45% and 1,000 hold 89%. A longer one, as before, is
+// answered on the desktop. Its key is as long: some keys are the question's own text. An option stays at 255.
+#define QUESTION_TEXT_BYTES 1000
 typedef struct {
-    char key[256], prompt[256], options[OPTION_MAX][256], answer[1600];
+    char key[QUESTION_TEXT_BYTES + 1], prompt[QUESTION_TEXT_BYTES + 1], options[OPTION_MAX][256], answer[1600];
     int count;
-    bool multi, can_text;
+    // `read`: the question's last row has been on screen. Until then a question longer than its page offers no answer.
+    bool multi, can_text, read;
     char draft[48];
     uint8_t selected;
 } question_item_t;
@@ -184,6 +189,10 @@ typedef struct {
     bool valid, pending, supported, loading, uncertain;
     char token[48], fetch[48], error[120], speech_error[96];
     uint32_t revision, deadline;
+    // Whose questions were last read to their end, and which, by their words: read belongs to the question, not to the
+    // visit, so one left with "later" opens with its answers. Another's, or the same with other words, starts again.
+    char read_agent[ID_MAX];
+    uint32_t read_words[QUESTION_MAX];
 } question_t;
 typedef struct {
     char agent[ID_MAX], fetch[48], token[48];
@@ -1778,6 +1787,100 @@ static void question_text(ht_scene_t *f, const char *value)
     // mono_20 at 276: this is chrome ABOUT the text, not the text.
     if (!s.q.speech_error[0]) text_in(f, FACE_CX(296), 276, 296, &ht_mono_20, position, DIM, true);
 }
+/*
+ * A QUESTION'S OWN PAGE (#6066): nobody says yes to a part they haven't passed.
+ *
+ * A question that is all on screen opens with its answers. One longer than its page opens to be read: no answer is
+ * drawn, and none is taken (dispatch), until a drag has brought its last row on screen. After that the answers stay,
+ * also when the person drags back up.
+ *
+ * The page holds five rows where the question stands alone, as its "question 1 / 1" line says nothing then and is
+ * left out; four in a set, under that line. Either way the rows end at y=298, above the answers at 336.
+ */
+static uint32_t question_words(const char *text)
+{
+    // FNV-1a, never 0: 0 is no question.
+    uint32_t hash = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)text; *p; p++) hash = (hash ^ *p) * 16777619u;
+    return hash ? hash : 1;
+}
+/*
+ * A QUESTION'S ROWS, WHICH ARE MOSTLY A COMMAND'S (#6066). Two things the other pages' wrap doesn't do:
+ *
+ * - a row that only wrapped starts PROMPT_HANG px to the right, so a new line of the command, which starts at the
+ *   margin, is told from one that went on;
+ * - a word wider than its row, as a path is, breaks after the last `/ . - _ : =` that fits, and only with none of
+ *   them at a letter.
+ */
+#define PROMPT_HANG 20
+static const char *prompt_take(const char **cursor, const ht_font_t *font, int w)
+{
+    const char *start = *cursor, *word = start;
+    while (*word && *word != ' ' && *word != '\n') ht_utf8_next(&word);
+    if (focus_span(font, start, (size_t)(word - start)) <= w) return focus_take(cursor, font, w);
+    const char *c = start, *last = start, *mark = NULL;
+    for (;;) {
+        const char *n = c;
+        if (!*n || *n == '\n') break;
+        uint32_t cp = ht_utf8_next(&n);
+        if (focus_span(font, start, (size_t)(n - start)) > w) break;
+        last = c = n;
+        if (cp == '/' || cp == '.' || cp == '-' || cp == '_' || cp == ':' || cp == '=') mark = n;
+    }
+    if (mark) last = mark;
+    if (last == start && *start && *start != '\n') ht_utf8_next(&last);
+    *cursor = last;
+    return last;
+}
+// Each row of `text` in `w` px, the wrapped ones narrower by their hang. With `f`, draws `lines` of them from row
+// `skip` at (x, y). Returns how many rows there are.
+static int prompt_rows_in(ht_scene_t *f, int x, int y, int w, int lines, int skip, const char *text)
+{
+    const ht_font_t *font = focus_face_for(UI_FONT);
+    const char *p = text ? text : "";
+    int row = 0, shown = 0;
+    bool wrapped = false;
+    while (*p) {
+        int hang = wrapped ? PROMPT_HANG : 0;
+        const char *start = p, *end = prompt_take(&p, font, w - hang);
+        // It went on from the row before unless that one ended its line.
+        wrapped = p > start && p[-1] != '\n' && *p;
+        if (row++ < skip || !f || shown >= lines) continue;
+        char line[HT_TEXT_BYTES];
+        size_t n = (size_t)(end - start);
+        if (n >= sizeof line) n = sizeof line - 1;
+        memcpy(line, start, n);
+        line[n] = 0;
+        focus_put(f, x + hang, y + shown * font->height, w - hang, font, FG, BG, line, false);
+        shown++;
+    }
+    return row;
+}
+static int prompt_rows(const char *text)
+{
+    return prompt_rows_in(NULL, 0, 0, 348, 0, 0, text);
+}
+static int question_fit(void)
+{
+    return s.q.count > 1 ? 4 : 5;
+}
+static bool question_reads(const question_item_t *q)
+{
+    return !q->read && prompt_rows(q->prompt) > question_fit();
+}
+static void question_page(ht_scene_t *f, const question_item_t *q)
+{
+    int fit = question_fit(), rows = prompt_rows(q->prompt), last = rows > fit ? rows - fit : 0;
+    if (s.offset > last) s.offset = last;
+    if (s.offset < 0) s.offset = 0;
+    prompt_rows_in(f, FACE_CX(348), 298 - fit * 38, 348, fit, s.offset, q->prompt);
+    if (!last || s.q.speech_error[0]) return;
+    // Where it is in the question, and while its end is still to come, how to get there.
+    char position[48];
+    snprintf(position, sizeof position, q->read ? "%d-%d / %d" : "%d-%d / %d  drag to the end",
+             s.offset + 1, s.offset + fit, rows);
+    text_in(f, FACE_CX(296), 310, 296, &ht_mono_20, position, DIM, true);
+}
 static void render_question(ht_scene_t *f)
 {
     heading(f, s.q.name[0] ? s.q.name : "Question");
@@ -1797,10 +1900,20 @@ static void render_question(ht_scene_t *f)
         return;
     }
     question_item_t *q = &s.q.item[s.q.index];
-    char label[40]; snprintf(label,sizeof label,"question %d / %d",s.q.index+1,s.q.count);
-    text(f, FACE_CX(216), 109, 216, label, DIM);
-    question_text(f, q->prompt);
+    if (s.q.count > 1) {
+        char label[40]; snprintf(label,sizeof label,"question %d / %d",s.q.index+1,s.q.count);
+        text(f, FACE_CX(216), 109, 216, label, DIM);
+    }
+    question_page(f, q);
     if (s.q.speech_error[0]) ui_wrap(f,FACE_CX(312),319,312,2,0,&ht_mono_20,ERROR,s.q.speech_error);
+    // Still being read: leaving is the only thing offered, by the heading's `<` and by later, which stands where it
+    // will once the answers are beside it.
+    if (question_reads(q)) {
+        if (q->can_text && agent_allows(s.q.agent, CABLE_CAP_A) && agent_allows(s.q.agent, CABLE_CAP_V)) control(f, 54, 336,119,"[later]",A_HOME,0,true);
+        else if (agent_allows(s.q.agent, CABLE_CAP_A)) control(f, 79, 346,153,"[ later ]",A_HOME,0,true);
+        else control(f, 122, 346, 187, "[ later ]", A_HOME, 0, true);
+        return;
+    }
     if (!agent_allows(s.q.agent, CABLE_CAP_A)) {
         // Its app takes no answer from here, and the prompt names where to answer. The loading question's own
         // [ later ], so it stays put when the question loads.
@@ -2727,7 +2840,11 @@ static void open_question(void)
     }
     char agent[ID_MAX], name[64]; COPY(agent,active()->id); copy(name,sizeof active()->name,active()->name);
     uint32_t revision = s.q.revision + 1;
+    // What was read to its end outlives the visit: the question, not the opening of it, was read.
+    char read_agent[ID_MAX]; uint32_t read_words[QUESTION_MAX];
+    COPY(read_agent,s.q.read_agent); memcpy(read_words,s.q.read_words,sizeof read_words);
     memset(&s.q,0,sizeof s.q); s.q.revision=revision; s.q.loading=true;
+    COPY(s.q.read_agent,read_agent); memcpy(s.q.read_words,read_words,sizeof read_words);
     COPY(s.q.agent,agent); COPY(s.q.name,name);
     snprintf(s.q.fetch,sizeof s.q.fetch,"q-%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random());
     s.q.deadline=ms()+4000;
@@ -2797,8 +2914,17 @@ static void question_move(int delta)
         int step=s.q.drag>0 ? 1 : -1; s.q.drag-=step*40;
         question_item_t *q=&s.q.item[s.q.index];
         const char *value=s.view==QUESTION ? q->prompt : s.view==CHOICE ? q->options[s.q.choice] : q->answer;
-        int last=question_rows(value)-Q_ROWS; if (last<0) last=0;
-        if (step>0 && s.offset<last) s.offset++;
+        int last=s.view==QUESTION ? prompt_rows(value)-question_fit() : question_rows(value)-Q_ROWS; if (last<0) last=0;
+        if (step>0 && s.offset<last) {
+            // Its last row is on screen with this step: from here on it may be answered (#6066). The finger that
+            // brought it there is still down where the answers now are: its lift presses nothing.
+            if (++s.offset==last && s.view==QUESTION && !q->read) {
+                q->read=true;
+                if (strcmp(s.q.read_agent,s.q.agent)) { COPY(s.q.read_agent,s.q.agent); memset(s.q.read_words,0,sizeof s.q.read_words); }
+                s.q.read_words[s.q.index]=question_words(q->prompt);
+                ht_gesture_guard(&gesture,ms());
+            }
+        }
         else if (step<0 && s.offset>0) s.offset--;
         else if (s.view==CHOICE && s.q.choice+step>=0 && s.q.choice+step<q->count) {
             s.q.choice+=step; s.offset=step>0 ? 0 : question_rows(q->options[s.q.choice])-Q_ROWS;
@@ -2907,6 +3033,9 @@ static void dispatch(action_t a)
             !s.q.valid || s.q.loading || s.q.pending || s.q.error[0] || strcmp(a.id,s.q.agent)) break;
         // A choices screen opened before the agent lost A answers nothing; back still leaves it.
         if (!agent_allows(s.q.agent, CABLE_CAP_A) && a.kind!=A_QUESTION_BACK && a.kind!=A_QUESTION_SAY) break;
+        // A question longer than its page takes no answer, typed, picked or spoken, before its end was shown (#6066):
+        // the buttons aren't drawn then, and a touch that came late or a stale action is refused here as well.
+        if (s.view==QUESTION && a.kind!=A_QUESTION_BACK && question_reads(&s.q.item[s.q.index])) break;
         if (a.kind==A_QUESTION_SAY && s.q.item[s.q.index].can_text && agent_allows(s.q.agent, CABLE_CAP_V)) {
             a.kind=A_VOICE; a.value=4; copy(a.text,sizeof s.q.token,s.q.token);
             ht_gesture_guard(&gesture,ms()); dispatch(a);
@@ -4753,6 +4882,9 @@ static void question_load(const cJSON *questions)
             COPY(q->options[q->count++],option->valuestring);
         }
         if (!q->count) s.q.supported=false;
+        // Read to its end on an earlier visit: the same agent's question in the same words.
+        uint32_t words=question_words(q->prompt);
+        if (!strcmp(s.q.read_agent,s.q.agent)) for (int i=0;i<QUESTION_MAX;i++) if (s.q.read_words[i]==words) q->read=true;
     }
     s.q.valid=s.q.count>0;
 }

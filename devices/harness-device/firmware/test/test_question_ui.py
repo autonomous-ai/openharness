@@ -29,10 +29,10 @@ code = r'''
 static bool cable_client_supports(uint32_t features) { (void)features; return true; }
 '''
 code += defines('ID_MAX','CABLE_NAME_MAX','CABLE_READ_TOKEN_MAX','CABLE_CAP_V','CABLE_CAP_A')
-code += defines('QUESTION_MAX','OPTION_MAX','PANE_RESULT_BYTES','UI_FONT','Q_ROWS','NOTICES',source=source)
+code += defines('QUESTION_MAX','OPTION_MAX','PANE_RESULT_BYTES','UI_FONT','Q_ROWS','NOTICES','QUESTION_TEXT_BYTES','PROMPT_HANG',source=source)
 code += defines('FACE_CX', source=source)
 code += source[source.index('typedef enum {'):source.index('typedef struct {\n    char id[ID_MAX], name[CABLE_NAME_MAX]')]
-code += source[source.index('typedef struct {\n    char key[256]'):source.index('static EXT_RAM_BSS_ATTR struct {')]
+code += source[source.index('typedef struct {\n    char key[QUESTION_TEXT_BYTES + 1]'):source.index('static EXT_RAM_BSS_ATTR struct {')]
 code += typedef('cable_notif_t')
 code += r'''
 typedef struct cJSON { const char *string, *valuestring; int type; double valuedouble; struct cJSON *child, *next; } cJSON;
@@ -65,7 +65,8 @@ static int find(const char *id) { return !strcmp(id,"a") ? 0 : b_known && !strcm
 static question_submit_t packet;
 static uint32_t now=100,random_value=1;
 static int gesture;
-static void ht_gesture_guard(int *g,uint32_t time) { *g=(int)time; }
+static int guarded;
+static void ht_gesture_guard(int *g,uint32_t time) { *g=(int)time; guarded++; }
 static bool congested,transport_ok=true,pending_receipt;
 static action_t queued;
 static int queued_answers,sent_answers,removed,notices,reads;
@@ -120,7 +121,7 @@ for name in ['focus_face_for','focus_chord','focus_put','focus_span','focus_take
     code += function(name)
 code += 'static void dispatch(action_t a);\n'
 for name in ['copy','control','text','center','heading','question_view','question_rows',
-             'question_text','render_question','render_choices','render_answer_review',
+             'question_text','question_words','prompt_take','prompt_rows_in','prompt_rows','question_fit','question_reads','question_page','render_question','render_choices','render_answer_review',
              'open_question','open_asked','question_answer','question_move','send_answer',
              'question_load','notice_question_read','ui_question_show','ui_question_state','ui_answer_receipt','ui_question_close','ui_focus_project','ui_voice_question']:
     code += function(name)
@@ -134,6 +135,8 @@ code += r'''
 static void act(action_kind_t kind,int value) {
     action_t a={.kind=kind,.value=value,.revision=s.q.revision,.dy=s.q.index};COPY(a.id,s.q.agent);dispatch(a);
 }
+/** A permission takes no words of the person's own: its question has choices alone. */
+static bool permission;
 static void state(const char *id,const char *fetch,const char *token,bool multi,const char *prompt) {
     cJSON options[3]={{.type=JSTRING,.valuestring="This file only"},
         {.type=JSTRING,.valuestring="The whole project"},{.type=JSTRING,.valuestring="Leave it as it is"}};
@@ -142,7 +145,7 @@ static void state(const char *id,const char *fetch,const char *token,bool multi,
         {.string="q",.type=JSTRING,.valuestring=prompt},
         {.string="multi",.type=multi ? JTRUE : 0},
         {.string="options",.type=JARRAY,.child=array.child},
-        {.string="canText",.type=multi ? 0 : JTRUE}};
+        {.string="canText",.type=multi || permission ? 0 : JTRUE}};
     cJSON question=object(fields,5),questions={.type=JARRAY,.child=&question};
     cJSON reply[]={{.string="agentId",.type=JSTRING,.valuestring=id},
         {.string="requestId",.type=JSTRING,.valuestring=fetch},
@@ -174,13 +177,19 @@ static void recording(void) {
     s.voice_question_revision=s.q.revision;s.voice_question_index=0;s.view=VOICE;
 }
 static const char *long_question="The helper found three related places using the old token. Should this change apply only to this file, across the whole project including tests, or should we leave the current behavior in place until the next release?";
+/** A question as it opens: one longer than its page has not been read to its end. */
+static void fresh(bool multi,const char *prompt);
+/** The same, read to its end and back at its start: its answers are there. */
 static void reset(bool multi) {
+    fresh(multi,long_question);assert(s.q.supported);question_move(10000);assert(s.q.item[0].read);s.offset=0;
+}
+static void fresh(bool multi,const char *long_question) {
     memset(&s,0,sizeof s);s.connected=true;s.pressed=-1;
     congested=pending_receipt=false;transport_ok=true;queued_answers=sent_answers=removed=reads=0;
     open_question();assert(s.q.loading && s.view==QUESTION);work(queued);assert(reads==1);
     state("wrong",s.q.fetch,"token-a",multi,long_question);assert(s.q.loading);
     state("a","old-read","token-a",multi,long_question);assert(s.q.loading);
-    state("a",s.q.fetch,"token-a",multi,long_question);assert(s.q.valid && s.q.supported && !s.q.loading);
+    state("a",s.q.fetch,"token-a",multi,long_question);assert(s.q.valid && !s.q.loading);
 }
 static void render(const char *dir,const char *name) {
     ht_scene_t scene;ht_scene_clear(&scene,BG);s.hit_count=0;
@@ -205,6 +214,109 @@ static bool shows(const char *words) {
     for(int i=0;i<scene.count;i++) if(strstr(scene.runs[i].text,words)) return true;
     return false;
 }
+/** The same agent's question opened again with [prompt], what was read before kept as the dial keeps it. */
+static void again(const char *id,const char *prompt) {
+    (void)id;s.view=HOME;s.offset=0;open_question();work(queued);state("a",s.q.fetch,"token-a",false,prompt);
+    assert(s.q.valid && !s.q.loading);
+}
+/** Where the row of the page that holds [words] starts, -1 with none. */
+static int row_x(const char *words) {
+    static ht_scene_t scene;ht_scene_clear(&scene,BG);s.hit_count=0;render_question(&scene);
+    for(int i=0;i<scene.count;i++) if(strstr(scene.runs[i].text,words)) return scene.runs[i].x;
+    return -1;
+}
+/** Whether the page offers a control that does [kind]. */
+static bool offers(action_kind_t kind) {
+    static ht_scene_t scene;ht_scene_clear(&scene,BG);s.hit_count=0;render_question(&scene);
+    for(int i=0;i<s.hit_count;i++) if(s.hits[i].action==kind && s.hits[i].enabled) return true;
+    return false;
+}
+/** A question longer than its page takes no answer before its last row was on screen (#6066). */
+static void long_questions(const char *dir) {
+    // The longest the dial takes: 1,000 bytes of a command, as it is approved.
+    static char command[QUESTION_TEXT_BYTES+2];
+    const char *part="git fetch origin main && npm ci --prefer-offline && npm run build -- --mode production && ";
+    snprintf(command,sizeof command,"Allow: cd /Users/ada/work/app && ");
+    const char *tail="echo the-very-end";
+    while(strlen(command)+strlen(part)+strlen(tail)<=QUESTION_TEXT_BYTES-8) strcat(command,part);
+    strcat(command,"true ");while(strlen(command)+strlen(tail)+3<QUESTION_TEXT_BYTES) strcat(command,"x");
+    strcat(command,"&& ");strcat(command,tail);assert(strlen(command)==QUESTION_TEXT_BYTES);
+    fresh(false,command);assert(s.q.supported && !strcmp(s.q.item[0].prompt,command));
+    int fit=question_fit(),last=prompt_rows(command)-fit;assert(fit==5 && last>10);
+    render(dir,"long-start");
+    // At every place before the end: no answer is drawn, and none is taken, picked or spoken.
+    for(int at=0;at<last;at++) {
+        assert(s.offset==at && !s.q.item[0].read && !shows("the-very-end"));
+        assert(!offers(A_QUESTION_CHOICES) && !offers(A_QUESTION_SAY) && !offers(A_QUESTION_REVIEW) && offers(A_HOME));
+        act(A_QUESTION_CHOICES,0);assert(s.view==QUESTION);
+        act(A_QUESTION_SAY,0);assert(s.view==QUESTION && !s.voice_open);
+        act(A_QUESTION_REVIEW,0);act(A_CHOICE,0);act(A_ANSWER,0);
+        assert(s.view==QUESTION && !s.q.item[0].selected && !queued_answers);
+        if(at==last/2) render(dir,"long-middle");
+        question_move(40);
+    }
+    assert(s.offset==last && s.q.item[0].read && shows("the-very-end"));render(dir,"long-end");
+    assert(offers(A_QUESTION_CHOICES) && offers(A_QUESTION_SAY));
+    // Dragged back up, it keeps its answers.
+    question_move(-400);assert(s.offset<last && offers(A_QUESTION_CHOICES));
+    act(A_QUESTION_CHOICES,0);assert(s.view==CHOICE);
+    // One byte more is the desktop's, as before; so is a key that long.
+    strcat(command,"!");fresh(false,command);assert(!s.q.supported && !offers(A_QUESTION_CHOICES));
+    // A question that is all on screen opens with its answers: five rows, nobody drags.
+    const char *five="Run the migration on the staging database now, or wait until the nightly backup has finished?";
+    fresh(false,five);assert(prompt_rows(five)>3 && prompt_rows(five)<=5 && !s.q.item[0].read);
+    assert(offers(A_QUESTION_CHOICES) && offers(A_QUESTION_SAY) && shows("finished?"));render(dir,"five-rows");
+    act(A_QUESTION_CHOICES,0);assert(s.view==CHOICE);
+    // The pictures the page is judged by: a real command of about 300 bytes, and an ordinary question of six rows.
+    const char *real="Allow: cd /Users/ada/work/app && git fetch origin main && git rebase origin/main && npm ci --prefer-offline && npm run build -- --mode production && rsync -az --delete dist/ deploy@staging.example.invalid:/srv/app/ && ssh deploy@staging.example.invalid 'sudo systemctl restart app && curl -fsS http://localhost:8080/health'";
+    fresh(false,real);assert(strlen(real)>280 && strlen(real)<340 && !offers(A_QUESTION_CHOICES));render(dir,"command-300-start");
+    question_move(10000);assert(offers(A_QUESTION_CHOICES));render(dir,"command-300-end");
+    const char *six="The importer found two date formats in the old files. Should it keep each one as it is, or rewrite every date to the ISO form while it copies them over?";
+    fresh(false,six);assert(prompt_rows(six)==6 && !offers(A_QUESTION_CHOICES));render(dir,"six-rows-start");
+    question_move(40);assert(s.q.item[0].read && offers(A_QUESTION_CHOICES));render(dir,"six-rows-end");
+    // A row that only wrapped hangs to the right; a new line of the command starts at the margin.
+    const char *lines="Allow: cd /srv/app && git pull --ff-only origin main\nnpm ci\nnpm run build -- --mode production --out-dir /srv/app/releases/next";
+    fresh(false,lines);
+    int margin=row_x("Allow:");assert(margin>=0 && row_x("npm ci")==margin && row_x("npm run build")==margin);
+    assert(row_x("origin main")==margin+PROMPT_HANG);
+    // A word wider than its row breaks after the last / . - _ : = that fits, never inside a name where one is.
+    const char *path="/Users/ada/work/harness-openharness-monorepo/packages/desktop-app/build/output/release-candidate.tar.gz";
+    const ht_font_t *face=focus_face_for(UI_FONT);const char *at=path,*end=prompt_take(&at,face,348);
+    assert(end>path && strchr("/.-_:=",end[-1]) && at==end);
+    const char *solid="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";at=solid;end=prompt_take(&at,face,348);
+    assert(end>solid && end<solid+strlen(solid));
+    // At its end the page says where it is, and no more how to get there.
+    command[QUESTION_TEXT_BYTES]=0;fresh(false,command);assert(shows("drag to the end"));question_move(10000);
+    assert(!shows("drag to") && shows(" / "));
+    // Later stands in one place, reading and answering.
+    permission=true;fresh(false,real);
+    int later=-1;render(NULL,"");for(int i=0;i<s.hit_count;i++) if(s.hits[i].action==A_HOME && s.hits[i].rect.y>300) later=s.hits[i].rect.x;
+    question_move(10000);render(NULL,"");
+    for(int i=0;i<s.hit_count;i++) if(s.hits[i].action==A_HOME && s.hits[i].rect.y>300) assert(s.hits[i].rect.x==later);
+    assert(later>=0 && offers(A_QUESTION_CHOICES) && !offers(A_QUESTION_SAY));
+    // The pictures the page is judged by. A permission has choices alone.
+    fresh(false,real);render(dir,"command-300-start");question_move(10000);render(dir,"command-300-end");
+    fresh(false,command);render(dir,"long-start");question_move(40*(prompt_rows(command)/2));render(dir,"long-middle");
+    question_move(10000);render(dir,"long-end");
+    fresh(false,lines);render(dir,"command-lines");
+    permission=false;
+    const char *rows5="The importer found two date formats in the old files. Keep each one as it is, or rewrite every date as it copies?";
+    fresh(false,rows5);assert(prompt_rows(rows5)==5 && offers(A_QUESTION_CHOICES));render(dir,"five-rows");
+    fresh(false,six);render(dir,"six-rows-start");question_move(40);render(dir,"six-rows-end");
+    // In a set its line stays, and the page holds four rows under it.
+    fresh(false,six);s.q.count=3;s.q.index=1;s.q.item[1]=s.q.item[0];s.q.item[2]=s.q.item[0];
+    assert(question_fit()==4 && shows("question 2 / 3") && !offers(A_QUESTION_CHOICES));render(dir,"set-start");
+    question_move(10000);assert(s.q.item[1].read && !s.q.item[0].read && offers(A_QUESTION_CHOICES));render(dir,"set-end");
+    // Read belongs to the question, not the visit: left with later and opened again, it has its answers. The same
+    // agent's question in other words, and another agent's in the same words, start again.
+    fresh(false,long_question);guarded=0;question_move(10000);assert(s.q.item[0].read && guarded==1);
+    question_move(-10000);question_move(10000);assert(guarded==1);
+    again("a",long_question);assert(s.q.item[0].read && offers(A_QUESTION_CHOICES));
+    again("a",command+1);assert(!s.q.item[0].read && !offers(A_QUESTION_CHOICES));
+    again("a",long_question);question_move(10000);assert(s.q.item[0].read);
+    COPY(s.q.read_agent,"b");again("a",long_question);assert(!s.q.item[0].read && !offers(A_QUESTION_CHOICES));
+    question_move(10000);
+}
 int main(int argc,char **argv) {
     const char *dir=argc>1 ? argv[1] : NULL;
     reset(false);assert(s.q.item[0].can_text);recording();
@@ -220,8 +332,9 @@ int main(int argc,char **argv) {
     reset(false);recording();spoken("token-a","A new answer");act(A_QUESTION_BACK,0);
     assert(s.view==QUESTION);act(A_QUESTION_REVIEW,0);assert(s.view==ANSWER_REVIEW && s.q.item[0].draft[0]);
     act(A_QUESTION_BACK,0);act(A_QUESTION_CHOICES,0);act(A_CHOICE,1);assert(!s.q.item[0].draft[0] && s.q.item[0].selected==2);
-    reset(false);assert(question_rows(long_question)>6);render(dir,"question");
-    question_move(10000);assert(s.offset==question_rows(long_question)-Q_ROWS);render(dir,"question-end");
+    long_questions(dir);
+    reset(false);assert(prompt_rows(long_question)>6);render(dir,"question");
+    question_move(10000);assert(s.offset==prompt_rows(long_question)-question_fit());render(dir,"question-end");
     act(A_ANSWER,0);assert(!queued_answers); // Prompt never sends, and no default is selected.
     act(A_QUESTION_CHOICES,0);assert(s.view==CHOICE && !s.q.item[0].selected);
     act(A_QUESTION_REVIEW,0);assert(s.view==CHOICE);
