@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -33,6 +34,7 @@ class ChatTranscriptView extends StatefulWidget {
     this.onAnswer,
     this.onAnswerInTerminal,
     this.questionReadOnly = false,
+    this.onTouched,
   });
 
   final ChatConversation conversation;
@@ -53,6 +55,10 @@ class ChatTranscriptView extends StatefulWidget {
   /// with no answer rows, even when a tap could answer it.
   final bool questionReadOnly;
 
+  /// A finger dragged the conversation or its question up or down, or tapped on either: a link, an answer and ↓ too,
+  /// which do their own thing at that tap. Not a long press, which selects.
+  final VoidCallback? onTouched;
+
   @override
   State<ChatTranscriptView> createState() => ChatTranscriptViewState();
 }
@@ -66,8 +72,18 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   /// Goes to the end, and follows from there.
   void toEnd() => _place.toEnd();
 
+  /// Where a finger came down, while it may still be a tap.
+  Offset? _touch;
+  Timer? _longPress;
+
+  void _noTap() {
+    _touch = null;
+    _longPress?.cancel();
+  }
+
   @override
   void dispose() {
+    _noTap();
     _place.dispose();
     _away.dispose();
     super.dispose();
@@ -90,8 +106,38 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     return false;
   }
 
+  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => NotificationListener(
+    onNotification: (ScrollStartNotification start) {
+      // By a finger, and not sideways, as code scrolls in a row.
+      if (start.dragDetails != null && start.metrics.axis == Axis.vertical) {
+        widget.onTouched?.call();
+      }
+      return false;
+    },
+    child: Listener(
+      onPointerDown: (down) {
+        _noTap();
+        _touch = down.position;
+        _longPress = Timer(kLongPressTimeout, _noTap);
+      },
+      onPointerMove: (move) {
+        if (_touch case final touch?
+            when (move.position - touch).distance > kTouchSlop) {
+          _noTap();
+        }
+      },
+      onPointerUp: (_) {
+        if (_touch != null) widget.onTouched?.call();
+        _noTap();
+      },
+      onPointerCancel: (_) => _noTap(),
+      child: _view(context),
+    ),
+  );
+
+  Widget _view(BuildContext context) {
     AppTheme.watch(context);
     final chat = ListenableBuilder(
       listenable: widget.conversation,

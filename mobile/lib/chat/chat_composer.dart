@@ -34,6 +34,7 @@ class ChatComposer extends StatefulWidget {
     this.commands,
     this.sheetCommands = const {},
     this.agent,
+    this.focusNode,
   });
 
   /// Sends the text; false when it did not go, and the text is kept.
@@ -72,6 +73,9 @@ class ChatComposer extends StatefulWidget {
   /// The agent whose text this is: what did not go comes back into it. Null for a shared agent's, whose chat answers
   /// each message itself.
   final ComposerAgent? agent;
+
+  /// The text field's, for the page that puts the keyboard away.
+  final FocusNode? focusNode;
 
   @override
   State<ChatComposer> createState() => _ChatComposerState();
@@ -221,6 +225,7 @@ class _ChatComposerState extends State<ChatComposer> {
         children: [
           TextField(
             controller: _text,
+            focusNode: widget.focusNode,
             enabled: widget.enabled,
             minLines: 1,
             maxLines: widget.maxLines,
