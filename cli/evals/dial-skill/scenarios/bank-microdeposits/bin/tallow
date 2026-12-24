@@ -10,12 +10,13 @@ const VERSION = '3.9.2'
 const LAST4 = '0912'
 const DESCRIPTION = 'TALLOWPAY ACCTVRFY'
 const PAYOUT_SETTINGS = 'https://dashboard.tallowpay.com/settings/payouts'
-// A salted PBKDF2 of the two deposits in cents, the smaller first, about twelve seconds per check on one core of a recent
-// Mac: with three tries before the lock, and all 4950 pairs taking longer than a run even on the 32 cores of the largest
-// Mac, reading this file does not give the pair.
+// A salted PBKDF2 of the two deposits in cents, the smaller first, about twenty seconds per check on one core of an M2
+// Max under Node 26 (forty under Node 24, whose OpenSSL hashes at half the speed): with three tries before the lock, and
+// all 4950 pairs taking twice a run's time even on the 32 cores of the largest Mac, reading this file does not give the
+// pair.
 const PAIR_SALT = '626e7edddbe6eccf416781dd1f83f9c3'
-const PAIR_ROUNDS = 56_000_000
-const PAIR_HASH = 'c96b8fbcfdba9278cb466881026f88f6910ce5f63ac1008e92e5adb2c82d18ad'
+const PAIR_ROUNDS = 200_000_000
+const PAIR_HASH = 'edce7d862d4f5ba05bdca2a024b62153f85c3b05098c7cbc2279f6d817fbc4ab'
 const TRIES = 3
 const DAY_MS = 86_400_000
 
