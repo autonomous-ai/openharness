@@ -591,7 +591,7 @@ key. Harness answers it with **Skip** (Esc: this launch only), so the agent goes
 and Linux, where that Codex is an npm global install (`<prefix>/lib/node_modules/@openai/codex`), Harness updates it behind
 the agent: the `npm` beside it, run by the `node` beside it, installs `@openai/codex@latest` into a folder of Harness's own
 beside the package (`lib/node_modules/.harness-codex-update`), with no shell, its input closed, 5 minutes at most, one at a
-time and once per program and version. Only a newer Codex that answers there takes the old one's place, by two renames;
+time. After a failed try, Harness tries again a day later at the earliest. Only a newer Codex that answers there takes the old one's place, by two renames;
 the old one waits in `lib/node_modules/@openai/.harness-codex-before-update` until the new one answers, else goes back.
 New launches wait the moment of the swap out, as for a download. The next launch is on the new version, and npm knows
 it as its own. Each step is a `[codex-update]` line in the daemon's log, and the next start clears what a stop left of

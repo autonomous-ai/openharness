@@ -21,17 +21,20 @@
  * person with less than they had; a Codex broken some other way is refused with "Codex is installed but cannot run"
  * (engines/nativeLaunch.ts ENGINE_CANNOT_RUN).
  *
- * One installer at a time, and one try for each program (by its real path) and the version it had. The record
- * (codex-updates.json, this component's own) keeps a running installer, by its process and that process's start time,
- * so that a Harness restart neither starts a second one beside it nor forgets it: it is ended once past its time, and
- * the next Skip tries again; and each failed try. A good one is dropped. At most UPDATES_MAX entries, the oldest first;
- * a damaged file reads as none.
+ * One installer at a time. After a failed try Harness tries the same program (by its real path) again a day later at the
+ * earliest, whatever version the program has by then, so one failed download doesn't leave it on Skip for good. The record (codex-updates.json, this component's own) keeps a running installer, by its process and that
+ * process's start time, so that a Harness restart neither starts a second one beside it nor forgets it: it is ended once
+ * past its time, and the next Skip tries again; and each failed try, with when. A good one is dropped. At most
+ * UPDATES_MAX entries, the oldest first; a damaged file reads as none.
  */
 import { join, relative, sep } from 'node:path'
 import { errorKind } from '../lib/log.js'
 
 export const INSTALL_MS = 5 * 60_000
 export const UPDATES_MAX = 64
+/** How long a failed try holds the next back. A try that is further off than this either way, a clock set back or forward,
+ *  holds nothing. */
+export const TRY_AGAIN_MS = 24 * 60 * 60_000
 /** How often an installer a restart found running is looked at: it is no child of this process, so nothing tells. */
 export const RESUMED_EVERY_MS = 5_000
 
@@ -242,7 +245,8 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
     const version = versionOf(await deps.version(program.path))
     if (!version) return
     const { key, path, real } = program, entry = { key, version, path, real }
-    if ((await entries()).some((each) => each.key === key && each.version === version || each.state === 'running')) return
+    const recent = (each: UpdateEntry) => each.key === key && each.state === 'failed' && Math.abs(deps.now() - each.at) < TRY_AGAIN_MS
+    if ((await entries()).some((each) => each.state === 'running' || recent(each))) return
     if (!(await Promise.all(installer.folders.map((folder) => deps.writable(folder)))).every(Boolean)) {
       log(`[codex-update] update · ${installer.kind} · ${version} · not run · not writable`)
       await keep(failed(entry))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createCodexUpdate, INSTALL_MS, installerOf, type UpdateDeps, type UpdateEntry } from './codexUpdate.js'
+import { createCodexUpdate, INSTALL_MS, installerOf, TRY_AGAIN_MS, type UpdateDeps, type UpdateEntry } from './codexUpdate.js'
 
 const NPM_REAL = '/u/.nvm/versions/node/v24/lib/node_modules/@openai/codex/bin/codex.js'
 const BREW_REAL = '/opt/homebrew/Caskroom/codex/0.175.0/codex'
@@ -62,7 +62,7 @@ function setup(over: Partial<UpdateDeps> & { staged?: string | null; answers?: (
   return { update, lines, runs, ended, steps, dirs, entries: () => entries, write: deps.write }
 }
 
-describe('Codex is updated behind Skip, once for each program and version (#6109)', () => {
+describe('Codex is updated behind Skip, at most once a day for each program (#6109)', () => {
   const FAILED: UpdateEntry = { key: NPM_REAL, version: '0.175.0', path: '/u/bin/codex', real: NPM_REAL, state: 'failed', at: 1_000 }
 
   it('installs into its staging folder by the npm and node beside it, then swaps the package in by two renames', async () => {
@@ -92,12 +92,39 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
     expect(t.lines).toEqual(['[codex-update] update · npm · 0.175.0 · not run · not writable'])
   })
 
-  it('never moves a staged program that doesn\'t answer, or is no newer: the old one stays, and the version is tried once', async () => {
+  it('never moves a staged program that doesn\'t answer, or is no newer: the old one stays, and it is not tried again that day', async () => {
     for (const staged of [null, 'codex-cli 0.175.0']) {
       const t = setup({ staged })
       await t.update.skipped()
       expect(t.lines).toEqual([`[codex-update] update · npm · 0.175.0 → ${staged ? '0.175.0' : 'none'} · failed · done`])
       expect([t.steps.filter((step) => step.startsWith('move')), t.dirs.get(TARGET), t.entries()]).toEqual([[], 'codex-cli 0.175.0', [FAILED]])
+      await t.update.skipped()
+      expect(t.runs).toHaveLength(1)
+    }
+  })
+
+  it('tries a program again a day after a failed try at the earliest, and once a day at most, whatever version it has by then', async () => {
+    let clock = 1_000
+    const t = setup({ staged: null, now: () => clock })
+    await t.update.skipped()
+    clock += TRY_AGAIN_MS - 1
+    await t.update.skipped()
+    // The person updated it by hand meanwhile: still the same program.
+    t.dirs.set(TARGET, 'codex-cli 0.176.0')
+    await t.update.skipped()
+    expect(t.runs).toHaveLength(1)
+    clock += 1
+    await t.update.skipped()
+    expect(t.runs).toHaveLength(2)
+    expect(t.entries()).toEqual([FAILED, { ...FAILED, version: '0.176.0', at: 1_000 + TRY_AGAIN_MS }])
+    await t.update.skipped()
+    expect(t.runs).toHaveLength(2)
+  })
+
+  it('takes a failed try from a clock set far back, or far forward, for no wait at all', async () => {
+    for (const at of [1_000 + 30 * TRY_AGAIN_MS, 1_000 - 30 * TRY_AGAIN_MS]) {
+      const t = setup({ staged: null })
+      await t.write([{ ...FAILED, at }])
       await t.update.skipped()
       expect(t.runs).toHaveLength(1)
     }
