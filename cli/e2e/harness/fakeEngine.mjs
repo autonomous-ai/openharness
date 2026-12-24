@@ -652,7 +652,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // A newer release out (`updateAvailable`): Codex 0.160 asks first, before its session starts
   // (update_prompt.rs, snapshot `update_prompt_modal`). It drops a paste; Enter takes the highlighted row,
   // `Update now`, runs the update and asks to be restarted; Esc, 2 or ctrl+c skip it.
-  if (engine === 'codex' && config.updateAvailable) {
+  // Only a launch with no task asks: given one on its command line, the real Codex 0.175-0.179 prints a one-line notice
+  // and runs it (#6109, seen offline in a container). A resume's or a fork's conversation id is no task.
+  const argvTask = firstPromptOf(args)
+  const anId = ['resume', 'fork'].some((verb) => args.includes(verb) && args[args.indexOf(verb) + 1] === argvTask)
+  if (engine === 'codex' && config.updateAvailable && (!argvTask || anId)) {
     process.stdout.write(`\r\n  \x1b[1mUpdate available\x1b[0m\x1b[2m · \x1b[0m${version} → ${config.updateAvailable}\r\n`
       + '  \x1b[2mRelease notes: \x1b[0mhttps://github.com/openai/codex/releases/latest\r\n\r\n'
       + '\x1b[36m› 1. Update now (runs `npm install -g @openai/codex`)\x1b[39m\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n'
