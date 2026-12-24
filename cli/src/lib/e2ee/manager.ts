@@ -969,12 +969,10 @@ export class E2eeManager {
     try {
       this.deps.onSessionOpened?.(connId, role, identityPub)
     } catch (error) {
-      // The core answers a client by what it was told of it, so a session it may not know is not kept. The client,
-      // welcomed already, is told as one whose session is gone, and says hello again.
+      // The core answers a client by what it was told of it, so a session it may not know is not kept. The client's next
+      // frame is refused by name, as any sent on a session gone (`sessionGone`).
       console.warn(`[e2ee] a session could not be opened: ${errorKind(error)}`)
       this.dropSession(connId)
-      const gone = this.sessionGone(connId, { type: 'e2e_hello' })
-      if (gone) this.deps.sendTo(connId, gone)
     }
   }
 
