@@ -161,13 +161,22 @@ class _Glass extends ChatGlass {
 
 /// The phone's own page over agents `a` and `b` of the computer `m`.
 class _Phone extends _Glass {
-  _Phone(super.tester, {required this.events, this.engine = 'claude'}) {
+  _Phone(
+    super.tester, {
+    required this.events,
+    this.engine = 'claude',
+    bool firstTask = false,
+  }) {
     conn = EdgeConn(
       {
         'agents_list': {
           'agents': [
             for (final id in ['a', 'b'])
-              agentJson(id, engine: engine, sessionId: 'session-$id'),
+              agentJson(
+                id,
+                engine: engine,
+                sessionId: firstTask && id == 'a' ? null : 'session-$id',
+              ),
           ],
         },
       },
@@ -177,7 +186,8 @@ class _Phone extends _Glass {
     (conn.capabilities['features']! as Map)['messageOutcome'] = true;
     app = edgeApp(
       agents: [
-        edgeAgent('a', engine: engine),
+        // A new session has no conversation yet.
+        edgeAgent('a', engine: engine, conversation: !firstTask),
         edgeAgent('b', engine: engine),
       ],
       conn: conn,
@@ -366,6 +376,7 @@ void main() {
       tester,
       events: events ?? chatRows(rows),
       engine: engine,
+      firstTask: firstTask,
     );
     for (final id in ['b', 'a']) {
       await phone.openTerminal(id);

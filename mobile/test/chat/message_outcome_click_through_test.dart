@@ -111,7 +111,11 @@ class _Phone {
     conn = _Conn({
       'agents_list': {
         'agents': [
-          for (final id in ['a', 'b']) agentJson(id, sessionId: 'session-$id'),
+          for (final id in ['a', 'b'])
+            agentJson(
+              id,
+              sessionId: firstTask && id == 'a' ? null : 'session-$id',
+            ),
         ],
       },
       'session_get': {
@@ -131,7 +135,14 @@ class _Phone {
     if (outcomes) {
       (conn.capabilities['features']! as Map)['messageOutcome'] = true;
     }
-    app = edgeApp(agents: [edgeAgent('a'), edgeAgent('b')], conn: conn);
+    app = edgeApp(
+      agents: [
+        // A new session has no conversation yet.
+        edgeAgent('a', conversation: !firstTask),
+        edgeAgent('b'),
+      ],
+      conn: conn,
+    );
     app.stateOf('m')!.messageOutcomeAvailable = outcomes;
     // Its 2 s run on the test's clock.
     app.syncClock = tester.binding.clock.now;
