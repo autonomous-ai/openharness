@@ -197,7 +197,7 @@ function maskQuestion(view: QuestionView, capture: string, place: number | null)
     // is not whole (#6063).
     const hid = command !== view.command || maskSecrets(view.command).count > 0
       || view.rows.some((row, i) => masked[i] !== row.label || maskSecrets(row.label).count > 0)
-    return recardCommand({ ...view, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true) && !hid)
+    return recardCommand({ ...view, command: view.command, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true) && !hid)
   }
   return {
     ...view,

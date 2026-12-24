@@ -12617,6 +12617,27 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
     })
 
+    // A command's card reads `Allow: <command>` on the dial's card alone (#6063): its row, its Needs item and its ring
+    // read the core's words alike.
+    it('a command card: its row, its Needs item and its ring read the core\'s words alike', async () => {
+      const { port } = devices({ core: bound() })
+      port.swarms(null)
+      await plugged([ROUND, NEEDS], async (dials) => {
+        const [, needs] = dials
+        await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+        const line = 'Approve Bash command: printf hi'
+        port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: [{ key: line, q: line, options: ['Yes', 'No'] }],
+          permission: { dialog: 'Bash command', resolution: 'desktop', command: 'printf hi', whole: true } } })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(rows().map(({ text }) => text)).toEqual([line])
+        for (const dial of dials) {
+          expect(framed(dial, 'question').map(({ questions }) => (questions as Array<{ q: string }>).map(({ q }) => q)))
+            .toEqual([[line]])
+        }
+        expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: line })])
+      })
+    })
+
     it.each<[string, (port: DevicesPort) => void | Promise<void>, string[]]>([
       ['goes as it closes', (port) => port.card(closed()), []],
       ['goes as another takes its place', (port) => port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }])), ['Which database?']],
