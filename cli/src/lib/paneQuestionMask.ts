@@ -154,11 +154,12 @@ export function questionCounter(capture: string, view: PaneView): number | null 
  * row's number (`(2) Use [secret]`), or the second would select the first. The number goes first: the dial keeps a
  * label to 80 bytes and answers by its start. A question the mask changed gains [place], its place among its dialog's
  * questions (Claude Code's tab, or `questionCounter`): the core keys an answer to a question by its words, and the
- * reading sees one question at a time, so two masked alike would read as one. 0, a call's only question, gains none.
+ * reading sees one question at a time, so two masked alike would read as one. 0, a call's only question, gains none. One
+ * named by its asking carries [place] besides, masked or not (#6153).
  */
 export function maskPaneView(view: PaneView, capture: string, place: number | null): PaneView {
   if (view?.kind !== 'question') return view
-  const shown = maskQuestion(view, capture, place)
+  const shown = { ...maskQuestion(view, capture, place), ...(view.place === undefined ? {} : { place }) }
   if (!view.permission && !offersApproval(view.rows)) return shown
   return { ...shown, mark: requestMark(JSON.stringify([view.question, view.command, view.rows.map((row) => row.label), view.mark])) }
 }
