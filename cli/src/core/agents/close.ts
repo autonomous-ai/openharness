@@ -6,7 +6,7 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
-import { CloseAgentService, inspectCloseActivity, type CloseActivity, type CloseAgentServiceDeps, type CloseMode } from '../../lib/closeAgentService.js'
+import { CloseAgentService, inspectCloseActivity, type CloseActivity, type CloseAgentServiceDeps, type CloseMode, type Inspected } from '../../lib/closeAgentService.js'
 import type { OpenTabProtection } from '../../lib/openTabProtection.js'
 import { sid } from '../../lib/log.js'
 import { openclawUserRowSince } from '../../lib/openclawStore.js'
@@ -43,8 +43,10 @@ export interface ClosingDeps {
 
 /** Close's own idle check, for another caller that stops an engine only while it is idle. */
 export interface IdleCheck {
-  /** [refusesConversation]: the dialog is one by which the engine refused to open its conversation (#5900). */
-  activity(s: RegisteredSession): Promise<{ activity: CloseActivity; dialog: string | null; refusesConversation?: true }>
+  /** [refusesConversation]: the dialog is one by which the engine refused to open its conversation (#5900). `over`, only
+   *  with [asksOver]: the turn is over, and the reading that says what still runs, so it is read off the same capture. */
+  activity(s: RegisteredSession, asksOver?: true): Promise<{ activity: CloseActivity; dialog: string | null; refusesConversation?: true
+    over?: Inspected['over'] }>
   /** Cheap, for each step after the last `activity` read: false once a turn, a question or a hold began. [refusing]: the
    *  read was a refusal of the conversation, whose dialog is the question open (#5900). */
   current(s: RegisteredSession, refusing?: boolean): boolean
@@ -96,7 +98,7 @@ export function createAgentClosing({
     }
   }
   const idle: IdleCheck & Pick<CloseAgentServiceDeps, 'activity'> = {
-    activity: async s => {
+    activity: async (s, asksOver) => {
       // Automatic cleanup can see an old idle parser while native admission or
       // recovery deliberately holds its reader. Keep that work through every
       // await; a fresh empty composer alone does not make it safe to close.
@@ -116,7 +118,8 @@ export function createAgentClosing({
       const activity = inspectCloseActivity(s, reading, sessionTurnState(s.sessionId), openQuestions.has(s.sessionId))
       // The dialog's kind, a code and never its words, for `harness show` and `ps` to say needs you (#5479).
       const dialog = activity === 'needs_input' ? reading?.dialog ?? null : null
-      return { activity, dialog, ...dialog && reading?.refusesConversation ? { refusesConversation: true } : {} }
+      return { activity, dialog, ...dialog && reading?.refusesConversation ? { refusesConversation: true } : {},
+        ...asksOver && activity === 'idle' ? { over: { screen: reading } } : {} }
     },
     current: (s, refusing) => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false)
       && (refusing === true || !openQuestions.has(s.sessionId)),
