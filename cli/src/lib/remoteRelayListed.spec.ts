@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 import type { AddressInfo } from 'node:net'
 import { RemoteRelayPool } from './remoteRelay.js'
+import { MachineListCache } from '../device/machineList.js'
 import { MachinePeerStore } from './e2ee/machinePeers.js'
 import { b64e, newIdentity } from './e2ee/core.js'
 import type { LocalClientSink } from '../backendSocket.js'
@@ -18,7 +19,7 @@ const sink: LocalClientSink = { sendFrame: () => true, sendBinary: () => true }
 const select = (id: string, extra: Record<string, unknown> = {}) => ({ type: 'machine_select', payload: { machineId: id, ...extra } })
 const offline = { message: 'MACHINE_OFFLINE', closeCode: 1013 }
 const cleanups: Array<() => Promise<void>> = []
-afterEach(async () => { vi.useRealTimers(); for (const cleanup of cleanups.splice(0)) await cleanup() })
+afterEach(async () => { vi.useRealTimers(); vi.restoreAllMocks(); for (const cleanup of cleanups.splice(0)) await cleanup() })
 
 /** A backend that refuses every select as webWs.ts refuses a relay's select of an offline machine. */
 async function offlineBackend(onRecheck?: (maxAgeMs: number) => void | Promise<void>) {
@@ -56,10 +57,35 @@ async function offlineBackend(onRecheck?: (maxAgeMs: number) => void | Promise<v
     dials: (id = machineId) => dials.filter(d => d === id).length,
     rechecks: () => rechecks,
     asked: () => asked,
+    now: () => now,
     advance(ms: number) { now += ms },
     window: (id = machineId) => pool.acquire(id, 'prod', select(id), sink, () => {}),
     redial: () => pool.acquire(machineId, 'prod', select(machineId, { forceReconnect: true }), sink, () => {}),
     background: () => pool.acquireIsolated(machineId, 'prod', select(machineId), sink, () => {}),
+  }
+}
+
+/** The same behind the gateway's own list cache, on one clock, each read of the backend's list taking 200 ms. */
+async function behindTheCache(ids: string[]) {
+  let list = ids
+  let reads = 0
+  const b = await offlineBackend(async (maxAgeMs) => { await cache.refresh({ maxAgeMs }) })
+  vi.spyOn(Date, 'now').mockImplementation(b.now)
+  const cache = new MachineListCache(async () => {
+    reads++
+    b.advance(200)
+    return { status: 200, body: { machines: ids.map(id => ({ machineId: id, status: list.includes(id) ? 'stopped' : 'running' })) } }
+  }, () => 'this-computer', () => {}, '/nonexistent', () => null, false)
+  cache.listen(() => b.pool.listed(cache.list().machines.filter(m => m.state === 'offline').map(m => m.machineId)))
+  await cache.refresh()
+  reads = 0
+  const start = b.now()
+  return {
+    ...b, reads: () => reads,
+    seconds: () => (b.now() - start) / 1000,
+    /** Until [second], unless a read has run past it. */
+    until(second: number) { b.advance(Math.max(0, start + second * 1000 - b.now())) },
+    back() { list = [] },
   }
 }
 
@@ -116,25 +142,33 @@ describe('a machine the machine list shows offline', () => {
 
   // #6094: two computers took an update together, each read the list exactly while the other was away, and one called the
   // other offline for minutes though it was back in 13 s.
-  it('reaches a machine back within 30 s at the ask that finds it back', async () => {
-    let list = [machineId]
-    const b = await offlineBackend(() => b.pool.listed(list))
-    b.pool.listed(list)
-    await expect(b.window()).rejects.toMatchObject(offline)
-    b.advance(15_000)
-    list = []
-    await expect(b.window()).rejects.toMatchObject(offline)
-    expect(b.dials()).toBe(0)
-    b.advance(15_000)
-    await expect(b.window()).rejects.toMatchObject(offline)
+  it.each([[15, 40], [35, 70]])('reaches a machine back at %i s by %i s, asked every 2 s', async (backAt, by) => {
+    const b = await behindTheCache([machineId])
+    for (let second = 0; second < 300 && !b.dials(); second += 2) {
+      b.until(second)
+      if (second >= backAt) b.back()
+      await expect(b.window()).rejects.toMatchObject(offline)
+    }
     expect(b.dials()).toBe(1)
-    expect(b.asked()).toEqual([30_000, 30_000])
+    expect(b.seconds()).toBeLessThanOrEqual(by)
+  })
+
+  it('refuses at once, with no read, an ask on a list younger than 30 s', async () => {
+    const b = await offlineBackend()
+    b.pool.listed([machineId])
+    b.advance(29_999)
+    await expect(b.window()).rejects.toMatchObject(offline)
+    expect(b.rechecks()).toBe(0)
+    b.advance(1)
+    await expect(b.window()).rejects.toMatchObject(offline)
+    expect(b.rechecks()).toBe(1)
   })
 
   it('answers every other ask at once while one waits for the list, and joins them on one dial once it is back', async () => {
     let read = () => {}
     const b = await offlineBackend(() => new Promise<void>(resolve => { read = resolve }))
     b.pool.listed([machineId])
+    b.advance(30_000)
     const waiting = expect(b.window()).rejects.toMatchObject(offline)
     await expect(b.window()).rejects.toMatchObject(offline)
     await expect(b.background()).rejects.toMatchObject(offline)
@@ -149,26 +183,27 @@ describe('a machine the machine list shows offline', () => {
   it('refuses an ask whose read of the list failed', async () => {
     const b = await offlineBackend(() => Promise.reject(new Error('unreachable')))
     b.pool.listed([machineId])
+    b.advance(30_000)
     await expect(b.window()).rejects.toMatchObject(offline)
     await expect(b.redial()).rejects.toMatchObject(offline)
     expect(b.rechecks()).toBe(2)
     expect(b.dials()).toBe(0)
   })
 
-  it.each([1, 20])('costs, for %i machines offline throughout and asked every 10 s, 21 reads in the first hour and 12 in the next', async (count) => {
+  // The second hour is what it cost before #6094.
+  it.each([1, 20])('costs, for %i machines offline throughout and asked every 10 s, 12 reads of the backend\'s list in the first hour and 6 in the next', async (count) => {
     const ids = Array.from({ length: count }, (_, i) => i.toString(16).padStart(32, 'a'))
-    const b = await offlineBackend(() => b.pool.listed(ids))
-    b.pool.listed(ids)
+    const b = await behindTheCache(ids)
     const reads: number[] = []
     for (let hour = 0; hour < 2; hour++) {
-      const before = b.rechecks()
+      const before = b.reads()
       for (let second = 0; second < 3600; second += 10) {
+        b.until(hour * 3600 + second)
         await Promise.all(ids.map(id => expect(b.window(id)).rejects.toMatchObject(offline)))
-        b.advance(10_000)
       }
-      reads.push(b.rechecks() - before)
+      reads.push(b.reads() - before)
     }
-    expect(reads).toEqual([21, 12])
+    expect(reads).toEqual([12, 6])
   })
 
   it('reads nothing while nobody asks', async () => {
@@ -208,13 +243,13 @@ describe('a machine the machine list shows offline', () => {
     await expect(b.window()).rejects.toMatchObject(offline)
     await expect(b.redial()).rejects.toMatchObject(offline)
     expect(b.dials()).toBe(0)
-    expect(b.asked()).toEqual([30_000, 30_000])
+    expect(b.asked()).toEqual([30_000])
 
     back = true
     b.advance(60_000)
     await expect(b.redial()).rejects.toMatchObject(offline)
     expect(b.dials()).toBe(1)
-    expect(b.asked()).toEqual([30_000, 30_000, 30_000])
+    expect(b.asked()).toEqual([30_000, 30_000])
   })
 
   it('holds nothing on a list that is not the backend\'s, or one read more than 15 minutes ago', async () => {
