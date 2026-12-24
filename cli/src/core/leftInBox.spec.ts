@@ -779,6 +779,25 @@ it('what the box no longer holds gives way to the others, or to nothing; words t
   expect(kept()).toEqual([true, false])
 })
 
+it('what a Stop put back or let go of never passes for words a daemon before this one left there', async () => {
+  const { t, left, deps } = agent('claude')
+  left.typed(t.session, 'the first ask')
+  const mark = structuredClone(t.session.wordsInBox)
+  for (const texts of [[], ['review 3f2a9c1']]) {
+    const fresh = new LeftInBox(deps as never)
+    fresh.back(t.session, texts)
+    expect([fresh.has('a1'), fresh.hasBack('a1'), t.session.wordsInBox]).toEqual([true, false, mark])
+  }
+})
+
+it('words the box let go of take their mark with them', () => {
+  const { t, left } = agent('claude')
+  left.typed(t.session, 'see the log', { stopped: true })
+  expect(t.session.wordsInBox).toBeDefined()
+  left.back(t.session, [], 'see the log')
+  expect(t.session.wordsInBox).toBeUndefined()
+})
+
 it('keeps nothing for an engine whose box is not read', () => {
   const left = new LeftInBox({ submission: inlineSubmission, resolve: () => undefined } as never)
   left.typed({ agentId: 'a1', engine: 'gemini' } as never, 'words')
@@ -786,8 +805,7 @@ it('keeps nothing for an engine whose box is not read', () => {
 })
 
 /** Both routes over one memory, as the core builds them: the person's messages and the dial's. */
-const build = (engine: 'claude' | 'codex' | 'agy' = 'codex') => {
-  const a = agent(engine)
+const build = (engine: 'claude' | 'codex' | 'agy' = 'codex', a = agent(engine)) => {
   const said: string[] = [], events: string[] = [], outcomes: Array<{ messageId: string; state: string; message?: string }> = []
   const { input, deviceInput, messageRequest } = createInput({ ...a.deps, terminal: { ...a.deps.terminal, pinTerminalControl: () => () => {} },
     byAgent: () => a.t.session, markWordsInBox: a.deps.mark, deliveries: { settled: () => {}, canWrite: () => true }, agentIdFor: (id: string) => id, emit: () => {}, openTurn: async () => [],
@@ -1092,9 +1110,9 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
   const ways = { agy: replaces, claude: runs, codex }
   /** The key of a Stop that finds nothing the engine holds for later: Codex's box is kept by it (#6069). */
   const aloneKey = { agy: 'C-c', claude: 'C-c', codex: 'Escape' }
-  /** An agent in a turn, whose engine queues what it is sent meanwhile. */
-  const atWork = (engine: keyof typeof ways, stopped = ways[engine]) => {
-    const r = build(engine)
+  /** [a]'s agent under a daemon of its own, its engine queueing what it is sent in a turn. */
+  const driven = (engine: keyof typeof ways, stopped: StopKey, a?: ReturnType<typeof agent>) => {
+    const r = build(engine, a)
     let sent = 0
     const turn = (text: string): void => { r.input.onTurnStarted('a1', text); r.deviceInput.onTurnStarted('a1', text) }
     const send = async (text: string, from: From = 'teammate') => {
@@ -1102,11 +1120,16 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       else r.input.submit('a1', text, from === 'app' ? undefined : `team:${from === 'reply' ? 'reply' : 'msg'}:${++sent}`)
       await pass(1_000)
     }
-    Object.assign(r.t, { working: true, began: (text: string) => { r.t.working = true; setTimeout(turn, 50, text) },
-      stopped: (key: string) => { stopped(r, key) } })
-    r.input.setTurnOpen('a1', true)
+    Object.assign(r.t, { began: (text: string) => { r.t.working = true; setTimeout(turn, 50, text) }, stopped: (key: string) => { stopped(r, key) } })
     return { ...r, turn, send, stop: async () => { r.input.cancel('a1'); await pass(1_000) },
       done: () => { r.input.forget('a1'); r.deviceInput.forget('a1') } }
+  }
+  /** An agent in a turn. */
+  const atWork = (engine: keyof typeof ways, stopped = ways[engine]) => {
+    const r = driven(engine, stopped)
+    r.t.working = true
+    r.input.setTurnOpen('a1', true)
+    return r
   }
   beforeEach(() => { vi.useFakeTimers(); for (const to of ['log', 'warn'] as const) vi.spyOn(console, to).mockImplementation(() => {}) })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
@@ -1428,6 +1451,77 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
         expect(r.said).toEqual([messageBehindText(engine)])
         r.done()
       })
+    })
+  })
+
+  // Known by what one daemon remembers alone, they were a person's draft to the next: its first message was sent joined to them (#6058).
+  describe.each(['agy', 'codex'] as const)('%s, over a restart of Harness', (engine) => {
+    const WORDS = 'review 3f2a9c1'
+    const putBack = async () => {
+      const r = atWork(engine)
+      await r.send(WORDS)
+      await r.stop()
+      expect(r.t).toMatchObject({ box: WORDS, keys: ['C-c'] })
+      return r
+    }
+    /** The daemon that takes over: the same pane, row and terminal, and nothing in memory. */
+    const restarted = async (r: ReturnType<typeof atWork>) => {
+      void r.input.answerWaiting()
+      await pass(1_000)
+      return driven(engine, ways[engine], r)
+    }
+
+    it('their row says so, without a word of them; nothing is sent on them, and the next message waits until they are gone', async () => {
+      const r = await putBack()
+      expect(r.t.session.wordsInBox).toEqual({ process: r.t.session.processIdentity, at: expect.any(Number) })
+      const b = await restarted(r), next = await b.ask('go on')
+      await pass(60_000)
+      expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: ['C-c'] })
+      expect(next.told()).toEqual([['waiting', messageBehindText(engine)]])
+      b.t.box = ''
+      await pass(2_000)
+      expect(b.t).toMatchObject({ box: '', sent: ['go on'] })
+      expect(b.t.session.wordsInBox).toBeUndefined()
+      b.done()
+    })
+
+    it('a teammate\'s next message goes back to its mailbox meanwhile', async () => {
+      const b = await restarted(await putBack())
+      await b.send('see the log')
+      expect(b.events).toEqual(['team:msg:1 queued', 'team:msg:1 rejected'])
+      expect(b.t).toMatchObject({ box: WORDS, sent: [], keys: ['C-c'] })
+      b.done()
+    })
+
+    it('sent before the next message: the mark is over with them', async () => {
+      const r = await putBack()
+      await r.send('go on', 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ sent: [WORDS], queue: ['go on'] })
+      expect(r.t.session.wordsInBox).toBeUndefined()
+      r.done()
+    })
+
+    it('sent by the person\'s Enter: their turn says so, and the box is not read for it', async () => {
+      const r = await putBack(), { captures } = r.t
+      r.t.box = ''
+      r.turn(WORDS)
+      await pass(1_000)
+      expect(r.t.session.wordsInBox).toBeUndefined()
+      expect(r.t.captures).toBe(captures)
+      r.done()
+    })
+
+    it('taken back by the person: the next turn reads the box once, and the mark is over', async () => {
+      const r = await putBack()
+      await pass(4_000)
+      const { captures } = r.t
+      r.t.box = ''
+      r.turn('the person\'s own')
+      await pass(1_000)
+      expect(r.t.session.wordsInBox).toBeUndefined()
+      expect(r.t.captures).toBe(captures + 1)
+      r.done()
     })
   })
 
