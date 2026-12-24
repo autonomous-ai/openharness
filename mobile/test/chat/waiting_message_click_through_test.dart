@@ -800,6 +800,27 @@ void main() {
         await phone.close();
       });
 
+      testWidgets('the second of two, its chat opened anew as the page for the '
+          'first is still on its way', (tester) async {
+        final phone = await openAtWork(tester);
+        await phone.queue('And the header');
+        final reading = phone.computer.reading = Completer<void>();
+        phone.computer.has(_text, phone.now);
+        await phone.told('turn_ended', {});
+        await tester.pump(const Duration(milliseconds: 500));
+        await leave(phone);
+        phone.computer.has('Then the readme', phone.now);
+        await phone.told('turn_started', {'userMessage': 'Then the readme'});
+        phone.computer.has('And the header', phone.now);
+        await tester.pumpWidget(phone.page());
+        await tester.pump(const Duration(milliseconds: 50));
+        reading.complete();
+        await phone.everyFrameHas([_text, 'And the header']);
+        expect(_waiting, findsNothing);
+        expect(phone.reads, [_end, _page]);
+        await phone.close();
+      });
+
       testWidgets('its chat read by Retry', (tester) async {
         final phone = await open(tester, _Computer()..readable = false);
         await phone.turnStarts('Fix the page');
