@@ -228,6 +228,16 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: [],
     outcome: { read: 'renderer', captures: sizes('fullscreen-offer', '2.1.351', SHAPES) },
   },
+  // Its view scrolled up over its permission or question, which waits below the edge (#6144).
+  {
+    id: 'scrolled-away',
+    since: '2.1.358',
+    sources: [],
+    outcome: { read: 'scrolled', captures: ['permission-up-2.1.358-80x24', 'permission-up-2.1.358-100x30', 'permission-up-2.1.358-43x40',
+      'permission-pageup-2.1.358-100x30', 'permission-pageup-2.1.358-43x40', 'permission-pageup-first-2.1.358-80x24',
+      'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24']
+      .map((name) => capture(`${ENG}/scrolled-${name}.txt`, '2.1.358')) },
+  },
   // The iTerm2-or-tmux choice (`needs_it2_setup`), first a warning on the `it2` CLI.
   {
     id: 'teammate-setup',

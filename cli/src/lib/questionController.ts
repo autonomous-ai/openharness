@@ -8,6 +8,7 @@ import { contract as amp } from '../engines/amp/contract.js'
 import { contract as kilo } from '../engines/kilo/contract.js'
 import { CHAT_ROW, isApprovalDialog, offersApproval, TYPE_ROW, walkKeys } from '../engines/kit/questionPane.js'
 import { errorKind, sid } from './log.js'
+import { DIALOG_LINES } from './dialogLines.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
 const STEP_MS = 350          // let the TUI repaint between keystrokes
 const TEXT_MS = 250
@@ -318,6 +319,8 @@ export type QuestionAnswerResult = { ok: true } | { ok: false; error: QuestionAn
 const STALE_CHANGED: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION', detail: 'That question changed before your answer arrived.' }
 const STALE_GONE: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION', detail: 'That question is no longer open.' }
 const failed = (detail: string): QuestionAnswerResult => ({ ok: false, error: 'ANSWER_FAILED', detail })
+// Its card stays told under a view scrolled up over it (#6144): its line says why nothing was typed.
+const SCROLLED = failed(DIALOG_LINES.scrolled)
 const KEYS_FAILED = failed('The answer could not be typed into the agent\'s terminal.')
 const STUCK = failed('The question did not take the answer.')
 // Nothing was typed: the engine's worker had no room for the step, or was not there to take it.
@@ -335,7 +338,8 @@ interface QueuedAnswer { owner: string; asked: QueuedQuestion; option: number }
 
 export interface AskQuestionDeps {
   questionControlFor: QuestionControlFor
-  readQuestion(session: RegisteredSession, capture: string): PaneView | Promise<PaneView>
+  /** The question on screen; `scrolled`: Claude Code's view scrolled up over it (#6144), which no key answers. */
+  readQuestion(session: RegisteredSession, capture: string): PaneView | 'scrolled' | Promise<PaneView | 'scrolled'>
   getSession: (sessionId: string) => RegisteredSession | undefined
   capture: (terminalTarget: string, historyLines?: number) => Promise<string | null>
   sendText: (terminalTarget: string, text: string) => Promise<boolean>
@@ -535,9 +539,11 @@ export class AskQuestionController {
       const capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
       if (reviewed && capture === null) return failed('The question could not be read.')
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
-      let view: PaneView
-      try { view = await this.deps.readQuestion(current, capture ?? '') }
+      let read: PaneView | 'scrolled'
+      try { read = await this.deps.readQuestion(current, capture ?? '') }
       catch { return failed('The question could not be read.') }
+      if (read === 'scrolled') return SCROLLED
+      let view = read
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
       // A Claude Code dialog is answered as the one the watcher announced from its hook question: the same join, so the
       // same id, and key n for option n, also for one scrolled off. Unjoined, a cut one stays cut (below).
@@ -964,7 +970,10 @@ export function pollsQuestions(engine: AgentEngine): boolean {
  * of which a one-shot event could do.
  */
 export class QuestionWatcher {
-  private readonly watching = new Set<string>()
+  /** The waits a hook said whose screen showed no ask, since the daemon started (noteGone). */
+  private unreadWaits = 0
+  /** The sessions watched; [read]: a read of its pane came since its watch began (dialogShown's first read, #6144). */
+  private readonly watching = new Map<string, { read: boolean }>()
   /** sessionId → the reads left in its window (linger). A watched session not here has a turn open, read until it ends. */
   private readonly readsLeft = new Map<string, number>()
   /** sessionId → the dialog of its announced question as the pane last showed it: what a turn's end leaves drawn. */
@@ -1409,6 +1418,7 @@ export class QuestionWatcher {
     }
     // A dialog the person answers in the terminal (#5479) is drawn while its kind is, as its id is its kind's alone.
     const drawn = dialog !== null ? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog) === requestId
+        || (dialog === 'scrolled' && scrolledOver(requestId))
       : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
     const misses = drawn ? 0 : (this.misses.get(sessionId) ?? 0) + 1
     if (drawn || (misses < GONE_TICKS && this.deps.hasDevice(sessionId))) {
@@ -1447,12 +1457,12 @@ export class QuestionWatcher {
     if (!session || session.active === false || !(session.agentId || session.sessionId) || !QUESTION_ENGINES.has(session.engine)) return false
     // The first watch of a session that bound under a launch read takes over what that read holds, before any read.
     if (this.bound(session) && sessionId !== session.sessionId) return false
-    this.watching.add(sessionId)
+    this.watching.set(sessionId, { read: false })
     this.unread.delete(sessionId)
     // One clock also starts the reads in one event-loop turn, allowing the tmux
     // backend to batch them without delaying polls or caching terminal content.
     this.timer ??= setInterval(() => {
-      for (const id of this.watching) void this.tick(id)
+      for (const id of this.watching.keys()) void this.tick(id)
     }, POLL_MS)
     return true
   }
@@ -1751,6 +1761,9 @@ export class QuestionWatcher {
       return
     }
     this.told.delete(sessionId)
+    // A wait the engine's hook said, with no ask read on its screen: a wording no reader knows, a view scrolled over its
+    // ask in a version that draws another line (#6144). Counted by engine alone, never a word of the screen.
+    console.log(`[question] wait said, no ask read · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'} · ${++this.unreadWaits}`)
     this.deps.onClear?.(sessionId)
   }
 
@@ -1858,6 +1871,8 @@ export class QuestionWatcher {
       this.breakMisses(sessionId)
       return
     }
+    const watch = this.watching.get(sessionId), first = watch?.read === false
+    if (watch) watch.read = true
     // A Claude Code dialog taller than its pane has lost its question off the top (#4874): its AskUserQuestion hook's
     // question, when the rows in view match it, is that dialog whole, and it goes on as a whole one. A whole dialog
     // that is the hook's question takes its words too, so the pane growing or shrinking leaves it the same question.
@@ -1874,7 +1889,7 @@ export class QuestionWatcher {
       // No question to answer, but a dialog only the person answers, in the terminal: they are waited on all the same.
       if (dialog) {
         if (launch) launch.step = 0
-        this.dialogShown(sessionId, dialog)
+        this.dialogShown(sessionId, dialog, first)
         return
       }
       // Nor that, but a question queued while the turn goes on (#5520).
@@ -1947,7 +1962,16 @@ export class QuestionWatcher {
    * fingerprint are the kind's alone, so a repaint is not news. Back after a close, it is said again, once. What it
    * replaces, a question or a dialog of another kind, is closed first, or a client would go on showing it.
    */
-  private dialogShown(sessionId: string, dialog: PersonDialog): void {
+  private dialogShown(sessionId: string, dialog: PersonDialog, first = false): void {
+    // Claude Code's view scrolled up over its ask (#6144). Over the question told, it still waits below the edge: told
+    // once, and back at the bottom the same question, in silence. Over one not told, the line alone is no proof: it rings
+    // only once the engine's hook said it waits (awaitDialog), and is read again until then. At a watch's first read it
+    // is told from the line itself: a wait from before the daemon or the watch began had its hook said to no one here.
+    if (dialog === 'scrolled') {
+      const held = this.lastId.get(sessionId)
+      if (scrolledOver(held)) { this.breakMisses(sessionId); return }
+      if (held === undefined && !this.told.has(sessionId) && !first) return
+    }
     this.breakMisses(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
@@ -2051,6 +2075,9 @@ export class QuestionWatcher {
       ...(view.command !== undefined ? { command: view.command, whole: view.whole === true } : {}) })
   }
 }
+
+/** Whether [requestId], held, is a question's a scrolled view lies over, not a dialog's (#6144). */
+const scrolledOver = (requestId: string | undefined): boolean => requestId !== undefined && !requestId.startsWith('d_')
 
 /** Drops the oldest queued question titled [title]; whether one was (#5520). */
 function dropTitled(state: Queued, title: string): boolean {

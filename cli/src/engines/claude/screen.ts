@@ -291,7 +291,42 @@ export const screen: EngineScreen = {
   },
 }
 
+/**
+ * Claude Code's view scrolled up over its permission or question (2.1.358, #6144), the dialog below the edge: its last row
+ * says it waits, in its own colours on its own background, drawn over that row's middle. `(click) ↓` once it has seen the
+ * mouse, else the key that scrolls (`fn+↓` on a Mac). By a background in effect at the words and the last row only: the
+ * agent's words carry no escape and draw on none. Over one of the person's own message rows the notice takes that row's
+ * background, set before its words, with no escape of its own (Builder04). Any colour of 256 or of true colour: a light
+ * theme and Windows draw others. The row's codes are walked as a terminal does, a colour's numbers skipped: a black
+ * foreground (`38;5;0`, `38;2;0;0;0`) is no reset, and a reset with more after it (`0;1`) is one (Builder07).
+ */
+const SCROLLED_AWAY = / Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) /
+function scrolledAway(capture: string): boolean {
+  const row = capture.replace(/\n+$/, '').split('\n').at(-1) ?? ''
+  const words = SCROLLED_AWAY.exec(row)
+  return words !== null && backgroundAt(row.slice(0, words.index))
+}
+
+/** Whether the SGR codes of [drawn] leave a background set at its end. */
+function backgroundAt(drawn: string): boolean {
+  let set = false
+  for (const [, codes] of drawn.matchAll(/\u001b\[([0-9;]*)m/g)) {
+    const params = codes!.split(';')
+    for (let index = 0; index < params.length; index += 1) {
+      const code = params[index]!
+      if (code === '38' || code === '48' || code === '58') {
+        if (code === '48') set = true
+        const kind = params[index + 1]
+        index += kind === '5' ? 2 : kind === '2' ? 4 : 1
+      } else if (code === '' || code === '0' || code === '49') set = false
+      else if (/^(?:4[0-7]|10[0-7])$/.test(code)) set = true
+    }
+  }
+  return set
+}
+
 function takeover(capture: string): PaneTakeover | null {
+  if (scrolledAway(capture)) return 'scrolled'
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a

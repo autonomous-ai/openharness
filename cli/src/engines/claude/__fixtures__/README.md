@@ -31,6 +31,7 @@ answered in the terminal; it is never offered as a question. A **question** or *
 | Stale reset (`Your usage limit has reset`) | not read in a pane: one line of its own, a status line answered by sending a prompt; outside a pane the hook rings it (`quota_auto_resume_stale`) | — | none |
 | Auto mode can't check | `auto_mode` | `Stay in auto mode?` | `auto-mode-cant-check-2.1.351-100x30.txt` |
 | Fullscreen renderer offer | `renderer` | `Try fullscreen?` | `fullscreen-offer-2.1.351-*` |
+| Its view scrolled up over its permission or question, the dialog below the edge (`Waiting for your answer` over the last row) | `scrolled` | `Scroll down to answer` | `scrolled-{permission,question}-{up,pageup,pageup-first}-2.1.358-*` |
 | Dangerous `rm` prompt, blocked by itself after 2:00 (#5599) | permission | — | `autoblock-2.1.347-*`, `autoblock-2.1.351-*`, `autoblock-ticked-*` |
 | Teammate prompt in the lead's pane | permission | — | `teammate-permission-2.1.351-*` |
 | MCP sign-in mid-call | question | — | `mcp-signin-midcall-2.1.351-*`; at 60 × 20 the question reads only its last line, and still rings (Found, not done) |
@@ -412,3 +413,24 @@ right after and 2 s later; Esc closes it and ends the turn, the same 2 s later.
 |---|---|
 | stop-permission-2.1.358-80x24.txt | the permission as the Stop comes: `node scripts/check-links.mjs --write report.txt` |
 | stop-permission-esc-2.1.358-80x24.txt | right after Esc: `Did not run 1 call`, `Interrupted · What should Claude do instead?`, an idle box |
+
+## Claude Code 2.1.358 view scrolled up over its dialog (#6144)
+
+Captured by Builder04 with `tmux capture-pane -e -p -J -S -100`, made-up content. With its own view scrolled up, Claude Code
+draws ` Waiting for your answer (click) ↓ ` in white on grey (`38;5;231` on `48;5;236`) over the middle of the pane's last
+row, whatever that row holds: a blank, a rule, or the dialog's own first row. Before it has seen a mouse report it says
+` Waiting for your answer · fn+↓ to scroll ` instead. Enter there only brings the view back to the bottom; the next takes the
+dialog's focused row; Esc there closes the dialog, and the turn ends `Interrupted`. A light theme draws it `38;5;16` on
+`48;5;255`; with true colour (only with Claude Code's own `CLAUDE_CODE_TMUX_TRUECOLOR=1` inside tmux), `38;2;255;255;255`
+on `48;2;50;50;50` dark and `38;2;0;0;0` on `48;2;240;240;240` light.
+
+| File | Shows |
+|---|---|
+| scrolled-permission-up-2.1.358-{80x24,100x30,43x40}.txt | a permission below the edge, scrolled by the mouse wheel |
+| scrolled-permission-pageup-2.1.358-{100x30,43x40}.txt, scrolled-question-pageup-2.1.358-80x24.txt | scrolled by Page Up after a mouse report |
+| scrolled-permission-pageup-first-2.1.358-80x24.txt | scrolled by Page Up before any mouse report: the `fn+↓ to scroll` wording over the dialog's first row |
+| scrolled-question-up-2.1.358-{80x24,100x30}.txt | an AskUserQuestion below the edge |
+| scrolled-{permission,question}-bottom-2.1.358-{80x24,100x30}.txt | the same two, the view back at the bottom |
+| scrolled-permission-up-{light,truecolor,light-truecolor}-2.1.358-80x24.txt | a permission below the edge in a light theme, in true colour, and both |
+| scrolled-permission-up-own-message-2.1.358-80x24.txt | the notice over one of the person's own message rows: on that row's background, with no escape of its own |
+| permission-first-drawn-2.1.358-80x24.txt, permission-redrawn-2.1.358-80x24.txt | one permission as first drawn, and redrawn after a scroll with its rows padded to the pane's width: one mark |

@@ -596,6 +596,9 @@ function turnKey(content: string): string {
   return fingerprint(content.replace(/[\s\x00-\x1f\x7f]+/g, ''))
 }
 
+/** The holds of an ask open, at which a Stop takes the engine's own key (SubmissionPolicy.askedKey, #6141, #6144). */
+const ASKED: ReadonlySet<MessageHold | null> = new Set<MessageHold>(['permission_open', 'question_open', 'scrolled_open'])
+
 /** Engine-aware prompt injection. Terminal TUIs get a bounded per-session FIFO while a turn is busy. */
 export class SessionInputController {
   private states = new Map<string, InputState>()
@@ -1723,9 +1726,9 @@ export class SessionInputController {
     }
     if (!policy || !stop) {
       // A permission or a question open takes the engine's own key, where it declares one; read once, within a declared
-      // Stop's bound. Unreadable, it is Ctrl-C, as before.
+      // Stop's bound. Unreadable, it is Ctrl-C, as before. Claude Code's view scrolled up over its ask takes it too (#6144).
       const asked = policy?.askedKey && await this.stopRead(session, Math.min(this.now() + STOP_READ_MS, holdEnd))
-      return press(asked && (asked.messageHold === 'permission_open' || asked.messageHold === 'question_open') ? policy!.askedKey! : 'C-c')
+      return press(asked && ASKED.has(asked.messageHold) ? policy!.askedKey! : 'C-c')
     }
     if (state.stopping) {
       // Not stopped by the first, so not by this one, in its words: said once, by the first where it tells the person.

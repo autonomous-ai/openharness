@@ -1110,6 +1110,86 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.calls).toEqual([['question', Q], ['gone', Q], ['dialog', D, 'account'], ['gone', D], ['question', Q]])
     t.watcher.stopAll()
   })
+  // Claude Code's view scrolled up over the question told (#6144): it still waits below the edge, so it stays told, said
+  // once; back at the bottom it is the same question, in silence. Answered at the computer, it goes as any question.
+  it('a question told, its view scrolled up over it, then back: told once, never closed', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }
+    const t = watching(asked, { question: null, dialog: 'scrolled' }, { question: null, dialog: 'scrolled' }, asked, asked)
+    await t.ticks(6)
+    expect(t.calls).toEqual([['question', Q]])
+    t.watcher.stopAll()
+  })
+  it('a question told, its view scrolled up over it as the turn ends, with no client, stays told', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const calls: Array<[string, string]> = [], device = { here: true }
+    let pane: PaneAsk = { question: drink, dialog: null }
+    const watcher = new QuestionWatcher({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession, capture: async () => 'pane',
+      hasDevice: () => device.here, readPane: async () => pane,
+      onQuestion: (_s, requestId) => { calls.push(['question', requestId]) }, onQuestionGone: (_s, requestId) => { calls.push(['gone', requestId]) } })
+    watcher.start('s1')
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    device.here = false
+    pane = { question: null, dialog: 'scrolled' }
+    watcher.linger('s1', 'turn')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toEqual([['question', Q]])
+    watcher.stopAll()
+  })
+  it('a different question that came while its view was scrolled up rings once, back at the bottom', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }
+    const snack: QuestionView = { ...drink, question: 'Which snack?' }
+    const t = watching(asked, { question: null, dialog: 'scrolled' }, { question: snack, dialog: null }, { question: snack, dialog: null })
+    await t.ticks(5)
+    expect(t.calls).toEqual([['question', Q], ['question', questionRequestId('s1', snack)]])
+    t.watcher.stopAll()
+  })
+  // Asked while scrolled, the wait rings as the scrolled view once the hook said it waits, then once more as the question,
+  // answerable from anywhere. The line alone, with no hook's wait, rings nobody.
+  it('a question first seen under a scrolled view rings as it, then as the question back at the bottom', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }
+    const t = watching({ question: null, dialog: 'scrolled' }, { question: null, dialog: 'scrolled' }, asked, asked)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(5)
+    const scrolled = dialogRequestId('s1', 'scrolled')
+    expect(t.calls).toEqual([['dialog', scrolled, 'scrolled'], ['gone', scrolled], ['question', Q]])
+    t.watcher.stopAll()
+  })
+  // Two notices at most for one wait (the PM): scrolled up and down again before the answer rings nothing a third time.
+  it('a question first seen under a scrolled view, then scrolled up and down again, rings twice in all', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }, away: PaneAsk = { question: null, dialog: 'scrolled' }
+    const t = watching(away, asked, away, away, asked, asked)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(7)
+    const scrolled = dialogRequestId('s1', 'scrolled')
+    expect(t.calls).toEqual([['dialog', scrolled, 'scrolled'], ['gone', scrolled], ['question', Q]])
+    t.watcher.stopAll()
+  })
+  // A wait scrolled over before the daemon or the watch began (Builder07): its hook said it to no one here, and never again.
+  it('a scrolled view at a watch\'s first read is told from the line itself, once', async () => {
+    const t = watching({ question: null, dialog: 'scrolled' })
+    await t.ticks(4)
+    expect(t.calls).toEqual([['dialog', dialogRequestId('s1', 'scrolled'), 'scrolled']])
+    t.watcher.stopAll()
+  })
+  it('a scrolled view no hook said waits rings nobody, and a wait said with no ask read is counted, without words', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const t = watching(NONE, { question: null, dialog: 'scrolled' })
+    await t.ticks(4)
+    expect(t.calls).toEqual([])
+    const u = watching({ question: null, dialog: null })
+    u.watcher.awaitDialog('s1')
+    await u.ticks(4)
+    expect(log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('no ask read'))).toEqual(['[question] wait said, no ask read · claude · 1'])
+    t.watcher.stopAll(); u.watcher.stopAll()
+  })
+  it('a question told, answered at the computer after its view was scrolled up over it, is closed', async () => {
+    const asked: PaneAsk = { question: drink, dialog: null }
+    const t = watching(asked, { question: null, dialog: 'scrolled' }, asked, NONE, NONE)
+    await t.ticks(6)
+    expect(t.calls).toEqual([['question', Q], ['gone', Q]])
+    t.watcher.stopAll()
+  })
   it('a dialog of another kind in its place closes it first', async () => {
     const t = watching(DIALOG, { question: null, dialog: 'trust' })
     await t.ticks(4)
@@ -1142,6 +1222,19 @@ describe('a dialog that waits on the person (#5479)', () => {
     await t.ticks(2)
     expect(t.calls).toEqual([['dialog', D, 'account']])
     t.watcher.stopAll()
+  })
+  // Its card stays told while Claude Code's view is scrolled up over it (#6144): an answer from afar types nothing, and says
+  // why in the card's place.
+  it('an answer to a question under a scrolled view types nothing, and says to scroll down', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)
+    const controller = new AskQuestionController({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession,
+      capture: async () => 'pane', readQuestion: async () => 'scrolled' as const, sendKey, sendText, wait: async () => {},
+      questionControlFor: () => undefined })
+    expect(await controller.answer({ requestId: Q, sessionId: 's1', answers: { 'Which drink?': 'Tea' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Scroll down to answer' })
+    expect(sendKey).not.toHaveBeenCalled()
+    expect(sendText).not.toHaveBeenCalled()
   })
   it('an answer to a dialog\'s id types nothing', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})

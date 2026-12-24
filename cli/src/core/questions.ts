@@ -50,7 +50,10 @@ export function createQuestions({
     questionControlFor,
     getSession: (id) => resolve(id),
     capture: captureTerminal,
-    readQuestion: async (session, capture) => (await readQuestion(session, capture)).question,
+    readQuestion: async (session, capture) => {
+      const read = await readQuestion(session, capture)
+      return read.dialog === 'scrolled' ? 'scrolled' : read.question
+    },
     sendText: submitTerminal,
     sendKey: keyTerminal,
     acquireControl: acquireTerminalControl,
