@@ -740,12 +740,19 @@ class SentMessages extends ChangeNotifier {
   }
 
   /// The chat is to read its newest page, which may have the line of what waits: that is looked for first, so that its
-  /// row goes as the page comes ([lineRead]). Done once the page may be read; null when nothing waits.
-  Future<void>? lookFirst(String machineId, String agentId) {
+  /// row goes as the page comes ([lineRead]). Done once the page may be read; null when nothing waits. A look that is
+  /// done and has the chat read counts, but not where the chat read something else since: then it is looked for [anew].
+  Future<void>? lookFirst(
+    String machineId,
+    String agentId, {
+    bool anew = false,
+  }) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null || !agent.mayBeRead) return null;
-    if (agent.looking == null) {
-      agent.due = true;
+    if (agent.looking == null || anew && agent.looking!.isCompleted) {
+      agent
+        ..looking = null
+        ..due = true;
       unawaited(_look(agent));
     }
     return agent.looking!.future;
@@ -1240,6 +1247,8 @@ class SentMessages extends ChangeNotifier {
         _count(agent, AgentRest.unknown);
       }
       _changed(agent);
+      // One began beside it ([lookFirst]), and goes on.
+      if (!identical(agent.looking, looking)) return;
     }
     agent
       ..looking = null
