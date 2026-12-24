@@ -262,9 +262,9 @@ class _Agent {
   Timer? count;
   bool ended = false;
 
-  /// It rested to the end of [count], or its engine is gone, and no work was heard since: what is not in the conversation
-  /// was not taken.
-  bool rests = false;
+  /// When it had rested to the end of [count], or its engine was gone, with no work heard since: what was sent before and
+  /// is not in the conversation was not taken.
+  DateTime? restsSince;
 
   /// Those whose own line may still come.
   Iterable<_Message> get open => messages.where((message) => message.open);
@@ -540,7 +540,7 @@ class SentMessages extends ChangeNotifier {
       if (machine != machineId) continue;
       // What was heard before may be over.
       if (resting.contains(agentId)) {
-        agent.rests = false;
+        agent.restsSince = null;
         rested(machineId, agentId, ended: false);
       } else {
         _works(agent);
@@ -1018,7 +1018,7 @@ class SentMessages extends ChangeNotifier {
     agent.count?.cancel();
     agent
       ..count = null
-      ..rests = false;
+      ..restsSince = null;
   }
 
   void _count(_Agent agent, {required bool ended, Duration? left}) {
@@ -1066,7 +1066,7 @@ class SentMessages extends ChangeNotifier {
 
   void _lookAtRest(_Agent agent, {DateTime? until}) {
     _works(agent);
-    agent.rests = true;
+    agent.restsSince = until ?? _now();
     for (final message in agent.messages.where((one) => one.queued)) {
       if (until == null || !message.at.isAfter(until)) {
         message.look = _Look.next;
@@ -1136,7 +1136,7 @@ class SentMessages extends ChangeNotifier {
         }
       }
       // At rest no other look is to come.
-      if (!shown && agent.rests && agent.count == null) {
+      if (!shown && agent.restsSince != null && agent.count == null) {
         _count(agent, ended: false);
       }
       _changed(agent);
@@ -1209,15 +1209,17 @@ class SentMessages extends ChangeNotifier {
   }
 
   /// Whether [message], looked for and not found, goes back to the person. Not one that Harness holds. One with a row
-  /// waits on until the agent rests, or the computer can't say what became of it and the agent doesn't work. No answer is
-  /// no proof, nor is one at work.
+  /// waits on until the agent has rested since it was sent, or the computer can't say what became of it and the agent
+  /// doesn't work. No answer is no proof, nor is one at work.
   bool _notTaken(_Agent agent, _Message message, {required bool answered}) {
     if (message.held) return false;
     if (message.place == _Place.back && !message.heard) return false;
     if (!message.row) return true;
     final (:machineId, :agentId) = agent.key;
+    final rests = agent.restsSince;
     return answered &&
-        (agent.rests || message.heard && !atWork(machineId, agentId));
+        (rests != null && !message.at.isAfter(rests) ||
+            message.heard && !atWork(machineId, agentId));
   }
 
   /// A line heard live is that of [messages].
