@@ -29,7 +29,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { claudeDisable, claudeHomeDisable, claudeMarketplace, claudeMarketplaceRemove, claudeStatus, MARKETPLACE, type ClaudeRun } from '../../devices/claudePlugin.js'
 import { codexHomeState, codexMarketplaceRemove, codexRemove, type CodexRun } from '../../devices/codexPlugin.js'
 import { readConfigText, removePluginTrust } from '../../devices/codexPluginTrust.js'
-import { DIAL_PLUGIN_ID, readClaudeMarketplace, readClaudePlugin, removeWrittenSkill, skillsFolderOf } from '../../devices/dialSkill.js'
+import { DIAL_PLUGIN_ID, DIAL_SKILL_NAMES, readClaudeMarketplace, readClaudePlugin, removeWrittenSkill, skillsFolderOf } from '../../devices/dialSkill.js'
 import { CODEX_NOT_SET_UP, DIAL_SETUP_FILE, DIAL_SKILL_FILE, readPluginHomes, readRemoved, readSetup, readWritten, writePluginHomes, writeRemoved, writeSetup, type DialEngine, type DialSetupRecord } from '../../devices/dialSkillFiles.js'
 import { heldAs, TURN_WAIT_MS, type EngineAnswer } from '../engineCommand.js'
 import type { EngineHold, RunningCommand } from '../engineRuns.js'
@@ -451,25 +451,30 @@ async function dropMarketplace(step: Step, engine: DialEngine, home: Home, named
   if (reason) problems.push(unfinished(step, engine, home, `take its plugin marketplace out of ${NAMES[engine]}`, reason, `plugin marketplace remove ${MARKETPLACE}`, "Harness's plugin marketplace is still there"))
 }
 
-/** Each recorded folder and both default homes', once: the two engines can share one through a link. One in a home left
- *  for a command still running stays. */
+/** Each recorded folder and both default homes', once: the two engines can share one through a link. In each, the
+ *  skill under either engine's name. One in a home left for a command still running stays. */
 function removeSkills({ deps, removal, taken, left }: Step, { setup, written }: Records): void {
   const defaults = [deps.claudeHome, deps.codexHome].map((home) => skillsFolderOf(home, false))
   const folders = [...setup.homes.claude, ...setup.homes.codex, ...written.claude, ...written.codex, ...defaults]
   for (const skills of new Set(folders.map((folder) => folder === null ? null : realPath(folder)))) {
     if (skills === null) continue
-    const file = deps.tildify(join(skills, 'dial', 'SKILL.md'))
     const busy = left.get(skills)
-    if (busy !== undefined) {
-      if (existsSync(join(skills, 'dial', 'SKILL.md'))) removal.notes.push(`left ${file}, as ${busy} is still running: delete it if you do not want it`)
-      continue
-    }
-    const result = removeWrittenSkill(skills)
-    if (result === 'removed') {
-      taken.skills.add(skills)
-      removal.done.push(`removed the dial skill from ${deps.tildify(skills)}`)
-    } else if (result === 'edited') removal.notes.push(`left ${file}: it is not this version's text. Delete it if you do not want it`)
-    else if (result === 'failed') removal.problems.push(`could not remove ${file}: delete it yourself`)
+    const results = (['claude', 'codex'] as const).map((engine) => {
+      const path = join(skills, DIAL_SKILL_NAMES[engine], 'SKILL.md')
+      const file = deps.tildify(path)
+      if (busy !== undefined) {
+        if (existsSync(path)) removal.notes.push(`left ${file}, as ${busy} is still running: delete it if you do not want it`)
+        return 'busy'
+      }
+      const result = removeWrittenSkill(skills, engine)
+      if (result === 'edited') removal.notes.push(`left ${file}: it is not this version's text. Delete it if you do not want it`)
+      else if (result === 'failed') removal.problems.push(`could not remove ${file}: delete it yourself`)
+      return result
+    })
+    // The record forgets a folder only once nothing of Harness's is left in it.
+    if (!results.includes('removed')) continue
+    removal.done.push(`removed the dial skill from ${deps.tildify(skills)}`)
+    if (!results.includes('edited') && !results.includes('failed')) taken.skills.add(skills)
   }
 }
 

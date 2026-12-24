@@ -1,8 +1,9 @@
 /**
  * `harness device claude start`: the plugin's SessionStart hook. It hands a session one line, so the agent knows from its
- * first turn to load the dial skill before it ends a turn that leaves the person something to decide, answer, do or give.
- * The line carries no command: the skill's body tells which asks need the person and how to ring
- * (docs/plans/2026-11-26-needs-you-right-design.md, Part 4, Round 2).
+ * first turn to ring before it ends a turn that leaves the person something to decide, answer, do or give. Claude Code's
+ * carries no command: it sends the agent to the dial skill, whose body tells which asks need the person and how to ring
+ * (docs/plans/2026-11-26-needs-you-right-design.md, Part 4, Round 2). Codex's carries the notify command itself and names
+ * Codex's skill, as #6075's eval measured the line and the skill together.
  *
  * It reads the hook's input (only its `cwd`) and the files that say the dial is set up for the session's engine: the
  * engine's settings or config, dial-skill.json's removal and the skill in the session's own home. It asks no daemon and
@@ -16,9 +17,9 @@ import { within } from '../lib/sessionSearch/externals/support.js'
 import { hookInput } from './asked.js'
 
 export const DIAL_START_LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer, do or give, load the dial skill and follow it. Not for finished work or progress.'
-/** Codex's, as CLI shipped it before the needs text: it changes with Codex's skill text, once the Codex half of #4883
- *  passes its held-out. */
-export const CODEX_START_LINE = 'The person has a Harness dial. Before you end a turn that leaves them something to decide, answer or do, load the dial skill and follow it. Not for finished work or progress.'
+/** Codex's, word for word as #6075's eval measured it with Codex's skill text: it names that skill (DIAL_SKILL_NAMES). A
+ *  plain literal, as the eval kit reads it from this file. */
+export const CODEX_START_LINE = 'The person has a Harness dial; the skill ring-the-dial-when-you-need-the-person says how to use it. A turn that ends leaving them something to decide, answer or do, in any task, code or not, and also when the need turned up mid-work, runs once: harness device notify "<the ask first, then why>" --suggest "<your pick>" --waiting (or --proceeding when you go on with your pick). Finished work, progress and what the task already settles ring nothing. Anyone near the dial can read the line, so it never holds a secret, a token or file content.'
 
 const START_LINES: Record<DialEngine, string> = { claude: DIAL_START_LINE, codex: CODEX_START_LINE }
 
