@@ -1597,7 +1597,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const cloud = cloudAgents
   backend.questionProvider = createQuestionResponse((payload) => cloud.answer(payload) ?? asking.answer(payload))
   // An app away from this desk is told what is still being asked as it connects (core/questions.ts).
-  backend.onRemoteAppJoined = (connId, first) => asking.reannounceRemote(connId, first)
+  backend.onRemoteAppJoined = (connId) => asking.reannounceRemote(connId)
   const openQuestions = asking.openQuestions
   // The agents on this machine (core/agents/list.ts), in the socket's frames, with its monitor readings.
   backend.agentsProvider = createAgentList({

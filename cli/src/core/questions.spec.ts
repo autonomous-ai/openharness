@@ -271,7 +271,7 @@ describe('questions', () => {
     expect(log.mock.calls.at(-1)?.[0]).toMatch(/\[question\] .* asking the user · dialog account · req=d_1$/)
     // An app that connects later is told it, as a question.
     vi.mocked(deps.clients.sendRemote).mockClear()
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     expect(vi.mocked(deps.clients.sendRemote).mock.calls[0]).toEqual([asked, 'joined'])
   })
 
@@ -291,7 +291,7 @@ describe('questions', () => {
     expect(logged).toMatch(new RegExp(`· dialog ${kind} · req=d_1$`))
     expect(logged).not.toContain(line)
     vi.mocked(deps.clients.sendRemote).mockClear()
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     expect(vi.mocked(deps.clients.sendRemote).mock.calls[0]).toEqual([asked, 'joined'])
   })
 
@@ -341,14 +341,14 @@ describe('questions', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const remote = vi.mocked(deps.clients.sendRemote)
     // Nothing open: only the list, empty, so an app that was here before lets go of what it held.
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     expect(remote.mock.calls).toEqual([[{ type: 'commander_questions_open', payload: { requestIds: [] } }, 'joined']])
     given(asking.questionWatcher).onQuestion('s1', 'r1', [{ q: 'Ship it?', options: [] }])
     given(asking.questionWatcher).onQuestion('s2', 'r2', [{ q: 'Which branch?', options: [] }])
     given(asking.questionWatcher).onQuestionGone('s2', 'r2')
     const asked = asking.openQuestions.get('s1')
     remote.mockClear()
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     expect(remote.mock.calls).toEqual([[asked, 'joined'], [{ type: 'commander_questions_open', payload: { requestIds: ['r1'] } }, 'joined']])
   })
 
@@ -358,7 +358,7 @@ describe('questions', () => {
     const { deps, asking } = setup()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const remote = vi.mocked(deps.clients.sendRemote)
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     remote.mockClear()
     given(asking.questionWatcher).onQuestion('s1', 'r1', [{ q: 'Ship it?', options: [] }])
     given(asking.questionWatcher).onQuestionGone('s1', 'r1')
@@ -368,7 +368,7 @@ describe('questions', () => {
   it('never tells the relay a question it did not ask: a cloud agent\'s shares the open list, not the relay', () => {
     const { deps, asking } = setup()
     asking.openQuestions.set('cloud-a', { type: 'commander_question', agentId: 'cloud-a', payload: { requestId: 'cloud_q_1' } })
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     expect(vi.mocked(deps.clients.sendRemote).mock.calls).toEqual([[{ type: 'commander_questions_open', payload: { requestIds: [] } }, 'joined']])
   })
 
@@ -486,7 +486,7 @@ describe('questions', () => {
       await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
       expect(questionsSent()).toEqual([])
       here.someone = true
-      asking.reannounceRemote('joined', true)
+      asking.reannounceRemote('joined')
       await vi.advanceTimersByTimeAsync(60_000)
       asking.questionWatcher.stopAll()
       expect(questionsSent()).toEqual(['a1'])
@@ -504,7 +504,7 @@ describe('questions', () => {
       const others = [vi.mocked(deps.clients.sendCommander), vi.mocked(deps.clients.sendLocal)]
       for (const send of others) send.mockClear()
       here.someone = true
-      asking.reannounceRemote('joined', true)
+      asking.reannounceRemote('joined')
       await vi.advanceTimersByTimeAsync(60_000)
       asking.questionWatcher.stopAll()
       expect(remote.mock.calls.map(([frame, connId]) => [frame.type, connId])).toEqual([['commander_question', 'joined'], ['commander_questions_open', 'joined']])
@@ -521,11 +521,11 @@ describe('questions', () => {
       here.question = null
       here.someone = true
       remote.mockClear()
-      asking.reannounceRemote('joined', true)
+      asking.reannounceRemote('joined')
       await vi.advanceTimersByTimeAsync(60_000)
       expect(remote.mock.calls.map(([frame]) => frame.type)).toEqual(['commander_question', 'commander_questions_open', 'commander_question_close'])
       remote.mockClear()
-      asking.reannounceRemote('next', false)
+      asking.reannounceRemote('next')
       await vi.advanceTimersByTimeAsync(60_000)
       asking.questionWatcher.stopAll()
       expect(remote.mock.calls).toEqual([[{ type: 'commander_questions_open', payload: { requestIds: [] } }, 'next']])
@@ -542,7 +542,7 @@ describe('questions', () => {
       for (let sync = 0; sync < 6; sync++) {
         reads.mockClear()
         here.someone = true
-        asking.reannounceRemote(`sync-${sync}`, true)
+        asking.reannounceRemote(`sync-${sync}`)
         await vi.advanceTimersByTimeAsync(3 * 60_000)
         here.someone = false
         await vi.advanceTimersByTimeAsync(7 * 60_000)
@@ -550,6 +550,21 @@ describe('questions', () => {
       }
       asking.questionWatcher.stopAll()
       expect(each).toEqual([7, 0, 0, 0, 0, 0])
+    })
+
+    it('costs no read when a window is here: nothing went unread', async () => {
+      const { deps, asking, here } = drawn(true)
+      here.question = null
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES)
+      const reads = vi.mocked(deps.terminal.captureTerminal)
+      reads.mockClear()
+      for (const app of ['phone', 'machine', 'phone-again']) {
+        asking.reannounceRemote(app)
+        await vi.advanceTimersByTimeAsync(TEN_MINUTES)
+      }
+      asking.questionWatcher.stopAll()
+      expect(reads).not.toHaveBeenCalled()
     })
   })
 
@@ -566,21 +581,11 @@ describe('questions', () => {
     dialog = null
     const remote = vi.mocked(deps.clients.sendRemote)
     remote.mockClear()
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     await vi.advanceTimersByTimeAsync(60_000)
     asking.questionWatcher.stopAll()
     vi.useRealTimers()
     expect(remote.mock.calls.map(([frame]) => frame.type)).toEqual(['commander_question', 'commander_questions_open', 'commander_question_close'])
-  })
-
-  // Another app, a window here among them, finds a client here already: nothing went unread for want of one.
-  it('has the watcher read again for an app that connects when no app or window is here, and only then', () => {
-    const { asking } = setup()
-    const came = vi.spyOn(asking.questionWatcher, 'clientCame')
-    asking.reannounceRemote('second', false)
-    expect(came).not.toHaveBeenCalled()
-    asking.reannounceRemote('first', true)
-    expect(came).toHaveBeenCalledOnce()
   })
 
   it('closes it once when the watcher still held it, and the watcher lets go of the session', () => {
@@ -610,7 +615,7 @@ describe('questions', () => {
     const asked = asking.openQuestions.get('s1')
     const remote = vi.mocked(deps.clients.sendRemote)
     remote.mockClear()
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     // The gone agent's question is closed on every app that shows it, then the one that joined is told what is open.
     expect(remote.mock.calls).toEqual([
       [{ type: 'commander_question_close', agentId: 's9', dbSessionId: 's9', payload: { requestId: 'r9' } }],
@@ -641,7 +646,7 @@ describe('questions', () => {
     expect(asking.monitorActivity('s7')).toBe('needsInput')
     const remote = vi.mocked(deps.clients.sendRemote)
     remote.mockClear()
-    asking.reannounceRemote('joined', false)
+    asking.reannounceRemote('joined')
     expect(remote.mock.calls).toEqual([[asked, 'joined'], [{ type: 'commander_questions_open', payload: { requestIds: ['r7'] } }, 'joined']])
 
     const local = vi.mocked(deps.clients.sendLocal)

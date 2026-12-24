@@ -2672,7 +2672,7 @@ describe('BackendSocket outbound queue', () => {
     socket.fromGateway.client('r1', { role: 'web', label: null, identity: 'PUB', direct: false })
     // The same session said again (a label it was paired under, learned later) is not a second arrival.
     socket.fromGateway.client('r1', { role: 'web', label: 'Phone', identity: 'PUB', direct: false })
-    expect(joined).toHaveBeenCalledExactlyOnceWith('r1', false)
+    expect(joined).toHaveBeenCalledExactlyOnceWith('r1')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     socket.onRemoteAppJoined = () => { throw new Error('replay broke') }
     socket.fromGateway.client('r2', { role: 'web', label: null, identity: 'PUB2', direct: false })
@@ -2685,29 +2685,6 @@ describe('BackendSocket outbound queue', () => {
     expect(socket.remoteClient('r2')?.role).toBe('web')
     expect(socket.remoteClient('r3')?.role).toBe('web')
     warn.mockRestore()
-    await socket.stop()
-  })
-
-  // The first, from none, is the client the question watcher may have waited for (core/questions.ts `reannounceRemote`).
-  it('says of an app that joins whether it is the first here: no other app and no window, a tool or a device being neither', async () => {
-    const socket = relaySocket('token')
-    const joined = vi.fn()
-    socket.onRemoteAppJoined = joined
-    const app = (connId: string) => socket.fromGateway.client(connId, { role: 'web', label: null, identity: 'PUB', direct: false })
-    const sink = { sendFrame: () => true, sendBinary: () => true }
-    socket.fromGateway.client('d1', { role: 'device', label: null, identity: 'DEV', direct: false })
-    socket.registerLocalClient('local:tool', sink, { tool: true })
-    app('r1')
-    app('r2')
-    socket.fromGateway.client('r1', null)
-    socket.fromGateway.client('r2', null)
-    app('r3')
-    socket.fromGateway.client('r3', null)
-    socket.registerLocalClient('local:window', sink)
-    app('r4')
-    expect(joined.mock.calls).toEqual([['r1', true], ['r2', false], ['r3', true], ['r4', false]])
-    await socket.unregisterLocalClient('local:tool')
-    await socket.unregisterLocalClient('local:window')
     await socket.stop()
   })
 

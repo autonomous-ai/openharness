@@ -145,9 +145,8 @@ export class BackendSocket {
   /** Called only when commander presence crosses zero; drives the disposable recap-worker grace. */
   onCommanderPresenceChanged: ((connected: boolean) => void) | null = null
   /** An app away from this desk (the phone, a browser) gained an E2EE session: it is told again what is still
-   *  being asked (core/questions.ts), as a window on this computer is when it attaches (localWsServer.ts).
-   *  `first`: no other app and no window was here. */
-  onRemoteAppJoined: ((connId: string, first: boolean) => void) | null = null
+   *  being asked (core/questions.ts), as a window on this computer is when it attaches (localWsServer.ts). */
+  onRemoteAppJoined: ((connId: string) => void) | null = null
   /** Cancels an agent's turn, for the orchestrator (cli.ts binds core/turns/cancel.ts). */
   onCancel: ((sessionId: string) => void) | null = null
   /** Takes a `cancel` frame, a turn interrupted with C-c (cli.ts binds core/turns/cancel.ts). */
@@ -445,11 +444,10 @@ export class BackendSocket {
       this.wifi?.session(connId, client)
       if (client) {
         const joined = client.role === 'web' && this.remoteClients.get(connId)?.role !== 'web'
-        const first = !this.hasRemoteApp() && !this.hasLocalClient()
         this.remoteClients.set(connId, client)
         // The client is registered whatever its replay does: a re-announce that throws costs only itself.
         if (joined) {
-          try { this.onRemoteAppJoined?.(connId, first) } catch (error) {
+          try { this.onRemoteAppJoined?.(connId) } catch (error) {
             console.warn(`[backend] re-announcing to a remote app failed: ${errorKind(error)}`)
           }
         }
