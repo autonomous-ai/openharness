@@ -217,7 +217,8 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     if (stopped() && result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
     if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: stopped() })
     if (asked && result.dispatch === 'executed') await pressNext(asked)
-    return result
+    // What the box held goes with the message: its turn begins with those words (lib/sessionInput.ts `sentOver`).
+    return result.state === 'succeeded' && policy && screen.pane.draft && capture !== null ? { ...result, over: capture } : result
   }
 }
 

@@ -586,7 +586,7 @@ describe('the session input controller\'s dependencies', () => {
     run.setPane(claudeAtWork(''))
     expect(await wired.inject('a1', 'from the orchestrator', true)).toBe(ok)
     run.setPane(claudeAtWork('my own words'))
-    expect(await wired.inject('a1', 'from the app')).toBe(ok)
+    expect(await wired.inject('a1', 'from the app')).toEqual({ ...ok, over: claudeAtWork('my own words') })
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the app'])
   })
 
