@@ -338,10 +338,14 @@ describe('Claude Code\'s Submit tab under its older bar (#6158)', () => {
     ['answers that wrap', swap('→ Milk', `→ Milk, warm,\n     and as much of it as there is`)],
     ['more answers than ten rows', swap(' ● Milk or lemon?', ' ● Sugar?\n   → No\n ● Honey?\n   → Yes, but only\n     a little\n ● Milk or lemon?')],
     ['its cursor on Cancel', swap('❯\u001b[39m \u001b[38;5;246m1.', ' \u001b[39m \u001b[38;5;246m1.').replace('  \u001b[38;5;246m2.', '❯ \u001b[38;5;246m2.')],
-    ['a question left without an answer', swap('☒ With', '☐ With')],
     ['an open tab told by its reverse', swap(OPEN, '\u001b[7m ✔ Submit \u001b[27m')],
   ])('reads %s as the review', (_, capture) => {
     expect(read(capture)).toEqual(review)
+  })
+
+  // Pressed, it would send the form with a gap (#6158, lib/askQuestion.gap.spec.ts).
+  it('reads a question left without an answer as the review, said unanswered', () => {
+    expect(read(swap('☒ With', '☐ With'))).toEqual({ ...review, unanswered: true })
   })
 
   it.each([
