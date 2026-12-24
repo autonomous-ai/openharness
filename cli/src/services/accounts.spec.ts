@@ -1998,6 +1998,8 @@ describe('an account whose login no longer works here (#6030)', () => {
     expect(logged.mock.calls.flat().filter((each) => String(each).startsWith('[codex-update]'))).toEqual([
       // The one the core had running as the service started, counted at its first read: at its prompt then.
       '[codex-update] at the start · 1 Codex · 0 at the screen · 0 unread · 0 working · 1 past', '[codex-update] skip · taken · 0 followed'])
+    // Its end, once the read after its key shows it past the screen.
+    await vi.waitFor(() => { expect(logged.mock.calls.flat()).toContain('[codex-update] start settled · 1 Codex · 1 skipped · 0 past · 0 left at the screen · 0 still unread · 0 ended') }, { timeout: 10_000 })
     // The program behind it is to be updated (#6109, part 2).
     expect(updates).toBe(1)
     line.heard('c1', 'commander_question_close')

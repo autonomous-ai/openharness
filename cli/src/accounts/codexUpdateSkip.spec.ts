@@ -25,10 +25,10 @@ function setup(screens: Record<string, Look[]> = {}, launchMs?: number) {
     }),
     interrupt: vi.fn(async (_row: RegisteredSession): Promise<'taken' | 'rejected' | 'possibly'> => 'taken'),
   }
-  const followed: string[][] = [], lines: string[] = [], counts: string[] = []
+  const followed: string[][] = [], lines: string[] = [], counts: string[] = [], ends: string[] = []
   let updates = 0
   // The count of those found at the start, apart: every test's start has one.
-  const skip = createCodexUpdateSkip({ door, follow: (ids) => { followed.push([...ids]) }, log: (line) => { (line.includes(' at the start · ') ? counts : lines).push(line) }, launchMs,
+  const skip = createCodexUpdateSkip({ door, follow: (ids) => { followed.push([...ids]) }, log: (line) => { (line.includes(' at the start · ') ? counts : line.includes(' start settled · ') ? ends : lines).push(line) }, launchMs,
     skipped: () => { updates++ } })
   // Turns of the event loop until no read runs for three in a row: vi.waitFor would move the test's clock on.
   const settled = async () => {
@@ -40,7 +40,7 @@ function setup(screens: Record<string, Look[]> = {}, launchMs?: number) {
   }
   const start = (id: string, over: Partial<RegisteredSession> = {}) => { skip.heard({ kind: 'running', session: row(id, over) }) }
   return {
-    skip, door, followed, lines, counts, shown, settled, start, most: () => most, updates: () => updates,
+    skip, door, followed, lines, counts, ends, shown, settled, start, most: () => most, updates: () => updates,
     pressed: () => door.interrupt.mock.calls.map(([pressedRow]) => pressedRow.agentId),
   }
 }
@@ -179,6 +179,46 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     t.skip.heard({ kind: 'ended', agentId: 'a2' })
     await t.settled()
     expect(t.counts).toEqual(['[codex-update] at the start · 2 Codex · 1 at the screen · 0 unread · 0 working · 1 past'])
+  })
+
+  it('says once how all found at the start ended, once each has an end: skipped, past by itself, still unread at the slow reads', async () => {
+    const t = setup({ a1: [HELD, IDLE], a2: [UPDATE, UPDATE, IDLE], a3: [HELD] })
+    for (const id of ['a1', 'a2', 'a3']) t.start(id, OLD)
+    for (let at = 0; at < 30 * 60_000; at += 60_000) { await t.settled(); vi.advanceTimersByTime(60_000) }
+    await t.settled()
+    // a3's reads are not slowed yet: no line while one has no end.
+    expect(t.ends).toEqual([])
+    for (let at = 0; at < 3 * 3_600_000; at += 60_000) { await t.settled(); vi.advanceTimersByTime(60_000) }
+    await t.settled()
+    expect(t.ends).toEqual(['[codex-update] start settled · 3 Codex · 1 skipped · 1 past · 0 left at the screen · 1 still unread · 0 ended'])
+    // One heard of later has no part in it.
+    t.start('b1', OLD)
+    await t.settled()
+    expect(t.ends).toHaveLength(1)
+  })
+
+  it('gives a launch found at the start no end while its launch read lasts: it may read its prompt before the screen', async () => {
+    const t = setup({ a1: [IDLE, UPDATE, UPDATE, IDLE] }, 60_000)
+    t.start('a1')
+    await t.settled()
+    expect(t.ends).toEqual([])
+    t.skip.asked('a1')
+    await t.settled()
+    vi.advanceTimersByTime(SKIP_CHECK_MS.taken)
+    await t.settled()
+    expect(t.ends).toEqual(['[codex-update] start settled · 1 Codex · 1 skipped · 0 past · 0 left at the screen · 0 still unread · 0 ended'])
+  })
+
+  it('counts one at the start that stops running before its end as ended, and one whose keys are used up as left at the screen', async () => {
+    const t = setup({ a1: [HELD], a2: [UPDATE] })
+    t.start('a1', OLD)
+    t.start('a2', OLD)
+    await t.settled()
+    t.skip.heard({ kind: 'ended', agentId: 'a1' })
+    for (let at = 0; at < 60_000; at += 1_000) { await t.settled(); vi.advanceTimersByTime(1_000) }
+    await t.settled()
+    expect(t.pressed()).toEqual(['a2', 'a2', 'a2'])
+    expect(t.ends).toEqual(['[codex-update] start settled · 2 Codex · 0 skipped · 0 past · 1 left at the screen · 0 still unread · 1 ended'])
   })
 
   it(`frees 40 old rows at the screen with a slow daemon, ${SKIP_AT_ONCE} reads at a time, and counts them once all were read`, async () => {
