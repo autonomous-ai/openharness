@@ -52,6 +52,7 @@ const EXITS: Readonly<Record<string, { count: number; why: string }>> = {
   'src/engines/worker/process.ts': ENGINE_READER,
   'src/engines/worker/providerMoveRequests.ts': ENGINE_READER,
   'src/engines/worker/questionControlRequests.ts': ENGINE_READER,
+  'src/engines/worker/restartRequests.ts': ENGINE_READER,
   'src/engines/worker/resumeRepairRequests.ts': ENGINE_READER,
   'src/engines/worker/runtimeRequests.ts': ENGINE_READER,
   'src/engines/worker/screenRequests.ts': ENGINE_READER,
