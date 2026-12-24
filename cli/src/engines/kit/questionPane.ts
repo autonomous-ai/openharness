@@ -685,7 +685,8 @@ function codexKnown(lines: string[], start: number, rows: QuestionRow[]): string
   const titles = codexTitles(lines, start)
   if (titles.length !== 1) return null
   const known = CODEX_KNOWN.find((dialog) => dialog.title.test(lines[titles[0]]))
-  if (known === undefined || !known.rows.test(rows.map((row) => row.label).join('\n'))
+  // Its title is its card: one with a letter drawn as nothing names another server or tool than it reads.
+  if (known === undefined || UNSEEN.test(lines[titles[0]]) || !known.rows.test(rows.map((row) => row.label).join('\n'))
     || lines.slice(titles[0] + 1, start).some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))) return null
   // Its `Field n/m` row is the one above its rows, its title right under it: a title of its own that wraps isn't read as
   // one, and the conversation's can't stand in.

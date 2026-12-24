@@ -459,6 +459,28 @@ describe('a yes from afar is read from the dialog alone, whatever its size', () 
     expect(read('claude', pane)).toMatchObject({ command: 'touch REAL', whole: true })
   })
 
+  it('Claude Code: a wrapped folder with a letter drawn as nothing gives no yes', () => {
+    expect(onlyNo(access([`/work/${'f'.repeat(60)}\u200b from this project`]))).toBe(true)
+  })
+
+  it('Claude Code: a wrapped folder is joined by its own frame, not an earlier dialog\'s wider one', () => {
+    const folder = `/work/${'f'.repeat(60)}`
+    const pane = [frame(120), ' Bash command', '', claude({ command: ['touch REAL'], rows: ['Yes', ['Yes, and always allow access to', `${folder} from this project`], 'No'] })].join('\n')
+    expect(read('claude', pane)).toMatchObject({ command: 'touch REAL', whole: true })
+  })
+
+  // Codex's MCP title is the card: a letter drawn as nothing in it, on its first row or one it wraps onto, gives no yes.
+  it.each([['202E', '\u202e'], ['200B', '\u200b']])('Codex: an MCP title with a letter drawn as nothing (U+%s) gives no yes', (_, letter) => {
+    const pane = own('codex', 'mcp-tool-approval-0.178.0-100x30.txt').replace('Allow the fake MCP', `Allow the f${letter}ake MCP`)
+    expect(pane).toContain(`f${letter}ake`)
+    expect(onlyNo(read('codex', pane))).toBe(true)
+  })
+  it('Codex: a wrapped MCP title with a letter drawn as nothing gives no yes', () => {
+    const pane = own('codex', 'mcp-tool-approval-long-0.180.0-60x20.txt').replace('"publish_release', '"\u202epublish_release')
+    expect(pane).toContain('\u202epublish_release')
+    expect(onlyNo(read('codex', pane))).toBe(true)
+  })
+
   // A plan's own hint under its row that declines isn't a row cut short.
   it('Claude Code: a plan keeps "Tell Claude what to change" free with its hint under it', () => {
     const view = read('claude', readFileSync(new URL('../lib/__fixtures__/permission-claude-plan.txt', import.meta.url), 'utf8'))
