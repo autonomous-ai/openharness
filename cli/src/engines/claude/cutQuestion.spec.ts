@@ -135,6 +135,15 @@ describe('what names a question of Claude Code', () => {
     expect(place(drawn('question-2opt-2.1.337-60x17.txt'))).toEqual([expect.stringMatching(MARK), 0])
   })
 
+  // Between two redraws the question's line can be blank: it is read again at the next look, never as the line over it.
+  it.each(['ask-one-2.1.357-80x24.txt', 'ask-second-2.1.357-80x24.txt', 'ask-four-third-2.1.357-43x24.txt'])('%s: its `Ask` line is not its question', (name) => {
+    const capture = readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
+    const asked = viewOf(screen.inspect(capture))!
+    expect(asked.question).toMatch(/\?$/)
+    expect(asked.dialog).not.toContain('Ask')
+    expect(viewOf(screen.inspect(capture.replace(asked.question, '')))?.question).toBe('')
+  })
+
   it('names nothing for a menu of its own or a screen it walks', () => {
     for (const name of ['usage-limit-menu-2.1.346-60x20.txt', 'cloud-launch-question-2.1.351-from-source.txt']) {
       const view = viewOf(own(name))

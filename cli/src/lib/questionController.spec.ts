@@ -2253,6 +2253,16 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     expect(toldAgain).toBe(told)
   })
 
+  // The tabs over it are the call's: the third answered while the second stands open, or the bar wrapped by another width.
+  it.each([
+    ['another of its call answered', '  Sweet   Submit', '  Sweet ✔   Submit'],
+    ['its bar on two lines', '  Sweet   Submit', '  Sweet\n   Submit'],
+  ])('2.1.357: a question keeps its id with %s', async (_name, from, to) => {
+    const pane = screen('ask-three-second-2.1.357-80x24')
+    const { told, toldAgain } = await overRestart({ pane, asking: FIRST }, [], { pane: edit(pane, [from, to]), asking: FIRST })
+    expect(toldAgain).toBe(told)
+  })
+
   it('2.1.357: two questions of one call that read alike are two', async () => {
     const alike = (pane: string) => pane.replaceAll('Milk', 'Tea').replaceAll('Lemon', 'Coffee').replaceAll('lemon', 'coffee')
     const state = { pane: ASK_FIRST, asking: FIRST }
