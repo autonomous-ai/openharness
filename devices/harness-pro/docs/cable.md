@@ -76,7 +76,7 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `glass: "v1"` | the `sleep` frame | `{t:"sleep"}`, no fields, no reply. Below. No welcome feature. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; the round dial's firmware since #4711). The Pro says it too
-(docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
+(docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Clarify and Reply, and
 an `asks` row in Notices. The Pro has no bell, so `once` changes nothing on it. Every
 notice card, wait and pane question of this computer, a cloud agent's excepted, and each agent's stop on its usage quota
 (#5343: `Usage limit reached · Resets 15:40`, `kind: "pane"`, until its agent's next turn starts; that turn ends on this

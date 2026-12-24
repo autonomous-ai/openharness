@@ -391,4 +391,5 @@ export async function tunnelWs(
   })
   ws.on('close', (code: number) => close(code))
   ws.on('error', (err: Error) => { logger.warn('app-tunnel client ws error', { subdomain, error: err.message }); close(1011) })
+  if (ws.readyState === WebSocket.CLOSED) close(1006) // it closed while the stream was being opened
 }

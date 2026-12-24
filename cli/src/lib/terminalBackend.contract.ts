@@ -63,6 +63,17 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
       const read = await backend.capture(r, { mode: 'recent_unwrapped', historyLines: 50, ansi: false })
       return read.state === 'succeeded' ? read.value : ''
     }
+    // Whole lines: the shell's echo of a command holds its words too.
+    const lines = async (r: TerminalRuntimeRef) => (await text(r)).split('\n').map((line) => line.trim())
+    /**
+     * A pane whose shell has shown its prompt. A line typed before that is echoed by the terminal first, and what it
+     * prints then lands behind the prompt (`$ ready`): dash, Linux's `/bin/sh`, draws no line of its own.
+     */
+    async function promptedPane(): Promise<TerminalRuntimeRef> {
+      const r = await pane()
+      expect(await until(() => text(r), (t) => t.trim() !== '')).not.toBe('')
+      return r
+    }
 
     it('creates a pane that inventory lists and kill removes', async () => {
       const r = await pane()
@@ -83,11 +94,23 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
     }, CASE_TIMEOUT_MS)
 
     it('paste unicode arrives intact', async () => {
-      const r = await pane()
+      const r = await promptedPane()
       const sample = 'Tiếng Việt 漢字 😀'
       await backend.submitText(r, `echo '${sample}'`)
-      expect(await until(() => text(r), (t) => t.split('\n').some((l) => l.trim() === sample))).toContain(sample)
+      expect(await until(() => lines(r), (l) => l.includes(sample))).toContain(sample)
       await backend.kill(r)
+    }, CASE_TIMEOUT_MS)
+
+    // Read apart, the ESC is an Escape press, which cuts a running turn (#6050).
+    it.skipIf(process.platform === 'win32')('alt-m reaches the program as ESC and m in one read', async () => {
+      const r = await promptedPane()
+      const program = 'process.stdin.setRawMode(true);process.stdin.on("data",(b)=>console.log("<"+b.toString("hex")+">"));console.log("ready")'
+      await backend.submitText(r, `'${process.execPath}' -e '${program}'`)
+      expect(await until(() => lines(r), (l) => l.includes('ready'))).toContain('ready')
+      expect((await backend.sendKey(r, 'alt-m')).state).toBe('succeeded')
+      const read = await until(() => lines(r), (l) => l.some((line) => /^<[0-9a-f]+>$/.test(line)))
+      expect(read).toContain('<1b6d>')
+      expect(read).not.toContain('<1b>')
     }, CASE_TIMEOUT_MS)
 
     it('holdOpen keeps a pane whose process exited, respawn reuses it, releaseHold lets it go', async () => {

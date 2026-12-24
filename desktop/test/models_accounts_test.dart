@@ -1137,7 +1137,7 @@ void main() {
         'This conversation is open somewhere else. Close it first.',
       ),
       (_refused('signed_out'), 'Sign in to Work on Mac Studio'),
-      (_refused('busy'), 'The agent is still working. Try again.'),
+      (_refused('busy'), "The agent is still working. Try when it's done."),
       (_refused('disk'), 'Not enough disk space to switch'),
       (
         _refused('lab_refused'),

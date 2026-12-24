@@ -28,7 +28,7 @@ class _Pane extends TerminalSession {
   bool get acceptsInput => true;
 
   @override
-  Future<bool> sendComposerText(String text) async {
+  Future<bool> sendComposerText(String text, {String? engine}) async {
     typed.add(text);
     return true;
   }

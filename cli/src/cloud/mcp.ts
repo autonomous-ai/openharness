@@ -62,7 +62,7 @@ export class McpClient {
   private check(status: number, body: string): void {
     if (status === 401 || status === 403) throw new CloudError('NOT_CONNECTED', `${this.name} needs to be connected again in Connections.`)
     if (status === 404 && /not connected/i.test(body)) throw new CloudError('NOT_CONNECTED', `${this.name} is not connected. Connect it in Connections.`)
-    if (status >= 400) throw new CloudError('CLOUD_FAILED', `${this.name} answered ${status}.`)
+    if (status >= 400) throw new CloudError(status >= 500 ? 'UNREACHABLE' : 'CLOUD_FAILED', `${this.name} answered ${status}.`)
   }
 
   /** A failed call, as one neutral line. The server's words are read only to tell busy apart, then dropped: they
@@ -84,7 +84,9 @@ export class McpClient {
     this.check(answer.status, answer.body)
     const reply = replyTo(id, answer.type, answer.body)
     const error = reply?.error as { message?: unknown } | undefined
-    if (!reply || error) throw this.failed(error?.message)
+    // No answer to this call, as when its stream was cut: it may have been taken.
+    if (!reply) throw new CloudError('UNREACHABLE', `${this.name} did not answer. Try again.`)
+    if (error) throw this.failed(error.message)
     return (reply.result ?? {}) as Record<string, unknown>
   }
 

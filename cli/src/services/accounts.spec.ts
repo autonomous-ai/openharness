@@ -1798,7 +1798,7 @@ describe('an account', () => {
     const service = started({ rows: async () => [agent('a1', { ...there, active: true }), agent('a1', { ...there, active: false }), agent('a3', { ...there, active: false })],
       door: { ...CORE, look: async () => ({ state: 'working', dialog: null, commands: 0 }), usage: async () => null,
         endSignIn: async () => {}, signInStands: async () => 'none', toDefault: async (...asked) => { moved.push(asked); return 'done' } } })
-    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual(staying({ agentId: 'a1', why: 'working' }))
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual(staying({ agentId: 'a1', why: 'busy' }))
     expect(moved).toEqual([])
   })
 
@@ -2192,7 +2192,8 @@ describe('an account removed, with agents on it', () => {
   })
 
   it.each<[string, Look, Json]>([
-    ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'working' }],
+    // #6005: an agent at work is `busy`, the daemon's one name for it, as its switch says; one asking the person is `asks` (#6023).
+    ['mid-turn', { state: 'working', dialog: null, commands: 0 }, { why: 'busy' }],
     ['at a question', { state: 'asks', dialog: null, commands: 0 }, { why: 'asks' }],
     ['with unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
   ])('a running one %s stops it, named, and nothing changes: not the stopped ones either', async (_, look, said) => {
@@ -2240,7 +2241,7 @@ describe('an account removed, with agents on it', () => {
     begin()
     for (const row of rows) service.tell({ kind: 'running', session: row })
     // r2's background command holds it no more.
-    expect(await remove()).toEqual(staying({ agentId: 'r0', why: 'working' },
+    expect(await remove()).toEqual(staying({ agentId: 'r0', why: 'busy' },
       ...Array.from({ length: 15 }, (_, i) => ({ agentId: `r${i + 3}`, why: 'draft' }))))
     expect([restarts, toDefault]).toEqual([[], []])
   })
@@ -2310,9 +2311,9 @@ describe('an account removed, with agents on it', () => {
   })
 
   it.each<[string, Look | Error, string]>([
-    ['began a turn, and waits for its end', { state: 'working', dialog: null, commands: 0 }, 'working'],
+    ['began a turn, and waits for its end', { state: 'working', dialog: null, commands: 0 }, 'busy'],
     ['asks, and waits for its answer (#6023)', { state: 'asks', dialog: null, commands: 0 }, 'asks'],
-    ["waits, and can't be looked at by then", new Error('planted'), 'working'],
+    ["waits, and can't be looked at by then", new Error('planted'), 'busy'],
     ['is still being restarted', IDLE, 'unsure'],
   ])('one whose switch is not over in 2 minutes stops it: it %s', async (_, after, why) => {
     let clock = Date.now(), reads = 0
@@ -5352,19 +5353,20 @@ describe('a part that fails', () => {
 // every 32-37 s all night (#5999). Its open choice is made again, and every sign-in it needs read again, each time the service
 // is touched, though nothing about any account was heard: the agent's row seen again, or another computer's limits that are
 // already here. A choice is to be made again only when something new comes.
+const STOPPED_AT = Date.parse('2026-12-18T03:51:27.111Z')
+/** Codex's own refusal at its five-hour limit, as if written at [at]. */
+const refusedByCodex = (at: number): string => {
+  const by = Math.floor((at - STOPPED_AT) / 1000)
+  return readFileSync(new URL('../accounts/__fixtures__/stops/codex-five-hour.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean).map((line) => {
+    const row = JSON.parse(line)
+    row.timestamp = new Date(Date.parse(row.timestamp) + by * 1000).toISOString()
+    for (const field of ['started_at', 'completed_at']) if (typeof row.payload[field] === 'number') row.payload[field] += by
+    for (const window of ['primary', 'secondary']) if (row.payload.rate_limits?.[window]) row.payload.rate_limits[window].resets_at += by
+    return `${JSON.stringify(row)}\n`
+  }).join('')
+}
+
 describe('an open choice, on an idle computer whose Codex sign-ins can\'t be read (#5999)', () => {
-  const STOPPED_AT = Date.parse('2026-12-18T03:51:27.111Z')
-  /** Codex's own refusal at its five-hour limit, as if written at [at]. */
-  const refusedByCodex = (at: number): string => {
-    const by = Math.floor((at - STOPPED_AT) / 1000)
-    return readFileSync(new URL('../accounts/__fixtures__/stops/codex-five-hour.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean).map((line) => {
-      const row = JSON.parse(line)
-      row.timestamp = new Date(Date.parse(row.timestamp) + by * 1000).toISOString()
-      for (const field of ['started_at', 'completed_at']) if (typeof row.payload[field] === 'number') row.payload[field] += by
-      for (const window of ['primary', 'secondary']) if (row.payload.rate_limits?.[window]) row.payload.rate_limits[window].resets_at += by
-      return `${JSON.stringify(row)}\n`
-    }).join('')
-  }
   const limit = { engine: 'claude', key: W, window: 'five_hour', until: Date.now() + 2 * HOUR, hitAt: Date.now() }
   const sync = (service: Service) => service.ask('accounts_sync', { at: now, cooldowns: [limit] }, AWAY)
 
@@ -5409,5 +5411,199 @@ describe('an open choice, on an idle computer whose Codex sign-ins can\'t be rea
     await vi.waitFor(() => expect(asked.length).toBeGreaterThanOrEqual(both.length), { timeout: 10_000 })
     expect(asked).toEqual(both)
     expect(service.published).toHaveLength(1)
+  })
+})
+
+describe('a Codex started by hand, at its limit before the core has heard its folder (#6093)', () => {
+  const SECOND = () => join(harnessPath('codex-profiles', home), 'second')
+  const THIRD = () => join(harnessPath('codex-profiles', home), 'third')
+  const inFolder = (name: string): string => join(name, 'sessions', '2026', '12', '18', `${SESSION}.jsonl`)
+  /** As discovery binds a resume typed in a terminal: no folder, and the conversation in System default's, whose history they share. */
+  const bound = (over: Partial<AgentView> = {}): AgentView => ({
+    agentId: 'cx', engine: 'codex', sessionId: SESSION, codexHome: null, claudeHome: null, model: null, transcriptPath: inFolder(join(home, '.codex')),
+    source: 'terminal-resume', registeredAt: 1, boundAt: 5, lastHookAt: 5, active: true, frameEpoch: 'core:1', ...over,
+  }) as AgentView
+  /** The same once its first hook said its folder. */
+  const heard = (over: Partial<AgentView> = {}): AgentView => bound({ source: 'resume', lastHookAt: 9, codexHome: SECOND(), transcriptPath: inFolder(SECOND()), ...over })
+  const profile = (name: string): string => profileId('codex', name)
+  const shows = (service: Service, state: Json) =>
+    vi.waitFor(() => expect(service.published.at(-1)).toEqual(['cx', { accountState: expect.objectContaining(state) }]), { timeout: 5_000 })
+
+  beforeEach(async () => {
+    now = Date.now()
+    mkdirSync(dirname(inFolder(join(home, '.codex'))), { recursive: true })
+    for (const made of [SECOND(), THIRD()]) {
+      mkdirSync(made, { recursive: true })
+      symlinkSync(join(home, '.codex', 'sessions'), join(made, 'sessions'), 'junction')
+      await linkCodexProfile(made)
+    }
+    people = { 'codex default': { state: 'out' }, second: signedIn(X), third: signedIn(Y) }
+    writeFileSync(inFolder(join(home, '.codex')), refusedByCodex(now))
+  })
+  /** Its stop was read by now: it is looked for 300 ms after the row came. */
+  const readBy = () => new Promise((resolve) => setTimeout(resolve, 600))
+
+  it('has the choice once the folder is heard, from its own account', async () => {
+    const service = started()
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    expect(service.published).toEqual([])
+    service.tell({ kind: 'running', session: heard() })
+    await shows(service, { show: 'choice', from: profile(SECOND()), to: profile(THIRD()) })
+  })
+
+  it('goes on by itself there, with the automatic setting on', async () => {
+    switchOn = true
+    const restart = vi.fn(CORE.restart)
+    const service = started({ rows: async () => [heard()], door: {
+      ...CORE, endSignIn: async () => {}, signInStands: async () => 'none', restart,
+      usage: async (_engine, id) => id === profile(THIRD()) ? { key: Y, windows: [read(20, now, { resetsAt: now + HOUR })] } : null,
+    } })
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    expect(restart).not.toHaveBeenCalled()
+    service.tell({ kind: 'running', session: heard() })
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    expect(JSON.stringify(restart.mock.calls[0])).toContain(THIRD())
+  })
+
+  it('counts nothing for System default, signed in with room', async () => {
+    people['codex default'] = signedIn(W)
+    const service = started()
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    expect(service.published).toEqual([])
+    service.tell({ kind: 'running', session: heard() })
+    await shows(service, { show: 'choice', from: profile(SECOND()) })
+    const codex = (await service.ask('accounts_list')).engines[1]
+    expect(Object.fromEntries(rows(codex, 'key', 'limitedUntil'))).toEqual({ [W]: null, [X]: expect.any(Number), [Y]: null })
+  })
+
+  it('on System default has its choice as its first hook is heard, which says no folder', async () => {
+    people['codex default'] = signedIn(W)
+    const service = started()
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    service.tell({ kind: 'running', session: bound({ lastHookAt: 9 }) })
+    await shows(service, { show: 'choice', from: idOf('codex default') })
+  })
+
+  // The core tells a row again at its next look at every pane, seconds later: a stop doesn't wait for that where it can ask.
+  it('on System default has it at once where the core has its first hook already', async () => {
+    people['codex default'] = signedIn(W)
+    const service = started({ rows: async () => [bound({ lastHookAt: 9 })] })
+    service.tell({ kind: 'running', session: bound() })
+    await shows(service, { show: 'choice', from: idOf('codex default') })
+  })
+
+  it('waits for its row where the core has the folder already: a switch goes by the row', async () => {
+    const service = started({ rows: async () => [heard()] })
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    expect(service.published).toEqual([])
+    service.tell({ kind: 'running', session: heard() })
+    await shows(service, { show: 'choice', from: profile(SECOND()) })
+  })
+
+  it('that Harness launched on System default has it at once', async () => {
+    people['codex default'] = signedIn(W)
+    const service = started()
+    service.tell({ kind: 'running', session: bound({ source: 'startup' }) })
+    await shows(service, { show: 'choice', from: idOf('codex default') })
+  })
+
+  it('whose folder is never heard is taken for System default\'s after 30 s, and the log says so once', async () => {
+    people['codex default'] = signedIn(W)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    const service = started()
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    expect(service.published).toEqual([])
+    vi.advanceTimersByTime(30_000)
+    await shows(service, { show: 'choice', from: idOf('codex default') })
+    expect(logged.filter((line) => line.includes('folder not heard'))).toEqual(["[accounts] a Codex agent's folder not heard · its limit is taken for System default's"])
+  })
+
+  it('in another conversation by the time its folder is heard has no choice', async () => {
+    const service = started()
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    const other = '00000000-0000-4000-8000-000000000002'
+    service.tell({ kind: 'running', session: heard({ sessionId: other, transcriptPath: inFolder(SECOND()).replace(SESSION, other) }) })
+    await readBy()
+    expect(service.published).toEqual([])
+  })
+
+  it('closed while its folder is waited for has no choice, and nothing is said of its folder', async () => {
+    const service = started()
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    service.tell({ kind: 'ended', agentId: 'cx' })
+    await readBy()
+    expect(service.published.filter(([, fields]) => fields.accountState)).toEqual([])
+    expect(logged.filter((line) => line.includes('folder'))).toEqual([])
+  })
+
+  it('has its choice where the core doesn\'t say how it is now: its folder is waited for all the same', async () => {
+    const service = started({ rows: async () => { throw new Error('the core starts again') } })
+    service.tell({ kind: 'running', session: bound() })
+    await vi.waitFor(() => expect(logged).toContain("[accounts] agent's folder not asked for · Error"), { timeout: 5_000 })
+    expect(service.published).toEqual([])
+    service.tell({ kind: 'running', session: heard() })
+    await shows(service, { show: 'choice', from: profile(SECOND()), to: profile(THIRD()) })
+  })
+
+  describe('while its stop asks the core how it is now', () => {
+    /** Its stop was read, and the core hasn't answered it yet. */
+    const asking = async () => {
+      let held: (() => void)[] | null = null
+      const service = started({ rows: () => new Promise<AgentView[]>((resolve) => { held ? held.push(() => resolve([bound()])) : resolve([]) }) })
+      await readBy()
+      const waiting: (() => void)[] = held = []
+      service.tell({ kind: 'running', session: bound() })
+      await readBy()
+      expect(waiting.length).toBeGreaterThan(0)
+      return { service, answers: () => { held = null; for (const answer of waiting) answer() } }
+    }
+
+    it('and is told its folder has its choice then', async () => {
+      const { service, answers } = await asking()
+      service.tell({ kind: 'running', session: heard() })
+      expect(service.published).toEqual([])
+      answers()
+      await shows(service, { show: 'choice', from: profile(SECOND()), to: profile(THIRD()) })
+    })
+
+    it('and is closed has none', async () => {
+      const { service, answers } = await asking()
+      service.tell({ kind: 'ended', agentId: 'cx' })
+      answers()
+      await readBy()
+      expect(service.published.filter(([, fields]) => fields.accountState)).toEqual([])
+    })
+  })
+
+  it('asked again by the person and refused again has the choice for the last refusal', async () => {
+    const service = started()
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    now += 60_000
+    appendFileSync(inFolder(join(home, '.codex')), refusedByCodex(now))
+    const last = stopIn('codex', 'cx', refusedByCodex(now).split('\n').filter(Boolean), null)!.stop!.id
+    service.tell({ kind: 'running', session: bound({ lastTranscriptAt: now }) })
+    await readBy()
+    expect(service.published).toEqual([])
+    service.tell({ kind: 'running', session: heard() })
+    await shows(service, { show: 'choice', from: profile(SECOND()), to: profile(THIRD()), stop: last })
+  })
+
+  it('has its limit in the events by its own account', async () => {
+    const service = started()
+    service.tell({ kind: 'running', session: bound() })
+    await readBy()
+    service.tell({ kind: 'running', session: heard() })
+    await shows(service, { show: 'choice' })
+    const store = createAccountStore(join(root, 'data'), { now: () => now, home, env: async () => ({}) })
+    await vi.waitFor(async () => { await store.look(); expect(store.events(now).map(({ kind, account }) => [kind, account])).toEqual([['limit', profile(SECOND())]]) }, { timeout: 5_000 })
   })
 })

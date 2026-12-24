@@ -962,8 +962,9 @@ describe('the account it is on', () => {
       expect(rowOf().transcriptPath).toContain(folder('c'))
     })
 
-  // Signed out, nobody ever read can be told there; a read that failed just now may tell on another try (#5993).
-  it.each<[Identity, string]>([[{ state: 'out' }, 'home_unknown'], [{ state: 'unknown' }, 'not_ready']])(
+  // A read that failed just now may tell on another try (#5993). A key there takes no account's agent either, and a folder that
+  // is gone has nothing to start in.
+  it.each<[Identity, string]>([[{ state: 'unknown' }, 'not_ready'], [{ state: 'apiKey' }, 'home_unknown'], [{ state: 'missing' }, 'home_unknown']])(
     'is nobody\'s that was ever read: the agent stays (%o)', async (who, why) => {
       await start('b')
       agent()
@@ -973,6 +974,35 @@ describe('the account it is on', () => {
       untouched()
       expect(switcher.state('agent-1')).toMatchObject({ why })
     })
+
+  // Nobody ever signed in there: no login of its own to leave, so it goes where it is sent. A refusal would say restart it, or
+  // sign in to it, and neither changes that (#6005). The switcher takes it however it is asked; of the person's ways, only a
+  // pick by name reaches it, as no limit is offered from an account that is signed out.
+  it.each<[string, Partial<Want>]>([['picked by name', { named: true }], ['the one offered', {}], ['automatically', { by: 'auto' }]])(
+    'is one nobody ever signed in to (%s): the agent goes', async (_, how) => {
+      await start('b')
+      const row = agent()
+      await store.setKey(id('default'), null)
+      signedIn.set('default', { state: 'out' })
+      expect(await switcher.check(row, account('b'), 0, 'tap')).toBeNull()
+      expect(await switched(how)).toBe('done')
+      expect(rowOf().transcriptPath).toContain(folder('b'))
+    })
+
+  // Its own is left out by its place, not by being read signed out: here it is read signed in by the time the next is chosen.
+  it('is one nobody ever signed in to, read signed in since: the next is never the one it is on', async () => {
+    await start('b')
+    agent()
+    await store.setKey(id('default'), null)
+    const since = signedIn.get('default')!
+    let reads = 0
+    signedIn = new (class extends Map<string, Identity | Error> {
+      override get(name: string): Identity | Error | undefined { return name === 'default' && reads++ === 0 ? { state: 'out' } : super.get(name) }
+    })(signedIn)
+    signedIn.set('default', since)
+    expect(await switched({ by: 'auto' })).toBe('done')
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+  })
 
   // A new agent has no folder and no conversation yet: which account it is on is told once it has one (#5993).
   it('is not known yet of a new agent: try again, not a restart', async () => {

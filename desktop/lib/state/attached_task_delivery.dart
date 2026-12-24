@@ -82,6 +82,18 @@ bool canAttachFiles(AppNotifier app, String machineId) {
       machine.terminalPasteRawAvailable;
 }
 
+/// The engine [agentId]'s task is meant for, taken before the wait for its terminal: it can end in that wait, and its pane
+/// is a terminal then. Empty where its row doesn't say, or is a terminal's already: a task is never for one.
+String _meantFor(AppNotifier app, String machineId, String agentId) {
+  final engine = app
+      .stateOf(machineId)
+      ?.agents
+      .where((agent) => agent.id == agentId)
+      .firstOrNull
+      ?.engine;
+  return engine == null || engine == 'terminal' ? '' : engine;
+}
+
 /// Hands a new harness its files, then its first message.
 ///
 /// A first message given at creation reaches the engine as a launch argument,
@@ -100,6 +112,7 @@ Future<String?> deliverAttachedTask(
   bool Function()? stillWanted,
 }) async {
   appLog.info('attach', 'waiting on $agentId for ${files.length} file(s)');
+  final engine = _meantFor(app, machineId, agentId);
   final readiness = await _readySession(
     app,
     machineId,
@@ -134,7 +147,7 @@ Future<String?> deliverAttachedTask(
   if (stillWanted != null && !stillWanted()) {
     return 'The files are attached, but the task was not sent.';
   }
-  return await session.sendComposerText(task)
+  return await session.sendComposerText(task, engine: engine)
       ? null
       : 'The files are attached, but the task was not sent.';
 }
@@ -350,6 +363,7 @@ Future<String?> deliverTask(
   required String task,
   bool Function()? stillWanted,
 }) async {
+  final engine = _meantFor(app, machineId, agentId);
   final readiness = await _readySession(app, machineId, agentId);
   final session = readiness?.session;
   if (session == null) {
@@ -360,7 +374,7 @@ Future<String?> deliverTask(
             : 'The harness did not open in time. Nothing was sent.');
   }
   if (stillWanted != null && !stillWanted()) return 'Nothing was sent.';
-  return await session.sendComposerText(task)
+  return await session.sendComposerText(task, engine: engine)
       ? null
       : 'The task did not reach the harness. Send it from its pane.';
 }

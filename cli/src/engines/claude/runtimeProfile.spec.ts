@@ -62,3 +62,30 @@ describe('the models Claude Code\'s picker offers', () => {
     }
   })
 })
+
+describe('the model a /model reply names', () => {
+  // Claude Code 2.1.357's own lines (the #6038 kit, on the stubs): it quotes the model's name in backticks.
+  const reply = (stdout: string) => ({ type: 'user', isSidechain: false,
+    message: { role: 'user', content: `<local-command-stdout>${stdout}</local-command-stdout>` } })
+  const session = { agentId: 'a1', sessionId: 's1', engine: 'claude', model: null, cliVersion: '2.1.357' } as RuntimeSession
+  const blank = () => ({ model: 'claude-opus-5-6', effort: 'xhigh', mode: 'unknown' as const, cliVersion: null, observedAt: null })
+
+  it.each([
+    ['Set model to `Sonnet 5.6` and saved as your default for new sessions', 'claude-sonnet-5-6'],
+    ['Set model to `Opus 5.6` and saved as your default for new sessions with `high` effort', 'claude-opus-5-6'],
+    ['Set model to `Sonnet 5.6` for this session only with `medium` effort', 'claude-sonnet-5-6'],
+    ['Set model to `Sonnet 5.6` for this session only', 'claude-sonnet-5-6'],
+    ['Set model to `Haiku 5.5` and saved as your default for new sessions', 'claude-haiku-5-5'],
+  ])('reads it between 2.1.357\'s backticks: %s', (stdout, model) => {
+    expect(runtime.decode(reply(stdout))).toMatchObject({ setModel: true, nextModel: model })
+    const state = blank()
+    runtime.transcript({ session, state }, reply(stdout))
+    expect(state.model).toBe(model)
+  })
+
+  it('reads it as before where it is bare or bold', () => {
+    expect(runtime.decode(reply('Set model to Opus 5.5'))).toMatchObject({ nextModel: 'claude-opus-5-5' })
+    expect(runtime.decode(reply('Set model to \u001b[1mOpus 4.8\u001b[22m and saved as your default for new sessions')))
+      .toMatchObject({ nextModel: 'claude-opus-4-8' })
+  })
+})

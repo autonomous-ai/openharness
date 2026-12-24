@@ -482,6 +482,8 @@ export class TerminalStreamManager {
         // `terminal_open` honours `watch: true`: always a watcher, even of a terminal nobody holds,
         // and never counted as holding it when another client opens politely. See `open()`.
         watchOnly: !this.deps.readOnly,
+        // A `message` with a `messageId` is answered by `message_outcome` (core/input.ts): without this a client waits for none.
+        messageOutcome: !this.deps.readOnly,
       },
       engines: terminalEngineCapabilities(this.deps.streamingAvailable),
     })

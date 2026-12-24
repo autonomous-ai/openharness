@@ -179,6 +179,9 @@ class TerminalPane {
   /// survives a restart the way the rest of the layout does.
   bool composerVisible = false;
 
+  /// It is shown for what came back of a message, not by the person: showing it leaves the keyboard where they have it.
+  bool composerOpenedItself = false;
+
   /// First-arrival suggestion, local to this view and never part of the shared layout.
   String? firstTask;
 }

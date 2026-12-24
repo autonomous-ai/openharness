@@ -41,7 +41,7 @@ export interface ForgetDeps {
   neverFoldedHistory: Set<string>
   replayedFirstTurn: Set<string>
   relaunchMarks?: Pick<RelaunchMarks, 'forget'>
-  clearAgyIdleWatch: (sessionId: string) => void
+  clearWaitWatch: (sessionId: string) => void
   cursorDiscovery: Pick<CursorTranscriptDiscovery, 'remove'>
   runtimeProfiles: Pick<RuntimeProfileManager, 'forget'>
   watcher: Pick<Watcher, 'removeSession'>
@@ -72,7 +72,7 @@ export interface ForgetOptions {
 
 export function createForgetSession({
   registry, stoppedAgents, syncRecapPool, normalizers, forgetAttach, turnStartedAt, prompts, neverFoldedHistory, replayedFirstTurn, relaunchMarks,
-  clearAgyIdleWatch, cursorDiscovery, runtimeProfiles, watcher, stopHeartbeat, refuseHeld, input,
+  clearWaitWatch, cursorDiscovery, runtimeProfiles, watcher, stopHeartbeat, refuseHeld, input,
   deviceInput, ended, mirror, clients, onRemoved, owners, shortTurns,
 }: ForgetDeps) {
   /** Release a mutable session binding, or remove the process-owned agent everywhere. */
@@ -134,7 +134,7 @@ export function createForgetSession({
       neverFoldedHistory.delete(sessionId)
       replayedFirstTurn.delete(sessionId)
       relaunchMarks?.forget(sessionId)
-      clearAgyIdleWatch(sessionId)
+      clearWaitWatch(sessionId)
       cursorDiscovery.remove(sessionId)
       runtimeProfiles.forget(sessionId)
       void watcher.removeSession(sessionId)

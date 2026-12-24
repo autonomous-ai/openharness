@@ -20,12 +20,16 @@ class TerminalActionColumn extends StatelessWidget {
     required this.voice,
     required this.session,
     this.working = false,
+    this.onResend,
   });
 
   final VoiceInputController voice;
 
   /// The agent is working: the mic wears a ring — see `VoiceMicCore.working`.
   final bool working;
+
+  /// Sends again what came back to this agent — see [VoiceMicFab.onResend].
+  final VoidCallback? onResend;
 
   /// Null while the terminal is still attaching: the mic is drawn dimmed and
   /// dead, since there is nothing to talk to yet.
@@ -39,6 +43,11 @@ class TerminalActionColumn extends StatelessWidget {
     if (session == null) {
       return const VoiceMicButton(face: VoiceMicFace.talk, onPressed: null);
     }
-    return VoiceMicFab(voice: voice, session: session, working: working);
+    return VoiceMicFab(
+      voice: voice,
+      session: session,
+      working: working,
+      onResend: onResend,
+    );
   }
 }

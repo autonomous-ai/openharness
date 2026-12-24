@@ -1249,7 +1249,7 @@ describe('RemoteRelayPool and agent browser frames from the relay', () => {
     })
     const inbox: Array<{ type: string; payload?: Record<string, unknown> }> = []
     await pool.acquire(machineId, 'prod', { type: 'machine_select', payload: { machineId } }, { sendFrame: frame => { inbox.push(frame as never); return true }, sendBinary: () => true }, onClosed)
-    return { inbox, server: () => socket!, push: (frame: unknown) => socket!.send(JSON.stringify(frame)), seal: (type: string, payload: Record<string, unknown>) => manager.wrapTarget('remote-1', type, payload) }
+    return { inbox, server: () => socket!, push: (frame: unknown) => socket!.send(JSON.stringify(frame)), seal: (type: string, payload: Record<string, unknown>) => manager.wrapTarget('remote-1', type, payload), broadcast: (frame: { type: string; [key: string]: unknown }) => manager.wrapUp(frame) }
   }
 
   // The window's close reason (localWsServer.ts) is read by code on the Desktop: a relay's words never become it (#5366).
@@ -1274,6 +1274,18 @@ describe('RemoteRelayPool and agent browser frames from the relay', () => {
     r.push(r.seal('agent_browser_close', { streamId: 'real', reason: 'agent' }))
     await vi.waitFor(() => expect(r.inbox.some(frame => frame.type === 'agent_browser_close')).toBe(true))
     expect(r.inbox.filter(frame => frame.type.startsWith('agent_browser_'))).toEqual([{ type: 'agent_browser_close', payload: { streamId: 'real', reason: 'agent' } }])
+  })
+
+  // The app is handed relayed frames opened, so only here can one the relay made up be told from the computer's own (#6057).
+  it('a message_outcome in the clear from the relay is refused; a sealed one passes', async () => {
+    const r = await relayed()
+    const outcome = (state: string) => ({ type: 'message_outcome', agentId: 'a1', dbSessionId: 'a1', payload: { messageId: '0f0e0d0c-0b0a-4908-8706-050403020100', state } })
+    r.push(outcome('sent'))
+    r.push({ type: 'message_outcome', agentId: 'a1' })
+    r.push(r.broadcast(outcome('refused')))
+    r.push({ type: 'agent_browser_transport_error', payload: { code: 'RATE' } })
+    await vi.waitFor(() => expect(r.inbox.some(frame => frame.type === 'agent_browser_transport_error')).toBe(true))
+    expect(r.inbox.filter(frame => frame.type === 'message_outcome')).toEqual([outcome('refused')])
   })
 
   it('agent_browser_transport_error sent to this viewing machine reaches the app', async () => {

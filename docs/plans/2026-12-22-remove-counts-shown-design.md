@@ -27,7 +27,7 @@ The product owner's rule (2026-12-22): an agent whose account is gone goes back 
     switch. The switch's own message tells the agent to start them again (#5926); Remove writes none of its own.
   - Remove first checks each one before anything changes. If any can't go now, Remove changes nothing and names each
     one with its reason:
-    - its turn is running: `<agent> is working. Try when it's done.`;
+    - its turn is running (`busy`, the switch's own name for it, #6005): `<agent> is still working. Try when it's done.`;
     - unsent text, open in two panes;
     - a background command started after Remove read them: the switch refuses it, and Remove names the agent with
       the switch's count rather than wait;

@@ -651,6 +651,35 @@ describe('discovery', () => {
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledTimes(1)
     })
 
+    // The registration that bound it attaches it, with the first-turn rule only it knows (bind.ts `handleRegistered`):
+    // a plain attach here read a new agent's first turn first, as history, and no window was told it (#6073).
+    it.each<[string, Partial<RegisteredSession>, Partial<RegisteredSession>]>([
+      ['a new conversation bound', { sessionId: '', boundAt: null, launch: { state: 'starting' } }, { sessionId: 's2', boundAt: 2 }],
+      ['its conversation replaced', { active: false, boundAt: 1 }, { sessionId: 's2', boundAt: 2 }],
+      ['its transcript found', { active: false, boundAt: 1 }, { transcriptPath: '/t.jsonl' }],
+      ['its resume confirmed by its hook', { resumeOnly: true, boundAt: null, launch: { state: 'starting' } }, { boundAt: 5 }],
+    ])('leaves a binding made while it looked to the attach that follows it: %s', async (_case, observed, change) => {
+      const run = setup()
+      run.rows.set('a1', row(observed))
+      // Where the bind's commit, or a hook's registration during the pass, lands.
+      vi.mocked(run.deps.bindObservedAgent).mockImplementationOnce(async () => { Object.assign(run.rows.get('a1')!, change) })
+      await run.handlers.onObserved(seen(), row(observed))
+      expect(run.deps.attachSession).not.toHaveBeenCalled()
+      expect(run.deps.announceSession).toHaveBeenCalledWith(run.rows.get('a1'))
+      expect(run.deps.syncRecapPool).toHaveBeenCalled()
+    })
+
+    it('still attaches a row bound before it looked, whose process moved', async () => {
+      const run = setup(), moved = seen({ processIdentity: { pid: 43, startMarker: 'later' } } as Partial<DiscoveredTerminalAgent>)
+      run.rows.set('a1', row({ active: false, boundAt: 1 }))
+      vi.mocked(run.deps.registry.updateProcessIdentity).mockImplementation((id, processIdentity) => {
+        Object.assign(run.rows.get(id)!, { processIdentity })
+        return true
+      })
+      await run.handlers.onObserved(moved, row({ active: false, boundAt: 1 }))
+      expect(run.deps.attachSession).toHaveBeenCalledExactlyOnceWith(run.rows.get('a1'))
+    })
+
     it('leaves a launch failed on a first task OpenClaw never took while the same TUI runs, and confirms a new one', async () => {
       const run = setup()
       const failed = row({ engine: 'openclaw', sessionId: 'agent:main:harness-a1', active: false, processIdentity: { pid: 42, startMarker: 'now' },

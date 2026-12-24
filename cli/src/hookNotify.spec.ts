@@ -3663,6 +3663,30 @@ describe('hook notify: a session outside a pane', () => {
     expect(requests.map((request) => request.body.sessionId)).toEqual(['top'])
   }, hookCase(2))
 
+  // A real agy 1.6.3 run with a sub-agent (#6051), its hooks in the order they came: the sub-agent has a conversation and
+  // hooks of its own, its first Stop says it waits on its command and its last says it is done, while the main agent
+  // still waits for its report. In a pane, only the pane's own conversation posts, so the sub-agent ends nothing.
+  it('in a pane, an agy sub-agent\'s hooks post nothing: only the main agent\'s waiting Stop and its real end', async () => {
+    const agyHome = folder('adapter-hook-pane-agy-')
+    mkdirSync(join(agyHome, 'presence'))
+    writeFileSync(join(agyHome, 'presence', 'top.lock'), '')
+    const { port, requests } = await collect()
+    const run: Array<[string, string, Record<string, unknown>]> = [
+      ['top', 'PreInvocation', {}], ['child', 'PreInvocation', {}], ['top', 'Stop', { fullyIdle: false }],
+      ['child', 'Stop', { fullyIdle: false }], ['child', 'PreInvocation', {}], ['child', 'Stop', { fullyIdle: true }],
+      ['top', 'PreInvocation', {}], ['top', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }],
+    ]
+    for (const [conversationId, event, fields] of run) {
+      await runHook({ port, tmuxPane: '%9', engine: 'agy', args: ['--agy-event', event, '--agy-home', agyHome],
+        input: { conversationId, rootConversationId: 'top', ...fields } })
+    }
+    await received(requests, 4)
+    expect(requests.map((request) => [request.url, request.body.sessionId, request.body.status])).toEqual([
+      ['/api/hook/session-start', 'top', undefined], ['/api/hook/turn-stop', 'top', 'waiting'],
+      ['/api/hook/session-start', 'top', undefined], ['/api/hook/turn-stop', 'top', undefined],
+    ])
+  }, hookCase(8))
+
   // Each engine's own names for the same moments (main() tells them apart for a pane), in its own session id field.
   it.each([
     ['claude', 'SessionStart', [], { hook_event_name: 'SessionStart' }, { event: 'session-start' }],

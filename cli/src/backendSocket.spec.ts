@@ -4558,9 +4558,9 @@ describe('relay down-frames are default-deny: sealed, or the backend\'s own', ()
     socket.registerLocalClient('local:app', { sendFrame: () => true, sendBinary: () => true })
     await dispatch({ type: 'message', payload: { content: 'hi', agentId: 'a1' } }, 'local:app', 'local')
     // With what became of it, for its measurement.
-    expect(onMessage).toHaveBeenCalledWith('a1', 'hi', expect.any(Function))
+    expect(onMessage).toHaveBeenCalledWith('a1', 'hi', expect.any(Function), undefined)
     await dispatch({ type: 'message', payload: { content: 'task in A', agentId: 'a1', tabId: 'swarm-a' } }, 'local:app', 'local')
-    expect(onMessage).toHaveBeenLastCalledWith('a1', 'task in A', expect.any(Function))
+    expect(onMessage).toHaveBeenLastCalledWith('a1', 'task in A', expect.any(Function), undefined)
   })
 })
 

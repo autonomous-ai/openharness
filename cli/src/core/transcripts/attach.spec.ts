@@ -21,8 +21,11 @@ import { TranscriptDiscovery } from '../../engines/kit/transcriptDiscovery.js'
 import { createBinding, type BindDeps } from '../agents/bind.js'
 import { createDiscoveryHandlers, type DiscoveryDeps } from '../agents/discovery.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
+import { findLiveSession } from '../../lib/sessionRepair.js'
 
 vi.mock('../../lib/deletedSessions.js', () => ({ isRecentlyDeleted: () => false }))
+// The repair's look for a process's conversation, which binding asks (agents/bind.ts).
+vi.mock('../../lib/sessionRepair.js', async (real) => ({ ...await real<object>(), findLiveSession: vi.fn(async () => null) }))
 
 /**
  * The engines' own normalizers and readers are tested with each engine. Here each is a fake that
@@ -258,6 +261,100 @@ it.each(['same', 'repaired'] as const)('composes discovery, retry and inline att
   expect(run.profile.commit).toHaveBeenCalledOnce()
   expect(run.deps.emit).not.toHaveBeenCalled()
   expect(run.deps.settled).toHaveBeenCalledWith(row.sessionId)
+})
+
+// A new agent's first turn reached no window when discovery's plain attach read it before the binding's own
+// (#6073): folded as history, then the binding's attach found it replayed and told nothing.
+describe('a conversation discovery binds itself', () => {
+  const SID = 'claude-bound'
+  const ANSWER = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'hi' }], stop_reason: 'end_turn' }, uuid: 'a1' }
+  const runtime = { backend: 'tmux' as const, paneId: '%0' }
+  const processIdentity = { pid: 42, startMarker: new Date(Date.now() - 5_000).toISOString(), executable: 'claude' }
+  const seen = { engine: 'claude', cwd: '/work', processIdentity, args: 'claude', resumeSessionId: null, runtimes: [runtime],
+    primaryRuntimeKey: 'tmux:%0' } as unknown as DiscoveredTerminalAgent
+  const starting = (over: Partial<RegisteredSession>): Partial<RegisteredSession> => ({ registeredAt: Date.now() - 60_000,
+    launch: { state: 'starting' }, active: true, cwd: '/work', runtimes: [runtime], primaryRuntimeKey: 'tmux:%0', processIdentity, ...over })
+  type Attach = (row: RegisteredSession, reset?: boolean, cursor?: boolean, fromStart?: boolean) => Promise<boolean>
+
+  /** Real discovery, binding and attach over one row, as the core composes them (core/main.ts). */
+  function compose(row: RegisteredSession, attachSession: Attach, over: { stopped?: RegisteredSession;
+    beforeBind?: (bind: ReturnType<typeof createBinding>) => void } = {}) {
+    const store = (next: RegisteredSession) => { bindings.set(next.agentId, next); return next }
+    const backend = {} as TerminalBackend
+    const registry = {
+      byAgent: (id: string) => bindings.get(id),
+      byProcess: () => bindings.get(row.agentId),
+      bySession: (id: string) => [...bindings.values()].find((entry) => entry.sessionId === id),
+      has: (id: string) => [...bindings.values()].some((entry) => entry.sessionId === id),
+      byRuntimeTerminal: () => undefined,
+      confirmLaunch: vi.fn(async (id: string, input: { processIdentity: RegisteredSession['processIdentity'] }) => ({ state: 'confirmed',
+        entry: structuredClone(store({ ...bindings.get(id)!, processIdentity: input.processIdentity, active: true, launch: { state: 'ready' } })) })),
+      // A registration takes `launch` off the row (registry.ts `register`).
+      register: vi.fn(async (input: { sessionId: string; transcriptPath?: string }) => {
+        const { launch: _launch, ...was } = bindings.get(row.agentId)!
+        const entry = store({ ...was, sessionId: input.sessionId, transcriptPath: input.transcriptPath ?? null, boundAt: Date.now() })
+        return { entry: structuredClone(entry), isNew: true, evicted: null, rebound: null, orphaned: null }
+      }),
+      inheritName: vi.fn(), updateRuntimes: vi.fn(), updateProcessIdentity: vi.fn(), setBypassPermission: vi.fn(), setPermissionMode: vi.fn(),
+      setCodexHome: vi.fn(), setHermesHome: vi.fn(), setActive: vi.fn(), setIdentityHold: vi.fn(), terminalAvailable: () => true,
+    }
+    const bind = createBinding({ registry, attachSession, announceSession: vi.fn(), syncRecapPool: vi.fn(), followsLive: () => false,
+      stoppedAgents: { save: vi.fn(), get: () => over.stopped ?? null, finishResume: vi.fn() }, clients: { send: vi.fn() },
+    } as unknown as BindDeps)
+    const discover = createDiscoveryHandlers({ registry, attachSession, announceSession: vi.fn(), syncRecapPool: vi.fn(), attach: vi.fn(),
+      taken: vi.fn(), terminals: { backendFor: () => backend },
+      bindObservedAgent: (observed: DiscoveredTerminalAgent) => { over.beforeBind?.(bind); return bind.bindObservedAgent(observed) },
+    } as unknown as DiscoveryDeps)
+    return { discover, store }
+  }
+
+  it('is attached once, by its binding, which tells a first turn already on disk live', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const transcriptPath = transcript([CLAUDE_PROMPT, ANSWER])
+    vi.mocked(findLiveSession).mockResolvedValueOnce({ sessionId: SID, transcriptPath })
+    // As on the busy computer: the plain attach is in the terminal probe until the binding's own attach has been asked.
+    let asked!: (flagged: { done: Promise<boolean> }) => void
+    const flaggedAsked = new Promise<{ done: Promise<boolean> }>((resolve) => { asked = resolve })
+    const run = setup({ settled: vi.fn(), terminalGone: vi.fn(async () => { await flaggedAsked; return false }) })
+    const spy = vi.fn<Attach>((row, reset, cursor, fromStart) => {
+      const done = run.attach.attachSession(row, reset, cursor, fromStart)
+      if (fromStart === true) asked({ done })
+      return done
+    })
+    const row = session('claude', undefined, starting({ sessionId: '', boundAt: null }))
+    const { discover } = compose(row, spy)
+    await discover.onObserved(seen, row)
+    await (await flaggedAsked).done
+    expect.soft(run.deps.emit).toHaveBeenCalledExactlyOnceWith(SID, expect.arrayContaining([expect.objectContaining({ type: 'turn_started' }),
+      expect.objectContaining({ type: 'turn_ended' })]), { over: true })
+    expect.soft(run.deps.settled).not.toHaveBeenCalled()
+    expect.soft(spy.mock.calls).toEqual([[expect.objectContaining({ sessionId: SID }), true, false, true]])
+  })
+
+  it.each(['with no hook', 'with its SessionStart landing while discovery looks'] as const)(
+    'a resumed conversation stays history %s: read once, told never', async (hook) => {
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      // The resume marked its conversation before its engine started (lib/resumeAgentService.ts): what is there is history.
+      const marks = createRelaunchMarks(), transcriptPath = transcript([CLAUDE_PROMPT, ANSWER])
+      marks.note(SID, statSync(transcriptPath).size, true)
+      const run = setup({ settled: vi.fn(), relaunchMarks: marks })
+      const spy = vi.fn<Attach>((row, reset, cursor, fromStart) => run.attach.attachSession(row, reset, cursor, fromStart))
+      const row = session('claude', transcriptPath, starting({ sessionId: SID, boundAt: null, resumeOnly: true }))
+      let followed: Promise<void> | undefined
+      const { discover, store } = compose(row, spy, { stopped: { sessionId: SID } as RegisteredSession,
+        // What the hook server does with the resume's SessionStart (hookServer.ts → bind.ts `handleRegistered`).
+        beforeBind: hook === 'with no hook' ? undefined : (bind) => {
+          const stored = store({ ...bindings.get(row.agentId)!, boundAt: Date.now(), launch: { state: 'ready' } })
+          followed = bind.handleRegistered(structuredClone(stored), { isNew: false, evicted: null, rebound: null, hookEvent: 'SessionStart' })
+        } })
+      await discover.onObserved(seen, row)
+      await followed
+      await Promise.all(spy.mock.results.map((result) => result.value))
+      expect.soft(run.deps.emit).not.toHaveBeenCalled()
+      expect.soft(run.deps.settled).toHaveBeenCalledExactlyOnceWith(SID)
+      expect.soft(spy.mock.calls).toEqual(hook === 'with no hook' ? [[expect.objectContaining({ sessionId: SID })]]
+        : [[expect.objectContaining({ sessionId: SID }), true, false, false]])
+    })
 })
 
 it('keeps an already held binding without starting a terminal probe or reader', async () => {
@@ -1872,7 +1969,7 @@ it.each(['inline', 'worker'] as const)('preserves eager cancel while the %s reco
   const pending = run.attach.attachSession(row)
   await vi.waitFor(() => expect(run.deps.watcher.addSession).toHaveBeenCalledOnce())
   const cancel = createCancel({ resolve: () => row, normalizers: run.normalizers,
-    input: { cancel: vi.fn(), cancelConfirmed: vi.fn(async () => true) },
+    input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: () => false },
     device: () => undefined, stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn() }, mirror: { cancel: vi.fn() },
     turnActivity: { observe: vi.fn() }, turnStartedAt: new Map(), tell: vi.fn(),
   })

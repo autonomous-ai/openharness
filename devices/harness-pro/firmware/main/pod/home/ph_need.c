@@ -1,6 +1,6 @@
 // The Needs you card screen (mockup v3, frame 1), drawn instead of the top frame while nav->card.up: the row's engine
 // logo and name, k/N beside Dismiss (#5498), Dismiss (#5603), the daemon's line, the letter and how long ago its agent
-// asked (#5735), then by the row Reply and Clarify, Reply alone, a menu's choices and Send (#5326), where to answer it, or
+// asked (#5735), then by the row Clarify and Reply, Reply alone, a menu's choices and Send (#5326), where to answer it, or
 // nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
 #include <stdio.h>
 #include <string.h>
@@ -130,10 +130,10 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
         return;
     }
     const bool on = m->linked && !n->sending[0], voice = row->act & HT_NEED_VOICE, clarify = row->act & HT_NEED_CLARIFY;
-    if (voice) button(f, clarify ? BTN_LEFT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
+    if (voice) button(f, clarify ? BTN_RIGHT : BTN_ALONE, &REPLY, strcmp(n->again, row->id) ? "Reply" : "Again", on, POD_A_NEED_REPLY, n);
     if (clarify) {
         const bool sending = n->sending_kind == HT_NEED_CLARIFY && !strcmp(n->sending, row->id);
-        button(f, BTN_RIGHT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
+        button(f, BTN_LEFT, &CLARIFY, sending ? "Sending" : "Clarify", on, POD_A_NEED_CLARIFY, n);
     }
     if (!row->act && (row->kind == HT_NEED_PANE || row->where[0])) {   // a proceeding card has nowhere to answer (A2)
         char where[sizeof row->where + 16], label[sizeof where + 4];

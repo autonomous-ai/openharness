@@ -29,7 +29,9 @@ describe('engine model-control workers', () => {
     await turn('before model control')
     const commandsPath = join(d.engineConfig.root, 'model-control-commands')
     const commands = () => existsSync(commandsPath) ? readFileSync(commandsPath, 'utf8').trim().split('\n') : []
-    const selected = profile(agent.id, engine, engine === 'claude' ? 'sonnet' : 'gpt-6-luna', 'high')
+    // Claude Code's target effort differs from the session's (`high`, which each reply records since #6038): a `/model`
+    // keeps the effort, so a target at the same level sends no `/effort`, and the switch would not show both are sent.
+    const selected = engine === 'claude' ? profile(agent.id, engine, 'sonnet', 'medium') : profile(agent.id, engine, 'gpt-6-luna', 'high')
     const offered = await c.request('models_list', { agentId: agent.id }, 15_000)
     expect(offered.models.some((option: { id: string }) => option.id === selected)).toBe(true)
     return { d, c, agent, selected, turn, commands, commandsPath }
@@ -45,7 +47,7 @@ describe('engine model-control workers', () => {
     const result = await c.request('agent_update', { agentId: agent.id, selectedModel: selected }, 45_000)
     expect(result.error, JSON.stringify(result)).toBeUndefined()
     expect(result.agent.selectedModel).toBe(selected)
-    expect(commands()).toEqual(['claude /model sonnet', 'claude /effort high'])
+    expect(commands()).toEqual(['claude /model sonnet', 'claude /effort medium'])
     const lower = profile(agent.id, 'claude', 'sonnet', 'low')
     const changed = await c.request('agent_update', { agentId: agent.id, selectedModel: lower }, 45_000)
     expect(changed.error, JSON.stringify(changed)).toBeUndefined()
@@ -108,7 +110,7 @@ describe('engine model-control workers', () => {
         await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Escape')
         await until('the picker closed', async () => !await picker(), 15_000, 100)
       } else {
-        await until('the CLI\'s own late answer', async () => (await d.capture(agent.tmuxPane)).includes('Set model to sonnet'), 15_000, 100)
+        await until('the CLI\'s own late answer', async () => (await d.capture(agent.tmuxPane)).includes('Set model to `Sonnet 5.5`'), 15_000, 100)
       }
       retry = c.request('agent_update', { agentId: agent.id, selectedModel: selected }, 45_000)
       await c.allRead() // the core has the retry, and no worker to make it with
@@ -122,7 +124,7 @@ describe('engine model-control workers', () => {
     // The retry made its change once. Claude Code's model took from the interrupted one, so the retry types it again only
     // when the new worker has not read that yet.
     if (engine === 'codex') expect(commands()).toEqual([first, first])
-    else expect(commands().slice(1).filter(command => command !== first)).toEqual(['claude /effort high'])
+    else expect(commands().slice(1).filter(command => command !== first)).toEqual(['claude /effort medium'])
     expect(commands().length).toBeLessThanOrEqual(3)
     expect((await d.tmux.run('display-message', '-p', '-t', agent.tmuxPane, '#{pane_pid}')).trim()).toBe(panePid)
     expect(d.corePid()).toBe(core)

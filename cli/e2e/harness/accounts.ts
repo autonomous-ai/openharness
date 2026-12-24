@@ -145,12 +145,13 @@ export class AccountsDaemon {
     if (account.engine === 'claude') this.set(account, { apiKeyHelper: '/usr/bin/true' })
     else this.set(account, { model_provider: 'another' })
   }
-  /** What its folder's settings have an agent run. */
+  /** What its folder's settings have an agent run. Claude Code 2.1.357 saves a level for each model, and reads no other
+   *  (#6038): `/effort` writes `modelSettings.<model>.effortLevel`. */
   prefers(account: TestAccount, model: string, effort = 'high'): void {
-    this.set(account, account.engine === 'claude' ? { model, effortLevel: effort } : { model, model_reasoning_effort: effort })
+    this.set(account, account.engine === 'claude' ? { model, modelSettings: { [model]: { effortLevel: effort } } } : { model, model_reasoning_effort: effort })
   }
   /** [values] above the rest of config.toml, or in settings.json beside what Harness has there. */
-  private set({ engine, settings }: TestAccount, values: Record<string, string>): void {
+  private set({ engine, settings }: TestAccount, values: Record<string, unknown>): void {
     const file = join(settings, engine === 'claude' ? 'settings.json' : 'config.toml')
     const before = existsSync(file) ? readFileSync(file, 'utf8') : ''
     writeFileSync(file, engine === 'claude' ? JSON.stringify({ ...JSON.parse(before || '{}'), ...values })
@@ -270,7 +271,7 @@ export class AccountAgent {
 
   /** One the person starts by hand on that account, in a terminal of Harness: the variable typed before the engine's name.
    *  With [again], it goes on there with that one's conversation, which stays open in its own pane. */
-  static async typed(on: AccountsDaemon, a: TestAccount, again?: AccountAgent): Promise<AccountAgent> {
+  static async typed(on: AccountsDaemon, a: TestAccount, again?: AccountAgent, turn = true): Promise<AccountAgent> {
     const { d, client } = on, from = d.log().length
     const cwd = again?.cwd ?? join(d.projectsDir, `typed-${++made}`)
     if (!again) mkdirSync(cwd)
@@ -291,7 +292,7 @@ export class AccountAgent {
     ].join(' '))
     await d.tmux.run('send-keys', '-t', tmuxPane, 'Enter')
     await agent.bound(from)
-    await agent.turn('before the limit')
+    if (turn) await agent.turn('before the limit')
     return agent
   }
 

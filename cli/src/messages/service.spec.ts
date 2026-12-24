@@ -2525,15 +2525,18 @@ describe('a reason this computer writes on a status it sends back, by its code (
     t.service.stop()
   })
 
-  it('an engine with no messages hook: words that name no tool call, by codes of their own (#6050)', async () => {
+  it.each([
+    ['agy', 'PANE_WRITE_WAITING', 'waiting to be written'],
+    ['copilot', 'AGENT_IN_TURN', 'working: arrives when its turn ends'],
+  ] as const)('%s, an engine with no messages hook: words that name no tool call, by codes of their own (#6050)', async (engine, code, words) => {
     vi.useFakeTimers()
     const t = setup()
-    t.agents[1] = session('api', '%2', 'agy')
+    t.agents[1] = session('api', '%2', engine)
     t.service.start()
     await deliver(t, handed('m00000c1'))
     t.deliveryEvent({ deliveryId: t.delivered.at(-1)![2], sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
     await vi.advanceTimersByTimeAsync(0)
-    await roundTrip(t, await told(t, 'm00000c1'), 'queued', 'AGENT_IN_TURN', 'working: arrives when its turn ends')
+    await roundTrip(t, await told(t, 'm00000c1'), 'queued', code, words)
     await roundTrip(t, await deliver(t, handed('m00000c2', 'api', true)), 'queued', 'NEWS_UNTIL_READ',
       'news: arrives when it reads its messages; it starts no turn')
     // A sender whose release does not know a code says the state alone: no words, and never the code as words.

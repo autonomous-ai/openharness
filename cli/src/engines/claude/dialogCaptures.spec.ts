@@ -1209,6 +1209,21 @@ describe('a walked screen\'s rows as a dial answers them', () => {
 // Claude Code 2.1.353 answers a usage limit by waiting for its reset itself: `Continuing automatically at 6pm · esc to cancel`
 // under an empty prompt (the pane of a real run, 2026-12-22). No turn runs: its agent rests at its limit. Read as work, an
 // account switch for it was refused `busy`, and Close took it for an agent at work (#5661).
+// Claude Code's colours come from the person's theme: in an ANSI one its `esc to interrupt` is a plain colour, not grey. A
+// working Claude Code whose spinner the reader doesn't know still reads busy from those words, as the close and purge
+// checks need (#6069): read only in grey, it read idle.
+describe('Claude Code at work with a spinner the reader does not know', () => {
+  const real = own('teammate-network-host-2.1.351-100x30.txt').split('\n')
+  const unknown = real.map((row) => row.includes('Shimmying') ? '' : row)
+  const footer = unknown.findIndex((row) => row.includes('interrupt'))
+  it.each([['its own grey', unknown], ['an ANSI theme\'s yellow', unknown.map((row, i) => i === footer ? row.replaceAll('38;5;248', '33') : row)]])(
+    'reads busy in %s', (_theme, rows) => {
+      expect(real.some((row) => row.includes('Shimmying'))).toBe(true)
+      const read = screen.inspect(rows.join('\n'))
+      expect({ activity: read.activity, busy: read.busy }).toEqual({ activity: null, busy: true })
+    })
+})
+
 describe('Claude Code\'s own wait for a limit\'s reset', () => {
   const WAIT = own('limit-wait-2.1.353-transcribed.txt')
   // 2.1.354 at 80 × 24, the real run's pane: it adds `∷ Usage limit reached · set to continue automatically at 6pm` above
@@ -1246,6 +1261,14 @@ describe('Claude Code\'s own wait for a limit\'s reset', () => {
         .toEqual({ teamHold: 'team_waiting_limit', messageHold: null, question: null, dialog: null })
       expect(screenReading(structuredClone(read))).toBe(true)
     }
+  })
+
+  // In a window 200 rows tall Claude Code draws from the top, as in the 24-row pane, and the rest stays blank: counted from
+  // the pane's bottom row, the hold read 15 blank rows, missed the wait, and a teammate's message was typed into it (#6069).
+  it('holds a teammate\'s message in a tall window too', () => {
+    const tall = `${WAIT_354.replace(/\n+$/, '')}${'\n'.repeat(200 - WAIT_354.replace(/\n+$/, '').split('\n').length)}`
+    expect(tall.split('\n')).toHaveLength(200)
+    expect(screen.inspect(tall).teamHold).toBe('team_waiting_limit')
   })
 
   it('leaves a real dialog\'s `Esc to cancel` the person\'s, holding as before', () => {

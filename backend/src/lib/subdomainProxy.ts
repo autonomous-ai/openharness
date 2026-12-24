@@ -9,6 +9,7 @@ import { getCachedAppAgent, setCachedAppAgent } from './appTargetCache.js'
 import { getAppInstance, getMeshEndpoint, setMeshEndpoint } from './bus.js'
 import { INSTANCE_ID, MESH_PORT, MESH_ENDPOINT } from './instance.js'
 import { tunnelHttp, tunnelWs } from './appTunnel.js'
+import { keepErrorListener } from './wsServer.js'
 import { logger } from '../utils/logger.js'
 import { ensureMachineReady, MachineWakeError } from './machineLifecycle.js'
 
@@ -116,6 +117,7 @@ function handleAppRequest(req: IncomingMessage, res: ServerResponse, allowForwar
 }
 
 function handleAppUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, allowForward: boolean): void {
+  keepErrorListener(socket)
   const sub = hostToSubdomain(req.headers.host)
   if (!sub) { socket.destroy(); return }
   void (async () => {
@@ -128,10 +130,10 @@ function handleAppUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, al
       denyWs(socket, timeout ? 504 : 503, timeout ? 'Gateway Timeout' : 'Service Unavailable')
       return
     }
-    if (allowForward) {
-      const peer = await peerMeshFor(machineId)
-      if (peer) { meshProxy.ws(req, socket as Socket, head, { target: `http://${peer}` }); return }
-    }
+    const peer = allowForward ? await peerMeshFor(machineId) : undefined
+    // A stream is opened only for a client still there.
+    if (socket.destroyed) return
+    if (peer) { meshProxy.ws(req, socket as Socket, head, { target: `http://${peer}` }); return }
     await tunnelWs(req, socket, head, machineId, sub)
   })().catch((err) => {
     logger.error('app-proxy upgrade failed', err)

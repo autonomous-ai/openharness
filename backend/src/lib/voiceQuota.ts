@@ -3,7 +3,8 @@ import { machineAlive, prisma } from './prisma.js'
 import { machineBillingAllowsDataPlane } from './billingState.js'
 import { logger } from '../utils/logger.js'
 
-const PENDING_RESERVATION_MS = 20 * 60_000
+/** A reservation still pending after this is given back: a running one must have ended before it. */
+export const PENDING_RESERVATION_MS = 20 * 60_000
 const RETENTION_MS = 35 * 24 * 60 * 60_000
 const TRANSACTION_RETRIES = 3
 
@@ -72,7 +73,7 @@ async function limitForMachine(machineId: string, db: DbClient = prisma): Promis
     where: { id: binding.planId },
     select: { dailyVoiceLimitSeconds: true },
   })
-  // Missing/legacy plans remain unlimited for backwards compatibility.
+  // A missing plan stays unlimited, for backwards compatibility.
   return Math.max(0, plan?.dailyVoiceLimitSeconds ?? 0)
 }
 
@@ -84,13 +85,13 @@ async function limitForMachine(machineId: string, db: DbClient = prisma): Promis
 export const userVoiceBucket = (userId: string): string => `user:${userId}`
 
 /** The Free tier's allowance (lib/db/seed.ts), for an account whose plans cannot be read at all. */
-const FALLBACK_USER_LIMIT_SECONDS = 30 * 60
+const FALLBACK_USER_LIMIT_SECONDS = 120 * 60
 
 /**
  * An account's daily voice seconds: the most generous plan among its live machines (0, unlimited, beats
  * any number), else its environment's default plan. Only a machine whose billing lets it run grants its
  * plan (the rule every data-plane path applies): a checkout that never completed would buy Pro voice by
- * opening it, and a lapsed Max subscription would keep unlimited voice. Unlike a device, an account with no plan to
+ * opening it, and a lapsed Max subscription would keep Max's voice. Unlike a device, an account with no plan to
  * read is never unlimited: it is any signed-in account, so it falls back to the Free allowance.
  */
 async function limitForUser(userId: string, autonomousEnv: string, db: DbClient = prisma): Promise<number> {

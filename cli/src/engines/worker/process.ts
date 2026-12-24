@@ -15,6 +15,7 @@ import { engineSubmissionRequests } from './submissionRequests.js'
 import { engineBackgroundJobRequests } from './backgroundJobRequests.js'
 import { engineProviderMoveRequests } from './providerMoveRequests.js'
 import { engineResumeRepairRequests } from './resumeRepairRequests.js'
+import { engineRestartRequests } from './restartRequests.js'
 import { engineNativeControlRequests } from './nativeControlRequests.js'
 import { engineRuntimeRequests } from './runtimeRequests.js'
 import {
@@ -96,7 +97,7 @@ export function runEngineReader(engine: ReaderEngine, options: EngineProcessOpti
       query: (query, payload) => core ? core.query(query, payload) : Promise.reject(new Error('core disconnected')),
     }), ...(engine === 'codex' ? engineNativeControlRequests(engine, {
       query: (query, payload) => core ? core.query(query, payload) : Promise.reject(new Error('core disconnected')),
-    }) : {}), ...(engine === 'claude' ? engineBackgroundJobRequests() : {}), ...(engine === 'codex' ? { ...engineProviderMoveRequests(), ...engineResumeRepairRequests() } : {}) },
+    }) : {}), ...engineRestartRequests(engine), ...(engine === 'claude' ? engineBackgroundJobRequests() : {}), ...(engine === 'codex' ? { ...engineProviderMoveRequests(), ...engineResumeRepairRequests() } : {}) },
     onConnected: connected => { core = connected }, onDisconnected: () => { core = null },
   })
 }

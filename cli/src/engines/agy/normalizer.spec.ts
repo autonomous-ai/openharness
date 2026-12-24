@@ -212,3 +212,100 @@ describe('agy pure mappings', () => {
     expect(agyUserText('bare text')).toBe('bare text')
   })
 })
+
+/** Real agy 1.6.3 runs (#6051), against a stand-in model server, ids made up: a wait, its wake and a cancel. */
+function recorded(name: string): string[] {
+  return readFileSync(fileURLToPath(new URL(`../../lib/__fixtures__/agy-1.6.3-${name}.jsonl`, import.meta.url)), 'utf8')
+    .split('\n').filter(Boolean)
+}
+const kinds = (events: LiveEvent[], type: LiveEvent['type']) => events.filter((e) => e.type === type)
+
+describe('agy 1.6.3: a turn that waits, wakes itself, or is cancelled', () => {
+  it.each(['timer', 'timer-chain', 'background-command', 'subagent'])(
+    'a %s wait is one turn: its wakes open nothing while it is open, and the Stop ends it once', (name) => {
+      const normalizer = new AgyNormalizer()
+      const events = recorded(name).flatMap((line) => normalizer.ingest(line))
+      expect(kinds(events, 'turn_started')).toHaveLength(1)
+      expect(kinds(events, 'turn_ended')).toHaveLength(0)
+      expect(kinds(normalizer.closeTurn(), 'turn_ended')).toHaveLength(1)
+    })
+
+  it('a wake after its turn was closed opens one turn, with no words of the person\'s', () => {
+    const normalizer = new AgyNormalizer()
+    const lines = recorded('timer')
+    // Up to the pause: the timer set, its RUNNING step, and the reply with no tool call.
+    const pause = lines.findIndex((line) => agyStep(line)?.type === 'SYSTEM_MESSAGE')
+    for (const line of lines.slice(0, pause)) normalizer.ingest(line)
+    normalizer.closeTurn()
+    const events = lines.slice(pause).flatMap((line) => normalizer.ingest(line))
+    expect(kinds(events, 'turn_started')).toEqual([{ type: 'turn_started', payload: { userMessage: '' } }])
+    expect(kinds(events, 'user_message')).toHaveLength(0)
+    expect(normalizer.turnOpen).toBe(true)
+  })
+
+  it('a daemon command that ends after the real end wakes agy: one more turn of its own, ended by its own Stop', () => {
+    const normalizer = new AgyNormalizer()
+    const lines = recorded('daemon-outlives')
+    const wake = lines.findIndex((line) => agyStep(line)?.type === 'SYSTEM_MESSAGE')
+    const first = lines.slice(0, wake).flatMap((line) => normalizer.ingest(line))
+    // agy said fully idle with the daemon still running: its Stop closed the turn.
+    const closed = normalizer.closeTurn()
+    const second = lines.slice(wake).flatMap((line) => normalizer.ingest(line))
+    expect([kinds(first, 'turn_started').length, kinds(closed, 'turn_ended').length]).toEqual([1, 1])
+    expect(kinds(second, 'turn_started')).toEqual([{ type: 'turn_started', payload: { userMessage: '' } }])
+    expect(kinds(normalizer.closeTurn(), 'turn_ended')).toHaveLength(1)
+  })
+
+  it('a message typed while it waits joins the open turn, so its finish is told once', () => {
+    const normalizer = new AgyNormalizer()
+    const events = recorded('message-while-waiting').flatMap((line) => normalizer.ingest(line))
+    expect(kinds(events, 'turn_started')).toHaveLength(1)
+    expect(kinds(events, 'turn_ended')).toHaveLength(0)
+    expect(kinds(events, 'user_message').map((e) => (e as Extract<LiveEvent, { type: 'user_message' }>).payload.content))
+      .toEqual(['CALL schedule {"Prompt":"say hello","DurationSeconds":30}', 'hello there'])
+    expect(kinds(normalizer.closeTurn(), 'turn_ended')).toHaveLength(1)
+  })
+
+  it('a message after a turn with no background work still starts a turn of its own', () => {
+    const normalizer = new AgyNormalizer()
+    const events = [...recorded('esc-command').slice(0, 1), ...recorded('timer').slice(0, 1)]
+      .flatMap((line) => normalizer.ingest(line))
+    expect(kinds(events, 'turn_started')).toHaveLength(2)
+    expect(kinds(events, 'turn_ended')).toHaveLength(1)
+  })
+
+  // agy sends no Stop for any of these (#6051): its transcript's step is all that says the turn is over.
+  it.each([
+    ['esc-model', 'Esc while the model answers: "context canceled by user"'],
+    ['esc-command', 'Esc while a command runs: CANCELED'],
+    ['esc-permission', 'Esc at a permission prompt: CANCELED'],
+    ['permission-refused', 'a refused permission: "user denied permission"'],
+  ])('%s ends the turn as stopped (%s)', (name) => {
+    const normalizer = new AgyNormalizer()
+    const events = recorded(name).flatMap((line) => normalizer.ingest(line))
+    expect(kinds(events, 'turn_started')).toHaveLength(1)
+    expect(events.at(-1)).toEqual({ type: 'turn_ended', payload: { aborted: true } })
+    expect(normalizer.turnOpen).toBe(false)
+    const starts = kinds(events, 'tool_start').length
+    expect(kinds(events, 'tool_end')).toHaveLength(starts)
+    expect(normalizer.closeTurn()).toEqual([])
+  })
+
+  it('a tool that failed on its own leaves the turn to go on', () => {
+    const normalizer = new AgyNormalizer()
+    normalizer.ingest(recorded('permission-refused')[0])
+    normalizer.ingest(recorded('permission-refused')[1])
+    const failed = JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', status: 'ERROR',
+      content: 'Encountered error in step execution: MaxIterations cannot be used with DurationSeconds' })
+    expect(normalizer.ingest(failed).some((e) => e.type === 'turn_ended')).toBe(false)
+    expect(normalizer.turnOpen).toBe(true)
+  })
+
+  it('replay keeps the waits, wakes and cancels out of the lifecycle', () => {
+    for (const name of ['timer', 'message-while-waiting', 'esc-model']) {
+      const events = agyMessagesToEvents(recorded(name))
+      expect(events.map((e) => e.type as string)).not.toEqual(expect.arrayContaining(['turn_started']))
+      expect(events.map((e) => e.type as string)).not.toEqual(expect.arrayContaining(['turn_ended']))
+    }
+  })
+})

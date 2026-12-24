@@ -1,5 +1,9 @@
 import type { EngineLaunch } from '../facets/launch.js'
 
+/** Every level Claude Code's sessions run at, `auto` and `ultracode` among them, which a create never passes. The core
+ *  checks a restart's `--effort` against it (worker/restartProtocol.ts), so it lives with the launch the core loads. */
+export const CLAUDE_EFFORTS: ReadonlySet<string> = new Set(['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultracode'])
+
 // The existing CLI contracts: auto still runs Claude Code's safety checks; full is explicit. Ask names its mode:
 // Claude Code 2.1.296 started a session given no flag in auto mode, so an Ask harness never asked (a fresh Mac,
 // 2026-10-12). `default` is the asking mode's name in every version with the flag; 2.1.296 calls it manual, still
