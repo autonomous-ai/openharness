@@ -27,7 +27,10 @@ export function questionPane(capture: string): PaneView {
   // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
-  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at))
+  if (walked) return view
+  const place = questionTab(capture, found.at)
+  const masked = maskPaneView(view, capture, place)
+  return masked?.kind === 'question' && masked.place !== undefined ? { ...masked, place } : masked
 }
 
 /** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */
@@ -247,11 +250,14 @@ const TAB_BAR = /^←\s.*\s→$/
 /** How far above the line its dialog is anchored on a tab bar can be: the dialog's rows (40 lines) and its question
  *  (12), as kit/questionPane.ts reads them. */
 const TAB_BAR_REACH = 52
+/** The keys a dialog's footer names: up and down its rows, and between its questions where it has several (2.1.327-2.1.339). */
+const ROW_KEYS = /↑\/↓ to navigate/, QUESTION_KEYS = /Tab\/Arrow keys|←\/→/
 
 /**
- * The place, from 1, of the question on screen among its dialog's questions: null when its tab bar holds fewer than
- * two, or paints none as the current one. Claude Code paints the current tab on a background, as it paints a lone
- * question's (`ESC[48;5;153m ☐ Drink ESC[49m`, lib/__fixtures__/question-single.txt); the glyphs cannot tell it, since a
+ * The place, from 1, of the question on screen among its dialog's questions: null when its tab bar paints none as the
+ * current one, or the pane cut the bar. 0 for a dialog's only question: its footer, always on screen, names no key to
+ * another. Claude Code paints the current tab on a background, as it paints a lone question's
+ * (`ESC[48;5;153m ☐ Drink ESC[49m`, lib/__fixtures__/question-single.txt); the glyphs cannot tell it, since a
  * person may go back to an answered tab. A capture's SGR is a diff (lib/sgrCarry.ts), so the rows above the bar are
  * read for the state it starts in.
  */
@@ -262,10 +268,12 @@ function questionTab(capture: string, at: number): number | null {
   for (let i = at; i >= 0 && at - i <= TAB_BAR_REACH; i--) {
     if (TAB_BAR.test(plain(rows[i]).trim())) { bar = i; break }
   }
-  if (bar < 0 || (plain(rows[bar]).match(/[☐☒]/g)?.length ?? 0) < 2) return null
+  const footer = plain(rows.slice(at).join(' '))
+  const lone = ROW_KEYS.test(footer) && !QUESTION_KEYS.test(footer) ? 0 : null
+  if (bar < 0 || (plain(rows[bar]).match(/[☐☒]/g)?.length ?? 0) < 2) return lone
   // A bar above an earlier dialog's end is that dialog's, left in the scrollback. Looked for only once a bar is found:
   // read for every dialog, it doubled the time a question takes to read.
-  if (earlierDialogEnd(rows.slice(0, at + 1).map(plain), at, at - bar) > bar) return null
+  if (earlierDialogEnd(rows.slice(0, at + 1).map(plain), at, at - bar) > bar) return lone
   const sgr = new SgrCarry()
   for (const row of rows.slice(0, bar)) sgr.feed(row)
   // The bar's runs of text between its SGR, each painted one way: the first tab in a filled run is the current one.

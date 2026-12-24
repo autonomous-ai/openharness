@@ -888,8 +888,11 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   const found = findDialog(lines, raw, engine)
   if (!found || !engine) return found && { view: found.view, at: found.at }
   const { view, at } = looseRows(placeApproval(found, lines, engine), lines, found.start, engine)
-  const rows = exactRows(found, lines, raw, engine)
-  return { view: rows === null || view.kind !== 'question' ? view : { ...view, mark: requestMark(rows) }, at }
+  const own = ownQuestion(found, lines, engine)
+  const rows = exactRows(found, lines, raw, engine) ?? own
+  if (rows === null || view.kind !== 'question') return { view, at }
+  // Which of its call's questions it is, the engine's own reader reads (`place`).
+  return { view: { ...view, mark: requestMark(rows), ...(own === null ? {} : { place: null }) }, at }
 }
 
 
@@ -951,6 +954,19 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   // A command card's rows go to the computer by its being not whole alone, as the mask makes it again from bare rows.
   if (view.command !== undefined) return { view: recardCommand({ ...joined, command: view.command }, view.command, false), at }
   return { view: { ...joined, rows: joined.rows.map((r) => loose.has(r.number) && !DECLINE_RE.test(r.label) ? { ...r, onComputer: true } : r) }, at }
+}
+
+/** A row the pane cuts at its bottom (`↓ 2. Postgres`, Claude Code 2.1.339): the dialog's other rows are under its edge. */
+const CUT_BELOW_RE = /^\s*↓\s*\d+\.\s/
+/** The keys Claude Code's question names in its footer. Its other dialogs write theirs small (`enter to confirm`). */
+const ANSWER_KEYS_RE = /Enter to select|Space to toggle/
+
+/** The model's own question by its words, its boxes ticked or not, or null for any other dialog: Claude Code's has a row to
+ *  type an answer in, on the pane or under its edge. It is named by which asking it is (lib/questionController.ts `namedByWords`). */
+function ownQuestion({ view, at }: FoundDialog, lines: string[], engine: PlacedEngine): string | null {
+  if (view.kind !== 'question' || engine !== 'claude') return null
+  const cutBelow = () => ANSWER_KEYS_RE.test(lines[at]) && CUT_BELOW_RE.test(lines.slice(0, at).findLast((line) => parseRow(line)) ?? '')
+  return view.typeRow || cutBelow() ? JSON.stringify([view.question, view.rows.map((row) => row.label), view.multi]) : null
 }
 
 const CURSOR_RE = /^\s*[❯›>↑↓]?\s*(?=\d+\. )/
