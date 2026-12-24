@@ -1469,13 +1469,13 @@ describe('Watcher, following by size (Windows)', () => {
       await writeFile(path, '{"n":0}\n')
       looks.set(path, await stat(path, { bigint: true }))
     }
-    let held: ReturnType<typeof gate> | undefined
+    let held: (ReturnType<typeof gate> & { only?: string }) | undefined
     let growing = false
     /** Every look asked for, with the clock's time. */
     const asked: { path: string; at: number }[] = []
     const statFile = async (path: string) => {
       asked.push({ path, at: Date.now() })
-      if (held) await held.shut
+      if (held && (held.only ?? path) === path) await held.shut
       if (growing) looks.set(path, grown(looks.get(path)!))
       return looks.get(path)!
     }
@@ -1485,10 +1485,10 @@ describe('Watcher, following by size (Windows)', () => {
     const add = async () => {
       for (const [i, transcriptPath] of paths.entries()) await watcher.addSession({ sessionId: `s${i}`, engine: 'codex', transcriptPath })
     }
-    /** Holds the next looks until the function it returns is called. */
-    const holdLooks = () => {
+    /** Holds the next looks, or those at [only], until the function it returns is called. */
+    const holdLooks = (only?: string) => {
       const shut = gate()
-      held = shut
+      held = { ...shut, only }
       return () => { held = undefined; shut.open() }
     }
     /** From now, each transcript has grown at each look. */
@@ -1566,6 +1566,21 @@ describe('Watcher, following by size (Windows)', () => {
       await add()
       await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
       expect(vi.getTimerCount()).toBe(1)
+    })
+
+    it('a look that has not answered holds up no other transcript, and is not asked again while it is out', async () => {
+      // A slow disk or a network folder: its stat may take seconds, and the others' turns go on meanwhile.
+      const { paths: [slow, other], asked, watcher, add, holdLooks } = await quiet(2)
+      watcher.start()
+      await add()
+      const from = asked.length
+      const looksAt = (path: string) => asked.slice(from).filter((look) => look.path === path).length
+      const release = holdLooks(slow)
+      await vi.advanceTimersByTimeAsync(5 * FOLLOW_QUIET_MS)
+      expect([looksAt(slow), looksAt(other)], 'while one look is out').toEqual([1, 5])
+      release()
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+      expect([looksAt(slow), looksAt(other)], 'once it answered').toEqual([2, 6])
     })
 
     it('looks at nothing and keeps no timer before its start, with nothing followed, after the last goes, and after its stop', async () => {
