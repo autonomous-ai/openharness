@@ -112,6 +112,43 @@ void main() {
     isRead(rig);
   });
 
+  test('read since a /clear, the chat from before it still held here and gone '
+      'from the computer: no row', () async {
+    final rig = await atWork(answer: (_) => tail([(1, _text)]));
+    final chats = rig.app.chatConversations, conn = rig.conn('m');
+    Map<String, dynamic> page(_) => {'events': <Object>[], 'hasMore': false};
+    conn.answers['session_get'] = page;
+    chats.open('m', 'a', 'one');
+    await settle();
+    conn.answers['session_get'] = (asked) =>
+        asked['sessionId'] == 'one' ? throw refusal('NOT_FOUND') : page(asked);
+    await push(rig, 'm', 'agent_synced', {
+      'agent': agentJson('a', sessionId: 'two'),
+    });
+    chats.open('m', 'a', 'two');
+    await push(rig, 'm', 'turn_started', {
+      'agentId': 'a',
+      'userMessage': 'fix the page',
+    });
+    final sent = rig.app.sentMessages;
+    await push(rig, 'm', 'message_outcome', {
+      'messageId': sent.begin('m', 'a', _text),
+      'state': 'sent',
+    });
+    expect(sent.rows('m', 'a').single.text, _text);
+    await push(rig, 'm', 'agent_synced', {
+      'agent': agentJson(
+        'a',
+        sessionId: 'two',
+        status: 'stopped',
+        terminal: false,
+      ),
+    });
+    await settle();
+    expect(reads(rig), [('two', null)]);
+    isRead(rig);
+  });
+
   test('in no conversation: back', () async {
     final rig = await look(
       endsIn: 'two',
