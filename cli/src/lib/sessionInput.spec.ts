@@ -6333,21 +6333,6 @@ describe('a message the app gave an id', () => {
     })
   })
 
-  it('typed into a plain Terminal it is sent, though no turn comes to say so', async () => {
-    const t = setup('terminal', { capture: async () => '$ hello\nzsh: command not found: hello\n$ ' })
-    t.send()
-    await pass(0)
-    expect(t.said).toEqual([['sent']])
-    await pass(60_000)
-    expect(t.said).toEqual([['sent'], ['not_submitted', NOT_ACCEPTED]])
-    expect(t.onError.mock.calls).toEqual([['s1', NOT_ACCEPTED]])
-    const unsure = setup('terminal', { inject: async () => ({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timed out' }) })
-    unsure.send()
-    await pass(0)
-    expect(unsure.said).toEqual([])
-    for (const { controller } of [t, unsure]) controller.forget('s1')
-  })
-
   // It starts no turn of its own to say it was taken.
   describe('a slash command', () => {
     const MENU = 'Select Model and Effort\n› 1. gpt-5.6-sol (current)\n  2. gpt-5.6-terra'

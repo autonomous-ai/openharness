@@ -180,6 +180,38 @@ void main() {
       expect(agentOf(rig.app, 'm', 'a').isStopped, isTrue);
     });
 
+    // A terminal types a message into its shell, so one names what its pane shows (#6067): told by a push, or by the
+    // list read again after the phone was off the line.
+    test(
+      'an open terminal follows the engine its machine says runs in it',
+      () async {
+        final rig = await signedInWith({
+          'm': ['a'],
+        });
+        addTearDown(rig.app.dispose);
+        final session = await openAgent(rig, 'm', 'a');
+
+        await push(rig, 'm', 'agent_synced', {
+          'agent': agentJson('a', engine: 'terminal'),
+        });
+        expect(await session.sendComposerText('ls'), isTrue);
+        rig.conn('m').answers['agents_list'] = (_) => {
+          'agents': [agentJson('a', engine: 'codex')],
+        };
+        await rig.app.reloadMachineData('m');
+        expect(await session.sendComposerText('fix it'), isTrue);
+
+        expect(rig.app.paneOfAgent('m', 'a')!.session, same(session));
+        expect(
+          [
+            for (final (type, payload) in rig.conn('m').frames)
+              if (type == 'message') payload['engine'],
+          ],
+          ['terminal', 'codex'],
+        );
+      },
+    );
+
     test('a delete the machine did not keep is not read back', () async {
       final rig = await signedInWith({
         'm': ['a', 'b'],

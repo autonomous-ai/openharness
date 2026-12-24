@@ -212,9 +212,10 @@ function onChange(say: (open: boolean) => void): (open: boolean) => void {
 /** What is known of a message with an app's id ([SessionInputController.take]): why it waits, not answered yet, or that it was sent. */
 interface AppMessage { sent?: true; waits?: string }
 
-const GONE = 'This harness is no longer available.'
+export const GONE = 'This harness is no longer available.'
 const STOPPED_TEXT = 'Not sent: you pressed Stop while it waited.'
 const NOT_ACCEPTED = 'The agent did not accept the message. Please try again.'
+export const QUEUE_FULL = 'This agent already has too many queued messages. Try again after the current operation finishes.'
 export const NOT_CONFIRMED = 'The message delivery could not be confirmed. Check the agent before trying again.'
 /** A slash command: `/` and its name. A message may begin with a path. */
 const COMMAND = /^\/[\w:-]+(?!\S)/
@@ -1954,9 +1955,9 @@ export class SessionInputController {
     }
     this.keepAhead(state)
     state.awaitingReceipt = receipt
-    // Sent, whatever becomes of that turn, and in a plain Terminal, which has none. Its count still comes with its end ([settle]).
+    // Sent, whatever becomes of that turn. Its count still comes with its end ([settle]).
     if ((typeof delivery === 'boolean' || delivery.state === 'succeeded')
-      && (session.engine === 'terminal' || (state.turnOpen && this.typesWhileBusy(session.engine)))) receipt?.became?.('sent')
+      && state.turnOpen && this.typesWhileBusy(session.engine)) receipt?.became?.('sent')
     state.awaitingFingerprint = fingerprint(content)
     state.awaitingContent = content
     state.retries = 0
@@ -2752,10 +2753,9 @@ export class SessionInputController {
     for (const item of state.queue) waitingBytes += item.bytes
     for (const item of state.held) waitingBytes += item.bytes
     if (state.queue.length + state.held.length < MAX_QUEUE_ITEMS && waitingBytes <= MAX_QUEUE_BYTES) return false
-    const words = 'This agent already has too many queued messages. Try again after the current operation finishes.'
     this.delivery(sessionId, deliveryId, 'rejected', 'queue_full')
-    receipt?.('queue_full', words)
-    if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, words)
+    receipt?.('queue_full', QUEUE_FULL)
+    if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, QUEUE_FULL)
     return true
   }
 

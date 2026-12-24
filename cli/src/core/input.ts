@@ -5,6 +5,7 @@
  * first (`legacyWrite`), so a person answering on a device and the core never interleave in one pane. The keys
  * a client presses (`agent_keys`, `createKeyRequest`) take the pane alone under that lock (`exclusiveWrite`), but
  * never the controller's queue: a message held there with its Enter unpressed is what they are often sent to press.
+ * A person's message to a plain Terminal (`createTerminalMessage`) takes the pane the same way, past that queue too.
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 5: docs/design/2026-10-03-harnessd.md);
  * what it reaches in the registry, the terminal, the deliveries and device features and the clients is passed
@@ -17,10 +18,12 @@ import type { CloudResult } from './api.js'
 import { adaptSlashCommand } from '../lib/goalCommand.js'
 import { errorKind, sid } from '../lib/log.js'
 import type { LastTurnText, LiveEvent } from '../engines/kit/events.js'
+import { ENGINES, isTerminalEngine, type AgentEngine } from '../engines/types.js'
+import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import type { MoveGate } from '../lib/hostMove/gate.js'
-import { behindLeft, BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
-import { passingHold } from '../lib/messageHolds.js'
+import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
+import { behindLeft, BOX_NOT_EMPTY, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { isMessageHold, messageHoldText, messageWithheldText, passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
@@ -46,7 +49,7 @@ export interface InputDeps {
   submission: SubmissionReader
   resolve: (id: string) => RegisteredSession | undefined
   byAgent: (agentId: string) => RegisteredSession | undefined
-  terminal: Pick<TerminalControl, 'captureTerminal' | 'validateTerminal' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl'>
+  terminal: Pick<TerminalControl, 'captureTerminal' | 'validateTerminal' | 'submitTerminalAction' | 'keyTerminalAction' | 'pinTerminalControl' | 'terminalShell'>
   /** The turns delivered under a caller's own id (core/deliveries.ts): the Wi-Fi device's, Agent Messages', the orchestrator's. */
   deliveries: {
     /** A delivery settled: its caller hears of it. */
@@ -433,7 +436,8 @@ export function deviceInputDeps(
 export function createInput(deps: InputDeps) {
   const { resolve, terminal: { pinTerminalControl } } = deps
   const left = new LeftInBox(deps)
-  const input: SessionInputController = new SessionInputController(sessionInputDeps(deps, () => deviceInput, left))
+  const inputDeps = sessionInputDeps(deps, () => deviceInput, left)
+  const input: SessionInputController = new SessionInputController(inputDeps)
   const deviceInput: AutonomousDeviceInput = new AutonomousDeviceInput(deviceInputDeps(deps, () => input, left))
   const acquireTerminalControl = (id: string, opts?: { forAnswer?: boolean }): (() => void) | null => {
     const agentId = resolve(id)?.agentId ?? id
@@ -468,7 +472,10 @@ export function createInput(deps: InputDeps) {
     }
     return true
   }
-  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt): void => {
+  const terminalMessage = createTerminalMessage(deps, { take: (id, receipt) => input.take(id, receipt), error: inputDeps.onError,
+    alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
+  /** [seen]: the engine a person's `message` frame says its sender saw there. No other words are typed into a plain Terminal. */
+  const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt, seen?: AgentEngine): void => {
     const record = resolve(id)
     const sessionId = record?.sessionId ?? id
     const engine = record?.engine ?? 'claude'
@@ -483,7 +490,8 @@ export function createInput(deps: InputDeps) {
     }
     if (log) console.log(`[msg] ${sid(sessionId)} recv · engine=${engine} · bytes=${Buffer.byteLength(adapted, 'utf8')}`)
     const target = record?.agentId ?? sessionId
-    input.submit(target, adapted, deliveryId, receipt)
+    if (seen && isTerminalEngine(engine)) terminalMessage(target, adapted, seen, receipt)
+    else input.submit(target, adapted, deliveryId, receipt)
   }
   /** Tells the apps what became of the message [messageId] sent to [target], where `onError` tells them why it did not go. */
   const told = (target: string, messageId: unknown): TellOutcome => {
@@ -492,7 +500,7 @@ export function createInput(deps: InputDeps) {
       deps.clients.send({ type: 'message_outcome', agentId: deps.agentIdFor(id), dbSessionId: id, payload: { messageId, state, ...(words ? { message: words } : {}) } })
     }
   }
-  const messageRequest = createMessageRequest((id, content, receipt) => submitAgent(id, content, undefined, receipt), deps.typed, told)
+  const messageRequest = createMessageRequest((id, content, receipt, seen) => submitAgent(id, content, undefined, receipt, seen), deps.typed, told)
   return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest, told }
 }
 
@@ -510,6 +518,8 @@ const OUTCOME_STATES: Record<MessageOutcome, OutcomeState> = {
   withheld: 'in_prompt', ambiguous: 'unknown', prompt_mismatch: 'unknown', turn_ended: 'unknown', cancelled: 'cancelled',
 }
 const NOT_DELIVERED = 'The message could not be delivered to the agent.'
+const SHELL_ENDED = 'Not sent: this terminal has ended. Open a new one.'
+const agentEnded = (engine: AgentEngine): string => `Not sent: ${engineName(engine)} has ended, and this is a terminal now. Sent again, your message runs as a command.`
 const MESSAGE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 /** [usage] itself without a UUID in [messageId]; else a receipt that tells the apps once and [usage] as before. */
@@ -550,13 +560,73 @@ export function createCloudMessage({ owns, deliver, take, told }: {
 }
 
 /**
+ * A person's message to a plain Terminal: typed as a paste by hand is, then one Enter, and nothing after it (#6067). No engine
+ * there says it took a message, so the controller, which presses Enter again for one it sees nothing take, answered a running
+ * command's questions with an empty line. Anything else sent to a Terminal still finds no engine there, and is refused.
+ *
+ * It has the pane alone, in its place from the moment it comes, so one sent right behind it is typed after it, and it waits as
+ * long as a client's keys do ([KEYS_WAIT_MS]), or for the pane its Terminal ends on while that changes host.
+ */
+function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
+  take: SessionInputController['take']
+  alone: KeyRequestDeps['alone']
+  error(agentId: string, words: string): void
+}) {
+  const line = paneLine()
+  const write = async (agentId: string, text: string): Promise<[MessageOutcome, string?]> => {
+    const type = await deps.terminal.terminalShell(agentId)
+    const result = typeof type === 'string' ? terminalActionNotStarted(type) : await messageWriter({ ...deps,
+      // A shell's screen reads as no dialog when it was not read at all: nothing says the Enter would not answer one.
+      readScreen: async (session, capture) => capture === null ? null : deps.readScreen(session, capture),
+      terminal: { ...deps.terminal, validateTerminal: async () => true, submitTerminalAction: (_id, words, options) => type(words, options) },
+    })(agentId, text)
+    if (result.state === 'succeeded') return ['taken']
+    const typed = result.dispatch === 'possibly_executed', engine = deps.resolve(agentId)?.engine
+    if (!engine) return [typed ? 'ambiguous' : 'agent_gone', GONE]
+    if (type === 'ended') return ['runtime_gone', SHELL_ENDED]
+    const hold = enterWithheldReason(result) ?? result.reason
+    if (isMessageHold(hold)) return typed ? ['withheld', messageWithheldText(engine, hold)] : ['held', messageHoldText(engine, hold)]
+    return typed ? ['ambiguous', NOT_CONFIRMED] : ['paste_failed', NOT_DELIVERED]
+  }
+  return (agentId: string, text: string, seen: AgentEngine, receipt?: MessageReceipt): void => {
+    const said = take(agentId, receipt)
+    if (said === null) return
+    const end = (outcome: MessageOutcome, words?: string): void => {
+      console.log(`[inject] ${sid(agentId)} to its shell · ${outcome}`)
+      said?.(outcome, words)
+      if (words) error(agentId, words)
+    }
+    // Its row becomes a Terminal's as an agent ends: words meant for it would run in the shell.
+    if (!isTerminalEngine(seen)) { end('runtime_gone', agentEnded(seen)); return }
+    if (!line.join(agentId)) { end('queue_full', QUEUE_FULL); return }
+    const deliver = async (): Promise<void> => {
+      const done = await alone(agentId, Date.now() + KEYS_WAIT_MS, () => write(agentId, text))
+        // Thrown on its way, it may have been typed before.
+        .catch((thrown: unknown): [MessageOutcome, string] => {
+          console.error(`[inject] ${sid(agentId)} to its shell · ${errorKind(thrown)}`)
+          return ['ambiguous', NOT_CONFIRMED]
+        })
+      line.leave(agentId)
+      end(...done ?? ['paste_failed', NOT_DELIVERED])
+    }
+    if (!deps.moveGate) { void deliver(); return }
+    deps.moveGate.enqueue(agentId, deliver, (why) => {
+      line.leave(agentId)
+      end(why === 'stopped' ? 'runtime_gone' : 'held', HOLD_REFUSAL_TEXT[why])
+    })
+  }
+}
+
+/**
  * Takes a `message` frame: text a person typed for an agent, into its pane. Nothing is answered but what became of one that
  * carries a `messageId` (`message_outcome`): the transcript lines the text produces drive the turn back to every window
  * (mirror-all), with no synthetic events here. A `tabId` an older window still sends is not read.
+ * `engine` is what its sender saw in that pane, as `agent_keys` has it. Only a plain Terminal's row asks for it: one no engine
+ * here goes by, or none (an older app, a guest's chat), is refused there as before a Terminal took any message.
  *
  * Moved verbatim out of the socket's request switch (docs/design/2026-10-03-harnessd.md).
  */
-export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt) => void, typed?: (id: string) => void,
+export function createMessageRequest(submit: (id: string, content: string, receipt?: MessageReceipt, seen?: AgentEngine) => void, typed?: (id: string) => void,
   told?: (target: string, messageId: unknown) => TellOutcome) {
   // [usage]: what became of it, for the request's measurement (lib/sessionInput.ts `MessageReceipt`).
   return (payload: Record<string, unknown>, usage?: MessageReceipt): void => {
@@ -569,7 +639,7 @@ export function createMessageRequest(submit: (id: string, content: string, recei
     typed?.(target)
     // From the relay this is only reached sealed: text typed into an agent is never taken from the relay
     // in the clear.
-    submit(target, content, receipt)
+    submit(target, content, receipt, ENGINES.find((engine) => engine === payload.engine))
   }
 }
 
@@ -581,6 +651,24 @@ const KEYS_WAITING_PER_PANE = 8
  *  its sender gave up, its keys would land on whatever the pane shows by then, and a Device write can hold a pane for good.
  *  Shorter than its first client gives the door to answer (Agent Messages' 10 s), so the answer is heard. */
 const KEYS_WAIT_MS = 8_000
+/** Who waits for each pane, the one writing included. A pane's count goes once the last of them leaves. */
+function paneLine() {
+  const waiting = new Map<string, number>()
+  return {
+    /** Whether there was room. */
+    join(agentId: string): boolean {
+      const before = waiting.get(agentId) ?? 0
+      if (before >= KEYS_WAITING_PER_PANE) return false
+      waiting.set(agentId, before + 1)
+      return true
+    },
+    leave(agentId: string): void {
+      const left = waiting.get(agentId)! - 1
+      if (left === 0) waiting.delete(agentId)
+      else waiting.set(agentId, left)
+    },
+  }
+}
 /** An agent id as the registry makes them; anything else is refused before it is looked up. */
 const AGENT_ID = /^[A-Za-z0-9_-]{1,160}$/
 
@@ -628,8 +716,7 @@ const refused = (code: KeyCode): KeyAnswer => ({ ok: false, code, pressed: 0 })
  * sender's deadline (`deadlineMs`, epoch ms) or KEYS_WAIT_MS, whichever is sooner, then is refused, nothing pressed.
  */
 export function createKeyRequest({ resolve, held, moveGate, key, alone }: KeyRequestDeps) {
-  /** How many requests wait for each pane, the one pressing included. The entry goes once the last of them is answered. */
-  const waiting = new Map<string, number>()
+  const line = paneLine()
   const pressAll = async (agentId: string, keys: string[], engine: string | undefined): Promise<[KeyAnswer, string?]> => {
     // The agent may have stopped, or another engine taken its pane, while this waited.
     const session = resolve(agentId)
@@ -679,15 +766,11 @@ export function createKeyRequest({ resolve, held, moveGate, key, alone }: KeyReq
     const session = resolve(agentId)
     if (!session) { finish(refused('AGENT_NOT_FOUND')); return }
     if (engine !== undefined && session.engine !== engine) { finish(refused('AGENT_CHANGED')); return }
-    const requests = waiting.get(agentId) ?? 0
-    if (requests >= KEYS_WAITING_PER_PANE) { finish(refused('PANE_BUSY')); return }
-    waiting.set(agentId, requests + 1)
+    if (!line.join(agentId)) { finish(refused('PANE_BUSY')); return }
     const until = Math.min(deadlineMs ?? Infinity, Date.now() + KEYS_WAIT_MS)
     // Never rejects: a key that throws is a key not taken. So one request's failure never holds the pane's count.
     void alone(agentId, until, () => pressAll(agentId, keys, engine)).then((done) => {
-      const left = waiting.get(agentId)! - 1
-      if (left === 0) waiting.delete(agentId)
-      else waiting.set(agentId, left)
+      line.leave(agentId)
       if (done) finish(...done)
       else finish(refused('PANE_BUSY'), '· not free in time')
     })

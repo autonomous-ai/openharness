@@ -7,6 +7,7 @@
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 2: docs/design/2026-10-03-harnessd.md).
  */
+import { isTerminalEngine } from '../../engines/types.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, type SubmitOptions, type TerminalActionResult } from '../../lib/terminalTypes.js'
@@ -14,7 +15,7 @@ import { paneReadIdentity } from '../transcripts/readIdentity.js'
 
 export type TerminalControlBackend = Pick<TerminalBackendCoordinator,
   'acquireLease' | 'validateLease' | 'capture' | 'captureLease' | 'submitText' | 'submitTextLease'
-  | 'submitTextForLease' | 'typeLiteralLease' | 'sendLegacyKeyLease' | 'validate'>
+  | 'submitTextForLease' | 'typeLiteralLease' | 'sendLegacyKeyLease' | 'validate' | 'leaseShell' | 'leaseIsCurrent'>
 
 export interface TerminalControlDeps {
   /** The agent a target names: its agent id, session id or pane. */
@@ -129,6 +130,25 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
   const keyTerminal = async (target: string, key: string, allowed?: () => boolean): Promise<boolean> => {
     return terminalActionSucceeded(await keyTerminalAction(target, key, allowed))
   }
+  /**
+   * A way to type a person's message into a plain Terminal's shell (core/input.ts `createTerminalMessage`), or why there is
+   * none. No control lease can be had there, as one is validated by an engine. What it types, and then its Enter, go in only
+   * while the row is still that Terminal in that pane, no uncertain move refuses it and no caller has it pinned: an engine
+   * may start there, or the pane be replaced, between any two of these.
+   */
+  const terminalShell = async (agentId: string): Promise<'ended' | 'unknown' | ((text: string, options?: SubmitOptions) => Promise<TerminalActionResult>)> => {
+    const shell = (): RegisteredSession | undefined => {
+      const now = resolve(agentId)
+      return now && isTerminalEngine(now.engine) && !refused?.(agentId) && !pinnedControls.has(agentId) ? now : undefined
+    }
+    const session = shell()
+    const lease = session ? await terminals.leaseShell(session) : 'unknown'
+    if (typeof lease === 'string') return lease
+    return (text, options) => terminals.submitTextLease(lease, text, { ...options, allowed: () => {
+      const now = shell()
+      return now !== undefined && terminals.leaseIsCurrent(lease, now)
+    } })
+  }
   const validateTerminal = async (session: RegisteredSession): Promise<boolean> =>
     (await terminals.validate(session)).state === 'alive'
   /**
@@ -141,7 +161,7 @@ export function createTerminalControl({ resolve, terminals, refused }: TerminalC
     (await terminals.validate(session)).state === 'gone'
   return {
     pinnedControls, pinTerminalControl, invalidateTerminalControl, captureTerminal, submitTerminalAction,
-    submitTerminal, typeTerminal, keyTerminalAction, keyTerminal, validateTerminal, terminalGone,
+    submitTerminal, typeTerminal, keyTerminalAction, keyTerminal, terminalShell, validateTerminal, terminalGone,
   }
 }
 

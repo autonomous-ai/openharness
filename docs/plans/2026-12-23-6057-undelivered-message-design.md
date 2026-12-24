@@ -65,6 +65,9 @@ does today when a message did not go (`ChatFlash`, and the words stay in the com
 As agreed on the issue:
 
 - `message` gets an optional `messageId`, a random UUID.
+- `message` gets an optional `engine`: what its sender saw in that pane (#6067). Only a plain Terminal reads it: it takes the
+  words when `engine` is `terminal`, and refuses them, nothing typed, when they were meant for an agent that has ended there or
+  when no known engine is named.
 - `message_outcome` `{ messageId, state, message? }`, once, with `sent`, `refused`, `in_prompt`, `unknown` or `cancelled`.
   `refused`: nothing of it was typed. `in_prompt`: typed, and still in the agent's own prompt, whether its Enter was not
   pressed or was not taken; Harness or the next Enter there may still send it. `unknown`: typed, and not seen taken.

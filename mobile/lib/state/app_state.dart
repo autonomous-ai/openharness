@@ -6362,6 +6362,7 @@ class AppNotifier extends ChangeNotifier {
         agent.sessionId,
       );
       _staleIfMoved(machine, previous[agent.id], agent);
+      _syncAgentEngine(machine, agent);
     }
     for (final id in previous.keys) {
       if (!nextIds.contains(id)) _accountGone(machine, id);
@@ -6576,6 +6577,7 @@ class AppNotifier extends ChangeNotifier {
     );
     // Marked, not read: the next screen that asks reads it again — see [sessionPreviews].
     _staleIfMoved(machine, previous, agent);
+    _syncAgentEngine(machine, agent);
     machine.sessionAgentIds.removeWhere((_, id) => id == agent.id);
     final sessionId = agent.sessionId;
     if (sessionId != null) {
@@ -6594,6 +6596,13 @@ class AppNotifier extends ChangeNotifier {
       _lastErrorRetryable = false;
     }
     return true;
+  }
+
+  /// [agent]'s open terminals follow the engine its machine says runs in them.
+  void _syncAgentEngine(MachineState machine, Agent agent) {
+    for (final pane in panesFor(machine.machine.machineId)) {
+      if (pane.agentId == agent.id) pane.session?.setEngineId(agent.engine);
+    }
   }
 
   /// False when it changed nothing — no such agent, no name, or the name it already has.

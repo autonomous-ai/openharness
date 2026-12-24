@@ -184,7 +184,7 @@ WINDOWS_SPECS = (
 WINDOWS_E2E_HARNESS_PATHS = (
     "cli/vitest.setup.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("artifacts", "artifactsSetup", "bundle", "client", "daemon", "desk",
-                                                 "dialUsageDays", "fakeBackend", "fakeDial", "reaper")),
+                                                 "dialUsageDays", "fakeBackend", "fakeDial", "plainTerminal", "reaper")),
     *(f"cli/src/testing/{name}.ts" for name in ("claudeAppFixture", "codexAppFixture", "daemonEnvironment",
                                                  "daemonStubs", "dialCarousel", "executableFixture", "ghStub",
                                                  "isolatedTmux", "placeNode", "realProfile", "removeRoot", "rootProcesses",
@@ -213,6 +213,8 @@ WINDOWS_E2E_DRIVES = {
                                             "cli/src/agentClient/accounts.ts", "cli/src/agentClient/switch.ts",
                                             "cli/src/agentClient/accountEvents.ts",
                                             "cli/src/agentClient/agentAccounts.ts"),
+    # A person's message typed into PowerShell, with one Enter; the pty host it goes through is Windows-only code already.
+    "cli/e2e/terminalMessageWindows.e2e.ts": ("cli/src/core/input.ts", "cli/src/core/terminals/control.ts"),
 }
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).

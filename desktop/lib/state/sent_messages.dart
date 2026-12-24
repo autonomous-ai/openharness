@@ -122,8 +122,8 @@ class _Agent {
   /// The message box's whole text.
   String box = '';
 
-  /// Something came back into [box], so it outlives the field that shows it.
-  bool kept = false;
+  /// When something last came back into [box], which then outlives the field that shows it. Null once the box is empty.
+  DateTime? backAt;
 
   /// In the order they were sent. The ones back are those that stand in [box] unedited.
   final messages = <_Message>[];
@@ -195,6 +195,9 @@ class SentMessages extends ChangeNotifier {
 
   static const maxPerAgent = 20;
   static const waitShownAfter = Duration(seconds: 2);
+
+  /// Longer than the two halves of a double tap or a double press are apart, shorter than it takes to read why.
+  static const _samePress = Duration(milliseconds: 500);
 
   /// How much of what was asked the computer keeps (`ASK_MAX`, cli/src/lib/sessionSearch/turns.ts).
   static const _askKept = 8000;
@@ -380,6 +383,16 @@ class SentMessages extends ChangeNotifier {
   String? returned(String machineId, String agentId) =>
       _agents[(machineId: machineId, agentId: agentId)]?.returned;
 
+  /// Something came back only now, whatever was typed onto it since. Send then is the second half of the press that sent
+  /// it, or was meant for the next message, not a choice to send it again: an agent that has ended left a terminal, which
+  /// would run it.
+  bool justBack(String machineId, String agentId) {
+    final backAt = _agents[(machineId: machineId, agentId: agentId)]?.backAt;
+    return backAt != null &&
+        // Either way: a clock set back must not hold Send.
+        _now().difference(backAt).abs() < _samePress;
+  }
+
   bool needsBox(String machineId, String agentId) =>
       returned(machineId, agentId) != null ||
       line(machineId, agentId)?.error == true;
@@ -400,7 +413,7 @@ class SentMessages extends ChangeNotifier {
   /// No message box shows this agent any more.
   void closed(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
-    if (agent != null && !agent.kept) _setBox(agent, '');
+    if (agent != null && agent.backAt == null) _setBox(agent, '');
   }
 
   @override
@@ -559,7 +572,7 @@ class SentMessages extends ChangeNotifier {
     message
       ..place = _Place.back
       ..given = true;
-    agent.kept = true;
+    agent.backAt = _now();
     _splice(agent, at, at, message.text);
   }
 
@@ -590,7 +603,7 @@ class SentMessages extends ChangeNotifier {
       if (!standing.contains(message)) message.place = _Place.gone;
     }
     if (text.trim().isEmpty) {
-      agent.kept = false;
+      agent.backAt = null;
       agent.errors.removeWhere((message) => message.given);
     }
     for (final box in _boxes) {
