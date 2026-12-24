@@ -447,6 +447,18 @@ describe('a yes from afar is read from the dialog alone, whatever its size', () 
     expect(onlyNo(access(wrap))).toBe(true)
   })
 
+  it.each([['202E', '\u202e'], ['200B', '\u200b'], ['00AD', '\u00ad'], ['3164', '\u3164']])('Claude Code: an always-allow row with a letter drawn as nothing (U+%s) gives no yes', (_, letter) => {
+    const rows = ['Yes', `Yes, and always allow access to /w/${letter}gnp.krow/ from this project`, 'No']
+    expect(onlyNo(read('claude', claude({ command: ['touch REAL'], rows })))).toBe(true)
+  })
+
+  // Claude Code wraps by its own frame: a wider line in the talk above changes nothing.
+  it('Claude Code: a wrapped folder keeps its yes under a line wider than the dialog', () => {
+    const folder = `/work/${'f'.repeat(60)}`
+    const pane = [`  ${'x'.repeat(120)}`, claude({ command: ['touch REAL'], rows: ['Yes', ['Yes, and always allow access to', `${folder} from this project`], 'No'] })].join('\n')
+    expect(read('claude', pane)).toMatchObject({ command: 'touch REAL', whole: true })
+  })
+
   // A plan's own hint under its row that declines isn't a row cut short.
   it('Claude Code: a plan keeps "Tell Claude what to change" free with its hint under it', () => {
     const view = read('claude', readFileSync(new URL('../lib/__fixtures__/permission-claude-plan.txt', import.meta.url), 'utf8'))

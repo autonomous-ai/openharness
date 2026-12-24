@@ -439,11 +439,11 @@ function range(from: number, to: number): number[] {
  * a shorter one was broken at a space, the next row's first word having no room, and joins it with that one space. The
  * engine drops a space it breaks at, so one falling right at the edge reads as nothing: the person at the terminal reads
  * the same rows, and no `/` or `..` can hide there. A letter that isn't one cell wide, a row past the edge or one that
- * neither fills nor was broken, or a width not known, and it can't be told (#6063). Paths only: a command's words, an
- * argument, a search or an address are read from one row.
+ * neither fills nor was broken, or a width not known (no row is that short), and it can't be told (#6063). Paths only:
+ * a command's words, an argument, a search or an address are read from one row.
  */
 function wrappedPath(rows: Array<{ line: string, text: string }>, wrap: number): string | null {
-  if (rows.length === 0 || (rows.length > 1 && !(wrap > 0))) return rows.length === 0 ? null : rows.length === 1 ? rows[0].text : null
+  if (rows.length === 0) return null
   let path = rows[0].text
   for (let k = 0; k + 1 < rows.length; k++) {
     const line = rows[k].line.trimEnd()
@@ -876,9 +876,12 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
     while (end < lines.length && lines[end].trim() && (!parseRow(lines[end]) || wrapsAbove(lines, end))
       && cells(/^\s*/.exec(lines[end])![0]) === column) end++
     const joined = end === i + 1 ? first : wrappedPath([{ line: lines[i], text: first },
-      ...range(i + 1, end).map((j) => ({ line: lines[j], text: lines[j].trim() }))], paneWidth(lines) - 1)
+      ...range(i + 1, end).map((j) => ({ line: lines[j], text: lines[j].trim() }))], wrap)
     if (joined !== null && CLAUDE_SCOPE_RE.test(joined) && !joined.includes('  ')) { scoped.set(row.number, joined); text = joined } else loose.add(row.number)
   }
+  // Claude Code wraps a cell short of its own frame, whatever the talk above it draws.
+  const frame = range(0, start).findLast((i) => CLAUDE_FRAME_RE.test(lines[i]))
+  const wrap = frame === undefined ? 0 : cells(lines[frame].trimEnd()) - 1
   // Its rows end at its footer, unless those words hang in a row.
   for (let i = start; i < lines.length && !(QUESTION_FOOTER_RE.test(lines[i]) && !inRow(lines, i)); i++) {
     const parsed = wrapsAbove(lines, i) ? null : parseRow(lines[i])
@@ -903,6 +906,8 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
     if (next === undefined) loose.add(row.number)
     else said = next
   }
+  // A letter drawn as nothing in a row (a folder read as another) cuts it, as it does a command.
+  for (const r of view.rows) if (UNSEEN.test(scoped.get(r.number) ?? r.label) && !DECLINE_RE.test(r.label)) loose.add(r.number)
   const joined = { ...view, rows: view.rows.map((r) => scoped.has(r.number) ? { ...r, label: scoped.get(r.number)! } : r) }
   if (loose.size === 0) return scoped.size === 0 ? found : { view: joined, at }
   // A command card's rows go to the computer by its being not whole alone, as the mask makes it again from bare rows.

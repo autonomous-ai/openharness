@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { QuestionView } from './facets/screen.js'
+import { locateQuestionPane } from './kit/questionPane.js'
 import { screenFor } from './screens.js'
 
 type Engine = 'claude' | 'codex'
@@ -193,5 +194,73 @@ describe('what the mask hides is not seen, so a card with it is not whole', () =
     const view = read('claude', claude({ command: ['touch REAL'], rows: ['Yes', `Yes, allow reading from /work/${KEY} during this session`, 'No'] }))
     expect(view?.rows.map((row) => row.label).join('\n')).not.toContain(KEY)
     expect(onlyNo(view)).toBe(true)
+  })
+})
+
+/** Claude Code 2.1.357's command dialog with its choices drawn row by row as given: a label's wrap sits at column 6. */
+function claudeDrawn(choices: string[], w = 80): string {
+  return ['\u25cf Working', '', frame(w), ' Bash command', ' List', rule(w), ' touch REAL', rule(w), ' Do you want to proceed?', ...choices, '',
+    ' tab to amend \u00b7 esc to cancel'].join('\n')
+}
+const wrap = (line: string) => `      ${line}`
+
+describe('a row is whole only with what hangs under it read as its own', () => {
+  it('Claude Code: a command whose rows are drawn plainly keeps its yes', () => {
+    expect(read('claude', claudeDrawn([' \u276f 1. Yes', '   2. Yes, allow all edits', '   3. No']))).toMatchObject({ command: 'touch REAL', whole: true })
+  })
+
+  // A row's wrap may hold a footer's words: the rows read on past it, to a row cut short below.
+  it('Claude Code: footer words in a folder\'s wrap don\'t end the rows, and a cut row under them gives no yes', () => {
+    const pane = claudeDrawn([' \u276f 1. Yes', '   2. Yes, and always allow access to', wrap(`/work/${'f'.repeat(50)}/enter to confirm from this project`),
+      '   3. Yes, allow all edits', wrap('stray words'), '   4. No'])
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  // A wrap that reads as a row (`3. stray`) is its row's: read as row 3, the No, it would hide what hangs after it.
+  it('Claude Code: a row whose wrap reads as a row, then words not its own, gives no yes', () => {
+    const pane = claudeDrawn([' \u276f 1. Yes', '   2. Yes, allow all edits', wrap('3. stray'), wrap('more stray'), '   3. No'])
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  // A folder whose wrap starts like a row (`12. chapter`) is read whole, as its row's (the reader's own reading: the
+  // mask after it may still cut a wrap it can't place).
+  it('Claude Code: a folder whose wrap starts like a row is read whole, in its label', () => {
+    const folder = `/work/${'a'.repeat(33)} 12. chapter`
+    const pane = claudeDrawn([' \u276f 1. Yes', `   2. Yes, and always allow access to ${folder.split(' 12.')[0]}`, wrap('12. chapter from this project'), '   3. No'])
+    const view = locateQuestionPane(pane, 'claude')?.view as QuestionView | null
+    expect(view).toMatchObject({ command: 'touch REAL', whole: true })
+    expect(view?.rows[1].label).toBe(`Yes, and always allow access to ${folder} from this project`)
+  })
+
+  it('Claude Code: two spaces in a command\'s row cut it', () => {
+    expect(onlyNo(read('claude', claudeDrawn([' \u276f 1. Yes', '   2. Yes, allow  all edits', '   3. No'])))).toBe(true)
+  })
+
+  it('Claude Code: two spaces in the words hanging under a command\'s row cut it', () => {
+    const pane = claudeDrawn([' \u276f 1. Yes', `   2. Yes, allow ${'a'.repeat(59)}`, wrap('words  apart'), '   3. No'])
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  // What hangs is the label's next words, in order: a word it already has, again, is not.
+  it('Claude Code: a row with one of its own words hanging under it again gives no yes', () => {
+    expect(onlyNo(read('claude', claudeDrawn([' \u276f 1. Yes', '   2. Yes, allow all edits', wrap('edits'), '   3. No'])))).toBe(true)
+  })
+})
+
+describe('a title, a width and a gutter are each the dialog\'s own', () => {
+  it('Codex: an MCP tool whose one `Field n/m` row is not right over its title is not known', () => {
+    const lines = own('codex', MCP).split('\n'), plain = (line: string) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd()
+    const field = lines.findIndex((line) => plain(line) === '  Field 1/1'), calling = lines.findIndex((line) => plain(line).startsWith('\u2022 Calling'))
+    expect(Math.min(field, calling)).toBeGreaterThanOrEqual(0)
+    const pane = lines.flatMap((line, i) => i === field ? [''] : i === calling ? ['  Field 1/1', line] : [line]).join('\n')
+    expect(pane.match(/Field 1\/1/g)?.length).toBe(1)
+    expect(onlyNo(read('codex', pane))).toBe(true)
+  })
+
+  // Built: a file over two rows, the second without Claude Code's gutter.
+  it('Claude Code: a file wrapped onto a row without its gutter is not whole', () => {
+    const pane = [frame(80), ' Create file', ` \u2502 ${'a'.repeat(76)}`, 's/notes.txt', rule(80), '  1 x', rule(80), ' Do you want to create notes.txt?',
+      ' \u276f 1. Yes', '   2. Yes, allow all edits during this session (shift+tab)', '   3. No', '', ' tab to amend \u00b7 esc to cancel'].join('\n')
+    expect(onlyNo(read('claude', pane))).toBe(true)
   })
 })
