@@ -854,6 +854,17 @@ describe('a removed folder', () => {
     expect(readFileSync(file(), 'utf8').match(/removedFolder/g)).toHaveLength(1)
   })
 
+  it("says plainly that the person's own Remove took it off, and keeps it: marked again by a start, and in every later write", async () => {
+    const store = await started('a', 'b'), [a, b] = [id(store, 'a'), id(store, 'b')]
+    await store.remove(a, true, true)
+    await store.remove(a)
+    await store.remove(b)
+    const again = opened()
+    await again.setKey(defaultId(), X)
+    const kept = (JSON.parse(readFileSync(file(), 'utf8')) as { folders: Record<string, unknown>[] }).folders
+    expect([a, b].map((each) => kept.find((one) => one.id === each)?.removedByPerson)).toEqual([true, undefined])
+  })
+
   // A new folder is never made at one (folders.ts): a record a removal cut short left there would be given to it.
   it('homes names the path of every folder record, in every state, as it was linked and as it really is', async () => {
     const way = join(home, 'way')

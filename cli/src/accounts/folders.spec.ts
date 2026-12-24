@@ -2419,6 +2419,46 @@ describe('an account removed', () => {
     expect(logged.at(-1)).toBe('[accounts] claude folder left for the next start · agents to move 1')
   })
 
+  describe("in the person's own folder: whether their own Remove took it off, as its record says", () => {
+    /** Of each folder record: removed or not, and whether by the person. */
+    const records = () => (JSON.parse(readFileSync(join(data, 'accounts.json'), 'utf8')) as { folders: Record<string, unknown>[] }).folders
+      .filter(({ home: at }) => at !== null).map(({ removed, removedByPerson }) => ({ removed, removedByPerson }))
+    const BY_PERSON = [{ removed: true, removedByPerson: true }], BY_START = [{ removed: true, removedByPerson: undefined }]
+
+    it.each(ENGINES)('%s: their Remove says so', async (engine) => {
+      const account = await mine(engine)
+      expect(await folders().remove(account.id, NONE, STAYS)).toEqual({ ok: true, stays: [] })
+      expect([listed(engine, account.home), records()]).toEqual([false, BY_PERSON])
+    })
+
+    it.each(ENGINES)("%s: a start's own removal doesn't", async (engine) => {
+      const account = await mine(engine)
+      await folders().finishRemovals(NONE, STAYS)
+      expect([listed(engine, account.home), records()]).toEqual([false, BY_START])
+    })
+
+    it('their Remove with an agent to move later says so, also once the next start has finished it', async () => {
+      const account = await mine('codex')
+      const rows = async () => [row({ agentId: 'later', engine: 'codex', codexHome: account.home, active: false })]
+      expect(await folders().remove(account.id, rows, async () => ({ stays: [{ agentId: 'later', why: 'later', files: [] }] }))).toMatchObject({ ok: true })
+      expect([listed('codex', account.home), records()]).toEqual([true, BY_PERSON])
+      store = newStore()
+      await folders().finishRemovals(NONE, STAYS)
+      expect([listed('codex', account.home), records()]).toEqual([false, BY_PERSON])
+    })
+
+    it("linked again by hand, nothing of it is left: a start that takes it off then doesn't say so", async () => {
+      const account = await mine('codex'), service = folders()
+      await service.remove(account.id, NONE, STAYS)
+      expect(records()).toEqual(BY_PERSON)
+      expect(await service.linkByHand(account.home, () => link('codex', account.home))).toEqual({ path: account.home })
+      expect(records()).toEqual([])
+      store = newStore()
+      await folders().finishRemovals(NONE, STAYS)
+      expect([listed('codex', account.home), records()]).toEqual([false, BY_START])
+    })
+  })
+
   // A logout can outlast an app's wait, and the app then asks again.
   // One folder listed by more than one text, all one account: Remove takes each off, as one left on the list would list the
   // folder still.
