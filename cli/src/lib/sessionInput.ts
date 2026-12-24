@@ -1809,13 +1809,14 @@ export class SessionInputController {
    *  the engine didn't stop, and nothing is settled. Read past [released], when the held messages go on, a turn going on
    *  may be theirs: nothing is known then, and nothing said or settled. Null when the engine ended after the key, before
    *  its screen could say so: the Stop ended it, as its end after the person's Stop is no stop of its own (#6135). Only a
-   *  terminal known gone, and known so before [released], says that: a probe that times out on a busy computer is no end. */
+   *  terminal known gone, and known so a read's spare before [released], says that: a probe that times out on a busy
+   *  computer is no end, and its wait leaves the person told the engine didn't stop. */
   private async stopShown(session: RegisteredSession, stop: StopPolicy, released: number): Promise<ScreenReading | null> {
     const deadline = this.now() + STOP_SHOWN_MS
     for (;;) {
       const screen = await this.stopRead(session, deadline)
       if (screen && !stopGoesOn(stop, screen)) return screen
-      if (!screen && await this.by(released, this.deps.terminalGone?.(session) ?? Promise.resolve(null))) return null
+      if (!screen && await this.by(released - STOP_HOLD_SPARE_MS, this.deps.terminalGone?.(session) ?? Promise.resolve(null))) return null
       if (!screen || this.now() >= deadline) throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true)
       await this.pause(STOP_REDRAW_MS)
     }

@@ -3746,6 +3746,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
         await vi.advanceTimersByTimeAsync(10_000)
         expect(await stopped).toBe(false)
         expect(keys).toEqual(['Escape'])
+        expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.policy('codex')!.stop!.notStoppedText)
       } finally { vi.useRealTimers() }
     })
 
