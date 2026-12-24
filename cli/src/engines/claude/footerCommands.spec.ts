@@ -69,8 +69,9 @@ describe('the commands Claude Code\'s footer says still run', () => {
     for (const own of ['  main · 1 shell', '  ⏵⏵ mine · 1 shell']) {
       expect(count(redrawn(NONE, (rows, at) => { rows.splice(at(FOOTER), 0, own) }))).toBeUndefined()
     }
-    // Its list of what runs, open in the box's place, over the footer it left.
+    // Its list of what runs, open in the box's place; and the row with no box over it.
     expect(count(redrawn(SHELL, (rows, at) => { rows.splice(at(BOX), 3, '  w', '  shell', '', '  Status:   running') }))).toBeUndefined()
+    expect(count(redrawn(SHELL, (rows, at) => { rows.splice(at(BOX) - 1, 3) }))).toBeUndefined()
   })
 
   it('counts under a status line of the person\'s, and with a draft in the box', () => {
@@ -79,7 +80,7 @@ describe('the commands Claude Code\'s footer says still run', () => {
   })
 
   // Made from the capture, with the spinner of Claude Code 2.1.351 (`teammate-network-host-*`): no capture shows a turn at
-  // work beside a shell of an earlier one. The pane's blank rows under the footer stay, as a short conversation has them.
+  // work beside a shell of an earlier one. The blank rows between the conversation and the box at the pane's bottom stay.
   describe('while a turn is at work', () => {
     const SPINNER = '✻ Pondering… (12s · ↓ 15 tokens)'
     const working = (capture: string, spinner: string, ...under: string[]) => redrawn(capture, (rows, at) => { rows.splice(at(/^✻ /), 1, spinner, ...under) })
@@ -97,6 +98,7 @@ describe('the commands Claude Code\'s footer says still run', () => {
       })],
       ['its spinner pushed off by a long list, a draft in the box', withFooter('  ⏵⏵ auto mode on · 1 shell · esc to interrupt',
         redrawn(working(SHELL, SPINNER, ...Array.from({ length: 20 }, (_, n) => `  ◻ step ${n}`)), (rows, at) => { rows[at(BOX)] = '❯ half a thought' }))],
+      ['a spinner it doesn\'t know, by its `esc to interrupt`', redrawn(SHELL, (rows, at) => { rows.splice(at(BOX) - 1, 0, '  Compacting · esc to interrupt') })],
       ['a sub-agent still at work', working(SHELL, '✻ Waiting for 1 background agent to finish')],
     ])('says none %s', (_what, capture) => {
       expect(screen.inspect(capture).background).toBeUndefined()
