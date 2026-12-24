@@ -122,8 +122,9 @@ export class MachineListCache {
     return () => { this.dialListeners.delete(listener) }
   }
 
-  /** Be told of a machine the live list shows come up (any state but `ready`, then `ready`), and the state it had. A read
-   *  never tells it: a REST snapshot is no edge. Returns the unsubscribe. */
+  /** Be told of a machine the live list shows come up (any state but `ready`, then `ready`), and the state it had:
+   *  `offline` too when none was known (a start, a failed read) and the last list read says so. A read never tells it: a
+   *  REST snapshot is no edge. Returns the unsubscribe. */
   onOnline(listener: (machineId: string, was: FleetMachine['state']) => void): () => void {
     this.onlineListeners.add(listener)
     return () => { this.onlineListeners.delete(listener) }
@@ -225,11 +226,10 @@ export class MachineListCache {
    * (a real read that came back wrong) or simply not its business.
    */
   adopt(body: Record<string, unknown>): boolean {
-    const raw = (body?.machines ?? (body?.data as Record<string, unknown> | undefined)?.machines) as unknown
-    if (!Array.isArray(raw)) return false
+    const rows = this.rowsOf(body)
+    if (!rows) return false
 
-    const mine = this.localComputerId()
-    this.machines = raw.map((r) => this.toListed(r as OwnerMachine, mine)).filter((m) => m.machineId)
+    this.machines = rows
     this.source = 'backend'
     this.lastBody = body
     this.bodyOwner = this.owner()
@@ -238,6 +238,19 @@ export class MachineListCache {
     this.tell(body)
     this.tellDial()
     return true
+  }
+
+  private rowsOf(body: Record<string, unknown>): ListedMachine[] | null {
+    const raw = (body?.machines ?? (body?.data as Record<string, unknown> | undefined)?.machines) as unknown
+    if (!Array.isArray(raw)) return null
+    const mine = this.localComputerId()
+    return raw.map((r) => this.toListed(r as OwnerMachine, mine)).filter((m) => m.machineId)
+  }
+
+  /** Whether the last list read shows [machineId] offline. Its owner is not checked, unlike in `lastResponse`: nothing
+   *  of it is shown, it only decides on one more read, for a machine this session's own lane has just named. */
+  private readOffline(machineId: string): boolean {
+    return !!this.lastBody && !!this.rowsOf(this.lastBody)?.some((m) => m.machineId === machineId && m.state === 'offline')
   }
 
   private toListed(r: OwnerMachine, mine: string): ListedMachine {
@@ -281,7 +294,7 @@ export class MachineListCache {
       if (!row) { unknown = true; continue }
       const next = r.online === true ? 'ready' : 'offline'
       if (row.state !== next) {
-        if (next === 'ready') cameOnline.push([id, row.state])
+        if (next === 'ready') cameOnline.push([id, row.state === 'unknown' && this.readOffline(id) ? 'offline' : row.state])
         row.state = next
         changed = true
       }
