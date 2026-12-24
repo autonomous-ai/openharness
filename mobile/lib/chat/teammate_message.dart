@@ -10,7 +10,11 @@ class Teammate {
     required this.about,
     required this.fyi,
     required this.words,
+    this.account,
   });
+
+  /// The sender's account where it is another's, as its head says it right after the sender: `Bob's account`.
+  final String? account;
 
   /// The sender, as its tab names it, without the start of its id (`Builder03-c484` is Builder03).
   final String name;
@@ -64,7 +68,15 @@ class Delivered {
 /// The computer's answer for the ids of a chat's rows: those it typed into this agent, and those it knows that never went
 /// to it. An id in neither it doesn't know.
 class DeliveredAnswer {
-  const DeliveredAnswer({this.named = const {}, this.others = const {}});
+  const DeliveredAnswer({
+    this.named = const {},
+    this.others = const {},
+    this.answered = true,
+  });
+
+  /// The computer answered, an older one's no included; false where it said nothing (a timeout, a lost line), its ids
+  /// to be asked again.
+  final bool answered;
 
   final Map<String, Delivered> named;
   final Set<String> others;

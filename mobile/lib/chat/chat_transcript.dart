@@ -932,6 +932,9 @@ class ChatConversations {
   }
 
   /// [machineId] was out of hearing.
+  /// [machineId]'s line is up again (#6168).
+  void inHearing(String machineId) {}
+
   void outOfHearing(String machineId) {
     for (final MapEntry(:key, value: conversation) in _open.entries) {
       if (key.startsWith('$machineId\u0000')) conversation.outOfHearing();

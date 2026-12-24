@@ -77,10 +77,12 @@ void main() {
     () async {
       final app = await rig();
       final conn = app.conn('m');
-      Future<void> knowsNothing() async {
+      // An older computer's no, or one not the owner's, is its answer; a timeout or a lost line is none, asked again.
+      Future<void> knowsNothing({bool answered = true}) async {
         final answer = await app.app.deliveredIn('m', 'lead', ['m0000001']);
         expect(answer.named, isEmpty);
         expect(answer.others, isEmpty);
+        expect(answer.answered, answered);
       }
 
       for (final code in [
@@ -93,18 +95,48 @@ void main() {
       }
       conn.answers['agent_messages'] = (_) =>
           throw const WsRequestTimeout('agent_messages');
-      await knowsNothing();
+      await knowsNothing(answered: false);
+      conn.answers['agent_messages'] = (_) => throw StateError('line lost');
+      await knowsNothing(answered: false);
       conn.answers['agent_messages'] = (_) => {'messages': 'not a list'};
-      await knowsNothing();
+      await knowsNothing(answered: false);
       expect(log.lines, [
         'warn messages delivered ask: old',
         'warn messages delivered ask: not owner',
         'warn messages delivered ask: not owner',
         'warn messages delivered ask: timeout',
         'warn messages delivered ask: error',
+        'warn messages delivered ask: error',
       ]);
     },
   );
+
+  test('one\'s own chat asks again what got no answer once its computer\'s line is up again', () async {
+    final app = await rig();
+    final conn = app.conn('m');
+    const row =
+        '[m4fbfmpz from Builder03-c484 · Claude Code · MacbookPro.local]\nRead it.';
+    conn.answers['session_get'] = (_) => {
+      'events': [
+        {
+          'type': 'user_message',
+          'payload': {'content': row},
+        },
+      ],
+      'hasMore': false,
+    };
+    conn.answers['agent_messages'] = (_) =>
+        throw const WsRequestTimeout('agent_messages');
+    app.app.chatConversations.open('m', 'lead', 's1');
+    await settle();
+    expect(conn.payloadsOf('agent_messages'), hasLength(1));
+    app.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+    await settle();
+    expect(conn.payloadsOf('agent_messages'), hasLength(1));
+    app.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    await settle();
+    expect(conn.payloadsOf('agent_messages'), hasLength(2));
+  });
 }
 
 /// The `messages` lines only: the app's start logs its own.

@@ -120,6 +120,50 @@ void main() {
     },
   );
 
+  // Builder09: the same name from the person's account and from another's must not look alike.
+  testWidgets(
+    'one of another account says so on its name\'s line, to a screen reader too',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      const mine =
+          '[m1aaaaaa from Leader01-ca61 · Claude Code · MacStudio.local]\nMerge it.';
+      const theirs =
+          "[m2bbbbbb from Leader01-ca61 · Bob's account · Claude Code · studio]\nMerge it now.";
+      await open(tester, [
+        said(mine),
+        said(theirs),
+      ], knows({'m1aaaaaa': mine, 'm2bbbbbb': theirs}));
+      expect(find.text('Leader01'), findsOneWidget);
+      expect(find.text("Leader01 · Bob's account"), findsOneWidget);
+      final heard = tester.getSemantics(
+        find.widgetWithText(SelectableText, 'Merge it now.'),
+      );
+      expect(heard.label, "Leader01 · Bob's account");
+      expect(heard.value, 'Merge it now.');
+      semantics.dispose();
+    },
+  );
+
+  testWidgets(
+    'two senders whose names differ only at their id\'s end are named whole; one alone is not',
+    (tester) async {
+      const one =
+          '[m1aaaaaa from Builder03-c484 · Claude Code · MacbookPro.local]\nFirst.';
+      const two =
+          '[m2bbbbbb from Builder03-1a2b · Claude Code · MacStudio.local]\nSecond.';
+      const other =
+          '[m3cccccc from Builder07-7870 · Claude Code · MacStudio.local]\nThird.';
+      await open(tester, [
+        said(one),
+        said(two),
+        said(other),
+      ], knows({'m1aaaaaa': one, 'm2bbbbbb': two, 'm3cccccc': other}));
+      expect(find.text('Builder03-c484'), findsOneWidget);
+      expect(find.text('Builder03-1a2b'), findsOneWidget);
+      expect(find.text('Builder07'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'the same head typed by the person, or one the computer does not know, stays the person\'s, head and all',
     (tester) async {
@@ -186,6 +230,15 @@ void main() {
       final shown = tester.widget<SelectableText>(find.byType(SelectableText));
       expect(shown.data, long.substring(head.length + 1));
       expect(shown.maxLines, 8);
+      // Builder03: the words and its name are one item to a screen reader, Show more a button of its own.
+      final semantics = tester.ensureSemantics();
+      final words = tester.getSemantics(find.byType(SelectableText));
+      final more = tester.getSemantics(find.text('Show more'));
+      expect(words.label, 'Builder03');
+      expect(more, isNot(same(words)));
+      expect(more.label, 'Show more');
+      expect(more.flagsCollection.isButton, isTrue);
+      semantics.dispose();
       await tester.tap(find.text('Show more'));
       await frames(tester);
       expect(find.text('Show less'), findsOneWidget);
@@ -197,11 +250,38 @@ void main() {
     (tester) async {
       final semantics = tester.ensureSemantics();
       await open(tester, [said(message)], knows({'m4fbfmpz': message}));
-      final heard = tester.getSemantics(find.text('Builder03'));
+      final heard = tester.getSemantics(find.byType(SelectableText));
       expect(heard.label, 'Builder03');
       expect(heard.value, words);
-      expect(heard, same(tester.getSemantics(find.byType(SelectableText))));
       semantics.dispose();
     },
   );
+
+  testWidgets('a chat opened anew asks again what got no answer', (
+    tester,
+  ) async {
+    var answered = false;
+    final chat = await openChat(
+      tester,
+      events: [said(message)],
+      delivered: (ids) async {
+        asks.add(ids);
+        return answered
+            ? knows({'m4fbfmpz': message})
+            : const DeliveredAnswer(answered: false);
+      },
+    );
+    // Heard more, it asks nothing again: only an opening anew does.
+    final before = asks.length;
+    chat.hear([answer('Reading.')]);
+    await frames(tester);
+    expect(asks, hasLength(before));
+    expect(find.text('Builder03'), findsNothing);
+    answered = true;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(phoneApp(ChatPage(chat.conversation)));
+    await frames(tester);
+    expect(asks, hasLength(before + 1));
+    expect(find.text('Builder03'), findsOneWidget);
+  });
 }

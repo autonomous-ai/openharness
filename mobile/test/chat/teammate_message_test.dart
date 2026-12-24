@@ -45,8 +45,7 @@ void main() {
       expect(headIdOf(row), 'm0abc123');
       final teammate = teammateOf(row, firstWithId: true, answer: named())!;
       expect(teammate.name, 'made-up-lead');
-      expect(teammate.about, 'Codex · studio');
-      expect(teammate.fyi, isFalse);
+      expect(teammate.account, isNull);
       expect(
         teammate.words.replaceAll('    ', '\t'),
         words.replaceAll('    ', '\t'),
@@ -89,9 +88,51 @@ void main() {
         answer: answer(typed: typedHash(row)),
       )!;
       expect(teammate.name, 'Builder03');
-      expect(teammate.about, 'Claude Code · MacbookPro');
-      expect(teammate.fyi, isTrue);
+      expect(teammate.account, isNull);
       expect(teammate.words, 'On it.');
+    });
+    // Builder09: a sender of another account in a shared tab says so, right after its name in the computer's head.
+    test('another account\'s sender keeps its account, read after its name, whatever the names hold', () {
+      Teammate? of(String head, String from) {
+        final row = '$head\nOn it.';
+        return teammateOf(
+          row,
+          firstWithId: true,
+          answer: DeliveredAnswer(
+            named: {
+              'm0abc124': Delivered(
+                head: head,
+                from: from,
+                fyi: false,
+                typed: typedHash(row),
+              ),
+            },
+          ),
+        );
+      }
+
+      expect(
+        of(
+          "[m0abc124 from Leader01-ca61 · Bob's account · Claude Code · studio]",
+          'Leader01-ca61',
+        )!.account,
+        "Bob's account",
+      );
+      expect(
+        of(
+          '[m0abc124 from Leader01-ca61 · Claude Code · studio]',
+          'Leader01-ca61',
+        )!.account,
+        isNull,
+      );
+      // A name with the separator in it never hides the account: all of it up to its end stands.
+      expect(
+        of(
+          "[m0abc124 from Leader01-ca61 · Mine · Bob's account · Claude Code · studio · FYI]",
+          'Leader01-ca61',
+        )!.account,
+        "Mine · Bob's account",
+      );
     });
     test('a head alone, the computer saying nothing of it: the person\'s', () {
       for (final told in [const DeliveredAnswer(), null]) {

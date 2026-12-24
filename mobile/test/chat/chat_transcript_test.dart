@@ -2113,4 +2113,50 @@ void main() {
     expect(own.items.map((item) => item.teammate), [null, null]);
     expect(shared.items, isNotEmpty);
   });
+
+  // Leader01, Builder03: an ask that got no answer is asked again once the computer is in reach again, or the chat's page
+  // is read again, never at each change; an answer, an older computer's no included, is final.
+  test('an ask with no answer is asked again when its computer is heard again or its page read again, and only then; an answer is final', () async {
+    const row =
+        '[m4fbfmpz from Builder03-c484 · Claude Code · MacbookPro.local]\nRead it.';
+    final answers = <DeliveredAnswer>[
+      const DeliveredAnswer(answered: false),
+      const DeliveredAnswer(answered: false),
+      const DeliveredAnswer(),
+    ];
+    var asks = 0;
+    final conversations = ChatConversations(
+      isWorking: (_, _, heard) => heard,
+      reader: (machineId, sessionId) =>
+          (_) async => _page([
+            _event('user_message', {'content': row}),
+          ]),
+      delivered: (machineId, agentId, ids) async => answers[asks++],
+    );
+    final chat = conversations.open('m1', 'a1', 's1');
+    Future<void> settle() async {
+      for (var i = 0; i < 4; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    await settle();
+    expect(asks, 1);
+    chat.ingest('text_delta', {'content': 'More.'});
+    await settle();
+    expect(asks, 1);
+    conversations.inHearing('m2');
+    await settle();
+    expect(asks, 1);
+    conversations.inHearing('m1');
+    await settle();
+    expect(asks, 2);
+    await chat.readAgain();
+    await settle();
+    expect(asks, 3);
+    conversations.inHearing('m1');
+    await chat.readAgain();
+    await settle();
+    expect(asks, 3);
+  });
 }
