@@ -106,6 +106,10 @@ typedef _Question = ({String? id});
 /// again.
 enum _Place { waiting, gone, back }
 
+/// The computer's last word on a message: none that counts now; that Harness has it still; that it went, into a running
+/// turn, so into the agent's own queue; or how it ended, taken as told where an older computer says nothing.
+enum _State { untold, held, sent, ended }
+
 /// Whether the conversation is to be read for it: no, by the next read, or by the one under way.
 enum _Look { no, next, now }
 
@@ -120,9 +124,9 @@ class _Message {
     required this.session,
     required this.failed,
     required this.question,
-    required this.heard,
-  }) : settled = heard,
-       open = !heard;
+    required this.state,
+  }) : settled = state == _State.ended,
+       open = state != _State.ended;
 
   final String id, text;
 
@@ -147,11 +151,7 @@ class _Message {
   _Place place = _Place.waiting;
   _Look look = _Look.no;
 
-  /// Its ending was heard, or an older computer says none.
-  bool heard;
-
-  /// The computer's last word on it: Harness has it still, or the agent's own queue does.
-  bool held = false, sent = false;
+  _State state;
 
   /// Its own line in the conversation may still come, wherever its text is by now.
   bool open;
@@ -176,6 +176,10 @@ class _Message {
 
   /// Harness's words: why it waits, why it didn't go, or why that isn't known. Empty: only what was [attached] is said.
   String? words;
+
+  bool get held => state == _State.held;
+  bool get sent => state == _State.sent;
+  bool get heard => state == _State.ended;
 
   /// Harness has not said yet that it went.
   bool get waiting => place == _Place.waiting && !heard && !sent && !unseen;
@@ -430,7 +434,7 @@ class SentMessages extends ChangeNotifier {
       session: first?.session ?? session(machineId, agentId),
       failed: failed == null ? null : failed.words ?? kMayNotHaveBeenSent,
       question: failed?.question,
-      heard: !answers(machineId),
+      state: answers(machineId) ? _State.untold : _State.ended,
     );
     message.row = atWork(machineId, agentId) && _mayWait(agent, message);
     agent.errors.removeWhere((message) => message.place != _Place.back);
@@ -487,17 +491,16 @@ class SentMessages extends ChangeNotifier {
         _waitOn(agent, message);
         message
           ..open = true
-          ..held = true
+          ..state = _State.held
           ..words = words;
       case 'sent' when _onlyQueued(message):
         _waitOn(agent, message);
         message
-          ..held = false
-          ..sent = true
+          ..state = _State.sent
           ..row = message.row || message.late
           ..words = null;
       case 'sent' || 'cancelled' || 'in_prompt':
-        message.heard = true;
+        message.state = _State.ended;
         _read(agent, message);
         if (state == 'in_prompt') agent.beforeLeft = agent.last;
         agent.last = message;
@@ -505,7 +508,7 @@ class SentMessages extends ChangeNotifier {
         if (state == 'in_prompt') _fail(agent, message, words);
       case 'refused':
         message
-          ..heard = true
+          ..state = _State.ended
           ..open = false;
         final _Question? question = switch (payload['question']) {
           {'id': final String id} when id.isNotEmpty => (id: id),
@@ -515,8 +518,7 @@ class SentMessages extends ChangeNotifier {
         _giveBack(agent, message, words, question);
       case 'unknown':
         message
-          ..heard = true
-          ..held = false
+          ..state = _State.ended
           ..words = words;
         if (!message.gone) message.look = _Look.next;
         unawaited(_look(agent));
@@ -555,7 +557,7 @@ class SentMessages extends ChangeNotifier {
         if (message.held) {
           // Harness may have let go of it since, and said so to nobody. Taken once, it was not refused for a question.
           message
-            ..held = false
+            ..state = _State.untold
             ..row = !message.command;
         }
         if (message.open &&
@@ -744,9 +746,8 @@ class SentMessages extends ChangeNotifier {
             session: one.session,
             failed: null,
             question: null,
-            heard: false,
+            state: one.sent ? _State.sent : _State.untold,
           )
-          ..sent = one.sent
           ..late = true
           ..row = true
           ..unseen = true,
