@@ -708,6 +708,8 @@ void main() {
 
     for (final (pane, typedInto, seconds) in [
       ('idle', false, 30),
+      // It may be someone else's text, and the message lost.
+      ('draft', false, 30),
       ('unknown', false, 60),
       ('needs_input', false, null),
       ('idle', true, null),
