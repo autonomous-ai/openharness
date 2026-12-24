@@ -674,6 +674,10 @@ describe('Claude Code: a folder\'s "always allow" row full to its wrap', () => {
   it.each([
     ['permission-access-edge-2.1.357-80x30.txt', project('aelElf', 4)],
     ['permission-access-edge-light-2.1.357-80x30.txt', project('5MpF1M', 4)],
+    ['permission-access-edge-2.1.357-60x30.txt', project('EwA87c', 16)],
+    ['permission-access-alone-2.1.357-80x30.txt', project('VVOYL4', 46)],
+    ['permission-access-alone-2.1.357-43x30.txt', project('8s0XMw', 9)],
+    ['permission-access-near-2.1.357-80x30.txt', project('Kp7pdi', 45)],
   ])('%s: one join is its row, read whole with every yes', (name, folder) => {
     const view = read('claude', own('claude', name))
     expect(view).toMatchObject({ question: 'Approve Bash command: date >> ran.txt', whole: true })
@@ -683,6 +687,7 @@ describe('Claude Code: a folder\'s "always allow" row full to its wrap', () => {
 
   it.each([
     ['permission-access-cut-2.1.357-80x30.txt'],
+    ['permission-access-cut-2.1.357-60x30.txt'],
     ['permission-access-cut-2.1.357-43x30.txt'],
   ])('%s: cut inside its name, both joins are its row: that row on the computer, cut at the break, the card whole', (name) => {
     const view = read('claude', own('claude', name))
@@ -743,5 +748,66 @@ describe('Claude Code: a folder\'s "always allow" row full to its wrap', () => {
     const view = built(rows)
     expect(view?.whole).toBe(false)
     expect(onlyNo(view)).toBe(true)
+  })
+})
+
+// #6166: a Bash card keeps its Yes at every width. Claude Code wraps a row a cell short of its frame, from its label's
+// column, as wrap-ansi does with `hard`: a word too long for a row is broken where that saves a row. 2.1.357 drew the
+// plain card at every width from 40 to 120 (2.1.358 drew the same), and the drawer here draws it so at each.
+describe('Claude Code: a Bash card at every width from 40 to 120', () => {
+  const sweep = JSON.parse(readFileSync(new URL('./claude/__fixtures__/permission-sweep-2.1.357-40to120x30.json', import.meta.url), 'utf8')) as Record<string, string[]>
+  const widths = Array.from({ length: 81 }, (_, k) => 40 + k)
+  /** [text] in rows of [columns], as wrap-ansi wraps it with `hard`, and whether a word was broken inside. */
+  const wrapped = (text: string, columns: number) => {
+    const rows = ['']
+    let broken = false
+    for (const [index, word] of text.split(' ').entries()) {
+      let length = rows[rows.length - 1].length
+      if (index > 0 && length > 0) { rows[rows.length - 1] += ' '; length++ }
+      if (word.length > columns) {
+        broken = true
+        if (Math.floor((word.length - 1) / columns) < 1 + Math.floor((word.length - (columns - length) - 1) / columns)) rows.push('')
+        for (const char of word) {
+          if (rows[rows.length - 1].length >= columns) rows.push('')
+          rows[rows.length - 1] += char
+        }
+        continue
+      }
+      if (length + word.length > columns && length > 0) rows.push('')
+      rows[rows.length - 1] += word
+    }
+    return { rows: rows.map((row) => row.trimEnd()), broken }
+  }
+  const card = (labels: string[], w: number) => [frame(w), ' Bash command', ' write the date', rule(w), ' date >> ran.txt', rule(w),
+    ' Do you want to proceed?', ...labels.flatMap((label, i) => wrapped(label, w - 7).rows.map((row, k) => k ? `      ${row}` : `${i ? '   ' : ' \u276f '}${i + 1}. ${row}`)),
+    '', ' tab to amend \u00b7 esc to cancel']
+  const access = (folder: string) => `Yes, and always allow access to ${folder} from this project`
+  const auto = 'Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you'
+  const real = /\/tmp\/htmux-\w+\/projects\/real/.exec(sweep['80'].join('\n'))![0]
+
+  it.each(widths)('%i columns: the drawer draws what 2.1.357 drew', (w) => {
+    expect(card(['Yes', access(real), auto, 'No'], w)).toEqual(sweep[String(w)])
+  })
+
+  it.each(widths)('%i columns: 2.1.357\'s card is whole, every row offered', (w) => {
+    const view = read('claude', ['\u25cf Working', '', ...sweep[String(w)]].join('\n'))
+    expect(view).toMatchObject({ question: 'Approve Bash command: date >> ran.txt', whole: true })
+    expect(view?.rows.filter((row) => row.onComputer)).toEqual([])
+  })
+
+  // Each row set a Bash card is known to draw, with folders short and long: whole at every width, and only a folder's
+  // row whose name the wrap broke inside goes to the computer. The longest is 63 letters: a row's words over more than
+  // three lines under it are read as no dialog's (parsePermissionPane), at 40 columns from 67 letters.
+  const folders = ['/home/dev/app', real, `/home/dev/${'work-'.repeat(8)}app`, `/home/dev/${'deep-folder-'.repeat(4)}${'x'.repeat(2)}app`]
+  const sets = folders.flatMap((folder) => [['Yes', access(folder), auto, 'No'], ['Yes', access(folder), 'No']])
+    .concat([['Yes', auto, 'No'], ['Yes', 'Yes, and don\u2019t ask again for: node *', auto, 'No'], ['Yes', 'Yes, and don\u2019t ask again for: node *', 'No']])
+  it.each(widths)('%i columns: every known row set is whole', (w) => {
+    for (const labels of sets) {
+      const view = read('claude', ['\u25cf Working', '', ...card(labels, w)].join('\n'))
+      const folder = labels.find((label) => label.startsWith('Yes, and always allow access to '))
+      const cut = folder !== undefined && wrapped(folder, w - 7).broken
+      expect({ labels, whole: view?.whole, onComputer: view?.rows.filter((row) => row.onComputer).map((row) => row.number) })
+        .toEqual({ labels, whole: true, onComputer: cut ? ['2'] : [] })
+    }
   })
 })

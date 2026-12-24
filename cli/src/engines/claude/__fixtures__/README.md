@@ -440,6 +440,7 @@ its name: from 74 letters at 80 columns, 54 at 60 and 37 at 43. The rows of 30 a
 | permission-access-alone-2.1.357-{80x30,43x30}.txt | 80 × 30, 43 × 30 | the folder alone on its row, full to the wrap, then `from this project` |
 | permission-access-cut-2.1.357-{80x30,60x30,43x30}.txt | 80 × 30, 60 × 30, 43 × 30 | the folder broken inside its name at the wrap (at 60 over three rows) |
 | permission-access-near-2.1.357-80x30.txt | 80 × 30 | the folder alone on its row, one cell short of the wrap |
+| permission-sweep-2.1.357-40to120x30.json | 40 to 120 × 30 | the plain card (`/tmp/htmux-…/projects/real`, the auto-mode row) at every width, the dialog's lines from its frame to its footer; 2.1.358 drew the same |
 
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
