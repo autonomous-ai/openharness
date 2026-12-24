@@ -1,6 +1,6 @@
 /**
  * One request rings once on each dial, over a restart (#6157), on the real daemon: a fake Claude Code in a Harness pane
- * asks a permission (`!permit printf hi`), stand-in dials on a desk (harness/fakeDial.ts) greet as the round dial, the
+ * asks a permission (`!permit printf hi`), stand-in dials on a desk (harness/desk.ts) greet as the round dial, the
  * Harness Pro and the Harness Max do, and the daemon stops and starts again while the permission is still open.
  * - A dial that rang for it and answered after the ring gets the card back with no ring: a `tier: 'list'` question
  *   frame, and on a dial that says `needs` its row with no `ring`, whether it greets once the question is back or as its
@@ -22,8 +22,8 @@ import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { questionRowId } from '../src/cable/needs.js'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
-import { SETTINGS, untilUnplugged } from './harness/desk.js'
-import { FakeDial, type DialMessage } from './harness/fakeDial.js'
+import { Desk, SETTINGS, untilUnplugged } from './harness/desk.js'
+import type { DialMessage, FakeDial } from './harness/fakeDial.js'
 
 /** What a round dial says in its greeting (dialNeeds.e2e.ts). */
 const ROUND = { needs: 'v1', appFilter: 'v1', questionTier: 'v1' }
@@ -95,38 +95,9 @@ const ran = async (d: IsolatedDaemon, pane: string): Promise<number> =>
   (await d.tmux.run('capture-pane', '-p', '-J', '-S', '-200', '-t', pane)).split('ran printf hi').length - 1
 const isTurn = (type: string, agentId: string) => (frame: Frame) => frame.type === type && frame.agentId === agentId
 
-/**
- * The dials on this desk, written where the daemon's discovery reads them at every scan, as harness/desk.ts's Desk does,
- * but each greets only when the case says (`greet`, or `keepGreeting` for its own cadence). The cadence greets every
- * 15 s, and a greeting between a ring and the dial's next frame says the dial lost what rang: that ring is not kept, by
- * design. With it on from the plug, a case's first ring would be kept only when the pong came before the greeting.
- */
-class Bench {
-  private readonly plugged = new Map<string, FakeDial>()
-  constructor(private readonly file: string) { this.write() }
-  async plug(serial: string, mac: string, capabilities: Capabilities): Promise<FakeDial> {
-    const dial = await FakeDial.open({ mac, settings: SETTINGS, capabilities })
-    this.plugged.set(serial, dial)
-    this.write()
-    return dial
-  }
-  async unplug(serial: string): Promise<void> {
-    const dial = this.plugged.get(serial)
-    this.plugged.delete(serial)
-    this.write()
-    await dial?.close()
-  }
-  async close(): Promise<void> {
-    for (const serial of [...this.plugged.keys()]) await this.unplug(serial)
-  }
-  private write(): void {
-    writeFileSync(this.file, JSON.stringify([...this.plugged].map(([serial, dial]) => ({ serial, path: dial.path }))))
-  }
-}
-
 describe('one request rings once on each dial, over a restart (#6157)', () => {
   let daemon: IsolatedDaemon | undefined
-  let bench: Bench | undefined
+  let onDesk: Desk | undefined
   /** The windows a case opened: closed before their daemon, also after a failure. */
   const windows: LocalClient[] = []
   /** The dials a case plugged in, for a failure's printout. */
@@ -134,32 +105,35 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
   afterEach(async () => {
     for (const window of windows.splice(0)) window.close()
     dials.splice(0)
-    await bench?.close()
+    await onDesk?.close()
     await daemon?.close()
     daemon = undefined
-    bench = undefined
+    onDesk = undefined
   })
 
   /** A daemon of its own, with the cable on and an empty desk. */
-  const fresh = async (): Promise<{ d: IsolatedDaemon; bench: Bench }> => {
+  const fresh = async (): Promise<{ d: IsolatedDaemon; desk: Desk }> => {
     const d = await IsolatedDaemon.create({ env: { CABLE_DISABLE: 'false' } })
     daemon = d
     const file = join(d.root, 'dials.json')
     d.env.HARNESSD_TEST_DIAL_PORT = file
-    const desk = new Bench(file)
-    bench = desk
+    writeFileSync(file, '[]')
+    const desk = new Desk(file)
+    onDesk = desk
     onTestFailed(() => {
       console.log(`---- daemon log\n${d.log().split('\n').slice(-200).join('\n')}`)
       for (const [i, dial] of dials.entries()) console.log(`---- dial ${i} heard\n${dial.messages.map((m) => m.t).join(' ')}`)
     })
     await d.start()
-    return { d, bench: desk }
+    return { d, desk }
   }
-  /** A dial on the desk, greeted and shown its first list. */
-  const plugged = async (desk: Bench, capabilities: Capabilities, serial = 'E2E-A', mac = A): Promise<{ dial: FakeDial; welcome: DialMessage }> => {
+  /** A dial on the desk, greeting on its own cadence as the firmware does, welcomed and shown its first list. That cadence
+   *  greets every 15 s once welcomed, and a hello between a ring and its pong says the dial lost it: the ping that follows
+   *  each ring is answered at once, well inside it. */
+  const plugged = async (desk: Desk, capabilities: Capabilities, serial = 'E2E-A', mac = A): Promise<{ dial: FakeDial; welcome: DialMessage }> => {
     const dial = await desk.plug(serial, mac, capabilities)
     dials.push(dial)
-    const welcome = await dial.greet(SEEN_MS)
+    const welcome = await dial.welcomeAfter(0, SEEN_MS)
     await dial.next((m) => m.t === 'agents.end', SEEN_MS, 'the first list', dial.messages.indexOf(welcome) + 1)
     return { dial, welcome }
   }
@@ -208,7 +182,7 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
     await settled(dial, welcome)
     const asked = await ask(window, agentId, dial)
     const ring = await dial.next(isPlainQuestion(asked.requestId), SEEN_MS, 'the ring', asked.since)
-    // The stand-in answers the next ping at once: the frame after the ring that says it was heard.
+    // The daemon pings right after the ring, and the stand-in answers at once: the pong that says it was heard.
     await pings(dial, dial.messages.indexOf(ring) + 1, 1)
     // Written within a second of that pong. Waited for, not required: a Harness that keeps no dial-rang.json (before
     // #6157) goes on at the bound, and the case fails where the ring comes again, which is what it is there to show.
@@ -217,7 +191,7 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
   }
   /** A permission open over a restart, the dial quiet until it is back (case 1), its card read and answered on the dial. */
   const quietOverRestart = async (capabilities: Capabilities) => {
-    const { d, bench: desk } = await fresh()
+    const { d, desk } = await fresh()
     const { agentId, pane, window: before } = await agentIn(d)
     const { dial, welcome } = await plugged(desk, capabilities)
     const { requestId } = await firstRing(d, before, agentId, dial, welcome)
@@ -257,12 +231,11 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
   }, 240_000)
 
   it.each(KINDS)('%s: open over a restart, greeting as it does: no ring', async (_kind, capabilities) => {
-    const { d, bench: desk } = await fresh()
+    const { d, desk } = await fresh()
     const { agentId, window } = await agentIn(d)
     const { dial, welcome } = await plugged(desk, capabilities)
     const { requestId } = await firstRing(d, window, agentId, dial, welcome)
-    // Kept: from here the dial greets on its own, as the firmware does, and finds the new daemon that way.
-    dial.keepGreeting()
+    // The dial greets on its own cadence, as the firmware does, and finds the new daemon that way.
     window.close()
     const since = dial.messages.length
     await d.restart()
@@ -281,7 +254,7 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
   }, 300_000)
 
   it('round: a request closed while Harness was down leaves nothing', async () => {
-    const { d, bench: desk } = await fresh()
+    const { d, desk } = await fresh()
     const { agentId, pane, window } = await agentIn(d)
     const { dial, welcome } = await plugged(desk, ROUND)
     const { requestId } = await firstRing(d, window, agentId, dial, welcome)
@@ -301,7 +274,7 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
   }, 360_000)
 
   it('round, then a Max plugged in after the restart: the Max rings', async () => {
-    const { d, bench: desk } = await fresh()
+    const { d, desk } = await fresh()
     const { agentId, window: before } = await agentIn(d)
     const { dial: a, welcome } = await plugged(desk, ROUND)
     const { requestId } = await firstRing(d, before, agentId, a, welcome)
@@ -319,7 +292,7 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
   }, 240_000)
 
   it.each<[string, Capabilities]>([['round', ROUND], ['Max', MAX]])('%s: a ring lost to a pulled cable rings again', async (_kind, capabilities) => {
-    const { d, bench: desk } = await fresh()
+    const { d, desk } = await fresh()
     const { agentId, window } = await agentIn(d)
     const { dial, welcome } = await plugged(desk, capabilities)
     await settled(dial, welcome)
@@ -340,7 +313,7 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
   }, 240_000)
 
   it('round: a damaged file rings', async () => {
-    const { d, bench: desk } = await fresh()
+    const { d, desk } = await fresh()
     const { agentId, window } = await agentIn(d)
     const { dial, welcome } = await plugged(desk, ROUND)
     const { requestId } = await firstRing(d, window, agentId, dial, welcome)
@@ -359,7 +332,7 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
   // Harness holds no ring back for it, and has no Do not disturb or quiet hours of its own.
   it.each<[string, Capabilities]>([['round', ROUND], ['Max', MAX]])(
     '%s while the dial says muted: the ring is kept, and after a restart it does not ring again', async (_kind, capabilities) => {
-      const { d, bench: desk } = await fresh()
+      const { d, desk } = await fresh()
       const { agentId, window: before } = await agentIn(d)
       const { dial, welcome } = await plugged(desk, capabilities)
       // As after a change on its glass: the dial says its settings unprompted, and Desktop is told them.
@@ -378,7 +351,7 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
     }, 240_000)
 
   it('round: a request that rang, held in the drawer, answered on another device while the dial was unplugged, leaves no card after the restart', async () => {
-    const { d, bench: desk } = await fresh()
+    const { d, desk } = await fresh()
     const { agentId, pane, window } = await agentIn(d)
     const { dial, welcome } = await plugged(desk, ROUND)
     const { requestId, q, options } = await firstRing(d, window, agentId, dial, welcome)
