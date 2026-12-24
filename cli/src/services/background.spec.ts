@@ -189,6 +189,23 @@ describe('what an agent still runs, after its turn', () => {
     expect(said('a')).toEqual([shown(1), {}, shown(1)])
   })
 
+  it('clears at a turn\'s end too: a short turn\'s start is never told, and a look meanwhile counted its own command', async () => {
+    table = running({ a: 0 })
+    await resting(agent('a', 'claude'))
+    ends('a')
+    await after(1_000)
+    // The next turn starts, with a command in the foreground: a watch hears of it at its first beat, 5 s in.
+    table = running({ a: 1 })
+    await after(LOOK_AFTER_MS - 1_000)
+    expect(said('a')).toEqual([{}, shown(1)])
+    table = running({ a: 0 })
+    ends('a')
+    expect(said('a')).toEqual([{}, shown(1), {}])
+    await after(LOOK_AFTER_MS)
+    expect([tables, said('a')]).toEqual([2, [{}, shown(1), {}]])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('looks again where a claim to work, or a question, ended with no turn: once the list says it is idle', async () => {
     await resting(agent('a'))
     screens.set('a', idle(1))
@@ -442,9 +459,9 @@ describe('many of them', () => {
     await after(1_000)
     ends('b')
     await after(1_100)
-    expect([tables, said('a'), said('b')]).toEqual([1, [shown(1)], []])
+    expect([tables, said('a'), said('b')]).toEqual([1, [shown(1)], [{}]])
     await after(1_000)
-    expect([tables, said('b')]).toEqual([2, [shown(1)]])
+    expect([tables, said('b')]).toEqual([2, [{}, shown(1)]])
     await after(3 * LOOK_EVERY_MS)
     expect(tables).toBe(5)
   })
