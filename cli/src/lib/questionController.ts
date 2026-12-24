@@ -280,6 +280,8 @@ const UNATTACHED_READS = 3
 const UNATTACHED_LOOKS = 6
 /** What holds an approval's id is its whole body (QuestionWatcher.lastWords), never a question's words. */
 const APPROVAL_HELD = 'approval|'
+/** Set before it once a poll found the approval gone (QuestionWatcher.missed). */
+const APPROVAL_MISSED = 'missed|'
 
 /**
  * The id a question queued while the turn goes on is announced under (#5520): its session, the call that asked it and
@@ -1706,17 +1708,28 @@ export class QuestionWatcher {
   /**
    * The id this session's question was announced under, while it is held, when `view` is that question: one that may
    * keep its id (keepsIdByWords), with the words announced, until a miss is confirmed; an approval, its whole body the
-   * same, only while every read finds it drawn (letGo). So another call that settles beside it, its session's bind
+   * same, only while every poll finds it drawn (missed). So another call that settles beside it, its session's bind
    * (#5650) or a device that joins never names it anew. Undefined for anything else.
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
     return this.lastWords.get(sessionId) === heldBy(view) ? this.lastId.get(sessionId) : undefined
   }
 
-  /** An approval was seen gone, or answered: the same words drawn after that may be asked again, so what they are is
-   *  worked out anew (#6147). A question keeps its id by its words. */
+  /** An approval was answered from here: the same words drawn after that are asked again, and never keep its id (#6147).
+   *  A question keeps its id by its words. */
   private letGo(sessionId: string): void {
-    if (this.lastWords.get(sessionId)?.startsWith(APPROVAL_HELD)) this.lastWords.delete(sessionId)
+    const held = this.lastWords.get(sessionId)
+    if (held?.startsWith(APPROVAL_HELD) || held?.startsWith(APPROVAL_MISSED)) this.lastWords.delete(sessionId)
+  }
+
+  /**
+   * A poll found the approval gone: answered in the terminal, or missed mid-repaint. The same words drawn before its
+   * close is told are named by which asking they are, and keep its id where that is not known (tick): its row is still
+   * open on every client, and another id would ring for it again.
+   */
+  private missed(sessionId: string): void {
+    const held = this.lastWords.get(sessionId)
+    if (held?.startsWith(APPROVAL_HELD)) this.lastWords.set(sessionId, `${APPROVAL_MISSED}${held}`)
   }
 
   /**
@@ -1774,7 +1787,7 @@ export class QuestionWatcher {
    */
   private noteGone(sessionId: string, confirmed = false): void {
     this.last.delete(sessionId)   // unchanged: a dialog that comes back announces fresh
-    this.letGo(sessionId)
+    this.missed(sessionId)
     this.unjoined.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
     if (!requestId && !this.told.has(sessionId)) return
@@ -1969,9 +1982,11 @@ export class QuestionWatcher {
     const asking = this.askingOf(sessionId, view)
     if (asking === undefined) return
     this.last.set(sessionId, fingerprint)
-    const requestId = questionRequestId(sessionId, view, asking)
+    const open = this.lastId.get(sessionId)
+    const kept = asking === null && this.lastWords.get(sessionId) === `${APPROVAL_MISSED}${heldBy(view)}`
+    const requestId = kept && open ? open : questionRequestId(sessionId, view, asking)
     // Answered from here and still drawn, its call not settled yet: the same asking, told already.
-    if (same && requestId === this.lastId.get(sessionId)) return
+    if (same && requestId === open) return
 
     // A pane-derived question has no tool_use id. The key only has to round-trip through the device and
     // back (the answer is keyed into the pane, not matched to a tool call), so the question's own text
