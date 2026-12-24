@@ -428,6 +428,19 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
 | permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
 
+## Claude Code 2.1.357: a folder's "always allow" row full to its wrap (#6166)
+
+`date >> ran.txt` in a project folder of a chosen length, so that its `Yes, and always allow access to … from this
+project` row fills the dialog's wrap. Claude Code drops the space it wraps at, and breaks a folder longer than a row inside
+its name: from 74 letters at 80 columns, 54 at 60 and 37 at 43. The rows of 30 are the pane's.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-access-edge-2.1.357-{80x30,60x30}.txt, permission-access-edge-light-2.1.357-80x30.txt | 80 × 30, 60 × 30 | the row full to the wrap with `from this`, then `project`: dark and light |
+| permission-access-alone-2.1.357-{80x30,43x30}.txt | 80 × 30, 43 × 30 | the folder alone on its row, full to the wrap, then `from this project` |
+| permission-access-cut-2.1.357-{80x30,60x30,43x30}.txt | 80 × 30, 60 × 30, 43 × 30 | the folder broken inside its name at the wrap (at 60 over three rows) |
+| permission-access-near-2.1.357-80x30.txt | 80 × 30 | the folder alone on its row, one cell short of the wrap |
+
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
 ## A narrow pane (#6110)

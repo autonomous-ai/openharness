@@ -305,8 +305,6 @@ describe('a card that takes a yes from afar is that dialog\'s alone', () => {
     ['claude', 'permission-edit-path160-2.1.357-100x30.txt', `Approve Edit file: ${parts(159)}`],
     ['claude', 'permission-edit-long-2.1.357-80x24.txt', 'Approve Edit file: a-rather-long-folder-name-for-the-check/and-one-more-level-of-it/notes-with-a-long-name.txt'],
     ['claude', 'permission-read-path60-2.1.357-80x24.txt', `Approve Read file: Read(/tmp/o/${parts(47)})`],
-    ['claude', 'permission-read-path160-2.1.357-80x24.txt', `Approve Read file: Read(/tmp/o/${parts(146)})`],
-    ['claude', 'permission-read-path160-2.1.357-100x30.txt', `Approve Read file: Read(/tmp/o/${parts(146)})`],
     ['codex', 'approval-patch-path100-0.180.0-80x24.txt', `Approve edits: /work/${parts(94)}`],
     ['codex', 'approval-patch-path160-0.180.0-80x24.txt', `Approve edits: /work/${parts(153)}`],
     ['codex', 'approval-patch-path160-0.180.0-100x30.txt', `Approve edits: /work/${parts(153)}`],
@@ -556,7 +554,7 @@ describe('under a command\'s box Claude Code speaks, never the model', () => {
   it.each(['autoblock-2.1.351-80x24.txt', 'autoblock-2.1.347-100x30.txt'])('Claude Code: %s, a warning under its box, gives its yes on the computer only', (name) => {
     expect(onlyNo(read('claude', own('claude', name)))).toBe(true)
   })
-  it.each(['permission-powershell-2.1.357-win-80x24.txt', 'permission-powershell-described-2.1.357-win-60x20.txt',
+  it.each(['permission-powershell-2.1.357-win-80x24.txt',
     'permission-rows-2.1.357-80x24.txt', 'permission-rows-2.1.357-100x30.txt', 'permission-powershell-rows-2.1.357-win-80x24.txt',
     'permission-powershell-rows-2.1.357-win-60x20.txt', 'permission-powershell-rows-2.1.357-win-100x30.txt',
     'permission-reason-variable-2.1.357-100x30.txt', 'permission-reason-braces-2.1.357-100x30.txt', 'permission-reason-quoted-2.1.357-100x30.txt',
@@ -659,5 +657,91 @@ describe('a plan to approve', () => {
     const view = read('claude', lines.slice(lines.findIndex((line) => line.startsWith('\u2500')) + 1).join('\n'))
     expect(view?.rows.map((row) => row.label)).toEqual(['Yes, and use auto mode', 'Yes, manually approve edits', 'Tell Claude what to change'])
     expect(view?.mark).toBeTruthy()
+  })
+})
+
+// #6166: Claude Code drops the space it wraps at, so a folder's row full to its wrap reads two ways: joined with nothing,
+// or with the one space. Where only one of the two is its row, that one is the row. Where both are, the folder can't be
+// told: only that row is answered on the computer, its folder cut at the break, and the card, its command whole, keeps
+// Yes once and No.
+describe('Claude Code: a folder\'s "always allow" row full to its wrap', () => {
+  const access = (folder: string) => `Yes, and always allow access to ${folder} from this project`
+  const project = (id: string, x: number) => `/tmp/htmux-${id}/projects/${'x'.repeat(x)}`
+  const rowsOf = (view: QuestionView | null) => view?.rows.map((row) => [row.label, row.onComputer === true])
+  // Cut before the run it broke at, as a mask drops a run a pane broke: no letter of the folder past where it may part.
+  const cut = 'Yes, and always allow access to\u2026 from this project'
+
+  it.each([
+    ['permission-access-edge-2.1.357-80x30.txt', project('aelElf', 4)],
+    ['permission-access-edge-light-2.1.357-80x30.txt', project('5MpF1M', 4)],
+  ])('%s: one join is its row, read whole with every yes', (name, folder) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question: 'Approve Bash command: date >> ran.txt', whole: true })
+    expect(view?.rows[1]).toMatchObject({ label: access(folder) })
+    expect(view?.rows.some((row) => row.onComputer)).toBe(false)
+  })
+
+  it.each([
+    ['permission-access-cut-2.1.357-80x30.txt'],
+    ['permission-access-cut-2.1.357-43x30.txt'],
+  ])('%s: cut inside its name, both joins are its row: that row on the computer, cut at the break, the card whole', (name) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question: 'Approve Bash command: date >> ran.txt', command: 'date >> ran.txt', whole: true })
+    expect(rowsOf(view)).toEqual([['Yes', false], [cut, true],
+      ['Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you', false], ['No', false]])
+  })
+
+  // The other dialogs a folder's row is in: a read's (its call named whole, over many rows) and PowerShell's on Windows.
+  it.each([
+    ['permission-read-path160-2.1.357-80x24.txt', 'Approve Read file: Read(/tmp/o/module-part-01/', 'Yes, allow reading from\u2026 during this session'],
+    ['permission-read-path160-2.1.357-100x30.txt', 'Approve Read file: Read(/tmp/o/module-part-01/', 'Yes, allow reading from\u2026 during this session'],
+    ['permission-powershell-described-2.1.357-win-60x20.txt', undefined, cut],
+  ])('%s: its folder cut inside its name, that row alone the computer\'s', (name, question, label) => {
+    const view = read('claude', own('claude', name))
+    expect(view?.whole).toBe(true)
+    if (question) expect(view?.question.startsWith(question)).toBe(true)
+    expect(view?.rows.filter((row) => row.onComputer).map((row) => row.label)).toEqual([label])
+  })
+
+  // The PM's test: a space right at the wrap and none there draw the same rows, and the device never shows either folder.
+  const built = (rows: string[]) => read('claude', claude({ command: ['touch REAL'], rows: ['Yes', rows, 'No'] }))
+  const full = `Yes, and always allow access to /w/${'a'.repeat(38)}`
+  it.each([
+    ['ends at the wrap with no space', `/w/${'a'.repeat(38)}bbb`],
+    ['has a space at the very place of the wrap', `/w/${'a'.repeat(38)} bbb`],
+  ])('a folder that %s: the same rows, that row on the computer, no letter past the break', (_, folder) => {
+    expect(`   2. ${full}`.length).toBe(79)
+    const view = built([full, 'bbb from this project'])
+    expect(view).toMatchObject({ command: 'touch REAL', whole: true })
+    expect(rowsOf(view)).toEqual([['Yes', false], [cut, true], ['No', false]])
+    expect(view?.rows[1].label).not.toContain(folder)
+  })
+
+  it('a space short of the wrap is the one space it was: whole', () => {
+    const first = `Yes, and always allow access to /w/${'a'.repeat(30)}`
+    expect(built([first, `${'b'.repeat(20)} from this project`])?.rows[1]).toMatchObject({ label: access(`/w/${'a'.repeat(30)} ${'b'.repeat(20)}`) })
+    expect(built([first, `${'b'.repeat(20)} from this project`])?.rows[1].onComputer).toBeFalsy()
+  })
+
+  it('over three rows, each full: every join is tried, cut at the first break', () => {
+    const view = built([full, 'b'.repeat(73), 'c from this project'])
+    expect(view).toMatchObject({ whole: true })
+    expect(rowsOf(view)).toEqual([['Yes', false], [cut, true], ['No', false]])
+  })
+
+  it('a full row whose next word reads one way only (a word past "from this project" would not be its row): whole', () => {
+    const view = built([`Yes, and always allow access to /w/${'a'.repeat(28)} from this`, 'project'])
+    expect(view).toMatchObject({ whole: true })
+    expect(rowsOf(view)).toEqual([['Yes', false], [access(`/w/${'a'.repeat(28)}`), false], ['No', false]])
+  })
+
+  it.each<[string, string[]]>([
+    ['neither join its row', [full, 'bbb from that project']],
+    ['a letter drawn as nothing', [full, 'b\u200bb from this project']],
+    ['words hanging under it', [full, 'bbb from this project', 'and more']],
+  ])('both joins in doubt, but %s: not whole, as before', (_, rows) => {
+    const view = built(rows)
+    expect(view?.whole).toBe(false)
+    expect(onlyNo(view)).toBe(true)
   })
 })

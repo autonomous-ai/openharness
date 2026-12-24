@@ -177,6 +177,31 @@ describe('asynchronous question evidence', () => {
         .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' })
     })
 
+    // #6166: a folder's row that reads two ways is answered on the computer, its card whole. No answer naming it keys
+    // anything, an older app's that sends its words without the mark or the folder it was told before too; Yes is row 1.
+    describe('a folder row that reads two ways', () => {
+      const cut = screenFor('claude').inspect(readFileSync(new URL('../engines/claude/__fixtures__/permission-access-cut-2.1.357-80x30.txt', import.meta.url), 'utf8')).question as QuestionView
+      const asked = 'Approve Bash command: date >> ran.txt'
+      const folder = `/tmp/htmux-LXKoJa/projects/${'x'.repeat(60)}`
+
+      it.each([true, false])('keys no answer naming it, with the worker\'s control: %s', async (native) => {
+        expect(cut).toMatchObject({ question: asked, whole: true })
+        for (const answer of [cut.rows[1].label, `${cut.rows[1].label} (answer on the computer)`,
+          `Yes, and always allow access to ${folder} from this project`, 'Yes, and always allow access to']) {
+          expect(await run(cut, { [asked]: answer }, native)).toMatchObject({ ok: false, error: 'ANSWER_FAILED' })
+        }
+      })
+
+      it('keys 1 for Yes', async () => {
+        const sendKey = vi.fn(async () => true)
+        const controller = new AskQuestionController({ getSession: () => row(), capture: async () => capture,
+          readQuestion: vi.fn(async (): Promise<PaneView> => cut).mockResolvedValueOnce(cut).mockResolvedValue(null), sendKey,
+          sendText: vi.fn(async () => true), acquireControl: () => vi.fn(), wait: async () => {}, questionControlFor: () => undefined })
+        await controller.answer({ agentId: 'agent', answers: { [asked]: 'Yes' } })
+        expect(sendKey.mock.calls[0]).toEqual(['agent', '1'])
+      })
+    })
+
     // A reviewed answer names the rows as it was offered them: one naming a row by its bare label names no option.
     it('keys no reviewed answer naming one by its bare label: it matches no option', async () => {
       const expectedQuestions = [{ key: 'Save the setup?', q: 'Save the setup?', multi: false,
