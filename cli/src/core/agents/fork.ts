@@ -23,7 +23,7 @@ import { buildEngineCommandArgv, buildEngineLaunchArgv, engineLaunchEnv, launchA
 import { forkName, planFork } from '../../lib/forkAgent.js'
 import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import { projectDisplayName, type registry, type RegisteredSession } from '../../lib/registry.js'
-import { guardDecides } from '../../lib/restoreAgents.js'
+import { firstDispatch } from '../../lib/restoreAgents.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { folderNotAnswering } from '../../lib/workspaceCheck.js'
@@ -198,9 +198,8 @@ export function createAgentForker({
       argv = buildEngineLaunchArgv(engine, launchOptions)
     } catch (error) { return windowsLaunchRefusal(error) }
     return { ok: true, dispatch: async () => {
-    // As at create (create.ts).
-    if (process.platform === 'win32' && !dispatchCurrent()) argv = buildEngineLaunchArgv(engine, launchOptions)
-    const forkCurrent = guardDecides({ creationId, engine, forkedFrom }, built.overrides.native, argv) ? owner : dispatchCurrent
+    const first = firstDispatch({ creationId, engine, forkedFrom }, built.overrides.native, argv)
+    const forkCurrent = first.guarded ? owner : dispatchCurrent
     if (!forkCurrent()) return changed
     const result = await createAndRegisterPane({
       current: forkCurrent, agentId: forkId, ...(built.overrides.native ? { nativeToken: built.overrides.native.token } : {}),
@@ -209,9 +208,9 @@ export function createAgentForker({
       engine,
       cwd: source.cwd,
       sessionLabel: label,
-      argv: launchAttempts(argv, () => buildEngineLaunchArgv(engine, launchOptions)),
+      argv: launchAttempts(first.argv, () => buildEngineLaunchArgv(engine, launchOptions)),
       // Windows: the workspace to start in and the shell the pane becomes after the engine (lib/windows/engineStart.ts).
-      paneLaunch: windowsPaneLaunch(engine, { ...launchOptions, held: isWindowsHeldPane(argv) }),
+      paneLaunch: windowsPaneLaunch(engine, { ...launchOptions, held: isWindowsHeldPane(first.argv) }),
       // The SCM's environment last, after the harness context's, as at create and relaunch.
       // Windows: the variables the argv's `/usr/bin/env` prefix carries elsewhere, last (engineLaunchEnv).
       env: mergedLaunchEnv(mergedLaunchEnv(mergedLaunchEnv(Object.keys(built.overrides.env).length ? built.overrides.env : undefined, dshEnv),
