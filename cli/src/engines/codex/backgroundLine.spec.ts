@@ -50,18 +50,28 @@ describe('Codex 0.180.0, its turn over', () => {
     expect(none((rows, at) => { rows[at('stub-model default')] = `  ${LINE}` })).toBeUndefined()
   })
 
-  // Codex draws its own line dim, and an answer's words never are.
+  // Codex draws its own line dim and nothing else, as no answer's row is: code in one is drawn in colours, a comment grey or italic.
   it.each([
     ['the line itself', `  ${LINE}`],
     ['the line itself, its count in bold', `  \u001b[1m1\u001b[0m${LINE.slice(1)}`],
     ['a sentence with its words', '\u001b[2m• \u001b[0mThere is 1 background terminal running.'],
+    ['a comment in its code, dim and italic', `\u001b[2;3m  ${LINE}\u001b[0m`],
+    ['the line in grey', `  \u001b[38;5;244m${LINE}\u001b[39m`],
+    ['the line in a dim grey', `  \u001b[2;38;5;244m${LINE}\u001b[0m`],
+    ['dim words that go on', '\u001b[2m  1 background terminal running the tests\u001b[0m'],
   ])('says none from an answer whose last row is %s', (_what, row) => {
     expect(read(redrawn((rows, at) => { rows[at(LINE)] = row }))).toEqual(over())
   })
 
+  it.each(['', '…', ' ·', ' · /ps to v'])('reads its own line cut to `running%s`', (end) => {
+    expect(read(redrawn((rows, at) => { rows[at(LINE)] = `\u001b[2m  1 background terminal running${end}\u001b[0m` }))).toEqual(over(1))
+  })
+
   it('reads its own line in a capture with no styles', () => {
     expect(read(stripVTControlCharacters(WAITING)).background).toBe(1)
-    expect(read(stripVTControlCharacters(redrawn((rows, at) => { rows[at(LINE)] = '• There is 1 background terminal running.' }))).background).toBeUndefined()
+    for (const row of ['• There is 1 background terminal running.', '  1 background terminal running the tests']) {
+      expect(read(stripVTControlCharacters(redrawn((rows, at) => { rows[at(LINE)] = row }))).background).toBeUndefined()
+    }
   })
 
   // tmux writes a style once, and a row it runs on into holds none of its own.
