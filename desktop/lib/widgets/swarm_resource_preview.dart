@@ -22,6 +22,7 @@ import '../shared/widgets/fingerprint_text.dart';
 import '../state/account_devices.dart';
 import '../state/app_state.dart';
 import '../state/machine_devices.dart';
+import '../state/harness_activity.dart';
 import '../state/harness_sessions.dart';
 import '../state/harness_placement.dart';
 import '../state/swarm_navigation.dart';
@@ -706,7 +707,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         (pane) =>
             pane.machineId == selected.machineId && pane.agentId == agent.id,
       ),
-      working: machine.processingAgentIds.contains(agent.id),
+      activity: harnessActivity(app, selected.machineId!, agent.id),
       question: machine.blockedAgents[agent.id],
     );
   }

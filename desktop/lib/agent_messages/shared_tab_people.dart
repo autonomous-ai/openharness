@@ -6,6 +6,7 @@ import '../core/models.dart' show ConnectionStatus;
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/skeleton.dart';
 import '../state/app_state.dart';
+import '../state/harness_activity.dart';
 import '../widgets/desktop_chrome.dart';
 import 'shared_tab_dialogs.dart';
 import 'shared_tab_errors.dart';
@@ -58,6 +59,7 @@ class _SharedTabPeopleState extends State<SharedTabPeople> {
   bool _busy = false;
   late final _listenable = Listenable.merge([
     widget.app,
+    widget.app.agentUnread,
     widget.app.sharedTabs,
   ]);
 
@@ -421,8 +423,7 @@ class _SharedTabPeopleState extends State<SharedTabPeople> {
   }) {
     final shares = widget.app.sharedTabs;
     final machineState = widget.app.machineStates[h.machineId];
-    final working =
-        machineState?.processingAgentIds.contains(h.agentId) == true;
+    final activity = tabMemberActivity(widget.app, h.machineId, h.agentId);
     // Idle only when the machine is known and connected; otherwise no claim.
     final known =
         machineState != null &&
@@ -440,7 +441,7 @@ class _SharedTabPeopleState extends State<SharedTabPeople> {
     final details = [
       if (engine.isNotEmpty) engine,
       _machineName(h.machineId, mine: ownMachines.contains(h.machineId)),
-      if (working) 'working' else if (known) 'idle',
+      if (activity != HarnessActivity.idle || known) activity.name,
       if (repo.isNotEmpty) repo,
     ].join(' · ');
     final name = shortSharedText(h.name, 40);

@@ -86,10 +86,12 @@ HarnessActivity? harnessActivity(
   if (machine.blockedAgents.containsKey(agentId)) {
     return HarnessActivity.needsInput;
   }
+  // Another account's agents are told working or idle only.
+  final background = machine.belongsToOtherAccount ? null : agent.background;
   // `waits`: the engine holds the turn open for its commands alone. A count
   // without it beside a turn at work is a command that runs along.
   if (machine.processingAgentIds.contains(agentId) &&
-      agent.background?.waits != true) {
+      background?.waits != true) {
     return HarnessActivity.working;
   }
   if (machine.failedTurnAgents.contains(agentId)) return HarnessActivity.failed;
@@ -99,9 +101,28 @@ HarnessActivity? harnessActivity(
   if (machine.unknownActivityAgentIds.contains(agentId)) {
     return HarnessActivity.unknown;
   }
-  return agent.background == null
-      ? HarnessActivity.idle
-      : HarnessActivity.background;
+  return background == null ? HarnessActivity.idle : HarnessActivity.background;
+}
+
+/// [harnessActivity] for a tab's people and Tab Activity, whose one word is
+/// `working`, `background` or `idle`: a turn that waits on the person is still
+/// working there.
+HarnessActivity tabMemberActivity(
+  AppNotifier app,
+  String machineId,
+  String agentId,
+) {
+  final processing =
+      app.stateOf(machineId)?.processingAgentIds.contains(agentId) ?? false;
+  return switch (harnessActivity(app, machineId, agentId)) {
+    HarnessActivity.background => HarnessActivity.background,
+    // Its turn is over, though its engine may still hold it open.
+    HarnessActivity.failed ||
+    HarnessActivity.done ||
+    HarnessActivity.unknown => HarnessActivity.idle,
+    _ when processing => HarnessActivity.working,
+    _ => HarnessActivity.idle,
+  };
 }
 
 /// A viewer refers to its owner; showing the same harness twice adds no vote.
