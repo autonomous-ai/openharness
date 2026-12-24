@@ -148,6 +148,32 @@ void main() {
     });
   }
 
+  for (final (type, says) in [
+    ('user_message', 'content'),
+    ('turn_started', 'userMessage'),
+  ]) {
+    test('its line said again by a computer that had not watched, in a '
+        '$type: looked for', () async {
+      final rig = await atWork(answer: (_) => tail([(1, _text)]));
+      final sent = rig.app.sentMessages;
+      await push(rig, 'm', 'message_outcome', {
+        'messageId': sent.begin('m', 'a', _text),
+        'state': 'sent',
+      });
+      expect(sent.rows('m', 'a').single.text, _text);
+      await push(
+        rig,
+        'm',
+        type,
+        {'agentId': 'a', says: _text},
+        {'replay': true},
+      );
+      await settle();
+      expect(reads(rig), [('one', null)]);
+      isRead(rig);
+    });
+  }
+
   test(
     'sent while the terminals close at a sign-out: nothing of it is left',
     () async {

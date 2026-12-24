@@ -2280,6 +2280,36 @@ void main() {
       expect(app.rows, isEmpty);
     });
 
+    _run('a line said again may be an older one: it is looked for, and waits '
+        'on unless it is there', (app) {
+      final (box: _, :id) = queued(app);
+      void again(String text) =>
+          app.sent.lineHeard('m', 'a', text, replay: true);
+      app.after(1000);
+      again('fix the page');
+      expect(app.reads, isEmpty);
+      again('fix the footer');
+      waitsOn(app);
+      app.read([app.asked('fix the footer', const Duration(minutes: 5))]);
+      waitsOn(app);
+      expect(app.sent.rows('m', 'a').single.id, id);
+      again('fix the footer');
+      app.read([
+        app.asked('fix the footer', const Duration(minutes: 5)),
+        app.asked('fix the footer'),
+      ]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.reads, hasLength(2));
+    });
+
+    _run('a line said again gives nothing back: one just sent is not looked '
+        'for', (app) {
+      app.send('go on');
+      app.sent.lineHeard('m', 'a', 'go on', replay: true);
+      expect(app.reads, isEmpty);
+    });
+
     _run('the pane works for five minutes: it waits on, asked once in 30 s, '
         'then the look', (app) {
       queued(app);
