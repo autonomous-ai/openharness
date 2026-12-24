@@ -178,7 +178,7 @@ PhoneSummary phoneAgentSummary(
   String? limitLine,
 }) {
   if (machine.waitsForPerson(agent)) {
-    return (label: limitLine ?? 'Waiting for you', tone: PhoneTone.attention);
+    return (label: limitLine ?? 'Needs you', tone: PhoneTone.attention);
   }
   if (agent.namedState case final state?) {
     return (label: state, tone: PhoneTone.attention);

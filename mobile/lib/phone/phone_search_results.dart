@@ -758,7 +758,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
   ///
   /// ⚠️ **Idle says nothing (owner, 2026-09-30).** It is what a harness is when none of the words
   /// above apply — most of the list, most of the time — so `idle` stood on nearly every row and
-  /// said nothing any of them needed saying, while the words that DO ask for something (`asking`,
+  /// said nothing any of them needed saying, while the words that DO ask for something (`needs you`,
   /// `done`, `exited`) were lost among them. The row keeps its age (`1h`) in that place.
   ({String? word, Color color}) _stateOf(
     AgentEntry entry,
@@ -767,10 +767,9 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     required bool resuming,
   }) {
     if (resuming) return (word: 'resuming', color: tty.faint);
-    if (entry.isWaiting) return (word: 'asking', color: tty.yellow);
-    if (entry.agent.isStopped) {
-      return (word: openable ? 'paused' : 'stopped', color: tty.faint);
-    }
+    if (entry.isWaiting) return (word: 'needs you', color: tty.yellow);
+    // One word, resumable or not: the tap says which (#6169).
+    if (entry.agent.isStopped) return (word: 'stopped', color: tty.faint);
     if (!openable) return (word: 'exited', color: tty.red);
     final activity = phoneActivityOf(entry.machine, entry.agent);
     if (activity == PhoneActivity.working) {

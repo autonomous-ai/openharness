@@ -353,7 +353,7 @@ void main() {
 
       await frame(rig, background: count);
       await push(rig, 'm', 'commander_question', _question);
-      expect(summaryOf(rig).label, 'Waiting for you');
+      expect(summaryOf(rig).label, 'Needs you');
     });
   });
 
@@ -500,20 +500,20 @@ void main() {
       await close(tester, rig);
     });
 
-    testWidgets('says asking over background and over done', (tester) async {
+    testWidgets('says needs you over background and over done', (tester) async {
       setPhone(tester, largePhone);
       final rig = await signIn(tester);
       await row(tester, rig, background: {'count': 1});
       await openFind(tester, rig);
       await event(tester, rig, 'commander_question', _question);
-      expect(ends('work-m', 'asking'), findsOneWidget);
+      expect(ends('work-m', 'needs you'), findsOneWidget);
 
       rig.app.agentNotices.unread.mark((
         machineId: 'm',
         agentId: 'a',
       ), NoticeKind.done);
       await openFind(tester, rig);
-      expect(ends('work-m', 'asking'), findsOneWidget);
+      expect(ends('work-m', 'needs you'), findsOneWidget);
       await close(tester, rig);
     });
 
