@@ -14474,6 +14474,11 @@ class AppNotifier extends ChangeNotifier {
     final stop = machineStates[machineId]?._accountStops[agentId];
     stop?.isRead = true;
     final asked = _readQuestion(machineId, agentId) || stop != null;
+    // With the line down its question is not here, and its mark is what was read.
+    if (_toldQuestions[(machineId, agentId)] case final told?
+        when agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou) {
+      _noteQuestionTold(machineId, agentId, told.requestId, isRead: true);
+    }
     _forgetUnread(machineId, agentId);
     if (asked) notifyListeners();
   }
