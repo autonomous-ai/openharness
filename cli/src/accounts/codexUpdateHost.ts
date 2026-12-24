@@ -65,6 +65,8 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
       timer.unref()
       const code = await engine.ended
       clearTimeout(timer)
+      // Nothing of a group past its time is left to write beside what runs next, such as a put-back.
+      if (late) end('SIGKILL')
       return late ? 'timeout' : code === 0 ? 'done' : 'failed'
     },
     started: (pid) => answerOf('ps', ['-o', 'lstart=', '-p', String(pid)], process.env),

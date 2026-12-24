@@ -55,6 +55,17 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     expect(() => process.kill(sleeper, 0)).toThrow()
   })
 
+  it('leaves nothing of the group once it says timeout: a child that outlives the ask to end is ended too', async () => {
+    const child = join(root, 'child.pid')
+    // The child ignores SIGTERM; npm itself ends by it. A put-back after must not run beside the child.
+    script(join(prefix, 'bin', 'npm'), `sh -c 'trap "" TERM; sleep 30' & echo $! > '${child}.part' && mv '${child}.part' '${child}'; wait`)
+    const ran = host().run(join(prefix, 'bin', 'npm'), [], {}, 3_000, async () => {})
+    await vi.waitFor(() => { expect(existsSync(child)).toBe(true) }, { timeout: 3_000 })
+    expect(await ran).toBe('timeout')
+    const left = Number(readFileSync(child, 'utf8'))
+    await vi.waitFor(() => { expect(() => process.kill(left, 0)).toThrow() }, { timeout: 1_000 })
+  })
+
   it('reads a process\'s start time while it runs, and none once it is gone', async () => {
     const deps = host()
     expect(await deps.started(process.pid)).toMatch(/\d\d:\d\d:\d\d/)
