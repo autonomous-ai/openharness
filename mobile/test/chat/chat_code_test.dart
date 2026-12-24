@@ -180,6 +180,43 @@ void main() {
         await chat.close();
       });
 
+      testWidgets('the code stands right under the head, wrapped or not', (
+        tester,
+      ) async {
+        final chat = await open(tester, _fenced(_long, 'dart'));
+        // As high as the head, for the finger: its room is over the code already.
+        final head = find.ancestor(
+          of: _wrap,
+          matching: find.byType(InkResponse),
+        );
+        double gap() =>
+            tester.getRect(_code(_long)).top - tester.getRect(head).bottom;
+        expect(_wrapped(tester, _long), [false]);
+        expect(gap(), 0);
+        await _tap(tester, _wrap);
+        expect(_wrapped(tester, _long), [true]);
+        expect(gap(), 0);
+        await chat.close();
+      });
+
+      testWidgets('the wrap mark is stronger while its block is wrapped', (
+        tester,
+      ) async {
+        // Too short to break: the mark alone tells that the tap did something.
+        final block = _fenced('short');
+        final chat = await open(tester, '$block\n\nAnd:\n\n$block');
+        List<Color?> marks() => [
+          for (final mark in tester.widgetList<Icon>(_wrap)) mark.color,
+        ];
+        final off = AppPalette.textSecondary, on = AppPalette.textPrimary;
+        expect(marks(), [off, off]);
+        await _tap(tester, _wrap.first);
+        expect(marks(), [on, off]);
+        await _tap(tester, _wrap.first);
+        expect(marks(), [off, off]);
+        await chat.close();
+      });
+
       testWidgets('two equal blocks: one wraps, the other does not, also as '
           'the answer grows', (tester) async {
         final block = _fenced(_long);
