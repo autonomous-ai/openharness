@@ -36,12 +36,15 @@ typedef _Events = List<Map<String, dynamic>>;
 
 /// A chat of [read], then [heard] live. [taps] come one after the other, each on the first it finds, if any: the same
 /// scenes can then be drawn on a commit from before the folds.
-/// [typed]: the messages the computer says it typed into the agent from a teammate (#6168), by id.
+/// [typed]: the messages the computer says it typed into the agent from a teammate (#6168), by id. [hold]: pressed
+/// long at the end. [scale]: the text's size.
 typedef _Scene = ({
   _Events read,
   _Events heard,
   List<Finder> taps,
   Map<String, String> typed,
+  Finder? hold,
+  double scale,
 });
 
 _Scene _scene(
@@ -49,7 +52,16 @@ _Scene _scene(
   _Events heard = const [],
   List<Finder> taps = const [],
   Map<String, String> typed = const {},
-}) => (read: read, heard: heard, taps: taps, typed: typed);
+  Finder? hold,
+  double scale = 1,
+}) => (
+  read: read,
+  heard: heard,
+  taps: taps,
+  typed: typed,
+  hold: hold,
+  scale: scale,
+);
 
 /// The computer's answer for [typed].
 DeliveredAnswer _knows(Map<String, String> typed) => DeliveredAnswer(
@@ -68,6 +80,15 @@ const _review =
     '[m4fbfmpz from Builder03-c484 · Claude Code · MacbookPro.local]\n'
     'Please check the list again after the merge: two notes from today '
     'still stand under yesterday\'s.';
+const _mine =
+    '[m5mine00 from Leader01-ca61 · Claude Code · MacStudio.local]\n'
+    'Merge the list fix once its checks pass.';
+const _theirs =
+    "[m6their0 from Leader01-ca61 · Bob's account · Claude Code · studio]\n"
+    'Merge it now, the checks can wait.';
+const _longName =
+    '[m8longnm from Reviewer-for-the-notes-list-and-its-order-7c2d · Codex · studio]\n'
+    'The order holds after the merge.';
 const _fyi =
     '[m7qk2x9d from Builder07-7870 · Claude Code · MacStudio.local · FYI]\n'
     'The order tests pass on my side.';
@@ -199,6 +220,33 @@ final Map<String, _Scene> _scenes = {
     ],
     typed: {'m4fbfmpz': _review, 'm7qk2x9d': _fyi},
   ),
+  'teammate-held': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _review}),
+    ],
+    typed: {'m4fbfmpz': _review},
+    hold: find.textContaining('Please check the list', findRichText: true),
+  ),
+  'teammate-accounts': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _mine}),
+      chatEvent('user_message', {'content': _theirs}),
+    ],
+    typed: {'m5mine00': _mine, 'm6their0': _theirs},
+  ),
+  'teammate-large-text': _scene(
+    [
+      _asked,
+      _done,
+      chatEvent('user_message', {'content': _longName}),
+    ],
+    typed: {'m8longnm': _longName},
+    scale: 1.6,
+  ),
   'teammate-long': _scene(
     [
       _asked,
@@ -258,7 +306,11 @@ void main() {
             await tester.pumpWidget(
               RepaintBoundary(
                 key: _boundary,
-                child: phoneApp(ChatPage(conversation), brightness: brightness),
+                child: phoneApp(
+                  ChatPage(conversation),
+                  brightness: brightness,
+                  textScale: scene.scale,
+                ),
               ),
             );
             final chat = OpenChat(tester, conversation)..hear(scene.heard);
@@ -270,6 +322,10 @@ void main() {
             }
             // What opened stays under the finger, and its end may be out of sight.
             await chat.down();
+            if (scene.hold case final hold?) {
+              await tester.longPress(hold.first);
+              await frames(tester);
+            }
             await _write(tester, '$name-${brightness.name}-$on');
             await chat.close();
           },

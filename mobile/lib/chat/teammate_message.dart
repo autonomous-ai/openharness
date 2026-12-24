@@ -5,25 +5,16 @@ import 'package:harness_mobile/e2ee/primitives.dart' show sha256;
 /// A teammate's message in an agent's chat (#6168): Harness typed it into the agent from another harness of its tab. The
 /// row stays the agent's user row, its text whole; this says whose it is and which of its words are the message's.
 class Teammate {
-  const Teammate({
-    required this.name,
-    required this.about,
-    required this.fyi,
-    required this.words,
-    this.account,
-  });
+  const Teammate({required this.sender, required this.words, this.account});
+
+  /// The sender, as its tab names it: `Builder03-c484`.
+  final String sender;
+
+  /// [sender] without the end of its id (`Builder03`): how the chat names it, unless another sender in it is named so too.
+  String get name => sender.replaceFirst(RegExp(r'-[0-9a-f]{4}$'), '');
 
   /// The sender's account where it is another's, as its head says it right after the sender: `Bob's account`.
   final String? account;
-
-  /// The sender, as its tab names it, without the start of its id (`Builder03-c484` is Builder03).
-  final String name;
-
-  /// The rest of its head: its engine, its computer, its tab and account where the head says them.
-  final String about;
-
-  /// It only informs.
-  final bool fyi;
 
   /// The message's words, under its head: what the bubble shows and Copy gives.
   final String words;
@@ -158,17 +149,16 @@ Teammate? teammateOf(
 Teammate? _teammate(Delivered named, String words) {
   final shown = words.trim();
   if (shown.isEmpty) return null;
-  final about = _head
-      .firstMatch(named.head)!
-      .group(2)!
-      .split(' · ')
-      .skip(1)
-      .toList();
-  if (about.isNotEmpty && about.last == 'FYI') about.removeLast();
+  // Right after the sender, another account's head says whose it is (cli messages/model.ts `header`). A name may hold
+  // the separator itself, so all of it up to the last `'s account` stands: never less than the account.
+  final after = named.head.indexOf(' from ${named.from} · ');
+  final rest = after < 0
+      ? ''
+      : named.head.substring(after + ' from ${named.from} · '.length);
+  final end = rest.lastIndexOf("'s account");
   return Teammate(
-    name: named.from.replaceFirst(RegExp(r'-[0-9a-f]{4}$'), ''),
-    about: about.join(' · '),
-    fyi: named.fyi,
+    sender: named.from,
+    account: end < 0 ? null : rest.substring(0, end + "'s account".length),
     words: shown,
   );
 }

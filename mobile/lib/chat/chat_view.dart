@@ -22,7 +22,6 @@ import 'chat_code.dart';
 import 'chat_place.dart';
 import 'chat_run.dart';
 import 'chat_transcript.dart';
-import 'teammate_message.dart';
 
 /// An agent's conversation as chat: what was asked on the right, the agent's answers in Markdown,
 /// one line for the tools it ran between them, and the dialog it is waiting on as buttons.
@@ -110,6 +109,21 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   void _noTap() {
     _touch = null;
     _longPress?.cancel();
+  }
+
+  // Opened anew, it asks again whose the rows are that got no answer (#6168).
+  @override
+  void initState() {
+    super.initState();
+    widget.conversation.askWhoseAgain();
+  }
+
+  @override
+  void didUpdateWidget(ChatTranscriptView old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.conversation, widget.conversation)) {
+      widget.conversation.askWhoseAgain();
+    }
   }
 
   @override
@@ -343,7 +357,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                         ) =>
                           _TeammateBubble(
                             key: key,
-                            teammate: teammate,
+                            line: row.teammateLine,
+                            words: teammate.words,
                             open: row.open,
                             under: under,
                             onFold: () => fold(row),
@@ -526,11 +541,15 @@ const _bubbleCorner = BorderRadius.all(Radius.circular(18));
 class _FoldingText extends StatelessWidget {
   const _FoldingText({
     required this.text,
+    this.whose,
     required this.open,
     required this.onFold,
   });
 
   final String text;
+
+  /// Whose words they are, heard before them as one item; `Show more` stays a button of its own (#6168).
+  final String? whose;
   final bool open;
   final VoidCallback onFold;
 
@@ -541,6 +560,13 @@ class _FoldingText extends StatelessWidget {
 
   /// [SelectableText] breaks its lines this much before its edge: its caret, and the gap to it.
   static const _caretRoom = 3.0;
+
+  Widget _heardWith(Widget words) => switch (whose) {
+    final whose? => MergeSemantics(
+      child: Semantics(label: whose, child: words),
+    ),
+    null => words,
+  };
 
   bool _isLong(BuildContext context, TextStyle style, double width) {
     if (text.length > _surelyLong) return true;
@@ -576,12 +602,14 @@ class _FoldingText extends StatelessWidget {
               padding: long
                   ? _bubblePadding.copyWith(bottom: 0)
                   : _bubblePadding,
-              child: SelectableText(
-                text,
-                style: style,
-                maxLines: long && !open ? _folded : null,
-                // A finger on it moves the chat, never the words in it.
-                scrollPhysics: const NeverScrollableScrollPhysics(),
+              child: _heardWith(
+                SelectableText(
+                  text,
+                  style: style,
+                  maxLines: long && !open ? _folded : null,
+                  // A finger on it moves the chat, never the words in it.
+                  scrollPhysics: const NeverScrollableScrollPhysics(),
+                ),
               ),
             ),
             if (long)
@@ -649,13 +677,16 @@ class _UserBubble extends StatelessWidget {
 class _TeammateBubble extends StatelessWidget {
   const _TeammateBubble({
     super.key,
-    required this.teammate,
+    required this.line,
+    required this.words,
     required this.open,
     required this.under,
     required this.onFold,
   });
 
-  final Teammate teammate;
+  /// Whose it is: the sender's name, and its account where it is another's.
+  final String line;
+  final String words;
   final bool open;
 
   /// The room to what comes next.
@@ -665,35 +696,37 @@ class _TeammateBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: EdgeInsets.only(top: AppSpace.l, bottom: under, right: 48),
-    child: MergeSemantics(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: EdgeInsets.only(
-              left: _bubblePadding.left,
-              bottom: AppSpace.xs,
-            ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(
+            left: _bubblePadding.left,
+            bottom: AppSpace.xs,
+          ),
+          // Heard with the words, as one item ([_FoldingText.whose]).
+          child: ExcludeSemantics(
             child: Text(
-              teammate.name,
+              line,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppType.caption(color: AppPalette.textSecondary),
             ),
           ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: AppSurface.recess,
-              borderRadius: _bubbleCorner,
-            ),
-            child: _FoldingText(
-              text: teammate.words,
-              open: open,
-              onFold: onFold,
-            ),
+        ),
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: AppSurface.recess,
+            borderRadius: _bubbleCorner,
           ),
-        ],
-      ),
+          child: _FoldingText(
+            text: words,
+            whose: line,
+            open: open,
+            onFold: onFold,
+          ),
+        ),
+      ],
     ),
   );
 }

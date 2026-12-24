@@ -58,6 +58,10 @@ class ChatItem extends ChatRow {
   /// the person's own, and until the computer has said.
   Teammate? teammate;
 
+  /// What stands over [teammate]'s bubble: its name, whole where another sender in the chat is named so too, and its
+  /// account where it is another's.
+  String teammateLine = '';
+
   /// The id of a head in a person's row, to ask the computer of.
   late final String? headId = role == ChatRole.user ? headIdOf(text) : null;
 
@@ -171,6 +175,18 @@ class ChatConversation extends ChangeNotifier {
   final Set<String> _others = {};
   bool _whoseAsking = false;
 
+  /// Ids an ask got no answer for (a timeout, a lost line): asked again by [askWhoseAgain] alone.
+  final Set<String> _whoseUnanswered = {};
+
+  /// Asks again what got no answer: once the computer is in reach again, the chat is opened anew or its page read
+  /// again, never at each change.
+  void askWhoseAgain() {
+    if (_whoseUnanswered.isEmpty) return;
+    _whoseAsked.removeAll(_whoseUnanswered);
+    _whoseUnanswered.clear();
+    _askWhose();
+  }
+
   /// Asks [delivered] of the heads' ids not asked yet, [deliveredIds] at most an ask and one ask at a time; its answer
   /// settles whose those rows are, and asks for the rest.
   void _askWhose() {
@@ -190,9 +206,10 @@ class ChatConversation extends ChangeNotifier {
           .then((answer) {
             _named.addAll(answer.named);
             _others.addAll(answer.others);
+            if (!answer.answered) _whoseUnanswered.addAll(ids);
           })
-          // It says why itself (AppNotifier.deliveredIn): the rows stay the person's.
-          .catchError((Object _) {})
+          // It says why itself (AppNotifier.deliveredIn): the rows stay the person's until it is asked again.
+          .catchError((Object _) => _whoseUnanswered.addAll(ids))
           .whenComplete(() {
             _whoseAsking = false;
             _changed();
@@ -214,6 +231,19 @@ class ChatConversation extends ChangeNotifier {
       if (item._settledFirst == first) continue;
       item._settledFirst = first;
       item.teammate = teammateOf(item.text, firstWithId: first, answer: answer);
+    }
+    // Two senders named alike but for their id's end are named whole (Builder03-c484, Builder03-1a2b).
+    final senders = <String, Set<String>>{};
+    for (final teammate in items.map((item) => item.teammate).nonNulls) {
+      (senders[teammate.name] ??= {}).add(teammate.sender);
+    }
+    for (final item in items) {
+      final teammate = item.teammate;
+      if (teammate == null) continue;
+      final name = senders[teammate.name]!.length > 1
+          ? teammate.sender
+          : teammate.name;
+      item.teammateLine = [name, ?teammate.account].join(' · ');
     }
   }
 
@@ -338,7 +368,12 @@ class ChatConversation extends ChangeNotifier {
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
   /// reading further up: the older pages stay where the page joins onto them, and all of the chat does when it fails,
   /// which is all that gives false.
-  Future<bool> readAgain() => _again ??= _reads = _reads.then<bool>((_) async {
+  Future<bool> readAgain() {
+    askWhoseAgain();
+    return _readAgain();
+  }
+
+  Future<bool> _readAgain() => _again ??= _reads = _reads.then<bool>((_) async {
     _again = null;
     return load != ChatLoad.loaded || await readNewest(again: true);
   });
@@ -932,8 +967,12 @@ class ChatConversations {
   }
 
   /// [machineId] was out of hearing.
-  /// [machineId]'s line is up again (#6168).
-  void inHearing(String machineId) {}
+  /// [machineId]'s line is up again: what its chats asked of it and got no answer for is asked again (#6168).
+  void inHearing(String machineId) {
+    for (final MapEntry(:key, value: conversation) in _open.entries) {
+      if (key.startsWith('$machineId\u0000')) conversation.askWhoseAgain();
+    }
+  }
 
   void outOfHearing(String machineId) {
     for (final MapEntry(:key, value: conversation) in _open.entries) {

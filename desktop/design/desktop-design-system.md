@@ -722,10 +722,14 @@ message Harness typed into the agent from a teammate stands on the left, in the
 person's bubble's ground and corners, with 48 points free on its right; the
 right side is the person's alone. Over it, aligned with its words, the sender's
 name as its tab names it (`Builder03`), in the meta size and the secondary
-color, one line. Its head line is gone: no id, engine or computer. One that only
-informs looks the same; two in one turn are two, each with its name. It folds as
-a long message of the person's does, and Select all, then Copy, gives its words
-without the head. A screen reader hears the name, then the words, as one item.
+color, one line, cut at its end. Two senders named alike but for their id's end
+are named whole (`Builder03-c484`). A sender of another account says so after
+its name, as its head does: `Leader01 · Bob's account`. Its head line is gone:
+no id, engine or computer. One that only informs looks the same; two in one turn
+are two, each with its name. It folds as a long message of the person's does,
+and a long press gives Copy and Select all of its words without the head. A
+screen reader hears the name line, then the words, as one item, and `Show more`
+as a button of its own.
 Only the computer's word makes a row one: the row's text must be what it typed
 under that id into this agent. The same head typed by anybody, a computer that
 can't say (an older one) and a guest's view leave the row the person's, head and

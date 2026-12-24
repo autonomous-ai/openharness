@@ -9322,7 +9322,8 @@ class AppNotifier extends ChangeNotifier {
         _ => 'error',
       };
       appLog.warn('messages', 'delivered ask: $kind');
-      return const DeliveredAnswer();
+      // An older computer's no, or one not the owner's, is its answer; anything else is none, to be asked again.
+      return DeliveredAnswer(answered: kind == 'old' || kind == 'not owner');
     }
   }
 
@@ -10618,6 +10619,7 @@ class AppNotifier extends ChangeNotifier {
     // A new line too, not only a lost one ([_clearMachineActivity]): a redial never says the old one was lost
     // ([WsConn.forceReconnect]).
     if (isNewLine || !online) chatConversations.outOfHearing(machineId);
+    if (isNewLine && online) chatConversations.inHearing(machineId);
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
     // machine going to sleep starts the fast reads again, before its own poll below starts.
     if (!online && wasOnline != false) {
