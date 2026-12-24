@@ -907,6 +907,9 @@ function permissionTitle(lines: string[], start: number): string {
 /** How many lines may hang under one choice: a folder of about 400 letters at a phone's 43 columns (#6172). As far as
  *  `inRow` looks, and well within the lines `wrapsAbove` looks over. */
 const ROW_WRAPS = 12
+/** Past this many, only a line of key hints under the rows is a footer: a list's long item reaches it too, and an
+ *  answer's next sentence may name a key (`Press Esc to stop me`). */
+const LONG_ROW = 3
 
 /**
  * The permission prompt on screen, with the index of its first row so the caller can rank it against the
@@ -932,11 +935,13 @@ export function parsePermissionPane(lines: string[], raw: string[] = lines, engi
   const at: number[] = []
   let start = -1
   let under = 0
+  let long = false
   let indent = Infinity
   for (let i = end; i >= 0 && at.length < 12; i--) {
     const row = parseRow(lines[i])
     if (!row || wrapsAbove(lines, i)) {
       if (!lines[i].trim() || ++under > ROW_WRAPS) break
+      long ||= under > LONG_ROW
       indent = Math.min(indent, cells(/^\s*/.exec(lines[i])![0]))
       continue
     }
@@ -955,7 +960,7 @@ export function parsePermissionPane(lines: string[], raw: string[] = lines, engi
 
   let hinted = false
   for (let i = end + 1; i < lines.length && i - end <= 4; i++) {
-    if (PERMISSION_FOOTER_RE.test(lines[i])) { hinted = true; break }
+    if (PERMISSION_FOOTER_RE.test(lines[i]) && (!long || HINT_START_RE.test(lines[i]))) { hinted = true; break }
   }
   if (!hinted) return null
 
@@ -979,7 +984,7 @@ function permissionDialog(lines: string[], start: number, end: number): string {
 /** Whether line `i` is a row's or its wrap's: its words are a label's (a folder named `enter to confirm`), never a footer. */
 function inRow(lines: string[], i: number): boolean {
   for (let j = i; j >= 0 && i - j <= 12 && lines[j].trim(); j--) {
-    if (parseRow(lines[j])) return j === i || cells(/^\s*/.exec(lines[i])![0]) >= labelColumn(lines[j])
+    if (parseRow(lines[j]) && !wrapsAbove(lines, j)) return j === i || cells(/^\s*/.exec(lines[i])![0]) >= labelColumn(lines[j])
   }
   return false
 }
