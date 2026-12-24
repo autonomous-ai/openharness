@@ -44,6 +44,10 @@ final _cut = {
   'question-codex',
   // A field under its last row.
   'mcp-elicitation-form-2.1.351-60x20',
+  // 2.1.358's text field while empty, captured ahead of its reader.
+  'mcp-elicitation-form-text-2.1.358-40x24',
+  'mcp-elicitation-form-text-2.1.358-80x24',
+  'mcp-elicitation-form-text-required-2.1.358-80x24',
 };
 
 /// Those cut above their question: nothing to show, today as before.
@@ -132,8 +136,9 @@ void main() {
         }
       }
     }
-    // The 125 read before it was asked whether they are whole, and #6124's two of Codex's approval under a live line.
-    expect(read, hasLength(127));
+    // The 125 read before it was asked whether they are whole, #6124's two of Codex's approval under a live line, and
+    // eleven of 2.1.358's MCP forms, captured ahead of their reader.
+    expect(read, hasLength(138));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.

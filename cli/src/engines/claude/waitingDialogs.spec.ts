@@ -44,6 +44,8 @@ const dir = new URL('./__fixtures__/', import.meta.url)
 const own = (name: string) => readFileSync(new URL(name, dir), 'utf8')
 const plain = (line: string) => stripVTControlCharacters(line).replace(/ /g, ' ')
 const prefixes = [...new Set(SCREENS.map(([file]) => file.replace(/-2\.1\.\d+-.*$/, '-')))]
+/** 2.1.358's MCP forms and URLs, captured ahead of their reader (__fixtures__/README.md): three are not read today. */
+const AHEAD = /^mcp-elicitation-.*-2\.1\.358-/
 
 const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold) => {
   expect(screen.inspect(capture)).toMatchObject({
@@ -54,7 +56,7 @@ const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold)
 describe('the screens Claude Code waits on the person at', () => {
   it('reads every capture of these screens here', () => {
     expect(SCREENS.map(([file]) => file).sort())
-      .toEqual(readdirSync(dir).filter(name => prefixes.some(prefix => name.startsWith(prefix))).sort())
+      .toEqual(readdirSync(dir).filter(name => prefixes.some(prefix => name.startsWith(prefix)) && !AHEAD.test(name)).sort())
   })
 
   it.each(SCREENS)('reads %s as the %s dialog, held, and no question', (file, dialog, hold) => {
