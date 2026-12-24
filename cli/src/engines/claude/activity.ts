@@ -20,6 +20,8 @@ const DONE = /^\S \p{L}+ for \d+[dhms](?: \d+[dhms])*(?: ·|$)/u
  * name with a path in it and a row that wraps, and takes an answer's list for a spinner.
  */
 export function backgroundCommands(capture: string): number {
+  // Most idle screens name neither, and are not taken apart for it.
+  if (!/\d (?:shell|monitor)/.test(capture)) return 0
   const { lines } = screenLines(capture)
   const bottom = claudeBoxBottom(lines)
   if (bottom < 0) return 0
