@@ -342,8 +342,8 @@ class SentMessages extends ChangeNotifier {
   )
   readEnd;
 
-  /// Reads the agent's chat again: done when it has what the conversation has, or can't be read.
-  final Future<void> Function(String machineId, String agentId) lineRead;
+  /// Reads the agent's chat again: true once it has what the conversation has, or none is open.
+  final Future<bool> Function(String machineId, String agentId) lineRead;
 
   /// Asks the computer whether the agent's screen is at rest; null when it can't tell.
   final Future<bool?> Function(String machineId, String agentId) paneRests;
@@ -1118,12 +1118,18 @@ class SentMessages extends ChangeNotifier {
       }
       _changed(agent);
       if (read.isEmpty) continue;
+      var shown = false;
       try {
-        await lineRead(machineId, agentId);
+        shown = await lineRead(machineId, agentId);
       } catch (_) {
-        // The chat has it at its next read.
+        // As not read.
       }
       if (!identical(_agents[agent.key], agent)) return;
+      if (!shown) {
+        // Their rows stay, or nothing would show them, and the next look tries again. At rest no other is to come.
+        if (agent.rests && agent.count == null) _count(agent, ended: false);
+        continue;
+      }
       for (final message in read) {
         // Not one refused meanwhile.
         if (message.open) _read(agent, message);

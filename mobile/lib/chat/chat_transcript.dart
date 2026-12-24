@@ -164,7 +164,7 @@ class ChatConversation extends ChangeNotifier {
 
   /// The reads of [open], [loadOlder] and [readAgain], one after another, and the one of [readAgain] not begun yet.
   Future<void> _reads = Future.value();
-  Future<void>? _again;
+  Future<bool>? _again;
 
   /// Moves on at each [forget] and each read of the newest page: a read that went out before it lands nowhere.
   int _generation = 0;
@@ -176,16 +176,18 @@ class ChatConversation extends ChangeNotifier {
   }
 
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
-  /// reading further up: the older pages stay where the page joins onto them, and all of the chat does when it fails.
-  Future<void> readAgain() => _again ??= _reads = _reads.then((_) async {
+  /// reading further up: the older pages stay where the page joins onto them, and all of the chat does when it fails,
+  /// which is all that gives false.
+  Future<bool> readAgain() => _again ??= _reads = _reads.then<bool>((_) async {
     _again = null;
-    if (load == ChatLoad.loaded) await readNewest(again: true);
+    return load != ChatLoad.loaded || await readNewest(again: true);
   });
 
   /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
   /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
   /// and knows only the cursors it handed out. A row that is the same message stays the row it was ([_keepRows]).
-  Future<void> readNewest({bool again = false}) async {
+  /// Gives false when it can't be read.
+  Future<bool> readNewest({bool again = false}) async {
     final generation = ++_generation;
     // A page before an older cursor lands nowhere: this one brings its own.
     loadingOlder = false;
@@ -196,10 +198,11 @@ class ChatConversation extends ChangeNotifier {
     final told = before.where((row) => row._heard).toSet();
     final newest = before.lastOrNull;
     final over = newest?.toolOver ?? false;
+    var failed = false;
     _changed();
     try {
       final page = await read(null);
-      if (_disposed || generation != _generation) return;
+      if (_disposed || generation != _generation) return true;
       items.clear();
       for (final event in page.events) {
         _apply(event['type'], event['payload'], live: false);
@@ -233,7 +236,8 @@ class ChatConversation extends ChangeNotifier {
         }
       }
     } catch (error) {
-      if (_disposed || generation != _generation) return;
+      if (_disposed || generation != _generation) return true;
+      failed = true;
       _held = null;
       if (!again) {
         load = error is ChatUnavailable
@@ -244,6 +248,7 @@ class ChatConversation extends ChangeNotifier {
     }
     _trim();
     _changed();
+    return !failed;
   }
 
   /// Puts each of [before] that was read again back in its place, so that the chat knows the row somebody is reading.
@@ -679,14 +684,15 @@ class ChatConversations {
     return conversation;
   }
 
-  /// Reads the newest page of [agentId]'s loaded chats once more: done when they have it, or their read failed.
-  Future<void> readAgain(String machineId, String agentId) async {
+  /// Reads the newest page of [agentId]'s loaded chats once more. Gives false when one can't be read.
+  Future<bool> readAgain(String machineId, String agentId) async {
     final agent = _key(machineId, agentId, '');
-    await Future.wait([
+    final read = await Future.wait([
       for (final MapEntry(:key, value: conversation) in _open.entries)
         // An agent with no session yet has nothing to read.
         if (key.startsWith(agent) && key != agent) conversation.readAgain(),
     ]);
+    return !read.contains(false);
   }
 
   /// Whether [agentId]'s chat shows it at work ([ChatConversation.working]), or would once it is opened.
