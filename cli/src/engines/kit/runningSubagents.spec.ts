@@ -85,6 +85,18 @@ describe('which subagents run, by id', () => {
     expect(agents.size).toBe(0)
   })
 
+  // Under load a prompt's hook lands after the start of a subagent its own turn began.
+  it('a prompt clears no subagent started after it ran, and every one started before it', () => {
+    const agents = running()
+    agents.start('before', 5)
+    agents.start('after', 20)
+    agents.start(undefined, undefined)
+    agents.prompt(10)
+    expect(agents.size).toBe(1)
+    agents.stop('after', 30)
+    expect(agents.size).toBe(0)
+  })
+
   it('a prompt clears what runs until the session sends a list, and nothing after', () => {
     const agents = running()
     agents.start('a', 10)
