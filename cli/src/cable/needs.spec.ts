@@ -765,6 +765,19 @@ describe('a dialog in a pane (#5479)', () => {
     expect(row().id).not.toMatch(QUOTA_ROW_ID)
   })
 
+  // A cut question is told as a dialog to answer on the computer, and its words come on the same request once it is read
+  // whole (#6154): the row says them from then on, under its id, time and ring.
+  it('the words of the question it was come on its request: the row says them, its id, time and ring kept', () => {
+    const { needs, row, advance } = plugged()
+    needs.pane('a1', 'q_1', LINE, 'dialog')
+    const told = row()
+    advance(5_000)
+    expect(needs.pane('a1', 'q_1', 'Which fruit?', 'question')).toBe('same')
+    expect(row()).toEqual({ ...told, text: 'Which fruit?' })
+    expect(needs.pane('a1', 'q_1', 'Which fruit now?', 'question')).toBe('same')
+    expect(row().text).toBe('Which fruit?')
+  })
+
   it('rings only past the settle', () => {
     const { needs, advance } = desk()
     expect(needs.pane('a1', 'd_1', LINE, 'dialog')).toBe('quiet')
