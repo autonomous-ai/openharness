@@ -258,8 +258,9 @@ interface UnderWay {
   first?: true
   /** Whether no Stop came since its write began: past one it is never typed, nor its Enter pressed (core/leftInBox.ts). */
   going: () => boolean
-  /** Its last try at the pane, still running or ended. None yet, or one that typed nothing: the message only waits. */
-  paste?: Promise<boolean | TerminalActionResult>
+  /** Its last try at the pane, still running or ended: its paste, or a look that may press the Enter held back
+   *  ([finishTyped]). None yet, or one that typed nothing: the message only waits. Null: it left the box, unseen how. */
+  paste?: Promise<boolean | TerminalActionResult | null>
 }
 
 /** Burst profiling found discarded splice results on every consumed ticket. Preserve order without that allocation. */
@@ -766,7 +767,7 @@ export class SessionInputController {
     state.retries = 0
     state.observes = 0
     state.ambiguousDispatch = false
-    this.pasted(state, undefined)
+    this.pasted(state, undefined, false)
     state.adopted = true
     this.deps.onWaitChanged?.(id)
     this.armSubmitCheck(id, session, state)
@@ -849,10 +850,17 @@ export class SessionInputController {
     const refused = (): boolean => this.deps.moveGate?.refused(session.agentId) === true
     const first: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
     const end = await this.whileLeft<LeftEnd>(state, first, (answer) => answer.end === 'waits' ? answer.reason : null,
-      () => { looking?.(); return left.look(session.agentId) },
+      () => {
+        looking?.()
+        const look = left.look(session.agentId)
+        // A stop meanwhile is told how it ended, as of a paste.
+        state.underWay!.paste = look.then((answer) => answer.end === 'sent' ? answer.result : answer.end === 'gone' ? null : delivery, () => null)
+        return look
+      },
       () => current() && !refused() && state.typedHeld === token, onChange((open) => waits(messageStillWaitsText(session.engine, open))))
     const stopped = state.typedHeld !== token
     state.typedHeld = undefined
+    if (this.stopping) return null
     if (end.end === 'sent') return end.result
     const settle = (outcome: MessageOutcome, as: SessionInputDelivery['state'], reason: string, text?: string): null => {
       receipt?.(outcome, text)
@@ -956,7 +964,7 @@ export class SessionInputController {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     let deadline = now() + LEASE_WAIT_MS
-    const attempt = (): Promise<boolean | TerminalActionResult> => { state.attempt = {}; return state.underWay!.paste = paste() }
+    const attempt = (): Promise<boolean | TerminalActionResult> => { state.attempt = {}; const tried = paste(); state.underWay!.paste = tried; return tried }
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
@@ -1478,7 +1486,7 @@ export class SessionInputController {
     try {
       const capture = await this.deps.capture(session.agentId)
       if (!capture || !cursorComposerEchoes(capture, userMessage)) return
-      await this.deps.sendKey(session.agentId, 'C-u')
+      await this.key(session.agentId, 'C-u')
       console.log(`[inject] ${sid(sessionId)} cleared the echoed prompt from the Cursor composer`)
     } catch {
       /* best-effort cosmetics — never let this break the turn */
@@ -1641,7 +1649,12 @@ export class SessionInputController {
     if (this.stopping) throw new StopUnsure()
     const policy = this.deps.submission.policy(session.engine)
     const stop = policy?.stop
-    if (!policy || !stop) return this.deps.sendKey(session.agentId, 'C-c')
+    const press = async (key: string): Promise<boolean | TerminalActionResult> => {
+      const result = await this.key(session.agentId, key)
+      if (this.stopping && !keyWentIn(result)) throw new StopUnsure()
+      return result
+    }
+    if (!policy || !stop) return press('C-c')
     if (state.stopping) {
       // Not stopped by the first, so not by this one, in its words: said once, by the first where it tells the person.
       const firstTells = state.stoppingTells === true
@@ -1660,7 +1673,7 @@ export class SessionInputController {
         return terminalActionNotStarted('nothing goes on')
       }
       // Nothing waits between the last read and the key: what it read is what the key meets.
-      const result = await this.deps.sendKey(session.agentId, key)
+      const result = await press(key)
       if (!keyWentIn(result)) return result
       const after = await this.stopShown(session, stop, holdEnd + STOP_HOLD_SPARE_MS)
       // Ctrl-C put the waiting message back in the box: the person's, which no command is typed behind.
@@ -1693,7 +1706,7 @@ export class SessionInputController {
     const goesOn = (screen: ScreenReading) => stopGoesOn(stop, screen)
     let screen = await read()
     if (screen.messageHold && stop.closes.includes(screen.messageHold)) {
-      const closed = await this.deps.sendKey(session.agentId, stop.key)
+      const closed = await this.key(session.agentId, stop.key)
       if (closed === false || (typeof closed !== 'boolean' && closed.dispatch !== 'executed')) throw new StopUnsure()
       for (let reads = 1; ; reads++) {
         screen = await read()
@@ -1791,6 +1804,12 @@ export class SessionInputController {
     if (!screen || !stopGoesOn(stop, screen) || screen.pane.draft || this.deps.left?.has(session.agentId)) return
     if (state.sends !== sends || this.states.get(sessionId) !== state) return
     this.deps.restop(sessionId)
+  }
+
+  /** Presses [key] in [agentId]'s pane, unless [allowed] says no more by the time the pane takes it. It may wait seconds for
+   *  that, and past the answers of a stop ([answerWaiting]) none goes in. */
+  private key(agentId: string, key: string, allowed?: () => boolean): Promise<boolean | TerminalActionResult> {
+    return this.deps.sendKey(agentId, key, () => !this.stopping && allowed?.() !== false)
   }
 
   private now(): number { return (this.deps.now ?? Date.now)() }
@@ -2034,12 +2053,12 @@ export class SessionInputController {
     // The read can take seconds (core/engines/readers.ts), the capture a moment: no key goes to an agent closed or refused
     // by a move meanwhile.
     if (!capture || !current() || this.deps.moveGate?.refused(session.agentId)) return
-    if (cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.deps.sendKey(session.agentId, 'C-u')
+    if (cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.key(session.agentId, 'C-u')
   }
 
   /** Preserve the established injection path for every caller that opts out of receipts. */
   private async injectLegacy(sessionId: string, session: RegisteredSession, content: string, receipt?: MessageReceipt, firstPaste?: number): Promise<void> {
-    const state = this.state(sessionId), { going } = state.underWay!
+    const state = this.state(sessionId), writing = state.underWay!, { going } = writing
     const current = (): boolean => this.states.get(sessionId) === state && this.controlSession(sessionId) !== undefined
     const gone = (outcome: MessageOutcome = 'agent_gone'): void => {
       receipt?.(outcome, GONE)
@@ -2147,7 +2166,7 @@ export class SessionInputController {
     state.retries = 0
     state.observes = 0
     state.ambiguousDispatch = typeof delivery !== 'boolean' && delivery.dispatch === 'possibly_executed'
-    this.pasted(state, firstPaste)
+    this.pasted(state, firstPaste, personsOwn(writing))
     this.deps.onSubmitted?.(sessionId, content)
     this.armSubmitCheck(sessionId, delivery === written ? session : this.enteredSession(session), state)
   }
@@ -2161,14 +2180,15 @@ export class SessionInputController {
   /**
    * The message awaiting confirmation was pasted: its bound runs from now, or from [firstPaste] for one typed again after
    * it was cleared, which stays cleared. Any other message may be cleared once of its own, but a first task, which is
-   * one message until it ends, its hand-over again included.
+   * one message until it ends, its hand-over again included. [persons]: [InputState.awaitingPersons], of the message pasted,
+   * which need not be the one being written.
    */
-  private pasted(state: InputState, firstPaste: number | undefined): void {
+  private pasted(state: InputState, firstPaste: number | undefined, persons: boolean): void {
     const now = (this.deps.now ?? Date.now)()
     if (now - state.pastedAt >= ITEM_TTL_MS) state.ahead = []
     state.pastedAt = firstPaste ?? now
     state.adopted = false
-    state.awaitingPersons = !!state.underWay && personsOwn(state.underWay)
+    state.awaitingPersons = persons
     if (firstPaste === undefined && !state.firstTask) state.cleared = false
   }
 
@@ -2344,7 +2364,7 @@ export class SessionInputController {
       state.retries = 0
       state.observes = 0
       state.ambiguousDispatch = typeof delivery !== 'boolean' && delivery.dispatch === 'possibly_executed'
-      this.pasted(state, firstPaste)
+      this.pasted(state, firstPaste, false)
       state.dispatching = false
       this.delivery(sessionId, state.deliveryId, 'delivered')
       if (state.observedStart !== undefined) {
@@ -2674,7 +2694,7 @@ export class SessionInputController {
     state.clearing = true
     try {
       for (; pressed < keys; pressed++) {
-        const key = await this.deps.sendKey(session.agentId, 'C-u').catch(() => false)
+        const key = await this.key(session.agentId, 'C-u').catch(() => false)
         if (!this.awaited(sessionId, state)) return null
         if (typeof key === 'boolean' ? !key : key.state !== 'succeeded') break
       }
@@ -2752,7 +2772,7 @@ export class SessionInputController {
     console.log(`[inject] ${sid(sessionId)} resubmit Enter · engine=${session.engine} · retry=${state.retries}/${SUBMIT_MAX_RETRIES}`)
     // Only the submit key is retried. The prompt body is never pasted twice.
     const { awaitingFingerprint } = state
-    const delivery = await this.deps.sendKey(session.agentId, 'Enter', () => this.states.get(sessionId) === state
+    const delivery = await this.key(session.agentId, 'Enter', () => this.states.get(sessionId) === state
       && state.awaitingFingerprint === awaitingFingerprint && !state.turnOpen && !state.cancelling)
     if (this.states.get(sessionId) !== state || !state.awaitingFingerprint || state.turnOpen) return
     state.ambiguousDispatch = typeof delivery === 'boolean'

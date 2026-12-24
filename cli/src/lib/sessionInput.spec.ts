@@ -6094,7 +6094,7 @@ describe('a message the app gave an id', () => {
       await pass(120_000)
       expect(ahead).toMatchObject(open ? { told: [['sent']], counted: ['started'] } : { told: [['cancelled']], counted: ['cancelled'] })
       expect(app).toMatchObject({ told: [['cancelled']], counted: ['cancelled'] })
-      expect(sendKey.mock.calls).toEqual([['h1', 'C-c']])
+      expect(sendKey.mock.calls).toEqual([['h1', 'C-c', expect.any(Function)]])
       expect(t.onError).not.toHaveBeenCalled()
       t.controller.forget('s1')
     })

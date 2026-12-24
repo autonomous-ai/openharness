@@ -51,8 +51,11 @@ One step, first in both teardowns, while the connections are open. From then on 
 - An agent's first task not typed yet goes back to its row.
 - With nothing waiting the step returns at once: no wait, no write.
 - A message the person's Stop came before (#6050) is told of that Stop, as with no restart, and never of the restart as well.
-- After its answer nothing goes in: a message still being typed after 1 s stops where it is, its Enter unpressed; a Stop whose
-  key isn't in yet presses none, and the person reads "Stop did not reach this agent." Nor is a command of the engine's own
+- After its answer nothing goes in: a message still being typed after 1 s stops where it is, its Enter unpressed, on an engine
+  whose box Harness reads (B). On any other its Enter may still go in, and its sender was told it is in doubt. A look at the
+  box that may press an Enter held back is waited for as a message being typed is. A Stop whose key isn't in yet, one that
+  waits for the pane included, presses none, and the person reads "Stop did not reach this agent." Nor is any other key of
+  Harness's pressed: the clear of an engine's echo, or an Enter pressed again. Nor is a command of the engine's own
   typed: not Codex's `/stop` after a Stop (#6069), whose person is told how to end what still runs.
 - A plain Terminal's messages (#6067) wait outside `sessionInput.ts`, for the pane or for its move: the same step answers them
   the same way. One being typed is waited for up to 1 s: sent, or in doubt.

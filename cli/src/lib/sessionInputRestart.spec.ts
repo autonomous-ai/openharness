@@ -557,6 +557,7 @@ describe('what is in the box when Harness stops', () => {
     const t = setup(engine)
     t.left.add('a1')
     t.paste.mockImplementationOnce(async () => withheld)
+    t.look.mockImplementationOnce(async () => ({ end: 'waits', reason: LEFT_IN_BOX }))
     const receipts = t.send('go on')
     await pass(1_500)
     expect(t.look).toHaveBeenCalledOnce()
@@ -673,6 +674,22 @@ describe('typed, its Enter held back, and the box being looked at when Harness s
     end(sent)
     await after(t)
     expect(receipts).toHaveLength(1)
+  })
+
+  it('the look fails: in doubt, once', async () => {
+    const t = setup()
+    let fail!: (error: Error) => void
+    t.left.add('a1')
+    t.paste.mockImplementationOnce(async () => withheld)
+    t.look.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject }))
+    const receipts = t.send('go on')
+    await pass(1_000)
+    t.errors.length = 0
+    const answered = t.controller.answerWaiting()
+    fail(new Error('the pane is gone'))
+    await answered
+    await after(t)
+    expect([receipts, t.errors]).toEqual([[['ambiguous', NOT_CONFIRMED]], [NOT_CONFIRMED]])
   })
 
   it('the dial\'s words, the look ends sent: unknown, once', async () => {
@@ -921,8 +938,8 @@ describe('a Stop of the person\'s before Harness stops', () => {
   it.each([
     ['claude', {}],
     ['commandcode', {}],
-    ['codex', { capture: async () => 'a screen', readScreen: (async () => ({ busy: true, waiting: false, messageHold: null, pane: { draft: false } })) as never }],
-    ['codex, a list over its box', { capture: async () => 'a screen', readScreen: (async () => ({ busy: true, waiting: false, messageHold: 'popup_open', pane: { draft: false } })) as never }],
+    ['codex', { capture: async (): Promise<string> => 'a screen', readScreen: (async () => ({ busy: true, waiting: false, messageHold: null, pane: { draft: false } })) as never }],
+    ['codex, a list over its box', { capture: async (): Promise<string> => 'a screen', readScreen: (async () => ({ busy: true, waiting: false, messageHold: 'popup_open', pane: { draft: false } })) as never }],
   ] as const)('its key waiting for the pane as Harness stops goes in no more, and the person is told once: %s', async (engine, over) => {
     const keys: string[] = [], t = setup(engine.split(',')[0] as Engine, { ...over, ...slowKeys(keys) })
     t.controller.setTurnOpen('a1', true)
