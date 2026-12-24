@@ -1654,6 +1654,36 @@ void main() {
       await chat.close();
     });
 
+    testWidgets('older ones, in the frame of the tap that folds it, with rows '
+        'under it in sight', (tester) async {
+      final older = Completer<void>();
+      final chat = await openChat(
+        tester,
+        events: [run('a', 'step 0 of it\nand 1\nand 2'), ...chatRows(12)],
+        older: [...chatRows(30, 'old'), ...toolRows(20, 'older')],
+        olderComes: older.future,
+      );
+      for (var i = 0; i < 12; i++) {
+        await tester.drag(chat.list, const Offset(0, 400));
+        await tester.pump();
+      }
+      await frames(tester);
+      final line = find.text('step 0 of it').first;
+      await tester.tap(line);
+      await frames(tester);
+      final was = tester.getTopLeft(line).dy;
+      expect(chat.inSight, contains('r0 asks for the next one'));
+      await tester.tap(line);
+      older.complete();
+      await tester.idle();
+      await tester.pump();
+      final row = find.text('Ran 1 command, read 20 files');
+      expect(tester.getTopLeft(row).dy, at(was));
+      await frames(tester);
+      expect(tester.getTopLeft(row).dy, at(was));
+      await chat.close();
+    });
+
     testWidgets('a second one, an answer and a message in the frame of the tap '
         'that folds it', (tester) async {
       final chat = await openChat(tester);
