@@ -401,6 +401,12 @@ describe('the count of the requests that wait', () => {
     expect(asked(withCount(SECOND, '2 of 3')).mark).toBe(asked(SECOND).mark)
   })
 
+  it('the rest of its row stays as drawn, a no-break space in a name too: the count comes and it is the same request', () => {
+    const named = FIRST.replace('general-purpose agent  ', 'general\u00a0purpose agent  ')
+    expect(named).not.toBe(FIRST)
+    expect(asked(named).mark).toBe(asked(withCount(named)).mark)
+  })
+
   it('a command that ends in the same words keeps them', () => {
     const echo = (count: string) => asked(LEADS.replaceAll('touch main.txt', `echo   ${count}`))
     expect(echo('1 of 2')).toMatchObject({ question: 'Approve Bash command: echo   1 of 2', command: 'echo   1 of 2', whole: true })
