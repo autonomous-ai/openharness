@@ -38,8 +38,8 @@ class ChatItem {
   bool _heard = false;
 }
 
-/// The marks Claude Code puts around a paste, each with the paste's id (`PASTE_MARKS`, cli/src/engines/kit/submission.ts):
-/// one on a line of its own goes with its line, one inside a line leaves a space.
+/// The marks Claude Code puts around a paste, with its id (`PASTE_MARKS`, cli/src/engines/kit/submission.ts): one on a
+/// line of its own goes with its line, one inside a line leaves a space.
 const _pasteTag = r'<\/?pasted_content id="[a-f0-9]+">';
 final _pasteLine = RegExp(
   '^[^\\S\\n]*$_pasteTag[^\\S\\n]*\\n?',
