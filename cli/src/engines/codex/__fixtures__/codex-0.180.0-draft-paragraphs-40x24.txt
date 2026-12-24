@@ -1,0 +1,36 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m~/work[0m 
+ 
+[38;2;245;245;245m[48;2;51;51;51m                                        
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m              
+                                        
+[39m[49m  [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+[39m 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m~/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                        
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m              
+                                        
+[39m[49m  [38;2;246;226;183mstub-model default[38;2;156;156;156m · [38;2;171;223;167m~/work
+[39m  [1m[38;2;245;245;245m←[0m[38;2;156;156;156m for agents · [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+
+
+[39m  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.180.0)
+[0m     [2m~/work
+
+[0m  [1m[38;2;243;139;168mTip:[0m Maximize usage with GPT-6.1 Sol.
+  Try it on complex work for near-Astra
+  performance at a lower cost.
+ 
+[38;2;245;245;245m[48;2;51;51;51m                                        
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m From lead: the cleanup leaves workers 
+  running.                              
+                                        
+  See 3f2a9c1, cli/src/workers.ts.      
+                                        
+  Answer with harness send lead.        
+                                        
+[39m[49m  [38;2;246;226;183mstub-model default[38;2;156;156;156m · [38;2;171;223;167m~/work
+[39m 

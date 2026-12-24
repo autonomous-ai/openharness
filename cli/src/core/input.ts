@@ -585,6 +585,7 @@ function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
     if (!engine) return [typed ? 'ambiguous' : 'agent_gone', GONE]
     if (type === 'ended') return ['runtime_gone', SHELL_ENDED]
     const hold = enterWithheldReason(result) ?? result.reason
+    // A known limit, as in sessionInput.ts finishTyped: typed with its screen unreadable, it is told it waits, never `unknown` (#6110).
     if (isMessageHold(hold)) return typed ? ['withheld', messageWithheldText(engine, hold)] : ['held', messageHoldText(engine, hold)]
     return typed ? ['ambiguous', NOT_CONFIRMED] : ['paste_failed', NOT_DELIVERED]
   }
