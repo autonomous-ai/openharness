@@ -306,6 +306,106 @@ describe('an idle agy', () => {
   })
 })
 
+/** What runs on once agy's turn is over (#6127), counted from the tray under its box: `waits` says that agy is busy with that alone. */
+describe('the commands an agy left running', () => {
+  const left = (capture: string) => {
+    const { busy, background, waits } = legacyScreen('agy', capture)
+    return { busy, background, waits }
+  }
+  const NONE = { background: undefined, waits: undefined }
+  const ONE = 'background-waiting-130x40', HELPER = 'background-helper-waiting-130x40'
+  const COMMAND = /^ {2}● \[/, AGENT = /^ {2}● Agent/
+  const drawnRow = (name: string, row: RegExp) => fixture(name).split('\n').find((line) => row.test(plain(line)))!
+  /** [ONE] with [rows] for its tray. */
+  const tray = (...rows: string[]) => redrawn(fixture(ONE), (lines, at) => { lines.splice(at(COMMAND), 1, ...rows) })
+  const command = drawnRow(ONE, COMMAND), waiting = drawnRow(HELPER, AGENT), atWork = drawnRow('background-helper-working-130x40', AGENT)
+
+  it.each(['idle-background-110x32', 'background-focused-110x32', ONE, HELPER])('%s: one runs', (name) => {
+    expect(left(fixture(name))).toEqual({ busy: true, background: 1, waits: true })
+  })
+
+  it.each(['idle-subagent-110x30', 'background-helper-working-130x40', 'background-tasks-open-130x40', 'idle-after-turn-110x32'])('%s: says none', (name) => {
+    const reading = legacyScreen('agy', fixture(name))
+    expect('background' in reading || 'waits' in reading).toBe(false)
+  })
+
+  // Rows made from the captures: a timer as agy 1.6.3 draws one, and a helper with two tasks.
+  it('adds a command, a timer and a waiting helper', () => {
+    expect(left(tray(command, command.replace('sleep 300', '10s timer'), waiting.replace('1 background task', '2 background tasks'))))
+      .toEqual({ busy: true, background: 4, waits: true })
+  })
+
+  // What a helper does is in the model's words, and a narrow pane may cut or wrap a row: no capture shows how.
+  it.each([
+    ['a helper at work', atWork],
+    ['a helper at work, its words like agy\'s', atWork.replace('W\u001b', 'Waiting for 1 background task to end\u001b')],
+    ['a helper named like a wait', atWork.replace('helper', 'x) · y  Waiting for 1 background task · 2s')],
+    ['a row of no known shape', '  ● deploy running'],
+    ['a command that is no longer running', command.replace('running', 'cancelled')],
+    ['a row cut at the pane\'s edge', '  ● [07:19:01] sleep 300 runn'],
+    ['a helper\'s row cut at the pane\'s edge', '  ● Agent(self: helper) · Gemini 4 Neon  Waiting for 1 backg'],
+    ['a row wrapped at the pane\'s edge', '  ● [07:19:01] sleep 300\n    running'],
+  ])('says none beside %s', (_what, row) => {
+    expect(left(tray(command, ...row.split('\n')))).toEqual({ busy: true, ...NONE })
+  })
+
+  it('reads a narrow pane\'s tray', () => {
+    const narrow = (row: string) => redrawn(fixture('idle-first-42x18'), (rows, at) => { rows.splice(at(/^\? for shortcuts/), 0, row, '─'.repeat(42)) })
+    expect(left(narrow('  ● [07:19:01] sleep 300 running'))).toEqual({ busy: true, background: 1, waits: true })
+    expect(left(narrow('  ● [07:19:01] npm run a-long-script-na'))).toEqual({ busy: true, ...NONE })
+  })
+
+  // Made from the captures: agy 1.6.3 draws the same tray in a turn, over `esc to cancel`.
+  describe('while its turn is at work', () => {
+    const SPINNER = '\u001b[33m⣻\u001b[39m Running command...'
+    const working = (footer: string, over: string[] = [], draft = '') => redrawn(fixture(ONE), (rows, at) => {
+      rows[at(/^\? for shortcuts/)] = footer
+      if (draft) rows[at(/^>$/)] = `\u001b[94m>\u001b[39m ${draft}`
+      rows.splice(at(draft ? /^> half/ : /^>$/) - 1, 0, ...over)
+    })
+    it.each<[string, string]>([
+      ['its own row', working('esc to cancel          Gemini 4 Neon · high · 1 task(s) · /tasks', [SPINNER])],
+      ['its own row, its spinner off the screen', working('esc to cancel          Gemini 4 Neon · high · 1 task(s) · /tasks')],
+      ['a draft in its box', working('esc to cancel          Gemini 4 Neon · high · 1 task(s) · /tasks', [SPINNER], 'half a thought')],
+      ['a message queued', working('  Press up to edit queued messages', [SPINNER, '▸ wait for the deploy (alt+m to send immediately)'])],
+      ['the person\'s own status line in place of its row', working('my own line', [SPINNER, '└ Tip: Press ? to see keyboard shortcuts.'])],
+    ])('says none, by %s', (_what, screen) => {
+      expect(left(screen)).toEqual({ busy: true, ...NONE })
+    })
+
+    it('says one with a draft in its box and no turn', () => {
+      expect(left(working('                       Gemini 4 Neon · high · 1 task(s) · /tasks', [], 'half a thought'))).toEqual({ busy: true, background: 1, waits: true })
+    })
+
+    it('says one under an answer that quotes the spinner', () => {
+      expect(left(working('? for shortcuts', ['  ⣻ Running command...']))).toEqual({ busy: true, background: 1, waits: true })
+    })
+  })
+
+  // Made from the captures.
+  it('counts no row that only looks like the tray', () => {
+    const row = '  ● [07:19:01] sleep 300 running', wide = '─'.repeat(110)
+    const idle = (change: (rows: string[], at: (row: RegExp) => number) => void) => left(redrawn(fixture('idle-after-turn-110x32'), change))
+    const says = (...rows: string[]) => idle((lines, at) => { lines.splice(at(/All done\.$/) + 1, 0, ...rows) })
+    expect(says(row)).toEqual({ busy: false, ...NONE })
+    // agy's whole box with its tray, at the edge and indented as an answer is.
+    for (const edge of ['', '  ']) {
+      expect(says(...[wide, '>', wide, row, wide, '? for shortcuts'].map((line) => `${edge}${line}`))).toEqual({ busy: false, ...NONE })
+    }
+    // A draft's own row, and the person's own status line.
+    expect(idle((lines, at) => {
+      const box = at(/^>$/)
+      lines.splice(box, 1, '\u001b[94m>\u001b[39m why does it say', row)
+      lines[at(/^\? for shortcuts/)] = ''
+    })).toEqual({ busy: false, ...NONE })
+    expect(left(redrawn(fixture('idle-custom-statusline-90x20'), (lines, at) => { lines[at(/^my own line$/)] = row }))).toEqual({ busy: false, ...NONE })
+  })
+
+  it('a dialog over the tray says none', () => {
+    expect(left(fixture('permission-110x32'))).toMatchObject(NONE)
+  })
+})
+
 /** Each made from a capture: agy's box or key row quoted, sent or left over, which no capture shows alone. */
 describe('what only looks like agy\'s box', () => {
   const WIDE = '─'.repeat(110)
