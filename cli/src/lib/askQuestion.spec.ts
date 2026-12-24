@@ -1,6 +1,6 @@
+import { stripVTControlCharacters } from 'node:util'
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it, vi } from 'vitest'
 import {
   AskQuestionController,
@@ -934,7 +934,9 @@ const engineOf = (file: string): Parameters<typeof parseEngineQuestionPane>[0] =
   const name = /^(?:permission|question)-([a-z]+)/.exec(file)![1]
   return (['single', 'multi', 'tabs', 'review'].includes(name) ? 'claude' : name) as Parameters<typeof parseEngineQuestionPane>[0]
 }
-const viewIn = (file: string, pane: string): QuestionView => asQuestion(parseEngineQuestionPane(engineOf(file), pane))
+/** What agy's record says waits, for its permission's capture (#6072). */
+const RECORDED = ['echo hello-from-agy']
+const viewIn = (file: string, pane: string): QuestionView => asQuestion(parseEngineQuestionPane(engineOf(file), pane, RECORDED))
 const idIn = (file: string, pane: string): string => questionRequestId('s1', viewIn(file, pane))
 /** main's fingerprint — the words, the options, the arity — which never saw the dialog below its first line. */
 const wordsOf = (view: QuestionView): string => `${view.question}|${view.rows.map((r) => r.label).join('|')}|${view.multi}`
@@ -943,7 +945,7 @@ const wordsOf = (view: QuestionView): string => `${view.question}|${view.rows.ma
 const OPEN = readdirSync(FIXTURES)
   .filter((file) => /^(permission|question)-.*\.txt$/.test(file))
   .filter((file) => {
-    const view = parseEngineQuestionPane(engineOf(file), paneOf(file))
+    const view = parseEngineQuestionPane(engineOf(file), paneOf(file), RECORDED)
     return view?.kind === 'question' && !view.partial && !!view.question && view.rows.length > 0
   })
   .sort()
@@ -1394,7 +1396,7 @@ describe('every captured dialog keeps its requestId', () => {
   // in each process (engines/kit/requestMark.ts), so its id is pinned without it.
   const pinnedIn = (file: string, pane: string): string => questionRequestId('s1', { ...viewIn(file, pane), mark: undefined })
   const PINNED: Record<string, string> = {
-    'permission-agy.txt': 'q_e10837b4',
+    'permission-agy.txt': 'q_cce585f6',
     'permission-claude-edit.txt': 'q_1e726361',
     'permission-claude-plan.txt': 'q_5a686475',
     'permission-claude.txt': 'q_3e2bb796',
@@ -1461,7 +1463,7 @@ describe('the dialog read is the LAST one on the pane (regression: an answered d
   const ALL = readdirSync(FIXTURES).filter((file) => /^(permission|question)-.*\.txt$/.test(file)).sort()
   /** What a client is shown, and the id its answer comes back under. */
   const readIn = (file: string, pane: string) => {
-    const view = parseEngineQuestionPane(engineOf(file), pane)
+    const view = parseEngineQuestionPane(engineOf(file), pane, RECORDED)
     return view?.kind === 'question' && view.question ? { ...view, id: questionRequestId('s1', view) } : view
   }
   /**

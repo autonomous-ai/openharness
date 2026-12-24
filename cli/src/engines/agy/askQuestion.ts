@@ -21,6 +21,7 @@
 
 import { stripVTControlCharacters } from 'node:util'
 import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.js'
+import { maskSecrets } from '../../lib/secretMask.js'
 import { screenLines } from '../kit/composer.js'
 import { permissionCard } from '../kit/questionPane.js'
 import { isFooter, RULE } from './pane.js'
@@ -39,8 +40,14 @@ const DECLINES = /^No\b/
 /** agy hides a command's end: past four lines it says so, and past about a third of the pane's rows it ends the last one
  *  shown in dots alone. A command's own last dots look the same, so they count as agy's. */
 const HIDDEN = /⋯ \(\d+ lines? hidden\)$|\. ?\. ?\.$/
+/** Such an end without its spaces. */
+const HIDDEN_LETTERS = /(?:⋯\(\d+lines?hidden\)|\.\.\.)$/
 /** The rows such an end can take in a narrow pane, its dots too. */
 const HIDDEN_ROWS = 4
+/** The longest command a card is given from agy's record. */
+const CARD_LETTERS = 8_000
+/** A letter a card can't show as what it is: a control one, one with no shape, any space but a plain one. */
+const UNSEEN = /[^\P{C}\n]|[^\S \n]|\p{Default_Ignorable_Code_Point}|\u2800/u
 /** The fewest letters of a word agy cut that are taken for a part of a key. */
 const FRAGMENT = 8
 /** The command an "always allow" row starts with, when agy cut it: a key can be in it, and the card has the command. */
@@ -70,16 +77,17 @@ const plainSpaces = (words: string) => words.replace(new RegExp(SPACE_CODE, 'g')
  */
 const WRITE_IN = /^write[- ]?in\b/i
 
-export function parseAgyQuestionPane(capture: string): PaneView {
-  return locateAgyQuestion(capture)?.view ?? null
+/** [waiting]: the commands agy's own record says wait for the person (waitingCommands.ts), if it was asked and could say. */
+export function parseAgyQuestionPane(capture: string, waiting?: readonly string[] | null): PaneView {
+  return locateAgyQuestion(capture, waiting)?.view ?? null
 }
 
 /** `parseAgyQuestionPane`, with the row it anchored on: a sub-agent's permission, or the main agent's own dialog. */
-export function locateAgyQuestion(capture: string): FoundDialog | null {
-  return locateAgySubagentPermission(capture) ?? locateOwnDialog(capture)
+export function locateAgyQuestion(capture: string, waiting?: readonly string[] | null): FoundDialog | null {
+  return locateAgySubagentPermission(capture) ?? locateOwnDialog(capture, waiting ?? [])
 }
 
-function locateOwnDialog(capture: string): FoundDialog | null {
+function locateOwnDialog(capture: string, waiting: readonly string[]): FoundDialog | null {
   // Any space but a plain one is said by its code: read as a plain one, a command's row could be taken for agy's own.
   const { lines, raw } = screenLines(capture.replace(OTHER_SPACE, codeOf))
   const footer = lines.findLastIndex((line) => FOOTER.test(line))
@@ -114,7 +122,7 @@ function locateOwnDialog(capture: string): FoundDialog | null {
   // no end of a dialog and no such question above it, and in agy's one colour.
   const sure = own(at) && floor === 0 && !lines.slice(at, footer).includes(SKIPPED)
     && !above.slice(0, at).some((line, k) => REPEATED.test(line) && !(HINT.test(line) && RULE.test(above[k - 1] ?? ''))) && raw.slice(floor + at + 1, first).every(plain(raw[floor + at]))
-  return found(permission(said.slice(1), rows, sure))
+  return found(permission(said.slice(1), rows, sure, waiting))
 }
 
 /** The choices, each with what of it wrapped, or null unless all from 1 on are there and nothing else is. */
@@ -147,22 +155,27 @@ function question(said: string[], rows: QuestionRow[]): PaneView {
   return offered.length < 2 ? null : { kind: 'question', question: plainSpaces(joined(words)).replace(QUESTION, ''), rows: offered, multi: false, typeRow: null }
 }
 
-function permission(said: string[], choices: QuestionRow[], sure: boolean): PaneView {
+function permission(said: string[], choices: QuestionRow[], sure: boolean, waiting: readonly string[]): PaneView {
   const asked = said.findLastIndex((line) => line)
   const known = RUN_IT.test(said[asked] ?? '')
   const drawn = said.slice(0, known ? asked : undefined)
   while (drawn.at(-1) === '') drawn.pop()
   if (!drawn.some((line) => line)) return null
-  const { text, cut } = command(drawn)
+  const { text: read, cut } = command(drawn)
+  const record = recorded(drawn, waiting)
+  // As one text: a key's rows, each on its own, match no shape.
+  const masked = record && maskSecrets(record.command)
+  const text = masked?.text ?? read
   // A command can hold the words it is read by: then where it starts and ends is not known.
-  const doubtful = !sure || !known || !explained(drawn) || SPACE_CODE.test(text) || drawn.some((line) => line.trim() === PERMISSION || RUN_IT.test(line.trim()))
-  const whole = !cut && !doubtful && !hidden(drawn)
+  const doubtful = !sure || !known || !explained(drawn) || SPACE_CODE.test(read) || drawn.some((line) => line.trim() === PERMISSION || RUN_IT.test(line.trim()))
+  // Two sources, as neither is enough alone: what the rows say, and what agy's own record says.
+  const whole = !cut && !doubtful && !hidden(drawn) && !!record?.whole && !masked?.count
   const rows = choices.map((row) => ({ ...row, label: row.label.replace(CUT_START, " '…'") }))
   const last = rows.at(-1)!
   const card = permissionCard({ header: PERMISSION.slice(0, -1), command: text, rows, whole, declineRow: DECLINES.test(last.label) ? last.number : null })
   // Two commands can read alike with a key taken out of each, and an answer to one must not be taken for the other: the id
-  // rests on `dialog`, which clients are sent, so it says which command this is and nothing of it.
-  const which = requestMark([...drawn, ...choices.map((row) => row.label)].join('').replace(/\s/g, ''))
+  // rests on `dialog`, which clients are sent, so it says which command this is, its spaces too, and nothing of it.
+  const which = requestMark([...drawn, ...choices.map((row) => row.label)].join('').replace(/\s/g, '') + `\0${record?.command ?? read}`)
   return { kind: 'question', permission: true, ...card, command: text, whole, multi: false, typeRow: null, dialog: `${PERMISSION} command-${which}` }
 }
 
@@ -177,6 +190,20 @@ const plain = (heading: string) => {
 
 /** Whether each row is one agy draws: a line's first, three spaces in, an empty line, or what wrapped of the row above. */
 const explained = (drawn: string[]): boolean => drawn.every((line, k) => !line || line.startsWith('   ') || (/^\S/.test(line) && !!drawn[k - 1]))
+
+const letters = (words: string) => words.replace(/\s/g, '')
+
+/** The [waiting] command its [drawn] rows show, spaces aside: whole when they show all of it. Not while another waits too: in
+ *  a low pane, the rows of the one agy asks about can read as the other's. Null when no command is theirs, or it could be
+ *  two, and for one that a card can't show. */
+function recorded(drawn: string[], waiting: readonly string[]): { command: string; whole: boolean } | null {
+  const shown = letters(drawn.join(''))
+  const all = waiting.filter((command) => letters(command) === shown)
+  const start = shown.replace(HIDDEN_LETTERS, '')
+  const found = new Set(all.length || !start || start === shown ? all : waiting.filter((command) => letters(command).startsWith(start)))
+  const [command] = found
+  return found.size !== 1 || command.length > CARD_LETTERS || UNSEEN.test(command) ? null : { command: command.trim(), whole: all.length === waiting.length }
+}
 
 const hidden = (drawn: string[]): boolean => HIDDEN.test(drawn.slice(-HIDDEN_ROWS).join(' '))
 

@@ -1,7 +1,7 @@
 /** agy's permission and question whose rows wrap (#6060), read off real screens of 1.6.3 (`__fixtures__/`). */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
-import { legacyScreen } from '../../lib/legacyScreen.js'
+import { legacyScreen as readScreen } from '../../lib/legacyScreen.js'
 import { passingHold } from '../../lib/messageHolds.js'
 import { matchRow, questionRequestId } from '../../lib/questionController.js'
 
@@ -9,6 +9,13 @@ const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
   return readFileSync(new URL(`./__fixtures__/${what}-1.6.3-${size}.txt`, import.meta.url), 'utf8')
 }
+/** Read beside a record that says what the screen says, whatever that is: what is refused here is
+ *  refused by the rows alone. What an honest record adds is in record.spec.ts. */
+const agreeing = (read: typeof readScreen): typeof readScreen => (engine, capture) => {
+  const { question } = read(engine, capture)
+  return read(engine, capture, question?.kind === 'question' && question.command !== undefined ? [question.command] : [])
+}
+const legacyScreen = agreeing(readScreen)
 const asked = (capture: string) => {
   const { question } = legacyScreen('agy', capture)
   if (question?.kind !== 'question') throw new Error('no question read')
@@ -420,6 +427,16 @@ describe('a low pane, where the dialog\'s own top is cut', () => {
     noYes(cut(['Command', '─'.repeat(94), '', `\u001b[1m${COLOUR}Requesting permission for:`, `\u001b[0m${COLOUR}   git status`, ''], /^Run this command/, 'permission-100x30')
       .replace(/\n[^\n]*esc to cancel[^\n]*/, '\nmy own line'))
     expect(asked(fixture('permission-status-line-80x30'))).toMatchObject({ command: 'echo hi', whole: false })
+  })
+
+  it('under the keys of an older dialog it is not known whole', () => {
+    expect(asked(fixture('permission-80x30')).whole).toBe(true)
+    expect(asked(['  ↑/↓ Navigate · tab Amend', '', fixture('permission-80x30')].join('\n')).whole).toBe(false)
+  })
+
+  it('a row as wide as agy\'s rule, and not one, is no start', () => {
+    const rows = fixture('permission-80x30').split('\n').map((line) => /─{8}/.test(line) ? line.replace(/─/g, '=') : line)
+    expect(asked(rows.join('\n')).whole).toBe(false)
   })
 
   it('a rule without agy\'s title over it is not agy\'s', () => {

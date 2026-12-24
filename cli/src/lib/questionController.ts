@@ -977,6 +977,8 @@ export class QuestionWatcher {
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
   private lastWords = new Map<string, string>() // sessionId → its words, kept only when it is a question (questionWords)
+  /** The dialog of the open card, when its command was known whole. */
+  private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
   /** Watched sessions a hook said wait, with no dialog of this turn read since. */
   private readonly told = new Set<string>()
@@ -1257,7 +1259,7 @@ export class QuestionWatcher {
   private rekey(from: string, to: string): void {
     this.unwatch(from)
     this.unread.delete(from)
-    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered] as Map<string, unknown>[]) {
+    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered, this.wholeDialog] as Map<string, unknown>[]) {
       const value = held.get(from)
       held.delete(from)
       if (value !== undefined) held.set(to, value)
@@ -1603,6 +1605,7 @@ export class QuestionWatcher {
     this.lastId.clear()
     this.idKey.clear()
     this.lastWords.clear()
+    this.wholeDialog.clear()
     this.misses.clear()
   }
 
@@ -1675,6 +1678,7 @@ export class QuestionWatcher {
     this.unjoined.delete(sessionId)
     this.lastId.delete(sessionId)
     this.lastWords.delete(sessionId)
+    this.wholeDialog.delete(sessionId)
     this.misses.delete(sessionId)
     this.shown.delete(sessionId)
     this.answered.delete(sessionId)
@@ -1727,6 +1731,7 @@ export class QuestionWatcher {
       this.lastId.delete(sessionId)
       this.idKey.delete(sessionId)
       this.lastWords.delete(sessionId)
+      this.wholeDialog.delete(sessionId)
       // What was known of that question goes with its id: the same dialog drawn again is a question asked again.
       this.answered.delete(sessionId)
       this.kept.delete(sessionId)
@@ -1878,7 +1883,16 @@ export class QuestionWatcher {
     if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
-    if (this.last.get(sessionId) === fingerprint) return
+    if (this.last.get(sessionId) === fingerprint) {
+      if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
+      return
+    }
+    // The same dialog, its command no longer known whole: the engine's record may not have been readable this once, so the
+    // card stays for one read (an answer reads both again before a key is typed). The next one that can't say so is announced.
+    if (view.whole === false && view.dialog && this.last.has(sessionId) && this.wholeDialog.get(sessionId) === view.dialog) {
+      this.wholeDialog.delete(sessionId)
+      return
+    }
     const seen = this.last.has(sessionId)
     this.last.set(sessionId, fingerprint)
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
@@ -1938,6 +1952,7 @@ export class QuestionWatcher {
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
     // Not a question: no answer may keep its id by words.
     this.lastWords.delete(sessionId)
+    this.wholeDialog.delete(sessionId)
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
     this.deps.onDialog?.(sessionId, requestId, dialog)
@@ -2000,6 +2015,8 @@ export class QuestionWatcher {
     const held = this.lastId.get(sessionId)
     if (held?.startsWith('d_')) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)
+    if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
+    else this.wholeDialog.delete(sessionId)
     // Announced now, it waits: an answer that went in before was to an earlier asking. Told again to a client that
     // joined, a question kept past its turn is still the one kept, and still read for the window only.
     this.answered.delete(sessionId)
