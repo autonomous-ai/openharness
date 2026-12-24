@@ -11,7 +11,9 @@ const m = vi.hoisted(() => {
     PORT_APP_PROXY: '0', MESH_PORT_BASE: '0', NODE_APP_INSTANCE: '0', MESH_ENABLED: 'true',
     APP_DOMAIN_SUFFIX: '.apps.test', APP_PROXY_MAX_STREAMS_PER_SUBDOMAIN: '1',
   })
-  return { lookup: vi.fn(), instance: vi.fn(), endpoint: vi.fn(), wake: vi.fn(), down: [] as Array<{ t: string }> }
+  return { lookup: vi.fn(), instance: vi.fn(), endpoint: vi.fn(), wake: vi.fn(), down: [] as Array<{ t: string }>,
+    /** What each frame sent down waits for. */
+    gate: Promise.resolve() }
 })
 vi.mock('./prisma.js', () => ({ prisma: {
   subdomain: { findUnique: m.lookup },
@@ -22,12 +24,13 @@ vi.mock('./bus.js', () => ({
   subscribeAppUp: vi.fn(), publishAppDown: vi.fn(),
 }))
 vi.mock('./registry.js', () => ({ appSocketFor: () => ({
-  readyState: 1, send: (payload: string, cb: () => void) => { m.down.push(JSON.parse(payload)); cb() },
+  readyState: 1, send: (payload: string, cb: () => void) => { m.down.push(JSON.parse(payload)); void m.gate.then(cb) },
 }) }))
 vi.mock('./machineLifecycle.js', () => ({ ensureMachineReady: m.wake, MachineWakeError: class extends Error {} }))
 vi.mock('../utils/logger.js', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 
 import { startMeshProxy, startSubdomainProxy } from './subdomainProxy.js'
+import { openSocketCount } from './wsServer.js'
 
 const uncaught: unknown[] = []
 const onUncaught = (err: unknown) => { uncaught.push(err) }
@@ -61,6 +64,7 @@ beforeEach(() => {
   uncaught.length = 0
   lookups = []
   m.down.length = 0
+  m.gate = Promise.resolve()
   sub = `app-${++nth}` // the lookup's answer is cached by name
   m.wake.mockReset().mockResolvedValue(undefined)
   m.instance.mockReset().mockResolvedValue(null)
@@ -104,6 +108,32 @@ describe.each(['public', 'mesh'])('the %s listener', (name) => {
     await vi.waitFor(() => expect(m.wake).toHaveBeenCalledTimes(1))
     await visits(name)
     expect(uncaught).toEqual([])
+  })
+
+  // One ws refuses, and one over the limit.
+  it.each([
+    ['refuses', Buffer.from([0xf1, 0x80, 0, 0, 0, 0]), 1002],
+    ['finds past the limit', Buffer.from([0x82, 0xff, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]), 1009],
+  ])('answers a frame ws %s with its close code, its stream opening or open', async (_what, frame, code) => {
+    for (const opening of [true, false]) {
+      let openGate = () => {}
+      if (opening) m.gate = new Promise((resolve) => { openGate = resolve })
+      m.down.length = 0
+      const ws = dial(name)
+      if (lookups.length === 0) await vi.waitFor(() => expect(lookups).toHaveLength(1))
+      lookups[0]()
+      const closed = once(ws, 'close')
+      await once(ws, 'open')
+      if (!opening) { ws.ping(); await once(ws, 'pong') }
+      ;(ws as unknown as { _socket: net.Socket })._socket.write(frame)
+      expect((await closed)[0]).toBe(code)
+      await vi.waitFor(() => expect(openSocketCount()).toBe(0))
+      expect(uncaught).toEqual([])
+      openGate()
+      await vi.waitFor(() => expect(m.down.map((f) => f.t)).toEqual(['app_ws_open', 'app_ws_close']))
+      await visits(name)
+      expect(uncaught).toEqual([])
+    }
   })
 
   it('refuses with a status when the app cannot start', async () => {
