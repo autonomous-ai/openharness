@@ -126,6 +126,21 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.t.keys).toEqual(['Enter'])
   })
 
+  // Claude Code's permission opened over the words in its box (2.1.358, #6173): the box holding them alone, their Enter goes in
+  // as before, the permission then the devices'; with anything else there, nothing is pressed.
+  it.runIf(engine === 'claude')('presses the Enter of its words under a dialog over the box, never of a box holding more', async () => {
+    const over = (box: string) => readFileSync(new URL('../engines/claude/__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')
+      .replace('half a made-up sentence', box)
+    const a = await leave()
+    a.t.readable = true
+    a.t.dialog = over('the first ask and mine')
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+    expect(a.t.keys).toEqual([])
+    a.t.dialog = over('the first ask')
+    expect(await a.left.look('a1')).toEqual({ end: 'sent', result: ok })
+    expect(a.t.keys).toEqual(['Enter'])
+  })
+
   it('is the person\'s once they changed it: never sent, never cleared', async () => {
     const a = await leave()
     a.t.readable = true

@@ -183,7 +183,7 @@ void main() {
     // heard of without a release of its own.
     test('each kind shows the line its daemon sent (#5694)', () {
       final lines = cliDialogLines();
-      expect(lines, hasLength(22));
+      expect(lines, hasLength(23));
       lines.forEach((kind, line) {
         final dialog = dialogOf({
           'requestId': 'd_$kind',

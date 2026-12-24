@@ -69,6 +69,68 @@ const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold)
   })
 }
 
+// Claude Code's permission or question over a draft in its box (2.1.358, #6173): no row marked, keys go into the box, and
+// over the box's top rule, in the dialog's footer's place, `Send or clear your message to answer · ctrl+s to stash`. Read
+// as a dialog of its own, it rings Needs you and holds every message; the box cleared, the dialog is read again as itself.
+// Nothing of the box leaves the reader: its kind alone.
+describe('Claude Code\'s permission or question over a draft', () => {
+  const DRAFT = ['permission-2.1.358-160x50', 'permission-2.1.358-100x30', 'permission-2.1.358-80x24', 'permission-2.1.358-40x24',
+    'question-2.1.358-160x50', 'question-2.1.358-80x24', 'question-2.1.358-40x24']
+  const draft = (name: string) => own(`draft-${name}.txt`)
+
+  it.each(DRAFT)('reads draft-%s as the dialog over a draft, held, and no question', (name) => {
+    expectWaiting(draft(name), 'draft', 'draft_open')
+    expect(JSON.stringify(screen.inspect(draft(name)))).not.toContain('made-up sentence')
+  })
+
+  it.each([
+    ['permission-cleared-2.1.358-80x24', 'permission_open'], ['question-cleared-2.1.358-80x24', 'question_open'],
+  ] as const)('reads draft-%s, the box cleared, as its own %s', (name, hold) => {
+    expect(screen.inspect(draft(name))).toMatchObject({ dialog: null, messageHold: hold })
+  })
+
+  // Only Claude Code's own rows say it, in its colours, one blank row over the box's top rule: the same words the agent
+  // wrote, or the person typed, are not it.
+  const rows = draft('permission-2.1.358-80x24').split('\n')
+  const footer = rows.findIndex((row) => plain(row).includes('Send or clear your message to answer'))
+  const rule = footer + 2
+  const WORDS = '  Send or clear your message to answer · ctrl+s to stash'
+  it('finds the footer, a blank row, then the box', () => {
+    expect([plain(rows[footer + 1]!).trim(), /^─{3,}\s*$/.test(plain(rows[rule]!)), /^❯/.test(plain(rows[rule + 1]!))]).toEqual(['', true, true])
+  })
+  it.each([
+    // The agent's reply quoting it: its words drawn in no colour of Claude Code's.
+    ['in the agent\'s reply over the box', [...rows.slice(0, footer), '● It says:', WORDS, ...rows.slice(footer + 1)]],
+    ['without its colours', [...rows.slice(0, footer), plain(rows[footer]!), ...rows.slice(footer + 1)]],
+    // The person's own draft saying it, in the box under its `❯` row.
+    ['in the draft', [...rows.slice(0, footer), '', ...rows.slice(footer + 1, rule + 2), WORDS, ...rows.slice(rule + 2)]],
+    ['two blank rows over the rule', [...rows.slice(0, footer + 1), '', ...rows.slice(footer + 1)]],
+    ['with other words after it', [...rows.slice(0, footer), `${rows[footer]}\u001b[39m \u001b[38;5;248mall`, ...rows.slice(footer + 1)]],
+    ['drawn at the edge', [...rows.slice(0, footer), rows[footer]!.replace('\u001b[39m  ', '\u001b[39m'), ...rows.slice(footer + 1)]],
+  ])('reads the words %s as no dialog over a draft', (_how, changed) => {
+    expect(changed.join('\n')).not.toBe(rows.join('\n'))
+    expect(screen.inspect(changed.join('\n')).dialog).not.toBe('draft')
+  })
+
+  // The footer stands over a box with text in it: the agent's words in a colour of their own, a code span, over an empty
+  // box are no dialog, and hold no message.
+  it('reads the footer\'s words in a code span over an empty box as no dialog, holding nothing', () => {
+    const empty = [...rows.slice(0, footer), '● It says:', `  \u001b[38;5;153m${WORDS.trim()}\u001b[39m`, '', rows[rule]!,
+      '\u001b[38;5;248m❯\u00a0\u001b[39m\u001b[7m \u001b[0m', ...rows.slice(rule + 2)]
+    const read = screen.inspect(empty.join('\n'))
+    expect(read.dialog).not.toBe('draft')
+    expect(read.messageHold).not.toBe('draft_open')
+  })
+
+  // A draft taller than the box, capped (`─── ↑ N more ───`, no `❯` row): a real capped box under the real footer.
+  it('reads a dialog over a capped draft as over a draft', () => {
+    const capped = own('capped-draft-2.1.339-100x27.txt').split('\n')
+    const top = capped.findIndex((row) => /^─{3,} ↑ \d+ more ─{3,}/.test(plain(row).trimEnd()))
+    expect(top).toBeGreaterThan(0)
+    expectWaiting([...rows.slice(0, rule), ...capped.slice(top)].join('\n'), 'draft', 'draft_open')
+  })
+})
+
 // Claude Code's own view scrolled up over its permission or question (2.1.358, #6144): the dialog is below the edge, and its
 // last row says it waits, in Claude Code's own colours over that row's middle. A wheel in the pane, the dial's stroke, the
 // phone's or the Desktop's scroll do it. Read as a dialog of its own, it rings Needs you and holds every message; back at the

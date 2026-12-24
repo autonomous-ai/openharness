@@ -239,7 +239,8 @@ describe('whose permission it is', () => {
     .concat(['100x30', '80x24'].map(size => `permission-teammate-2.1.357-${size}.txt`))
     // At 43 columns its heading stands in two columns over two rows; a long name is cut; a workflow's says no `agent`.
     .concat(['permission-subagent-2.1.358-43x24.txt', 'permission-subagent-long-2.1.358-43x24.txt', 'permission-subagent-long-2.1.358-100x40.txt',
-      'permission-subagent-workflow-2.1.358-100x40.txt', ...['read', 'ls', 'in'].map(name => `permission-long-folder-agent-${name}-2.1.358-43x70.txt`)]))(
+      'permission-subagent-workflow-2.1.358-100x40.txt'])
+    .concat(['in', 'ls', 'read'].map(name => `permission-long-folder-agent-${name}-2.1.358-43x70.txt`)))(
     'one that names who asks says no place: %s', (name) => {
       expect(placeOf(own(name))).toBeNull()
       expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
@@ -299,9 +300,9 @@ describe('whose permission it is', () => {
       'permission-reason-quoted-2.1.357-100x30', 'permission-reason-variable-2.1.357-100x30', 'permission-redrawn-2.1.358-80x24', 'permission-rows-2.1.357-100x30',
       'permission-rows-2.1.357-80x24', 'scrolled-permission-bottom-2.1.358-100x30', 'scrolled-permission-bottom-2.1.358-80x24', 'stop-permission-2.1.358-80x24',
       'permission-width-2.1.358-100x40', 'permission-width-2.1.358-60x40', 'permission-width-2.1.358-43x40',
-      'permission-long-folder-ls-2.1.358-43x70', 'permission-long-folder-in-2.1.358-43x70',
       ...['alone-2.1.357-43x30', 'alone-2.1.357-80x30', 'cut-2.1.357-43x30', 'cut-2.1.357-60x30', 'cut-2.1.357-80x30', 'edge-2.1.357-60x30',
-        'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`)],
+        'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`),
+      ...['in', 'ls'].map(name => `permission-long-folder-${name}-2.1.358-43x70`)],
     'PowerShell command': ['permission-powershell', 'permission-powershell-described', 'permission-powershell-rows']
       .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
     'Edit file': ['permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',

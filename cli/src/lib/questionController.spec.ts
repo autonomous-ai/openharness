@@ -1319,6 +1319,99 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(sendKey).not.toHaveBeenCalled()
     expect(sendText).not.toHaveBeenCalled()
   })
+
+  // Claude Code's permission or question over a draft in its box (2.1.358, #6173): its own screens, read by its own reader.
+  // Its hook said it waits; the dialog stands, so the wait does too, told once as a dialog to answer on the computer under
+  // an id of its own. The box cleared, its words come on that id: one alert in all. Nothing of the box leaves.
+  const ownScreen = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+  const overDraft = (screens: string[], { asking = () => 'toolu_1' as string | null } = {}) => {
+    vi.useFakeTimers()
+    const said = vi.spyOn(console, 'log').mockImplementation(() => {}), warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const current = { ...row(), sessionId: 's1' } as RegisteredSession
+    const calls: Array<[string, string, string?]> = [], frames: unknown[] = []
+    const now = { screen: screens[0]! }
+    const readPane = vi.fn(async (): Promise<PaneAsk> => {
+      const { question, dialog } = screenFor('claude').inspect(now.screen)
+      return { question, dialog }
+    })
+    const onQuestion = vi.fn((_s: string, requestId: string, ...rest: unknown[]) => { calls.push(['question', requestId]); frames.push(rest) })
+    const onDialog = vi.fn((_s: string, requestId: string, dialog: string) => { calls.push(['dialog', requestId, dialog]) })
+    const onQuestionGone = vi.fn((_s: string, requestId: string) => { calls.push(['gone', requestId]) })
+    const onClear = vi.fn((_s: string) => { calls.push(['clear', 's1']) })
+    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => 'pane', hasDevice: () => true, asking,
+      readPane, onQuestion, onDialog, onQuestionGone, onClear })
+    watcher.start('s1')
+    const words = () => JSON.stringify([calls, frames, said.mock.calls, warned.mock.calls])
+    return { watcher, now, calls, words, ticks: (n: number) => vi.advanceTimersByTimeAsync(POLL_MS * n) }
+  }
+  it.each([['permission'], ['question']])('a %s over a draft keeps its hook\'s wait, told once; the box cleared, its words come on that id', async (kind) => {
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
+    await t.ticks(1)
+    t.now.screen = ownScreen(`draft-${kind}-2.1.358-80x24`)
+    t.watcher.awaitDialog('s1')
+    await t.ticks(8)
+    const id = t.calls[0]?.[1]
+    expect(t.calls).toEqual([['dialog', expect.stringMatching(/^q_[0-9a-f]{8}$/), 'draft']])
+    t.now.screen = ownScreen(`draft-${kind}-cleared-2.1.358-80x24`)
+    await t.ticks(4)
+    expect(t.calls).toEqual([['dialog', id, 'draft'], ['question', id]])
+    expect(t.words()).not.toContain('made-up sentence')
+    t.watcher.stopAll()
+  })
+  it('a permission over a draft whose call moved before the box was cleared: the first closes, the next is its own', async () => {
+    const asked = { now: 'toolu_1' }
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')], { asking: () => asked.now })
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-permission-2.1.358-80x24')
+    t.watcher.awaitDialog('s1')
+    await t.ticks(3)
+    const id = t.calls[0]?.[1]
+    asked.now = 'toolu_2'
+    t.now.screen = ownScreen('draft-permission-cleared-2.1.358-80x24')
+    await t.ticks(3)
+    expect(t.calls).toEqual([['dialog', id, 'draft'], ['gone', id], ['question', expect.not.stringMatching(id!)]])
+    t.watcher.stopAll()
+  })
+  it('a draft typed over a question told rings nothing, and the box cleared it is the same question', async () => {
+    const t = overDraft([ownScreen('draft-question-cleared-2.1.358-80x24')])
+    await t.ticks(2)
+    const id = t.calls[0]?.[1]
+    t.now.screen = ownScreen('draft-question-2.1.358-80x24')
+    await t.ticks(6)
+    t.now.screen = ownScreen('draft-question-cleared-2.1.358-80x24')
+    await t.ticks(3)
+    expect(t.calls).toEqual([['question', id]])
+    t.watcher.stopAll()
+  })
+  it('a permission told whole, then a draft over it, its call the same: the same one, nothing rings', async () => {
+    const t = overDraft([ownScreen('draft-permission-cleared-2.1.358-80x24')])
+    await t.ticks(2)
+    t.now.screen = ownScreen('draft-permission-2.1.358-80x24')
+    await t.ticks(3)
+    t.now.screen = ownScreen('draft-permission-cleared-2.1.358-80x24')
+    await t.ticks(3)
+    expect(t.calls).toEqual([['question', t.calls[0]![1]]])
+    t.watcher.stopAll()
+  })
+  it('a dialog over a draft no hook said waits rings nobody past a watch\'s first read', async () => {
+    const t = overDraft([ownScreen('multiline-draft-2.1.358-40x24')])
+    await t.ticks(1)
+    t.now.screen = ownScreen('draft-permission-2.1.358-80x24')
+    await t.ticks(6)
+    expect(t.calls).toEqual([])
+    t.watcher.stopAll()
+  })
+  it('an answer to a question over a draft types nothing, and says to clear the message', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)
+    const controller = new AskQuestionController({ getSession: () => ({ ...row(), sessionId: 's1' }) as RegisteredSession,
+      capture: async () => 'pane', readQuestion: async () => 'draft' as const, sendKey, sendText, wait: async () => {},
+      questionControlFor: () => undefined })
+    expect(await controller.answer({ requestId: Q, sessionId: 's1', answers: { 'Which drink?': 'Tea' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Clear your message to answer' })
+    expect(sendKey).not.toHaveBeenCalled()
+    expect(sendText).not.toHaveBeenCalled()
+  })
   it('an answer to a dialog\'s id types nothing', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)
@@ -2090,6 +2183,19 @@ describe('a cut question has an id of its own each time it is told (#6154)', () 
     expect(three).not.toBe(two)
     expect(await t.answer(two, asked.rows[0]!.label)).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
     expect(t.typed).toEqual([])
+  })
+
+  it.each([['another asking', '7|c2', 1], ['the same asking', '7|c1', 0]])('a permission told whole and answered from here, then a cut one with its rows, under %s', async (_what, asking, cards) => {
+    const t = rig()
+    await t.at(whole, '7|c1')
+    const first = t.onQuestion.mock.calls[0]![1] as string
+    t.w.noteAnswered('s1', first)
+    await t.at(cut, asking, 3)
+    expect(t.cuts()).toHaveLength(cards)
+    expect(t.onQuestionGone.mock.calls).toEqual(cards ? [['s1', first]] : [])
+    await t.at(another('TWO'), asking)
+    expect(t.onQuestion).toHaveBeenCalledTimes(2)
+    if (cards) expect(t.onQuestion.mock.calls[1]![1]).toBe(t.cuts()[0])
   })
 
   it('a cut permission, then the next read whole under another asking: the first closes, the next has its own id', async () => {
@@ -3758,6 +3864,43 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
+    // A draft typed over it as the next turn starts hides its words the same way (#6173).
+    it.each([[false, 1], [false, 4], [true, 0], [true, 2]])('a draft over it as the next turn starts, then cleared, its words are not told anew: before the start %s, reads that find the draft after: %i', async (first, reads) => {
+      const OVER = screen('draft-question-2.1.358-80x24'), CLEARED = screen('draft-question-cleared-2.1.358-80x24')
+      const state: State = { pane: CLEARED, asking: FIRST, call: 'toolu_2', question: true }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane: first ? OVER : CLEARED, asking: NEXT, call: undefined, question: false })
+      t.nextTurn()
+      if (first) await vi.advanceTimersByTimeAsync(0)
+      else await t.polls()
+      state.pane = OVER
+      await t.polls(reads)
+      state.pane = CLEARED
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    it.each([['cut', 'question-4opt-2.1.337-60x20', 'question-4opt-2.1.337-60x27'], ['over a draft', 'draft-question-2.1.358-80x24', 'draft-question-cleared-2.1.358-80x24']])('a wait said as the next turn starts, then it drawn %s, then whole: its words are not told anew', async (_what, over, whole) => {
+      const OVER = screen(over), CLEARED = screen(whole)
+      const state: State = { pane: CLEARED, asking: FIRST, call: 'toolu_2', question: true }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane: CLEARED, asking: NEXT, call: undefined, question: false })
+      t.nextTurn()
+      await t.polls()
+      t.watcher.awaitDialog('session')
+      state.pane = OVER
+      await t.polls(3)
+      state.pane = CLEARED
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
     it.each([0, 1, 3])('cut as the next turn starts, then whole, its words are not told anew: reads that find it cut: %i', async (reads) => {
       const { state, t } = await answered()
       state.pane = CUT
@@ -3783,6 +3926,26 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       state.pane = WHOLE
       await t.polls(3)
       expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    it.each([['is drawn', false], ['starts one more turn', true]])('another question, cut, in its place, then its words again with no read between: they are told, as that one %s', async (_what, starts) => {
+      const pane = AGENTS[1][1]
+      const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane, asking: NEXT, call: undefined })
+      t.nextTurn()
+      await t.polls()
+      state.pane = CUT
+      if (starts) t.nextTurn()
+      await t.polls(2)
+      expect(t.onDialog).toHaveBeenCalledOnce()
+      state.pane = pane
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(2)
+      expect(new Set([...t.ids(), t.onDialog.mock.calls[0][1]]).size).toBe(3)
       t.watcher.stopAll()
     })
 
@@ -3812,6 +3975,39 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     expect(t.ids()).toEqual(reads > 1 ? [told[0][0]] : [expect.stringMatching(/^q_/)])
     expect(t.onDialog).toHaveBeenCalledTimes(told.length)
     expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  it.each([['cut', true], ['whole', false]])('a subagent\'s permission told cut, a read that missed it, then the lead\'s turn ends over it %s: its card stays', async (_what, stays) => {
+    const whole = AGENTS[1][1], cut = whole.trimEnd().split('\n').slice(-5).join('\n')
+    const state: State = { pane: cut, asking: FIRST }
+    const t = daemon(state)
+    await t.polls(2)
+    state.pane = ''
+    await t.polls()
+    state.pane = stays ? cut : whole
+    t.watcher.linger('session', 'turn')
+    await t.polls(3)
+    expect(new Set(t.onDialog.mock.calls.map(([, id]) => id)).size).toBe(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(t.ids()).toEqual(stays ? [] : [t.onDialog.mock.calls[0][1]])
+    t.watcher.stopAll()
+  })
+
+  // Told cut under the turn before's asking, it can't be known for the same one: its card closes, and it is told by its words.
+  it.each([0, 2])('a subagent\'s permission told cut, then whole as the lead\'s next turn starts, waits on under a card of its own: reads that find it cut in that turn: %i', async (reads) => {
+    const whole = AGENTS[1][1], cut = whole.trimEnd().split('\n').slice(-5).join('\n')
+    const state: State = { pane: cut, asking: FIRST }
+    const t = daemon(state)
+    await t.polls(2)
+    Object.assign(state, { pane: reads ? cut : whole, asking: NEXT })
+    t.nextTurn()
+    await t.polls(reads)
+    state.pane = whole
+    await t.polls(3)
+    expect(t.onDialog).toHaveBeenCalledOnce()
+    expect(t.onQuestionGone.mock.calls).toEqual([['session', t.onDialog.mock.calls[0][1]]])
+    expect(t.ids()).toEqual([expect.not.stringMatching(t.onDialog.mock.calls[0][1])])
     t.watcher.stopAll()
   })
 })

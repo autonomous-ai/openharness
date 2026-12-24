@@ -1,6 +1,6 @@
 import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
-import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
+import { claudeBox, claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
 import { askBar, cells, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { requestMark } from '../kit/requestMark.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
@@ -433,25 +433,68 @@ function scrolledAway(capture: string): boolean {
 }
 
 /** Whether the SGR codes of [drawn] leave a background set at its end. */
-function backgroundAt(drawn: string): boolean {
+const backgroundAt = (drawn: string): boolean => colourAt(drawn, BACKGROUND)
+
+/** Whether the SGR codes of [drawn] leave a colour of [ground] set at its end. */
+function colourAt(drawn: string, ground: Ground): boolean {
   let set = false
   for (const [, codes] of drawn.matchAll(/\u001b\[([0-9;]*)m/g)) {
     const params = codes!.split(';')
     for (let index = 0; index < params.length; index += 1) {
       const code = params[index]!
       if (code === '38' || code === '48' || code === '58') {
-        if (code === '48') set = true
+        if (code === ground.own) set = true
         const kind = params[index + 1]
         index += kind === '5' ? 2 : kind === '2' ? 4 : 1
-      } else if (code === '' || code === '0' || code === '49') set = false
-      else if (/^(?:4[0-7]|10[0-7])$/.test(code)) set = true
+      } else if (code === '' || code === '0' || code === ground.off) set = false
+      else if (ground.plain.test(code)) set = true
     }
   }
   return set
 }
+interface Ground { own: string; off: string; plain: RegExp }
+const BACKGROUND: Ground = { own: '48', off: '49', plain: /^(?:4[0-7]|10[0-7])$/ }
+const FOREGROUND: Ground = { own: '38', off: '39', plain: /^(?:3[0-7]|9[0-7])$/ }
+
+/**
+ * Claude Code's permission or question over a draft in its box (2.1.358, #6173): no row of the dialog is marked, keys go
+ * into the box, and in its footer's place it says so, then a blank row and the box (two rows at 40 columns), capped or
+ * not. By its words alone on those rows, each word in a colour of Claude Code's own, over a box with words in it: the
+ * transcript also keeps a blank row over the box, and the agent's words there draw in none (it drops their escapes); the
+ * person's are in the box. A pane drawn with no colours (NO_COLOR) reads as before. The agent's code span is drawn in a
+ * colour, and can say it while words stand in the box: then the dialog is told to answer on the computer, which no answer
+ * from afar goes into, rings only on a wait its hook said (lib/questionController.ts), and holds the next message as that
+ * draft holds it; Harness's own words there take their Enter (core/input.ts).
+ */
+const OVER_DRAFT = 'Send or clear your message to answer · ctrl+s to stash'
+function overDraft(capture: string): boolean {
+  const raw = capture.split('\n'), box = claudeBox(raw)
+  if (!box?.typed) return false
+  const line = (index: number) => stripAnsi(raw[index]!).replace(/\u00a0/g, ' ')
+  const blank = box.top - 1
+  if (blank < 1 || line(blank).trim()) return false
+  const footer: number[] = []
+  for (let index = blank - 1; index >= 0 && footer.length < 3; index -= 1) {
+    if (!/^ {2}\S/.test(line(index))) return false
+    footer.unshift(index)
+    if (footer.map((row) => line(row).trim()).join(' ') === OVER_DRAFT) return footer.every((row) => inColour(raw[row]!))
+  }
+  return false
+}
+
+/** Whether every letter of [row] is drawn in a foreground colour. */
+function inColour(row: string): boolean {
+  let at = 0
+  for (const match of row.matchAll(/\u001b\[[0-9;]*m/g)) {
+    if (/\S/.test(row.slice(at, match.index)) && !colourAt(row.slice(0, at), FOREGROUND)) return false
+    at = match.index + match[0].length
+  }
+  return !/\S/.test(row.slice(at)) || colourAt(row, FOREGROUND)
+}
 
 function takeover(capture: string): PaneTakeover | null {
   if (scrolledAway(capture)) return 'scrolled'
+  if (overDraft(capture)) return 'draft'
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
