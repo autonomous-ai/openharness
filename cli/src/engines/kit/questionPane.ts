@@ -543,9 +543,13 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
         && (!notebook || (head.length > 1 && /^ (?!\/)\S.*\bcell\b/.test(row(head[head.length - 1])))))
     }
     case 'Read file': {
-      // Its call alone in the box, over as many rows as its path wraps onto.
-      const call = box.length > 0 && /^ Read\(/.test(row(box[0])) ? drawn(box, /^ (?=\S)/) : null
-      return card(call !== null && /^Read\(.+\)$/.test(call) ? call : null, head.length === 0 && PROCEED_RE.test(asked))
+      // Its call alone in the box, over as many rows as its path wraps onto, the links on its path dropped (fileLinks).
+      const bare = box.map((i) => fileLinks(lines[i])), shownBare = box.map((i) => fileLinks(raw[i]))
+      const rows = bare.map((at, k) => ({ line: at.row, text: shownBare[k].row.trimEnd().replace(/^ /, '') }))
+      const call = rows.length > 0 && rows.every((at) => /^ \S/.test(at.line)) && /^ Read\(/.test(rows[0].line) ? wrappedPath(rows, wrap) : null
+      const path = call === null ? null : /^Read\((.+)\)$/.exec(call)?.[1] ?? null
+      const linked = [...bare, ...shownBare].every((at) => at.targets.every((target) => target === `file://${path}`))
+      return card(path !== null && linked ? call : null, head.length === 0 && PROCEED_RE.test(asked))
     }
     case 'Tool use': {
       // Its search, carded by its words (`Approve web search: <words>`), or its tool with its server, alone over the box. A
@@ -559,6 +563,17 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
     default:
       return null
   }
+}
+
+// Claude Code 2.1.326 on draws a read's path as a link to its file in a Harness pane (OSC 8, ended by ESC \\), each of its
+// rows' parts a link of its own to the whole path (engines/claude/__fixtures__/permission-read-*-2.1.358-*).
+const FILE_LINK_RE = /\u001b\]8;[^;\u001b\u0007]*;([^\u001b\u0007]*)\u001b\\([^\u001b\u0007]*)\u001b\]8;;\u001b\\/g
+
+/** [row] with each well-formed link in it dropped, its drawn text kept, and the targets of those links. Any other escape
+ *  stays in the row, a letter no card shows. */
+function fileLinks(row: string): { row: string, targets: string[] } {
+  const targets: string[] = []
+  return { row: row.replace(FILE_LINK_RE, (_, target: string, text: string) => { targets.push(target); return text }), targets }
 }
 
 /** The numbers from [from] up to, not with, [to]. */

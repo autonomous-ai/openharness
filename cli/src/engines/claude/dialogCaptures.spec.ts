@@ -313,7 +313,8 @@ describe('whose permission it is', () => {
     // 2.1.209 draws it over a box.
     'Edit notebook': ['permission-notebook-2.1.357-100x30', 'permission-notebook-2.1.209-100x40'],
     'Read file': ['permission-read-2.1.357-100x30', 'permission-read-2.1.357-80x24', 'permission-read-path160-2.1.357-100x30', 'permission-read-path160-2.1.357-80x24',
-      'permission-read-path60-2.1.357-80x24', 'permission-long-folder-read-2.1.358-43x70'],
+      'permission-read-path60-2.1.357-80x24', 'permission-long-folder-read-2.1.358-43x70',
+      ...['read', 'read-far'].flatMap(name => ['43x30', '80x30', '120x30'].map(size => `permission-${name}-2.1.358-${size}`))],
     Fetch: ['permission-fetch-2.1.357-100x30', 'permission-fetch-2.1.357-60x20', 'permission-fetch-long-2.1.357-80x24'],
     'Tool use': ['permission-mcp-2.1.357-100x30', 'permission-mcp-long-2.1.357-60x20', 'permission-search-2.1.357-100x30',
       ...['2.1.358-43x30', '2.1.358-80x30', '2.1.358-120x30', '2.1.339-80x30'].map(name => `permission-search-${name}`)],

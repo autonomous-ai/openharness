@@ -442,6 +442,18 @@ under them; the call in the box (`Web Search("…")`) holds them all.
 | permission-search-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | the search: at 43 its words on a second row and the `This tool` row, at 80 the `This tool` row, at 120 neither |
 | permission-search-2.1.339-80x30.txt | 80 × 30 | 2.1.339's: no `This tool` row, and its row 2 `Yes, and don't ask again for Web Search commands in …` |
 
+## Claude Code 2.1.358: a read outside the project (#6177)
+
+`DO:Read` of `/tmp/outside/notes.txt`, and of a file 72 letters deep under it, in a Harness pane, a stand-in model and a
+throwaway home. Claude Code draws the path in the box as a link to the file (OSC 8, `ESC ]8;id=…;file://<path> ESC \`
+… `ESC ]8;; ESC \`). Where the path wraps, each row's part of it is a link of its own to the whole path. 2.1.326, 2.1.339
+and 2.1.357 drew it the same in such a pane. The 2.1.357 read captures above hold no link.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-read-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | `Read(/tmp/outside/notes.txt)`, its path a link |
+| permission-read-far-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | the long path: over two rows at 43 and 80, a link on each; at 43 its "allow reading from" row over four rows |
+
 ## Claude Code 2.1.357: a folder's "always allow" row full to its wrap (#6166)
 
 `date >> ran.txt` in a project folder of a chosen length, so that its `Yes, and always allow access to … from this

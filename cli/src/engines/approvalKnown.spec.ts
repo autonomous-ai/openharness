@@ -152,6 +152,40 @@ describe('the dialogs it knows keep their yes from afar', () => {
     expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
   })
 
+  // #6177: a read outside the project, as Claude Code draws it in a Harness pane since 2.1.326 at the latest: its path a link
+  // to the file (OSC 8), each row's part of it a link of its own to the whole path.
+  it.each<[string, string]>([
+    ...['43x30', '80x30', '120x30'].map((size): [string, string] => [`permission-read-2.1.358-${size}.txt`, 'Read(/tmp/outside/notes.txt)']),
+    ...['43x30', '80x30', '120x30'].map((size): [string, string] => [`permission-read-far-2.1.358-${size}.txt`,
+      'Read(/tmp/outside/garden/tools/and/seeds/for/the/spring/and/summer/beds/list.txt)']),
+  ])('Claude Code: a read whose path is a link keeps its yes: %s', (name, call) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question: `Approve Read file: ${call}`, whole: true })
+    expect(free(view)[0]).toBe('1. Yes')
+  })
+
+  // Its "allow reading from" row keeps #6166's rules: at 43 the folder is broken at a full row, and reads two ways.
+  it('Claude Code: a read\'s folder row that reads two ways is the computer\'s, its Yes free', () => {
+    expect(free(read('claude', own('claude', 'permission-read-far-2.1.358-43x30.txt')))).toEqual(['1. Yes', '3. No'])
+  })
+
+  it.each<[string, string, (pane: string) => string]>([
+    ['its link to another file', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('file:///tmp/outside/notes.txt', 'file:///tmp/outside/other.txt')],
+    ['its link to another place', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('file:///tmp/outside/notes.txt', 'https://example.invalid/tmp/outside/notes.txt')],
+    ['its link ended another way', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('\u001b]8;;\u001b\\', '\u001b]8;;\u0007')],
+    ['its call never closed', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('\u001b]8;;\u001b\\)', '\u001b]8;;\u001b\\')],
+    ['its link never closed', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('\u001b]8;;\u001b\\', '')],
+    ['its link over other words', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('\u001b\\/tmp/outside/notes.txt\u001b]8;;', '\u001b\\/tmp/outside/other.txt\u001b]8;;')],
+    ['a row\'s link to its own part alone', 'permission-read-far-2.1.358-43x30.txt',
+      (pane) => pane.replace(/file:\/\/\/tmp\/outside\/garden\/tools\/and\/seeds\/for\/the\/spring\/and\/summer\/beds\/list\.txt(?=\u001b\\for)/, 'file://for/the/spring/and/summer/beds/list.txt')],
+  ])('Claude Code: a read with %s is not whole', (_, name, change) => {
+    const pane = change(own('claude', name))
+    expect(pane).not.toBe(own('claude', name))
+    const view = read('claude', pane)
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
   // The frame and its heading are drawn from the pane's first column, the words a column in: words that read as another
   // dialog's are the command dialog's words.
   it.each<[string, string[]]>([
