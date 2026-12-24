@@ -608,8 +608,12 @@ class SentMessages extends ChangeNotifier {
     final read = agent.linesOf(text, agent.open);
     // At rest the computer says `sent` right behind the start of a message's own turn, by words it may have joined to a
     // draft in the agent's box. So this may be the turn of one it has no such word on, unless another that waited is read
-    // by it. Not of one typed into a running turn: that one's `sent` is no more than its place in the agent's queue.
-    if (!read.any((message) => message.place == _Place.waiting)) {
+    // by it, or was found by a look before this was told. Not of one typed into a running turn: that one's `sent` is no
+    // more than its place in the agent's queue.
+    final known = read.isEmpty
+        ? agent.last?.isLine(text) ?? false
+        : read.any((message) => message.place == _Place.waiting);
+    if (!known) {
       for (final message in agent.messages) {
         if (message.place == _Place.waiting &&
             (message.held || !message.row) &&
