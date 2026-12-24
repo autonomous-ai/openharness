@@ -1671,6 +1671,36 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (trigger.delayMs) setTimeout(fire, trigger.delayMs)
     else fire()
   }
+  /** [line] in rows of [width] cells at most, as Claude Code wraps a command in its box (2.1.357,
+   *  permission-long-2.1.357-80x24.txt): before the space a word no longer fits behind, the space starting the next row. A
+   *  word wider than a row is cut at the row's end. */
+  const boxRows = (line, width) => {
+    const rows = ['']
+    for (const word of line.split(/(?= )/)) {
+      if (rows.at(-1).length + word.length <= width) { rows[rows.length - 1] += word; continue }
+      let rest = word
+      if (rows.at(-1) === '') rows.pop()
+      for (; rest.length > width; rest = rest.slice(width)) rows.push(rest.slice(0, width))
+      rows.push(rest)
+    }
+    return rows
+  }
+  /**
+   * A Bash command's permission as Claude Code 2.1.357 draws it, at the pane's width
+   * (src/engines/claude/__fixtures__/permission-ordinary-2.1.357-80x24.txt, permission-long-, permission-rows-): its frame
+   * across the pane, the heading, the model's words, the command between two dashed rules (one row behind a space, or
+   * every row behind a `│ ` gutter when it has more than one, its text a cell short of the frame), the question and its
+   * rows. Not as a real one draws it, the reader offers no yes from afar (#6063).
+   */
+  const claudePermit = (command, cursor) => {
+    const wide = columns(), dashed = '╌'.repeat(wide)
+    const one = !command.includes('\n') && command.length + 1 <= wide - 1
+    const box = one ? [` ${command}`] : command.split('\n').flatMap((line) => boxRows(line, wide - 4)).map((row) => ` │ ${row}`)
+    return ['─'.repeat(wide), ' Bash command', ' Run shell command', dashed, ...box, dashed, ' Do you want to proceed?',
+      ...['Yes', 'Yes, and switch to auto mode · auto mode handles these prompts for you', 'No']
+        .map((label, i) => `${cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
+      '', ' tab to amend · esc to cancel']
+  }
   const drawDialog = () => {
     const rule = '─'.repeat(60)
     const mark = (i, on) => (dialog.cursor === i ? on : ' ')
@@ -1691,9 +1721,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // A permission prompt, as the CLIs draw one (__fixtures__/permission-claude.txt, permission-codex.txt).
     const command = dialog.command
     const lines = dialog.kind === 'permit' ? (engine === 'claude'
-      ? [rule, ' Bash command', `   ${command}`, '   Run the command', ' This command requires approval', ' Do you want to proceed?',
-          ...['Yes', `Yes, and don’t ask again for: ${command} *`, 'No'].map((label, i) => `${dialog.cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
-          ' Esc to cancel · Tab to amend · ctrl+e to explain']
+      ? claudePermit(command, dialog.cursor)
       : [`  $ ${command}`, '',
           `${mark(0, '›')} 1. Yes, proceed (y)`, `${mark(1, '›')} 2. Yes, and don't ask again for commands that start with \`${command}\` (p)`,
           `${mark(2, '›')} 3. No, and tell Codex what to do differently (esc)`, '', '  Press enter to confirm or esc to cancel'])
