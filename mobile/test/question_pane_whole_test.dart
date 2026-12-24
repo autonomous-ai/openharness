@@ -42,6 +42,8 @@ final _cut = {
   'approval-command-rows-cut-0.180.0-80x10',
   // Two answers of its four.
   'question-codex',
+  // A field under its last row.
+  'mcp-elicitation-form-2.1.351-60x20',
 };
 
 /// Those cut above their question: nothing to show, today as before.
@@ -601,6 +603,14 @@ void main() {
         isFalse,
       );
       expect(_claude(form(['  Drop it?']).skip(1).toList()).whole, isFalse);
+      // Rows of it out of sight, words it cut, a letter nobody sees.
+      for (final words in [
+        '  ↓ 1 more',
+        '  Drop it? It may p…',
+        '  a\u202eb',
+      ]) {
+        expect(_claude(form([words])).whole, isFalse, reason: words);
+      }
     });
   });
 

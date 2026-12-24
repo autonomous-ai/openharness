@@ -36,6 +36,12 @@ String _queued(String over) =>
     '  enter submit   ⌃] skip   ⇧→ main prompt';
 const _wholeQueue = '• Queued follow-up inputs';
 
+/// Claude Code with an MCP server's form, which says [words].
+String _form(String words) =>
+    '\x1b[H\x1b[2J${'─' * 40}\r\n  MCP server “db” requests your input\r\n'
+    '  $words\r\n\r\n  ❯ Accept    Decline\r\n\r\n'
+    '  Esc to cancel · ↑/↓ to navigate';
+
 /// The phone's page over the agent `a` of the computer `m`, as chat unless told.
 class _Phone {
   _Phone(this.tester, this.engine);
@@ -242,6 +248,19 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('is told to a screen reader as it stands on its card', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      tester.takeAnnouncements();
+      await phone.draws(_cutCommand);
+      expect(
+        tester.takeAnnouncements().single.message,
+        startsWith('Asking: Not the whole command. Would you like to run'),
+      );
+      await phone.close();
+    });
+
     testWidgets('is answered in the terminal as before, by a tap or by voice', (
       tester,
     ) async {
@@ -259,6 +278,82 @@ void main() {
       expect(phone.keys.toString(), '12');
       await phone.close();
     });
+  });
+
+  group('a question no longer on the screen', () {
+    final others = [
+      _queued('• Working'),
+      _queued(_wholeQueue).replaceFirst('Go on?', 'Delete it all?'),
+    ];
+
+    testWidgets('takes no tap, though its card still stands', (tester) async {
+      final phone = await open(tester);
+      for (final other in others) {
+        await phone.draws(_queued(_wholeQueue));
+        phone.session.terminal.write(other);
+        await tester.tap(find.text('1. Yes'));
+        await tester.pump();
+        expect(phone.keys.toString(), isEmpty);
+        await frames(tester);
+      }
+      await phone.close();
+    });
+
+    testWidgets('takes no spoken answer either, whose words are kept', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      final button = find.byType(ChatMicButton).hitTestable();
+      for (final other in others) {
+        await phone.draws(_queued(_wholeQueue));
+        phone.mic.stt.replies.add('yes');
+        await tester.tap(button);
+        await tester.pump();
+        phone.session.terminal.write(other);
+        await tester.tap(button);
+        await frames(
+          tester,
+          count: 3,
+          duration: const Duration(milliseconds: 20),
+        );
+        expect(phone.keys.toString(), isEmpty);
+        expect(phone.mic.voice.transcript, 'yes');
+        phone.mic.voice.clear();
+        await tester.pump(const Duration(seconds: 2));
+      }
+      await phone.close();
+    });
+  });
+
+  testWidgets('an MCP server\'s words stand over its Accept, and each of its '
+      'forms is a question of its own', (tester) async {
+    final phone = await open(tester, engine: 'claude');
+    tester.takeAnnouncements();
+    await phone.draws(_form('Drop the table users?'));
+    expect(find.textContaining('Drop the table users?'), findsOneWidget);
+    expect(
+      tester.takeAnnouncements().single.message,
+      contains('Drop the table users?'),
+    );
+
+    final finger = await tester.startGesture(
+      tester.getCenter(find.text('1. Accept')),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await phone.draws(_form('Drop every table?'));
+    expect(find.textContaining('Drop every table?'), findsOneWidget);
+    expect(
+      tester.takeAnnouncements().single.message,
+      contains('Drop every table?'),
+    );
+    await finger.up();
+    await tester.pump();
+    expect(phone.keys.toString(), isEmpty);
+
+    await tester.tap(find.text('1. Accept'));
+    await tester.pump();
+    expect(phone.keys.toString(), '\r');
+    await phone.close();
   });
 
   group('"Needs you"', () {
@@ -335,6 +430,74 @@ void main() {
       phone.session.terminal.write(cache);
       await phone.neverNeedsYou(const Duration(seconds: 2));
       expect(find.text('1. Yes'), findsOneWidget);
+      await phone.close();
+    });
+
+    testWidgets('comes where no screen does, and stays as one lands', (
+      tester,
+    ) async {
+      setPhone(tester, largePhone);
+      final phone = _Phone(tester, 'claude');
+      await phone.show(live: false);
+      await phone.asks('q1', answers);
+      await tester.pump(const Duration(seconds: 11));
+      expect(_needsYou, findsOneWidget);
+      await phone.comesLive();
+      phone.session.terminal.write(permission);
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(_needsYou, findsOneWidget);
+      }
+      await phone.close();
+    });
+
+    testWidgets('comes when the card of what is still asked went for good', (
+      tester,
+    ) async {
+      final phone = await open(tester, engine: 'claude');
+      await phone.draws(cache);
+      await phone.asks('q1', answers, words: 'Use the cache?');
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('1. Yes'), findsOneWidget);
+      phone.session.terminal.write(permission);
+      await phone.neverNeedsYou(const Duration(seconds: 7));
+      await tester.pump(const Duration(seconds: 5));
+      expect(_needsYou, findsOneWidget);
+      await phone.close();
+    });
+
+    testWidgets(
+      'comes for the same question asked again, after the same wait',
+      (tester) async {
+        final phone = await open(tester, engine: 'claude');
+        await phone.draws(cache);
+        await phone.asks('q1', answers, words: 'Use the cache?');
+        await tester.pump(const Duration(seconds: 2));
+        await phone.draws(working);
+        await phone.gone('q1');
+        await tester.pump(const Duration(seconds: 11));
+
+        for (var again = 0; again < 2; again++) {
+          await phone.draws(permission);
+          await phone.asks('q1', answers, words: 'Use the cache?');
+          await phone.neverNeedsYou(const Duration(milliseconds: 500));
+          await tester.pump(const Duration(seconds: 2));
+          expect(_needsYou, findsOneWidget);
+          await phone.gone('q1');
+        }
+        await phone.close();
+      },
+    );
+
+    testWidgets('is told to a screen reader as it comes', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final phone = await open(tester, engine: 'opencode');
+      await phone.asks('q1', answers);
+      expect(
+        tester.getSemantics(_needsYou),
+        isSemantics(label: 'Needs you', isLiveRegion: true),
+      );
+      semantics.dispose();
       await phone.close();
     });
 
