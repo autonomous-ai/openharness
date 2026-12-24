@@ -125,6 +125,20 @@ describe('the fallback client', () => {
     expect(await fallback()(wavFile({ seconds: 40 }), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
   })
 
+  it('an answer with no letter and no number is empty: noise came back as a lone "。" (#6077)', async () => {
+    for (const text of ['。', '...', '?!', '♪', ' - ']) {
+      answer = async () => json({ text })
+      expect(await fallback()(wavFile({ seconds: 2 }), 'ja'), text).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
+    }
+  })
+
+  it('an answer with a letter or a number is text as it came, its punctuation kept', async () => {
+    for (const text of ['42', '3.5', 'はい。', 'OK.']) {
+      answer = async () => json({ text })
+      expect(await fallback()(wavFile({ seconds: 2 }), 'ja'), text).toStrictEqual({ transcript: text, outcome: 'text', ms: expect.any(Number) })
+    }
+  })
+
   describe('an answer in a script outside the language is no words (#5955)', () => {
     const asked = async (text: string, lang: string) => {
       answer = async () => json({ text })
