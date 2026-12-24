@@ -130,10 +130,11 @@ export class FakeDial {
   }
 
   /** Skips the test it is called from where the daemon would never open the dial (usbConsoleUser.ts), before it starts
-   *  anything: the test would wait for it in vain. A `beforeAll` has no test to skip, so there it throws. */
+   *  anything: the test would wait for it in vain. A `beforeAll` has no test to skip, so there it throws. In CI it
+   *  always throws: skipping there would leave CI green with no dial tested. */
   static async open(options: FakeDialOptions = {}): Promise<FakeDial> {
     if (!isUsbConsoleUser()) {
-      TestRunner.getCurrentTest()?.context.skip(SCREEN_IS_ANOTHERS)
+      if (!process.env.CI) TestRunner.getCurrentTest()?.context.skip(SCREEN_IS_ANOTHERS)
       throw new Error(SCREEN_IS_ANOTHERS)
     }
     const bridge = spawn('python3', [join(here, 'ptyBridge.py')], { stdio: ['pipe', 'pipe', 'pipe'] })
