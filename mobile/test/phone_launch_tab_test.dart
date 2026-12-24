@@ -252,24 +252,29 @@ void main() {
     }
 
     /// Codex titles its terminal with the folder, a long one cut short, and the computer names the
-    /// agent by it: the folder Desktop's setup makes is one.
-    Map<String, dynamic> inLongFolder() => {
+    /// agent by it: the folder Desktop's setup makes, under `harnesses`, is one.
+    Map<String, dynamic> inLongFolder({
+      String? mode = 'auto',
+      String parent = '/Users/me/harnesses/',
+    }) => {
       ...fresh('codex'),
       'name': 'make-a-small-web-page...',
+      'permissionMode': mode,
       'project': {
         'name': 'make-a-small-web-page-that',
-        'cwd': '/make-a-small-web-page-that',
+        'cwd': '${parent}make-a-small-web-page-that',
       },
     };
 
-    testWidgets('a new Codex named after its long folder is offered it too', (
-      tester,
-    ) async {
-      await tour(tester, {...inLongFolder(), 'permissionMode': 'auto'});
-      expect(find.text(OnboardingCopy.micPickUp), findsNothing);
-      expect(find.text(firstTaskIdeas.first), findsOneWidget);
-      await leave(tester);
-    });
+    for (final parent in ['/Users/me/harnesses/', r'C:\Users\me\harnesses\']) {
+      testWidgets('a new Codex named after its long folder is offered it too: '
+          '$parent', (tester) async {
+        await tour(tester, inLongFolder(parent: parent));
+        expect(find.text(OnboardingCopy.micPickUp), findsNothing);
+        expect(find.text(firstTaskIdeas.first), findsOneWidget);
+        await leave(tester);
+      });
+    }
 
     testWidgets('the task goes once a conversation begins on the computer', (
       tester,
@@ -357,7 +362,15 @@ void main() {
         ...fresh('codex'),
         'name': 'work · 11f3',
       },
-      'a Codex found running in a long folder': inLongFolder(),
+      'a Codex found running in a long folder': inLongFolder(mode: null),
+      // The computer reads the mode off the command line of one it finds: `codex resume --last` with
+      // a flag has a past, and no conversation known until its next message.
+      'a Codex found there, its mode read off its flags': inLongFolder(
+        mode: 'full',
+      ),
+      'a Codex found with the flag Harness starts one with': inLongFolder(
+        parent: '/Users/me/work/',
+      ),
       'an engine started by hand in a Harness terminal': {
         ...fresh('claude'),
         'name': 'Terminal harness 12-24 9:29',
