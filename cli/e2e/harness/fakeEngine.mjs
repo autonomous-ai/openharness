@@ -77,7 +77,8 @@
 // [upgrade|credits|funds]` ends it at a usage limit in the engine's own record and words (fakeEngineLimits.mjs), with no
 // Stop: Claude Code then runs its StopFailure hooks (`rate_limit`) and draws its limit menu (see `limitMenu`) in the form
 // named last, `upgrade` by default, but after the 5-hour one it waits by itself under a ready prompt box and draws that menu
-// only for `/rate-limit-options`, as 2.1.351 does, `!elicit`
+// only for `/rate-limit-options`, as 2.1.351 does, `!latelimit [five_hour|weekly|model]` (Codex) is `!limit` with that
+// prompt's hooks, a first prompt's SessionStart too, read by the daemon only once the test writes `late-limit.release`, `!elicit`
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
 // account the session goes on with (see `accountScreen`), `!bypass` (Claude Code) draws the bypass mode warning (see
 // `bypassWarning`), `!ratelimit` (Codex) ends its turn, then draws 0.178.0's rate-limit nudge (see `rateLimitNudge`),
@@ -2411,11 +2412,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (open) await finish('(interrupted by a new prompt)')
     const late = lateStop
     lateStop = null
-    const promptHeld = late ? hookHeld() : null
+    const lateLimit = engine === 'codex' && /^!latelimit\b/.test(prompt.replace(START_HEADER, '')) ? { file: join(config.root, 'late-limit.release') } : null
+    const promptHeld = late ? hookHeld() : lateLimit
     if (lazyStart) {
       const source = lazyStart
       lazyStart = null
-      await runHooks('SessionStart', { source })
+      const started = runHooks('SessionStart', { source }, lateLimit)
+      if (!lateLimit) await started
     }
     // Both CLIs run their UserPromptSubmit hooks on every prompt, before the prompt is taken: notify.mjs
     // sends it through the same door as SessionStart, the catch hook that re-registers a session whose
@@ -2424,7 +2427,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const promptHooks = runHooks('UserPromptSubmit', engine === 'claude'
       ? { prompt_id: randomUUID(), permission_mode: permissionMode, prompt }
       : { turn_id: `turn-${turn + 1}`, prompt }, promptHeld)
-    if (!late) await promptHooks
+    if (!late && !lateLimit) await promptHooks
     // `!fail nudge` (Codex): the rate-limit nudge drawn before the turn is written, which waits for the test's
     // `nudge.release`: the daemon reads the dialog before it sees that turn's start, as it can under load (#5682).
     let nudged
@@ -2446,7 +2449,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (engine === 'codex') draw()
     if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
     sayStatus('busy')
-    const limit = /^!limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
+    const limit = /^!(?:late)?limit(?:\s+(\S+))?(?:\s+(\S+))?$/.exec(prompt.replace(START_HEADER, ''))
     if (limit || broughtHere && refusesTurns) {
       await refusedTurn(prompt, limit && (engine === 'claude' ? { ...claudeLimit(limit[1], claudeModel), menu: menuForm(limit[2]) }
         : codexLimit(limit[1], current.model)))
