@@ -17,19 +17,19 @@
  *
  * WHAT BOUNDS IT. Every clip is paid on Harness's Deepgram key, so a signed-in account is held to what its
  * device would be held to (lib/deviceWs.ts), in this order, each before anything is spent on the next:
- *   1. a per-minute cap per account, counted in Redis across every pod with the streaming voice socket's streams
- *      (lib/rateLimit.ts `voiceRateLimiter`);
- *   2. the process-wide voice memory budget (lib/voiceBudget.ts), taken for the whole request before the
+ *   1. the process-wide voice memory budget (lib/voiceBudget.ts), taken for the whole request before the
  *      upload is buffered and given back once it is answered;
- *   3. the account's plan's daily voice seconds (lib/voiceQuota.ts), charged by the clip's length before
+ *   2. the account's plan's daily voice seconds (lib/voiceQuota.ts), charged by the clip's length before
  *      Deepgram is called and given back when no transcriber answers. Only PCM WAV is taken, so that length is
  *      known from the bytes (wavDurationMs).
+ * How many clips an account sends is held only to what every signed-in route is (middlewares/routeRateLimit.ts), far
+ * above any person dictating (#6103).
  *
  * THE FALLBACK (#5574). Every answer's `fallback` says whether this clip, empty, can be tried again by
  * ElevenLabs' scribe-v3 through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set and the
  * clip is within FALLBACK_MAX_MS and FALLBACK_MAX_BYTES. The daemon's one retry of a heard clip then sends
  * `fallback=1`, and that upload goes to the fallback as it came instead of Deepgram, paid on OpenRouter's key and
- * bounded by the same three checks. Its seconds are kept when the fallback answered, words or none; an answer in a
+ * bounded by the same two checks. Its seconds are kept when the fallback answered, words or none; an answer in a
  * script outside the clip's language is none (#5955).
  *
  * A DEEPGRAM FAULT (#6077). When Deepgram gives no answer (refused, a spent balance, timed out, unreachable), the same
@@ -47,7 +47,6 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import multipart from '@fastify/multipart'
 
 import { DeepgramError, pickVoiceLang, transcribeWavWithDeepgram } from '../lib/deepgramWav.js'
-import { voiceRateLimiter } from '../lib/rateLimit.js'
 import { wavDurationMs } from '../lib/wav.js'
 import { FALLBACK_MODEL, sttFallback, transcribeFallback } from '../lib/fallbackStt.js'
 import { releaseVoice, reserveVoice } from '../lib/voiceBudget.js'
@@ -104,17 +103,10 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   // nothing else, so no other endpoint's body handling changes by adding it.
   await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1 } })
 
-  // Per plugin instance, so each app (and each test) counts from zero in this process when Redis is absent.
-  const perMinute = voiceRateLimiter()
-
   if (!sttFallback()) logger.info('stt fallback off: no JEV_OPENROUTER_API_KEY')
 
   app.post(VOICE_STT_PATH, async (req, reply) => {
     const userId = req.user?.sub ?? ''
-    if (!(await perMinute.allows(userId))) {
-      sendError(reply, 'Too many voice clips in a minute. Wait a moment and try again.', 'RATE_LIMITED', 429)
-      return
-    }
 
     // The whole request is an upper bound on the clip it carries: Node reads no more than Content-Length,
     // and a request without one (chunked) is held to the most this route accepts.

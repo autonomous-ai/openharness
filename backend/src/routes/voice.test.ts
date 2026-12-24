@@ -1,9 +1,9 @@
 // POST /api/voice/stt — the phone's voice input and the cabled dial, transcribed on Harness's Deepgram key.
 //
-// Pinned here: that one account cannot spend that key without bound. A burst is cut at a per-minute cap,
-// the account's plan bounds its seconds a day, and an upload the process-wide voice memory budget cannot
-// hold is refused before it is buffered. Deepgram is never called for a refused clip, and every answered
-// clip gives its memory back.
+// Pinned here: that one account cannot spend that key without bound. The account's plan bounds its seconds a
+// day, however many clips they come in, and an upload the process-wide voice memory budget cannot hold is
+// refused before it is buffered. Deepgram is never called for a refused clip, and every answered clip gives
+// its memory back.
 import http from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
@@ -113,8 +113,8 @@ import { env } from '../config/env.js'
 import { voiceInflightBytes } from '../lib/voiceBudget.js'
 import { logger } from '../utils/logger.js'
 
-const FREE: PlanRow = { id: 'plan-free', autonomousEnv: 'prod', isDefault: true, dailyVoiceLimitSeconds: 30 * 60 }
-const PRO: PlanRow = { id: 'plan-pro', autonomousEnv: 'prod', isDefault: false, dailyVoiceLimitSeconds: 30 * 60 }
+const FREE: PlanRow = { id: 'plan-free', autonomousEnv: 'prod', isDefault: true, dailyVoiceLimitSeconds: 120 * 60 }
+const PRO: PlanRow = { id: 'plan-pro', autonomousEnv: 'prod', isDefault: false, dailyVoiceLimitSeconds: 120 * 60 }
 const MAX: PlanRow = { id: 'plan-max', autonomousEnv: 'prod', isDefault: false, dailyVoiceLimitSeconds: 0 }
 
 const BYTES_PER_SECOND = 16_000 * 2 // 16 kHz, mono, 16-bit: what the phone and the dial record
@@ -187,6 +187,14 @@ const usedSeconds = (user: string) => {
   return row ? row.usedMs / 1000 : 0
 }
 
+/** The account has already spent [seconds] of today's voice: hours of audio, without holding any in memory. */
+const spent = (user: string, seconds: number) => {
+  const dayKey = new Date().toISOString().slice(0, 10)
+  store.usage.set(`user:${user}|${dayKey}`, {
+    machineId: `user:${user}`, dayKey, usedMs: seconds * 1000, expiresAt: new Date(Date.now() + 86_400_000),
+  })
+}
+
 let app: FastifyInstance
 const budget = env.VOICE_INFLIGHT_MAX_BYTES
 // Off unless a test turns it on, so a local .env's key cannot change what these tests see.
@@ -257,50 +265,45 @@ describe('POST /api/voice/stt', () => {
     expect(transcribeWavWithDeepgram).toHaveBeenCalledWith(expect.any(Buffer), 'audio/wav', 'de', 60_000)
   })
 
-  describe('per-minute cap', () => {
-    it('refuses a burst past the cap with 429 and never calls Deepgram for the refused clips', async () => {
-      store.machines = [{ userId: 'user-1', planId: MAX.id }]
+  it('transcribes every clip of a burst: 14 by one account within a minute all reach Deepgram', async () => {
+    // The clock stands still, so all 14 are in one minute.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T12:00:30.000Z') })
+    try {
       const codes: number[] = []
       for (let i = 0; i < 14; i++) codes.push((await send(app, wav(1))).statusCode)
-      expect(codes.slice(0, 10)).toEqual(Array(10).fill(200))
-      expect(codes.slice(10)).toEqual(Array(4).fill(429))
-      expect(transcribeWavWithDeepgram).toHaveBeenCalledTimes(10)
-      const refused = await send(app, wav(1))
-      expect(refused.json().error.code).toBe('RATE_LIMITED')
-    })
-
-    it('counts each account on its own', async () => {
-      for (let i = 0; i < 10; i++) await send(app, wav(1), 'user-1')
-      expect((await send(app, wav(1), 'user-1')).statusCode).toBe(429)
-      expect((await send(app, wav(1), 'user-2')).statusCode).toBe(200)
-    })
+      expect(codes).toEqual(Array(14).fill(200))
+      expect(transcribeWavWithDeepgram).toHaveBeenCalledTimes(14)
+      expect(usedSeconds('user-1')).toBe(14)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   describe('daily seconds by plan', () => {
-    it('refuses a Free account past 30 minutes a day, in plain words, without calling Deepgram', async () => {
-      for (let i = 0; i < 3; i++) expect((await send(app, wav(580))).statusCode).toBe(200)
-      expect(usedSeconds('user-1')).toBe(1740)
-      transcribeWavWithDeepgram.mockClear()
+    it('refuses a Free account past 120 minutes a day, in plain words, without calling Deepgram', async () => {
+      spent('user-1', 7140)
       const res = await send(app, wav(61))
       expect(res.statusCode).toBe(429)
       expect(res.json().error.code).toBe('DAILY_VOICE_LIMIT_REACHED')
       expect(res.json().error.message).toMatch(/today's voice limit/i)
-      expect(res.json().error.message).toMatch(/30 minutes/)
+      expect(res.json().error.message).toMatch(/120 minutes/)
       expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
-      expect(usedSeconds('user-1')).toBe(1740)
+      expect(usedSeconds('user-1')).toBe(7140)
       // What is left still passes.
       expect((await send(app, wav(60))).statusCode).toBe(200)
     })
 
-    it('gives a Pro account 30 minutes a day', async () => {
+    it('gives a Pro account 120 minutes a day', async () => {
       store.machines = [{ userId: 'user-1', planId: FREE.id }, { userId: 'user-1', planId: PRO.id }]
-      for (let i = 0; i < 6; i++) expect((await send(app, wav(290))).statusCode).toBe(200)
+      spent('user-1', 6850)
+      expect((await send(app, wav(290))).statusCode).toBe(200)
       expect((await send(app, wav(61))).statusCode).toBe(429)
     })
 
     it('lifts the cap for an account on an unlimited plan', async () => {
       store.machines = [{ userId: 'user-1', planId: MAX.id }]
-      for (let i = 0; i < 4; i++) expect((await send(app, wav(590))).statusCode).toBe(200)
+      spent('user-1', 7200)
+      expect((await send(app, wav(590))).statusCode).toBe(200)
     })
 
     it('does not grant a plan through a deleted machine or an unpaid checkout', async () => {
@@ -308,20 +311,30 @@ describe('POST /api/voice/stt', () => {
         { userId: 'user-1', planId: MAX.id, deletedAt: new Date() },
         { userId: 'user-1', planId: PRO.id, billingStatus: 'pending', billingActivatedAt: null },
       ]
-      for (let i = 0; i < 3; i++) expect((await send(app, wav(590))).statusCode).toBe(200)
+      spent('user-1', 6580)
+      expect((await send(app, wav(590))).statusCode).toBe(200)
       expect((await send(app, wav(31))).statusCode).toBe(429)
     })
 
     it('does not grant a plan through a machine whose subscription lapsed', async () => {
       store.machines = [{ userId: 'user-1', planId: MAX.id, billingStatus: 'suspended', billingActivatedAt: new Date('2026-10-01') }]
-      for (let i = 0; i < 3; i++) expect((await send(app, wav(590))).statusCode).toBe(200)
+      spent('user-1', 6580)
+      expect((await send(app, wav(590))).statusCode).toBe(200)
       expect((await send(app, wav(31))).statusCode).toBe(429)
     })
 
     it('holds even with no plan rows: a forgotten default never means unlimited', async () => {
       store.plans = []
-      for (let i = 0; i < 3; i++) expect((await send(app, wav(590))).statusCode).toBe(200)
+      spent('user-1', 6580)
+      expect((await send(app, wav(590))).statusCode).toBe(200)
       expect((await send(app, wav(31))).statusCode).toBe(429)
+    })
+
+    it('gives an account with no plan to read the same 120 minutes', async () => {
+      store.plans = []
+      spent('user-1', 7140)
+      expect((await send(app, wav(60))).statusCode).toBe(200)
+      expect((await send(app, wav(1))).json().error.message).toMatch(/120 minutes/)
     })
 
     it('refuses a header that claims an absurd sample rate, which would read a long clip as no time', async () => {
@@ -415,20 +428,11 @@ describe('POST /api/voice/stt', () => {
       expect(recordVoiceUsage.mock.calls[0][2]).toContainEqual(['voice_account_days', 1])
     })
 
-    it('a refused clip (rate, quota, not WAV) records nothing', async () => {
+    it('a refused clip (quota, not WAV) records nothing', async () => {
       expect((await send(app, wav(5, 16_000, 0x55), 'user-1', 'audio/wav', DIAL)).statusCode).toBe(415)
-      const day = new Date().toISOString().slice(0, 10)
-      store.usage.set(`user:user-1|${day}`, {
-        machineId: 'user:user-1', dayKey: day, usedMs: 1_800_000, expiresAt: new Date(Date.now() + 86_400_000),
-      })
+      spent('user-1', 7200)
       expect((await send(app, wav(2), 'user-1', 'audio/wav', DIAL)).statusCode).toBe(429)
       expect(recordVoiceUsage).not.toHaveBeenCalled()
-
-      store.machines = [{ userId: 'user-2', planId: MAX.id }]
-      for (let i = 0; i < 10; i++) expect((await send(app, wav(1), 'user-2', 'audio/wav', DIAL)).statusCode).toBe(200)
-      expect(recordVoiceUsage).toHaveBeenCalledTimes(10)
-      expect((await send(app, wav(1), 'user-2', 'audio/wav', DIAL)).statusCode).toBe(429)
-      expect(recordVoiceUsage).toHaveBeenCalledTimes(10)
     })
 
     it('the header\'s value is never logged', async () => {
@@ -950,9 +954,7 @@ describe('POST /api/voice/stt', () => {
       expect((await send(app, wav(2))).statusCode).toBe(502)
       expect(voiceInflightBytes()).toBe(0)
 
-      store.usage.set(`user:user-1|${new Date().toISOString().slice(0, 10)}`, {
-        machineId: 'user:user-1', dayKey: new Date().toISOString().slice(0, 10), usedMs: 1_800_000, expiresAt: new Date(Date.now() + 86_400_000),
-      })
+      spent('user-1', 7200)
       expect((await send(app, wav(2))).statusCode).toBe(429)
       expect(voiceInflightBytes()).toBe(0)
     })

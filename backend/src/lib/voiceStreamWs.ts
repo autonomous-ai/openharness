@@ -10,9 +10,10 @@
  *        then a close
  *
  * WHAT BOUNDS IT, all before Deepgram is asked anything: the person's own sign-in (the token as the first subprotocol,
- * as the device socket), the per-minute count /api/voice/stt keeps (one name, so clips and streams count together), and
- * a day with voice left. Then while it runs: 16 KB a frame, 615 s of audio, 15 s without audio, and the day's voice, and
- * Deepgram's own bounds (deepgramLive.ts), 4 s of audio it does not answer among them.
+ * as the device socket) and a day with voice left. Then while it runs: 16 KB a frame, 615 s of audio, 15 s without
+ * audio, and the day's voice, and Deepgram's own bounds (deepgramLive.ts), 4 s of audio it does not answer among them.
+ * How many streams an account opens is not counted (#6103): the day's voice bounds only the audio they are charged for,
+ * and a plan with no daily limit has not even that.
  *
  * WHAT IT CHARGES. The day's voice is reserved as the audio comes, a 10 s slice as the audio enters it, each in the
  * quota's transaction, so streams running at once see each other and stop at the limit. The slices stay pending until
@@ -32,7 +33,6 @@ import type { RawData, WebSocket } from 'ws'
 import { accessTokenFromProtocol, createWss, upgradeStatusText, WS_LIMITS } from './wsServer.js'
 import { authenticateAccessToken, SsoAuthError } from './ssoAuth.js'
 import { parseAutonomousEnvironment, type AutonomousEnvironment } from './autonomousEnvironment.js'
-import { voiceRateLimiter } from './rateLimit.js'
 import { VoiceQuotaExceededError, voiceQuotaService } from './voiceQuota.js'
 import { voiceIncrements, type VoiceSurface } from './voiceUsage.js'
 import { recordVoiceUsage } from './productUsage.js'
@@ -63,8 +63,7 @@ export interface VoiceStreamOptions {
 const wss = createWss(WS_LIMITS.voiceStream, { echoFirstProtocol: true })
 
 /** An upgrade refused with an HTTP status. The daemon refreshes its token once on a 401, and falls back to its batch
- *  path on a 429 as on any other: its first upload to /api/voice/stt comes later, when the minute's limit may have
- *  passed, and a 429 there is the batch path's own to say. */
+ *  path on any other. */
 function refuse(socket: Duplex, status: number): void {
   if (socket.destroyed) return
   try { socket.write(`HTTP/1.1 ${status} ${upgradeStatusText(status)}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`) } catch { /* ignore */ }
@@ -77,7 +76,6 @@ const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(er
 export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
   const { apiKey } = opts
   if (!apiKey) logger.info('voice stream off: no DEEPGRAM_API_KEY')
-  const perMinute = voiceRateLimiter()
 
   return (req, socket, head) => {
     if (!apiKey) { refuse(socket, 503); return }
@@ -103,7 +101,6 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
           : code === 'AUTONOMOUS_ENV_MISMATCH' || code === 'AUTONOMOUS_ENV_NOT_ALLOWED' ? 403 : 503)
         return
       }
-      if (!(await perMinute.allows(user.sub))) { refuse(socket, 429); return }
       // A spent day never opens Deepgram. Read before the upgrade, answered after it: the daemon needs the code (and when
       // it resets), which only a frame carries. What a stream may spend is reserved as it runs.
       let refusal: Refusal | undefined
