@@ -1,0 +1,70 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mOpus 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/tmp/rec/c-lsSub/project[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Agent {"description":"Look at a thing[39m
+  [38;5;231m","subagent_type":"general-purpose","run[39m
+  [38;5;231m_in_background":true,"prompt":"DO:Bash [39m
+  [38;5;231m{\"command\":\"ls /tmp/a-rather-long-fol[39m
+  [38;5;231mder-name/with-another-long-one-inside-it[39m
+  [38;5;231m/and-a-third-to-reach/one-hundred-letter[39m
+  [38;5;231ms\",\"description\":\"List a folder\"}"}[39m
+
+[38;5;114m[49m●[39m [1mAgent[0m(Look at a thing)
+[38;5;248m  ⎿  [39mBackgrounded agent[38;5;248m (↓ to manage…[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWaiting for [1m1[0m[38;5;248m background agent to finish[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;153m───────────────────────────────────────────
+[39m [1m[38;5;153mBash [0m       [38;5;248m· [39mfrom the general-purpose
+ [1m[38;5;153mcommand[0m     agent
+ [38;5;248mList a folder[39m
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m│[0m ls /tmp/a-rather-long-folder-name/with-
+ [2m│[0m another-long-one-inside-it/and-a-third-
+ [2m│[0m to-reach/one-hundred-letters
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m
+   [38;5;248m2. [39mYes, allow reading from
+      [1m/tmp/a-rather-long-folder-name/with-[0m
+      [1manother-long-one-inside-it/and-a-thi[0m
+      [1mrd-to-reach/one-hundred-letters[0m from
+      this project
+   [38;5;248m3. [39mYes, and switch to auto mode[38;5;248m · auto [39m
+      [38;5;248mmode handles these prompts for you[39m
+   [38;5;248m4. [39mNo
+
+ [38;5;248mtab to amend · ctrl+x ct… · esc to cancel[39m

@@ -1806,6 +1806,14 @@ describe('an approval is one asking', () => {
     t.watcher.stopAll()
   })
 
+  it('is told once where a choice is over five lines (#6172)', async () => {
+    const t = watching()
+    t.state.view = read(readFileSync(new URL('../engines/claude/__fixtures__/permission-long-folder-in-2.1.358-43x70.txt', import.meta.url), 'utf8'))
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
   it('is told again under its id to a device that joins, though another call settled beside it', async () => {
     const t = watching()
     await t.polls()
