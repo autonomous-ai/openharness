@@ -9,11 +9,14 @@
  *
  * A stop and what follows it are one step: until it is worked, when the automatic setting has had its say, it is not told, and
  * nothing that was kept after it is. So the first answer that has the limit has the switch as well.
+ *
+ * A stop is known only once the agent's transcript was read. An answer about named agents, one of which could not be read in time,
+ * has `unread: true`: an agent in it with no limit may stand at one, and is asked for again (#6048).
  */
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
 import { errorKind } from '../lib/log.js'
-import { accountOf, homeOf } from './choices.js'
+import { accountOf, homeHeard, homeOf } from './choices.js'
 import { labelOf } from './labels.js'
 import { nextAccount, type Candidate } from './rules.js'
 import { askedSince, whichStop, type FoundStop } from './stops.js'
@@ -49,8 +52,8 @@ export interface EventDeps extends DefaultsDeps {
   /** Who was signed in when last read. Asks nobody, and no more does the next one. */
   identity(id: string): Identity
   candidates(engine: AccountEngine): Promise<Candidate[]>
-  /** Reads what the transcripts of those agents have gained. It never rejects. */
-  lookNow(agentIds: readonly string[]): Promise<void>
+  /** Reads what the transcripts of those agents have gained. Whether each was read. It never rejects. */
+  lookNow(agentIds: readonly string[]): Promise<boolean>
   now(): number
   log(line: string): void
 }
@@ -62,7 +65,7 @@ const AGENTS_MAX = 128
 const HELD_MAX = 64
 const HELD_MS = 25_000
 /** How long an ask waits for what is read first: a tool gives the whole answer 2 s. */
-const FRESH_MS = 1_500
+export const FRESH_MS = 1_500
 /** What an account is called that was taken off since, or that nobody could tell. */
 const UNKNOWN = 'Unknown account'
 const WINDOWS: Record<LimitWindow, LabelledLimit['window']> = { five_hour: '5h', seven_day: 'week', model: 'model' }
@@ -74,8 +77,9 @@ const ON_NONE: Home = { key: '', id: null }
 /** It has no conversation yet, and no home of its own. */
 const NOT_TOLD: Home = { key: '' }
 
-/** The stop that an agent's last turn ended at, and the account it was on then. `at`: the same in each copy of the conversation. */
-interface Stand { found: FoundStop; at: number; sessionId: string; on: Home }
+/** The stop that an agent's last turn ended at, and the account it was on then. `at`: the same in each copy of the conversation.
+ *  `early`: its agent's home was not heard yet, so `on` may be another's. */
+interface Stand { found: FoundStop; at: number; sessionId: string; on: Home; early: boolean }
 /** [begun]: the number of the switch that a turn began after. */
 interface Its { row: AgentView; runs: boolean; home?: Home; stand?: Stand; begun?: number }
 /** A stop that is being worked. `since`: the last number before that. */
@@ -140,7 +144,7 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
     // Read by an earlier process. One of over a day ago was never kept, but a switch since may be.
     const id = kept.find((each) => each.kind === 'limit' && each.at === at)?.account
       ?? (kept.find((each) => each.kind === 'switched' && each.at > at) as End | undefined)?.from
-    return its.stand = { found, at, sessionId, on: id ? { key: '', id } : homeNow(its) }
+    return its.stand = { found, at, sessionId, on: id ? { key: '', id } : homeNow(its), early: !id && !homeHeard(row) }
   }
 
   const label = (id: string | null): string => {
@@ -213,6 +217,8 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
     const next = ({ window }: LabelledLimit): string | null => {
       if (window === 'other' || !on || !isEngine(engine)) return null
       const there = offered.get(engine)!, who = there.find(({ account }) => account.id === on)?.identity, key = who?.state === 'in' ? who.key : null
+      // A Codex account that is none to go to is none to leave either: its conversations are its own still (#5900).
+      if (engine === 'codex' && !who) return null
       const { to } = nextAccount({ key, model: stand!.found.model ?? model }, there, store.cooldowns(now()), now(), store.paused(engine))
       return to && labelOf(to)
     }
@@ -246,7 +252,8 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
       const { agentId } = row, its: Its = { ...agents.get(agentId), row, runs: true }
       if (row.guest) return void agents.delete(agentId)
       agents.set(agentId, its)
-      homeNow(its)
+      const on = homeNow(its), { stand } = its
+      if (stand?.early && stand.sessionId === row.sessionId && homeHeard(row)) Object.assign(stand, { on, early: false })
     },
     gone(agentId) {
       const its = agents.get(agentId)
@@ -294,9 +301,11 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
       const isLost = after !== undefined && after as number > store.seq(), since = isLost ? 0 : after as number | undefined
       const news = (upTo: number): KeptEvent[] => since === undefined ? []
         : store.events(now()).filter(({ seq, agentId }) => seq > since && seq <= upTo && isNamed(agentId))
+      // Until its look is over, also one that takes longer than is waited for.
+      let isUnread = named !== 'all'
       const fresh = (gone?: AbortSignal): Promise<unknown> => inTime(FRESH_MS, async () => {
         const ids = asked().map(({ row }) => row.agentId)
-        if (named !== 'all') await lookNow(ids)
+        if (named !== 'all') isUnread = !await lookNow(ids)
         await Promise.all(asked().map((its) => homeNow(its).asked))
         // With `after` it follows as an event.
         if (named !== 'all' && after === undefined) await Promise.allSettled([...works].filter(({ agentId }) => isNamed(agentId)).map((each) => each.over))
@@ -315,7 +324,7 @@ export function createEvents({ store, switcher, identity, candidates, lookNow, n
       const upTo = cursor(), events = news(upTo), kept = store.events(now()).filter(({ seq }) => seq <= upTo)
       return {
         labels: true, cursor: upTo, agents: asked().map((its) => shown(its, kept, offered, named !== 'all' && after === undefined)), events: events.map(told),
-        ...(mayHold && isFull && !events.length ? { held: false } : {}),
+        ...(mayHold && isFull && !events.length ? { held: false } : {}), ...(isUnread ? { unread: true } : {}),
       }
     },
   }

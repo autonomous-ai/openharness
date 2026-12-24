@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -127,11 +127,12 @@ describe('what a switch comes to', () => {
     ['the lab refused', stays('LAB_REFUSED'), "Claude Code can't continue this conversation on Work. Go back: harness switch reviewer --account Personal", 1],
     ['the lab refused, with a label to be quoted', stays('LAB_REFUSED', { from: 'System default' }), 'Claude Code can\'t continue this conversation on Work. Go back: harness switch reviewer --account "System default"', 1],
     ['the lab refused, with a label a shell would run', stays('LAB_REFUSED', { from: '$(x) "`' }), 'Claude Code can\'t continue this conversation on Work. Go back: harness switch reviewer --account "\\$(x) \\"\\`"', 1],
+    ['the lab refused, and it is back where it was', stays('LAB_REFUSED', { back: true }), "Claude Code can't continue this conversation on Work. reviewer is still on Personal, same conversation.", 1],
     ['the lab refused, and nobody can tell where it was', { error: 'LAB_REFUSED', account: 'Work' }, "Claude Code can't continue this conversation on Work. Go back: harness switch reviewer --account <label>", 1],
-    ['still working', stays('BUSY'), 'reviewer did not switch: still working. Try again.', 1],
+    ['still working', stays('BUSY'), 'reviewer did not switch: still working. Try when it\'s done.', 1],
     // Never told to answer it itself: a limit's menu can hold a paid choice (#6023).
     ['it asks the person', stays('ASKS'), 'reviewer did not switch: it waits on a choice in its terminal. Ask the person to answer it.', 1],
-    ['nobody could look in time', { error: 'BUSY' }, 'reviewer did not switch: still working. Try again.', 1],
+    ['nobody could look in time', { error: 'BUSY' }, 'reviewer did not switch: still working. Try when it\'s done.', 1],
     ['its turn did not end in 30 minutes', stays('WAITED'), "reviewer did not switch: its turn didn't end in 30 minutes. Try again.", 1],
     ['no disk space', stays('DISK'), 'reviewer did not switch: not enough disk space to switch.', 1],
     ['another copy there', stays('OTHER_COPY'), 'reviewer did not switch: Work already has another copy of this conversation.', 1],
@@ -139,6 +140,7 @@ describe('what a switch comes to', () => {
     ['its history not linked yet, or nothing read just now', stays('NOT_READY'), 'reviewer did not switch just now. Try again.', 1],
     ['on an account no one lists', { error: 'HOME_UNKNOWN', account: 'Work' }, "reviewer did not switch: Harness can't tell which account it is on. Ask the person to restart it.", 1],
     ['cancelled', stays('CANCELLED'), 'reviewer did not switch: it was cancelled.', 1],
+    ['its login there no longer works', stays('LOGIN_EXPIRED'), 'Work has to be signed in to again on Mac Studio. Ask the person: Settings ▸ Agents ▸ Accounts.', 1],
     ['nobody knows where it is', stays('UNSURE'), "Couldn't switch reviewer to Work. Check the agent.", 1],
     ['its engine ended', stays('STOPPED'), 'reviewer stopped during the switch to Work. Its conversation is kept; the person can resume it.', 1],
     ['it runs no more', { error: 'NOT_FOUND' }, 'reviewer is no longer running: it was closed or stopped. Start a new harness with the whole task.', 5, 'NOT_RUNNING'],
@@ -150,22 +152,27 @@ describe('what a switch comes to', () => {
     expect(REFUSED_CODES.has(code)).toBe(exit === EXIT.refused)
   })
 
+  // One line for one state (#6005): an agent at work is told what the dial tells it, and the Desktop and the phone
+  // hold their own to the same fixture.
+  it("says an agent at work in the dial's words", async () => {
+    const { cases } = JSON.parse(readFileSync(new URL('../accounts/__fixtures__/lines.json', import.meta.url), 'utf8')) as
+      { cases: { parts: { why?: string }; line: string }[] }
+    const dial = cases.find(({ parts }) => parts.why === 'busy')!.line
+    expect((await run(other, stays('BUSY'))).err)
+      .toBe(`reviewer did not switch: ${dial.replace('The agent is ', '').replace(' · ', '. ')}.`)
+  })
+
   it("names the agent's own engine, and the reset by a 24-hour clock where the computer has one", async () => {
     expect((await run(['api-tests', '--account', 'Work'], { error: 'UNKNOWN_ACCOUNT' })).err).toBe('No Codex account has that name on Mac Studio. Run: harness accounts')
     clock.h24 = true
     expect((await run(other, stays('NO_ROOM', { resetsAt: RESET }))).err).toBe('Work is at its limit until 15:45.')
   })
 
-  it('a Codex agent stays, and a new one is started there: its line, exit 5, and the same as JSON', async () => {
-    const codex = ['api-tests', '--account', 'Work'], STAYS = "Codex agents can't be switched yet. Start a new one there: "
-    const said = async (account: string, argv = codex, over: Parameters<typeof run>[2] = {}) => (await run(argv, { error: 'CODEX_STAYS', account }, over)).err
-    const line = `${STAYS}harness new codex --account Work`, { code, json } = await run([...codex, '--json'], { error: 'CODEX_STAYS', account: 'Work' })
-    expect([code, json()]).toEqual([EXIT.refused, { agent: 'api-tests', result: 'refused', from: null, account: 'Work', code: 'CODEX_STAYS', detail: line }])
-    expect(await said('Work')).toBe(line)
-    expect(await said('System default')).toBe(`${STAYS}harness new codex --account "System default"`)
-    expect(await said('Work', codex, { env: { [VIA_MCP_ENV]: '1' } })).toBe(`${STAYS}harness_start (agent: "codex", account: "Work")`)
-    const office = new Machine('office-id', [frame('scout', { engine: 'codex' })], { error: 'CODEX_STAYS', account: 'Work' })
-    expect(await said('Work', ['scout', '--account', 'Work', '--machine', 'Mac mini'], { office })).toBe(`${STAYS}harness new codex --account Work --machine "Mac mini"`)
+  it('a Codex agent is switched as a Claude Code one is (#5900): asked for, and its line said', async () => {
+    const codex = ['api-tests', '--account', 'Work'], { code, out, asked } = await run(codex, { state: 'done', ...BOTH })
+    expect([code, out]).toEqual([EXIT.ok, 'api-tests is on Work now, same conversation.'])
+    expect(asked).toEqual([expect.objectContaining({ agentId: 'api-tests', label: 'Work' })])
+    expect((await run(codex, { error: 'TWO_PANES', ...BOTH })).err).toBe('api-tests is open in another pane. Close that one first.')
   })
 
   it("an agent in its maker's cloud is on no account here, and nothing is asked", async () => {
@@ -178,7 +185,7 @@ describe('what a switch comes to', () => {
 describe('--now: its turn is stopped for the switch', () => {
   const NOW_ARGV = [...other, '--now']
   const STOPPED = 'reviewer: stopped its turn, now on Work · same conversation'
-  const WAITS = '  It waits; send it a message to go on.'
+  const WAITS = '  It is told to go on.'
   it.each<[string, Json, string[], Json]>([
     ['with no commands', {}, [STOPPED, WAITS], {}],
     ['with one command it stopped', { commands: 1 }, [`${STOPPED} · stopped 1 command`, WAITS], { commands: 1 }],
@@ -196,8 +203,8 @@ describe('--now: its turn is stopped for the switch', () => {
     const stopped = await run(NOW_ARGV, { state: 'done', ...BOTH, stoppedTurn: true }, { frames })
     expect(stopped.out).toBe(['reviewer Next: rm: stopped its turn, now on Work · same conversation', WAITS].join('\n'))
     const busy = await run(NOW_ARGV, { error: 'BUSY' }, { frames })
-    expect(busy.err).toBe('reviewer Next: rm did not switch: still working. Try again.')
-    expect((await run([...NOW_ARGV, '--json'], { error: 'BUSY' }, { frames })).json()).toMatchObject({ agent: name, detail: `${name} did not switch: still working. Try again.` })
+    expect(busy.err).toBe("reviewer Next: rm did not switch: still working. Try when it's done.")
+    expect((await run([...NOW_ARGV, '--json'], { error: 'BUSY' }, { frames })).json()).toMatchObject({ agent: name, detail: `${name} did not switch: still working. Try when it's done.` })
   })
 
   it('of one at rest by then, it is moved as any switch is', async () => {
@@ -440,8 +447,8 @@ describe('what is typed', () => {
     expect([code, out, asked]).toEqual([EXIT.ok, SWITCH_USAGE, []])
     expect(out).toBe(`Usage: harness switch [<name>] --account <label> [--now] [--machine <name>] [--json]
 
-Moves a Claude Code agent to another of the person's accounts on its machine: same pane, same conversation. With no
-name, you: it happens when this turn ends. Labels: harness accounts. Codex agents can't be switched yet.
+Moves a Claude Code or Codex agent to another of the person's accounts on its machine: same pane, same conversation.
+With no name, you: it happens when this turn ends. Labels: harness accounts.
 --now stops another agent's turn, and its background commands, to switch it at once; it then waits for a message.
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`)
   })

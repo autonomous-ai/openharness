@@ -140,7 +140,6 @@ core/transcripts/sideReads.ts
 core/transcripts/stores.ts
 core/transcripts/turnReplacement.ts
 core/turns/activity.ts
-core/turns/agyBackstop.ts
 core/turns/cancel.ts
 core/turns/funnel.ts
 core/turns/heartbeats.ts
@@ -148,6 +147,7 @@ core/turns/recaps.ts
 core/turns/shortTurnGuard.ts
 core/turns/summaries.ts
 core/turns/turnHooks.ts
+core/turns/waitBackstop.ts
 core/updateHandoff.ts
 core/updaterBeside.ts
 core/usageLink.ts
@@ -239,6 +239,8 @@ engines/kit/processFacts.ts
 engines/kit/processRecordEvidence.ts
 engines/kit/projectFolder.ts
 engines/kit/questionPane.ts
+engines/kit/requestMark.ts
+engines/kit/runningSubagents.ts
 engines/kit/runtime.ts
 engines/kit/screen.ts
 engines/kit/sessionIdentity.ts
@@ -288,6 +290,7 @@ engines/worker/protocol.ts
 engines/worker/providerMoveProtocol.ts
 engines/worker/questionControlHost.ts
 engines/worker/questionControlProtocol.ts
+engines/worker/restartProtocol.ts
 engines/worker/resumeRepairProtocol.ts
 engines/worker/runtimeProtocol.ts
 engines/worker/screenProtocol.ts

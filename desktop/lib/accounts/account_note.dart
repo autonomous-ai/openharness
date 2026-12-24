@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../shared/theme/app_icons.dart';
 import '../state/app_state.dart';
 import '../widgets/pane_note.dart';
+import '../widgets/restart_agent_action.dart';
 import 'account_lines.dart';
 import 'accounts_models.dart';
 
@@ -78,6 +79,7 @@ class _AccountNoteState extends State<AccountNote> {
         agentAccountLine(
           choice.state,
           engine: choice.engine,
+          switches: choice.switches,
           computer: machine.machine.displayName,
           from: choice.from,
           to: choice.to,
@@ -96,7 +98,7 @@ class _AccountNoteState extends State<AccountNote> {
       text: line,
       wraps: true,
       actions: [
-        for (final (label, act) in _actions(choice))
+        for (final (label, act) in _actions(context, choice))
           // By what it says and at which limit: a press is never finished by another that took its place meanwhile. The two
           // that leave the limit are one, which does what it said at the press.
           PaneNoteAction(
@@ -122,7 +124,10 @@ class _AccountNoteState extends State<AccountNote> {
     );
   }
 
-  List<(String, VoidCallback)> _actions(AccountChoice choice) {
+  List<(String, VoidCallback)> _actions(
+    BuildContext context,
+    AccountChoice choice,
+  ) {
     final AccountChoice(:state, :machineId, :agentId) = choice;
     (String, VoidCallback) tap(String label, SwitchTap tap) => (
       label,
@@ -151,8 +156,7 @@ class _AccountNoteState extends State<AccountNote> {
           );
     final openAccounts = notifier.openAccounts;
     // None without where to, which a sign-in on another computer says by its name alone.
-    final go =
-        !choice.engine.switchesAgents || state.to == null && !choice.signsIn
+    final go = !choice.switches || state.to == null && !choice.signsIn
         ? null
         : !choice.signsIn
         // Not before it can say where to.
@@ -167,6 +171,17 @@ class _AccountNoteState extends State<AccountNote> {
             ),
           );
     final openAgentPicker = notifier.openAgentPicker;
+    // The pane's own restart, which tells which account it is on; the line goes as Not now's does (#6005).
+    final restart = (
+      kRestart,
+      () {
+        tap(
+          kRestart,
+          state.stop == null ? SwitchTap.cancel : SwitchTap.dismiss,
+        ).$2();
+        unawaited(restartHarness(context, notifier, machineId, agentId));
+      },
+    );
     return switch (state.show) {
       AgentAccountShow.choice => [?go, leave],
       AgentAccountShow.none => [
@@ -175,20 +190,22 @@ class _AccountNoteState extends State<AccountNote> {
         leave,
       ],
       AgentAccountShow.waiting => [
-        if (choice.engine.switchesAgents)
+        if (choice.switches)
           tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],
       AgentAccountShow.refused => switch (state.why) {
+        // Back where it was already, it has nothing to go back to (#5900).
+        SwitchWhy.labRefused when state.back => [leave],
         SwitchWhy.labRefused => [tap(goBackLabel(choice.from), SwitchTap.back)],
         // Each would only be refused again, or isn't known to be one.
         SwitchWhy.noRoom ||
         SwitchWhy.otherCopy ||
         SwitchWhy.historyApart ||
         SwitchWhy.paused ||
-        SwitchWhy.homeUnknown ||
         SwitchWhy.unsure => [leave],
+        SwitchWhy.homeUnknown => [restart, leave],
         _ => [?go, leave],
       },
     };

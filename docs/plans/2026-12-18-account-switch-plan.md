@@ -67,7 +67,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `commands`, at a limit; not at one | `<A> hit its limit (resets 3:45 pm) · 2 background commands will stop`; `2 background commands will stop` |
   | `other_copy` | `<B> already has another copy of this conversation`, with `<leave>` alone: a switch would be refused again |
   | `two_panes` | `This conversation is open somewhere else. Close it first.` |
-  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `The agent is still working. Try again.` |
+  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `The agent is still working. Try when it's done.` |
   | `asks` (#6023) | `The agent is asking you something. Answer it first.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
@@ -1586,7 +1586,7 @@ over all machines, titled by the lab and the email.
 | From the chip, the pane on a local, shared or API model | The pane goes back to its own login | The same, on its own account's row. Other accounts say `Back to <A> first` |
 | From ⌘K alone | As from the chip, on the focused pane | The account for new agents. No pane changes |
 | From the status bar (`_openSubscription`) | Opens this list at that row | Gone: 4.5's menu picks, by the same call as ⌘K |
-| `&` ▸ the same engine's other account | A **new** conversation, told about the old one | Gone where the chip switches the agent (`AccountEngine.switchesAgents`), which keeps the conversation: so not yet for Codex. Another engine's accounts stay there |
+| `&` ▸ the same engine's other account | A **new** conversation, told about the old one | Gone: the chip switches the agent, which keeps the conversation, for Claude Code and, since #5900, Codex. Another engine's accounts stay there |
 
 - **Code:**
   - **Who asked:** `_openPaneModels` passes its pane on, and the picker keeps it until it closes. ⌘:, ⌘K and the menu

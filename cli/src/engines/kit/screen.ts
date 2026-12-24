@@ -1,7 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { ComposerState, MessageHold, PaneInspection, PaneModal, PaneView, PersonDialog, ScreenReading } from '../facets/screen.js'
-import { claudeWindowsComposer, inspectPane, promptRows } from './pane.js'
+import { claudeWindowsComposer, inspectPane, lastDrawn, mutedAt, promptRows } from './pane.js'
 import { isApprovalDialog, parseQuestionPane } from './questionPane.js'
 const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   rewind: 'rewind_picker_open', transcript: 'transcript_open', search: 'search_open', trust: 'trust_open',
@@ -12,6 +12,8 @@ const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   daemon: 'daemon_open', sandbox: 'sandbox_open', verify: 'verify_open',
   // Codex's safety stops (#5653).
   safety: 'safety_open',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  open_elsewhere: 'open_elsewhere_open', other_account: 'other_account_open',
 }
 /** The takeovers that wait on the person, named on the reading so a client can say Needs you (#5479). Rewind, a
  *  transcript and a search are the person's own doing, and a dialog no reader knows is not named. */
@@ -20,7 +22,9 @@ const PERSON_DIALOGS: ReadonlySet<string> = new Set<PersonDialog>(['account', 't
   // Codex's own screens that wait on the person (#5623).
   'daemon', 'sandbox', 'verify',
   // Codex's safety stops (#5653).
-  'safety'])
+  'safety',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  'open_elsewhere', 'other_account'])
 /** The dialogs an engine draws before it takes a first prompt, so a chat held at one has no conversation to keep
  *  (#5640). Each is seen at a launch:
  *  - `trust`: the folder's, a `.mcp.json`'s and external imports' captures, each at a fresh folder's launch, and
@@ -31,6 +35,10 @@ const PERSON_DIALOGS: ReadonlySet<string> = new Set<PersonDialog>(['account', 't
  *    startup";
  *  - `renderer`: `fullscreen-offer-2.1.351-*`, a home's first start past its launch dialogs. */
 export const BEFORE_CONVERSATION: ReadonlySet<PersonDialog> = new Set(['trust', 'bypass', 'api_key', 'org_settings', 'renderer'])
+/** The dialogs by which an engine refuses to open the conversation it was started on, and waits (#5900): Codex 0.175's
+ *  "This conversation is open in another app" (`open_elsewhere`), which another process writing it draws, and "This thread
+ *  was created with a different ChatGPT account" (`other_account`). No work runs at either. */
+export const REFUSES_CONVERSATION: ReadonlySet<PersonDialog> = new Set(['open_elsewhere', 'other_account'])
 /** The one test for a takeover that waits on the person: named on the reading, and, for Claude Code, never read as a
  *  question too, its rows the person's (#5479's account dialog; the fullscreen offer read its bullet as one, #5622). */
 export function personDialogOf(modal: PaneModal): PersonDialog | null {
@@ -43,7 +51,19 @@ const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 // A narrow pane can break that line anywhere, `esc to cancel` itself too: so any space between its words (#5661).
 const LIMIT_WAIT = /continuing\s+automatically\s+at\b[^·]{0,40}·\s*esc\s+to\s+cancel/i
 const LIMIT_WAITS = new RegExp(LIMIT_WAIT.source, 'gi')
-const atWork = (text: string): boolean => ESC_TO_INTERRUPT.test(text.replace(LIMIT_WAITS, ''))
+/** Whether [rows] say `esc to interrupt` as an agent draws it at work. Codex's, in a capture with its styles, only where
+ *  the words are drawn muted, as Codex draws its status: an answer saying the same is drawn plain, and read as work it kept
+ *  an idle Codex busy (#6069). Claude Code's colours come from the person's theme, so its words alone count, as with no
+ *  styles. */
+function atWork(engine: AgentEngine, rows: readonly string[]): boolean {
+  const text = rows.map((row) => stripVTControlCharacters(row)).join('\n').replace(LIMIT_WAITS, (wait) => wait.replace(/[^\n]/g, ' '))
+  const styled = engine === 'codex' && rows.some((row) => /\u001b\[[0-9;:]*m/.test(row))
+  for (const match of text.matchAll(new RegExp(ESC_TO_INTERRUPT.source, 'gi'))) {
+    const end = match.index + match[0].length - 1, before = text.lastIndexOf('\n', end)
+    if (!styled || mutedAt(rows[text.slice(0, end).split('\n').length - 1], end - before - 1)) return true
+  }
+  return false
+}
 /** The words for work that goes on while no turn runs: Claude Code's background tasks and agents and its `/goal active`,
  *  Codex's `Pursuing goal` (0.160) and older `goal active`. */
 const WORK_GOES_ON = /\bgoal\s+active\b|\bpursuing goal\b|\b[1-9]\d*\s+background\s+(?:tasks?|agents?)\b/i
@@ -75,19 +95,19 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   typesWhileBusy = false): ScreenReading {
   const messageHold = question ? question.kind === 'question' && isApprovalDialog(question) ? 'permission_open' : 'question_open'
     : modal ? HOLDS[modal] : composer === undefined || composer === 'ready' ? null : composer === 'popup' ? 'popup_open' : 'prompt_hidden'
-  const rows = capture.split('\n').slice(-16)
-  const footer = stripVTControlCharacters(rows.join('\n'))
-  // An engine whose submission policy says it takes typing while its turn runs (Claude Code, Codex) is typed into at
-  // work, as a person types (#4836): a delivery waited for the turn's end, or the hook's next tool call, up to the
-  // mailbox's 30 s retry. Its dialog, draft and missing composer still hold one. Its `esc to interrupt` over an empty
-  // prompt, which the team hold no longer reads, is read as work here: the close and purge checks read `busy`, and a
-  // spinner the engine's reader does not know (pushed up by a long todo list, say) left a working pane idle to them. A
-  // dialog's `Esc to cancel` stays the person's to answer.
+  const rows = lastDrawn(capture.split('\n'), 16)
+  // An engine whose submission policy says it takes typing while its turn runs (Claude Code, Codex; agy by its box,
+  // lib/legacyScreen.ts) is typed into at work, as a person types (#4836): a delivery waited for the turn's end, or the
+  // hook's next tool call, up to the mailbox's 30 s retry. Its dialog, draft and missing composer still hold one. Its
+  // `esc to interrupt` over an empty prompt, which the team hold no longer reads, is read as work here: the close and
+  // purge checks read `busy`, and a spinner the engine's reader does not know (pushed up by a long todo list, say) left a
+  // working pane idle to them. A dialog's `Esc to cancel` stays the person's to answer.
   const busy = !!activity || workGoesOn(engine, rows)
-    || (typesWhileBusy && pane.idle && !question && atWork(footer))
+    || (typesWhileBusy && pane.idle && !question && atWork(engine, rows))
   const dialog = question ? null : personDialogOf(modal)
   return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog,
-    ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {} }
+    ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {},
+    ...dialog && REFUSES_CONVERSATION.has(dialog) ? { refusesConversation: true } : {} }
 }
 export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspection, question: PaneView, allowBusy = false): string | null {
   if (!capture) return 'team_waiting_unavailable'
@@ -96,7 +116,8 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   // Past a dialog and a draft, a pane not idle shows no prompt to type into.
   if (!pane.idle) return 'team_waiting_idle'
   const lines = capture.split('\n').map(stripVTControlCharacters)
-  const tail = lines.slice(-15).join('\n')
+  // The rows drawn last, not the pane's last: in a tall window they are blank, and Claude Code's limit wait was missed (#6069).
+  const tail = lastDrawn(lines, 15).join('\n')
   if (!allowBusy && ESC_TO_INTERRUPT.test(tail)) return 'team_waiting_idle'
   // Claude Code's wait for a limit's reset holds a teammate's message, though its engine takes typing at work: typed there,
   // the message would end that wait and run on the limited account. A hold of its own, as no turn runs: read as

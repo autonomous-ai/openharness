@@ -71,6 +71,9 @@ class _Computer extends WsConn {
 
   /// Every question about accounts.
   final asked = <(String, _Json)>[];
+
+  /// Every other request, by its type: a restart's among them.
+  final others = <String>[];
   _Json answer = const {'ok': true};
   bool codex = false;
   String name = 'Work';
@@ -80,6 +83,9 @@ class _Computer extends WsConn {
 
   /// Whose accounts it has.
   String engine = 'claude';
+
+  /// Whether its list says its agents switch (#5982): a Harness from before Codex's switch, as 0.7.85, doesn't.
+  bool switchesAgents = true;
 
   List<_Json> get switches => [
     for (final (type, payload) in asked)
@@ -98,7 +104,10 @@ class _Computer extends WsConn {
     _Json payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
-    if (!type.startsWith('accounts_')) return const {};
+    if (!type.startsWith('accounts_')) {
+      others.add(type);
+      return const {};
+    }
     asked.add((type, payload));
     if (type != 'accounts_switch') await reading?.future;
     return switch (type) {
@@ -124,6 +133,7 @@ class _Computer extends WsConn {
         'engines': [
           {
             'engine': engine,
+            if (switchesAgents) 'switchesAgents': true,
             'accounts': [
               {'id': 'default', 'key': 'd', 'name': 'Ada', 'state': 'in'},
               {
@@ -758,9 +768,9 @@ void main() {
     );
   });
 
-  // Refused for no work, it says what to do: try again, or restart the agent (#5993).
+  // Refused for no work, it says what to do: try again, or restart the agent (#5993), which Restart does (#6005).
   testWidgets(
-    'a switch refused for no work says what to do, and Switch tries again',
+    'a switch refused for no work says what to do, Switch tries again, and Restart restarts the agent',
     (tester) async {
       final pane = _Pane(tester);
       await pane.open(_choice());
@@ -775,12 +785,25 @@ void main() {
       await pane.frame(_refused('home_unknown', stop: 'stop-1'));
       expect(
         pane.shown,
-        "Can't tell which account it's on. Restart the agent. | Not now",
+        "Can't tell which account it's on. Restart the agent. | Restart | Not now",
       );
-      await pane.tap('Not now');
+      // The pane's own restart, and the line goes as Not now's does.
+      await pane.tap('Restart');
+      expect(pane.computer.others, contains('agent_restart'));
       expect(pane.computer.switches.last['action'], 'dismiss');
     },
   );
+
+  // Refused at no limit, a tap's own switch: Restart cancels it as Not now does (#6005).
+  testWidgets('Restart at no limit restarts the agent and cancels its switch', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.open(_refused('home_unknown'));
+    await pane.tap('Restart');
+    expect(pane.computer.others, contains('agent_restart'));
+    expect(pane.computer.switches.single['action'], 'cancel');
+  });
 
   testWidgets('one that waits for the turn can be cancelled', (tester) async {
     final pane = _Pane(tester);
@@ -909,7 +932,7 @@ void main() {
       ),
       (
         _refused('busy'),
-        'The agent is still working. Try again.',
+        "The agent is still working. Try when it's done.",
         ['Switch to Work', 'Not now'],
       ),
       (
@@ -921,7 +944,7 @@ void main() {
       (
         _refused('home_unknown'),
         "Can't tell which account it's on. Restart the agent.",
-        ['Not now'],
+        ['Restart', 'Not now'],
       ),
       (
         _refused('disk'),
@@ -949,8 +972,20 @@ void main() {
         "Claude Code can't continue this conversation on Work",
         ['Go back to System default'],
       ),
+      // Back where it was already: nothing to go back to (#5900).
+      (
+        {..._refused('lab_refused', stop: 'stop-1'), 'back': true},
+        "Claude Code can't continue this conversation on Work. Still on System default.",
+        ['Not now'],
+      ),
       (
         _refused('signed_out', stop: 'stop-1'),
+        'Sign in to Work on Mac Studio',
+        ['Sign in', 'Not now'],
+      ),
+      // Its login there no longer works (#6030): as one signed out.
+      (
+        _refused('login_expired', stop: 'stop-1'),
         'Sign in to Work on Mac Studio',
         ['Sign in', 'Not now'],
       ),
@@ -1010,6 +1045,22 @@ void main() {
       expect(pane.buttons, ['Sign in', 'Not now']);
       await pane.tap('Sign in');
       expect(opened, ['book']);
+    },
+  );
+
+  // Its first turn there was refused as that login could not be renewed (#6030): the daemon lists the account signed out.
+  testWidgets(
+    'one whose login there no longer works opens its computer\'s accounts to sign in',
+    (tester) async {
+      final pane = _Pane(tester, on: 'book');
+      final opened = <String>[];
+      pane.app.openAccounts = (computer, {signInTo}) => opened.add(computer);
+      await pane.open(_refused('login_expired', stop: 'stop-1'));
+      expect(pane.line, 'Sign in to Work on Ada’s MacBook');
+      expect(pane.buttons, ['Sign in', 'Not now']);
+      await pane.tap('Sign in');
+      expect(opened, ['book']);
+      expect(pane.computer.switches, isEmpty);
     },
   );
 
@@ -1083,12 +1134,73 @@ void main() {
   });
 
   testWidgets(
-    'a Codex agent is offered no switch, here and elsewhere, and says the rest as it is',
+    'a Codex agent at its limit switches to the next account as Claude Code\'s does, here and elsewhere',
+    (tester) async {
+      const limit = 'System default hit its limit (resets 3:45 pm)';
+      for (final on in ['studio', 'book']) {
+        for (final (engine, name, short) in [
+          ('codex', 'Codex', 'Codex'),
+          ('claude', 'Claude Code', 'Claude'),
+        ]) {
+          final pane = _Pane(tester, on: on)..computer.engine = engine;
+          await pane.open(_choice());
+          expect(pane.shown, '$limit | Switch to Work | Not now');
+          await pane.tap('Switch to Work');
+          expect(pane.computer.switches, [
+            {
+              'agentId': 'a1',
+              'stop': 'stop-1',
+              'action': 'switch',
+              'to': 'work',
+            },
+          ], reason: engine);
+          for (final (state, shown) in [
+            (
+              _choice(commands: 2),
+              '$limit · 2 background commands will stop | Switch to Work | Not now',
+            ),
+            (
+              {..._choice(), 'show': 'none'},
+              'Every $short account hit its limit · Work resets 3:45 pm | Not now',
+            ),
+            (
+              {'show': 'moving', 'from': 'default', 'to': 'work'},
+              'Switching to Work…',
+            ),
+            (
+              _refused('lab_refused'),
+              "$name can't continue this conversation on Work | Go back to System default",
+            ),
+            (
+              {'show': 'waiting', 'from': 'default', 'to': 'work'},
+              'Switches to Work when this turn ends | Now | Cancel',
+            ),
+          ]) {
+            await pane.frame(state);
+            expect(pane.shown, shown, reason: engine);
+          }
+          await pane.tap('Now');
+          expect(pane.computer.switches.last, {
+            'agentId': 'a1',
+            'action': 'now',
+            'mayEnd': 0,
+          }, reason: engine);
+        }
+      }
+    },
+  );
+
+  // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way back
+  // (#5982): a computer whose list doesn't say its agents switch is offered none, as before #5900.
+  testWidgets(
+    'a Codex agent on a Harness that doesn\'t say it switches is offered no switch, here and elsewhere',
     (tester) async {
       const limit = 'System default hit its limit (resets 3:45 pm)';
       for (final on in ['studio', 'book']) {
         for (final (engine, offered) in [('codex', false), ('claude', true)]) {
-          final pane = _Pane(tester, on: on)..computer.engine = engine;
+          final pane = _Pane(tester, on: on)
+            ..computer.engine = engine
+            ..computer.switchesAgents = false;
           pane.app.openAccounts = (_, {signInTo}) {};
           await pane.open(_choice());
           expect(pane.line, limit);

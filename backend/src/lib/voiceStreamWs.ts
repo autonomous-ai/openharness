@@ -11,7 +11,8 @@
  *
  * WHAT BOUNDS IT, all before Deepgram is asked anything: the person's own sign-in (the token as the first subprotocol,
  * as the device socket), the per-minute count /api/voice/stt keeps (one name, so clips and streams count together), and
- * a day with voice left. Then while it runs: 16 KB a frame, 615 s of audio, 15 s without audio, and the day's voice.
+ * a day with voice left. Then while it runs: 16 KB a frame, 615 s of audio, 15 s without audio, and the day's voice, and
+ * Deepgram's own bounds (deepgramLive.ts), 4 s of audio it does not answer among them.
  *
  * WHAT IT CHARGES. The day's voice is reserved as the audio comes, a 10 s slice as the audio enters it, each in the
  * quota's transaction, so streams running at once see each other and stop at the limit. The slices stay pending until

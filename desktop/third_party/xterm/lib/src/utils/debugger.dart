@@ -589,7 +589,7 @@ class _TerminalDebuggerHandler implements EscapeHandler {
   }
 
   @override
-  void unknownOSC(String code, List<String> args) {
+  void unknownOSC(String code, List<String> args, {bool wrapped = false}) {
     onCommand('unknownOSC($code, $args)', error: true);
   }
 }

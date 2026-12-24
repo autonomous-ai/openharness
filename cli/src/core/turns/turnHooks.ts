@@ -14,7 +14,7 @@
  */
 import { hooksFor } from '../../engines/hooks.js'
 import type { HookStop, HookTurnContext } from '../../engines/facets/hooks.js'
-import { isOtherEngine, STOP_RULES } from '../../engines/otherEngines.js'
+import { isOtherEngine, STOP_RULES, type WaitWatch } from '../../engines/otherEngines.js'
 import type { OtherStreams } from '../engines/otherStreams.js'
 import type { TurnRecaps } from './recaps.js'
 import { errorKind, sid } from '../../lib/log.js'
@@ -23,6 +23,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import type { SessionNormalizers } from '../transcripts/normalizers.js'
 import type { TranscriptRead } from '../transcripts/ingest.js'
 import { isProgressEvent, type TurnActivity } from '../../lib/turnActivity.js'
+import { RunningSubagents, SUBAGENT_TIMEOUT_MS, SUBAGENTS_MAX } from '../../engines/kit/runningSubagents.js'
 
 // Claude's Stop hook fires when the agent finishes, but the transcript can lag a moment behind
 // (docs: "the transcript file may lag behind the in-memory conversation"). Acting immediately races
@@ -38,10 +39,6 @@ export const HOOK_SILENCE_MS = 120_000
  *  (its hooks half installed) ends its turns from the transcript as before, and a first turn's StopFailure comes well
  *  within it (R0, #5620). */
 export const FIRST_STOP_MS = 5_000
-/** Subagents counted at most: a start past it is not counted. */
-export const SUBAGENTS_MAX = 64
-/** Subagents running with no hook and no progress for this long lost a SubagentStop: none is counted (R5). */
-export const SUBAGENT_TIMEOUT_MS = 600_000
 /** A failed or cancelled turn's end: no recap follows it (lib/commander.ts). */
 const abortedEnd = (): LiveEvent => ({ type: 'turn_ended', payload: { aborted: true } })
 
@@ -69,11 +66,9 @@ interface HookTurn {
   hookAt: number
   /** When the hook of the wait on the person ran, while it is open (R4). */
   waitAt?: number
-  /** How many of its subagents run, by Claude Code's SubagentStart and SubagentStop (R5). */
-  subagents: number
-  /** When its engine ran a SubagentStop taken with none counted: a SubagentStart it ran before, taken after, is its. */
-  subagentStopAt?: number
-  /** When progress was last read while they run. */
+  /** Which of its subagents run, by Claude Code's SubagentStart, SubagentStop and the list at each Stop (R5). */
+  subagents: RunningSubagents
+  /** When progress was last read while they run, or they were last seen to write. */
   progressAt: number
 }
 
@@ -92,8 +87,9 @@ export interface TurnHookDeps {
   /** Read what the transcript has that the tail has not delivered yet (Watcher.pollSession). */
   drain: (sessionId: string) => Promise<void>
   announceTurnAborted: (sessionId: string, engine: string, message: string) => void
-  armAgyIdleWatch: (sessionId: string) => void
-  clearAgyIdleWatch: (sessionId: string) => void
+  /** A Stop said the engine still waits: watch its pane as the engine declares (core/turns/waitBackstop.ts). */
+  armWaitWatch: (sessionId: string, watch: WaitWatch) => void
+  clearWaitWatch: (sessionId: string) => void
   mirror: Pick<TurnRecaps, 'noteEngineStopped'>
   /** A wait withdraws the Working claim, and every window is told, as a cancel tells it (core/turns/heartbeats.ts). */
   turnActivity: Pick<TurnActivity, 'withdraw'>
@@ -104,7 +100,7 @@ export interface TurnHookDeps {
 }
 
 export function createTurnHooks({
-  resolve, normalizers, others, emit, drain, announceTurnAborted, armAgyIdleWatch, clearAgyIdleWatch, mirror, holdStop, afterStop,
+  resolve, normalizers, others, emit, drain, announceTurnAborted, armWaitWatch, clearWaitWatch, mirror, holdStop, afterStop,
   turnActivity, tell, awaitDialog, log = (line) => console.log(line),
 }: TurnHookDeps) {
   const { liveParsers } = normalizers
@@ -139,7 +135,7 @@ export function createTurnHooks({
   }
   /** The session's record, made the newest. The oldest makes room, its held end delivered first. */
   const record = (sessionId: string): HookTurn => {
-    const turn = turns.get(sessionId) ?? { endsByHook: false, hookAt: 0, subagents: 0, progressAt: 0 }
+    const turn = turns.get(sessionId) ?? { endsByHook: false, hookAt: 0, subagents: new RunningSubagents(), progressAt: 0 }
     turns.delete(sessionId)
     turns.set(sessionId, turn)
     if (turns.size > HOOKS_KEPT) {
@@ -153,8 +149,7 @@ export function createTurnHooks({
     if (firedAt <= (turns.get(sessionId)?.promptAt ?? 0)) return
     const turn = record(sessionId)
     turn.promptAt = firedAt
-    // A new prompt: a SubagentStop that was lost keeps the count no longer (R5).
-    turn.subagents = 0
+    turn.subagents.prompt(firedAt)
     // Its hooks run, so an engine whose Stop closes its turns sends one for this turn: its end waits for it, the first
     // turn's too, whose StopFailure (a 401 on the first prompt) found it gone on as a finished turn (R0, #5620).
     if (hooksFor(resolve(sessionId)?.engine)?.onStop) turn.endsByHook = true
@@ -172,7 +167,7 @@ export function createTurnHooks({
     }
     // A turn an attach picks back up: the end held before it goes on first (R1.4).
     if (read.resumed) { deliver(sessionId); return emit(sessionId, events, { resumed: true }) }
-    if (turn?.subagents && events.some(event => isProgressEvent(event.type))) turn.progressAt = performance.now()
+    if (turn?.subagents.size && events.some(event => isProgressEvent(event.type))) turn.progressAt = performance.now()
     if (!turn?.endsByHook || (!turn.held && !events.some(event => event.type === 'turn_ended'))) return emit(sessionId, events)
     // An aborted end, one no Stop follows (a paused /goal pass), and one its Stop came for already go on at once.
     const { awaited } = turn, ofTurn = read.turn
@@ -199,7 +194,7 @@ export function createTurnHooks({
     return !!turn && (turn.waitAt !== undefined || (turn.endsByHook && !turn.held && !liveParsers.get(sessionId)?.turnOpen))
   }
   /** The lead's subagents run: work goes on with nothing in its transcript (lib/turnActivity.ts). */
-  const atWork = (sessionId: string): boolean => !!turns.get(sessionId)?.subagents
+  const atWork = (sessionId: string): boolean => !!turns.get(sessionId)?.subagents.size
   const hookTurns: Omit<HookTurnContext, 'heldBeforeHook' | 'awaitEnd' | 'deliverHeldEnd' | 'announceTurnAborted'> = {
     turnState: (sessionId) => {
       const parser = liveParsers.get(sessionId)
@@ -232,7 +227,7 @@ export function createTurnHooks({
   const onToolStart = ({ sessionId, toolUseId, toolName, input: toolInput }: { sessionId: string; toolUseId: string; toolName: string; input: unknown }): void => {
     if (toolName === 'Task' && resolve(sessionId)?.engine === 'cursor') others.task(sessionId, toolUseId, toolInput)
   }
-  const onTurnStop = ({ sessionId, status, reason, firedAt: ran }: HookStop): void => {
+  const onTurnStop = ({ sessionId, status, reason, firedAt: ran, running }: HookStop): void => {
     const session = resolve(sessionId)
     if (!session) return
     const firedAt = ordered(sessionId, ran)
@@ -256,10 +251,10 @@ export function createTurnHooks({
       return !changed
     }
     const rule = isOtherEngine(session.engine) ? STOP_RULES[session.engine] : undefined
-    // Waiting is explicitly not a completion: preserve agy's eager backstop signal. agy reports it when it stands by for
-    // its sub-agents; the turn is NOT over, so nothing closes, but the run that proved this necessary also finished its
-    // sub-agents and then never sent another Stop, so a backstop watches the pane instead (core/turns/agyBackstop.ts).
-    if (rule?.backstop && status === 'waiting') { armAgyIdleWatch(sessionId); return }
+    // Waiting is explicitly not a completion. An engine says it when it waits on its own work (agy: a timer, a background
+    // command, its sub-agents, #6051); the turn is NOT over, so nothing closes. A final Stop may still never come (one
+    // measured run), so the pane is watched as the engine declares, until a real Stop clears it (core/turns/waitBackstop.ts).
+    if (rule?.backstop && status === 'waiting') { armWaitWatch(sessionId, rule.backstop); return }
     if (hooks) {
       // Its engine sends Stops: from this one on, its turns end by hook (R0).
       const turn = record(sessionId)
@@ -267,6 +262,8 @@ export function createTurnHooks({
       const heldBeforeHook = !!turn.held && turn.held.at < turn.hookAt
       turn.endsByHook = turn.stopSent = true
       turn.hookAt = performance.now()
+      // Before the Stop is acted on, which asks whether any runs; whichever turn it is about, the list is of its time.
+      if (running) turn.subagents.list(running, ran)
       if (status === 'interrupted') {
         // Codex's Interrupt (R3): Codex waits for it before it writes turn_aborted, so the open turn ends here, before
         // the route answers, as aborted, the way Claude Code's interrupt line ends one: no drain, no wait, no key. The
@@ -300,7 +297,7 @@ export function createTurnHooks({
       return
     }
     if (!rule || !current()) return
-    if (rule.backstop) clearAgyIdleWatch(sessionId)
+    if (rule.backstop) clearWaitWatch(sessionId)
     const error = status === 'error'
     void (async () => {
       if (rule.drain) { await drain(sessionId); if (!current()) return }
@@ -337,28 +334,32 @@ export function createTurnHooks({
     tell(sessionId)
     awaitDialog(sessionId)
   }
-  /** Claude Code's SubagentStart and SubagentStop (R5). One started before this daemon run can stop in it. Each hook is
-   *  a process of its own, so a slow daemon can take a stop before its start. */
-  const onSubagent = ({ sessionId, started, firedAt }: { sessionId: string; started: boolean; firedAt?: number }): void => {
+  /** Claude Code's SubagentStart and SubagentStop (R5). */
+  const onSubagent = ({ sessionId, started, subagentId, firedAt }: { sessionId: string; started: boolean; subagentId?: string; firedAt?: number }): void => {
     const turn = record(sessionId)
     turn.hookAt = performance.now()
-    if (!started) { if (turn.subagents) turn.subagents--; else turn.subagentStopAt = firedAt }
-    else if ((firedAt ?? Infinity) < (turn.subagentStopAt ?? 0)) turn.subagentStopAt = undefined
-    else if (turn.subagents < SUBAGENTS_MAX) turn.subagents++
-    else log(`[turn] ${sid(sessionId)} subagent not counted · ${SUBAGENTS_MAX} running`)
+    if (!started) turn.subagents.stop(subagentId, firedAt)
+    else if (!turn.subagents.start(subagentId, firedAt)) log(`[turn] ${sid(sessionId)} subagent not counted · ${SUBAGENTS_MAX} running`)
   }
   /**
-   * The open turn's heartbeat. While subagents run, none is counted after SUBAGENT_TIMEOUT_MS with no hook and no
-   * progress, and the held end goes on (R5); else an end held with no hook since for HOOK_SILENCE_MS lost its Stop,
-   * and goes on (R6), or for FIRST_STOP_MS when its session has sent no Stop yet.
+   * The open turn's heartbeat. While subagents run, none is counted after SUBAGENT_TIMEOUT_MS with no hook, no progress
+   * and no write of their own, and the held end goes on (R5); else an end held with no hook since for HOOK_SILENCE_MS
+   * lost its Stop, and goes on (R6), or for FIRST_STOP_MS when its session has sent no Stop yet.
    */
   const beat = (sessionId: string): void => {
     const turn = turns.get(sessionId)
-    if (turn?.subagents) {
-      if (performance.now() - Math.max(turn.hookAt, turn.progressAt) < SUBAGENT_TIMEOUT_MS) return
-      turn.subagents = 0
-      log(`[turn] ${sid(sessionId)} subagent count reset · no hook or progress in 10 min`)
-      deliver(sessionId)
+    if (turn?.subagents.size) {
+      const { hookAt, progressAt, promptAt } = turn
+      if (performance.now() - Math.max(hookAt, progressAt) < SUBAGENT_TIMEOUT_MS) return
+      const session = resolve(sessionId), path = session?.transcriptPath, wroteAt = hooksFor(session?.engine)?.subagentsWroteAt
+      turn.subagents.atLimit(path && wroteAt ? ids => wroteAt(path, ids) : undefined, (wrote) => {
+        // The turn moved on during the read: what it found is older than that.
+        if (turns.get(sessionId) !== turn || turn.hookAt !== hookAt || turn.progressAt !== progressAt || turn.promptAt !== promptAt) return
+        if (wrote !== undefined) { turn.progressAt = performance.now() - Math.max(0, Date.now() - wrote); return }
+        turn.subagents.clear()
+        log(`[turn] ${sid(sessionId)} subagent count reset · no hook or progress in 10 min`)
+        deliver(sessionId)
+      })
       return
     }
     if (!turn?.held || performance.now() - Math.max(turn.hookAt, turn.held.at) < (turn.stopSent ? HOOK_SILENCE_MS : FIRST_STOP_MS)) return

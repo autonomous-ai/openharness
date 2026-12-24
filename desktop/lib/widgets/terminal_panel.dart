@@ -24,21 +24,25 @@ import '../state/app_state.dart';
 import '../state/workspace_chrome.dart';
 import '../state/harness_activity.dart';
 import '../state/model_start_watch.dart';
+import '../state/sent_messages.dart' show SentLine;
 
 import 'agent_drag.dart';
 import 'box_chrome.dart';
 import 'copied_chip.dart';
 import 'rename_agent_dialog.dart';
+import 'sent_message_line.dart';
 import 'terminal_composer.dart';
 import 'terminal_edit_actions.dart';
 import '../shortcuts/app_keymap.dart';
 import '../shortcuts/keymap.dart';
 import 'terminal_find_bar.dart';
+import '../terminal/program_copy.dart';
 import '../terminal/terminal_search.dart';
 import '../terminal/terminal_passage.dart';
 import 'terminal_text_action.dart';
 import '../terminal/terminal_snapshot.dart';
 import '../terminal/terminal_binary.dart';
+import '../terminal/terminal_copy_text.dart';
 import '../terminal/terminal_text.dart';
 import '../terminal/terminal_link_opener.dart';
 import '../terminal/remote_media_download.dart';
@@ -227,6 +231,9 @@ class TerminalPanel extends StatefulWidget {
 
   /// Whether this tile's composer is showing, for a remote machine or a first-run draft.
   final bool composerVisible;
+
+  /// It was shown for what came back of a message, not by the person ([TerminalPane.composerOpenedItself]).
+  final bool composerOpenedItself;
   final String? firstTask;
   final VoidCallback? onFirstTaskSubmitted;
   final bool readOnly;
@@ -275,6 +282,7 @@ class TerminalPanel extends StatefulWidget {
     this.focusRequest = 0,
     this.focusByUser = true,
     this.composerVisible = false,
+    this.composerOpenedItself = false,
     this.firstTask,
     this.onFirstTaskSubmitted,
     this.readOnly = false,
@@ -316,7 +324,8 @@ class _TerminalPanelState extends State<TerminalPanel>
         TerminalPassageViewport,
         TerminalPassageSearchViewport,
         TerminalReadingViewport,
-        TerminalLatestViewport {
+        TerminalLatestViewport,
+        TerminalCopyViewport {
   static const _dialScale = 2.5;
   static const _dialStopVelocity = 40.0;
   static const _dialDecayPerSecond = 0.002;
@@ -385,6 +394,9 @@ class _TerminalPanelState extends State<TerminalPanel>
   // How far the press has moved: past a mouse's pan slop, xterm drags.
   double _selectTravel = 0;
   bool _selectionChanged = false;
+  // A Shift-press with a selection extends it (#6035): the selection it
+  // found, to tell at release whether the extension changed it.
+  BufferRange? _extending;
   // xterm has no triple-click (its third click clears the word), so the pane
   // counts clicks in a row as xterm counts its double: a press within the
   // slop of the last click, before its timer runs out.
@@ -393,6 +405,17 @@ class _TerminalPanelState extends State<TerminalPanel>
   int _clicks = 0;
   Offset? _copiedAt;
   Timer? _copiedTimer;
+
+  /// The newest copy a program asked for while one was being written, or in
+  /// [_programCopyPause] after it.
+  String? _nextProgramCopy;
+  bool _copyingForProgram = false;
+  Timer? _programCopyPause;
+
+  /// How the last program copy went, until a second passes with none: a
+  /// program that copies in a loop is one line in the log.
+  bool? _programCopyLogged;
+  Timer? _programCopiesEnd;
 
   bool _followTail = true;
   TerminalStyle _terminalFont = terminalFontStore.value;
@@ -438,6 +461,7 @@ class _TerminalPanelState extends State<TerminalPanel>
   void initState() {
     super.initState();
     _viewTerminal = widget.session.terminal;
+    HardwareKeyboard.instance.addHandler(_onAnyKey);
     _viewTerminal.addListener(_scheduleLinkRefresh);
     _viewTerminal.addListener(_onPassageOutput);
     _scrollController.addListener(_onScrollChanged);
@@ -450,6 +474,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     WidgetsBinding.instance.addObserver(this);
     widget.session.attachViewport(this);
     widget.session.addListener(_onSessionChanged);
+    widget.session.sent?.addListener(_onSentChanged);
     widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
     widget.session.pastesTooLong.addListener(_onPasteTooLong);
     terminalFontStore.addListener(_onFontChanged);
@@ -546,11 +571,14 @@ class _TerminalPanelState extends State<TerminalPanel>
       _previewProgress = null;
       oldWidget.session.setCursorBlinkPhase(true);
       oldWidget.session.removeListener(_onSessionChanged);
+      oldWidget.session.sent?.removeListener(_onSentChanged);
       oldWidget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
       oldWidget.session.pastesTooLong.removeListener(_onPasteTooLong);
       oldWidget.session.detachViewport(this);
+      _nextProgramCopy = null;
       widget.session.attachViewport(this);
       widget.session.addListener(_onSessionChanged);
+      widget.session.sent?.addListener(_onSentChanged);
       widget.session.remoteCursorVisibility.addListener(_syncCursorBlink);
       widget.session.pastesTooLong.addListener(_onPasteTooLong);
       _composerFocusPending = false;
@@ -621,7 +649,11 @@ class _TerminalPanelState extends State<TerminalPanel>
     // Showing or hiding the box changes how many rows the terminal has. Re-measure so the remote
     // grid is resized to what is actually on screen.
     if (oldWidget.composerVisible != widget.composerVisible) {
-      _afterTerminalMounted();
+      // One that opens by itself leaves the keyboard and what is being read where the person has them.
+      _afterTerminalMounted(
+        claimFocus: !widget.composerOpenedItself,
+        scrollToEnd: !widget.composerOpenedItself,
+      );
     }
     if (oldWidget.focused && !widget.focused) _closePassage(rebuild: false);
     _syncCursorBlink();
@@ -629,6 +661,7 @@ class _TerminalPanelState extends State<TerminalPanel>
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onAnyKey);
     for (final bookmark in _readingBookmarks.toList()) {
       bookmark.release();
     }
@@ -645,6 +678,7 @@ class _TerminalPanelState extends State<TerminalPanel>
     _observeLinkModifiers(false);
     widget.session.setCursorBlinkPhase(true);
     widget.session.removeListener(_onSessionChanged);
+    widget.session.sent?.removeListener(_onSentChanged);
     widget.session.remoteCursorVisibility.removeListener(_syncCursorBlink);
     widget.session.pastesTooLong.removeListener(_onPasteTooLong);
     widget.session.detachViewport(this);
@@ -656,6 +690,8 @@ class _TerminalPanelState extends State<TerminalPanel>
     _cursorBlinkTimer?.cancel();
     _controlNudgeTimer?.cancel();
     _clickTimer?.cancel();
+    _programCopyPause?.cancel();
+    _programCopiesEnd?.cancel();
     _copiedTimer?.cancel();
     _focusNode.removeListener(_handleFocusChange);
     _composerFocus.removeListener(_handleComposerFocusChange);
@@ -670,16 +706,49 @@ class _TerminalPanelState extends State<TerminalPanel>
   ///
   /// Only a machine reached over the network charges a round trip per keystroke, so only it gets
   /// the box — typing into a local pane already costs well under a millisecond and it would be
-  /// dead weight across the bottom.
+  /// dead weight across the bottom. A local pane shows it only for a first task, or for what came
+  /// back of one ([_sentNow]).
   ///
   /// The test is `isLocalMachine`, NOT `isRemote`: the app only ever lists machines whose authMode
   /// is `remote` (see the filter in `_loadMachines`), so `isRemote` is true for every pane,
   /// including this very computer. What separates them is whether the machine's computerId is this
   /// one, which is what puts it on the loopback transport.
   bool get _showsComposer {
-    final machineState = widget.notifier.stateOf(widget.session.machineId);
-    return (machineState?.isLocalMachine != true || widget.firstTask != null) &&
+    return (!_onThisComputer ||
+            widget.firstTask != null ||
+            _sentNow().needsBox) &&
         widget.composerVisible;
+  }
+
+  bool get _onThisComputer =>
+      widget.notifier.stateOf(widget.session.machineId)?.isLocalMachine == true;
+
+  /// What became of the messages sent to this agent, as the last frame showed it.
+  ({SentLine? line, bool needsBox}) _builtSent = (line: null, needsBox: false);
+
+  /// The line under the terminal, and whether a pane with no box of its own shows one: for text that came back or is
+  /// left in the agent's prompt, and for as long as anything is written in it.
+  ({SentLine? line, bool needsBox}) _sentNow() {
+    final TerminalSession(:sent, :machineId, :agentId) = widget.session;
+    return (
+      line: sent?.line(machineId, agentId),
+      needsBox:
+          sent != null &&
+          _onThisComputer &&
+          (sent.needsBox(machineId, agentId) ||
+              sent.box(machineId, agentId).isNotEmpty),
+    );
+  }
+
+  void _onSentChanged() {
+    if (!mounted || _sentNow() == _builtSent) return;
+    setState(() {});
+    // The line and the box take rows from the terminal. The keyboard stays where the person has it, unless that is a box
+    // that goes.
+    _afterTerminalMounted(
+      claimFocus: _composerFocus.hasFocus && !_showsComposer,
+      scrollToEnd: false,
+    );
   }
 
   /// The composer refuses focus while it is disabled, which it is until the stream goes live. When
@@ -1941,15 +2010,41 @@ class _TerminalPanelState extends State<TerminalPanel>
     }
   }
 
-  Future<void> _copySelection() async {
-    final terminal = widget.session.terminal;
+  /// Every copy but copy on select: the copy keys, a right-click and Edit ▸
+  /// Copy. A right-click, Windows Ctrl-C and Edit ▸ Copy clear the selection
+  /// once the text is on the clipboard; ⌘C and Ctrl-Shift-C leave it
+  /// ([keepSelection]). A failed write keeps it, so the person can try again.
+  Future<void> _copySelection({bool keepSelection = false}) async {
     final selection = _controller.selection;
-    if (selection != null) {
-      final text = terminal.buffer.getText(selection);
-      _controller.clearSelection();
-      await Clipboard.setData(ClipboardData(text: text));
+    if (selection == null) return;
+    // The person may choose again while the write is under way. Told by the
+    // selection's revision, not by its cells, which a row leaving a full
+    // scrollback moves, nor by the controller's every notice, which Find's
+    // highlight gives too.
+    final chosen = _controller.selectionRevision;
+    try {
+      await Clipboard.setData(ClipboardData(text: _selectedText(selection)));
+    } catch (error) {
+      appLog.warn('terminal', 'copy failed', error: error);
       return;
     }
+    if (!keepSelection && mounted && _controller.selectionRevision == chosen) {
+      _controller.clearSelection();
+    }
+  }
+
+  /// What a copy of [selection] gives, the same for every way to copy.
+  String _selectedText(BufferRange selection) => terminalCopyText(
+    widget.session.terminal.buffer,
+    selection,
+    dropMargin: _dropsMargin,
+  );
+
+  /// An agent draws its answer inside a margin; a plain terminal copies
+  /// exactly as shown.
+  bool get _dropsMargin {
+    final engine = widget.session.engineId;
+    return engine != null && engine.isNotEmpty && !isTerminalEngine(engine);
   }
 
   void _noteSelectionChange() {
@@ -1964,7 +2059,13 @@ class _TerminalPanelState extends State<TerminalPanel>
     final last = _lastClick;
     final again =
         last != null && (event.position - last).distance <= kDoubleTapSlop;
-    _clicks = again ? _clicks + 1 : 1;
+    _extending = HardwareKeyboard.instance.isShiftPressed
+        ? _controller.selection?.normalized
+        : null;
+    // An extension is no click of the run before it: it starts a run, as
+    // xterm's own double-click timer starts from it.
+    _clicks = again && _extending == null ? _clicks + 1 : 1;
+    _programPressEnd = null;
     _selectPress = event;
     _selectTravel = 0;
     _selectionChanged = false;
@@ -1997,20 +2098,44 @@ class _TerminalPanelState extends State<TerminalPanel>
         _lastClick = null;
       }
     }
+    // A drag that ends on the letter it began on selects just that letter: a
+    // click that slipped, not a selection. Told on the text, not by pixels:
+    // output may have scrolled the pane under the drag (#6035).
+    bool oneLetter(BufferRange? selection) {
+      if (selection == null) return true;
+      final range = selection.normalized;
+      final (begin, end) = (range.begin, range.end);
+      if (begin.y != end.y) return false;
+      final cells = end.x - begin.x;
+      if (cells <= 1) return true;
+      return cells == 2 &&
+          widget.session.terminal.buffer.lines[begin.y].getWidth(begin.x) == 2;
+    }
+
+    final extending = click ? _extending : null;
     // xterm's tap and drag recognizers settle in the gesture arena, after this
     // listener has seen the release: read the selection once they have.
     scheduleMicrotask(() {
       _selectPress = null;
+      _extending = null;
       if (!mounted) return;
-      if (click && _clicks == 3) {
+      // The program in the pane had this press (#6037): the Desktop chooses no
+      // line and copies nothing. What the program copies of it is the
+      // person's own act here.
+      if (_controller.pressIsPrograms) {
+        _programPressEnd = event.localPosition;
+        return;
+      }
+      if (extending != null) {
+        // The tap-down hook extended it; one that changed nothing copies
+        // nothing.
+        if (_controller.selection?.normalized == extending) return;
+      } else if (click && _clicks == 3) {
         _selectLine(event.position);
       } else if (!_selectionChanged ||
           // One click selects nothing in xterm, so what changed was not the
-          // person's; a drag that ends in the cell it began in selects just
-          // that cell: a click that slipped, not a selection.
-          (click
-              ? _clicks == 1
-              : _gestureCell(press.position) == _gestureCell(event.position))) {
+          // person's.
+          (click ? _clicks == 1 : oneLetter(_controller.selection))) {
         return;
       }
       // The listener fills the pane's stack, so its local point is the stack's.
@@ -2050,7 +2175,7 @@ class _TerminalPanelState extends State<TerminalPanel>
   Future<void> _copyOnSelect(Offset at) async {
     final selection = _controller.selection;
     if (selection == null) return;
-    final text = widget.session.terminal.buffer.getText(selection);
+    final text = _selectedText(selection);
     if (text.isEmpty) return;
     try {
       await Clipboard.setData(ClipboardData(text: text));
@@ -2058,12 +2183,118 @@ class _TerminalPanelState extends State<TerminalPanel>
       appLog.warn('terminal', 'copy on select failed', error: error);
       return;
     }
-    if (!mounted) return;
+    if (mounted) _showCopied(at);
+  }
+
+  void _showCopied(Offset at) {
     _copiedTimer?.cancel();
     _copiedTimer = Timer(const Duration(seconds: 1), () {
       if (mounted) setState(() => _copiedAt = null);
     });
     setState(() => _copiedAt = at);
+  }
+
+  /// Where the button came up on a press the program in the pane was sent
+  /// (#6037), in the pane's stack, until the next press or key: where
+  /// `Copied` shows for what the program copies of it.
+  Offset? _programPressEnd;
+
+  /// Any key typed, in the pane, its composer or its Find bar, ends that.
+  bool _onAnyKey(KeyEvent event) {
+    if (event is KeyDownEvent) _programPressEnd = null;
+    return false;
+  }
+
+  /// Whether a program in this pane may write the clipboard now: the person
+  /// types in this pane, in the window in front, and has control of it.
+  ///
+  /// [TerminalPanel.focused] alone stays true under a dialog, Models or New
+  /// Harness, where a program must not swap what the person is about to paste:
+  /// the keyboard has to be here too.
+  bool get _copiesForProgram {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return mounted &&
+        widget.focused &&
+        (_focusNode.hasFocus || _composerFocus.hasFocus) &&
+        _onScreen &&
+        !widget.readOnly &&
+        widget.session.acceptsInput &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
+  }
+
+  @override
+  void copyForProgram(String payload, {required bool wrapped}) {
+    if (!_copiesForProgram) return;
+    // A program on this computer has copied already, Codex with formatting
+    // that this plain text would replace.
+    if (wrapped &&
+        widget.notifier.stateOf(widget.session.machineId)?.isLocalMachine ==
+            true) {
+      return;
+    }
+    _nextProgramCopy = payload;
+    if (!_copyingForProgram) unawaited(_writeProgramCopy());
+  }
+
+  /// One write at a time, a quarter second apart, each of the newest request:
+  /// a program that copies in a loop keeps neither the clipboard nor the pane
+  /// busy.
+  Future<void> _writeProgramCopy() async {
+    final payload = _nextProgramCopy;
+    _nextProgramCopy = null;
+    if (payload == null || !_copiesForProgram) return;
+    final text = programCopyText(payload);
+    if (text == null) return;
+    _copyingForProgram = true;
+    Object? failure;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } catch (error) {
+      failure = error;
+    }
+    final copied = failure == null;
+    if (_programCopyLogged != copied) {
+      _programCopyLogged = copied;
+      final size = '${utf8.encode(text).length} bytes';
+      if (copied) {
+        appLog.debug('terminal', 'program copy, $size');
+      } else {
+        appLog.warn('terminal', 'program copy failed, $size', error: failure);
+      }
+    }
+    if (!mounted) return;
+    if (copied) _showCopied(_programCopiedAt());
+    _programCopiesEnd?.cancel();
+    _programCopiesEnd = Timer(
+      const Duration(seconds: 1),
+      () => _programCopyLogged = null,
+    );
+    _programCopyPause = Timer(const Duration(milliseconds: 250), () {
+      _copyingForProgram = false;
+      unawaited(_writeProgramCopy());
+    });
+  }
+
+  /// Where the person's press in the program ended, as a copy on select is
+  /// shown; else the top of the text cursor, in the pane's stack, or the
+  /// bottom centre when the cursor is out of view.
+  Offset _programCopiedAt() {
+    final pressEnd = _programPressEnd;
+    if (pressEnd != null) return pressEnd;
+    final stack =
+        _linkUnderlineKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stack == null) return Offset.zero;
+    final render = _laidOutTerminalView()?.renderTerminal;
+    if (render != null) {
+      final cursor = render.cursorOffset;
+      if (cursor.dy >= 0 &&
+          cursor.dy + render.cellSize.height <= render.size.height) {
+        return stack.globalToLocal(
+          render.localToGlobal(cursor + Offset(render.cellSize.width / 2, 0)),
+        );
+      }
+    }
+    return stack.size.bottomCenter(Offset.zero);
   }
 
   /// Paste — including the kinds of clipboard this app cannot fully read.
@@ -2287,12 +2518,28 @@ class _TerminalPanelState extends State<TerminalPanel>
       unawaited(_copySelection());
       return KeyEventResult.handled;
     }
-    if (event.logicalKey != LogicalKeyboardKey.keyV || keyboard.isAltPressed) {
-      return KeyEventResult.ignored;
-    }
+    // The platform's copy chord takes the pane's copy, not xterm's, so it
+    // gives the text every other copy gives.
     final apple =
         defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.iOS;
+    if (event.logicalKey == LogicalKeyboardKey.keyC &&
+        !keyboard.isAltPressed &&
+        (apple
+            ? keyboard.isMetaPressed &&
+                  !keyboard.isControlPressed &&
+                  !keyboard.isShiftPressed
+            : keyboard.isControlPressed &&
+                  keyboard.isShiftPressed &&
+                  !keyboard.isMetaPressed) &&
+        _controller.selection != null) {
+      _clipboardKeys.add(event.physicalKey);
+      unawaited(_copySelection(keepSelection: true));
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.keyV || keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
     final pasting = apple
         ? keyboard.isMetaPressed &&
               !keyboard.isControlPressed &&
@@ -2475,11 +2722,18 @@ class _TerminalPanelState extends State<TerminalPanel>
     });
   }
 
-  bool _onLinkTapDown(TapDownDetails details, CellOffset cell) {
+  /// The clicks the pane takes before xterm: a link under its modifier, and
+  /// a Shift-click that extends the selection to [cell]. A taken click
+  /// neither clears the selection nor reaches a program that tracks the
+  /// mouse.
+  bool _onTapDown(TapDownDetails details, CellOffset cell) {
     _pressedLink = _linkModifierPressed
         ? _linkAtPointer(details.globalPosition)
         : null;
-    return _pressedLink != null;
+    if (_pressedLink != null) return true;
+    return _extending != null &&
+        details.kind == PointerDeviceKind.mouse &&
+        (_laidOutTerminalView()?.renderTerminal.extendSelection(cell) ?? false);
   }
 
   void _onLinkTapUp(TapUpDetails details, CellOffset cell) {
@@ -2567,7 +2821,10 @@ class _TerminalPanelState extends State<TerminalPanel>
     );
     final machineState = widget.notifier.stateOf(session.machineId);
     final remote = machineState != null && !machineState.isLocalMachine;
+    _builtSent = _sentNow();
+    final sentLine = _builtSent.line;
     final showComposer = _showsComposer;
+    final paneHeight = widget.viewportSize?.height ?? double.infinity;
     // Over a Background: each part paints its own fill at this opacity (the
     // header, the screen) or solid (the composer), over nothing — a fill
     // underneath them all would stack with theirs.
@@ -2752,7 +3009,7 @@ class _TerminalPanelState extends State<TerminalPanel>
                                   // and resize the remote terminal unexpectedly.
                                   textScaler: TextScaler.noScaling,
                                   onKeyEvent: _onTerminalKey,
-                                  onTapDown: _onLinkTapDown,
+                                  onTapDown: _onTapDown,
                                   onTapUp: _onLinkTapUp,
                                   mouseCursor:
                                       _hoveredLink != null &&
@@ -2911,13 +3168,27 @@ class _TerminalPanelState extends State<TerminalPanel>
             ),
             // The grip is shown whether or not the box is: collapsed, it is the only way back.
             if (!widget.compactHeader &&
-                (remote || widget.firstTask != null) &&
+                (remote || widget.firstTask != null || _builtSent.needsBox) &&
                 widget.onToggleComposer != null)
               ColoredBox(
                 color: chromeFill,
                 child: ComposerGrip(
                   expanded: widget.composerVisible,
                   onPressed: widget.onToggleComposer!,
+                ),
+              ),
+            // Not only over the box: with it hidden, or none here, a message that waits would look sent.
+            if (sentLine != null)
+              Container(
+                width: double.infinity,
+                color: grid.AppPalette.windowBg,
+                padding: EdgeInsets.only(bottom: showComposer ? 0 : 6),
+                constraints: BoxConstraints(maxHeight: paneHeight / 3),
+                // Its end is what to do.
+                child: SingleChildScrollView(
+                  primary: false,
+                  reverse: true,
+                  child: SentMessageLine(sentLine),
                 ),
               ),
             // Solid whatever the pane opacity: this is where you type.
@@ -2931,6 +3202,8 @@ class _TerminalPanelState extends State<TerminalPanel>
                   onSubmitted: widget.onFirstTaskSubmitted,
                   inputEnabled: !widget.readOnly && !session.readOnly,
                   onPasteNonText: _paste,
+                  // The words over it need the room on a small pane.
+                  maxLines: sentLine != null && paneHeight < 400 ? 2 : 6,
                 ),
               ),
           ],

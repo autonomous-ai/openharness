@@ -267,6 +267,28 @@ void main() {
     },
   );
 
+  test('what became of a message is heard only sealed', () async {
+    final heard = StreamController<Map<String, dynamic>>();
+    addTearDown(() => unawaited(heard.close()));
+    final (_, link, _) = await sealed(onEvent: heard.add);
+    final events = StreamIterator(heard.stream);
+    addTearDown(events.cancel);
+
+    link.send({
+      'type': 'message_outcome',
+      'payload': {'messageId': 'x', 'state': 'refused'},
+    });
+    link.send(
+      link.machine!.target('message_outcome', {
+        'messageId': 'x',
+        'state': 'sent',
+      }),
+    );
+    expect(await events.moveNext().timeout(const Duration(seconds: 5)), isTrue);
+    expect(events.current['type'], 'message_outcome');
+    expect(events.current['payload'], {'messageId': 'x', 'state': 'sent'});
+  });
+
   test('what a window acts on is heard only sealed: the relay could have written it in the clear', () async {
     final heard = StreamController<Map<String, dynamic>>();
     addTearDown(() => unawaited(heard.close()));

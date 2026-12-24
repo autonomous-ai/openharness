@@ -3,6 +3,10 @@
  * prompt as it recorded it. Core keeps the writer, the lease, every Enter and every verdict; an engine
  * only reads text core passes it and reports what it sees.
  */
+import type { MessageHold } from './screen.js'
+
+/** The key an engine may name after a message's Enter: a closed list, of one, so no screen can make core press another. */
+export type NextKey = 'alt-m'
 
 /**
  * The declared facts that time core's own decisions on the input path. Data, not code: core reads them
@@ -18,6 +22,39 @@ export interface SubmissionPolicy {
    * `steering` from the release `steeringSince` ([major, minor]) on.
    */
   readonly busyInput: { readonly mode: 'native_queue' | 'native_input'; readonly steeringSince?: readonly [number, number] }
+  /** Its code is asked, right after a message's Enter, which key comes next (`nextKey`). Absent: never asked, no wait. */
+  readonly keyAfterEnter?: true
+  /**
+   * What the end of a message looks like when it opens the engine's list of suggestions, whose first row the message's Enter
+   * would take instead of sending. Such a message is typed with one space after it, which keeps the list shut.
+   */
+  readonly opensList?: RegExp
+  /** How the app's Stop ends a turn, where Ctrl-C does not; absent, Ctrl-C, whatever the screen shows. */
+  readonly stop?: StopPolicy
+}
+
+/**
+ * The app's Stop as a key pressed only while the screen reads a turn going on (`busy`), or one of [over] open, which the
+ * key ends with the turn. A hold in [closes] takes the key for itself: pressed once for it, then the screen is read again.
+ * While messages wait for the turn's next step (`waiting`), [waitingKey] in its place, which gives them back to the box;
+ * with words in the box as well, where it would only clear them, nothing, and the person reads [unsentText].
+ * After the key the screen is read until it shows the turn ended; where it doesn't, the person reads [notStoppedText].
+ * Where only the command the turn waited on is left running, with an empty box and nothing asked, [endsBackground] ends
+ * it; any other left running, the person reads [leftRunning].
+ */
+export interface StopPolicy {
+  readonly key: 'Escape'
+  readonly waitingKey: 'C-c'
+  readonly unsentText: string
+  readonly over: readonly MessageHold[]
+  readonly closes: readonly MessageHold[]
+  /** What the person reads when the screen still shows the turn going on after the key. */
+  readonly notStoppedText: string
+  /** The engine's command that ends what it runs in the background, typed into its empty box. */
+  readonly endsBackground: string
+  /** What the person reads of a command left running that the app does not end: one from before the turn runs too
+   *  ([others]), the box holds their words ([unsent]), or both. */
+  readonly leftRunning: { readonly others: string, readonly unsent: string, readonly both: string }
 }
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */
@@ -45,4 +82,6 @@ export interface EngineSubmission {
   read(capture: string, prompt: string): SubmissionReading
   /** A turn's prompt as the engine recorded it. */
   echo(recorded: string): PromptSpan
+  /** The key to press now that [text] was typed and its Enter pressed, as [capture] shows the pane; null, none: unsure is none. */
+  nextKey?(capture: string, text: string): NextKey | null
 }

@@ -66,6 +66,12 @@ describe('log helpers', () => {
       expect(line).not.toContain('base64')
     })
 
+    it('prints neither the words nor the id of what became of a message', () => {
+      const spy = vi.spyOn(console, 'log').mockImplementation(() => {})
+      logFrame('→', 'web', { type: 'message_outcome', payload: { messageId: 'b7e23ec2-9af1-4c3e-8d0a-0d8f1c2b3a45', state: 'refused', message: 'Claude Code is asking for permission.' } })
+      expect(lastLine(spy)).toBe('[frame] → web message_outcome')
+    })
+
     it('summarizes a catalog by size, not by contents', () => {
       const spy = vi.spyOn(console, 'log').mockImplementation(() => {})
       logFrame('→', 'conn:1', { type: 'models_list_result', payload: { models: [{ id: 'a' }, { id: 'b' }] } })

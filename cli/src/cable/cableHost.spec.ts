@@ -5895,3 +5895,36 @@ describe('sendTurn to a busy agent outside Harness', () => {
     expect(s.w.clarify).toHaveBeenCalledExactlyOnceWith('0a1b2c3d', s.tell)
   })
 })
+
+// #6063: a command's card on the dial is `Allow: ` and the command (the PO), in the 255 bytes the round dial's question
+// screen keeps (ui_habitat.c `prompt[256]`). Past them it is sent cut, and its yes is the apps'.
+describe('cableQuestionFor a command\'s card', () => {
+  const shaped = (q: string, options: string[]) => [{ key: q, q, options, multi: false, canText: false }]
+  const frame = (command: string, whole = true, options = ['Yes', 'Yes, and always allow access to /work from this project', 'No']) =>
+    ({ type: 'commander_question', agentId: 'a1', payload: { requestId: 'q_1', questions: shaped(`Approve Bash command: ${command}`, options),
+      permission: { dialog: 'Bash command', resolution: 'desktop', command, whole } } })
+  const asked = (f: Parameters<typeof cableQuestionFor>[0]) => (cableQuestionFor(f)!.questions as ReturnType<typeof shaped>)[0]
+
+  it('reads `Allow: ` and the command alone, its key and rows as the core asked', () => {
+    expect(asked(frame('touch ordinary.txt'))).toEqual({ key: 'Approve Bash command: touch ordinary.txt', q: 'Allow: touch ordinary.txt',
+      options: ['Yes', 'Yes, and always allow access to /work from this project', 'No'], multi: false, canText: false })
+  })
+
+  it('255 bytes fit as they are; one more is cut on a whole letter, and every yes is the apps\'', () => {
+    const fits = `echo ${'é'.repeat(122)}` // 7 + 5 + 244 = 256 bytes with `Allow: `: one over
+    expect(Buffer.byteLength(`Allow: ${fits.slice(0, -1)}`)).toBe(254)
+    expect(asked(frame(fits.slice(0, -1) + 'x')).q).toBe(`Allow: ${fits.slice(0, -1)}x`)
+    const long = asked(frame(fits))
+    expect(Buffer.byteLength(long.q)).toBeLessThanOrEqual(255)
+    expect(long.q.endsWith('…')).toBe(true)
+    expect(long.q).not.toMatch(/\uFFFD/)
+    expect(long.options).toEqual(['Yes (in the app)', 'Yes, and always allow access to /work from this project (in the app)', 'No'])
+  })
+
+  it('a row already answered on the computer stays so, and a question that is no command\'s is as the core asked', () => {
+    const f = frame('x'.repeat(300), false, ['Yes (answer on the computer)', 'No'])
+    expect(asked(f).options).toEqual(['Yes (answer on the computer)', 'No'])
+    const plain = { ...frame('ls'), payload: { ...frame('ls').payload, permission: { dialog: 'Edit file', resolution: 'desktop' } } }
+    expect(asked(plain).q).toBe('Approve Bash command: ls')
+  })
+})

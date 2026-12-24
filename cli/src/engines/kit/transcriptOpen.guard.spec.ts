@@ -22,7 +22,7 @@ const SRC = join(__dirname, '../..')
 const WHOLE = ['engines/worker/liveFiles.ts', 'lib/transcriptTail.ts', 'lib/transcriptPages.ts', 'lib/transcriptLines.ts',
   'lib/transcriptActivity.ts', 'lib/transcriptBoundary.ts', 'lib/attachTranscript.ts', 'watcher/watcher.ts',
   'engines/kit/projectFolder.ts', 'engines/kit/hookRules.ts', 'engines/kit/continuation.ts',
-  'accounts/watch.ts', 'accounts/codexFiles.ts']
+  'accounts/watch.ts', 'engines/claude/restartProfile.ts', 'engines/codex/restartProfile.ts']
 
 /** No open of its own in the function: its file opens other files too. */
 const FUNCTIONS = [
@@ -50,6 +50,8 @@ const OWN_FLAGS = [
   ['engines/kit/resumeRepair.ts', 'repairHistory'],
   ['lib/handoffFiles.ts', 'verifyHandoffVersion'],
   ['../hook/notify.mjs', 'isCodexSubagent'],
+  // Never through a link, and the very file it looked at (#5900).
+  ['accounts/codexHistory.ts', 'openSame'],
 ] as const
 
 const OPENS = new Set(['open', 'openSync', 'openFile', 'readFile', 'readFileSync', 'createReadStream'])

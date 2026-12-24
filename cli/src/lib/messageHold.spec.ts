@@ -397,6 +397,14 @@ describe('what the person is told', () => {
     expect(isMessageHold('safety_open')).toBe(true)
   })
 
+  it('tells the person why Codex did not open the conversation, and what to do (#5900)', () => {
+    expect(messageHoldText('codex', 'open_elsewhere_open'))
+      .toBe('Codex has this conversation open in another app. Close it there, then send the message again.')
+    expect(messageHoldText('codex', 'other_account_open'))
+      .toBe("Codex won't open this conversation on this account. Go back to its own, then send the message again.")
+    expect([isMessageHold('open_elsewhere_open'), isMessageHold('other_account_open')]).toEqual([true, true])
+  })
+
   it('tells a hold from any other refusal', () => {
     for (const hold of holds) expect(isMessageHold(hold)).toBe(true)
     expect(isMessageHold('team_waiting_user')).toBe(false)
@@ -405,10 +413,10 @@ describe('what the person is told', () => {
 })
 
 describe('what the person is told when their message was typed and its Enter withheld', () => {
-  it('says what opened, that the message waits unsent in the prompt, and what sends or clears it', () => {
-    expect(messageWithheldText('codex', 'question_open')).toBe('Codex asked you a question just as your message was typed, so it was not sent; it waits in Codex\'s prompt. Answer the question in the app or in its terminal, then press Enter in its terminal to send the message, or clear it there.')
-    expect(messageWithheldText('claude', 'prompt_hidden')).toBe('Claude Code\'s screen could not be read as your message was typed, so it was not sent; it waits in Claude Code\'s prompt. Press Enter in its terminal to send the message, or clear it there.')
-    expect(messageWithheldText('gemini', 'menu_open')).toContain('opened another screen just as your message was typed, so it was not sent')
+  it('says what opened first, that the message is not sent, and what sends or clears it', () => {
+    expect(messageWithheldText('codex', 'question_open')).toBe('Not sent: Codex asked you a question first. Answer it, then press Enter in its terminal to send your message, or clear it there.')
+    expect(messageWithheldText('claude', 'prompt_hidden')).toBe('Not sent: Claude Code\'s screen could not be read. Press Enter in its terminal to send your message, or clear it there.')
+    expect(messageWithheldText('codex', 'menu_open')).toBe('Not sent: Codex opened another screen first. Finish it in its terminal, then press Enter there to send your message, or clear it.')
   })
 
   it('says what a message Harness will send itself waits for, and never that a screen opened when none was read (#5716)', () => {
@@ -419,6 +427,9 @@ describe('what the person is told when their message was typed and its Enter wit
     expect(messageWaitsText('codex', 'transcript_open')).toBe('Codex opened another screen just as your message was typed. Finish it in its terminal, and your message is sent.')
     expect(messageStillWaitsText('codex')).toBe('Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.')
     expect(messageBehindText('codex')).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.')
+    // Over an open dialog, an Enter would answer it.
+    expect(messageStillWaitsText('codex', true)).toBe('Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal, then press Enter there to send it, or clear it.')
+    expect(messageBehindText('codex', true)).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Finish what\'s on its screen in its terminal, then press Enter there to send that one, or clear it.')
     expect(messageChangedText('claude')).toBe('Your message was changed in Claude Code\'s prompt, so it was not sent. Press Enter in its terminal to send it.')
   })
 })

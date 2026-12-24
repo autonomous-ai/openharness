@@ -9,7 +9,9 @@ const HOLDS: ReadonlySet<string> = new Set<MessageHold>(['permission_open', 'que
   // Codex's own screens that wait on the person (#5623).
   'daemon_open', 'sandbox_open', 'verify_open',
   // Codex's safety stops (#5653).
-  'safety_open'])
+  'safety_open',
+  // Codex's refusals of the conversation it was asked to open (#5900).
+  'open_elsewhere_open', 'other_account_open'])
 
 /**
  * The holds that can be passing: an engine still starting draws nothing yet, a redraw can be caught
@@ -45,14 +47,22 @@ export function messageWaitsText(engine: string, hold: string): string {
   return `${name} ${what} just as your message was typed. ${then}, and your message is sent.`
 }
 
-/** The same, once only the person can send it, or it has waited long. */
-export function messageStillWaitsText(engine: string): string {
-  return `Your message still waits in ${engineName(engine)}'s prompt. Press Enter in its terminal to send it, or clear it there.`
+/** What lets words left in the prompt go, once told: the person's hand there. Something [open] over it would take their Enter
+ *  as its answer, so that comes first. Their Enter is asked for all the same: by then Harness looks at the box again only when
+ *  something happens to the agent, which closing a menu is not. */
+const byHand = (sent: string, open: boolean): string => open
+  ? `Finish what's on its screen in its terminal, then press Enter there to send ${sent}, or clear it.`
+  : `Press Enter in its terminal to send ${sent}, or clear it there.`
+
+/** The same, once only the person can send it, or it has waited long behind something [open]. */
+export function messageStillWaitsText(engine: string, open = false): string {
+  return `Your message still waits in ${engineName(engine)}'s prompt. ${byHand('it', open)}`
 }
 
-/** Their message is not typed yet: an earlier one is still in the box, and only they can send or clear it. */
-export function messageBehindText(engine: string): string {
-  return `Your message waits: ${engineName(engine)}'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.`
+/** Their message is not typed yet: an earlier one is still in the box, and only they can send or clear it, or something has
+ *  been [open] over it for long. */
+export function messageBehindText(engine: string, open = false): string {
+  return `Your message waits: ${engineName(engine)}'s prompt still holds an earlier one. ${byHand('that one', open)}`
 }
 
 /** Their message was never typed: the prompt may still hold an earlier one, and has gone unread for too long to wait on.
@@ -73,11 +83,10 @@ export function messageChangedText(engine: string): string {
  */
 export function messageWithheldText(engine: string, hold: string): string {
   const name = engineName(engine)
-  if (passingHold(hold)) return `${name}'s screen could not be read as your message was typed, so it was not sent; it waits in ${name}'s prompt. Press Enter in its terminal to send the message, or clear it there.`
-  const [what, then] = hold === 'permission_open' ? ['asked for permission', 'Answer the request in the app or in its terminal']
-    : hold === 'question_open' ? ['asked you a question', 'Answer the question in the app or in its terminal']
-      : ['opened another screen', 'Finish what\'s on its screen in its terminal']
-  return `${name} ${what} just as your message was typed, so it was not sent; it waits in ${name}'s prompt. ${then}, then press Enter in its terminal to send the message, or clear it there.`
+  if (passingHold(hold)) return `Not sent: ${name}'s screen could not be read. Press Enter in its terminal to send your message, or clear it there.`
+  const what = hold === 'permission_open' ? 'asked for permission' : hold === 'question_open' ? 'asked you a question' : null
+  if (!what) return `Not sent: ${name} opened another screen first. Finish it in its terminal, then press Enter there to send your message, or clear it.`
+  return `Not sent: ${name} ${what} first. Answer it, then press Enter in its terminal to send your message, or clear it there.`
 }
 
 /** What the person is told: why their message was not typed, and what lets it through. */
@@ -145,6 +154,11 @@ export function messageHoldText(engine: string, hold: MessageHold): string {
     // Codex's safety stops (#5653): its safety recourse and its misalignment stop, drawn after a turn.
     case 'safety_open':
       return `${name} stopped on a safety check. Answer it in its terminal, then send the message again.`
+    // Codex's refusals of the conversation it was asked to open (#5900): another app writes it, or another account made it.
+    case 'open_elsewhere_open':
+      return `${name} has this conversation open in another app. Close it there, then send the message again.`
+    case 'other_account_open':
+      return `${name} won't open this conversation on this account. Go back to its own, then send the message again.`
     case 'popup_open':
       return `${name} message not sent. Close suggestions with Esc in its terminal, then retry.`
     case 'prompt_hidden':

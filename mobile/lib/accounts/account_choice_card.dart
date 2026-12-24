@@ -22,6 +22,7 @@ class AccountChoiceCard extends StatefulWidget {
     required this.machineId,
     required this.agentId,
     required this.onUseCodex,
+    required this.onRestart,
   });
 
   final AppNotifier notifier;
@@ -29,6 +30,9 @@ class AccountChoiceCard extends StatefulWidget {
 
   /// Moves the conversation to Codex: the page's own Change agent.
   final void Function(Agent agent) onUseCodex;
+
+  /// Restarts the agent: the page's own restart, which tells which account it is on (#6005).
+  final void Function(Agent agent) onRestart;
 
   /// How tall it is with two lines of words, which the terminal's last lines stay clear of.
   static double height(BuildContext context) =>
@@ -190,8 +194,7 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
             },
           );
     // None without where to, which a sign-in on another computer says by its name alone.
-    final go =
-        !choice.engine.switchesAgents || state.to == null && !choice.signsIn
+    final go = !choice.switchesAgents || state.to == null && !choice.signsIn
         ? null
         : choice.signsIn
         ? (label: kSignIn, isMain: true, act: () => _openAccounts(choice))
@@ -199,6 +202,18 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         : choice.isNaming
         ? null
         : tap(switchToLabel(choice.to), SwitchTap.go, isMain: true);
+    // The line goes as Not now's does.
+    final restart = (
+      label: kRestart,
+      isMain: true,
+      act: () {
+        tap(
+          kRestart,
+          state.stop == null ? SwitchTap.cancel : SwitchTap.dismiss,
+        ).act();
+        widget.onRestart(agent);
+      },
+    );
     return switch (state.show) {
       AgentAccountShow.choice => [?go, leave],
       AgentAccountShow.none => [
@@ -207,20 +222,22 @@ class _AccountChoiceCardState extends State<AccountChoiceCard> {
         leave,
       ],
       AgentAccountShow.waiting => [
-        if (choice.engine.switchesAgents)
+        if (choice.switchesAgents)
           tap(nowLabel(state.uncounted ? null : state.commands), SwitchTap.now),
         tap(kCancelSwitch, SwitchTap.cancel),
       ],
       AgentAccountShow.moving || AgentAccountShow.moved => const [],
       AgentAccountShow.refused => switch (state.why) {
+        // Back where it was already, it has nothing to go back to (#5900).
+        SwitchWhy.labRefused when state.back => [leave],
         SwitchWhy.labRefused => [tap(goBackLabel(choice.from), SwitchTap.back)],
         // Each would only be refused again, or isn't known to be one.
         SwitchWhy.noRoom ||
         SwitchWhy.otherCopy ||
         SwitchWhy.historyApart ||
         SwitchWhy.paused ||
-        SwitchWhy.homeUnknown ||
         SwitchWhy.unsure => [leave],
+        SwitchWhy.homeUnknown => [restart, leave],
         _ => [?go, leave],
       },
     };

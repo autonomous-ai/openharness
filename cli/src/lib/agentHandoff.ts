@@ -50,7 +50,7 @@ import { redactSecretsInText } from './redactSecrets.js'
 import type { AgentEngine } from '../engines/types.js'
 import type { LiveEvent } from './normalize.js'
 import type { RegisteredSession } from './registry.js'
-import { SQLITE_BACKED_ENGINES } from './sqliteRead.js'
+import { STORE_ENGINES } from '../engines/otherEngines.js'
 import { omitLongRuns, readSessionTurns, SessionTurnsError, type TurnSource } from './sessionSearch/sessionTurns.js'
 import type { IndexedTurn } from './sessionSearch/turns.js'
 import { isSubagentTranscript } from './subagentTranscript.js'
@@ -84,7 +84,7 @@ export const MAX_FORK_HOPS = 5
 /** How long finding an unbound agent's session may take (and never past the deadline). */
 const DISCOVER_MS = 1_500
 /** Engines that keep their history in a database: never read for an ancestor, never discovered. */
-const DATABASE_ENGINES: ReadonlySet<string> = new Set<string>(SQLITE_BACKED_ENGINES)
+const DATABASE_ENGINES: ReadonlySet<string> = new Set<string>(STORE_ENGINES)
 
 // ── names ────────────────────────────────────────────────────────────────────────────────────────────
 

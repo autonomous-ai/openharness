@@ -684,6 +684,47 @@ void main() {
     await close(tester, rig);
   });
 
+  // Harness 0.7.85 says nothing of its Codex agents switching, and would copy the conversation (#5982): Switch sends
+  // nothing there, and says to update Harness on that computer.
+  testWidgets(
+    "Remove held by a Codex agent, where its computer doesn't say Codex agents switch: Switch says to update Harness",
+    (tester) async {
+      final service = studio()
+        ..switchesAgents = false
+        ..engines['codex']![1] = {
+          ...accountJson('cx', number: 1, name: 'Cx'),
+          'agents': ['a1'],
+        }
+        ..onRemove = const WsRequestFailure(
+          responseType: 'result',
+          code: 'AGENT_STAYS',
+          payload: {
+            'agents': [
+              {'agentId': 'a1', 'why': 'draft'},
+            ],
+          },
+        );
+      final rig = await phone(
+        tester,
+        first: service,
+        agents: [agentJson('a1', name: 'Fix the login', engine: 'codex')],
+      );
+      await openAccounts(tester, rig.app);
+      await tapAndWait(tester, row('m', 'Cx'));
+      await tapAndWait(tester, find.text('Remove…'));
+      await tapAndWait(tester, removeButton());
+      Finder inQuestion(Finder finder) =>
+          find.descendant(of: question('Remove Cx?'), matching: finder);
+      await tapAndWait(tester, inQuestion(find.text('Switch')));
+      expect(rig.conn('m').payloadsOf('accounts_switch'), isEmpty);
+      expect(
+        inQuestion(find.text('Update Harness on Mac Studio.')),
+        findsOneWidget,
+      );
+      await close(tester, rig);
+    },
+  );
+
   testWidgets('the question holds a 64-character name at the largest text', (
     tester,
   ) async {

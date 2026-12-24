@@ -174,6 +174,15 @@ class AccountsController extends ChangeNotifier {
     return engines;
   }
 
+  /// Whether [machineId] switches its agents of [engine] to another account ([EngineAccounts.switchesAgents]). Before
+  /// its list is read, Claude Code's yes and Codex's no.
+  bool switchesAgents(String machineId, AccountEngine engine) =>
+      of(machineId)
+          .where((each) => each.engine == engine)
+          .firstOrNull
+          ?.switchesAgents ??
+      engine == AccountEngine.claude;
+
   /// The account's newest reading, whichever computer took it. With no key it is only known to be itself.
   AccountUsage? usageOf(EngineAccount account) {
     final key = account.key;
@@ -646,10 +655,12 @@ class AccountsController extends ChangeNotifier {
       codex: agent.codex,
       // An offer is its computer's: it takes no switch before it says so.
       signsIn:
-          state.why == SwitchWhy.signedOut &&
+          (state.why == SwitchWhy.signedOut ||
+              state.why == SwitchWhy.loginExpired) &&
           (state.isOffer || !(to?.hasLogin ?? false)),
       busy: agent.held || _isSwitching(id),
       error: agent.error,
+      switches: switchesAgents(machineId, engine),
     );
   }
 
@@ -690,8 +701,11 @@ class AccountsController extends ChangeNotifier {
       return;
     }
     if (_isSwitching(id)) return;
+    // None is offered there: one asked for anyway is never sent (#5982).
     if ((tap == SwitchTap.go || tap == SwitchTap.now) &&
-        !agent.engine.switchesAgents) {
+        !switchesAgents(machineId, agent.engine)) {
+      agent.error = updateLine(_nameOf(machineId));
+      _changed();
       return;
     }
     final stop = state.stop;
@@ -772,12 +786,13 @@ class AccountsController extends ChangeNotifier {
     String agentId, {
     required EngineAccount to,
     int mayEnd = 0,
-  }) async => to.engine.switchesAgents
+  }) async => switchesAgents(machineId, to.engine)
       ? await _switch(
           (machine: machineId, agent: agentId),
           {'to': to.id, ..._ending(mayEnd)},
         )
-      : (refused: null, error: switchError(const {}, _nameOf(machineId)));
+      // Harness 0.7.85 would copy a Codex agent's conversation, with no writer's lock looked at and no way back (#5982).
+      : (refused: null, error: updateLine(_nameOf(machineId)));
 
   Future<SwitchAnswer> _switch(_AgentId id, Map<String, dynamic> payload) {
     final going = _switching[id];

@@ -15,6 +15,7 @@ import { MAX_HINTS, MAX_TITLE, parseObservedHook } from './core/observedHook.js'
 import { createHomeAdopter } from './engines/kit/homeAdoption.js'
 import { ENGINES } from './engines/types.js'
 import { CLAUDE_STOP_FAILURE_KINDS } from './hookServer.js'
+import { SUBAGENT_ID, SUBAGENTS_MAX } from './engines/kit/runningSubagents.js'
 import { HARNESS_OWNER_OPTION, HARNESS_SESSION_PREFIX, harnessPaneOwner, ownerCommand, paneOwnerFormat } from './lib/harnessSessionLabel.js'
 import { engineName } from './lib/agentNames.js'
 import { hookRouteFile, publishHookRoute } from './lib/hookRoutes.js'
@@ -2377,6 +2378,25 @@ describe('hook notify, a row with a home pending', () => {
     expect(w.rows()[0].launch).toEqual({ state: 'ready' })
   }, hookCase(2))
 
+  // Codex 0.175 names a resumed rollout by its real path: in an added account, whose `sessions` is a link to System
+  // default's, that is System default's folder (a real run, 2026-12-22). The hook reads it under its own home (#5900).
+  it('a Codex resumed in a home whose sessions are System default\'s, saying its rollout there: the row has it in its own home', async () => {
+    const w = world('codex'), own = w.home('a'), next = w.home('b'), shared = w.home('default')
+    w.share(own, shared); w.share(next, shared)
+    const real = w.transcript(shared), below = real.slice(join(shared, 'sessions').length + 1)
+    const was = join(own, 'sessions', below), now = join(next, 'sessions', below)
+    w.save({ codexHome: own, transcriptPath: was, launch: launch(next, now) })
+    await w.hook(next, real)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', codexHome: next, transcriptPath: now })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+    // And back: the home it came from, its own spelling again.
+    w.save({ codexHome: next, transcriptPath: now, launch: launch(own, was) })
+    await w.hook(own, real)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', codexHome: own, transcriptPath: was })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+  }, hookCase(2))
+
   it('a row whose process the daemon had found before it stopped is settled the same way', async () => {
     const w = world('claude'), next = w.home('b'), now = w.transcript(next)
     w.save({ transcriptPath: w.transcript(w.home('default')), launch: { ...launch(next, now), state: 'ready' },
@@ -3642,6 +3662,30 @@ describe('hook notify: a session outside a pane', () => {
     await received(requests)
     expect(requests.map((request) => request.body.sessionId)).toEqual(['top'])
   }, hookCase(2))
+
+  // A real agy 1.6.3 run with a sub-agent (#6051), its hooks in the order they came: the sub-agent has a conversation and
+  // hooks of its own, its first Stop says it waits on its command and its last says it is done, while the main agent
+  // still waits for its report. In a pane, only the pane's own conversation posts, so the sub-agent ends nothing.
+  it('in a pane, an agy sub-agent\'s hooks post nothing: only the main agent\'s waiting Stop and its real end', async () => {
+    const agyHome = folder('adapter-hook-pane-agy-')
+    mkdirSync(join(agyHome, 'presence'))
+    writeFileSync(join(agyHome, 'presence', 'top.lock'), '')
+    const { port, requests } = await collect()
+    const run: Array<[string, string, Record<string, unknown>]> = [
+      ['top', 'PreInvocation', {}], ['child', 'PreInvocation', {}], ['top', 'Stop', { fullyIdle: false }],
+      ['child', 'Stop', { fullyIdle: false }], ['child', 'PreInvocation', {}], ['child', 'Stop', { fullyIdle: true }],
+      ['top', 'PreInvocation', {}], ['top', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }],
+    ]
+    for (const [conversationId, event, fields] of run) {
+      await runHook({ port, tmuxPane: '%9', engine: 'agy', args: ['--agy-event', event, '--agy-home', agyHome],
+        input: { conversationId, rootConversationId: 'top', ...fields } })
+    }
+    await received(requests, 4)
+    expect(requests.map((request) => [request.url, request.body.sessionId, request.body.status])).toEqual([
+      ['/api/hook/session-start', 'top', undefined], ['/api/hook/turn-stop', 'top', 'waiting'],
+      ['/api/hook/session-start', 'top', undefined], ['/api/hook/turn-stop', 'top', undefined],
+    ])
+  }, hookCase(8))
 
   // Each engine's own names for the same moments (main() tells them apart for a pane), in its own session id field.
   it.each([
@@ -4939,6 +4983,22 @@ describe('hook notify: what the hook says of its own environment', () => {
     expect(headers.slice(1).map((sent) => sent[CODEX_HOME_HEADER])).toEqual(Array(6).fill(undefined))
   }, hookCase(7))
 
+  // Outside a pane the devices queue a dial's words under that home, as an added account's conversations are System
+  // default's by a link and a rollout's path says no account (cable/hosts/observed.ts queueHome, #5900).
+  it('says its Codex home in a body outside a pane: null for its default, and nothing for another engine', async () => {
+    const home = shortHome(), codexHome = join(home, '.codex-work')
+    const { port, requests } = await collect()
+    const stop = { hook_event_name: 'Stop', session_id: 'sess-1', cwd: '/work/app' }
+    let sent = 0
+    for (const [engine, env] of [['codex', { CODEX_HOME: codexHome }], ['codex', {}], ['claude', { CODEX_HOME: codexHome }]] as const) {
+      await runHook({ port, engine, env: own({ HOME: home, ...env }), input: stop })
+      await received(requests, ++sent)
+    }
+    expect(requests.map(({ url, body }) => [url, body.codexHome])).toEqual([
+      ['/api/hook/observed', codexHome], ['/api/hook/observed', null], ['/api/hook/observed', undefined],
+    ])
+  }, hookCase(3))
+
   it('sends no value of a key or an endpoint, and no fact in the body', async () => {
     const secret = 'sk-or-v1-secret'
     const { port, requests, headers } = await collect()
@@ -5222,6 +5282,71 @@ describe('hook notify: waits, turn ends and subagents from a pane', () => {
     ])
     expect(JSON.stringify(requests)).not.toContain('text-secret')
   }, hookCase(2))
+
+  // #6054: which subagents run, by id. Nothing else of a background task leaves the hook.
+  const task = (type: unknown, id: unknown, status: unknown = 'running') =>
+    ({ id, type, status, description: 'words-secret', command: 'words-secret', name: 'words-secret', agent_type: 'words-secret' })
+  const many = (count: number) => Array.from({ length: count }, (_, i) => `a${i}`)
+  /** What a Stop with these background tasks says of them, from a pane and outside one. */
+  const RUNNING: Array<[string, unknown, unknown]> = [
+    ['no field, from an older version', undefined, undefined],
+    ['a field that is no list', 'words-secret', undefined],
+    ['none', [], { ids: [] }],
+    ['subagents, one of them over', [task('subagent', 'a1'), task('subagent', 'a2', 'completed')], { ids: ['a1'] }],
+    ['a command, a monitor and an MCP task', [task('shell', 'b1'), task('monitor', 'm1'), task('MCP task', 'x1')], { ids: [] }],
+    ['a workflow', [task('workflow', 'wf'), task('subagent', 'a1')], { ids: ['wf', 'a1'], unnamed: true }],
+    ['a type it does not know, and what is no entry', [task('teammate', 't1'), null], { ids: [], unnamed: true }],
+    ['an id that is none', [task('subagent', 'words/secret'), task('subagent', 7)], { ids: [], unnamed: true }],
+    ['64', many(64).map((id) => task('subagent', id)), { ids: many(64) }],
+    ['65', many(65).map((id) => task('subagent', id)), { ids: many(64), unnamed: true }],
+  ]
+  it.each(RUNNING)('claude Stop says what runs: %s', async (_, tasks, said) => {
+    const { port, requests, headers } = await collect()
+    const input = { hook_event_name: 'Stop', session_id: 'lead-1', cwd: '/w', background_tasks: tasks }
+    await runHook({ port, tmuxPane: '%4', input })
+    await runHook({ port, input })
+    await received(requests, 2)
+    expect(urls(requests)).toEqual(['/api/hook/turn-stop', '/api/hook/observed'])
+    const header = headers[0]['x-harness-hook-running']
+    expect(header === undefined ? undefined : JSON.parse(String(header))).toEqual(said)
+    expect(requests[0].body).not.toHaveProperty('running')
+    expect(requests[1].body.running).toEqual(said)
+    expect(requests[1].body.firedAt).toEqual(said ? expect.any(Number) : undefined)
+    expect(JSON.stringify([requests, headers])).not.toContain('secret')
+  }, hookCase(2))
+
+  it('claude SubagentStart and SubagentStop name their subagent, from a pane and outside one; an id that is none is left out', async () => {
+    const { port, requests, headers } = await collect()
+    for (const [index, event] of (['SubagentStart', 'SubagentStop'] as const).entries()) {
+      await runHook({ port, tmuxPane: '%4', input: subagent(event) })
+      await runHook({ port, input: subagent(event, { cwd: '/w' }) })
+      await received(requests, 2 * index + 2)
+    }
+    expect(headers.map((sent) => sent['x-harness-hook-subagent'])).toEqual(['agent-7', undefined, 'agent-7', undefined])
+    expect(requests.map(({ body }) => body.subagentId)).toEqual([undefined, 'agent-7', undefined, 'agent-7'])
+    expect(requests[1].body.firedAt).toEqual(expect.any(Number))
+    await runHook({ port, tmuxPane: '%4', input: subagent('SubagentStart', { agent_id: '../words secret' }) })
+    await runHook({ port, input: subagent('SubagentStart', { agent_id: '../words secret', cwd: '/w' }) })
+    await received(requests, 6)
+    expect(urls(requests.slice(4))).toEqual(['/api/hook/subagent', '/api/hook/observed'])
+    expect(JSON.stringify([requests, headers])).not.toContain('secret')
+  }, hookCase(6))
+
+  // The core reads 4096 bytes of a body outside a pane: a list too long for them goes, never the Stop.
+  it('outside a pane a list too long for the body is left out', async () => {
+    const { port, requests } = await collect()
+    const ids = Array.from({ length: 64 }, (_, i) => `${i}`.padStart(64, 'x'))
+    await runHook({ port, input: { hook_event_name: 'Stop', session_id: 'lead-1', cwd: '/w', background_tasks: ids.map((id) => task('subagent', id)) } })
+    await received(requests)
+    expect(requests[0].body).toMatchObject({ sessionId: 'lead-1', event: 'turn-stop' })
+    expect(requests[0].body.running).toBeUndefined()
+  })
+
+  it('knows an id and how many are named as the daemon does', () => {
+    const source = readFileSync(HOOK, 'utf8')
+    expect(source.match(/^const SUBAGENT_ID = (.*)$/m)?.[1]).toBe(String(SUBAGENT_ID))
+    expect(source.match(/^const SUBAGENTS_MAX = (.*)$/m)?.[1]).toBe(String(SUBAGENTS_MAX))
+  })
 
   // Claude Code's own helpers (prompt suggestions, /btw) end with a SubagentStop of no type, after no SubagentStart.
   it.each([[''], [undefined]])('claude SubagentStop with agent_type %j posts nothing', async (agentType) => {

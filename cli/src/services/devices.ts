@@ -20,17 +20,21 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync, statSync, writeFileSync, type BigIntStats } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import { readFormerCodexHomes } from '../accounts/store.js'
 import { env } from '../config/env.js'
+import { hooks as claudeHooks } from '../engines/claude/hookContract.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
 import type { PersonDialog } from '../engines/facets/screen.js'
 import { TERMINAL_ENGINE } from '../engines/types.js'
 import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { newestWrite } from '../engines/kit/runningSubagents.js'
 import { DEVICES_FALLBACKS, DEVICES_REQUESTS, type AgentView, type CoreApi, type CorePorts, type DeviceHookPort, type DevicesPort, type RouteAnswer, type SendResult, type ServiceRequests, type WindowFocus } from '../core/api.js'
 import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/cableFleet.js'
 import { createEye } from '../cable/eye/eye.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
 import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
+import { dialCommandCard } from '../cable/dialCommand.js'
 import { CableSession, NOTICE_KEY, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause, type SendOutcome } from '../cable/cableSession.js'
 import { createDialUsage, waitingAgent, waitingOutcome, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
 import { dialogLine } from '../cable/dialogLines.js'
@@ -139,6 +143,7 @@ import { WindowVisit } from '../cable/windowVisit.js'
 import { MachineListCache } from '../device/machineList.js'
 import { accountDialHosts, linkedIn, linkedMachines, type AccountMachine } from '../lib/accountDial.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
+import { readLinkedCodexHomes } from '../lib/codexHomes.js'
 import { trustedCodexHomes } from '../lib/codexProfiles.js'
 import type { NoticeAsk, NoticeCard, NoticeKind } from '../lib/dialNotice.js'
 import type { ReminderCard } from '../lib/dialReminder.js'
@@ -500,6 +505,7 @@ function observedSource(
     }),
     ...stops,
     fileStamp,
+    subagentsWroteAt: (path, ids) => newestWrite(claudeHooks.subagentFiles!, path, ids),
     log,
     actions,
     apps: learnApps,
@@ -1247,9 +1253,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   // Harness's own records and Orca's own CLI alone, never a hook's path: its CODEX_HOME and the homes it adopted, and
   // Orca's Codex account homes as its last `orca account list` gave them, held 1 s, and the profiles the person linked.
+  // Those a start took off their list are in too (accounts/store.ts readFormerCodexHomes).
   // Orca's are in since Reply | Clarify in every app (Diego, 2026-12-08): an Orca chat has no pane, and Codex 0.167+'s
   // managed daemon is never typed into, so Codex's queue is the one way to a Codex session there.
-  const trustedHomes = trustedCodexHomes(() => [...codexHomeRoots(env.CODEX_HOME), ...orcaHomes.get().codex], monotonic)
+  const trustedHomes = trustedCodexHomes(() => [...codexHomeRoots(env.CODEX_HOME), ...orcaHomes.get().codex], monotonic,
+    () => [...readLinkedCodexHomes(), ...readFormerCodexHomes(core.dataDir)])
   // Orca's alone, each by its real path too as the list above holds it, and no linked profile: the ones marked `orca`,
   // which a pane that types the session takes before the queue (observed.ts queueHome; the PM's decision A, 2026-12-08).
   const orcaCodexHomes = trustedCodexHomes(() => orcaHomes.get().codex, monotonic, () => [])
@@ -2595,7 +2603,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     if (event.kind === 'question') {
-      const { agentId, requestId, questions } = event
+      const { agentId, requestId } = event
+      // A command's card as this computer's are (#6063): its own words on the dial, and its answer back in that machine's.
+      const questions = Array.isArray(event.questions) ? dialCommandCard(agentId, requestId, event.questions, event.permission) : event.questions
       cableHost.harness.noteCard(agentId, 'question')
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
       const row = questionRowId(requestId), queued = event.queued === true

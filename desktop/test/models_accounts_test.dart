@@ -110,6 +110,9 @@ class _Computer extends WsConn {
   /// Not for a Harness from before, which answers that with its list.
   bool says = true;
 
+  /// Whether its list says its agents switch (#5982): a Harness from before Codex's switch, as 0.7.85, doesn't.
+  bool switchesAgents = true;
+
   /// The agents it was asked that of.
   final located = <Object?>[];
 
@@ -185,6 +188,7 @@ class _Computer extends WsConn {
           if (accounts.isNotEmpty)
             {
               'engine': engine,
+              if (switchesAgents) 'switchesAgents': true,
               'newAgents': inUse[engine],
               'accounts': [
                 for (final each in accounts)
@@ -1053,7 +1057,41 @@ void main() {
       ]);
     });
 
-    testWidgets('a Codex pane lists its accounts and offers no switch', (
+    // Harness 0.7.85 takes a tap on a Codex agent and copies its conversation, with no writer's lock looked at and no way
+    // back (#5982).
+    testWidgets(
+      'a Codex pane on a Harness that doesn\'t say it switches lists its accounts and offers no switch',
+      (tester) async {
+        final studio =
+            _Computer(
+                'studio',
+                [_account('default', used: 20)],
+                codex: [
+                  _account('default', engine: 'codex', used: 16),
+                  _account(
+                    'work',
+                    engine: 'codex',
+                    number: 1,
+                    name: 'Work',
+                    used: 4,
+                  ),
+                ],
+              )
+              ..runsOn = {'a1': _id('default', engine: 'codex')}
+              ..switchesAgents = false;
+        final (_, window) = await opened(
+          tester,
+          computer: studio,
+          engine: 'codex',
+        );
+        expect(window.accountRows, 2);
+        await window.tap(window.row('work', engine: 'codex'));
+        expect(window.buttons, ['Refresh']);
+        expect(studio.asked, isEmpty);
+      },
+    );
+
+    testWidgets('a Codex pane switches to another of its accounts too', (
       tester,
     ) async {
       final studio = _Computer(
@@ -1076,8 +1114,16 @@ void main() {
         '4% used · resets in 3h 0m',
       );
       await window.tap(window.row('work', engine: 'codex'));
-      expect(window.buttons, ['Refresh']);
       expect(studio.asked, isEmpty);
+      expect(window.buttons, ['Switch this pane', 'Refresh']);
+      await window.tap(window.button('Switch this pane'));
+      expect(studio.asked, [
+        [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('work', engine: 'codex')},
+        ],
+      ]);
+      expect(window.open, isFalse);
     });
 
     for (final (answer, line) in [
@@ -1091,7 +1137,7 @@ void main() {
         'This conversation is open somewhere else. Close it first.',
       ),
       (_refused('signed_out'), 'Sign in to Work on Mac Studio'),
-      (_refused('busy'), 'The agent is still working. Try again.'),
+      (_refused('busy'), "The agent is still working. Try when it's done."),
       (_refused('disk'), 'Not enough disk space to switch'),
       (
         _refused('lab_refused'),
@@ -1264,11 +1310,7 @@ void main() {
         );
         await window.tap(window.row('work', engine: engine));
         expect(window.buttons, ['Refresh']);
-        // No switch follows for a Codex agent.
-        expect(
-          find.text('Back to System default first'),
-          engine == 'claude' ? findsOneWidget : findsNothing,
-        );
+        expect(find.text('Back to System default first'), findsOneWidget);
         await window.tap(window.row('default', engine: engine));
         expect(window.buttons, ['Use', 'Refresh']);
         await window.tap(window.button('Use'));
@@ -1520,10 +1562,7 @@ void main() {
           expect(window.accountRows, engine == 'claude' ? 3 : 2);
           await window.tap(window.row('default', engine: engine));
           expect(window.buttons, ['Refresh']);
-          expect(
-            find.text('Back to its own account first'),
-            engine == 'claude' ? findsOneWidget : findsNothing,
-          );
+          expect(find.text('Back to its own account first'), findsOneWidget);
           await window.tap(own);
           expect(window.buttons, ['Use', 'Refresh']);
           await window.tap(window.button('Use'));

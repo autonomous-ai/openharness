@@ -17,6 +17,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { request } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -61,6 +62,8 @@ export interface EngineConfig {
   modelControlGate?: boolean
   /** Note every submitted prompt and hold a `!latestart` turn's start at a file gate (submission tests). */
   submissionGate?: boolean
+  /** Treat what was sent while a turn ran, at its stop, as the real engines do, and note each request read (fakeEngine.mjs). */
+  realStop?: boolean
   codexModel?: string
   /** Keep the real interpreter/entrypoint argv, so macOS ps can also read the fixture environment. */
   preserveProcessArgs?: boolean
@@ -72,6 +75,8 @@ export interface EngineConfig {
   without?: string[]
   /** The hook events this release does not have: it never runs a hook for one (Codex 0.144.0: `['Interrupt']`). */
   withoutHooks?: string[]
+  /** Claude Code: a release that sends no `background_tasks` with its Stop and SubagentStop. */
+  withoutTaskList?: boolean
   startDelayMs?: number
   /** Hold a descriptor the daemon's process reader cannot classify for this long once started (Codex 0.162.1's first seconds). */
   unreadableDescriptorMs?: number
@@ -85,6 +90,9 @@ export interface EngineConfig {
   lateTranscript?: boolean
   /** Codex: run each conversation's SessionStart (the start's, a `!clear`'s) at its next prompt, as Codex does. */
   lazySessionStart?: boolean
+  /** Codex: draw 0.175's startup draft, `Resuming session…` over the composer, this long before a resumed conversation or
+   *  its refusal (fakeEngine.mjs). */
+  codexResumeDrawMs?: number
   /** The hooks lost on the way, `<event>` or `<event>:<source>`: never run, noted as lost in the hook log. */
   lostHooks?: string[]
   updateAvailable?: string
@@ -112,6 +120,8 @@ export interface DaemonOptions {
   modelControlGate?: boolean
   /** Note every submitted prompt and hold a `!latestart` turn's start at a file gate (submission tests). */
   submissionGate?: boolean
+  /** Treat what was sent while a turn ran, at its stop, as the real engines do, and note each request read (fakeEngine.mjs). */
+  realStop?: boolean
   codexModel?: string
   /** Process-evidence tests need the real entrypoint; Node's process.title hides its env on macOS. */
   preserveProcessArgs?: boolean
@@ -415,6 +425,7 @@ export class IsolatedDaemon {
       claudeModel: options.claudeModel, codexModel: options.codexModel, modelControlGate: options.modelControlGate,
       ...(options.preserveProcessArgs ? { preserveProcessArgs: true } : {}),
       ...(options.submissionGate ? { submissionGate: true } : {}),
+      ...(options.realStop ? { realStop: true } : {}),
       root, hookLog: join(own, 'fake-engine-hooks.log'),
       ...(options.trustPrompt ? { trustPrompt: true } : {}),
       ...(options.graphicsQuery ? { graphicsQuery: options.graphicsQuery } : {}),
@@ -799,6 +810,21 @@ export class IsolatedDaemon {
 
   hookCredential(): string {
     return readFileSync(join(this.dataDir, 'hook-credential'), 'utf8').trim()
+  }
+
+  /** A hook's POST over the daemon's own socket, the way the hooks send it (hook/notify.mjs hookRoute): its status, or
+   *  0 when it got no answer. The socket is trusted as this account's, so the daemon asks no lsof who is calling. */
+  hookOverSocket(path: string, body: unknown): Promise<number> {
+    return new Promise((resolve) => {
+      const req = request({ socketPath: this.socketPath, path, method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-harness-hook-token': this.hookCredential() } }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+        res.on('error', () => resolve(0))
+      })
+      req.on('error', () => resolve(0))
+      req.end(JSON.stringify(body))
+    })
   }
 
   /** Credentials for this daemon's loopback TCP API; its Unix socket needs none. */

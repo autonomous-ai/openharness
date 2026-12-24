@@ -210,6 +210,10 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   /// sign-out, or with the app.
   VoiceKept? get kept => _kept;
 
+  /// What ran in an agent's pane as the words in hand were begun there, or first sent there from another's page
+  /// ([beginWords]): they are meant for that, however long they are spoken, heard out or held.
+  final meantFor = <({String machineId, String agentId}), String>{};
+
   /// An empty take is with the backend's second transcriber — the one wait a swipe down on the
   /// mic can call off, as it can a take being recorded: it runs as long as the backend's 110 s
   /// budget, inside the call's 3-minute receive timeout.

@@ -131,6 +131,19 @@ const settled = async (): Promise<void> => {
 const state = (agentId: string) => choices.at(agentId)?.state
 const cooldowns = () => store.cooldowns(now).map(({ key, window }) => [key, window])
 
+// Its agent's conversation would not be there: a move to it would only wait (#5900).
+it('chooses no Codex account whose conversations are its own still', async () => {
+  for (const [name, key] of [['codex default', D], ['codex-a', A], ['codex-b', B]] as const) await signIn(name, key)
+  readings = { [D]: [five(100)], [B]: [five(20)] }
+  const where = { engine: 'codex', codexHome: join(home, 'codex-a') } as const
+  await stopped('cx', { engine: 'codex' }, where)
+  expect(choices.at('cx')?.state).toMatchObject({ to: idOf('codex-b') })
+  mkdirSync(join(home, 'codex-b', 'sessions'))
+  await stopped('cx', { engine: 'codex', at: now + 1 }, where)
+  // None now, codex-b least of all: the one that resets first is named, and of two that reset together its own (#5904).
+  expect(choices.at('cx')?.state).toMatchObject({ show: 'none', to: idOf('codex-a') })
+})
+
 describe('a stop that counts', () => {
   beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
 

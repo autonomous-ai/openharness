@@ -77,14 +77,14 @@ describe('an ask by a label', () => {
     expect(wanted).toEqual([{ agentId: 'one', to: 'b', stop: null, by: 'agent', named: true, mayEnd: 0, self: false }])
   })
 
-  it('of a Codex agent is refused by anybody, once its label is one account\'s: nothing is checked or queued', async () => {
-    accounts = [folder('x', 'Personal', { engine: 'codex' }), folder('y', 'Work', { engine: 'codex' }), folder('z', 'Twin', { engine: 'codex' }), folder('w', 'twin', { engine: 'codex' })]
+  it('of a Codex agent is asked for as a Claude Code one\'s is (#5900)', async () => {
+    accounts = [folder('x', 'Personal', { engine: 'codex' }), folder('y', 'Work', { engine: 'codex' })]
     row = { ...row, engine: 'codex', claudeHome: null, codexHome: '/made-up/x' }
-    check = async () => { throw new Error('not checked') }
-    for (const by of [{}, { self: true }, { by: 'tap' }]) expect(await ask(by)).toEqual({ error: 'CODEX_STAYS', account: 'Work' })
-    expect(await ask({ label: 'Nope' })).toEqual({ error: 'UNKNOWN_ACCOUNT' })
-    expect(await ask({ label: 'Twin' })).toEqual({ error: 'SAME_LABEL' })
-    expect(wanted).toEqual([])
+    const answer = ask()
+    await turns()
+    says({ show: 'moved', from: 'x', to: 'y' })
+    expect(await answer).toEqual({ state: 'done', account: 'Work', from: 'Personal' })
+    expect(wanted).toEqual([{ agentId: 'one', to: 'y', stop: null, by: 'agent', named: true, mayEnd: 0, self: false }])
   })
 
   it.each<[string, AccountState | null, object]>([
@@ -95,6 +95,7 @@ describe('an ask by a label', () => {
       (why): [string, AccountState, object] => [why, { show: 'refused', why, from: 'a', to: 'b' }, { error: why.toUpperCase(), ...both }]),
     ['no_room', { show: 'refused', why: 'no_room', from: 'a', to: 'b', resetsAt: NOW + MINUTE }, { error: 'NO_ROOM', ...both, resetsAt: NOW + MINUTE }],
     ['commands', { show: 'refused', why: 'commands', from: 'a', to: 'b', commands: 2 }, { error: 'COMMANDS', ...both, commands: 2 }],
+    ['the lab refused it there, and it is back', { show: 'refused', why: 'lab_refused', from: 'a', to: 'b', back: true }, { error: 'LAB_REFUSED', ...both, back: true }],
     ['the person cancelled it', null, { error: 'CANCELLED', ...both }],
     ['the person picked another account', { show: 'moving', from: 'a', to: 'c' }, { error: 'ALREADY', ...both }],
     ['the person took the choice', { show: 'moving', stop: 's' }, { error: 'ALREADY', ...both }],
@@ -358,8 +359,10 @@ describe('what an agent is told when it stays', () => {
     ['history_apart', 'Still on Personal: Account 3 keeps its history on another disk. Go on.'],
     ['not_ready', "Still on Personal: the switch to Account 3 couldn't be made just now. Go on."],
     ['paused', 'Still on Personal: Account 3 is paused. Go on.'],
+    // Told only of one back where it was (switcher.ts): Codex refused another account's conversation (#5900).
+    ['lab_refused', "Still on Personal: Codex can't continue this conversation on Account 3. Go on."],
     // Nothing is typed behind the person's text, and the others are not where they were, or nowhere.
-    ['draft', null], ['lab_refused', null], ['unsure', null], ['stopped', null], ['home_unknown', null],
+    ['draft', null], ['unsure', null], ['stopped', null], ['home_unknown', null],
   ])('for %s: %s', (why, line) => {
     expect(stillOn(A, C, why)).toBe(line)
   })

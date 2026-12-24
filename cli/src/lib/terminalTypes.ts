@@ -78,8 +78,8 @@ export interface TerminalPaneState {
 /** A pane's state, `'gone'` when the backend says it has no such pane, `'unknown'` when it could not be asked. */
 export type TerminalPaneRead = TerminalPaneState | 'gone' | 'unknown'
 
-/** What a pane is running and where (terminal clients' #{pane_current_*}). */
-export interface TerminalPaneInfo { command: string; path: string; pid: number | null; tty: string }
+/** What a pane is running and where (terminal clients' #{pane_current_*}), and its height, null when it isn't known. */
+export interface TerminalPaneInfo { command: string; path: string; pid: number | null; tty: string; rows: number | null }
 
 export interface TerminalBackendCapabilities {
   /** Per-session environment for new panes (tmux >= TMUX_SESSION_ENV_MIN; always on ptyhost). */
@@ -190,6 +190,7 @@ export type TerminalLogicalKey =
   | 'ctrl-d'
   | 'ctrl-u'
   | 'ctrl-w'
+  | 'alt-m'
   | 'space'
   | '0'
   | '1'

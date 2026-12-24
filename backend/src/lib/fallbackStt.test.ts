@@ -11,7 +11,7 @@ vi.mock('../config/env.js', () => ({ env }))
 const KEY = 'test-openrouter-key'
 const ENDPOINT = 'https://openrouter.test/api/v1/audio/transcriptions'
 
-interface Call { url: string; init: RequestInit; body: { model: string; input_audio: { data: string; format: string }; language: string } }
+interface Call { url: string; init: RequestInit; body: { model: string; input_audio: { data: string; format: string }; language: string; provider: unknown } }
 let calls: Call[]
 /** Answers the call at this index (0 first); the default answers `{ text: 'words <index>' }`. */
 let answer: (index: number, signal: AbortSignal) => Promise<Response>
@@ -74,7 +74,7 @@ describe('sttFallback', () => {
 })
 
 describe('the fallback client', () => {
-  it('posts the uploaded WAV exactly as it came, with the model, the language and the bearer key', async () => {
+  it('posts the uploaded WAV exactly as it came, with the model, the language, the provider rules and the bearer key', async () => {
     env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
     // Another chunk before the samples and a 24 kHz rate: every byte goes up as uploaded, header and chunk included.
     const fllr = Buffer.concat([Buffer.from('FLLR', 'ascii'), Buffer.from([4, 0, 0, 0]), Buffer.alloc(4)])
@@ -86,8 +86,10 @@ describe('the fallback client', () => {
     expect(url).toBe(ENDPOINT)
     expect(init.method).toBe('POST')
     expect(init.headers).toEqual({ authorization: `Bearer ${KEY}`, 'content-type': 'application/json' })
-    expect(Object.keys(body).sort()).toEqual(['input_audio', 'language', 'model'])
-    expect(body.model).toBe('openai/gpt-4o-transcribe')
+    expect(Object.keys(body).sort()).toEqual(['input_audio', 'language', 'model', 'provider'])
+    expect(body.model).toBe('elevenlabs/scribe-v3')
+    // Only a host that keeps no audio and does not train on it, and no sound tags such as "[laughs]" typed as words.
+    expect(body.provider).toStrictEqual({ zdr: true, data_collection: 'deny', options: { elevenlabs: { tag_audio_events: false } } })
     expect(body.language).toBe('vi')
     expect(body.input_audio.format).toBe('wav')
     expectBytes(sentBytes(), clip)
@@ -121,6 +123,20 @@ describe('the fallback client', () => {
   it('an answer with no words is empty, with no status', async () => {
     answer = async () => json({ text: ' \n', usage: { seconds: 2 } })
     expect(await fallback()(wavFile({ seconds: 40 }), 'vi')).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
+  })
+
+  it('an answer with no letter and no number is empty: noise came back as a lone "。" (#6077)', async () => {
+    for (const text of ['。', '...', '?!', '♪', ' - ']) {
+      answer = async () => json({ text })
+      expect(await fallback()(wavFile({ seconds: 2 }), 'ja'), text).toStrictEqual({ transcript: '', outcome: 'empty', ms: expect.any(Number) })
+    }
+  })
+
+  it('an answer with a letter or a number is text as it came, its punctuation kept', async () => {
+    for (const text of ['42', '3.5', 'はい。', 'OK.']) {
+      answer = async () => json({ text })
+      expect(await fallback()(wavFile({ seconds: 2 }), 'ja'), text).toStrictEqual({ transcript: text, outcome: 'text', ms: expect.any(Number) })
+    }
   })
 
   describe('an answer in a script outside the language is no words (#5955)', () => {
@@ -207,6 +223,21 @@ describe('the fallback client', () => {
     for (const [seconds, deadline] of [[10, 9_000], [300, 90_000]] as const) {
       let result: unknown
       void production(wavFile({ seconds }), 'vi').then((r) => { result = r })
+      await vi.advanceTimersByTimeAsync(deadline - 1)
+      expect(result).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result).toStrictEqual({ transcript: '', outcome: 'timeout', ms: expect.any(Number) })
+    }
+  })
+
+  it('a cap shortens the deadline and never lengthens it (#6077)', async () => {
+    vi.useFakeTimers()
+    answer = hang
+    const production = createFallbackStt({ ...FALLBACK_TARGET, fetch: stubFetch as unknown as typeof fetch })
+    // Its own deadline is 90 s for a 5-minute take and 9 s for 10 s of audio.
+    for (const [seconds, capMs, deadline] of [[300, 80_000, 80_000], [10, 80_000, 9_000]] as const) {
+      let result: unknown
+      void production(wavFile({ seconds }), 'vi', capMs).then((r) => { result = r })
       await vi.advanceTimersByTimeAsync(deadline - 1)
       expect(result).toBeUndefined()
       await vi.advanceTimersByTimeAsync(1)

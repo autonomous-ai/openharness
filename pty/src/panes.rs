@@ -849,6 +849,7 @@ impl Panes {
                     "path": p.cwd().unwrap_or_default(),
                     "pid": pid,
                     "tty": p.tty(),
+                    "rows": p.meta().rows,
                 }}))
             }
             Op::Capture {
@@ -1590,7 +1591,7 @@ mod tests {
     }
 
     #[test]
-    fn pane_info_names_the_foreground_command() {
+    fn pane_info_names_the_foreground_command_and_the_height() {
         let (panes, _n) = table();
         let pane = create(&panes, "echo ready; exec sleep 30", false);
         let info = || {
@@ -1604,6 +1605,7 @@ mod tests {
         let info = info();
         assert!(info["pid"].as_u64().is_some());
         assert!(info["tty"].as_str().unwrap().starts_with("/dev/"), "{info}");
+        assert_eq!(info["rows"], 10);
         assert_eq!(
             panes
                 .handle(op(json!({"op": "paneInfo", "pane": "%99"})))

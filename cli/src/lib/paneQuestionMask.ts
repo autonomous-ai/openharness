@@ -4,8 +4,9 @@
  * where the pane is read, before the core shapes the question (spec Decision 6). The core answers by those words and
  * keys the row by its number, so an answer goes in by keystroke, never by typing the masked words.
  */
-import type { PaneView, QuestionRow } from '../engines/facets/screen.js'
-import { parseRow, stripAnsi } from '../engines/kit/questionPane.js'
+import type { PaneView, QuestionRow, QuestionView } from '../engines/facets/screen.js'
+import { offersApproval, parseRow, recardCommand, stripAnsi } from '../engines/kit/questionPane.js'
+import { requestMark } from '../engines/kit/requestMark.js'
 import { maskSecrets } from './secretMask.js'
 import { maskCut } from './secretMaskCut.js'
 
@@ -157,6 +158,12 @@ export function questionCounter(capture: string, view: PaneView): number | null 
  */
 export function maskPaneView(view: PaneView, capture: string, place: number | null): PaneView {
   if (view?.kind !== 'question') return view
+  const shown = maskQuestion(view, capture, place)
+  if (!view.permission && !offersApproval(view.rows)) return shown
+  return { ...shown, mark: requestMark(JSON.stringify([view.question, view.command, view.rows.map((row) => row.label), view.mark])) }
+}
+
+function maskQuestion(view: QuestionView, capture: string, place: number | null): QuestionView {
   const lines = screenLines(capture)
   const width = lines.reduce((widest, line) => Math.max(widest, line.length), 0)
   // The line a text ends on, as the reading took it: an option's row, a question's line, a title's argument.
@@ -177,6 +184,21 @@ export function maskPaneView(view: PaneView, capture: string, place: number | nu
   const raw = view.rows.map((row) => norm(row.label))
   const cut = view.permission && view.question.length === TITLE_CUT && view.question.endsWith('\u2026')
   const question = maskBroken(view.question, startsBroken(view.question), cut || endsBroken(view.question))
+  if (view.command !== undefined) {
+    // A command card's words are its command's: masked a row at a time, a key the pane broke at a row's end (or over two
+    // rows) dropped for `…`, and then not whole, as the reader can't be sure of that row. Claude Code wraps a long row at
+    // a space it carries to the next row, so a row that goes on with one was not broken at its end.
+    const rows = view.command.split('\n')
+    const broken = rows.map((row, k) => k + 1 < rows.length && row !== '' && ((endsBroken(row) && !/^\s/.test(rows[k + 1]))
+      || maskSecrets(`${lastRun(row)}${/\S*/.exec(rows[k + 1].trimStart())![0]}`).count > 0))
+    const command = rows.map((row, k) => maskBroken(row, k > 0 && broken[k - 1], broken[k])).join('\n')
+    // What a mask hides is not seen, and may be more than a key (`rm -rf basic ~/Documents/x` shows `rm -rf basic
+    // [secret]`): a card whose command or rows lost anything to it, a row at a time or as one text as the dial masks it,
+    // is not whole (#6063).
+    const hid = command !== view.command || maskSecrets(view.command).count > 0
+      || view.rows.some((row, i) => masked[i] !== row.label || maskSecrets(row.label).count > 0)
+    return recardCommand({ ...view, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true) && !hid)
+  }
   return {
     ...view,
     question: question !== view.question && place !== null ? `(${place}) ${question}` : question,

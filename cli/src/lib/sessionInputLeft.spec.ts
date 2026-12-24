@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
+import { appMessage } from '../testing/appMessage.js'
 import type { RegisteredSession } from './registry.js'
 import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, type LeftEnd, type SessionInputDeps } from './sessionInput.js'
 import { terminalActionNotStarted, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
@@ -9,11 +13,13 @@ const ok = { state: 'succeeded', dispatch: 'executed', value: undefined } as unk
 const waiting: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
 const waits = 'Codex\'s screen could not be read, so your message waits in its prompt. It is sent once the screen can be read.'
 const still = 'Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.'
+const stillOpen = 'Your message still waits in Codex\'s prompt. Finish what\'s on its screen in its terminal, then press Enter there to send it, or clear it.'
 
 /** The first message typed has its Enter held back; `look` says what becomes of it. */
 function setup(over: Partial<SessionInputDeps> = {}) {
-  let kept = false, stopped = false
+  let kept = false, stopped = false, refused = false
   const t = {
+    refuse: () => { refused = true },
     look: vi.fn<() => Promise<LeftEnd>>(async () => waiting),
     inject: vi.fn<SessionInputDeps['inject']>(async () => ok),
     onError: vi.fn(), onDelivery: vi.fn(), onSubmitted: vi.fn(), keep: vi.fn(), stop: vi.fn(), forget: vi.fn(),
@@ -23,13 +29,24 @@ function setup(over: Partial<SessionInputDeps> = {}) {
   const row = { agentId: 's1', sessionId: 's1', engine: 'codex', runtimes: [] } as unknown as RegisteredSession
   const controller = new SessionInputController({
     readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => row, validateRuntime: async () => true, beforeTeamWrite: async () => null,
+    moveGate: { holding: () => false, touch: () => {}, refused: () => refused } as unknown as SessionInputDeps['moveGate'],
     inject: t.inject, sendKey: t.sendKey, onError: t.onError, onDelivery: t.onDelivery, onSubmitted: t.onSubmitted,
-    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, stopped: () => stopped, forget: t.forget },
+    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, turnStarted: async () => {}, entered: () => true, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, back: () => {}, holds: async () => null, going: () => { const before = stopped; return () => stopped === before }, stopped: () => stopped, forget: t.forget },
     ...over,
   })
   return { ...t, controller, typed: () => t.inject.mock.calls.map((call) => call[1]), told: () => t.onError.mock.calls.map((call) => call[1]) }
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+// Codex's turn going on, as its Stop reads before its Esc, and once the key has ended it, as its Stop reads after (#6069).
+const codexScreen = (name: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', 'codex',
+  '__fixtures__', `stop-${name}-0.180.0-80x24.txt`), 'utf8')
+const codexStops = (onKey: (key: string) => void = () => {}) => {
+  let ended = false
+  return {
+    capture: async () => codexScreen(ended ? 'idle' : 'working-command'),
+    sendKey: async (_id: string, key: string) => { onKey(key); ended = true; return true },
+  }
+}
 
 describe('a message typed whose Enter waits (#5716)', () => {
   beforeEach(() => { vi.useFakeTimers() })
@@ -53,11 +70,28 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.forget('s1')
   })
 
+  it.each([true, false])('a turn of the same words is its own only when it begins as its Enter goes in (%s)', async (own) => {
+    const t = setup(), first = vi.fn()
+    t.controller.submit('s1', 'continue', undefined, first)
+    await pass(1_500)
+    // Queued before this one was typed, or entered by the person in the terminal.
+    if (!own) t.controller.onTurnStarted('s1', 'continue')
+    t.look.mockImplementationOnce(async () => {
+      if (own) t.controller.onTurnStarted('s1', 'continue')
+      return { end: 'sent', result: ok }
+    })
+    await pass(1_000)
+    expect(t.onSubmitted).toHaveBeenCalledTimes(1)
+    expect(first.mock.calls).toEqual(own ? [['started']] : [])
+    expect(t.controller.awaitingConfirmation('s1')).toBe(!own)
+    t.controller.forget('s1')
+  })
+
   it('is said to wait still after 3 minutes, and looked at again only when something happens', async () => {
     const t = setup()
     t.controller.submit('s1', 'first')
     await pass(PANE_WAIT_MAX_MS + 2_000)
-    expect(t.told()).toEqual([waits, still])
+    expect(t.told()).toEqual([waits, stillOpen])
     const looks = t.look.mock.calls.length
     expect(looks).toBe(PANE_WAIT_MAX_MS / 1_000)
     await pass(30 * 60_000)
@@ -72,7 +106,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.submit('s1', 'second')
     await pass(0)
     expect(t.typed()).toEqual(['first', 'second'])
-    expect(t.told()).toEqual([waits, still])
+    expect(t.told()).toEqual([waits, stillOpen])
     expect(vi.getTimerCount()).toBeLessThanOrEqual(1)
     t.controller.forget('s1')
   })
@@ -86,31 +120,61 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.forget('s1')
   })
 
-  it('is cancelled by a Stop, and what was sent after it goes on', async () => {
-    const t = setup(), first = vi.fn()
+  it('is cancelled by a Stop with what waits behind it, and what is sent after the Stop goes on', async () => {
+    const t = setup(codexStops()), first = vi.fn(), second = vi.fn()
     t.controller.submit('s1', 'first', undefined, first)
-    t.controller.submit('s1', 'second')
+    t.controller.submit('s1', 'second', undefined, second)
     await pass(1_500)
     const looks = t.look.mock.calls.length
     t.controller.cancel('s1')
+    t.controller.submit('s1', 'third')
     await pass(2_000)
     expect(t.stop).toHaveBeenCalledWith('s1')
     expect(t.look).toHaveBeenCalledTimes(looks)
-    expect(first).toHaveBeenCalledWith('cancelled')
-    expect(t.typed()).toEqual(['first', 'second'])
-    expect(t.told()).toEqual([waits])
+    for (const told of [first, second]) expect(told.mock.calls).toEqual([['cancelled']])
+    expect(t.typed()).toEqual(['first', 'third'])
+    expect(t.told()).toEqual([waits, 'Not sent: you pressed Stop while it waited.'])
+    t.controller.forget('s1')
+  })
+
+  it('a teammate\'s is over at the Stop, and its mailbox cannot take it back from then on', async () => {
+    const t = setup(codexStops())
+    t.controller.submit('s1', 'first', 'team:1')
+    await pass(1_500)
+    t.controller.cancel('s1')
+    await pass(0)
+    const said = () => t.onDelivery.mock.calls.map(([event]) => event.reason ? `${event.state} ${event.reason}` : event.state)
+    // Its box is asked what became of it, for a second at most, and does not say.
+    expect(said()).toEqual(['queued', 'queued enter_withheld'])
+    expect(t.controller.cancelDelivery('team:1')).toBe(false)
+    await pass(10_000)
+    expect(said()).toEqual(['queued', 'queued enter_withheld', 'unknown cancelled_after_paste'])
+    expect(t.controller.cancelDelivery('team:1')).toBe(false)
+    t.controller.forget('s1')
+  })
+
+  it('a teammate\'s behind words left there goes back to its mailbox at a Stop (#6050)', async () => {
+    const t = setup(codexStops())
+    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValue(ok)
+    t.controller.submit('s1', 'next', 'team:1')
+    await pass(500)
+    t.controller.cancel('s1')
+    await pass(5_000)
+    expect(t.typed()).toEqual(['next'])
+    expect(t.onDelivery.mock.calls.map(([event]) => [event.state, event.reason])).toEqual([['queued', undefined], ['rejected', 'team_waiting_control']])
+    expect(t.told()).toEqual([])
     t.controller.forget('s1')
   })
 
   it('is stopped before the Stop\'s key goes in, so that no look under way sends it meanwhile', async () => {
     const order: string[] = []
-    const t = setup({ sendKey: async (_id, key) => { order.push(key); return true } })
+    const t = setup(codexStops((key) => order.push(key)))
     t.stop.mockImplementation(() => { order.push('stop') })
     t.controller.submit('s1', 'first')
     await pass(1_500)
     t.controller.cancel('s1')
     await pass(1_000)
-    expect(order.slice(0, 2)).toEqual(['stop', 'C-c'])
+    expect(order.slice(0, 2)).toEqual(['stop', 'Escape'])
     t.controller.forget('s1')
   })
 
@@ -160,7 +224,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.look.mockResolvedValueOnce({ end })
     t.controller.submit('s1', 'first', undefined, receipt)
     await pass(1_000)
-    expect(receipt).toHaveBeenCalledWith(outcome)
+    expect(receipt).toHaveBeenCalledWith(outcome, ...(said ? [said] : []))
     expect(t.told()).toEqual([waits, ...(said ? [said] : [])])
     t.controller.submit('s1', 'second')
     await pass(0)
@@ -207,7 +271,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(1_500)
     refused = true
     await pass(1_000)
-    expect(receipt).toHaveBeenLastCalledWith('held')
+    expect(receipt).toHaveBeenLastCalledWith('held', 'This harness is held until the daemon restarts.')
     expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'd1', state: 'rejected', reason: 'enter_withheld' })
     refused = false
     const b = setup({ moveGate }), behind = vi.fn()
@@ -216,8 +280,35 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(1_500)
     refused = true
     await pass(1_000)
-    expect(behind).toHaveBeenLastCalledWith('held')
+    expect(behind).toHaveBeenLastCalledWith('held', 'This harness is held until the daemon restarts.')
     t.controller.forget('s1'); b.controller.forget('s1')
+  })
+
+  // Its words are typed already: told as refused, with its text back in the app, it would be sent twice (#6057).
+  it.each<[string, (t: ReturnType<typeof setup>) => void, string, string, string]>([
+    ['its agent is refused by a move, something still open over it', (t) => { t.refuse() }, 'in_prompt', `This harness is held until the daemon restarts. ${stillOpen}`, 'held'],
+    ['its process is gone', (t) => { t.look.mockResolvedValue({ end: 'lost' }) }, 'unknown', 'The message delivery could not be confirmed. Check the agent before trying again.', 'not_submitted'],
+    ['its agent is closed', (t) => { t.controller.forget('s1') }, 'unknown', 'This harness is no longer available.', 'agent_gone'],
+  ])('ended while its Enter waits, it is not told as refused: %s', async (_, end, state, words, count) => {
+    const t = setup(), { told, counted, receipt } = appMessage()
+    t.controller.submit('s1', 'first', undefined, receipt)
+    await pass(1_500)
+    end(t)
+    await pass(1_000)
+    expect(told).toEqual([['waiting', waits], [state, words]])
+    expect(counted).toEqual([count])
+    t.controller.forget('s1')
+  })
+
+  it('refused by a move with nothing open over it, it is told that Enter sends it', async () => {
+    const t = setup(), { told, receipt } = appMessage()
+    t.look.mockResolvedValue({ end: 'waits', reason: LEFT_UNSURE })
+    t.controller.submit('s1', 'first', undefined, receipt)
+    await pass(1_500)
+    t.refuse()
+    await pass(1_000)
+    expect(told.at(-1)).toEqual(['in_prompt', `This harness is held until the daemon restarts. ${still}`])
+    t.controller.forget('s1')
   })
 
   it('a message behind words left there ends with its agent, and lets the first task go first', async () => {

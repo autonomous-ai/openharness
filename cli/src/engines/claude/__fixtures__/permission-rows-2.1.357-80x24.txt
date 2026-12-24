@@ -1,0 +1,24 @@
+     [38;5;248mmkdir -p out
+[39m     [38;5;248mfor name in alpha beta gamma; do
+[39m     [38;5;248mprintf %s "$name" > "out/$name.txt"
+[39m     [38;5;248mdone…[39m      
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mBash command[0m[39m[49m                                                                   
+ [38;5;248mMake three files[39m                                                               
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [2m│[0m[39m[49m set -e
+ [2m│[0m[39m[49m mkdir -p out     
+ [2m│[0m[39m[49m for name in alpha beta gamma; do
+ [2m│[0m[39m[49m   printf %s "$name" > "out/$name.txt"
+ [2m│[0m[39m[49m done                              
+ [2m│[0m[39m[49m ls out                                     
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m A variable in this command can't be checked before it runs                   
+                                                                              
+ Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m                                                                     
+   [38;5;248m2. [39mYes, and switch to auto mode[38;5;248m · auto mode handles these prompts for you[39m    
+   [38;5;248m3. [39mNo                
+
+ [38;5;248mtab to amend · esc to cancel[39m                       

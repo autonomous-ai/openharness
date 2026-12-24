@@ -86,14 +86,18 @@ class _PausedResolutionFile extends Fake implements File {
 }
 
 void main() {
+  late Directory root;
   late Directory directory;
   setUp(() async {
     // The store watches resolved folders (macOS's temp is behind /var).
     final temp = await Directory.systemTemp.createTemp('harness-keymap-test-');
-    directory = Directory(await temp.resolveSymbolicLinks());
+    root = Directory(await temp.resolveSymbolicLinks());
+    // A folder down: the store also looks at its folder's grandparent, which a folder right in the
+    // temp folder has in the real home on Windows, where the temp folder is (#6047).
+    directory = await Directory(p.join(root.path, 'config')).create();
   });
   tearDown(() async {
-    await directory.delete(recursive: true);
+    await root.delete(recursive: true);
   });
 
   test('Windows paths use AppData and keep the legacy path available', () {

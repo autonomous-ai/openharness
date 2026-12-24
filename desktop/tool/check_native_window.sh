@@ -12,7 +12,8 @@ set -euo pipefail
 #   check_native_window.sh <flutter-sdk> <mode>
 #       One of them: --window-layout (the title bar and the native window's layout), --window-zoom, --history,
 #       --history-performance and --tab-performance (JSON), --status-preview (HARNESS_NATIVE_STATUS_CAPTURE_DIR from
-#       test/workspace_status_test.dart), --agent-messages-preview (to HARNESS_AGENT_MESSAGES_PREVIEW_DIR) or
+#       test/workspace_status_test.dart), --agent-messages-preview (to HARNESS_AGENT_MESSAGES_PREVIEW_DIR),
+#       --menu-copy (Edit ▸ Copy's pass-on to a field, on private pasteboards) or
 #       --move-to-applications (MoveToApplications.swift alone: the names it finds an installed copy by).
 #
 # The SDK is the argument, else this checkout's Flutter-Generated.xcconfig, else the flutter on PATH.
@@ -47,7 +48,8 @@ if [[ -z "$mode" ]]; then
     pids+=("$!") names+=("$name")
   }
   start keymap bash "$desktop_dir/tool/check_keymap_native.sh" "$flutter_sdk"
-  for check in --window-zoom --history --history-performance --tab-performance --move-to-applications; do
+  for check in --window-zoom --history --history-performance --tab-performance --menu-copy \
+    --move-to-applications; do
     start "${check#--}" bash "${BASH_SOURCE[0]}" "$flutter_sdk" "$check"
   done
   start status-preview env HARNESS_NATIVE_STATUS_CAPTURE_DIR="$run_dir/status" \
@@ -87,6 +89,7 @@ case "$mode" in
   --tab-performance) check_source="$desktop_dir/tool/tab_activity_benchmark.swift"; optimization=(-O) ;;
   --status-preview) check_source="$desktop_dir/tool/status_theme_preview.swift" ;;
   --agent-messages-preview) check_source="$desktop_dir/tool/agent_messages_preview.swift" ;;
+  --menu-copy) check_source="$desktop_dir/tool/menu_copy_checks.swift" ;;
   --move-to-applications) check_source="$desktop_dir/tool/move_to_applications_checks.swift" ;;
   *) echo "Unknown mode $mode" >&2; exit 2 ;;
 esac

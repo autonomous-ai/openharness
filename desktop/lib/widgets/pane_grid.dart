@@ -2910,6 +2910,7 @@ class _PaneContent extends StatelessWidget {
           hiddenAtShownSize: hiddenAtShownSize,
           compactHeader: swarmMode,
           composerVisible: pane.composerVisible,
+          composerOpenedItself: pane.composerOpenedItself,
           firstTask: pane.firstTask,
           onFirstTaskSubmitted: pane.firstTask == null
               ? null

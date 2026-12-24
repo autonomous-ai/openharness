@@ -1796,6 +1796,69 @@ void main() {
       expect(title, 'title');
       expect(screenOf(terminal)[0], 'XY');
     });
+
+    group('a copy request wrapped for tmux is handed on, and says so', () {
+      late List<String> got;
+      late Terminal terminal;
+      setUp(() {
+        got = [];
+        terminal = Terminal(
+          maxLines: 100,
+          onPrivateOSC: (code, args, {bool wrapped = false}) =>
+              got.add('$code;${args.join(';')}${wrapped ? ' wrapped' : ''}'),
+        )..resize(20, 8);
+      });
+      const request = '\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\';
+
+      test('whole, however it is cut, ended by BEL or by ST', () {
+        terminal.write('\x1b]52;c;aGk=\x07');
+        terminal.write(request);
+        for (final char in request.split('')) {
+          terminal.write(char);
+        }
+        // tmux doubles the ESC of the inner ST.
+        terminal.write('\x1bPtmux;\x1b\x1b]52;c;aGk=\x1b\x1b\\\x1b\\X');
+        expect(got, [
+          '52;c;aGk=',
+          '52;c;aGk= wrapped',
+          '52;c;aGk= wrapped',
+          '52;c;aGk= wrapped',
+        ]);
+        expect(screenOf(terminal)[0], 'X');
+      });
+
+      test('anything else wrapped, or a copy left open, is swallowed', () {
+        for (final other in [
+          '\x1bPtmux;\x1b\x1b]11;?\x07\x1b\\',
+          '\x1bPtmux;\x1b\x1b]2;title\x07\x1b\\',
+          '\x1bPtmux;\x1b\x1b]520;c;aGk=\x07\x1b\\',
+          '\x1bPtmux;\x1b\x1b]52;c;aGk=\x1b\\',
+          '\x1bPtmux;\x1b\x1b]52;c;aGk=\x07more\x1b\\',
+          '\x1bPtmux;]52;c;aGk=\x07\x1b\\',
+          '\x1bP\x1b\x1b]52;c;aGk=\x07\x1b\\',
+          '\x1b_tmux;\x1b\x1b]52;c;aGk=\x07\x1b\\',
+        ]) {
+          terminal.write(other);
+        }
+        terminal.write('X');
+        expect(got, isEmpty);
+        expect(screenOf(terminal)[0], 'X');
+      });
+
+      test('no more than a plain one is held, and each byte is read once', () {
+        String wrap(int bytes) =>
+            '\x1bPtmux;\x1b\x1b]52;c;${'a' * bytes}\x07\x1b\\';
+        // `52;c;` and the text: 1048575 bytes at most, as for a plain OSC.
+        terminal.write(wrap(1048570));
+        terminal.write(wrap(1048571));
+        expect(got.map((g) => g.length), ['52;c; wrapped'.length + 1048570]);
+        expect(
+          mostUnread(terminal, '\x1bPtmux;\x1b\x1b]52;c;', '\x07\x1b\\X'),
+          lessThanOrEqualTo(1),
+        );
+        expect(got.last, '52;c;${'abcdefghij' * 2000} wrapped');
+      });
+    });
   });
 
   group('a count is capped at the screen, and does what tmux does', () {

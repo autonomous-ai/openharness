@@ -26,7 +26,9 @@ void main() {
     bool stoppedTurn = false,
     int survivors = 0,
     bool paused = false,
+    bool back = false,
     AccountEngine engine = AccountEngine.claude,
+    bool switchesAgents = true,
     bool h24 = false,
     bool asks = false,
   }) => agentAccountLine(
@@ -40,8 +42,10 @@ void main() {
       stoppedTurn: stoppedTurn,
       survivors: survivors,
       paused: paused,
+      back: back,
     ),
     engine: engine,
+    switchesAgents: switchesAgents,
     computer: 'Mac Studio',
     from: from,
     to: to,
@@ -89,7 +93,8 @@ void main() {
     );
   });
 
-  test('a Codex limit is said alone: no switch is offered yet', () {
+  // On a computer that doesn't say its Codex agents switch (Harness 0.7.85), as before #5900 (#5982).
+  test('a Codex limit is said alone where no switch is offered', () {
     for (final (why, commands) in [
       (null, 0),
       (null, 2),
@@ -102,8 +107,36 @@ void main() {
           commands: commands,
           resetsAt: resets,
           engine: AccountEngine.codex,
+          switchesAgents: false,
         ),
         'Personal hit its limit (resets 3:45 pm)',
+      );
+    }
+  });
+
+  test('a Codex limit says what Claude Code\'s does', () {
+    for (final (why, commands, said) in [
+      (null, 0, 'Personal hit its limit (resets 3:45 pm)'),
+      (
+        null,
+        2,
+        'Personal hit its limit (resets 3:45 pm) · 2 background commands will stop',
+      ),
+      (
+        SwitchWhy.signedOut,
+        0,
+        'Personal hit its limit (resets 3:45 pm) · Sign in to Work on Mac Studio',
+      ),
+    ]) {
+      expect(
+        line(
+          AgentAccountShow.choice,
+          why: why,
+          commands: commands,
+          resetsAt: resets,
+          engine: AccountEngine.codex,
+        ),
+        said,
       );
     }
   });
@@ -185,7 +218,7 @@ void main() {
       expect(line(AgentAccountShow.moving, asks: true), 'Switching to Work…');
       expect(
         line(AgentAccountShow.refused, why: SwitchWhy.busy, asks: true),
-        'The agent is still working. Try again.',
+        "The agent is still working. Try when it's done.",
       );
     },
   );
@@ -243,7 +276,7 @@ void main() {
         SwitchWhy.twoPanes:
             'This conversation is open somewhere else. Close it first.',
         SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
-        SwitchWhy.busy: 'The agent is still working. Try again.',
+        SwitchWhy.busy: "The agent is still working. Try when it's done.",
         SwitchWhy.asks: 'The agent is asking you something. Answer it first.',
         SwitchWhy.waited: "Its turn didn't end in 30 minutes. Try again.",
         SwitchWhy.disk: 'Not enough disk space to switch',
@@ -263,11 +296,23 @@ void main() {
             "Can't tell which account it's on. Restart the agent.",
         SwitchWhy.newer: "Couldn't switch. Try again.",
         SwitchWhy.paused: 'Work is paused',
+        // Its login there no longer works (#6030): as one signed out.
+        SwitchWhy.loginExpired: 'Sign in to Work on Mac Studio',
       },
     );
     expect(
       refused(SwitchWhy.labRefused, engine: AccountEngine.codex),
       "Codex can't continue this conversation on Work",
+    );
+    // Codex refused it there, and Harness took it back where it was (#5900).
+    expect(
+      line(
+        AgentAccountShow.refused,
+        why: SwitchWhy.labRefused,
+        back: true,
+        engine: AccountEngine.codex,
+      ),
+      "Codex can't continue this conversation on Work. Still on Personal.",
     );
     expect(line(AgentAccountShow.refused), isNull);
   });
@@ -372,7 +417,7 @@ void main() {
       remove({
         'error': 'AGENT_STAYS',
         'agents': [
-          {'agentId': 'a1', 'why': 'working'},
+          {'agentId': 'a1', 'why': 'busy'},
           {'agentId': 'a2', 'why': 'draft'},
         ],
       }),
@@ -429,9 +474,14 @@ void main() {
       now: now,
       h24: true,
     );
+    // At work: the switch's own line, by its name (#6005), and by an older Harness's name for it.
+    expect(
+      held({'agentId': 'a1', 'why': 'busy'}),
+      "Fix login is still working. Try when it's done.",
+    );
     expect(
       held({'agentId': 'a1', 'why': 'working'}),
-      "Fix login is working. Try when it's done.",
+      "Fix login is still working. Try when it's done.",
     );
     expect(
       held({'agentId': 'a1', 'why': 'asks'}),
@@ -588,11 +638,59 @@ void main() {
 
   // A move of every agent names each one that stayed, and why, in a few words (#5979, #5993).
   test('why an agent stayed, in a few words', () {
-    expect(stayedWhy(SwitchWhy.busy, 'Work'), 'Still working');
-    expect(stayedWhy(SwitchWhy.asks, 'Work'), 'Asking you');
-    expect(stayedWhy(SwitchWhy.notReady, 'Work'), 'Not ready just now');
-    expect(stayedWhy(SwitchWhy.homeUnknown, 'Work'), "Can't tell its account");
-    expect(stayedWhy(SwitchWhy.newer, 'Work'), "Couldn't switch");
-    expect(stayedWhy(null, 'Work'), "Couldn't switch");
+    String? why(
+      SwitchWhy? why, {
+      AccountEngine engine = AccountEngine.claude,
+      String? back,
+    }) => stayedWhy(why, 'Work', engine: engine, back: back);
+    expect(why(SwitchWhy.busy), 'Still working');
+    expect(why(SwitchWhy.asks), 'Asking you');
+    expect(why(SwitchWhy.notReady), 'Not ready just now');
+    expect(
+      why(SwitchWhy.notReady, engine: AccountEngine.codex),
+      'Not ready just now',
+    );
+    expect(
+      why(SwitchWhy.twoPanes, engine: AccountEngine.codex),
+      'Open in two places',
+    );
+    expect(why(SwitchWhy.homeUnknown), "Can't tell its account");
+    expect(why(SwitchWhy.newer), "Couldn't switch");
+    expect(why(null), "Couldn't switch");
+    // The lab's own refusal, in its engine's name, as the agent's line says it; back where it was, also where (#5900).
+    expect(
+      why(SwitchWhy.labRefused),
+      "Claude Code can't continue this conversation on Work",
+    );
+    expect(
+      why(SwitchWhy.labRefused, engine: AccountEngine.codex),
+      "Codex can't continue this conversation on Work",
+    );
+    expect(
+      why(SwitchWhy.labRefused, engine: AccountEngine.codex, back: 'Personal'),
+      "Codex can't continue this conversation on Work. Still on Personal.",
+    );
+  });
+
+  // One line for one state (#6005): an agent at work is told what the dial tells it (cli/src/accounts/__fixtures__/lines.json).
+  test("an agent at work, in the dial's words", () {
+    final cases =
+        (jsonDecode(
+              File('../cli/src/accounts/__fixtures__/lines.json')
+                  .readAsStringSync(),
+            ) as Map<String, dynamic>)['cases']
+            as List<dynamic>;
+    final dial =
+        cases.firstWhere((each) => each['parts']['why'] == 'busy')['line']
+            as String;
+    expect(busyLine('The agent'), '${dial.replaceFirst(' · ', '. ')}.');
+    expect(
+      switchWhyLine(
+        SwitchWhy.busy,
+        engine: AccountEngine.claude,
+        computer: 'Mac Studio',
+      ),
+      busyLine('The agent'),
+    );
   });
 }

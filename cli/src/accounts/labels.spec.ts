@@ -115,7 +115,7 @@ function world(over: Partial<World> = {}, deps: Partial<LabelDeps> = {}) {
     ...deps,
   })
   return {
-    its, answer: (payload: Record<string, unknown> = {}) => labels.answer({ labels: true, ...payload }),
+    its, labels, answer: (payload: Record<string, unknown> = {}) => labels.answer({ labels: true, ...payload }),
     async claude(payload: Record<string, unknown> = {}): Promise<LabelledAccount[]> {
       const { engines } = await labels.answer({ labels: true, ...payload }) as { engines: { engine: string; accounts: LabelledAccount[] }[] }
       return engines[0].accounts
@@ -124,6 +124,15 @@ function world(over: Partial<World> = {}, deps: Partial<LabelDeps> = {}) {
 }
 const agent = (agentId: string, on: string | null, over: Partial<AgentView> = {}): AgentView =>
   ({ agentId, engine: 'claude', title: agentId, claudeHome: on && join(home, on), transcriptPath: null, model: null, active: true, ...over }) as AgentView
+
+// Its agent's conversation would not be there: a move to it would only wait (#5900).
+it('offers as a next account no Codex account whose conversations are its own still', async () => {
+  const codex = (id: string) => added(id, { engine: 'codex', key: `key-${id}` })
+  const { labels } = world({ accounts: [standard({ engine: 'codex', id: 'id-codex' }), codex('moved'), codex('unmoved')] })
+  mkdirSync(join(home, 'moved'), { recursive: true })
+  mkdirSync(join(home, 'unmoved', 'sessions'), { recursive: true })
+  expect((await labels.candidates('codex')).map(({ account }) => account.id)).toEqual(['id-codex', 'id-moved'])
+})
 
 describe('the list by label', () => {
   it('has each account with its state, both windows, and where new agents start, and asks nobody', async () => {
@@ -328,6 +337,17 @@ describe('the next account by label', () => {
     its.readings = {}
     its.identities['id-default'] = { state: 'out' }
     expect(await answer({ next: 'claude', agentId: 'one' })).toEqual({ labels: true, after: 'Work', next: null, firstReset: null })
+  })
+
+  // Nobody was ever read signed in to the one it is on: there is a next all the same, and never that one, though it reads signed
+  // in by the time the next is asked (#6005).
+  it('after an account nobody ever signed in to names the next, never that one', async () => {
+    const { its, answer } = world({
+      accounts: [standard(), added('work', { name: 'Work', key: null }), added('spare')], rows: [agent('one', 'work')],
+      identities: { 'id-default': { state: 'out' }, 'id-work': signedIn('key-work'), 'id-spare': signedIn('key-spare') },
+    }, { readNow: async () => ({ state: 'out' }) })
+    expect(await answer({ next: 'claude', agentId: 'one' })).toMatchObject({ after: 'Work', next: { label: 'Account 3' } })
+    expect(its.asked.filter((each) => each.startsWith('next'))).toEqual(['next null null'])
   })
 
   it('after an account that is signed out leaves that one out still', async () => {

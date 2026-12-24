@@ -8,6 +8,10 @@ import 'package:harness_mobile/core/agent_command.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
+import 'package:harness_mobile/state/sent_messages.dart';
+
+/// Whose message box a composer is, among the [sent] messages.
+typedef ComposerAgent = ({SentMessages sent, String machineId, String agentId});
 
 /// Chat UI's input: one rounded card with the message on top and a row of controls under it —
 /// attach, the agent's model, the turn's spinner, the mic, and Send (Stop while the agent works and
@@ -22,12 +26,14 @@ class ChatComposer extends StatefulWidget {
     this.onStop,
     required this.working,
     this.enabled = true,
+    this.maxLines = 6,
     this.onAttach,
     this.model,
     this.onModel,
     this.mic,
     this.commands,
     this.sheetCommands = const {},
+    this.agent,
   });
 
   /// Sends the text; false when it did not go, and the text is kept.
@@ -39,6 +45,9 @@ class ChatComposer extends StatefulWidget {
 
   final bool working;
   final bool enabled;
+
+  /// How many lines of the text show; the rest scrolls.
+  final int maxLines;
 
   /// A picture or a file for the agent; null leaves the `+` out.
   final VoidCallback? onAttach;
@@ -60,6 +69,10 @@ class ChatComposer extends StatefulWidget {
   /// instead. The agent's picker would open in the terminal Chat UI hides, and wait there for a key nobody sees.
   final Set<String> sheetCommands;
 
+  /// The agent whose text this is: what did not go comes back into it. Null for a shared agent's, whose chat answers
+  /// each message itself.
+  final ComposerAgent? agent;
+
   @override
   State<ChatComposer> createState() => _ChatComposerState();
 }
@@ -69,6 +82,7 @@ final _typingCommand = RegExp(r'^/(\S*)$');
 
 class _ChatComposerState extends State<ChatComposer> {
   final _text = TextEditingController();
+  SentBox? _box;
   bool _sending = false;
   List<AgentCommand> _commands = const [];
   bool _askedCommands = false;
@@ -80,6 +94,22 @@ class _ChatComposerState extends State<ChatComposer> {
       if (_typingCommand.hasMatch(_text.text)) _askCommands();
       setState(() {});
     });
+    _follow();
+  }
+
+  @override
+  void didUpdateWidget(ChatComposer old) {
+    super.didUpdateWidget(old);
+    _follow();
+  }
+
+  void _follow() {
+    if (widget.agent case final agent?) {
+      (_box ??= SentBox(
+        agent.sent,
+        _text,
+      )).follow(agent.machineId, agent.agentId);
+    }
   }
 
   void _askCommands() {
@@ -114,6 +144,7 @@ class _ChatComposerState extends State<ChatComposer> {
 
   @override
   void dispose() {
+    _box?.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -127,11 +158,14 @@ class _ChatComposerState extends State<ChatComposer> {
       sheet();
       return;
     }
+    final box = _box;
     setState(() => _sending = true);
-    final sent = await widget.onSend(text);
-    if (!mounted) return;
-    setState(() => _sending = false);
-    if (sent) _text.clear();
+    try {
+      final sent = await (box?.send(widget.onSend) ?? widget.onSend(text));
+      if (mounted && sent && box == null) _text.clear();
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
   }
 
   @override
@@ -189,7 +223,7 @@ class _ChatComposerState extends State<ChatComposer> {
             controller: _text,
             enabled: widget.enabled,
             minLines: 1,
-            maxLines: 6,
+            maxLines: widget.maxLines,
             textCapitalization: TextCapitalization.sentences,
             style: AppType.body(color: AppPalette.textPrimary),
             decoration: InputDecoration(

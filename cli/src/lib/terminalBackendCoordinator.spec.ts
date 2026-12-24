@@ -4,7 +4,7 @@ import type { TerminalBackend } from './terminalBackend.js'
 import { prepareTerminalBackends, TerminalBackendCoordinator, terminalLogicalKey } from './terminalBackendCoordinator.js'
 import { TMUX_KEYS } from './terminalKeys.js'
 import { terminalRouteKey } from './terminalRuntime.js'
-import { TERMINAL_LEASE_REFUSED, type TerminalRuntimeRef, type TerminalStreamHandle, type TerminalStreamSink } from './terminalTypes.js'
+import { TERMINAL_LEASE_REFUSED, type TerminalPaneRead, type TerminalRuntimeRef, type TerminalStreamHandle, type TerminalStreamSink } from './terminalTypes.js'
 
 const tmux: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
 const second: TerminalRuntimeRef = { backend: 'tmux', paneId: '%2' }
@@ -86,6 +86,22 @@ describe('TerminalBackendCoordinator', () => {
     const coordinator = new TerminalBackendCoordinator([native], ['tmux'])
     expect(await coordinator.sendLegacyKey(session(), 'S-Left')).toMatchObject({ state: 'succeeded' })
     expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'shift-left', undefined)
+  })
+
+  // An engine can bind an action to Alt+M. As two keys its Escape would cut the turn, so it is one key by name; no
+  // other Alt key is a door the core opens (#6050).
+  it('names Alt+M as one key for both backends, and no other Alt key (#6050)', async () => {
+    expect(terminalLogicalKey('M-m')).toBe('alt-m')
+    expect(terminalLogicalKey('M-x')).toBeNull()
+    expect(terminalLogicalKey('M-M')).toBeNull()
+    expect(TMUX_KEYS['alt-m']).toBe('M-m')
+    const native = backend('tmux:default', vi.fn())
+    native.sendKey = vi.fn<TerminalBackend['sendKey']>(async () => ({ state: 'succeeded', dispatch: 'executed' }))
+    const coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    const lease = await coordinator.acquireLease(session())
+    if (lease.state !== 'succeeded') throw new Error('fixture lease was refused')
+    expect(await coordinator.sendLegacyKeyLease(lease.value, 'M-m')).toMatchObject({ state: 'succeeded' })
+    expect(native.sendKey).toHaveBeenCalledWith(expect.anything(), 'alt-m', undefined)
   })
 
   // What every object inherits (`toString`, `constructor`, `__proto__`) is no key: found in the table, it was handed on
@@ -313,6 +329,48 @@ describe('TerminalBackendCoordinator', () => {
     await coordinator.submitTextLease(acquired.value, 'hello', options)
     await coordinator.submitTextForLease(session(), acquired.value, 'hello', options)
     expect(submit.mock.calls.map((call) => (call as unknown[])[2])).toEqual([options, options, options])
+  })
+
+  // #6067: `validate` looks for an engine, and a plain Terminal has none.
+  it('leases a plain Terminal\'s shell by its pane alone, and types through it', async () => {
+    const native = backend('tmux:default', submitBy({ state: 'succeeded', dispatch: 'executed' }))
+    native.validate = vi.fn(async () => ({ state: 'gone' as const, reason: 'no engine' }))
+    const onWrite = vi.fn(), coordinator = new TerminalBackendCoordinator([native], ['tmux'], { onWrite })
+    const row: RegisteredSession = { ...session(), engine: 'terminal', processIdentity: null }
+    const running: TerminalPaneRead = { dead: false, exitStatus: null, command: 'zsh', engineExit: null }
+    for (const [pane, answer] of [['gone', 'ended'], [{ ...running, dead: true }, 'ended'], ['unknown', 'unknown']] as const) {
+      vi.mocked(native.paneState).mockResolvedValueOnce(pane)
+      expect(await coordinator.leaseShell(row)).toBe(answer)
+    }
+    vi.mocked(native.paneState).mockResolvedValue(running)
+    const lease = await coordinator.leaseShell(row)
+    if (typeof lease === 'string') throw new Error(lease)
+    expect(native.paneState).toHaveBeenCalledWith(tmux)
+    expect(coordinator.leaseIsCurrent(lease, row)).toBe(true)
+    expect(coordinator.leaseIsCurrent(lease, { ...row, runtimes: [second], primaryRuntimeKey: terminalRouteKey(second) })).toBe(false)
+    expect(onWrite).not.toHaveBeenCalled()
+    await coordinator.submitTextLease(lease, 'ls')
+    expect(onWrite).toHaveBeenCalledOnce()
+    expect(native.submitText).toHaveBeenCalledExactlyOnceWith(tmux, 'ls', undefined)
+    expect(native.validate).not.toHaveBeenCalled()
+  })
+
+  it('leases no shell of an agent that has an engine, of a dormant row, nor of one whose backend is not there', async () => {
+    const native = backend('tmux:default', vi.fn()), coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    expect(await coordinator.leaseShell(session())).toBe('unknown')
+    expect(await coordinator.leaseShell({ ...session(), engine: 'terminal', active: false })).toBe('unknown')
+    expect(native.paneState).not.toHaveBeenCalled()
+    expect(await new TerminalBackendCoordinator([], ['tmux']).leaseShell({ ...session(), engine: 'terminal' })).toBe('unknown')
+  })
+
+  it('leases the shell in the pane its screen is read from: the primary one', async () => {
+    const native = backend('tmux:default', vi.fn()), coordinator = new TerminalBackendCoordinator([native], ['tmux'])
+    vi.mocked(native.paneState).mockResolvedValue({ dead: false, exitStatus: null, command: 'zsh', engineExit: null })
+    vi.mocked(native.capture).mockResolvedValue({ state: 'succeeded', value: '$ ' })
+    const row: RegisteredSession = { ...session(), engine: 'terminal', processIdentity: null, primaryRuntimeKey: terminalRouteKey(second) }
+    await coordinator.capture(row)
+    expect(native.capture).toHaveBeenCalledExactlyOnceWith(second, undefined)
+    expect(await coordinator.leaseShell(row)).toMatchObject({ runtime: second })
   })
 
   // What Harness types can start or stop an engine in a pane nobody views: discovery looks within 5 s (#5674).

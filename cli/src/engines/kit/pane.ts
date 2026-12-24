@@ -1,9 +1,20 @@
+import { stripVTControlCharacters } from 'node:util'
 import type { AgentEngine } from '../types.js'
 import type { PaneInspection, PaneTakeover } from '../facets/screen.js'
 
 type Takeover = (capture: string, currentUi: string) => PaneTakeover | null
 export function stripAnsi(value: string): string {
   return value.replace(/\u001b\[[0-9;:]*[A-Za-z]/g, '')
+}
+
+/**
+ * A screen's last [count] rows, up to its last row with words. Codex and Claude Code draw from the pane's top, so a short
+ * conversation in a tall window has blank rows under its footer: counted from the pane's bottom row, they took the place
+ * of the working line, and a fresh Codex's turn read as over (#6069).
+ */
+export function lastDrawn(rows: readonly string[], count: number): string[] {
+  const end = rows.findLastIndex((row) => stripVTControlCharacters(row).trim() !== '') + 1
+  return rows.slice(Math.max(0, end - count), end)
 }
 
 /**
@@ -164,6 +175,30 @@ function sgrMutedForeground(params: readonly string[]): boolean | null {
     }
   }
   return null
+}
+
+/** Whether the visible character at [at] of [row], counted as stripVTControlCharacters counts, is drawn muted: dim, or in
+ *  a grey foreground ([sgrMutedForeground]), as agents draw their own status and hints and never an answer's words. */
+export function mutedAt(row: string, at: number): boolean {
+  // Past the row's end nothing is drawn, so nothing muted.
+  let dim = false, grey = false, seen = 0, muted = false
+  for (const [whole, params] of row.matchAll(/\u001b\[([0-9;:]*)m|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|[\s\S]/g)) {
+    if (params !== undefined) {
+      const codes = params.split(/[;:]/), fg = sgrMutedForeground(codes)
+      for (const code of sgrAttributes(codes)) {
+        if (code === '' || code === '0' || code === '22') dim = false
+        else if (code === '2') dim = true
+      }
+      if (fg !== null) grey = fg
+    } else if (!whole.startsWith('\u001b')) {
+      if (seen === at) {
+        muted = dim || grey
+        break
+      }
+      seen++
+    }
+  }
+  return muted
 }
 
 /**

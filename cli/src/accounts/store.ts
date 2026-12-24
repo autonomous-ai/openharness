@@ -5,7 +5,8 @@
  *   when one was last picked; what each linked computer last said; and of each engine the highest number a folder
  *   Harness made has had. An account is its key there: no email, organization, plan or login.
  * - `accounts-state.json`: the cooldowns, of each agent the stops that were answered, its switch under way and when the
- *   person picked an account for it, and the last of what happened to the agents (events.ts).
+ *   person picked an account for it, the last of what happened to the agents (events.ts), and the accounts whose
+ *   login no longer works here (#6030). This computer's alone: another has its own sign-ins, which may work.
  *
  * Read once at the start, then answered from memory. Each change is written in turn, and its promise ends once it is on
  * the disk: one whose write fails changes nothing.
@@ -20,7 +21,8 @@ import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { ADDING } from '../lib/addingAccount.js'
 import { linkedPathsToChange as linkedClaude, profileId } from '../lib/claudeHomes.js'
-import { linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
+import { MAX_LINKED, wellFormed } from '../lib/codexHomes.js'
+import { isOwnRecord, linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
 import { NETWORK_ERRORS } from '../lib/folderCheck.js'
 import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
@@ -51,6 +53,11 @@ const SWITCH_MS = 24 * 60 * 60_000
 /** Of what happened to the agents: the last ones, none longer ago than this. */
 const EVENTS_MAX = 64
 const EVENTS_MS = 24 * 60 * 60_000
+/** Of the accounts whose login no longer works here: the newest ones, none marked longer ago than this. */
+const SIGN_INS_MAX = 32
+const SIGN_INS_MS = 30 * 24 * 60 * 60_000
+/** The accounts one stop's switches may have been on: the agent's own, the first it went to, and two more (switcher.ts). */
+export const TRIED_MAX = 4
 /** Of one linked computer: accounts an engine, and readings of each. */
 const HEARD_ACCOUNTS_MAX = 32
 const HEARD_WINDOWS_MAX = 8
@@ -125,8 +132,9 @@ export interface AccountStore {
   /** A folder that is linked already, at no removed one's path: that one never comes back. */
   add(engine: AccountEngine, home: string): Promise<Account>
   /** A mark here: the lists of linked folders are accounts/profileLists.ts's to write. It keeps which folder it is, from the
-   *  first time it is made; [there] is false once that folder has gone, whatever is at its path. */
-  remove(id: string, there?: boolean): Promise<void>
+   *  first time it is made; [there] is false once that folder has gone, whatever is at its path. [byPerson]: it is the
+   *  person's own Remove, which the mark says from then on. */
+  remove(id: string, there?: boolean, byPerson?: boolean): Promise<void>
   /** Somebody is signed in to an account that was being added: it is one now. */
   added(id: string): Promise<void>
   /** Nothing is known any more of the folder [id], whatever its state, once it is gone or off its list. The account
@@ -170,6 +178,14 @@ export interface AccountStore {
   endSwitch(agentId: string, events?: readonly NewEvent[]): Promise<void>
   /** What no other write takes along. */
   happened(events: readonly NewEvent[]): Promise<void>
+  /** The ids of [engine]'s accounts whose login no longer works here, until a sign-in there (#6030). An account, not a login:
+   *  two accounts may share one, each in its own folder with its own renewal (#5899). */
+  needsSignIn(engine: AccountEngine): ReadonlySet<string>
+  /** Marks the account [id] as its login no longer works here, and puts [next] in place of that agent's switch in the same
+   *  write, so a restart has both or neither. [next] null: the agent's switch is over. */
+  loginExpired(engine: AccountEngine, id: string, agentId: string, next: SwitchRecord | null): Promise<void>
+  /** The account [id]'s login works here again. False: it was not marked. */
+  signedIn(engine: AccountEngine, id: string): Promise<boolean>
   /** The last of what happened to the agents, in the order it was kept, each told once: a stop is read again after a restart, and in the
    *  copy that a switch makes. */
   events(now: number): KeptEvent[]
@@ -215,6 +231,8 @@ interface Folder {
   /** Of a removed one: which folder it was ([folderIn]), as its path may be another's later. Null: its disk can't say. Empty:
    *  it was gone. None: an earlier release removed it. */
   removedFolder?: string | null
+  /** Of a removed one: by the person's own Remove. None: by a start, or by an earlier release. */
+  removedByPerson?: true
   /** System default's: whose it was as the person dismissed that it is an added account too. */
   dismissed?: string
 }
@@ -228,7 +246,12 @@ interface Accounts {
 interface PickedFor { agentId: string; at: number }
 /** An answered stop, until it would count no more. */
 interface Handled { id: string; agentId: string; until: number }
-interface State { cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[]; moves: Batch[]; events: KeptEvent[]; seq: number }
+/** An account whose login no longer works here, by its id, and when that was found. */
+interface SignIn { engine: AccountEngine; id: string; at: number }
+interface State {
+  cooldowns: Cooldown[]; picks: PickedFor[]; handled: Handled[]; switches: SwitchRecord[]; moves: Batch[]; events: KeptEvent[]; seq: number
+  signIns: SignIn[]
+}
 
 export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore {
   const accounts = stateFile<Accounts>(join(dataDir, ACCOUNTS_FILE), (value) => accountsFrom(value, deps))
@@ -486,13 +509,14 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       })
       return shown(accounts.kept().folders.find((folder) => folder.id === id)!)
     },
-    remove: (id, there = true) => change(accounts, async (draft) => {
+    remove: (id, there = true, byPerson = false) => change(accounts, async (draft) => {
       const folder = draft.folders.find((each) => each.id === id && each.home !== null)
       if (!folder) return
       if (!folder.removed) folder.removedFolder = there ? await folderIn(folder.home!) : ''
       // Nobody looks at who is signed in there any more, so nothing is said of it.
       if (folder.key !== null) becomes(folder, null, deps.now())
       folder.removed = true
+      if (byPerson) folder.removedByPerson = true
       delete folder.inUse
     }),
     added: (id) => change(accounts, async (draft) => {
@@ -555,6 +579,16 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       addEvents(draft, events, deps.now())
     }),
     happened: (events) => change(state, (draft) => { addEvents(draft, events, deps.now()) }),
+    needsSignIn: (engine) => new Set(signInsOf(state.kept().signIns, deps.now()).flatMap((each) => each.engine === engine ? [each.id] : [])),
+    loginExpired: (engine, id, agentId, next) => change(state, (draft) => {
+      draft.signIns = signInsOf([...draft.signIns.filter((each) => each.engine !== engine || each.id !== id), { engine, id, at: deps.now() }], deps.now())
+      draft.switches = newestAgents([...draft.switches.filter((each) => each.agentId !== agentId), ...next ? [next] : []])
+    }),
+    signedIn: (engine, id) => change(state, (draft) => {
+      const before = draft.signIns.length
+      draft.signIns = draft.signIns.filter((each) => each.engine !== engine || each.id !== id)
+      return draft.signIns.length < before
+    }),
     events: (now) => recent(state.kept().events, now),
     seq: () => state.kept().seq,
     onlyAgents: (agentIds) => change(state, (draft) => {
@@ -605,6 +639,16 @@ function addedFolder(dataDir: string, id: string): Folder & { home: string } | n
   const folder = kept.find((each) => each.id === id)
   if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
   return { ...folder, home: folder.home }
+}
+
+/** The Codex folders the person linked by hand that a start took off the list, each by its real path, for another service:
+ *  none whose record says that they removed it. It changes nothing, and looks at no folder. */
+export function readFormerCodexHomes(dataDir: string): string[] {
+  const file = join(dataDir, ACCOUNTS_FILE)
+  const read = isOwnRecord(file) ? probeState(file, jsonObject) : null
+  const kept = read?.state === 'ok' ? items(read.value.folders).flatMap((entry) => folderFrom(entry) ?? []) : []
+  return kept.filter(({ engine, home, real, made, removed, removedByPerson }) => engine === 'codex' && home !== null && !made
+    && removed && !removedByPerson && wellFormed(real)).slice(0, MAX_LINKED).map(({ real }) => real)
 }
 
 /** The added account [id] stands for, for its sign-in and its usage: its folder by the very text it was linked by. The file keeps it, and
@@ -887,6 +931,10 @@ const stateFrom = (value: Record<string, unknown>, now: number): State => ({
     return isId(id) && isId(agentId) && isTime(until, ANY_TIME) ? [{ id, agentId, until }] : []
   }),
   switches: items(value.switches).flatMap((entry) => switchFrom(entry) ?? []),
+  signIns: signInsOf(items(value.signIns).flatMap((entry) => {
+    const { engine, id, at } = fields(entry)
+    return isEngine(engine) && isId(id) && isTime(at, now + AHEAD_MAX_MS) ? [{ engine, id, at }] : []
+  }), now),
   moves: ENGINES.flatMap((engine) => items(value.moves).flatMap((entry) => moveFrom(entry) ?? []).filter((each) => each.engine === engine).slice(0, 1)),
 })
 
@@ -899,14 +947,20 @@ function moveFrom(entry: unknown): Batch | null {
   return {
     engine, moveId, to, at, now, waiting: ids(waiting), asked, moved: ids(moved),
     stayed: items(stayed).flatMap((each) => {
-      const { agentId, why } = fields(each)
-      return isId(agentId) && typeof why === 'string' && /^[a-z_]{1,32}$/.test(why) ? [{ agentId, why: why as SwitchWhy }] : []
+      const { agentId, why, from } = fields(each)
+      return isId(agentId) && typeof why === 'string' && /^[a-z_]{1,32}$/.test(why)
+        ? [{ agentId, why: why as SwitchWhy, ...(isId(from) ? { from } : {}) }] : []
     }).slice(0, AGENTS_MAX),
   }
 }
 
+/** The newest of each account, within their bounds, oldest first. */
+const signInsOf = (marks: readonly SignIn[], now: number): SignIn[] => marks
+  .filter((each, i) => now - each.at < SIGN_INS_MS && !marks.slice(i + 1).some((later) => later.engine === each.engine && later.id === each.id))
+  .slice(-SIGN_INS_MAX)
+
 function switchFrom(entry: unknown): SwitchRecord | null {
-  const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at, now, interrupted } = fields(entry)
+  const { agentId, engine, stop, from, to, by, named, self, mayEnd, step, said, creationId, inputId, at, now, interrupted, tried } = fields(entry)
   if (!isId(agentId) || !isEngine(engine) || (stop !== null && !isId(stop)) || !isId(from) || !isId(to)) return null
   if (!SWITCH_BY.includes(by as SwitchBy) || !STEPS.includes(step as SwitchRecord['step'])) return null
   if (!isId(creationId) || !isId(inputId) || !isTime(at, ANY_TIME)) return null
@@ -914,6 +968,7 @@ function switchFrom(entry: unknown): SwitchRecord | null {
     agentId, engine, stop, from, to, by: by as SwitchBy, named: named === true, self: self === true, mayEnd: isCount(mayEnd) ? mayEnd : 0,
     step: step as SwitchRecord['step'], said: said === true, creationId, inputId, at,
     ...(now === true ? { now } : {}), ...(interrupted === true ? { interrupted } : {}),
+    ...(Array.isArray(tried) ? { tried: tried.filter(isId).slice(0, TRIED_MAX) } : {}),
   }
 }
 
@@ -939,7 +994,7 @@ function eventFrom(entry: unknown): KeptEvent | null {
 }
 
 function folderFrom(entry: unknown): Folder | null {
-  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, removedFolder, dismissed } = fields(entry)
+  const { id, engine, home, real, made, adding, key, keySince, account, own, linked, there, inUse, removed, removedFolder, removedByPerson, dismissed } = fields(entry)
   if (!isEngine(engine) || typeof id !== 'string' || typeof real !== 'string') return null
   if (home !== null && typeof home !== 'string') return null
   const [row] = sharedFrom([{ ...fields(own), engine, key: id }], ANY_TIME)
@@ -950,6 +1005,7 @@ function folderFrom(entry: unknown): Folder | null {
     linked: linked === true, there: there === true,
     ...(inUse === true ? { inUse } : {}), ...(removed === true ? { removed } : {}),
     ...(removed === true && removedFolder !== undefined ? { removedFolder: typeof removedFolder === 'string' ? removedFolder : null } : {}),
+    ...(removed === true && removedByPerson === true ? { removedByPerson } : {}),
     ...(isKey(dismissed) ? { dismissed } : {}),
   }
 }

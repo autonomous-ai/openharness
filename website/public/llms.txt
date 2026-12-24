@@ -38,7 +38,7 @@ harness switch [NAME] --account LABEL               # move a Claude Code agent t
 
 `ps`, `show`, `wait`, `close`, `accounts` and `switch` take `--machine NAME` too, for a harness on another of the person's machines.
 
-Where the person has several accounts, read their quota before heavy work, and spread several harnesses over them with `harness new claude --account LABEL`. Codex agents can't be switched yet: start a new one on the account with room. `harness accounts --help` says what to do at a limit.
+Where the person has several accounts, read their quota before heavy work, and spread several harnesses over them with `harness new claude --account LABEL`. `harness switch --account LABEL` moves a Claude Code or Codex agent to one with room, in the same conversation. `harness accounts --help` says what to do at a limit.
 
 Every command ends with `Next:`, the command to run next, and `--json` gives the same as `next`. Exit 5 means refused (your limits, the person's setting, or a harness you did not start): do not retry it; tell the person, or do the work yourself. A harness waiting on a question or a permission is said as `needs the person`: tell the person, or answer it with `harness keys`. An agent Harness cannot follow until the person acts is said as `held`, with what to do: tell the person, only they can fix it. `harness help agents` prints the commands, states, exit codes and rules on one screen.
 

@@ -137,12 +137,48 @@ describe('read-only engine screen workers', () => {
       expect(screenReading({ ...bypass, dialog }), dialog).toBe(false)
     for (const dialog of ['trust', 'bypass', 'api_key', 'org_settings', 'renderer']) expect(screenReading({ ...bypass, dialog }), dialog).toBe(true)
   })
-  it.each(['daemon', 'sandbox', 'verify', 'safety'] as const)(
-    'names Codex\'s %s dialog, held by its own hold (#5623, #5653)', k => {
+  it('flags a refusal of the conversation beside its two dialogs alone, and takes the flag only there (#5900)', () => {
+    const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
+    for (const k of ['open_elsewhere', 'other_account'] as const) {
+      const reading = assembleScreen('codex', '', account.pane, null, k)
+      expect(reading, k).toMatchObject({ dialog: k, refusesConversation: true })
+      expect(screenReading(reading), k).toBe(true)
+    }
+    // A restart into another home stops an engine that waits on the person on this flag alone: never beside another dialog,
+    // a resume dialog the person answers among them.
+    for (const k of ['resume', 'sign_in', 'safety', 'account'] as const) {
+      expect(assembleScreen('codex', '', account.pane, null, k).refusesConversation, k).toBeUndefined()
+      expect(screenReading({ ...assembleScreen('codex', '', account.pane, null, k), refusesConversation: true }), k).toBe(false)
+    }
+    const refused = assembleScreen('codex', '', account.pane, null, 'open_elsewhere')
+    for (const value of [{ ...refused, refusesConversation: false }, { ...refused, refusesConversation: 'yes' }, { ...answer, refusesConversation: true }]) {
+      expect(screenReading(value)).toBe(false)
+    }
+  })
+  it.each(['daemon', 'sandbox', 'verify', 'safety', 'open_elsewhere', 'other_account'] as const)(
+    'names Codex\'s %s dialog, held by its own hold (#5623, #5653, #5900)', k => {
       const account = screenFor('claude').inspect(CLAUDE_ACCOUNT_PROMPT)
       expect(screenReading({ ...account, dialog: k, messageHold: `${k}_open` })).toBe(true)
       expect(assembleScreen('codex', '', account.pane, null, k)).toMatchObject({ dialog: k, messageHold: `${k}_open` })
     })
+})
+
+// Messages waiting under Codex's working line pick the Stop's key (#6069): only `true`, or absent.
+it('takes a reading with messages waiting, and refuses any other value there', () => {
+  expect(screenReading({ ...answer, waiting: true })).toBe(true)
+  for (const waiting of [false, null, 'yes', 1, {}]) expect(screenReading({ ...answer, waiting })).toBe(false)
+})
+
+// Codex at work on a command: its Stop types /stop only for the command it waits on, and says how many it leaves running
+// (#6069). A worker gives those two facts as Codex drew them, and nothing else gets past the core.
+it('takes the commands Codex runs from a worker as Codex drew them, and refuses any other count or flag', async () => {
+  const text = readFileSync(new URL('../codex/__fixtures__/stop-fresh-working-command-0.180.0-80x24.txt', import.meta.url), 'utf8')
+  const reply = await engineScreenRequests('codex')[SCREEN_READ]({ version: 1, capture: text }, who)
+  const reading = (reply as any).answer
+  expect(reading).toMatchObject({ background: 1, commandRunning: true })
+  expect(screenReading(reading)).toBe(true)
+  for (const background of [0, -1, 1000, 1.5, '1', null]) expect(screenReading({ ...reading, background }), String(background)).toBe(false)
+  for (const commandRunning of [false, 'true', 1, null]) expect(screenReading({ ...reading, commandRunning }), String(commandRunning)).toBe(false)
 })
 
 describe('a queued question in a screen reading (#5520)', () => {

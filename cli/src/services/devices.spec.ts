@@ -60,6 +60,7 @@ import { quotaLine, quotaStop, type QuotaStop } from '../cable/quotaStop.js'
 import { RING_SETTLE_MS } from '../cable/ringCounts.js'
 import { env } from '../config/env.js'
 import { cursorDataDir } from '../engines/cursor/contract.js'
+import { newestWrite, SUBAGENT_TIMEOUT_MS } from '../engines/kit/runningSubagents.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
@@ -136,6 +137,10 @@ const seen = vi.hoisted(() => ({
   fleet: null as null | { deps: FleetDeps; events: ((event: FleetEvent) => void) | null; fail: boolean; calls: Array<[string, unknown[]]>; answers: Record<string, (...args: never[]) => unknown> },
   voice: { sessions: vi.fn(), connected: vi.fn(), shutdown: vi.fn() },
 }))
+
+// When subagents last wrote, given by its test: the read is runningSubagents.spec.ts's.
+vi.mock('../engines/kit/runningSubagents.js', async (real: () => Promise<typeof import('../engines/kit/runningSubagents.js')>) =>
+  ({ ...await real(), newestWrite: vi.fn() }))
 
 // Copies of the modules, so a spec can watch the daemon's own lookups of Claude Code and Codex run.
 vi.mock('../devices/claudePlugin.js', async (real) => ({ ...await real<object>() }))
@@ -3878,6 +3883,20 @@ describe('the mod\'s voice and Orca, for agents outside a pane (docs/specs/2026-
     expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
   })
 
+  // #6054: a subagent sends no hook while it works, and its transcript says it does.
+  it('a lead\'s subagent silent for 10 minutes: when it last wrote is read by Claude Code\'s layout', async () => {
+    vi.useFakeTimers()
+    const wrote = vi.mocked(newestWrite).mockResolvedValue(undefined)
+    onTestFinished(() => { wrote.mockReset() })
+    const { port } = startHere()
+    attach(port)
+    port.observed(hook('turn-start'))
+    port.observed(hook('subagent-start', { subagentId: 'a1', firedAt: Date.now() }))
+    await vi.advanceTimersByTimeAsync(SUBAGENT_TIMEOUT_MS + 3_000)
+    expect(wrote).toHaveBeenCalledExactlyOnceWith({ folder: 'subagents', runs: 'workflows', prefix: 'agent-' }, '/t/sess-1.jsonl', ['a1'])
+    expect(logs).toContain('[observed] subagent count reset · no event in 10 min')
+  })
+
   it('a core that goes ends its poll with {}', async () => {
     const { port, gone } = startHere()
     attach(port)
@@ -7551,6 +7570,36 @@ describe('codex queue, for Codex outside a pane (docs/specs/2026-11-15-device-co
     for (const { id } of sessions) expect(await host().sendTurn(id, 'run the tests')).toEqual({ ok: true })
     expect(codexRuns.map(([, args, { env: run }]) => [args[2], run.CODEX_HOME])).toEqual(sessions.map(({ sessionId, home }) => [sessionId, home]))
     expect(logs.filter((line) => sessions.some(({ home }) => line.includes(home)))).toEqual([])
+  })
+
+  describe('a folder the person linked by hand that a start took off the list', () => {
+    let folder = ''
+    beforeEach(() => { folder = realpathSync(mkdtempSync(join(tmpdir(), 'devices-former-home-'))) })
+    afterEach(() => rmSync(folder, { recursive: true, force: true }))
+    /** Its record, as the accounts service keeps it (accounts/store.ts), and a session there. */
+    const kept = (over: Record<string, unknown> = {}) => {
+      writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ folders: [{
+        id: 'a', engine: 'codex', home: folder, real: folder, made: false, key: null, linked: false, there: true, removed: true, ...over,
+      }] }), { mode: 0o600 })
+      started({}, { transcriptPath: join(folder, 'sessions', '2026', '11', '15', `rollout-2026-11-15T16-07-59-${THREAD}.jsonl`) })
+    }
+
+    it('has voice, and the queue runs under it, once', async () => {
+      kept()
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 'sv' }])
+      expect(await host().sendTurn(ID, 'run the tests')).toEqual({ ok: true })
+      expect(codexRuns.map(([, args, { env: run }]) => [args, run.CODEX_HOME]))
+        .toEqual([[['queue', '--thread', THREAD, '--message=run the tests'], folder]])
+      expect(said()).toEqual(['[device] voice · codex'])
+      expect(logs.filter((line) => line.includes(folder))).toEqual([])
+    })
+
+    it('that the person removed has none, and nothing runs', async () => {
+      kept({ removedByPerson: true })
+      expect(await listed()).toEqual([{ id: ID, name: 'api', caps: 's' }])
+      expect(await host().sendTurn(ID, 'run the tests')).toMatchObject({ ok: false })
+      expect(codexRuns).toEqual([])
+    })
   })
 
   // Orca types into its own terminals (the PM's decision A, 2026-12-08): its account's home, by the path Orca names or its
@@ -12671,6 +12720,23 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       seen.fleet!.events!({ kind: 'question', agentId: 'far', requestId: 'r1', questions: QUESTIONS } as FleetEvent)
       expect(calls('question')).toEqual([['far', 'r1', QUESTIONS]])
       expect(rows()).toEqual([])
+    })
+
+    // A command's card from another machine (#6063) reaches this computer's dial as this computer's would: `Allow: `, cut
+    // to the dial's field, its yes the app's. One from an older machine, with no permission, goes as it came.
+    it('another machine\'s command card reaches the dial as this computer\'s does', () => {
+      start()
+      cable().needs = true
+      const command = `echo ${'x'.repeat(400)}`, line = `Approve Bash command: ${command}`
+      const asked = [{ key: line, q: line, options: ['Yes', 'No'], multi: false }]
+      seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'far', requestId: 'r1', questions: asked,
+        permission: { dialog: 'Bash command', resolution: 'desktop', command, whole: true } } as FleetEvent)
+      const [[, , [given]]] = calls('question') as [[string, string, [{ key: string; q: string; options: string[] }]]]
+      expect(given.q.startsWith('Allow: echo xxx')).toBe(true)
+      expect(Buffer.byteLength(given.key)).toBeLessThanOrEqual(255)
+      expect(given.options).toEqual(['Yes (in the app)', 'No'])
+      seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'far', requestId: 'r2', questions: asked } as FleetEvent)
+      expect(calls('question').at(-1)).toEqual(['far', 'r2', asked])
     })
 
     // It runs on its maker's servers, with no pane here (P22). The core in a process of its own lists it beside this

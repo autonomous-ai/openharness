@@ -77,7 +77,7 @@ The plan was written before part 1 was. These are its names and ends as built at
 | `agent_restart` answers | The switch does |
 |---|---|
 | No `restart-home` in the daemon's `features` | Sends nothing. The agent rings as today |
-| `AGENT_CHANGED`, `CONVERSATION_NOT_COPIED` | Copies again, three times at most, then `The agent is still working. Try again.` |
+| `AGENT_CHANGED`, `CONVERSATION_NOT_COPIED` | Copies again, three times at most, then `The agent is still working. Try when it's done.` |
 | `SESSION_NOT_IDLE` `working`, `needs_input` | Waits for the turn's end |
 | `SESSION_NOT_IDLE` `draft`, `background` | The choice stays, with its line |
 | `SESSION_NOT_IDLE` `used`, `unknown` | Looks again, as after a turn. It counts as one of the three tries and is never shown as an error |

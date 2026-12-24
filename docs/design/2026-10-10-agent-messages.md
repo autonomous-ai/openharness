@@ -102,7 +102,7 @@ Agent traffic never interrupts the person. Harness alerts only when the rate lim
 ```
 harness send <name>[,<name>…] "text"      # or --text-file PATH, a file in the temporary folder
 harness send                              # every harness of the account, by tab, the rules, your last messages
-harness send <name> --fyi "text"          # news no one must act on now: it waits for their next tool call
+harness send <name> --fyi "text"          # news no one must act on now: it starts no turn of theirs
 harness send <name> "text" --file PATH    # and one file, from the temporary folder (Files, below)
 ```
 
@@ -177,6 +177,15 @@ message to it waited "for its next tool call" for an hour while it read them wit
 the hook and a typed prompt never give it again, and a restart does not replay an hour of them. A message that has
 waited ten minutes on a working agent's hook stops promising the next tool call and says it may have started
 before Agent Messages, that it reads them with `harness send`, and that restarting it gives them at once.
+
+Only Claude Code and Codex have that hook (`inbox` in their hook contracts). A working Antigravity (`agy`) is typed into
+at once all the same, because it queues what is typed while it works, and it reads the message at its next step, or when
+its turn ends where Harness can't send it sooner ([when](../in-flight-agent-input.md#engine-behavior)). While something
+holds the typing, its sender reads what: a dialog (`PANE_DIALOG`), someone typing (`PANE_DRAFT`), else that it waits to
+be written (`PANE_WRITE_WAITING`). A message to any other engine's working agent is typed once its turn ends, so its
+sender reads that (`AGENT_IN_TURN`), however long it waits. News to an agent without the hook arrives only when it lists
+its messages (`NEWS_UNTIL_READ`). When its turn is over but its prompt can't be read, the sender
+reads that the message arrives when the agent reads its messages (`PROMPT_UNREAD`).
 
 So that a reply never waits on a permission question, the daemon allows `harness send` in each engine's own
 rules when it installs the messages hook: `Bash(harness send:*)` in Claude Code's `permissions.allow`, beside
@@ -320,14 +329,14 @@ one takes it:
    it and prints it. No keystroke touches the pane, so a draft or an open permission dialog is never at risk,
    and the text does not arrive as the person's.
 2. **A typed prompt, when the agent is idle.** A hook only fires on a tool call, so an idle agent is woken by
-   the core's existing team delivery: written only into an empty composer, never over a draft, a dialog or
-   a running turn (`teamHold`), never pressed Enter on twice. The service reclaims the inbox file before it
-   says the delivery may be written, so the two routes never both deliver. A refusal that proves nothing was
-   typed (the agent is working, a draft, a dialog) puts the file back for the hook; one that may have left text
+   the core's existing team delivery: written only into an empty composer, never over a draft or a
+   dialog, nor into a running turn unless the engine takes typing mid-turn (`teamHold`), never pressed Enter
+   on twice. The service reclaims the inbox file before it says the delivery may be written, so the two routes
+   never both deliver. A refusal that proves nothing was typed (the agent is working, a draft, a dialog, a Stop) puts the file back for the hook; one that may have left text
    (`enter_withheld`, `paste_failed`) ends the delivery there: `enter_withheld` as failed, since the text waits
 unsent in the agent's input box (Enter in its pane sends it), the other as delivered but unconfirmed. The core holds a delivery behind a running turn
-   until the turn ends: one it has held 20 s is parked, given back to the hook and no longer writable. A
-   restart, or a new core, gives every attempt in flight back to the hook.
+   until the turn ends, where the engine is typed into between turns only: one it has held 20 s is parked, given
+   back to the hook and no longer writable. A restart, or a new core, gives every attempt in flight back to the hook.
 
 The hook is the daemon's own command, apart from the core's `notify.mjs`, which stays free of model-visible output
 (#684, `coreIsolation.spec.ts`). The daemon writes its script into `~/.harness/agent-messages/hook.mjs` rather than

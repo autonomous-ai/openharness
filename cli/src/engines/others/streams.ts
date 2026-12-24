@@ -3,7 +3,7 @@
  * reads it as the core used to (docs/design/2026-11-15-core-plan/engines.md, "Design S"). A file engine's transcript is
  * folded into its normalizer, then tailed by the legacy tailer, line by line; a database engine's store is read by its
  * own reader, which hydrates silently and then polls. Moved out of core/transcripts/attach.ts, ingest.ts and
- * normalizers.ts, core/turns/turnHooks.ts, agyBackstop.ts and core/engines/cursorTasks.ts, the readings as they were.
+ * normalizers.ts, core/turns/turnHooks.ts, waitBackstop.ts and core/engines/cursorTasks.ts, the readings as they were.
  *
  * What a stream makes is handed to the core as numbered frames (engines/worker/otherStreamProtocol.ts), kept until the core
  * acknowledges them: the events, a failure to announce, what each record says of the profile (the five engines'
@@ -661,6 +661,11 @@ export function createOtherStreams(deps: OtherStreamsDeps) {
     pane(stream: Stream, reading: { ready: boolean; gatewayLost: boolean; running: boolean }): number {
       stream.reader?.paneRead?.(reading)
       return stream.reader?.paneDue?.() === false ? QUIET_PANE_MS : 0
+    },
+    /** The commands its transcript says wait for the person in a pane [rows] high, for an engine whose record tells. */
+    async waiting(stream: Stream, rows: number | null): Promise<string[] | null> {
+      const path = stream.session.transcriptPath
+      return path ? await (stream.code as Partial<InProcessModules['agy']>).waitingCommands?.(path, stream.session.sessionId, rows) ?? null : null
     },
     async release(stream: Stream): Promise<void> {
       stream.held = false

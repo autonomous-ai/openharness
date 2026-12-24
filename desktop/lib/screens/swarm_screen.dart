@@ -1886,7 +1886,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       StatusLineField.account: (
         label: account.label,
         tooltip: account.tooltip,
-        // A Codex agent is not switched yet: it only shows.
+        // Only where its computer switches it.
         onPressed: account.opens && _canSwitchFocusedModel(focused)
             ? () =>
                   _openContextResource(StatusLineField.account, focused.pane.id)
