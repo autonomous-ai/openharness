@@ -15,10 +15,10 @@ const LEGACY_TIERS = [
 ] as const
 
 const CAMPAIGN_TIERS = {
-  free: { name: 'Free', cpus: '1', memory: '1g', maxAgents: 3, priceUsd: 0, dailyVoiceLimitSeconds: 30 * 60, authMode: 'managed', isDefault: true },
-  pro: { name: 'Pro', cpus: '1', memory: '2g', maxAgents: 10, priceUsd: 20, dailyVoiceLimitSeconds: 30 * 60, authMode: 'managed', isDefault: false },
+  free: { name: 'Free', cpus: '1', memory: '1g', maxAgents: 3, priceUsd: 0, dailyVoiceLimitSeconds: 120 * 60, authMode: 'managed', isDefault: true },
+  pro: { name: 'Pro', cpus: '1', memory: '2g', maxAgents: 10, priceUsd: 20, dailyVoiceLimitSeconds: 120 * 60, authMode: 'managed', isDefault: false },
   max: { name: 'Max', cpus: '2', memory: '4g', maxAgents: 50, priceUsd: 100, dailyVoiceLimitSeconds: 0, authMode: 'managed', isDefault: false },
-  remote: { name: 'Remote', cpus: '1', memory: '2g', maxAgents: 1, priceUsd: 10, dailyVoiceLimitSeconds: 60 * 60, authMode: 'remote', isDefault: false },
+  remote: { name: 'Remote', cpus: '1', memory: '2g', maxAgents: 1, priceUsd: 10, dailyVoiceLimitSeconds: 120 * 60, authMode: 'remote', isDefault: false },
   // A provider machine runs NO container of ours — the model and the machine are the third party's.
   // cpus/memory/maxAgents are therefore inert rather than plausible-looking lies: projects come
   // from the provider's own agent list, so a local cap would mean nothing.
@@ -27,7 +27,7 @@ const CAMPAIGN_TIERS = {
   // against the campaign catalog and returns undefined on ANY mismatch — which falls back to the
   // cached catalog, or hides EVERY campaign plan when there is no cache. A wrong number here breaks
   // Free/Pro/Max/Remote too, not just this row. Upstream: $10/month (prod plan_id 45, staging 41).
-  provider: { name: 'Provider', cpus: '0', memory: '0', maxAgents: 0, priceUsd: 10, dailyVoiceLimitSeconds: 60 * 60, authMode: 'provider', isDefault: false },
+  provider: { name: 'Provider', cpus: '0', memory: '0', maxAgents: 0, priceUsd: 10, dailyVoiceLimitSeconds: 120 * 60, authMode: 'provider', isDefault: false },
 } as const
 
 function planKey(autonomousEnv: AutonomousEnvironment, name: string) {
