@@ -1582,6 +1582,18 @@ describe('Watcher, following by size (Windows)', () => {
       expect(wakes).toEqual([1, 2, 3, 4, 5].map((n) => n * FOLLOW_QUIET_MS))
     })
 
+    it('a wall clock moved back holds up no look', async () => {
+      // A virtual machine resumed, or an NTP correction, moves it back (e2e/clockjump.e2e.ts): its turns are still heard.
+      const { asked, watcher, add } = await quiet(1)
+      watcher.start()
+      await add()
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS)
+      const from = asked.length
+      vi.setSystemTime(Date.now() - 60 * 60_000)
+      await vi.advanceTimersByTimeAsync(3 * FOLLOW_QUIET_MS)
+      expect(asked.length - from).toBe(3)
+    })
+
     it('a look that has not answered holds up no other transcript, and is not asked again while it is out', async () => {
       // A slow disk or a network folder: its stat may take seconds, and the others' turns go on meanwhile.
       const { paths: [slow, other], asked, watcher, add, holdLooks } = await quiet(2)
