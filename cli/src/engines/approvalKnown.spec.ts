@@ -811,3 +811,159 @@ describe('Claude Code: a Bash card at every width from 40 to 120', () => {
     }
   })
 })
+
+// #6172: at a phone's width Claude Code draws a subagent's heading in two columns over two rows, and breaks an Edit's
+// question before the file it names. Neither hides a word.
+describe('Claude Code: a permission at a phone\'s width', () => {
+  const AGENTS = 'permission-subagent-2.1.358-43x24.txt', LONG_NAME = 'permission-subagent-long-2.1.358-43x24.txt', EDIT = 'permission-edit-2.1.358-43x40.txt'
+  const plain = (name: string) => own('claude', name).replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((line) => line.trimEnd())
+  /** [name]'s capture with the rows [from] of its dialog, [to] put for them. */
+  const redrawn = (name: string, from: string[], to: string[]) => {
+    const lines = plain(name), at = lines.findLastIndex((_, i) => from.every((row, k) => lines[i + k] === row))
+    expect(at).toBeGreaterThan(0)
+    return [...lines.slice(0, at), ...to, ...lines.slice(at + from.length)].join('\n')
+  }
+  const wholeCard = (view: QuestionView | null) => view?.whole === true && view.rows.every((row) => !row.onComputer)
+
+  describe('a heading in two columns', () => {
+    const COLUMNS = [' Bash        \u00b7 from the general-purpose', ' command     agent']
+    const headed = (...rows: string[]) => redrawn(AGENTS, COLUMNS, rows)
+
+    it.each([
+      [AGENTS, 'general-purpose'],
+      [LONG_NAME, 'a-kind-of-agent-with-a-\u2026'],
+    ])('reads as on one row, its card whole, and is still in doubt: %s', (name, agent) => {
+      const view = read('claude', own('claude', name))
+      expect(view).toMatchObject({ question: `Approve Bash command \u00b7 from the ${agent} agent: touch made.txt`, command: 'touch made.txt', place: null })
+      expect(view?.dialog).toMatch(new RegExp(`^Bash command \u00b7 from the ${agent} agent\n+ Make a file\n`))
+      expect(wholeCard(view)).toBe(true)
+    })
+
+    // Built: an Edit was not recorded from a subagent at this width.
+    it('an Edit\'s too', () => {
+      const view = read('claude', redrawn(EDIT, [' Edit file'], [' Edit     \u00b7 from the general-purpose', ' file     agent']))
+      expect(view).toMatchObject({ question: 'Approve Edit file \u00b7 from the general-purpose agent: notes.txt', place: null })
+      expect(wholeCard(view)).toBe(true)
+    })
+
+    it.each<[string, string[]]>([
+      ['a name broken inside a word', [' Bash        \u00b7 from the reviews-of-every-s', ' command     ort agent']],
+      ['a name broken inside a word, the rest on a third row', [' Bash        \u00b7 from the review', ' command     agent', '             agent']],
+      ['a name of two words', [' Bash        \u00b7 from the second', ' command     look agent']],
+      ['a name with a no-break space', [' Bash        \u00b7 from the', ' command     second\u00a0look agent']],
+      ['a workflow\'s, with no word `agent`', [' Bash        \u00b7 from the "small"', ' command     workflow']],
+      ['its last word off the pane', [' Bash        \u00b7 from the', ' command     general-purpose']],
+      ['a second row off the column', [' Bash        \u00b7 from the', ' command    general-purpose agent']],
+      ['a second row that runs through the column', [' Bash        \u00b7 from the', ' command of general-purpose agent']],
+      ['a second row with no gap at the column', [' Bash   \u00b7 from the', ' commandgeneral-purpose agent']],
+      ['the model\'s words under one row alone', [' Bash        \u00b7 from the general-purpose']],
+      ['a kind of dialog the lead is not known by', [' Network     \u00b7 from the general-purpose', ' request     agent']],
+      ['a count beside it', [' Bash        \u00b7 from the general-purpose   1 of 2', ' command     agent']],
+      ['words of another agent', [' Bash        \u00b7 for the general-purpose', ' command     agent']],
+    ])('is the computer\'s, and in doubt, as no recording draws it: %s', (_, rows) => {
+      const view = read('claude', headed(...rows))
+      expect(view).toMatchObject({ whole: false, place: null })
+      expect(view?.dialog).toContain(rows.join('\n').replace(/\u00a0/g, ' ').trim())
+      expect(free(view)).toEqual(['4. No'])
+    })
+
+    it('a name with a letter drawn as nothing says so, as on one row', () => {
+      const title = 'Approve Bash command \u00b7 from the general<U+202E>-purpose agent: touch made.txt'
+      expect(read('claude', headed(' Bash command \u00b7 from the general\u202e-purpose agent'))).toMatchObject({ question: title, place: null })
+      expect(read('claude', headed(' Bash        \u00b7 from the', ' command     general\u202e-purpose agent'))).toMatchObject({ question: title, place: null })
+    })
+
+    it('a command\'s own rows that look like one stay the command\'s', () => {
+      const view = read('claude', redrawn(AGENTS, [...COLUMNS, ' Make a file'], [' Bash command', ...COLUMNS]).replace(' touch made.txt', COLUMNS.map((row) => ` \u2502${row}`).join('\n')))
+      expect(view?.question).toMatch(/Approve Bash command: Bash {8}\u00b7 from the/)
+      expect(view?.dialog).toContain(COLUMNS.join('\n'))
+    })
+
+    it('an earlier dialog\'s, over one whose top its pane hides, stays as drawn', () => {
+      const cut = own('claude', 'permission-rows-cut-2.1.357-100x12.txt')
+      const under = (earlier: string) => read('claude', `${earlier.trimEnd()}\n${cut}`)
+      const view = under(plain(AGENTS).join('\n'))
+      expect(view).toMatchObject({ whole: false, place: null })
+      expect(view?.mark).not.toBe(under(headed(' Bash command \u00b7 from the general-purpose agent', ''))?.mark)
+    })
+
+    // The heading on one row is wider than its pane: the edge a key is broken at is the pane's.
+    it('a key its pane broke in the command is hidden as under any heading', () => {
+      const command = [' \u2502 deploy --with 1234567890abcdefghijklmno', ' \u2502 pqrstuvwx --now']
+      const drawn = (heading: string[]) => read('claude', redrawn(AGENTS, [...COLUMNS, ' Make a file'], [...heading, ' Make a file']).replace(' touch made.txt', command.join('\n')))
+      const leads = drawn([' Bash command'])
+      expect(leads).toMatchObject({ whole: false, command: expect.not.stringContaining('1234567890') })
+      expect(drawn(COLUMNS)).toMatchObject({ whole: false, command: leads!.command })
+    })
+  })
+
+  describe('a question over two rows', () => {
+    const FILE = ' notes.txt', ASKED = [' Do you want to make this edit to', ' notes.txt?']
+    const edit = (file: string[], asked: string[]) => {
+      const lines = redrawn(EDIT, [' Edit file', FILE], [' Edit file', ...file]).split('\n'), at = lines.lastIndexOf(ASKED[0])
+      return [...lines.slice(0, at), ...asked, ...lines.slice(at + 2)].join('\n')
+    }
+
+    it('is read whole, and so is its card', () => {
+      const view = read('claude', own('claude', EDIT))
+      expect(view).toMatchObject({ question: 'Approve Edit file: notes.txt', command: 'notes.txt' })
+      expect(view?.place).toBeUndefined()
+      expect(wholeCard(view)).toBe(true)
+    })
+
+    it.each<[string, string[], string[], string]>([
+      ['a name broken at its blank', [' my notes.txt'], [' Do you want to make this edit to my', ' notes.txt?'], 'my notes.txt'],
+      ['a file over two rows', [' \u2502 src/a-folder-of-some-length/and-one-mor', ' \u2502 e-level/notes.txt'], ASKED, 'src/a-folder-of-some-length/and-one-more-level/notes.txt'],
+      ['a new file', [' a-rather-long-name.txt'], [' Do you want to create', ' a-rather-long-name.txt?'], 'a-rather-long-name.txt'],
+    ])('keeps its Yes where every row says the same file: %s', (_, file, asked, command) => {
+      const view = read('claude', edit(file, asked))
+      expect(view).toMatchObject({ question: `Approve Edit file: ${command}`, command })
+      expect(wholeCard(view)).toBe(true)
+    })
+
+    it.each<[string, string[], string[]]>([
+      ['another file', [FILE], [ASKED[0], ' other.txt?']],
+      ['a name broken at a full row, inside a word or at a blank', [' my-notes of.txt'], [' Do you want to make this edit to my-notes', ' of.txt?']],
+      ['the same, read as one word', [' my-notesof.txt'], [' Do you want to make this edit to my-notes', ' of.txt?']],
+      ['two blanks where it was broken', [' my  notes.txt'], [' Do you want to make this edit to my', ' notes.txt?']],
+      // Two rows that each may have lost a blank at one place prove nothing of it to each other.
+      ['a file over two rows, its name with a blank', [' \u2502 src/a-folder-of-some-length/and-one/my', ' \u2502 notes.txt'], [' Do you want to make this edit to my', ' notes.txt?']],
+      ['a row broken where the next word had room', [FILE], [' Do you want to make this', ' edit to notes.txt?']],
+      ['a second row at another indent', [FILE], [ASKED[0], '   notes.txt?']],
+      ['a file whose own name asks', [' my-part Do you want to create notes.txt'], [' Do you want to make this edit to my-part', ' Do you want to create notes.txt?']],
+      ['a warning over the question', [FILE], [' The change is not shown', ...ASKED]],
+      ['a warning in the question', [FILE], [ASKED[0], ' and run what it holds:', ' notes.txt?']],
+      ['a warning under the question', [FILE], [...ASKED, ' Are you sure?']],
+      ['a blank row in the question', [FILE], [ASKED[0], '', ASKED[1]]],
+      ['a question with no end', [FILE], [ASKED[0], ' notes.txt']],
+      ['a question with no start', [FILE], [ASKED[1]]],
+    ])('is the computer\'s: %s', (_, file, asked) => {
+      const view = read('claude', edit(file, asked))
+      expect(view?.whole).toBe(false)
+      expect(free(view)).toEqual(['3. No'])
+    })
+
+    it.each([['in the box', 1], ['over the box', -2]])('a warning its pane broke over two rows is a warning: %s', (_, after) => {
+      const lines = plain(EDIT), at = lines.findLastIndex((line) => line === (after === 1 ? ' 1 +two' : ' Edit file')) + 1
+      const warned = [...lines.slice(0, at), ' The proposed edit is long and cannot be', ' shown in full', ...lines.slice(at)].join('\n')
+      expect(free(read('claude', warned))).toEqual(['3. No'])
+    })
+
+    // Built: the fetch was recorded at 60 columns, where its question stands on one row.
+    it('a fetch\'s too, its words fixed', () => {
+      const pane = (asked: string[]) => [frame(47), ' Fetch', ' Claude wants to fetch content from a.test', rule(47), ' url: https://a.test/page', ' prompt: Sum it up', rule(47),
+        ...asked, ' \u276f 1. Yes', '   2. Yes, and don\'t ask again for a.test', '   3. No, and tell Claude what to do', '      differently', '', ' enter to confirm \u00b7 esc to cancel'].join('\n')
+      expect(wholeCard(read('claude', pane([' Do you want to allow Claude to fetch this', ' content?'])))).toBe(true)
+      expect(onlyNo(read('claude', pane([' Do you want to allow Claude to fetch this', ' content now?'])))).toBe(true)
+    })
+  })
+
+  it.each([[AGENTS, ' command     agent'], [EDIT, ' Do you want to make this edit to']])('cut by its pane at any row from its heading on, it is the computer\'s: %s', (name, last) => {
+    const lines = plain(name), top = lines.findLastIndex((line) => /^\u2500{6,}$/.test(line)), end = lines.lastIndexOf(last)
+    expect(wholeCard(read('claude', lines.slice(top).join('\n')))).toBe(true)
+    for (let from = top + 1; from <= end + 1; from++) {
+      const view = read('claude', lines.slice(from).join('\n'))
+      expect({ from, free: free(view).filter((row) => !/No$/.test(row)) }).toEqual({ from, free: [] })
+    }
+  })
+})
