@@ -1725,6 +1725,42 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     expect(scrolled.onQuestionGone).not.toHaveBeenCalled()
   })
 
+  // Builder07's second read. Words being typed stand in the row for one's own words: its number is that row's,
+  // whatever the words.
+  const typing = (words: string): QuestionView => ({ ...CUT, rows: CUT.rows.map((row) => row.number === '5' ? { ...row, label: words } : row) })
+  it('words typed in its own row over a question told whole or cut ring nothing', async () => {
+    const whole = watching([WHOLE, typing('Mango'), typing('Mango'), typing('Mango and kiwi'), typing('Mango and kiwi')])
+    for (let i = 0; i < 5; i++) await tick(whole.w)
+    expect(whole.onQuestion).toHaveBeenCalledOnce()
+    expect(whole.onDialog).not.toHaveBeenCalled()
+    expect(whole.onQuestionGone).not.toHaveBeenCalled()
+    const cut = watching([CUT, CUT, typing('Mango'), typing('Mango'), typing('Mango and kiwi'), typing('Mango and kiwi')])
+    for (let i = 0; i < 6; i++) await tick(cut.w)
+    expect(cut.onDialog).toHaveBeenCalledOnce()
+    expect(cut.onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  it('read no more, then a device joins: the cut one is told again on its id, and its words keep it', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, CUT, CUT, WHOLE])
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    // Its slow reads spent: the watch ends, the question stays held.
+    const inner = w as unknown as { unwatch: (s: string) => void; kept: Map<string, string>; lastId: Map<string, string> }
+    inner.unwatch('s1'); inner.kept.set('s1', inner.lastId.get('s1')!)
+    w.reset()
+    await tick(w)
+    expect(told(onDialog)).toEqual([[id, 'cut'], [id, 'cut']])
+    await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, ASKED, { permission: false, dialog: REGION })
+  })
+
+  it('told cut with no row in view, another question read whole is a new one', async () => {
+    const NEXT: QuestionView = { ...WHOLE, question: 'Which size?', rows: [option('1', 'small'), option('2', 'large')], typeRow: null }
+    const { w, onQuestion, onDialog } = watching([{ ...CUT, rows: [] }, { ...CUT, rows: [] }, NEXT])
+    for (let i = 0; i < 3; i++) await tick(w)
+    expect(onQuestion.mock.calls[0][1]).not.toBe(onDialog.mock.calls[0][1])
+  })
+
   it('question 1 scrolled so its top is cut: its own rows, so nothing rings', async () => {
     const { w, onQuestion, onDialog, onQuestionGone } = watching([WHOLE, CUT, CUT, CUT])
     for (let i = 0; i < 4; i++) await tick(w)

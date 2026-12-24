@@ -1043,8 +1043,11 @@ export class QuestionWatcher {
   /** The waits a hook said whose screen showed no ask, since the daemon started (noteGone). */
   private unreadWaits = 0
   /** The sessions watched; [read]: a read of its pane came since its watch began (dialogShown's first read, #6144).
-   *  [cut] and [told]: see Watch (#6154). */
+   *  [cut]: see Watch (#6154). */
   private readonly watching = new Map<string, Watch>()
+  /** sessionId → the question last told, by its id, its rows and whether it was told cut (#6154): what a join, a blank read
+   *  and the end of a watch leave, read only while the session holds that id still (toldOf), gone when the id closes. */
+  private readonly toldRows = new Map<string, Told>()
   /** sessionId → the reads left in its window (linger). A watched session not here has a turn open, read until it ends. */
   private readonly readsLeft = new Map<string, number>()
   /** sessionId → the dialog of its announced question as the pane last showed it: what a turn's end leaves drawn. */
@@ -1716,6 +1719,7 @@ export class QuestionWatcher {
     this.lastId.clear()
     this.idKey.clear()
     this.lastWords.clear()
+    this.toldRows.clear()
     this.wholeDialog.clear()
     this.misses.clear()
   }
@@ -1822,6 +1826,7 @@ export class QuestionWatcher {
     this.unjoined.delete(sessionId)
     this.lastId.delete(sessionId)
     this.lastWords.delete(sessionId)
+    this.toldRows.delete(sessionId)
     this.wholeDialog.delete(sessionId)
     this.misses.delete(sessionId)
     this.shown.delete(sessionId)
@@ -1876,6 +1881,7 @@ export class QuestionWatcher {
       this.lastId.delete(sessionId)
       this.idKey.delete(sessionId)
       this.lastWords.delete(sessionId)
+      this.toldRows.delete(sessionId)
       this.wholeDialog.delete(sessionId)
       // What was known of that question goes with its id: the same dialog drawn again is a question asked again.
       this.answered.delete(sessionId)
@@ -2041,7 +2047,7 @@ export class QuestionWatcher {
     this.told.delete(sessionId)
     // The cut question told, read whole now (the pane grew, the agent was opened): its words go out on its id, so every
     // client shows them in its place and nothing rings again (#6154).
-    if (this.cutWords(sessionId, view, watch)) return
+    if (this.cutWords(sessionId, view)) return
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
     // again only when nothing was seen since a reset or an unconfirmed miss, as a new dialog would be.
     const held = this.heldRequestId(sessionId, view)
@@ -2094,12 +2100,12 @@ export class QuestionWatcher {
    */
   private cutShown(sessionId: string, view: QuestionView, watch: Watch | undefined): void {
     if (!watch) return
-    const held = this.lastId.get(sessionId), told = this.toldOf(sessionId, watch)
-    if (told?.cut && couldBe(view.rows, told.rows, false)) {
+    const held = this.lastId.get(sessionId), told = this.toldOf(sessionId)
+    if (told?.cut && couldBe(view.rows, told.rows, false, told.typeRow)) {
       if (this.last.get(sessionId) !== CUT_SHOWN) this.dialogShown(sessionId, 'cut', false, told.id)
       return
     }
-    if (held !== undefined && !held.startsWith('d_') && (!told || (!told.cut && couldBe(view.rows, told.rows, true)))) return
+    if (held !== undefined && !held.startsWith('d_') && (!told || (!told.cut && couldBe(view.rows, told.rows, true, told.typeRow)))) return
     const reads = watch.cut && fingerprintOf(watch.cut.view) === fingerprintOf(view) ? watch.cut.reads + 1 : 1
     watch.cut = { view, reads }
     if (reads < CUT_READS) return
@@ -2107,22 +2113,25 @@ export class QuestionWatcher {
     // by its asking.
     const id = questionRequestId(sessionId, view, this.cutAsking(sessionId, view))
     this.dialogShown(sessionId, 'cut', false, id)
-    watch.told = { id, rows: view.rows, cut: true }
+    this.toldRows.set(sessionId, { id, rows: view.rows, cut: true, typeRow: view.rows.find((row) => TYPE_ROW.test(row.label))?.number })
   }
 
   /** Whether [view], whole, is the cut question told (cutShown), its rows then the same now: announced on its id.
    *  Another question after it is not, and is announced as any new one. */
-  private cutWords(sessionId: string, view: QuestionView, watch: Watch | undefined): boolean {
-    const told = this.toldOf(sessionId, watch)
-    if (!told?.cut || !couldBe(told.rows, [...view.rows, ...(view.typeRow ? [view.typeRow] : [])], true)) return false
+  private cutWords(sessionId: string, view: QuestionView): boolean {
+    const told = this.toldOf(sessionId), own = [...view.rows, ...(view.typeRow ? [view.typeRow] : [])]
+    // One row at least in common: a cut one told with none in view (Claude Code 2.1.339 can draw none) is no question's.
+    if (!told?.cut || !told.rows.some((row) => own.some((mine) => mine.number === row.number))
+      || !couldBe(told.rows, own, true, told.typeRow ?? view.typeRow?.number)) return false
     this.last.set(sessionId, fingerprintOf(view))
     this.announce(sessionId, told.id, view, this.cutAsking(sessionId, view))
     return true
   }
 
-  /** What the watch holds of the question last told, while that is the one the session holds still. */
-  private toldOf(sessionId: string, watch: Watch | undefined): Watch['told'] {
-    return watch?.told && watch.told.id === this.lastId.get(sessionId) ? watch.told : undefined
+  /** The question last told, while that is the one the session holds still. */
+  private toldOf(sessionId: string): Told | undefined {
+    const told = this.toldRows.get(sessionId)
+    return told && told.id === this.lastId.get(sessionId) ? told : undefined
   }
 
   /** The asking a cut question's id and words are held by: none for one named by its words, else as the engine says. */
@@ -2252,8 +2261,8 @@ export class QuestionWatcher {
     this.answered.delete(sessionId)
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
     this.lastWords.set(sessionId, { by: heldBy(view), asking })
-    const watch = this.watching.get(sessionId)
-    if (watch) watch.told = { id: requestId, rows: [...view.rows, ...(view.typeRow ? [view.typeRow] : [])], cut: false }
+    this.toldRows.set(sessionId, { id: requestId, rows: [...view.rows, ...(view.typeRow ? [view.typeRow] : [])], cut: false,
+      typeRow: view.typeRow?.number ?? view.rows.find((row) => TYPE_ROW.test(row.label))?.number })
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
     // Counted by engine alone, to see how many approvals lose their yes from afar to a dialog the reader doesn't know.
@@ -2272,23 +2281,32 @@ export class QuestionWatcher {
 
 /**
  * A session's watch (#6144, #6154). [read]: a read of its pane came since it began. [cut]: the question cut at its top the
- * last reads found, and how many in a row. [told]: the question last told, by its id, its rows and whether it was told
- * cut: what a join or a blank read does not clear, read only while the session holds that id still.
+ * last reads found, and how many in a row.
  */
 interface Watch {
   read: boolean
   cut?: { view: QuestionView; reads: number }
-  told?: { id: string; rows: readonly QuestionRow[]; cut: boolean }
+}
+
+/** A question told (#6154): its id, the rows it was told with, whether it was told cut, and the number of its row for
+ *  one's own words, which holds whatever is typed in it. */
+interface Told {
+  id: string
+  rows: readonly QuestionRow[]
+  cut: boolean
+  typeRow?: string
 }
 
 /**
  * Whether the rows of a cut view [shown] can be [own]'s, by number and words: each number they share says the same. Rows
  * of [own] read whole are all it has, so any other is the engine's own (Claude Code's Type something and Chat about this,
  * which a whole view keeps apart or drops); rows of a cut one are those it showed, and a scroll shows others.
+ * [typeRow]'s number, the row for one's own words, says the same whatever is typed in it.
  */
-function couldBe(shown: readonly QuestionRow[], own: readonly QuestionRow[], ownWhole: boolean): boolean {
+function couldBe(shown: readonly QuestionRow[], own: readonly QuestionRow[], ownWhole: boolean, typeRow?: string): boolean {
   const labels = new Map(own.map((row) => [row.number, row.label]))
   return shown.every((row) => {
+    if (row.number === typeRow) return true
     const label = labels.get(row.number)
     return label !== undefined ? startOf(row.label, label) : !ownWhole || TYPE_ROW.test(row.label) || CHAT_ROW.test(row.label)
   })
