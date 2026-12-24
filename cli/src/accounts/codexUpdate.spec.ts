@@ -9,7 +9,7 @@ function setup(over: Partial<UpdateDeps> & { versions?: (string | null)[]; real?
   const versions = [...over.versions ?? ['codex-cli 0.175.0', 'codex-cli 0.180.0']]
   const lines: string[] = [], runs: { command: string; args: readonly string[]; env: Record<string, string> }[] = []
   let entries: UpdateEntry[] = []
-  const clock = 1_000
+  const clock = 1_000, ended: number[] = []
   const deps: UpdateDeps = {
     platform: 'darwin',
     program: async () => ({ path: '/u/bin/codex', real: over.real ?? NPM_REAL, key: '1:42' }),
@@ -22,6 +22,7 @@ function setup(over: Partial<UpdateDeps> & { versions?: (string | null)[]; real?
       return 'done'
     },
     started: async () => null,
+    end: async (pid) => { ended.push(pid) },
     read: async () => entries,
     write: async (next) => { entries = next.map((each) => ({ ...each })) },
     log: (line) => { lines.push(line) },
@@ -29,7 +30,7 @@ function setup(over: Partial<UpdateDeps> & { versions?: (string | null)[]; real?
     ...over,
   }
   const update = createCodexUpdate(deps)
-  return { update, lines, runs, entries: () => entries, write: deps.write }
+  return { update, lines, runs, ended, entries: () => entries, write: deps.write }
 }
 
 describe('Codex is updated behind Skip, once for each program and version (#6109)', () => {
@@ -139,7 +140,16 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
       await t.update.skipped()
       alive = false
       await resuming
-      expect([t.runs, t.entries()]).toEqual([[], []])
+      expect([t.runs, t.entries(), t.ended]).toEqual([[], [], []])
+    })
+
+    it('one still running past its time is ended with its group, as its own timer would have, and kept as failed', async () => {
+      const t = setup({ versions: ['codex-cli 0.175.0'], started: async () => 'S', now: () => 1_000 + INSTALL_MS })
+      await t.write([running])
+      await t.update.resumed(0)
+      expect(t.ended).toEqual([4321])
+      expect(t.lines).toEqual(['[codex-update] update · resumed · 0.175.0 → 0.175.0 · failed · timeout'])
+      expect(t.entries()).toEqual([{ key: '1:42', version: '0.175.0', path: '/u/bin/codex', real: NPM_REAL, state: 'failed', at: 1_000 + INSTALL_MS }])
     })
   })
 

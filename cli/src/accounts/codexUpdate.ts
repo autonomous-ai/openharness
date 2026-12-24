@@ -68,6 +68,8 @@ export interface UpdateDeps {
     started: (pid: number, pidStart: string) => Promise<void>): Promise<'done' | 'failed' | 'timeout'>
   /** The start time of the process [pid], or null when none runs. */
   started(pid: number): Promise<string | null>
+  /** Ends the process group [pid] leads. */
+  end(pid: number): Promise<void>
   read(): Promise<UpdateEntry[]>
   write(entries: readonly UpdateEntry[]): Promise<void>
   log(line: string): void
@@ -177,7 +179,10 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
         for (const entry of left) {
           const runs = async (): Promise<boolean> => entry.pid !== undefined && await deps.started(entry.pid) === entry.pidStart
           while (await runs() && deps.now() < entry.at + INSTALL_MS) await new Promise((resolve) => { setTimeout(resolve, everyMs).unref?.() })
-          await ended(entry, 'resumed', 'restarted')
+          // Past its time: the timer that would have ended it went with the process that started it.
+          const late = await runs()
+          if (late) await deps.end(entry.pid!)
+          await ended(entry, 'resumed', late ? 'timeout' : 'restarted')
         }
       } catch (error) { log(`[codex-update] update · not resumed · ${errorKind(error)}`) } finally { busy = false }
     },

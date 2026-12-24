@@ -70,6 +70,7 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
       return late ? 'timeout' : code === 0 ? 'done' : 'failed'
     },
     started: (pid) => answerOf('ps', ['-o', 'lstart=', '-p', String(pid)], process.env),
+    async end(pid) { try { process.kill(-pid, 'SIGKILL') } catch { /* gone */ } },
     async read() {
       const read = readState(file, 'cache', (text) => {
         const value: unknown = JSON.parse(text)

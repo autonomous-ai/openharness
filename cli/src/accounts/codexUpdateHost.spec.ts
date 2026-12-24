@@ -73,6 +73,19 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     await vi.waitFor(() => { expect(() => process.kill(left, 0)).toThrow() }, { timeout: 1_000 })
   })
 
+  it('ends a group by its leader\'s pid, as a restart that finds one past its time does', async () => {
+    const child = join(root, 'child.pid')
+    script(join(prefix, 'bin', 'npm'), `sleep 30 & echo $! > '${child}.part' && mv '${child}.part' '${child}'; wait`)
+    const deps = host()
+    let pid = 0
+    const ran = deps.run(join(prefix, 'bin', 'npm'), [], {}, 60_000, async (started) => { pid = started })
+    await vi.waitFor(() => { expect(existsSync(child)).toBe(true) }, { timeout: 3_000 })
+    await deps.end(pid)
+    expect(await ran).toBe('failed')
+    await vi.waitFor(() => { expect(() => process.kill(Number(readFileSync(child, 'utf8')), 0)).toThrow() }, { timeout: 1_000 })
+    await deps.end(pid)
+  })
+
   it('reads a process\'s start time while it runs, and none once it is gone', async () => {
     const deps = host()
     expect(await deps.started(process.pid)).toMatch(/\d\d:\d\d:\d\d/)
