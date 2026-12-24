@@ -417,6 +417,31 @@ void main() {
     });
   });
 
+  // Markdown failed on both (#6174).
+  for (final (what, words, drawn) in [
+    (
+      'a footnote that ends in a list',
+      'Use the flag[^1].\n\n[^1]: Either:\n\n    - one\n    - two',
+      ['Either:', 'one', startsWith('two')],
+    ),
+    (
+      'a link over a row of dashes',
+      '[#12](https://example.com/12) | Open | Notes\n--- | ---',
+      ['#12 | Open | Notes\n--- | ---'],
+    ),
+  ]) {
+    testWidgets('$what is drawn as Markdown', (tester) async {
+      answerReaderInTest = null;
+      final chat = await openChat(tester, events: [answer(words)]);
+      expect(tester.takeException(), isNull);
+      expect(chat.inSight, isNot(contains(words)));
+      for (final line in drawn) {
+        expect(chat.inSight.keys, contains(line));
+      }
+      expect(log.lines, isEmpty);
+    });
+  }
+
   testWidgets('an answer that is fine is drawn as Markdown alone draws it, '
       'and no row more is built', (tester) async {
     Future<List<int>> picture(Finder row) async =>
