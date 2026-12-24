@@ -48,8 +48,10 @@ const harnessCodex = (row: RegisteredSession): boolean => row.engine === 'codex'
 
 type Screen = 'update' | 'other' | 'unread'
 
-export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_READ_MS }: {
+export function createCodexUpdateSkip({ door, follow, log, skipped = () => {}, launchMs = LAUNCH_READ_MS }: {
   door: Pick<CoreDoor, 'look' | 'interrupt'>
+  /** Skip took Codex's own update screen, which only Codex shows, away: the program may be updated behind it (codexUpdate.ts). */
+  skipped?(): void
   /** These agents' questions and turns, and no others, are told from now on. */
   follow(agentIds: readonly string[]): void
   log(line: string): void
@@ -173,6 +175,7 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       unfollow(agentId)
       const result = await door.interrupt(rows.get(agentId)!)
       log(`[codex-update] skip · ${result} · ${launching.size + waiting.length} launches followed`)
+      if (result !== 'rejected') skipped()
       // Read once more a little later: still at the screen, Codex did not take it.
       if (rows.has(agentId)) later(agentId, SKIP_CHECK_MS[result], 'key')
     } finally {

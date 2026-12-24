@@ -584,6 +584,21 @@ prints it, and so does `wait` when its time is up. A refusal (`SPAWN_LIMIT`,
 `TURNED_OFF`, `NOT_YOURS`) exits 5, with `code`, `reason` and `next` in its JSON. `harness help agents` prints the
 commands, states, exit codes and rules on one screen, and `harness --help` starts with it when an agent runs it.
 
+## Codex's update screen
+
+A Codex agent that starts or resumes with no task can stop at Codex's own "Update available" screen, which waits for a
+key. Harness answers it with **Skip** (Esc: this launch only), so the agent goes on, on the version it has. Then, on macOS
+and Linux, where that Codex is an npm global install (`<prefix>/lib/node_modules/@openai/codex`), Harness updates it behind
+the agent: the `npm` beside it runs `install -g @openai/codex@latest`, with no shell, its input closed, 5 minutes at most,
+one at a time and once per program and version. The next launch is on the new version. If the version no longer answers
+afterwards, Harness puts back the one it had, once. Each step is a `[codex-update]` line in the daemon's log.
+
+Nothing is updated:
+- on Windows, nor for a Codex installed with Homebrew or any other way: those get Skip alone;
+- where Codex showed no screen: after **Skip until next version**, or with its update check turned off
+  (`check_for_update_on_startup = false` in Codex's `config.toml`). That setting is how to keep Harness from updating Codex;
+- where that npm can't write its folders.
+
 ## Accounts
 
 A person can have several Claude Code and Codex accounts on one computer, 32 of each besides **System default**, the

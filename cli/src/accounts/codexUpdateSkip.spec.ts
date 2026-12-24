@@ -26,7 +26,9 @@ function setup(screens: Record<string, Look[]> = {}, launchMs?: number) {
     interrupt: vi.fn(async (_row: RegisteredSession): Promise<'taken' | 'rejected' | 'possibly'> => 'taken'),
   }
   const followed: string[][] = [], lines: string[] = []
-  const skip = createCodexUpdateSkip({ door, follow: (ids) => { followed.push([...ids]) }, log: (line) => { lines.push(line) }, launchMs })
+  let updates = 0
+  const skip = createCodexUpdateSkip({ door, follow: (ids) => { followed.push([...ids]) }, log: (line) => { lines.push(line) }, launchMs,
+    skipped: () => { updates++ } })
   // Turns of the event loop until no read runs for three in a row: vi.waitFor would move the test's clock on.
   const settled = async () => {
     for (let quiet = 0, turns = 0; quiet < 3; turns++) {
@@ -37,7 +39,7 @@ function setup(screens: Record<string, Look[]> = {}, launchMs?: number) {
   }
   const start = (id: string, over: Partial<RegisteredSession> = {}) => { skip.heard({ kind: 'running', session: row(id, over) }) }
   return {
-    skip, door, followed, lines, shown, settled, start, most: () => most,
+    skip, door, followed, lines, shown, settled, start, most: () => most, updates: () => updates,
     pressed: () => door.interrupt.mock.calls.map(([pressedRow]) => pressedRow.agentId),
   }
 }
@@ -364,5 +366,24 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     await t.settled()
     expect(t.pressed()).toEqual([])
     expect(t.lines).toEqual(['[codex-update] read failed · DAEMON_GONE'])
+  })
+
+  describe('the update behind it (#6109, part 2)', () => {
+    it('is asked for after a key the core took or may have taken, never after one it refused', async () => {
+      for (const [result, n] of [['taken', 1], ['possibly', 1], ['rejected', 0]] as const) {
+        const t = setup({ a1: [UPDATE, UPDATE, IDLE] })
+        t.door.interrupt.mockResolvedValueOnce(result)
+        t.start('a1')
+        await t.settled()
+        expect(t.updates()).toBe(n)
+      }
+    })
+
+    it('is never asked for where Codex showed no screen: Skip until next version, or its check turned off', async () => {
+      const t = setup({ a1: [IDLE] })
+      t.start('a1')
+      await t.settled()
+      expect([t.pressed(), t.updates()]).toEqual([[], 0])
+    })
   })
 })

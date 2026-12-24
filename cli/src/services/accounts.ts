@@ -25,6 +25,8 @@ import { daemonFetch } from '../lib/localTransport.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, homeHeard, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
+import { createCodexUpdate } from '../accounts/codexUpdate.js'
+import { codexUpdateHost } from '../accounts/codexUpdateHost.js'
 import { createCodexUpdateSkip } from '../accounts/codexUpdateSkip.js'
 import { createCoreDoor, type CoreDoor, type UsageAsked } from '../accounts/coreDoor.js'
 import { createEvents } from '../accounts/events.js'
@@ -309,7 +311,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     ended: (agentId) => { updateSkip.ended(agentId) }, rests: () => {}, caughtUp: () => { updateSkip.caughtUp() },
     asked: (agentId) => { updateSkip.asked(agentId) },
   })
-  const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) } })
+  // Behind Skip, the program itself (#6109, part 2): one installer at a time, and one a restart left is picked up.
+  const codexUpdate = createCodexUpdate(codexUpdateHost({ dataDir: core.dataDir, env, log: (line) => { console.log(line) } }))
+  void codexUpdate.resumed()
+  const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) },
+    skipped: () => { void codexUpdate.skipped() } })
   /** The ends of the turns of the agents the automatic setting waits for, on a line of their own. */
   let movesTurns: ReturnType<typeof createTurnWatch> | undefined
   const automatic = createAutomatic({
