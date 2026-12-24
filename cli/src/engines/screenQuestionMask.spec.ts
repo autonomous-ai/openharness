@@ -82,7 +82,7 @@ function answering(engine: Engine, panes: string[], held?: (sessionId: string, v
   const controller = new AskQuestionController({
     getSession: () => current, capture: async () => panes[pane] ?? '', sendKey, sendText, wait: async () => {},
     readQuestion: (_session, capture) => screenFor(engine).inspect(capture).question,
-    questionControlFor: () => ({ apply }), heldRequestId: held,
+    questionControlFor: () => ({ apply }), heldRequestId: held, asking: () => '1|a',
   })
   return { controller, apply, sendKey, sendText, current }
 }
@@ -274,7 +274,7 @@ describe('two tabbed questions that mask to the same words', () => {
     const { controller, apply, sendText, current } = answering('claude', [tabbed(1, KEY), tabbed(2, OTHER_KEY)])
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = () => tabbed(1, KEY)
-    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true,
+    const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true, asking: () => '1|a',
       readPane: (_session, capture) => screenFor('claude').inspect(capture),
       onQuestion: (_session, requestId, shaped) => { announced.push({ requestId, shaped: shaped[0] }) } })
     watcher.start(current.sessionId)

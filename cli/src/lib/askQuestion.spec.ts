@@ -17,7 +17,7 @@ import {
 } from './askQuestion.js'
 import type { RegisteredSession } from './registry.js'
 
-/** The asking every approval here is (#6147): with none known its id is another each time. */
+/** The asking every dialog here is (#6147): with none known its id is another each time. */
 const ASKING = '1766538000000|toolu_1'
 
 // An approval's id is keyed. For the pins below alone it is told as it was before, by a plain hash of its session and
@@ -36,7 +36,9 @@ vi.mock('../engines/kit/requestMark.js', async (original) => {
 // Real `tmux capture-pane` output from Claude Code 2.1.220 dialogs (the single-select one still carries
 // its SGR codes, exactly as captureTmuxPane returns it).
 const fixture = (name: string): string =>
-  readFileSync(join(__dirname, '__fixtures__', `question-${name}.txt`), 'utf8')
+  tabPainted(readFileSync(join(__dirname, '__fixtures__', `question-${name}.txt`), 'utf8'))
+/** Claude Code paints the tab on screen on a background. The capture of two questions kept no colours, so it is painted here. */
+const tabPainted = (pane: string): string => pane.replace('←  ☐ Colors  ☐ Size', '← \u001b[48;5;153m ☐ Colors \u001b[49m ☐ Size')
 
 const asQuestion = (view: ReturnType<typeof parseQuestionPane>): QuestionView => {
   expect(view?.kind).toBe('question')
@@ -435,7 +437,7 @@ describe('positional answers', () => {
     const w = new QuestionWatcher({
       getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as RegisteredSession),
       capture: async () => fixture('single'),
-      hasDevice: () => true,
+      hasDevice: () => true, asking: () => ASKING,
       onQuestion: (_s, requestId) => { announced.push(requestId) },
     })
     await (w as unknown as { tick(id: string): Promise<void> }).tick('s1')
@@ -943,7 +945,7 @@ describe('QuestionWatcher on a permission prompt', () => {
 const FIXTURES = join(__dirname, '__fixtures__')
 // SGR and cursor codes, and OSC 8 hyperlinks (grok) — what a person sees is what is left.
 const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g
-const paneOf = (file: string): string => readFileSync(join(FIXTURES, file), 'utf8').replace(ANSI_RE, '')
+const paneOf = (file: string): string => tabPainted(readFileSync(join(FIXTURES, file), 'utf8').replace(ANSI_RE, ''))
 const engineOf = (file: string): Parameters<typeof parseEngineQuestionPane>[0] => {
   const name = /^(?:permission|question)-([a-z]+)/.exec(file)![1]
   return (['single', 'multi', 'tabs', 'review'].includes(name) ? 'claude' : name) as Parameters<typeof parseEngineQuestionPane>[0]

@@ -1303,7 +1303,7 @@ describe('joinHookQuestion', () => {
     for (const [name, typeRow] of [['question-4opt-2.1.337-60x20', 'Type something.'], ['question-4opt-2.1.339-60x20', 'Type something else']] as const) {
       expect(cut(name)).toMatchObject({ partial: true, rows: [{ number: '2' }, { number: '3' }, { number: '4' }] })
       expect(joinHookQuestion(cut(name), cache(4))).toEqual({ kind: 'question', question: cache(4)[0].question, multi: false,
-        rows: cache(4)[0].options.map((label, i) => option(String(i + 1), label)), typeRow: option('5', typeRow) })
+        rows: cache(4)[0].options.map((label, i) => option(String(i + 1), label)), typeRow: option('5', typeRow), mark: expect.stringMatching(/^[0-9a-f]{8}$/) })
     }
     // Two questions of one call: the cut one's rows fit only its own.
     expect(joinHookQuestion(cut('question-tabs-2.1.339-60x20'), [{ question: 'Which queue?', options: ['NATS', 'Kafka', 'SQS', 'Redis streams'] }, ...cache(4)])?.question)
@@ -1364,6 +1364,7 @@ describe('joinHookQuestion', () => {
 })
 
 describe('a cut Claude Code dialog and its hook question', () => {
+  const ASKING = '1766538000000|toolu_1'
   const session = (engine: RegisteredSession['engine'] = 'claude') => ({ agentId: 'a1', sessionId: 's1', engine, active: true }) as RegisteredSession
   const tick = (w: QuestionWatcher) => (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
   // A watcher whose reads find `views` in turn, then the last one again.
@@ -1371,22 +1372,23 @@ describe('a cut Claude Code dialog and its hook question', () => {
     const readPane = vi.fn(async (): Promise<PaneAsk> => ({ question: views.at(-1)!, dialog: null }))
     for (const view of views) readPane.mockResolvedValueOnce({ question: view, dialog: null })
     const onQuestion = vi.fn()
-    const w = new QuestionWatcher({ getSession: () => session(engine), capture: async () => 'pane', hasDevice: () => true, readPane, onQuestion })
+    const w = new QuestionWatcher({ getSession: () => session(engine), capture: async () => 'pane', hasDevice: () => true, readPane, onQuestion, asking: () => ASKING })
     return { w, onQuestion }
   }
   // A controller whose reads find `views` in turn, then no dialog: the answer went in.
-  const answering = (views: PaneView[], hookQuestions: AskQuestionDeps['hookQuestions'], engine: RegisteredSession['engine'] = 'claude') => {
+  const answering = (views: PaneView[], hookQuestions: AskQuestionDeps['hookQuestions'], engine: RegisteredSession['engine'] = 'claude', held?: QuestionWatcher) => {
     const apply = vi.fn(async (_step: unknown) => true)
     const readQuestion = vi.fn(async (): Promise<PaneView> => null)
     for (const view of views) readQuestion.mockResolvedValueOnce(view)
     const controller = new AskQuestionController({ getSession: () => session(engine), capture: async () => 'pane', readQuestion,
       sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), acquireControl: () => vi.fn(), wait: async () => {},
-      questionControlFor: () => ({ apply }), hookQuestions })
+      questionControlFor: () => ({ apply }), hookQuestions, asking: () => ASKING, heldRequestId: (id, view) => held?.heldRequestId(id, view) })
     return { controller, apply }
   }
   const quiet = () => { vi.spyOn(console, 'warn').mockImplementation(() => {}); return vi.spyOn(console, 'log').mockImplementation(() => {}) }
   const lines = (log: ReturnType<typeof quiet>) => log.mock.calls.map(([line]) => String(line))
-  const ID = questionRequestId('s1', joinHookQuestion(CUT, HOOK)!)
+  // Named by the dialog as the screen has it (#6153).
+  const ID = questionRequestId('s1', CUT, ASKING)
   const ASKED = [{ key: REGION, q: REGION, options: HOOK[0].options, multi: false, canText: true }]
   // The person scrolled: row 2 is in view now, the rows' numbers unchanged.
   const SCROLLED: QuestionView = { ...CUT, rows: [option('2', 'eu-west-1'), ...CUT.rows] }
@@ -1411,7 +1413,7 @@ describe('a cut Claude Code dialog and its hook question', () => {
     expect(onQuestion).toHaveBeenCalledTimes(2)
     expect(onQuestion.mock.calls[1][1]).toBe(ID)
     // An answer to the id announced on the first rows is keyed into the scrolled ones.
-    const { controller, apply } = answering([SCROLLED], () => HOOK)
+    const { controller, apply } = answering([SCROLLED], () => HOOK, 'claude', w)
     expect(await controller.answer({ requestId: ID, sessionId: 's1', answers: { [REGION]: 'us-east-1' } })).toEqual({ ok: true })
     expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('1', 'us-east-1'), enterSubmits: undefined })
   })
@@ -1554,7 +1556,6 @@ describe('a cut Claude Code dialog and its hook question', () => {
     const cut = read(fixture('question-4opt-2.1.337-60x20'))
     const whole = read(fixture('question-4opt-2.1.337-60x27')
       .replace('Which cache should the session store use?', 'Which cache should the session store use for the binder\nand the relay, now and next week?'))
-    const id = questionRequestId('s1', joinHookQuestion(cut, CACHE)!)
     const asked = [{ key: LONG, q: LONG, options: CACHE[0].options, multi: false, canText: true }]
 
     it('is one question under one id, in its hook\'s words, whichever way the pane goes', async () => {
@@ -1564,15 +1565,18 @@ describe('a cut Claude Code dialog and its hook question', () => {
         const { w, onQuestion } = watching(views)
         w.noteHookQuestions('s1', CACHE)
         await tick(w); await tick(w); await tick(w)
-        expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, asked, { permission: false, dialog: LONG })
+        expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', questionRequestId('s1', views[0], ASKING), asked, { permission: false, dialog: LONG })
       }
     })
 
     it('takes the answer to the cut dialog\'s id once the dialog is whole, and the other way', async () => {
       quiet()
-      for (const view of [whole, cut]) {
-        const { controller, apply } = answering([view], () => CACHE)
-        expect(await controller.answer({ requestId: id, sessionId: 's1', answers: { [LONG]: 'Postgres' },
+      for (const [told, view] of [[cut, whole], [whole, cut]]) {
+        const { w, onQuestion } = watching([told])
+        w.noteHookQuestions('s1', CACHE)
+        await tick(w)
+        const { controller, apply } = answering([view], () => CACHE, 'claude', w)
+        expect(await controller.answer({ requestId: onQuestion.mock.calls[0][1], sessionId: 's1', answers: { [LONG]: 'Postgres' },
           expectedQuestions: asked, selectedLabels: { [LONG]: ['Postgres'] } })).toEqual({ ok: true })
         expect(apply).toHaveBeenCalledExactlyOnceWith({ kind: 'select', row: option('2', 'Postgres'), enterSubmits: undefined })
       }
@@ -2091,5 +2095,232 @@ describe('an approval is one asking', () => {
     expect(await answering(null, null)).toMatchObject({ result: { ok: false, error: 'STALE_QUESTION' }, typed: 0 })
     // Another call settled beside the dialog it was told for, still drawn: the watcher holds its id.
     expect(await answering(FIRST, SECOND, questionRequestId('session', approval, FIRST))).toEqual({ result: { ok: true }, typed: 1 })
+  })
+})
+
+// Claude Code's hook tells a question's words once, so a daemon started again has only the screen. The id is made from
+// what the screen shows before and after, and from which asking it is, as an approval's is (#6153).
+describe('a question of Claude Code is one asking (#6153)', () => {
+  const POLL_MS = 1_500
+  const FIRST = '1766538000000|toolu_1', SECOND = '1766538000000|toolu_2'
+  const screen = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
+  const edit = (capture: string, ...edits: Array<[string, string]>) => edits.reduce((text, [from, to]) => {
+    expect(text.split(from).length - 1, from).toBe(1)
+    return text.replace(from, to)
+  }, capture)
+  const inspect = (pane: string) => screenFor('claude').inspect(pane)
+  const read = (pane: string) => inspect(pane).question as QuestionView
+  const CACHE = 'Which cache should the session store use?', LONG = 'Which cache should the session store use for the binder and the relay, now and next week?'
+  const FOUR = ['Redis', 'Postgres', 'In-process', 'Measure first']
+  const LINE = screen('question-4opt-2.1.337-60x27'), CUT_TOP = screen('question-4opt-2.1.337-60x20')
+  const WRAPPED = edit(LINE, [CACHE, 'Which cache should the session store use for the binder\nand the relay, now and next week?'])
+  const MANY = screen('question-multi-2.1.339-60x26')
+  const YES_NO = edit(screen('question-2opt-2.1.337-60x17'), ['mRedis', 'mYes'], [' Postgres\n', ' No\n'])
+  /** The dialog of a call of two, its question on [tab]: the tab on screen is painted on a background. */
+  const tabbed = (tab: 1 | 2, question: string, labels: string[], about = '') => {
+    const on = (text: string) => `\u001b[38;5;16m\u001b[48;5;153m${text}\u001b[39m\u001b[49m`
+    return ['─'.repeat(60), `←  ${tab === 1 ? on(' ☐ Cache ') : ' ☒ Cache '}${tab === 2 ? on(' ☐ Queue ') : ' ☐ Queue '} ✔ Submit  →`, '',
+      ...about ? [about, ''] : [], question, '', ...labels.map((label, i) => `${i ? ' ' : '❯'} ${i + 1}. ${label}`),
+      `  ${labels.length + 1}. Type something.`, '─'.repeat(60), `  ${labels.length + 2}. Chat about this`, '',
+      'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'].join('\n')
+  }
+
+  /** A daemon over [state]'s pane: its watcher, and the answers wired to it as core/questions.ts wires them. */
+  const daemon = (state: { pane: string; asking: string | null }, hooks: Array<{ question: string; options: string[] }> = []) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), apply = vi.fn(async (_step: unknown) => { state.pane = ''; return true })
+    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, asking: () => state.asking,
+      readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
+    const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: async () => {},
+      readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
+      questionControlFor: () => ({ apply }), asking: () => state.asking, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      hookQuestions: (id) => watcher.hookQuestions(id), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
+    const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
+    const answer = async (requestId: string, value: string) => {
+      const typed = apply.mock.calls.length
+      const result = await controller.answer({ sessionId: 'session', requestId, answers: { [onQuestion.mock.lastCall?.[2][0].key ?? 'any']: value } })
+      return { result, typed: apply.mock.calls.length - typed }
+    }
+    if (hooks.length) watcher.noteHookQuestions('session', hooks)
+    watcher.start('session')
+    return { watcher, onQuestion, onQuestionGone, ids, answer, polls: (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count) }
+  }
+  /** The ids a daemon with the hook's words tells, and one started again that has only the screen. */
+  const overRestart = async (before: { pane: string; asking: string | null }, hooks: Array<{ question: string; options: string[] }>, after = before) => {
+    const first = daemon(before, hooks)
+    await first.polls(3)
+    first.watcher.stopAll()
+    const again = daemon(after)
+    await again.polls(3)
+    again.watcher.stopAll()
+    expect([first.ids(), again.ids()].map((ids) => ids.length)).toEqual([1, 1])
+    return { told: first.ids()[0], toldAgain: again.ids()[0], first, again }
+  }
+  const STALE = { result: { ok: false, error: 'STALE_QUESTION' }, typed: 0 }
+
+  it.each<[string, string, { question: string; options: string[] }, string?]>([
+    ['on one line', LINE, { question: CACHE, options: FOUR }],
+    ['wrapped by the pane', WRAPPED, { question: LONG, options: FOUR }],
+    ['with boxes to tick', MANY, { question: 'Which caches should the session store try?', options: FOUR }],
+    ['with a box ticked meanwhile', MANY, { question: 'Which caches should the session store try?', options: FOUR }, edit(MANY, ['2.\u001b[39m [ ] ', '2.\u001b[39m [✔] '])],
+    ['with a row that says yes', YES_NO, { question: CACHE, options: ['Yes', 'No'] }],
+    ['with its last rows under the pane\'s edge', screen('question-2opt-2.1.339-60x13'), { question: CACHE, options: ['Redis', 'Postgres'] }],
+    ['in a call of two', tabbed(1, CACHE, FOUR), { question: CACHE, options: FOUR }],
+  ])('%s, it keeps its id in a daemon started again', async (_name, pane, hook, later = pane) => {
+    const { told, toldAgain, first } = await overRestart({ pane, asking: FIRST }, [hook], { pane: later, asking: FIRST })
+    expect(first.onQuestion.mock.calls[0][2][0]).toMatchObject({ q: hook.question, options: hook.options })
+    expect(toldAgain).toBe(told)
+  })
+
+  it('the second question of a call open at the restart keeps its own id, and an answer to the first types nothing', async () => {
+    const QUEUE = 'Which queue should the jobs use?', two = [{ question: CACHE, options: FOUR }, { question: QUEUE, options: ['NATS', 'Kafka'] }]
+    const state = { pane: tabbed(1, CACHE, FOUR), asking: FIRST }
+    const before = daemon(state, two)
+    await before.polls(2)
+    // Answered in the terminal: the call goes on to its second question, and nothing settled yet.
+    state.pane = tabbed(2, QUEUE, two[1].options)
+    await before.polls(2)
+    before.watcher.stopAll()
+    const [first, second] = before.ids()
+    expect(before.ids()).toHaveLength(2)
+    expect(second).not.toBe(first)
+    const after = daemon(state)
+    await after.polls(2)
+    expect(after.ids()).toEqual([second])
+    expect(await after.answer(first, 'Kafka')).toMatchObject(STALE)
+    expect(await after.answer(second, 'Kafka')).toMatchObject({ result: { ok: true }, typed: 1 })
+    after.watcher.stopAll()
+  })
+
+  it.each([[true], [false]])('two questions of one call that read alike are two, their words told by the hook: %s', async (told) => {
+    const about = (which: string) => `This is about the ${which}, and what it should do from now on.`
+    const alike = (tab: 1 | 2) => tabbed(tab, 'Which one should it use?', ['Redis', 'Postgres'])
+    const hooks = ['cache', 'queue'].map((which) => ({ question: `${about(which)}\nWhich one should it use?`, options: ['Redis', 'Postgres'] }))
+    const state = { pane: alike(1), asking: FIRST }
+    const { watcher, polls, ids, answer } = daemon(state, told ? hooks : [])
+    await polls(2)
+    // Answered in the terminal between two reads, so no read missed it.
+    state.pane = alike(2)
+    expect(await answer(ids()[0], 'Redis')).toMatchObject(STALE)
+    await polls(2)
+    expect(ids()).toHaveLength(2)
+    expect(ids()[1]).not.toBe(ids()[0])
+    expect(await answer(ids()[0], 'Redis')).toMatchObject(STALE)
+    expect(await answer(ids()[1], 'Redis')).toMatchObject({ result: { ok: true }, typed: 1 })
+    watcher.stopAll()
+  })
+
+  it('asked again in the same words while the daemon was down, it is another question', async () => {
+    const { told, toldAgain, again } = await overRestart({ pane: LINE, asking: FIRST }, [{ question: CACHE, options: FOUR }], { pane: LINE, asking: SECOND })
+    expect(toldAgain).not.toBe(told)
+    expect(await again.answer(told, 'Postgres')).toMatchObject(STALE)
+  })
+
+  it.each<[string, (t: ReturnType<typeof daemon>, state: { pane: string }) => Promise<void>]>([
+    ['it was answered from here', async (t) => { t.watcher.noteAnswered('session', t.ids()[0]) }],
+    ['a read missed it', async (t, state) => { state.pane = ''; await t.polls(); state.pane = LINE }],
+  ])('the same words asked again after %s are another question', async (_name, happens) => {
+    const state = { pane: LINE, asking: FIRST }
+    const t = daemon(state, [{ question: CACHE, options: FOUR }])
+    await t.polls(2)
+    await happens(t, state)
+    state.asking = SECOND
+    expect(await t.answer(t.ids()[0], 'Postgres')).toMatchObject(STALE)
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    t.watcher.stopAll()
+  })
+
+  it('answered from here and still drawn, its call not settled yet, it does not ring again, and the call\'s next question does', async () => {
+    const state = { pane: tabbed(1, CACHE, FOUR), asking: FIRST }
+    const t = daemon(state, [{ question: CACHE, options: FOUR }, { question: 'Which queue should the jobs use?', options: FOUR }])
+    await t.polls(2)
+    t.watcher.noteAnswered('session', t.ids()[0])
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    state.pane = tabbed(2, 'Which queue should the jobs use?', FOUR)
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    t.watcher.stopAll()
+  })
+
+  it('on a pane resized over the restart it is told again, and the old answer types nothing', async () => {
+    const wider = edit(LINE, [CACHE, 'Which cache should the session store use for the binder and the\nrelay, now and next week?'])
+    const { told, toldAgain, again } = await overRestart({ pane: WRAPPED, asking: FIRST }, [{ question: LONG, options: FOUR }], { pane: wider, asking: FIRST })
+    expect(toldAgain).not.toBe(told)
+    expect(await again.answer(told, 'Postgres')).toMatchObject(STALE)
+  })
+
+  it('in doubt it is told again after a restart, and once while it is drawn, through a read that misses it too', async () => {
+    const hooks = [{ question: CACHE, options: FOUR }]
+    const { told, toldAgain } = await overRestart({ pane: LINE, asking: null }, hooks)
+    expect(toldAgain).not.toBe(told)
+    const state = { pane: LINE, asking: null }
+    const t = daemon(state, hooks)
+    await t.polls(3)
+    state.pane = ''
+    await t.polls()
+    state.pane = LINE
+    await t.polls(2)
+    expect(new Set(t.ids()).size).toBe(1)
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
+  // Its tabs are over the pane's top, so the screen says the call has more than one question and not which this is.
+  it('one of a call of several whose tabs the pane cut is in doubt', async () => {
+    const TABS_CUT = screen('question-tabs-2.1.339-60x24')
+    const { told, toldAgain } = await overRestart({ pane: TABS_CUT, asking: FIRST }, [{ question: CACHE, options: FOUR }])
+    expect(toldAgain).not.toBe(told)
+    // The next of the call may ask in the same last line and labels: only what else it says tells it apart.
+    const state = { pane: TABS_CUT, asking: FIRST }
+    const t = daemon(state)
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    state.pane = edit(TABS_CUT, ['Leave the cache as it is and measure first.', 'Leave the queue as it is and measure first.'])
+    expect(await t.answer(t.ids()[0], 'Redis')).toMatchObject(STALE)
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(2)
+    t.watcher.stopAll()
+  })
+
+  it('told by its hook\'s words, a pane that cuts it, grows and cuts it again tells it once', async () => {
+    const state = { pane: CUT_TOP, asking: FIRST }
+    const t = daemon(state, [{ question: LONG, options: FOUR }])
+    for (const pane of [CUT_TOP, WRAPPED, CUT_TOP]) { state.pane = pane; await t.polls(2) }
+    expect(t.ids()).toHaveLength(1)
+    state.pane = WRAPPED
+    expect(await t.answer(t.ids()[0], 'Postgres')).toMatchObject({ result: { ok: true }, typed: 1 })
+    t.watcher.stopAll()
+  })
+
+  it('tells no client the mark or the place its id rests on', async () => {
+    const t = daemon({ pane: tabbed(2, CACHE, FOUR), asking: FIRST })
+    await t.polls()
+    expect(t.onQuestion.mock.calls[0]).toEqual(['session', expect.any(String),
+      [{ key: CACHE, q: CACHE, options: FOUR, multi: false, canText: true }], { permission: false, dialog: expect.any(String) }])
+    t.watcher.stopAll()
+  })
+
+  // No record says which asking they are, so their words name them and a restart tells nothing twice.
+  it('Claude Code\'s own menu keeps its id by its words over a restart, though its turn is over', async () => {
+    const { told, toldAgain } = await overRestart({ pane: screen('usage-limit-menu-2.1.346-60x20'), asking: null }, [])
+    expect(toldAgain).toBe(told)
+  })
+
+  it('another engine\'s question keeps its id by its words', () => {
+    const asked = parseEngineQuestionPane('opencode', readFileSync(new URL('./__fixtures__/question-opencode.txt', import.meta.url), 'utf8')) as QuestionView
+    expect(asked.question).toBeTruthy()
+    expect(questionRequestId('s1', asked, FIRST)).toBe(questionRequestId('s1', asked))
+  })
+
+  it('its id rests on its place in its call, and is new every time where that is not known', () => {
+    const id = (place: number | null | undefined, asking = FIRST) => questionRequestId('s1', { ...read(LINE), place }, asking)
+    expect(new Set([id(0), id(0), id(1), id(2), id(2), id(2, SECOND)]).size).toBe(4)
+    expect(id(null)).not.toBe(id(null))
   })
 })

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { shortPane } from '../../testing/shortPane.js'
 import { screen } from './screen.js'
@@ -59,4 +59,49 @@ describe('Claude Code 2.1.339 question dialogs', () => {
       if (count !== null) expect(view?.rows).toHaveLength(count)
       expect(view?.typeRow?.label).toBe('Type something else')
     })
+})
+
+// Its id rests on which asking it is, and on its place in its call (#6153): with its tabs cut off, only the footer says
+// whether the call has another question.
+describe('what names a question of Claude Code', () => {
+  const MARK = /^[0-9a-f]{8}$/
+  const named = (view: ReturnType<typeof viewOf>) => [view?.mark, view?.place]
+  // `huge` shows none of its rows, and `typed` has words in its Type something row.
+  const fixtures = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter((name) => /^question-(?!huge|typed)/.test(name))
+
+  it.each(fixtures.filter((name) => !name.startsWith('question-tabs')))('%s: a call of one question', (name) => {
+    expect(named(viewOf(own(name)))).toEqual([expect.stringMatching(MARK), 0])
+  })
+
+  it.each(fixtures.filter((name) => name.startsWith('question-tabs')))('%s: one of several, which one not on screen', (name) => {
+    expect(named(viewOf(own(name)))).toEqual([expect.stringMatching(MARK), null])
+  })
+
+  it.each([['question-single.txt', 0], ['question-multi.txt', 0]])('%s: a call of one question, its tab on screen', (name, place) => {
+    expect(viewOf(screen.inspect(lib(name)))?.place).toBe(place)
+  })
+
+  it('reads the tab on screen, answered or not, and never says it to be the only question', () => {
+    const on = (text: string) => `\u001b[48;5;153m${text}\u001b[49m`
+    const bar = (tabs: string) => viewOf(screen.inspect(lib('question-tabs.txt').replace('←  ☐ Colors  ☐ Size', `← ${tabs}`)))?.place
+    expect(bar(`${on(' ☐ Colors ')} ☐ Size`)).toBe(1)
+    expect(bar(` ☒ Colors ${on(' ☐ Size ')}`)).toBe(2)
+    expect(bar(`${on(' ☒ Colors ')} ☐ Size`)).toBe(1)
+    expect(bar(' ☐ Colors  ☐ Size')).toBeNull()
+  })
+
+  it('names nothing for a menu of its own or a screen it walks', () => {
+    for (const name of ['usage-limit-menu-2.1.346-60x20.txt', 'cloud-launch-question-2.1.351-from-source.txt']) {
+      const view = viewOf(own(name))
+      expect(view?.rows.length).toBeGreaterThan(1)
+      expect(named(view)).toEqual([undefined, undefined])
+    }
+  })
+
+  it('a mark is its words\': the same with a box ticked, another when a word is', () => {
+    const many = readFileSync(new URL('./__fixtures__/question-multi-2.1.339-60x26.txt', import.meta.url), 'utf8')
+    const mark = (capture: string) => viewOf(screen.inspect(capture))?.mark
+    expect(mark(many.replace(/\[ \]/, '[✔]'))).toBe(mark(many))
+    expect(mark(many.replace('Postgres', 'SQLite'))).not.toBe(mark(many))
+  })
 })

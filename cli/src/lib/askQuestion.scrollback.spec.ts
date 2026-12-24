@@ -65,9 +65,9 @@ describe.each([
     const capture = vi.fn().mockResolvedValueOnce(dialog).mockResolvedValue(answered)
     const sendKey = vi.fn().mockResolvedValue(true)
     const sendText = vi.fn().mockResolvedValue(true)
-    const controller = new AskQuestionController({ getSession: () => session, capture, sendKey, sendText, wait: async () => {} })
+    const controller = new AskQuestionController({ getSession: () => session, capture, sendKey, sendText, wait: async () => {}, asking: () => '1|a' })
     const view = parseEngineQuestionPane(engine, dialog) as QuestionView
-    const payload = { agentId: 'a1', requestId: questionRequestId('s1', view), answers: { [view.question]: view.rows[0].label } }
+    const payload = { agentId: 'a1', requestId: questionRequestId('s1', view, '1|a'), answers: { [view.question]: view.rows[0].label } }
     expect(await controller.answer(payload)).toEqual({ ok: true })
     const count = sendKey.mock.calls.length
     expect(count).toBeGreaterThan(0)
