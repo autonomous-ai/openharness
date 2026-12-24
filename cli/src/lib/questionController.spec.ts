@@ -357,7 +357,7 @@ describe('a hook said a dialog is coming', () => {
     const state = { device: true }
     const capture = vi.fn(async (): Promise<string | null> => 'pane')
     const readPane = vi.fn(async (): Promise<PaneAsk> => ({ question: pane, dialog: null }))
-    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => state.device,
+    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => state.device, asking: () => '1|a',
       readPane, onQuestion, onQuestionGone, onClear })
     watcher.start(current.sessionId)
     return { watcher, capture, readPane, onQuestion, onQuestionGone, onClear, state, id: current.sessionId }
@@ -437,7 +437,7 @@ describe('the watch after a turn ends, and from an attach', () => {
     const current = row(), onQuestion = vi.fn(), onQuestionGone = vi.fn(), onDialog = vi.fn()
     const pane: PaneState = { view: null, dialog: null }, state = { device: true }
     const capture = vi.fn(async (): Promise<string | null> => 'pane')
-    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => state.device,
+    const watcher = new QuestionWatcher({ getSession: () => current, capture, hasDevice: () => state.device, asking: () => '1|a',
       readPane: async () => ({ question: pane.view, dialog: pane.dialog }), onQuestion, onQuestionGone, onDialog })
     // What a minute more of the clock reads: nothing, once the watch has stopped.
     const readsIn = async (ms: number) => { const before = capture.mock.calls.length; await vi.advanceTimersByTimeAsync(ms); return capture.mock.calls.length - before }
@@ -1483,7 +1483,7 @@ describe('a cut Claude Code dialog and its hook question', () => {
 describe('a dialog that counts down to an automatic block (#5599)', () => {
   const read = (name: string) => parseEngineQuestionPane('claude', readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')) as QuestionView
   const wide = read('autoblock-2.1.347-100x30'), ticked = read('autoblock-ticked-2.1.347-100x30'), narrow = read('autoblock-2.1.347-60x30')
-  const id = (view: QuestionView) => questionRequestId('s1', view)
+  const id = (view: QuestionView) => questionRequestId('s1', view, '1|a')
   const COMMAND = ' rm -rf "$X"/*\n'
   const edited = (view: QuestionView, from: string | RegExp, to: string): QuestionView => {
     const dialog = view.dialog!.replace(from, to)
@@ -1637,12 +1637,13 @@ describe('an approval is one asking', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const state: { asking: string | null | undefined; view: PaneView } = { asking: first, view: approval }
     const onQuestion = vi.fn(), onQuestionGone = vi.fn(), asking = vi.fn(() => state.asking)
-    const watcher = new QuestionWatcher({ getSession: row, capture: async () => 'pane', hasDevice: () => true, asking,
+    const capture = vi.fn(async (): Promise<string | null> => 'pane')
+    const watcher = new QuestionWatcher({ getSession: row, capture, hasDevice: () => true, asking,
       readPane: async () => ({ question: state.view, dialog: null }), onQuestion, onQuestionGone })
     const polls = (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count)
     const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
     watcher.start('session')
-    return { watcher, state, asking, onQuestionGone, polls, ids }
+    return { watcher, state, capture, asking, onQuestionGone, polls, ids }
   }
 
   describe('its id', () => {
@@ -1729,6 +1730,22 @@ describe('an approval is one asking', () => {
     t.state.asking = SECOND
     await t.polls(3)
     expect(t.ids()).toEqual([first, second])
+    t.watcher.stopAll()
+  })
+
+  it('a read begun before the answer went in says nothing once it did', async () => {
+    const t = watching(null)
+    await t.polls()
+    const late = deferred<string | null>()
+    t.capture.mockImplementationOnce(() => late.promise)
+    await t.polls()
+    t.watcher.noteAnswered('session', t.ids()[0])
+    late.resolve('pane')
+    await vi.advanceTimersByTimeAsync(0)
+    t.state.view = null
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(1)
+    expect(t.onQuestionGone).toHaveBeenCalledExactlyOnceWith('session', t.ids()[0])
     t.watcher.stopAll()
   })
 

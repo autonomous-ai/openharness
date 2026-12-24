@@ -13,6 +13,8 @@ const PROMPT = {
   codex: readFileSync(new URL('../engines/codex/__fixtures__/approval-command-ordinary-0.180.0-100x30.txt', import.meta.url), 'utf8'),
 }
 type Engine = keyof typeof PROMPT
+/** The asking every approval here is (#6147): with none known its id is another each time. */
+const ASKING = '1766538000000|toolu_1'
 /** [engine]'s prompt for [command]: its row, plain, as Codex colours its words one by one. */
 const running = (engine: Engine, command: string) => PROMPT[engine].split('\n').map((line) => {
   const row = stripAnsi(line).trimEnd()
@@ -24,11 +26,11 @@ async function pressed(engine: Engine, asked: string, shown: string, withId: boo
   const keys: string[] = [], view = viewOf(engine, asked)
   const row = view.rows.find((found) => found.label.startsWith(label))!
   const controller = new AskQuestionController({
-    getSession: () => ({ sessionId: 's1', agentId: 'a1', engine, active: true }) as RegisteredSession,
+    getSession: () => ({ sessionId: 's1', agentId: 'a1', engine, active: true }) as RegisteredSession, asking: () => ASKING,
     capture: async () => keys.length ? '' : running(engine, shown), sendText: async () => true,
     sendKey: async (_pane, key) => { keys.push(key); return true }, wait: async () => {},
   })
-  await controller.answer({ sessionId: 's1', ...(withId ? { requestId: questionRequestId('s1', view) } : {}), answers: { [view.question]: row.label } })
+  await controller.answer({ sessionId: 's1', ...(withId ? { requestId: questionRequestId('s1', view, ASKING) } : {}), answers: { [view.question]: row.label } })
   return keys.length > 0
 }
 const key = (letter: string) => `sk-ant-api03-${letter.repeat(93)}`
@@ -80,7 +82,7 @@ const tool = (engine: Engine, args: string[]) => {
   const [screen, at, indent] = TOOL[engine]
   return screen.split('\n').flatMap((line) => at.test(stripAnsi(line).trimEnd()) ? args.map((arg) => `${indent}${arg}`) : [line]).join('\n')
 }
-const idOf = (engine: Engine, screen: string) => questionRequestId('s1', parseEngineQuestionPane(engine, screen) as QuestionView)
+const idOf = (engine: Engine, screen: string) => questionRequestId('s1', parseEngineQuestionPane(engine, screen) as QuestionView, ASKING)
 
 describe.each(['claude', 'codex'] as const)('a tool\'s prompt of %s', (engine) => {
   const many = Array.from({ length: 16 }, (_, i) => `arg${i}: ${i}`)
@@ -123,7 +125,7 @@ it('an approval of any other engine is told by what is masked in it, a choice to
     const [one, other] = ['A', 'B'].map((letter) => maskPaneView(view(letter, where), '', null) as QuestionView)
     expect([one.question, one.rows]).toEqual([other.question, other.rows])
     expect(JSON.stringify(one)).not.toContain(key('A'))
-    expect(questionRequestId('s1', one)).not.toBe(questionRequestId('s1', other))
+    expect(questionRequestId('s1', one, ASKING)).not.toBe(questionRequestId('s1', other, ASKING))
   }
 })
 

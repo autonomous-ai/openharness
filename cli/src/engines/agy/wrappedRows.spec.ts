@@ -502,7 +502,7 @@ it('a "lines hidden" row that wraps is still one', () => {
 })
 
 describe('the id of a request', () => {
-  const id = (drawn: string[]) => questionRequestId('s1', asked(withRows(COMMAND, drawn)))
+  const id = (drawn: string[]) => questionRequestId('s1', asked(withRows(COMMAND, drawn)), '1|a')
   const key = (letter: string) => `sk-ant-api03-${`${letter}B3dE6gH9k`.repeat(3)}`
   it('is each command\'s own, also when they differ only in what is not shown', () => {
     expect(asked(withRows(COMMAND, [`   curl ${key('x')}`])).question).toBe(asked(withRows(COMMAND, [`   curl ${key('y')}`])).question)
