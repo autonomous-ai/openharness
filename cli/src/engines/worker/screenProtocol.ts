@@ -16,7 +16,7 @@ export const SCREEN_REPLY_BYTES = 1024 * 1024
 const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_open', 'transcript_open',
   'search_open', 'trust_open', 'update_prompt_open', 'model_prompt_open', 'sign_in_open', 'popup_open',
   'prompt_hidden', 'screen_unreadable', 'account_open', 'bypass_open', 'api_key_open', 'org_settings_open',
-  'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open',
+  'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open', 'scrolled_open',
   // Codex's own screens that wait on the person (#5623).
   'daemon_open', 'sandbox_open', 'verify_open',
   // Codex's safety stops (#5653).
@@ -24,7 +24,7 @@ const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_o
   // Codex's refusals of the conversation it was asked to open (#5900).
   'open_elsewhere_open', 'other_account_open']
 const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'api_key', 'org_settings', 'held_message',
-  'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer',
+  'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer', 'scrolled',
   // Codex's own screens that wait on the person (#5623).
   'daemon', 'sandbox', 'verify',
   // Codex's safety stops (#5653).

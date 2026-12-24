@@ -51,6 +51,38 @@ const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold)
   })
 }
 
+// Claude Code's own view scrolled up over its permission or question (2.1.358, #6144): the dialog is below the edge, and its
+// last row says it waits, in Claude Code's own colours over that row's middle. A wheel in the pane, the dial's stroke, the
+// phone's or the Desktop's scroll do it. Read as a dialog of its own, it rings Needs you and holds every message; back at the
+// bottom, the permission or question is read again as itself.
+describe('Claude Code\'s view scrolled up over its dialog', () => {
+  const SCROLLED = ['permission-up-2.1.358-80x24', 'permission-up-2.1.358-100x30', 'permission-up-2.1.358-43x40',
+    'permission-pageup-2.1.358-100x30', 'permission-pageup-2.1.358-43x40', 'permission-pageup-first-2.1.358-80x24',
+    'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24']
+  const scrolled = (name: string) => own(`scrolled-${name}.txt`)
+
+  it.each(SCROLLED)('reads scrolled-%s as the scrolled dialog, held, and no question', (name) => {
+    expectWaiting(scrolled(name), 'scrolled', 'scrolled_open')
+  })
+
+  it.each([
+    ['permission-bottom-2.1.358-80x24', 'permission_open'], ['permission-bottom-2.1.358-100x30', 'permission_open'],
+    ['question-bottom-2.1.358-80x24', 'question_open'], ['question-bottom-2.1.358-100x30', 'question_open'],
+  ] as const)('reads scrolled-%s, back at the bottom, as its own %s', (name, hold) => {
+    expect(screen.inspect(scrolled(name))).toMatchObject({ dialog: null, messageHold: hold })
+  })
+
+  // Only Claude Code's own row says it: the same words the agent wrote, without its colours or not on the last row, are
+  // the conversation's.
+  it.each([
+    ['without its colours', (rows: string[]) => rows.map(plain)],
+    ['above the last row', (rows: string[]) => [...rows.filter(Boolean), '  and a row of the conversation under them']],
+  ])('reads the words %s as no dialog', (_how, change) => {
+    const rows = change(scrolled('permission-up-2.1.358-80x24').split('\n'))
+    expect(screen.inspect(rows.join('\n'))).toMatchObject({ dialog: null, messageHold: 'prompt_hidden' })
+  })
+})
+
 describe('the screens Claude Code waits on the person at', () => {
   it('reads every capture of these screens here', () => {
     expect(SCREENS.map(([file]) => file).sort())

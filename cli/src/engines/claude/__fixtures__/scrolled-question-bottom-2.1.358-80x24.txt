@@ -1,0 +1,24 @@
+
+[38;5;231m⏺[39m I will run the link check.
+                              
+  [38;5;248mDid not run [1m1[0m[38;5;248m call[39m                                                            
+[38;5;248m  ⎿  $ node scripts/check-links.mjs --write report.txt[39m                          
+[38;5;248m  ⎿  Interrupted · What should Claude do instead?[39m                               
+                      
+[38;5;248m[48;5;236m❯ [38;5;231mPlan a blog[39m                                                                   
+[49m                      
+[38;5;231m⏺[39m One thing first.
+
+────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mPosts                                                                   
+                    
+  Where should the blog keep its posts?               
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mMarkdown files
+[39m       [38;5;248mKept in the repository, changed with a pull request[39m                      
+    [38;5;248m2.[39m A database                                                               
+       [38;5;248mChanged in the browser, needs a server[39m                                 
+    [38;5;248m3.[39m A hosted service
+       [38;5;248mNothing to run, costs money each month[39m                                   
+    [38;5;248m4. Type something else
+
+[39m  [38;5;248m↑/↓ to navigate · enter to select · esc to cancel[39m       

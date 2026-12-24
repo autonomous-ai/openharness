@@ -370,6 +370,8 @@ describe('what the person is told', () => {
       ['credits_open', 'Claude Code is asking whether to use usage credits. Answer it in its terminal, then send the message again.'],
       ['auto_mode_open', 'Claude Code is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.'],
       ['renderer_open', 'Claude Code is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.'],
+      // Its view scrolled up over its permission or question (#6144).
+      ['scrolled_open', 'Claude Code is waiting for your answer below its scrolled view. Scroll down in its terminal and answer it, then send the message again.'],
     ]
     for (const [hold, text] of texts) {
       expect(isMessageHold(hold), hold).toBe(true)

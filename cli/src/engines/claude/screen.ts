@@ -291,7 +291,19 @@ export const screen: EngineScreen = {
   },
 }
 
+/**
+ * Claude Code's view scrolled up over its permission or question (2.1.358, #6144), the dialog below the edge: its last row
+ * says it waits, in its own white on grey, drawn over that row's middle. `(click) ↓` once it has seen the mouse, else the
+ * key that scrolls (`fn+↓` on a Mac). By the colours and the last row only: the agent's words never carry them.
+ */
+const SCROLLED_AWAY = /\u001b\[38;5;231m\u001b\[48;5;236m Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) /
+function scrolledAway(capture: string): boolean {
+  const rows = capture.replace(/\n+$/, '').split('\n')
+  return SCROLLED_AWAY.test(rows.at(-1) ?? '')
+}
+
 function takeover(capture: string): PaneTakeover | null {
+  if (scrolledAway(capture)) return 'scrolled'
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
   // Below the prompt box's bottom rule, as kit/pane.ts reads Claude Code's other dialogs: with the box not found, under a
