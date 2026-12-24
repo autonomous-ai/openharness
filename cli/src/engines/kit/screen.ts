@@ -115,7 +115,8 @@ export function teamHold(engine: AgentEngine, capture: string, pane: PaneInspect
   // Past a dialog and a draft, a pane not idle shows no prompt to type into.
   if (!pane.idle) return 'team_waiting_idle'
   const lines = capture.split('\n').map(stripVTControlCharacters)
-  const tail = lines.slice(-15).join('\n')
+  // The rows drawn last, not the pane's last: in a tall window they are blank, and Claude Code's limit wait was missed (#6069).
+  const tail = lastDrawn(lines, 15).join('\n')
   if (!allowBusy && ESC_TO_INTERRUPT.test(tail)) return 'team_waiting_idle'
   // Claude Code's wait for a limit's reset holds a teammate's message, though its engine takes typing at work: typed there,
   // the message would end that wait and run on the limited account. A hold of its own, as no turn runs: read as

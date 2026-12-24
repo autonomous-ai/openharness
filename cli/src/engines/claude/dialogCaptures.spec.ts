@@ -1248,6 +1248,14 @@ describe('Claude Code\'s own wait for a limit\'s reset', () => {
     }
   })
 
+  // In a window 200 rows tall Claude Code draws from the top, as in the 24-row pane, and the rest stays blank: counted from
+  // the pane's bottom row, the hold read 15 blank rows, missed the wait, and a teammate's message was typed into it (#6069).
+  it('holds a teammate\'s message in a tall window too', () => {
+    const tall = `${WAIT_354.replace(/\n+$/, '')}${'\n'.repeat(200 - WAIT_354.replace(/\n+$/, '').split('\n').length)}`
+    expect(tall.split('\n')).toHaveLength(200)
+    expect(screen.inspect(tall).teamHold).toBe('team_waiting_limit')
+  })
+
   it('leaves a real dialog\'s `Esc to cancel` the person\'s, holding as before', () => {
     expect(screen.inspect(own('question-2opt-2.1.339-60x13.txt')).teamHold).toBe('team_waiting_user')
   })

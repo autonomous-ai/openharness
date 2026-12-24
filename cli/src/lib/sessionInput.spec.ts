@@ -3830,21 +3830,25 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.commands).toEqual([])
     })
 
-    // #6057's line, said at the Stop only where the person's own message is known to be among what Ctrl-C put back: the
-    // one awaiting its turn, its Enter in and its turn not recorded. A teammate's is put back for them, and said at the
-    // person's next message.
-    it.each([['the person\'s', undefined, 1], ['a teammate\'s', 'team:1', 0]] as const)(
-      'says the message waits in the box when %s awaits its turn under the Ctrl-C', async (_whose, deliveryId, told) => {
-        const t = reading((_ms, keys) => keys.includes('C-c') ? screen('words-in-box-interrupted') : screen('message-waiting'),
-          deliveryId ? { beforeTeamWrite: async () => null, injectTeam: async (_id, text) => { t.typed.push(text); return true } } : {})
-        t.controller.submit('s1', 'later 1', deliveryId)
+    // #6057's line, said at the Stop only where the person's own message is known to be among what Ctrl-C put back: one
+    // typed since the turn began, its Enter in and no turn of it recorded. A teammate's is put back for them, and said at
+    // the person's next message.
+    it.each([
+      ['the person\'s', [undefined], 1], ['a teammate\'s', ['team:1'], 0],
+      ['the person\'s, a teammate\'s after it', [undefined, 'team:1'], 1], ['a teammate\'s, the person\'s after it', ['team:1', undefined], 1],
+    ] as const)('says the message waits in the box when %s waits under the Ctrl-C', async (_whose, from, told) => {
+      const t = reading((_ms, keys) => keys.includes('C-c') ? screen('words-in-box-interrupted') : screen('message-waiting'),
+        { beforeTeamWrite: async () => null, injectTeam: async (_id, text) => { t.typed.push(text); return true } })
+      for (const [i, deliveryId] of from.entries()) {
+        t.controller.submit('s1', `later ${i + 1}`, deliveryId)
         await vi.advanceTimersByTimeAsync(1_000)
-        expect(t.controller.awaitingConfirmation('s1')).toBe(true)
-        expect(await settle(t.controller.cancel('s1'))).toBe(true)
-        expect(t.keys).toEqual(['C-c'])
-        expect(t.onError.mock.calls.filter(([, text]) => text === messageStillWaitsText('codex'))).toHaveLength(told)
-        t.controller.forget('s1')
-      })
+      }
+      expect(t.typed).toEqual(from.map((_, i) => `later ${i + 1}`))
+      expect(await settle(t.controller.cancel('s1'))).toBe(true)
+      expect(t.keys).toEqual(['C-c'])
+      expect(t.onError.mock.calls.filter(([, text]) => text === messageStillWaitsText('codex'))).toHaveLength(told)
+      t.controller.forget('s1')
+    })
 
     afterEach(() => vi.useRealTimers())
     // A pane read as the app reads it now, on the test's clock: [shown] gives the screen for the time since the test began.

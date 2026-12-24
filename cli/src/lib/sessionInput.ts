@@ -1546,6 +1546,13 @@ export class SessionInputController {
     } finally { release() }
   }
 
+  /** Whether a message of the person's, not a teammate's, was typed since the turn began and no turn of it is recorded: the
+   *  one awaiting its turn, or one taken from the box ([InputState.ahead]) whose words are none of [InputState.teamUnread]. */
+  private personsAhead(state: InputState): boolean {
+    const team = new Set(state.teamUnread.map((text) => fingerprint(text)))
+    return (state.awaitingFingerprint !== null && !fromTeammate(state.deliveryId)) || state.ahead.some((typed) => !team.has(typed))
+  }
+
   /** What a Stop's key, pressed or not ([keyIn]), did to the attempt under way and to a teammate's words it may have moved. */
   private keyPressed(sessionId: string, state: InputState, attempt: InputState['attempt'], keyIn: boolean): void {
     if (attempt) attempt.stopped = true
@@ -1591,12 +1598,10 @@ export class SessionInputController {
       const after = await this.stopShown(session, stop, holdEnd + STOP_HOLD_SPARE_MS)
       // Ctrl-C put the waiting message back in the box: the person's, which no command is typed behind.
       if (key === stop.key) await this.leftRunning(id, session, stop, before, after, holdEnd)
-      // The person's own among them, as the one awaiting its turn, its Enter in and no turn of it recorded, is theirs: they
-      // are told it waits there (#6057). One a tool call took may have left a teammate's alone there: not known whose,
-      // nothing is said here, and the person's next message is told what holds it.
-      else if (tells && after.pane.draft && state.awaitingFingerprint !== null && !fromTeammate(state.deliveryId)) {
-        this.deps.onError(id, messageStillWaitsText(session.engine))
-      }
+      // The person's own among them, typed since the turn began, its Enter in and no turn of it recorded, is theirs: they are
+      // told it waits there (#6057). One a tool call took may have left a teammate's alone there: not known whose, nothing is
+      // said here, and the person's next message is told what holds it.
+      else if (tells && after.pane.draft && this.personsAhead(state)) this.deps.onError(id, messageStillWaitsText(session.engine))
       return result
     })()
     state.stopping = pressing
