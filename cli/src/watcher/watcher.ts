@@ -602,17 +602,21 @@ export class Watcher extends EventEmitter {
     this.followTimer = null
   }
 
-  /** Looks at the transcripts due before the next tick could come, those due longest first, at most FOLLOW_BATCH, and none
-   *  whose last look is still out: a slow disk or a network folder holds up its own transcripts alone, each asked once
-   *  until it answers. One due a moment later is not left to a wakeup of its own, nor is every one when Node, counting
-   *  whole milliseconds, brings the tick a moment early (macOS bench, 2026-12-24: 146 wakeups a minute for 20 quiet
-   *  files, and 69 for one). */
+  /** Looks at the transcripts due before the next tick could come, and none whose last look is still out: a slow disk or a
+   *  network folder holds up its own transcripts alone, each asked once until it answers. One due a moment later is not
+   *  left to a wakeup of its own, nor is every one when Node, counting whole milliseconds, brings the tick a moment early
+   *  (macOS bench, 2026-12-24: 146 wakeups a minute for 20 quiet files, and 69 for one). Past FOLLOW_BATCH, only those
+   *  due by the time the tick was armed for, longest first: one looked at early would take a due one's place and be
+   *  looked at more often (200 quiet files, each every 860 ms, not every second). */
   private followTick(): void {
     this.followTimer = null
     const now = this.tickedAt = performance.now()
     let due: FileState[] = []
     for (const state of this.files.values()) if (!state.looking && state.due < now + FOLLOW_TICK_MS) due.push(state)
-    if (due.length > FOLLOW_BATCH) due = due.sort((a, b) => a.due - b.due).slice(0, FOLLOW_BATCH)
+    if (due.length > FOLLOW_BATCH) {
+      const by = Math.max(now, this.followAt)
+      due = due.filter((state) => state.due <= by).sort((a, b) => a.due - b.due).slice(0, FOLLOW_BATCH)
+    }
     for (const state of due) void this.lookAt(state)
     this.follow()
   }
