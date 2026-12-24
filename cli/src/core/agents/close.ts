@@ -119,12 +119,15 @@ export function createAgentClosing({
       if (!current()) return unknown
       const reading = await readScreen(s, screen)
       if (!current()) return unknown
-      const activity = inspectCloseActivity(s, reading, sessionTurnState(s.sessionId), openQuestions.has(s.sessionId))
+      const turnOpen = sessionTurnState(s.sessionId)
+      const activity = inspectCloseActivity(s, reading, turnOpen, openQuestions.has(s.sessionId))
       // The dialog's kind, a code and never its words, for `harness show` and `ps` to say needs you (#5479).
       const dialog = activity === 'needs_input' ? reading?.dialog ?? null : null
       const waiting = activity === 'working' && waits(s.sessionId)
+      // With no turn held open the screen alone tells a turn at work, which its count is not said for (backgroundCount).
+      const over = activity === 'idle' || waiting || (turnOpen === false && (activity === 'working' || activity === 'draft'))
       return { activity, dialog, ...dialog && reading?.refusesConversation ? { refusesConversation: true } : {},
-        ...asksOver && (activity === 'idle' || waiting) ? { over: { screen: reading, ...waiting && { waits: true } } } : {} }
+        ...asksOver && over ? { over: { screen: reading, ...waiting && { waits: true } } } : {} }
     },
     current: (s, refusing) => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false)
       && (refusing === true || !openQuestions.has(s.sessionId)),
