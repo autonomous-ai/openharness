@@ -117,9 +117,13 @@ export class RunningSubagents {
     for (const [id, stop] of this.stopped) if (!this.after(stop, at)) this.stopped.delete(id)
   }
 
-  /** A new prompt. A session that sends lists says at its next Stop what runs; in any other a stop that was lost keeps
-   *  the number no longer. */
-  prompt(): void { if (this.listedAt === undefined) this.clear() }
+  /** A new prompt, its hook run at [at]. A session that sends lists says at its next Stop what runs; in any other a stop
+   *  that was lost keeps the number no longer, but one whose own hook ran after the prompt is the new turn's and stays. */
+  prompt(at = Infinity): void {
+    if (this.listedAt !== undefined) return
+    this.count = 0
+    for (const [id, said] of this.running) if (!this.after(said.at, at)) this.running.delete(id)
+  }
 
   clear(): void { this.running.clear(); this.count = 0 }
 

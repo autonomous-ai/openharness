@@ -35,7 +35,7 @@ function setup() {
     prompts: new Map([['a1', 'Fix it'], ['other', 'Keep me']]),
     neverFoldedHistory: new Set(['s1', 'other']),
     replayedFirstTurn: new Set(['s1', 'other']),
-    clearAgyIdleWatch: vi.fn(),
+    clearWaitWatch: vi.fn(),
     cursorDiscovery: { remove: vi.fn() },
     runtimeProfiles: { forget: vi.fn() },
     watcher: { removeSession: vi.fn(async () => {}) },
@@ -61,7 +61,7 @@ function expectLetGo(deps: ForgetDeps, sessionId: string, agentId: string) {
   const shortTurns = deps.shortTurns as ShortTurnGuard
   expect(shortTurns.holding(sessionId)).toBe(0)
   expect(shortTurns.holding('other')).toBeGreaterThan(0)
-  expect(deps.clearAgyIdleWatch).toHaveBeenCalledWith(sessionId)
+  expect(deps.clearWaitWatch).toHaveBeenCalledWith(sessionId)
   expect(deps.cursorDiscovery.remove).toHaveBeenCalledWith(sessionId)
   expect(deps.runtimeProfiles.forget).toHaveBeenCalledWith(sessionId)
   expect(deps.watcher.removeSession).toHaveBeenCalledWith(sessionId)

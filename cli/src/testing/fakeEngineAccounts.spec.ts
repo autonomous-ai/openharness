@@ -506,7 +506,7 @@ describe('the fake engines\' models at a resume', () => {
 
   it('Claude Code: the agent\'s from its transcript and settings, a subagent\'s as asked, as its definition has it, or the agent\'s', async () => {
     const a = home('a', FIRST), b = home('b', SECOND)
-    writeFileSync(join(a, 'settings.json'), JSON.stringify({ model: 'claude-sonnet-5-5', effortLevel: 'low' }))
+    writeFileSync(join(a, 'settings.json'), JSON.stringify({ model: 'claude-sonnet-5-5', modelSettings: { 'claude-sonnet-5-5': { effortLevel: 'low' } } }))
     mkdirSync(join(a, 'agents'))
     writeFileSync(join(a, 'agents', 'scout.md'), '---\nname: scout\ndescription: Looks.\nmodel: haiku\neffort: max\n---\nmodel: not this\n')
     const engine = start('claude', a), id = await engine.session()
@@ -514,12 +514,13 @@ describe('the fake engines\' models at a resume', () => {
     const whole = ['runs claude-sonnet-5-5 · low', 'subagent badger runs opus · low', 'subagent otter runs claude-sonnet-5-5 · low', 'subagent scout runs haiku · max']
     expect((await resumed('claude', a, id)).sort()).toEqual(whole)
 
-    // With the transcript alone, neither the settings nor the subagents are there.
+    // With the transcript alone, neither the settings nor the subagents are there: a home with no saved level runs
+    // medium, as 2.1.357 does (#6038).
     carry(a, b, id)
-    expect((await resumed('claude', b, id)).sort()).toEqual(['runs claude-sonnet-5-5 · high', `subagent badger ${NONE}`, `subagent otter ${NONE}`, `subagent scout ${NONE}`])
+    expect((await resumed('claude', b, id)).sort()).toEqual(['runs claude-sonnet-5-5 · medium', `subagent badger ${NONE}`, `subagent otter ${NONE}`, `subagent scout ${NONE}`])
     cpSync(join(conversations(a), id), join(conversations(b), id), { recursive: true })
     expect((await resumed('claude', b, id)).sort()).toEqual([
-      'runs claude-sonnet-5-5 · high', 'subagent badger runs opus · high', 'subagent otter runs claude-sonnet-5-5 · high', 'subagent scout runs claude-sonnet-5-5 · high'])
+      'runs claude-sonnet-5-5 · medium', 'subagent badger runs opus · medium', 'subagent otter runs claude-sonnet-5-5 · medium', 'subagent scout runs claude-sonnet-5-5 · medium'])
     copyFileSync(join(a, 'settings.json'), join(b, 'settings.json'))
     cpSync(join(a, 'agents'), join(b, 'agents'), { recursive: true })
     expect((await resumed('claude', b, id)).sort()).toEqual(whole)
