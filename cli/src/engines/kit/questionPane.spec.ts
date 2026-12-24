@@ -180,7 +180,7 @@ it('changes no recorded question of any engine but the approval under Codex\'s h
   expect(changed.map(({ id }) => id)).toEqual(['engines/codex/__fixtures__/approval-live-bullet-hollow-0.175.0-178x39.txt'])
 })
 
-/** Claude Code 2.1.357's question dialogs, real captures (engines/claude/__fixtures__/README.md). */
+/** Claude Code's question dialogs since 2.1.339, real captures (engines/claude/__fixtures__/README.md). */
 const ask = (name: string) => readFileSync(new URL(`../claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
 const barOf = (capture: string) => {
   const rows = capture.split('\n')
@@ -199,6 +199,8 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
     ['ask-many-2.1.357-43x24', [], 0],
     ['ask-many-on-submit-2.1.357-43x24', [], 0],
     ['ask-first-2.1.357-80x24', [false, false], 1],
+    ['ask-first-2.1.339-80x24', [false, false], 1],
+    ['ask-first-2.1.339-43x24', [false, false], 1],
     ['ask-second-2.1.357-80x24', [true, false], 2],
     ['ask-second-light-2.1.357-80x24', [true, false], 2],
     ['ask-second-2.1.357-60x24', [true, false], 2],
@@ -214,6 +216,8 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
     ['ask-submit-2.1.357-60x24', [true, true], 'submit'],
     ['ask-submit-2.1.357-43x24', [true, true], 'submit'],
     ['ask-four-submit-2.1.357-43x24', [true, true, true, true], 'submit'],
+    ['ask-submit-2.1.339-80x24', [true, true], 'submit'],
+    ['ask-submit-2.1.339-43x24', [true, true], 'submit'],
   ] as const)('reads %s', (name, answered, open) => {
     expect(barOf(ask(name))).toEqual({ answered, open })
   })
@@ -274,7 +278,7 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
 
 describe('Claude Code\'s Submit tab under its `Ask` line (#6158)', () => {
   it.each(['ask-submit-2.1.357-80x24', 'ask-submit-light-2.1.357-80x24', 'ask-submit-2.1.357-60x24', 'ask-submit-2.1.357-43x24',
-    'ask-four-submit-2.1.357-43x24'])('reads %s as the review', (name) => {
+    'ask-four-submit-2.1.357-43x24', 'ask-submit-2.1.339-80x24', 'ask-submit-2.1.339-43x24'])('reads %s as the review', (name) => {
     expect(read(ask(name))).toEqual({ kind: 'review', submitRow: '1' })
   })
 
