@@ -1677,20 +1677,20 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('a take begun in the terminal is still the ready task as it '
-        'ends here', (tester) async {
+    testWidgets('a take begun in the terminal is what was said as it ends '
+        'here', (tester) async {
       final phone = await open(tester, firstTask: true);
       await phone.showsChat(false);
+      phone.mic.stt.replies.add('add a login page');
       await tester.tap(find.byType(VoiceMicButton));
       await tester.pump();
-      expect(phone.voice.pretending, isTrue);
       phone.drawPrompt(ready);
       await frames(tester);
       await phone.showsChat(true);
       await tester.tap(find.byType(ChatMicButton));
       await frames(tester);
-      expect(phone.mic.recorder.starts, 0);
-      expect(phone.sent, [ready]);
+      expect(phone.mic.recorder.starts, 1);
+      expect(phone.sent, ['add a login page']);
       expect(phone.keysBefore, [cleared]);
       await phone.close();
     });
@@ -1859,12 +1859,22 @@ void main() {
       'a take carried over from another agent goes as it opens: no mic '
       'is here to end it',
       (tester) async {
+        // The microphone question stays open: the take is on its way.
+        const microphone = MethodChannel('com.llfbandit.record/messages');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          microphone,
+          (call) => call.method == 'hasPermission'
+              ? Completer<bool>().future
+              : Future.value(),
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
         final (phone, glass) = await openShared(tester);
         final voice = tester
             .widget<TerminalPage>(find.byType(TerminalPage).hitTestable())
             .voice;
-        await voice.startListening(pretend: () => 'run the tests');
-        expect(voice.status, VoiceInputStatus.listening);
+        unawaited(voice.startListening());
+        expect(voice.status, VoiceInputStatus.starting);
         await glass.openKeyboard();
         expect(voice.isIdle, isTrue);
         await phone.shutDown(tester);

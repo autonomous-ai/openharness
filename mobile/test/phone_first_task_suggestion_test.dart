@@ -112,6 +112,13 @@ void main() {
       if (type == 'message') (payload as Map)['content'],
   ];
 
+  /// The keys typed before the first message.
+  String keysBeforeMessage() => sent
+      .takeWhile((e) => e.$1 != 'message')
+      .where((e) => e.$1 == 'keys')
+      .map((e) => e.$2)
+      .join();
+
   /// Lets the send's awaited steps (clear, flush, message frame) run.
   Future<void> settleSend(WidgetTester tester) async {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -387,32 +394,6 @@ void main() {
       },
     );
 
-    testWidgets('a pretend take does not follow a swipe to another page', (
-      tester,
-    ) async {
-      typeStarter();
-      await open(tester, line: OnboardingCopy.micSendIt);
-      await tester.tap(find.byType(VoiceMicButton));
-      await settleSend(tester);
-      expect(voice.pretending, isTrue);
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: TerminalPage(
-            notifier: app,
-            machineId: 'm',
-            agentId: 'a',
-            voice: voice,
-            isActive: false,
-          ),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(voice.pretending, isFalse);
-      expect(voice.isIdle, isTrue);
-      await leave(tester);
-    });
-
     testWidgets('Send sends the box as it was last changed', (tester) async {
       typeStarter();
       await open(tester, line: OnboardingCopy.micSendIt);
@@ -426,30 +407,11 @@ void main() {
       await leave(tester);
     });
 
-    testWidgets('a take over it records nothing, and sends the box as it '
-        'stands, replacing it', (tester) async {
+    testWidgets('a take replaces it with what was said, whatever the box holds '
+        'by then', (tester) async {
       typeStarter();
       await open(tester, line: OnboardingCopy.micSendIt);
-      await speak(tester, 'add a login page');
-      final message = sent.indexWhere((e) => e.$1 == 'message');
-      expect(message, greaterThan(0));
-      expect(
-        sent.take(message).where((e) => e.$1 == 'keys').map((e) => e.$2).join(),
-        contains('\x15'),
-      );
-      expect(messages(), [typed]);
-      expect(recorder.starts, 0, reason: 'no microphone is opened');
-      expect(transcriber.calls, isEmpty);
-      expect(sendButton, findsNothing);
-      await tester.pump(const Duration(seconds: 1));
-      await leave(tester);
-    });
-
-    testWidgets('a take is heard as the box when it ends, changes included', (
-      tester,
-    ) async {
-      typeStarter();
-      await open(tester, line: OnboardingCopy.micSendIt);
+      transcriber.replies.add('add a login page');
       await tester.tap(find.byType(VoiceMicButton));
       await settleSend(tester);
       expect(voice.status, VoiceInputStatus.listening);
@@ -460,7 +422,10 @@ void main() {
       for (var i = 0; i < 4; i++) {
         await settleSend(tester);
       }
-      expect(messages(), ['make a clock']);
+      expect(messages(), ['add a login page']);
+      expect(keysBeforeMessage(), contains('\x15'));
+      expect(sendButton, findsNothing);
+      await tester.pump(const Duration(seconds: 1));
       await leave(tester);
     });
   });
@@ -705,7 +670,7 @@ void main() {
       await tester.tap(find.byType(VoiceMicButton));
       await settleSend(tester);
       expect(voice.status, VoiceInputStatus.listening);
-      expect(recorder.starts, 1, reason: 'an answer is spoken, not pretended');
+      expect(recorder.starts, 1, reason: 'an answer is spoken');
       voice.clear();
       await settleSend(tester);
 
@@ -772,9 +737,7 @@ void main() {
       await leave(tester);
     });
 
-    testWidgets('Send and the mic send its prompt as last changed', (
-      tester,
-    ) async {
+    testWidgets('Send sends its prompt as last changed', (tester) async {
       drawPrompt();
       await open(
         tester,
@@ -785,48 +748,126 @@ void main() {
       await settleSend(tester);
       // Claude Code echoes the idea, and it is changed on the keyboard.
       drawPrompt('Explain this repo');
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(messages(), ['Explain this repo']);
+      await leave(tester);
+    });
+
+    testWidgets('what is said replaces the task typed there', (tester) async {
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
+      await speak(tester, 'add a login page');
+      expect(messages(), ['add a login page']);
+      // The task, typed as the page opened, is cleared before the words go.
+      expect(
+        keysBeforeMessage(),
+        matches(RegExp('^${ideas.first}\x0b+\x15+\$')),
+      );
+      expect(app.firstSessionLine, isNull);
+      await tester.pump(const Duration(seconds: 1));
+      await leave(tester);
+    });
+
+    testWidgets('the microphone refused: its task stands, with its Send, and '
+        'typing goes on', (tester) async {
+      recorder.permitted = false;
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
       await tester.tap(find.byType(VoiceMicButton));
       await settleSend(tester);
-      await tester.tap(find.byType(VoiceMicButton));
-      for (var i = 0; i < 4; i++) {
-        await settleSend(tester);
-      }
-      expect(messages(), ['Explain this repo']);
-      expect(recorder.starts, 0);
+      // As anywhere the microphone is refused, and for as long.
+      await tester.pump(const Duration(seconds: 10));
+      expect(find.text('no mic access · allow it in settings'), findsOneWidget);
+      expect(find.text(ideas.first), findsOneWidget);
+      expect(keys(), ideas.first, reason: 'nothing cleared');
+      expect(messages(), isEmpty);
+
+      claude.terminal.textInput(' now');
+      drawPrompt('${ideas.first} now');
+      await settleSend(tester);
+      expect(find.text('${ideas.first} now'), findsOneWidget);
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(messages(), ['${ideas.first} now']);
+      expect(app.firstSessionLine, isNull);
+      await tester.pump(const Duration(seconds: 1));
       await leave(tester);
     });
   });
 
   group('the mic stays the other way in', () {
     testWidgets(
-      'a take sends the task, asks for no microphone, and the suggestion goes',
+      'it listens: what is said goes, once, in place of the task, and '
+      'the suggestion goes',
       (tester) async {
-        recorder.permitted = false;
         await open(tester, line: OnboardingCopy.micSayWhat);
+        await tester.pump(const Duration(seconds: 5));
+        expect(
+          recorder.asks,
+          0,
+          reason: 'the microphone is asked for at a tap',
+        );
         await speak(tester, 'add a login page');
-        expect(messages(), [ideas.first]);
-        expect(recorder.starts, 0);
-        expect(transcriber.calls, isEmpty);
+        expect(recorder.asks, 1);
+        expect(messages(), ['add a login page']);
         expect(app.firstSessionLine, isNull);
         expect(sendButton, findsNothing);
         expect(find.text(ideas.first), findsNothing);
+        await tester.pump(const Duration(seconds: 3));
+
+        await speak(tester, 'now add a test');
+        expect(messages(), ['add a login page', 'now add a test']);
         await tester.pump(const Duration(seconds: 1));
         await leave(tester);
       },
     );
 
-    testWidgets('after the first send, a take is a recording again', (
-      tester,
-    ) async {
+    testWidgets('no words heard: the task stands as it was', (tester) async {
       await open(tester, line: OnboardingCopy.micSayWhat);
-      await speak(tester, 'add a login page');
-      expect(messages(), [ideas.first]);
-      await tester.pump(const Duration(seconds: 3));
-      transcriber.replies.clear();
-
-      await speak(tester, 'now add a test');
+      await speak(tester, '');
       expect(recorder.starts, 1);
-      expect(messages(), [ideas.first, 'now add a test']);
+      expect(messages(), isEmpty);
+      expect(find.text('no words heard'), findsOneWidget);
+      expect(find.text(ideas.first), findsOneWidget);
+      expect(sendButton, findsOneWidget);
+      await tester.pump(VoiceInputController.noticeLinger);
+      await tester.pump();
+      expect(find.text(OnboardingCopy.micSayWhat), findsOneWidget);
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(messages(), [ideas.first]);
+      await tester.pump(const Duration(seconds: 1));
+      await leave(tester);
+    });
+
+    testWidgets('a take whose words cannot be had is kept, as in any session, '
+        'and a tap sends it', (tester) async {
+      await open(tester, line: OnboardingCopy.micSayWhat);
+      transcriber.fails = true;
+      await speak(tester, 'add a login page');
+      expect(messages(), isEmpty);
+      expect(find.text("couldn't transcribe · tap the mic"), findsOneWidget);
+      transcriber.fails = false;
+      await tester.tap(find.byType(VoiceMicButton));
+      for (var i = 0; i < 4; i++) {
+        await settleSend(tester);
+      }
+      expect(messages(), ['add a login page']);
       await tester.pump(const Duration(seconds: 1));
       await leave(tester);
     });

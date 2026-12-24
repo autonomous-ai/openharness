@@ -21,14 +21,18 @@ class FakeVoiceRecorder implements VoiceRecorder {
     peak: 9000,
   );
 
+  /// How often the phone's microphone question was asked for.
+  int asks = 0;
   int starts = 0;
   int stops = 0;
   int cancels = 0;
   bool recording = false;
 
   @override
-  Future<bool> allowed() =>
-      pendingPermission?.future ?? Future.value(permitted);
+  Future<bool> allowed() {
+    asks++;
+    return pendingPermission?.future ?? Future.value(permitted);
+  }
 
   void Function(Uint8List pcm)? _onPcm;
   void Function()? _onInterrupted;
