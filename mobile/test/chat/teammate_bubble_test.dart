@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/teammate_message.dart';
 
 import '../phone_edge/edge_fixture.dart';
+import '../support/real_fonts.dart';
 import 'chat_fixture.dart';
 
 /// #6168. A teammate's message in an agent's chat stands on the left, in the bubble's own ground, under its sender's
@@ -54,6 +56,8 @@ void main() {
 
   final asks = <List<String>>[];
   setUp(asks.clear);
+  // Widths as a phone draws them: the test's own font is an em wide a letter.
+  setUpAll(loadRealFonts);
 
   Future<OpenChat> open(
     WidgetTester tester,
@@ -133,14 +137,57 @@ void main() {
         said(mine),
         said(theirs),
       ], knows({'m1aaaaaa': mine, 'm2bbbbbb': theirs}));
-      expect(find.text('Leader01'), findsOneWidget);
-      expect(find.text("Leader01 · Bob's account"), findsOneWidget);
+      // The same name, once with the other account after it.
+      expect(find.text('Leader01'), findsNWidgets(2));
+      expect(find.text("· Bob's account"), findsOneWidget);
       final heard = tester.getSemantics(
         find.widgetWithText(SelectableText, 'Merge it now.'),
       );
       expect(heard.label, "Leader01 · Bob's account");
       expect(heard.value, 'Merge it now.');
       semantics.dispose();
+    },
+  );
+
+  // Builder09, Leader01: the other account's name may be long, as may the text; the name gives way, the account never.
+  testWidgets(
+    'a long name of another account is cut, its account never; a very long account is cut at its end, its start in sight',
+    (tester) async {
+      const theirs =
+          "[m2bbbbbb from Leader01-who-leads-this-tab-and-reviews-every-change-ca61 · Bob's account · Claude Code · studio]\nMerge it now.";
+      const longer =
+          "[m3cccccc from Builder05-9f9f · Account-with-a-name-far-too-long-for-one-line's account · Codex · studio]\nAnd this.";
+      await openChat(
+        tester,
+        events: [said(theirs), said(longer)],
+        phone: smallestPhone,
+        textScale: 3,
+        delivered: (_) async => knows({'m2bbbbbb': theirs, 'm3cccccc': longer}),
+      );
+      final width = tester.getSize(find.byType(Scaffold)).width;
+      RenderParagraph paragraph(Finder of) =>
+          tester.renderObject<RenderParagraph>(of);
+      void wholeInSight(Finder of) {
+        final drawn = tester.getRect(of);
+        expect(drawn.left, greaterThanOrEqualTo(0));
+        expect(drawn.right, lessThanOrEqualTo(width));
+        expect(paragraph(of).didExceedMaxLines, isFalse);
+      }
+
+      final account = find.text("· Bob's account");
+      wholeInSight(account);
+      expect(
+        paragraph(find.textContaining('Leader01-who-leads')).didExceedMaxLines,
+        isTrue,
+      );
+      // Too long by itself: its start stands after the name or under it, its end is cut.
+      final long = find.textContaining('· Account-with-a-name');
+      final drawn = tester.getRect(long);
+      final name = tester.getRect(find.text('Builder05'));
+      expect(drawn.left, greaterThanOrEqualTo(name.left));
+      expect(drawn.top, greaterThanOrEqualTo(name.top));
+      expect(drawn.right, lessThanOrEqualTo(width));
+      expect(paragraph(long).didExceedMaxLines, isTrue);
     },
   );
 
