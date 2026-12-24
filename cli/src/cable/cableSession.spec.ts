@@ -17806,6 +17806,41 @@ describe('a request kept as told goes back with no ring (#6157)', () => {
     } finally { await session.stop() }
   })
 
+  // The core asks its open questions again at each attach: one this dial holds since its greeting is no request of the
+  // last run, and its row, set aside, must not come back opening by itself.
+  it('asked again after its ring was heard in this run, its row that left comes back neither rung nor opening', async () => {
+    const heard: Array<[string, string]> = []
+    const rang = rangFile()
+    rang.knows.mockImplementation((mac, id) => heard.some(([m, i]) => m === mac && i === id))
+    rang.rang.mockImplementation((mac, id) => { heard.push([mac, id]) })
+    let shown = true
+    let newAt: number | undefined
+    const needRows = (): NeedRow[] => shown ? [{
+      id: questionRowId('req-1'), agentId: 'h1', engine: 'claude', text: 'Run printf hi?', at: Date.now(), kind: 'pane', act: '',
+      where: 'Harness', takes: true, newAt: newAt ??= performance.now(),
+    }] : []
+    const { session, port } = await connect(makeHost({ rang, needRows }))
+    const last = () => port.sent.filter((m) => m.t === 'needs').at(-1)!.items as Array<{ id: string; ring?: true; take?: true }>
+    try {
+      await session.question('h1', 'req-1', RANG_ASK)
+      port.say({ ...RANG_ROUND, needs: 'v1' })
+      await vi.waitFor(() => expect(port.types()).toContain('needs'))
+      await given(port)
+      expect(last()).toEqual([expect.objectContaining({ ring: true, take: true })])
+      port.say(PONG)
+      expect(heard).toEqual([[MAC_A, 'req-1']])
+      shown = false
+      await session.syncNeeds()
+      expect(last()).toEqual([])
+      await session.question('h1', 'req-1', RANG_ASK)
+      shown = true
+      await session.syncNeeds()
+      expect(last()).toHaveLength(1)
+      expect(last()[0]).not.toHaveProperty('ring')
+      expect(last()[0]).not.toHaveProperty('take')
+    } finally { await session.stop() }
+  })
+
   it('the card can still be read', async () => {
     const { session, port } = await connect(makeHost({ rang: kept() }))
     try {
