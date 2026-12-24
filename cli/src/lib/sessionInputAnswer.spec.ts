@@ -8,6 +8,7 @@ import { PROCESS_ENGINES } from '../engines/types.js'
 import { submissionPolicy } from '../engines/submissionPolicies.js'
 import { uncapturedScreen } from '../engines/kit/screen.js'
 import { readFileSync } from 'node:fs'
+import type { ScreenReading } from '../engines/facets/screen.js'
 
 // #6176: a message typed into a running turn waits for a turn of its own, and that turn may wait for a question the agent
 // asks. The answer to it goes in once the message's own write is done; nothing more of the message is typed after it.
@@ -323,6 +324,27 @@ describe('an answer goes in whatever message was typed before it', () => {
       release?.()
       r.controller.forget('s1')
     })
+
+    // Whatever the screen holds there takes the box's place, and an Enter would go to it: a question drawn over the message's
+    // words, a menu, a screen of the engine's own.
+    it.each((['claude', 'codex', 'opencode'] as const).flatMap((engine) =>
+      (['draft_open', 'auto_mode_open', 'account_open', 'menu_open', 'scrolled_open', 'popup_open'] as const).map((hold) => [engine, hold] as const)))(
+      '%s: presses no Enter on %s opened while it looks for the agent, and does not call the message taken', async (engine, hold) => {
+        vi.useFakeTimers()
+        let checks = 0, open = false, onIt = 0
+        const r = rig(engine, {
+          capture: async () => claudeBox('look at the logs'),
+          submission: { ...inlineSubmission, read: async () => ({ draft: true, composer: true, box: 'own' as const, nativeDraft: 'pending' as const }) },
+          validateRuntime: async () => { if (++checks >= 2) open = true; return true },
+          readScreen: async () => open ? { ...uncapturedScreen(), messageHold: hold } as ScreenReading : uncapturedScreen(),
+          sendKey: vi.fn(async (_target: string, key: string) => { if (key === 'Enter' && open) onIt++; return true }),
+        })
+        r.send('look at the logs')
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(onIt).toBe(0)
+        expect(r.said).not.toContain('taken')
+        r.controller.forget('s1')
+      })
 
     it.each(['opencode', 'pi'] as const)('%s: looks again when its reader answers nothing once, and is not given up for it', async (engine) => {
       vi.useFakeTimers()
