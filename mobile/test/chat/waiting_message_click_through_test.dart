@@ -6,12 +6,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/core/snapshot_store.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/waiting_messages_store.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
-import 'package:harness_mobile/ws/ws_conn.dart';
 
 import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
