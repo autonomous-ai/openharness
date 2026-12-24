@@ -6,6 +6,7 @@
 // word) settled once on every end, and that no transcript reaches a log.
 import http from 'node:http'
 import net from 'node:net'
+import type { Duplex } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { WebSocket } from 'ws'
@@ -25,9 +26,12 @@ vi.mock('./deepgramWav.js', async (original) => ({ ...await original<typeof impo
 vi.mock('./productUsage.js', () => ({ recordVoiceUsage: m.record }))
 vi.mock('../utils/logger.js', () => ({ logger: { info: m.info, warn: m.warn, error: m.error, debug: vi.fn() } }))
 
-import { createVoiceStreamUpgrade, STREAM_IDLE_MS, type VoiceStreamOptions } from './voiceStreamWs.js'
+import { createVoiceStreamUpgrade, STREAM_IDLE_MS, STREAM_MAX_AUDIO_MS, STREAM_MAX_OPEN_MS, type VoiceStreamOptions } from './voiceStreamWs.js'
+import { FINALIZE_TIMEOUT_MS } from './deepgramLive.js'
 import { SsoAuthError } from './ssoAuth.js'
-import { VoiceQuotaExceededError, type VoiceQuotaSnapshot } from './voiceQuota.js'
+import { PENDING_RESERVATION_MS, VoiceQuotaExceededError, type VoiceQuotaSnapshot } from './voiceQuota.js'
+import { useSharedVoiceSlots } from './voiceSlots.js'
+import { FakeSlotStore } from './voiceSlots.test-support.js'
 import { voiceIncrements } from './voiceUsage.js'
 import { useSharedRateCounter } from './rateLimit.js'
 import { wavFile } from './wav.test-support.js'
@@ -78,11 +82,14 @@ let fake: FakeDeepgram
 const backends: http.Server[] = []
 const deepgramUrl = vi.fn<(p: { lang: string; sr: number }) => string>()
 
+/** The backend's side of the last upgrade. */
+let upgraded: Duplex
+
 async function start(opts: Partial<VoiceStreamOptions> = {}): Promise<string> {
   const handle = createVoiceStreamUpgrade({ apiKey: 'dg-key', deepgramUrl, ...opts })
   const backend = http.createServer()
   backends.push(backend)
-  backend.on('upgrade', (req, socket, head) => handle(req, socket, head))
+  backend.on('upgrade', (req, socket, head) => { upgraded = socket; handle(req, socket, head) })
   await new Promise<void>((resolve) => backend.listen(0, '127.0.0.1', resolve))
   return `ws://127.0.0.1:${(backend.address() as net.AddressInfo).port}/api/voice-stream-ws`
 }
@@ -154,6 +161,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers()
   useSharedRateCounter(null)
+  useSharedVoiceSlots(null)
   await fake.close()
   for (const backend of backends.splice(0)) {
     backend.closeAllConnections()
@@ -222,6 +230,22 @@ describe('refusals before the upgrade', () => {
     expect(m.snapshot).toHaveBeenCalledWith('ken', 'prod')
     expect(deepgramUrl).not.toHaveBeenCalled()
     expect(daemon.frames.map((f) => f.type)).toEqual(['error'])
+  })
+
+  it('refuses a day with less than a slice left as a spent one, and opens on a whole slice or no limit', async () => {
+    const url = await start()
+    m.snapshot.mockResolvedValue(quota(9))
+    const refused = new Daemon(url)
+    await refused.until(() => refused.frames.length > 0)
+    expect(refused.frames).toEqual([{ type: 'error', code: 'DAILY_VOICE_LIMIT_REACHED', resetAt: RESET_AT }])
+    expect(await refused.ended()).toBe(1000)
+    expect(deepgramUrl).not.toHaveBeenCalled()
+    for (const left of [10, null]) {
+      m.snapshot.mockResolvedValue(quota(left))
+      const opened = new Daemon(url)
+      await opened.until(() => opened.frames.length > 0)
+      expect(opened.frames[0].type, `${left} s left`).toBe('ready')
+    }
   })
 
   it('refuses with VOICE_QUOTA_UNAVAILABLE when the quota cannot be read, before Deepgram', async () => {
@@ -660,7 +684,223 @@ describe('metering', () => {
   })
 })
 
+describe('12 minutes open', () => {
+  it('ends a stream held open that long with little audio: TOO_LONG, and what it owes is charged', async () => {
+    const daemon = await ready()
+    await speakMs(daemon, 1_500)
+    fake.results({ text: 'open a', isFinal: true, start: 0, duration: 1 })
+    await daemon.frame('partial')
+    for (let s = 0; s < 710; s += 10) {
+      vi.advanceTimersByTime(10_000)
+      await speak(daemon, pcm(32))
+    }
+    vi.advanceTimersByTime(9_999)
+    expect(daemon.frames.map((f) => f.type)).toEqual(['ready', 'partial'])
+    vi.advanceTimersByTime(1)
+    await vi.waitFor(() => expect(daemon.frames.at(-1)).toEqual({ type: 'error', code: 'TOO_LONG' }))
+    expect(await daemon.ended()).toBe(1000)
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'error', code: 'TOO_LONG' })]))
+    expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 1000' })
+  })
+
+  it('lets the longest recording finish at the pace it is spoken: a whole done, all 615 s charged', async () => {
+    const daemon = await ready('lang=en&sr=8000')
+    for (let ms = 0; ms < STREAM_MAX_AUDIO_MS;) {
+      const next = Math.min(1_024, STREAM_MAX_AUDIO_MS - ms)
+      vi.advanceTimersByTime(next)
+      await speak(daemon, pcm(next, 8000))
+      ms += next
+      const heard = daemon.frames.length
+      fake.results({ text: 'open a' })
+      await daemon.until(() => daemon.frames.length > heard)
+    }
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: WORDS, isFinal: true, fromFinalize: true })
+    expect(await daemon.frame('done')).toEqual({ type: 'done', text: WORDS, ms: expect.any(Number) })
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done', unpaidMs: 0 })]))
+    expect(committedMs()).toBe(615_000)
+  })
+
+  it('is over the longest recording, and ends well before the quota gives a running stream\'s seconds back', () => {
+    expect(STREAM_MAX_OPEN_MS).toBe(12 * 60_000)
+    expect(STREAM_MAX_OPEN_MS).toBeGreaterThan(STREAM_MAX_AUDIO_MS)
+    expect(STREAM_MAX_OPEN_MS + FINALIZE_TIMEOUT_MS).toBeLessThan(PENDING_RESERVATION_MS - 5 * 60_000)
+  })
+})
+
+describe('running at once', () => {
+  let slots: FakeSlotStore
+  beforeEach(() => { slots = new FakeSlotStore(); useSharedVoiceSlots(slots) })
+  afterEach(() => { upgraded.destroy() })
+  const freed = () => vi.waitFor(() => expect(slots.held('ken')).toBe(0))
+
+  it('serves an account 10 streams and uploads together over two pods, and one more once one ends', async () => {
+    // Each upload stays at the transcriber until it is answered.
+    const answers: Array<(text: string) => void> = []
+    m.transcribe.mockImplementation(() => new Promise<string>((resolve) => { answers.push(resolve) }))
+    m.auth.mockImplementation(async (token: string) => ({ ...USER, sub: token === 'tok' ? 'ken' : token }))
+    const app = Fastify()
+    app.addHook('onRequest', async (req) => { req.user = { ...USER, sub: String(req.headers['x-user'] ?? 'ken') } })
+    await app.register(voiceRoutes)
+    const payload = Buffer.concat([
+      Buffer.from('--b\r\nContent-Disposition: form-data; name="file"; filename="voice.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
+      wavFile(),
+      Buffer.from('\r\n--b--\r\n'),
+    ])
+    const upload = async (user = 'ken') => app.inject({ method: 'POST', url: VOICE_STT_PATH, payload,
+      headers: { 'content-type': 'multipart/form-data; boundary=b', 'x-user': user } })
+
+    // The other pod, a process of its own, runs 4.
+    vi.resetModules()
+    const other = await import('./voiceSlots.js')
+    other.useSharedVoiceSlots(slots)
+    for (let i = 0; i < 4; i++) expect(await other.takeVoiceSlot('ken')).not.toBeNull()
+    const streams = [await ready(), await ready(), await ready()]
+    const uploads = [upload(), upload(), upload()]
+    await vi.waitFor(() => expect(answers).toHaveLength(3))
+    expect(slots.held('ken')).toBe(10)
+
+    const url = await start()
+    const first = async (daemon: Daemon) => {
+      await daemon.until(() => daemon.frames.length > 0 || daemon.refusal !== undefined)
+      return daemon.refusal ?? daemon.frames[0].type
+    }
+    m.snapshot.mockClear()
+    expect(await first(new Daemon(url))).toContain('503')
+    expect(m.snapshot).not.toHaveBeenCalled()
+    expect((await upload()).json().error.code).toBe('VOICE_BUSY')
+    expect(m.warn.mock.calls).toEqual([
+      ['voice-stream: too many running at once', { user: 'ken' }], ['voice-stt: too many running at once', { user: 'ken' }],
+    ])
+
+    // Another account has its own.
+    expect(await first(new Daemon(url, 'dee'))).toBe('ready')
+    const dees = upload('dee')
+    await vi.waitFor(() => expect(answers).toHaveLength(4))
+
+    // One stream ends and a stream is served; one upload ends and an upload is.
+    streams[0].text({ type: 'close' })
+    await streams[0].ended()
+    await vi.waitFor(() => expect(slots.held('ken')).toBe(9))
+    expect(await first(new Daemon(url))).toBe('ready')
+    answers[0]('hello')
+    expect((await uploads[0]).statusCode).toBe(200)
+    const next = upload()
+    await vi.waitFor(() => expect(answers).toHaveLength(5))
+    for (const answer of answers) answer('hello')
+    for (const res of await Promise.all([next, dees, ...uploads])) expect(res.statusCode).toBe(200)
+    await app.close()
+  })
+
+  it.each<[string, (daemon: Daemon) => void | Promise<void>]>([
+    ['is done', async (daemon) => {
+      daemon.text({ type: 'finalize' })
+      await fake.until(() => fake.texts().length === 1)
+      fake.results({ text: WORDS, isFinal: true, fromFinalize: true })
+    }],
+    ['is closed', (daemon) => daemon.text({ type: 'close' })],
+    ['drops', (daemon) => daemon.ws.terminate()],
+    ['loses Deepgram', () => fake.peer!.terminate()],
+    ['goes without audio', () => { vi.advanceTimersByTime(STREAM_IDLE_MS) }],
+    ['is shut down with the server', async () => {
+      const drained = drainAllSockets(0)
+      await vi.advanceTimersByTimeAsync(0)
+      await drained
+    }],
+  ])('gives its slot back when the stream %s', async (_how, end) => {
+    const daemon = await ready()
+    expect(slots.held('ken')).toBe(1)
+    await end(daemon)
+    await daemon.ended()
+    await freed()
+  })
+
+  it.each<[string, () => void]>([
+    ['the day is spent', () => m.snapshot.mockResolvedValue(quota(0))],
+    ['the quota cannot be read', () => m.snapshot.mockRejectedValue(new Error('mongo down'))],
+  ])('gives its slot back when %s', async (_why, given) => {
+    given()
+    const hold = vi.spyOn(slots, 'hold')
+    const daemon = new Daemon(await start())
+    await daemon.ended()
+    expect(hold).toHaveBeenCalledTimes(1)
+    await freed()
+  })
+
+  it('gives its slot back when the handshake is not one', async () => {
+    const hold = vi.spyOn(slots, 'hold')
+    const { port } = new URL(await start())
+    const req = http.request({ host: '127.0.0.1', port, headers: { connection: 'Upgrade', upgrade: 'websocket',
+      'sec-websocket-version': '1', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', 'sec-websocket-protocol': 'tok' } })
+    req.end()
+    await new Promise<void>((resolve) => req.once('response', (res) => { res.resume(); res.once('close', resolve) }))
+    expect(hold).toHaveBeenCalledTimes(1)
+    await freed()
+  })
+
+  it('gives its slot back when the daemon leaves before the upgrade, or while the slot is being taken', async () => {
+    const url = await start()
+    /** Holds [mock]'s next answer until the returned function is called. */
+    const gate = () => { let open!: () => void; const wait = new Promise<void>((resolve) => { open = resolve }); return { open, wait } }
+
+    const reading = gate()
+    m.snapshot.mockImplementationOnce(async () => { await reading.wait; return quota(7200) })
+    const early = new Daemon(url)
+    await vi.waitFor(() => expect(m.snapshot).toHaveBeenCalledTimes(1))
+    expect(slots.held('ken')).toBe(1)
+    upgraded.destroy()
+    await freed()
+    reading.open()
+    await early.ended()
+
+    const taking = gate()
+    const hold = slots.hold.bind(slots)
+    const drop = vi.spyOn(slots, 'drop')
+    const asked = vi.spyOn(slots, 'hold').mockImplementationOnce(async (...args) => { await taking.wait; return hold(...args) })
+    const earlier = new Daemon(url)
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1))
+    upgraded.destroy()
+    await earlier.ended()
+    taking.open()
+    await vi.waitFor(() => expect(drop).toHaveBeenCalledTimes(1))
+    await freed()
+    expect(m.snapshot).toHaveBeenCalledTimes(1)
+    expect(deepgramUrl).not.toHaveBeenCalled()
+  })
+})
+
 describe('the log', () => {
+  const uncharged = () => m.info.mock.calls.filter((c) => c[0] === 'voice-stream audio not charged')
+
+  it('says how many seconds a stream received and did not charge, and nothing else', async () => {
+    const daemon = await ready()
+    await speakMs(daemon, 6_700)
+    fake.results({ text: 'open a', isFinal: true, start: 0, duration: 2 })
+    await daemon.frame('partial')
+    daemon.text({ type: 'close' })
+    await daemon.ended()
+    await vi.waitFor(() => expect(streamLines()).toHaveLength(1))
+    expect(uncharged()).toEqual([['voice-stream audio not charged', { seconds: 5 }]])
+  })
+
+  it('says nothing when all of it is charged, or less than a second is not', async () => {
+    const whole = await ready()
+    await speakMs(whole, 3_000)
+    whole.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: WORDS, isFinal: true, fromFinalize: true })
+    await whole.frame('done')
+    const short = await ready()
+    short.ws.send(pcm(500))
+    short.ws.send(pcm(499))
+    short.text({ type: 'close' })
+    await short.ended()
+    await vi.waitFor(() => expect(streamLines()).toHaveLength(2))
+    expect(streamLines()[1]).toMatchObject({ audioMs: 999 })
+    expect(uncharged()).toEqual([])
+  })
+
   it('one voice-stream line a stream, with exactly its measures, and no transcript in any logged object', async () => {
     const daemon = await ready()
     await speak(daemon, pcm(64))

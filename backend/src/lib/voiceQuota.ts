@@ -3,7 +3,8 @@ import { machineAlive, prisma } from './prisma.js'
 import { machineBillingAllowsDataPlane } from './billingState.js'
 import { logger } from '../utils/logger.js'
 
-const PENDING_RESERVATION_MS = 20 * 60_000
+/** A reservation still pending after this is given back: a running one must have ended before it. */
+export const PENDING_RESERVATION_MS = 20 * 60_000
 const RETENTION_MS = 35 * 24 * 60 * 60_000
 const TRANSACTION_RETRIES = 3
 

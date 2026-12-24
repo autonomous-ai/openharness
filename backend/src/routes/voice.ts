@@ -17,19 +17,20 @@
  *
  * WHAT BOUNDS IT. Every clip is paid on Harness's Deepgram key, so a signed-in account is held to what its
  * device would be held to (lib/deviceWs.ts), in this order, each before anything is spent on the next:
- *   1. the process-wide voice memory budget (lib/voiceBudget.ts), taken for the whole request before the
- *      upload is buffered and given back once it is answered;
- *   2. the account's plan's daily voice seconds (lib/voiceQuota.ts), charged by the clip's length before
+ *   1. one of the account's 10 streams and uploads running at once (lib/voiceSlots.ts, #6105);
+ *   2. the process-wide voice memory budget (lib/voiceBudget.ts), taken as the first is for the whole request,
+ *      before the upload is buffered, and given back once it is answered or its client leaves while it is read;
+ *   3. the account's plan's daily voice seconds (lib/voiceQuota.ts), charged by the clip's length before
  *      Deepgram is called and given back when no transcriber answers. Only PCM WAV is taken, so that length is
  *      known from the bytes (wavDurationMs).
- * How many clips an account sends is held only to what every signed-in route is (middlewares/routeRateLimit.ts), far
- * above any person dictating (#6103).
+ * How many clips an account sends one after another is held to what every signed-in route is
+ * (middlewares/routeRateLimit.ts), far above any person dictating (#6103).
  *
  * THE FALLBACK (#5574). Every answer's `fallback` says whether this clip, empty, can be tried again by
  * ElevenLabs' scribe-v3 through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set and the
  * clip is within FALLBACK_MAX_MS and FALLBACK_MAX_BYTES. The daemon's one retry of a heard clip then sends
  * `fallback=1`, and that upload goes to the fallback as it came instead of Deepgram, paid on OpenRouter's key and
- * bounded by the same two checks. Its seconds are kept when the fallback answered, words or none; an answer in a
+ * bounded by the same checks. Its seconds are kept when the fallback answered, words or none; an answer in a
  * script outside the clip's language is none (#5955).
  *
  * A DEEPGRAM FAULT (#6077). When Deepgram gives no answer (refused, a spent balance, timed out, unreachable), the same
@@ -43,6 +44,7 @@
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
  */
 import { randomUUID } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import multipart from '@fastify/multipart'
 
@@ -51,6 +53,7 @@ import { wavDurationMs } from '../lib/wav.js'
 import { FALLBACK_MODEL, sttFallback, transcribeFallback } from '../lib/fallbackStt.js'
 import { releaseVoice, reserveVoice } from '../lib/voiceBudget.js'
 import { VoiceQuotaExceededError, voiceQuotaService } from '../lib/voiceQuota.js'
+import { takeVoiceSlot } from '../lib/voiceSlots.js'
 import { voiceIncrements, voiceSurface } from '../lib/voiceUsage.js'
 import { recordVoiceUsage } from '../lib/productUsage.js'
 import { DIAL_VOICE_SURFACE_HEADER } from '../types/dialUsage.js'
@@ -98,6 +101,21 @@ function dailyLimitMessage(err: VoiceQuotaExceededError): string {
   return `You've used today's voice limit (${minutes} minutes a day). It resets at midnight UTC.`
 }
 
+function busy(reply: FastifyReply): void {
+  sendError(reply, 'Voice is busy right now. Try again in a moment.', 'VOICE_BUSY', 503)
+}
+
+/** [reading], or a rejection once the client is gone: the multipart reader does not always end with the connection, and
+ *  the request's slot and memory are given back when it does. */
+function whileConnected<T>(raw: IncomingMessage, reading: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const gone = () => reject(new Error('client gone'))
+    if (raw.aborted) gone()
+    raw.once('aborted', gone)
+    reading.then(resolve, reject)
+  })
+}
+
 export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   // Registered inside this plugin's scope, not in server.ts: multipart parsing exists for this route and
   // nothing else, so no other endpoint's body handling changes by adding it.
@@ -107,14 +125,27 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
   app.post(VOICE_STT_PATH, async (req, reply) => {
     const userId = req.user?.sub ?? ''
+    const release = await takeVoiceSlot(userId)
+    if (!release) {
+      logger.warn('voice-stt: too many running at once', { user: userId })
+      busy(reply)
+      return
+    }
+    try {
+      await withinBudget(req, reply, userId)
+    } finally {
+      release()
+    }
+  })
 
+  async function withinBudget(req: FastifyRequest, reply: FastifyReply, userId: string): Promise<void> {
     // The whole request is an upper bound on the clip it carries: Node reads no more than Content-Length,
     // and a request without one (chunked) is held to the most this route accepts.
     const declared = Number(req.headers['content-length'])
     const held = Number.isFinite(declared) && declared > 0 ? Math.min(declared, MAX_AUDIO_BYTES + 64 * 1024) : MAX_AUDIO_BYTES
     if (!reserveVoice(held)) {
       logger.warn('voice-stt: voice memory budget full', { user: userId, bytes: held })
-      sendError(reply, 'Voice is busy right now. Try again in a moment.', 'VOICE_BUSY', 503)
+      busy(reply)
       return
     }
     try {
@@ -122,7 +153,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     } finally {
       releaseVoice(held)
     }
-  })
+  }
 
   async function transcribe(req: FastifyRequest, reply: FastifyReply, userId: string): Promise<void> {
     // Where the request's time went, in whole ms: reading what is left of the upload once sign-in has passed, the day's
@@ -132,7 +163,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     const since = (from: number) => Math.round(performance.now() - from)
     let file
     try {
-      file = await req.file()
+      file = await whileConnected(req.raw, req.file())
     } catch {
       sendError(reply, 'Expected a multipart/form-data upload', 'BAD_REQUEST', 400)
       return
@@ -144,7 +175,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
     let audio: Buffer
     try {
-      audio = await file.toBuffer()
+      audio = await whileConnected(req.raw, file.toBuffer())
     } catch {
       sendError(reply, 'That recording is too long to transcribe', 'PAYLOAD_TOO_LARGE', 413)
       return
