@@ -900,6 +900,10 @@ void main() {
         final older = Completer<void>();
         final phone = await openAtWork(tester, _Computer()..older = older);
         await phone.queue('And the header');
+        // As a finger at the top asks for it.
+        final chat = phone.app.chatConversations.open('m', 'a', 'session-a');
+        unawaited(chat.loadOlder());
+        expect(chat.loadingOlder, isTrue);
         phone.conn.requests.clear();
         phone.computer.has(_text, phone.now);
         await phone.told('turn_ended', {});
