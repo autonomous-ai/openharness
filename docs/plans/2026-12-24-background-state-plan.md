@@ -307,7 +307,7 @@ make the reader use `background` instead of `backgroundCommands`, see it fail, p
   `core.agents.follow({ each: true, frames: true })`, `core.agents.publishFrame`.
 - Produces `startBackground(core: CoreApi, deps?: BackgroundDeps): ServiceRequests` (always `{}`), with
   `BackgroundDeps { open?(): Promise<Daemon>; rows?(): Promise<ProcessRow[] | null>; platform?: NodeJS.Platform; connected?: Promise<void>; reconnected?(listener: () => void): void; log?(line: string): void }`.
-- The constants, all here: `LOOK_AFTER_MS = 2_000` (after a turn's end; Codex draws its line within about 1 s),
+- The constants, all here: `LOOK_AFTER_MS = 2_000` (after a turn's end; Codex draws its line in the redraw that ends the turn),
   `LOOK_EVERY_MS = 60_000`, `LOOKS_AT_ONCE = 8`, `START_GAP_MS = 250` (between the starts of two looks when many are due).
   Measured in a Linux container with stand-in engines, three rounds: `inspect` of 50 Codex spread over 25 s takes 460 to
   860 ms of the daemon's CPU for all 50, a look 10 ms at the median and 34 ms at most, and 49 ms at most with 8 at once.
