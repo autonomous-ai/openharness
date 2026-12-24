@@ -15,6 +15,7 @@ import { heldFirstLaunch, matchesLaunchReceipt, REGISTRY_HOLDS, type LaunchPubli
 import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { awaitsEngine, bypassPermissionFor, restartAgent, type RestartAgentDeps } from '../../lib/restartAgent.js'
+import { DID_NOT_START } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { restartTargetOf, type RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
@@ -283,6 +284,10 @@ export function createAgentRestarter({
       } finally {
         releaseRoute()
       }
+    }
+    // A start that failed for good says on its row what to do (lib/restoreAgents.ts); no restart brings it back.
+    if (!session.processIdentity && session.launch?.state === 'failed' && session.launch.error === DID_NOT_START.error) {
+      return { ok: false, error: session.launch.error, detail: session.launch.detail }
     }
     // With none seen since the last restart, this one looks in the pane itself before it starts another (swap.ts
     // `terminate`). A move to another home needs an engine that reads as idle.
