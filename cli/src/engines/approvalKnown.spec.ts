@@ -59,6 +59,13 @@ describe('a row a label wraps onto is the label, never a row', () => {
       '2. Yes, and always allow access to /work/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2. No, stop from this project', '3. No'])
   })
 
+  it('Claude Code: a folder whose wrap reads as a row, then as a footer, is still row 2 (#6172)', () => {
+    const view = read('claude', claude({ command: ['touch REAL'], w: 43, rows: ['Yes',
+      ['Yes, and always allow access to', '/work/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '2. bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'enter to confirm/ccccccccccccccccccc', 'from this project'], 'No'] }))
+    expect(view?.rows.map((row) => row.number)).toEqual(['1', '2', '3'])
+    expect(free(view)).toContain('3. No')
+  })
+
   it('Claude Code: a folder named `enter to confirm` is no footer', () => {
     const view = read('claude', claude({ command: ['touch REAL'], w: 100,
       rows: ['Yes', 'Yes, and always allow access to /work/enter to confirm from this project', 'No'] }))
@@ -641,6 +648,29 @@ describe('the start Codex\'s always row names is read as a shell reads it', () =
     const view = always(command, start)
     expect(view?.whole).toBe(false)
     expect(onlyNo(view)).toBe(true)
+  })
+})
+
+// #6172: at a phone's width a folder of 100 letters takes four rows or more under its choice. Read as no dialog, the
+// permission rang nothing and Claude Code waited.
+describe('Claude Code: a choice over five lines or more', () => {
+  const auto = 'Yes, and switch to auto mode \u00b7 auto mode handles these prompts for you'
+  it.each<[string, string[]]>([
+    ['read', ['Yes', 'Yes, allow reading from', 'No']],
+    ['ls', ['Yes', 'Yes, allow reading from', auto, 'No']],
+    ['in', ['Yes', 'Yes, and always allow access to', auto, 'No']],
+    ['agent-read', ['Yes', 'Yes, allow reading from', 'No']],
+    ['agent-ls', ['Yes', 'Yes, allow reading from', auto, 'No']],
+    ['agent-in', ['Yes', 'Yes, and always allow access to', auto, 'No']],
+  ])('a choice over five lines is read: %s', (name, choices) => {
+    const view = read('claude', own('claude', `permission-long-folder-${name}-2.1.358-43x70.txt`))
+    expect(view?.permission).toBe(true)
+    expect(view?.rows.map((row) => row.number)).toEqual(choices.map((_, i) => String(i + 1)))
+    // The folder's row by its first words: whether its folder can be told is another rule's.
+    expect(view?.rows.map((row, i) => i === 1 ? row.label.slice(0, choices[1].length) : row.label)).toEqual(choices)
+    // The folder is broken inside its name, so that row is never pressed from afar; No is.
+    expect(view?.rows[1].onComputer).toBe(true)
+    expect(free(view)).toContain(`${choices.length}. No`)
   })
 })
 

@@ -2139,8 +2139,31 @@ describe('a permission prompt whose row wraps (#5622)', () => {
     expect(labels([' ❯ 1. Yes', '   2. Yes, and always allow access to', '    <home>/work from this project', '   3. No', '', FOOTER])).toBeNull()
   })
 
-  it('reads no prompt where more than three lines sit under a row', () => {
-    expect(labels([' ❯ 1. Yes', '   2. Yes, and allow', '      a', '      b', '      c', '      d', '   3. No', '', FOOTER])).toBeNull()
+  // The last line under the row reads as a row itself: it is still the wrap's (#6172).
+  it('reads a prompt with 12 lines under a row, and none with 13', () => {
+    const under = (count: number) => labels([' ❯ 1. Yes', '   2. Yes, and allow', ...Array<string>(count - 1).fill('      a'), '      1. No, stop', '   3. No', '', FOOTER])
+    expect(under(12)).toEqual(['Yes', expect.stringMatching(/^Yes, and allow/), 'No'])
+    expect(under(13)).toBeNull()
+  })
+
+  // An answer's items run long too, and its next words may name a key: under a long row only a line of key hints counts.
+  it('reads no prompt from a list of long items with a sentence that names a key under it', () => {
+    const list = (last: string) => labels(['Two ways:', '', '  1. Yes, keep the cache', ...Array<string>(4).fill('     as it is warm'), '  2. No, drop it', '', last])
+    expect(list('  Press Esc to stop me, or say which.')).toBeNull()
+    expect(list(FOOTER)?.length).toBe(2)
+  })
+
+  // A narrow pane wraps the key hints too: under a long choice they are read from the row they start on.
+  it.each([
+    [' tab to amend · ctrl+x ctrl+k twice to stop', ' background agents · esc to cancel'],
+    [' ↑/↓ to navigate · enter to', ' select · esc to cancel'],
+    [' ↑/↓ navigate · enter', ' select · ctrl+e explain'],
+  ])('reads a prompt with a long choice whose key hints wrap: %s', (...hints) => {
+    const long = [' ❯ 1. Yes', '   2. Yes, and allow', ...Array<string>(4).fill('      a'), '   3. No', '']
+    expect(labels([...long, ...hints])?.length).toBe(3)
+    // Only from a row that starts with a key, and with no blank row between.
+    expect(labels([...long, ' You can wait here, or press', hints[1]])).toBeNull()
+    expect(labels([...long, hints[0], '', hints[1]])).toBeNull()
   })
 })
 
@@ -2226,6 +2249,14 @@ describe('an approval is one asking', () => {
     expect(t.onQuestionGone).not.toHaveBeenCalled()
     // Read once, as it was announced: never at a poll that finds it as it was.
     expect(t.asking).toHaveBeenCalledOnce()
+    t.watcher.stopAll()
+  })
+
+  it('is told once where a choice is over five lines (#6172)', async () => {
+    const t = watching()
+    t.state.view = read(readFileSync(new URL('../engines/claude/__fixtures__/permission-long-folder-in-2.1.358-43x70.txt', import.meta.url), 'utf8'))
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
     t.watcher.stopAll()
   })
 
