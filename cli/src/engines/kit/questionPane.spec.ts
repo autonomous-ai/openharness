@@ -177,7 +177,9 @@ it('changes no recorded question of any engine but the approval under Codex\'s h
     const before = JSON.stringify(parseEngineQuestionPane(engine, text.replaceAll('◦', '▫'))).replaceAll('▫', '◦')
     return JSON.stringify(parseEngineQuestionPane(engine, text)) !== before
   }))
-  expect(changed.map(({ id }) => id)).toEqual(['engines/codex/__fixtures__/approval-live-bullet-hollow-0.175.0-178x39.txt'])
+  // Both an approval under Codex's `◦ Running` line, as the rule is for.
+  expect(changed.map(({ id }) => id).sort()).toEqual(['engines/codex/__fixtures__/aborted-message-back-open-0.180.0-80x24.txt',
+    'engines/codex/__fixtures__/approval-live-bullet-hollow-0.175.0-178x39.txt'])
 })
 
 /** Claude Code's question dialogs since 2.1.339, real captures (engines/claude/__fixtures__/README.md). */

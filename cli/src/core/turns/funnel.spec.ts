@@ -84,6 +84,15 @@ describe('the event funnel', () => {
     expect(turnStarted).toHaveBeenCalledTimes(1)
   })
 
+  // A turn a No or an Esc ended may leave a message typed into it back in Codex's box: the input reads it then (#6176).
+  it('tells the input whether a turn was ended', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { funnel, deps } = setup('codex')
+    funnel('s1', [started(), ended(true)])
+    funnel('s1', [started(), ended()])
+    expect((deps.input.onTurnEnded as ReturnType<typeof vi.fn>).mock.calls).toEqual([['a1', false, true], ['a1', false, false]])
+  })
+
   it('sends the clients a shell result without its outputTail, and still feeds the commander mirror with it', () => {
     const sent: Array<{ payload: object }> = []
     const { funnel, deps } = setup('claude', { clients: { send: vi.fn((f: { payload: object }) => { sent.push(f) }) } as never })

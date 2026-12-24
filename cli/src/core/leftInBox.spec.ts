@@ -2205,6 +2205,100 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     r.done()
   })
 
+  // A No or an Esc to what the agent asked ends its turn: Codex 0.180 puts what was typed into that turn back in its box, unsent
+  // (engines/codex/__fixtures__/aborted-message-back-*), as its Stop's Ctrl-C does. Claude Code sends it on as the next turn.
+  describe('a turn ended by the answer to what the agent asked', () => {
+    const NOTE = 'a made-up note sent meanwhile', LAST = 'a last note, after it all'
+    const captured = (name: 'open' | 'after') => readFileSync(new URL(`../engines/codex/__fixtures__/aborted-message-back-${name}-0.180.0-80x24.txt`, import.meta.url), 'utf8')
+    /** Codex asks, its message typed into the turn; the No ends the turn, the message back in its box, before the answer lets
+     *  the pane go (0.9 s in the run this is of). */
+    const answeredNo = async (from: 'app' | 'teammate' = 'app', put = true) => {
+      const r = atWork('codex')
+      const first = from === 'app' ? await r.ask(NOTE) : (await r.send(NOTE), undefined)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      expect(answer).not.toBeNull()
+      r.t.queue.splice(0)
+      Object.assign(r.t, put ? { box: NOTE, working: false, dialog: captured('after') } : { working: false, dialog: null })
+      r.input.onTurnEnded('a1', false, true)
+      await pass(900)
+      answer()
+      return { r, first }
+    }
+    const reads = (r: { t: { captures: number } }) => r.t.captures
+
+    it('a person\'s: told it waits in the box; the next message sends it first, alone, and is typed after it', async () => {
+      const { r, first } = await answeredNo()
+      await pass(3_000)
+      // Its app heard it sent, its one ending: it is told as after a Stop.
+      expect(first!.told()).toEqual([['sent']])
+      expect(first!.counted).toEqual(['withheld'])
+      expect(r.said).toEqual([messageStillWaitsText('codex')])
+      expect(r.t).toMatchObject({ box: NOTE, sent: [], keys: [] })
+      r.t.dialog = null
+      await r.ask(LAST)
+      await pass(5_000)
+      // Its one Enter, then the next message's own, typed after it.
+      expect(r.t).toMatchObject({ box: '', sent: [NOTE], queue: [LAST], keys: ['Enter'] })
+      r.done()
+    })
+
+    it('a teammate\'s: the next message sends it first, alone, and is told to no app', async () => {
+      const { r } = await answeredNo('teammate')
+      await pass(3_000)
+      expect(r.t).toMatchObject({ box: NOTE, sent: [], keys: [] })
+      r.t.dialog = null
+      await r.send(LAST, 'app')
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: '', sent: [NOTE], queue: [LAST] })
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it('an answer to the next question, asked as the box is looked at, waits for the look and goes in', async () => {
+      const { r } = await answeredNo()
+      r.t.dialog = captured('open')
+      let answer: (() => void) | null = null, waited = 0
+      while (!answer && waited < 2_000) { answer = r.input.acquireControl('a1', { forAnswer: true }); if (!answer) { await pass(100); waited += 100 } }
+      expect(answer).not.toBeNull()
+      answer!()
+      r.done()
+    })
+
+    it('the person typing at the computer as it looks: theirs, nothing kept or said', async () => {
+      const { r, first } = await answeredNo()
+      r.t.dialog = null
+      r.t.box = ''
+      r.input.personTyped('a1')
+      r.t.box = NOTE
+      await pass(3_000)
+      expect(first!.told()).toEqual([['sent']])
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it('a box that never shows the words: taken as before, within the look\'s bound', async () => {
+      const { r, first } = await answeredNo('app', false)
+      await pass(2_000)
+      expect(first!.counted).toEqual(['taken'])
+      expect(first!.told()).toEqual([['sent']])
+      expect(r.said).toEqual([])
+      r.done()
+    })
+
+    it('a turn that ends as ever, or Claude Code\'s, is not looked at', async () => {
+      for (const [engine, aborted] of [['codex', false], ['claude', true]] as const) {
+        const r = atWork(engine), first = await r.ask(NOTE)
+        const before = reads(r)
+        r.input.onTurnEnded('a1', false, aborted)
+        expect(first.counted).toEqual(['taken'])
+        await pass(3_000)
+        expect(reads(r)).toBe(before)
+        r.done()
+      }
+    })
+  })
+
   describe('claude, which runs them itself', () => {
     it('lets them go: the next message is typed once, alone', async () => {
       const r = atWork('claude')
