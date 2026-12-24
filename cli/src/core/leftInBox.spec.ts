@@ -2322,6 +2322,63 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    it('a Stop that came and went before the look: nothing kept, as after a Stop', async () => {
+      const r = atWork('codex'), first = await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      r.input.onTurnEnded('a1', false, true)
+      // The person's Stop, which finds the turn over: it presses nothing, and its mark stays.
+      void r.input.cancel('a1')
+      await pass(900)
+      answer()
+      await pass(3_000)
+      expect(first.counted).toEqual(['taken'])
+      expect(r.said).not.toContain(messageStillWaitsText('codex'))
+      r.done()
+    })
+
+    it('a read of the box that never answers lets the pane go at the look\'s bound', async () => {
+      const r = atWork('codex')
+      await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      r.input.onTurnEnded('a1', false, true)
+      vi.spyOn(r.deps.submission, 'read').mockReturnValue(new Promise(() => {}))
+      answer()
+      await pass(2_000)
+      const next = r.input.acquireControl('a1', { forAnswer: true })
+      expect(next).not.toBeNull()
+      next?.()
+      r.done()
+    })
+
+    it('words the box may hold, not provably: kept and told too, and the next message presses nothing on them', async () => {
+      const r = atWork('codex'), first = await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      const read = r.deps.submission.read.bind(r.deps.submission)
+      vi.spyOn(r.deps.submission, 'read').mockImplementation(async (...asked) => {
+        const reading = await read(...asked)
+        return reading?.box === 'own' ? { ...reading, box: 'maybe' } : reading
+      })
+      r.input.onTurnEnded('a1', false, true)
+      answer()
+      await pass(3_000)
+      expect(first.counted).toEqual(['withheld'])
+      expect(r.said).toEqual([messageStillWaitsText('codex')])
+      r.t.dialog = null
+      await r.ask(LAST)
+      await pass(5_000)
+      expect(r.t).toMatchObject({ box: NOTE, sent: [], keys: [] })
+      r.done()
+    })
+
     it('a turn that ends as ever, or Claude Code\'s, is not looked at', async () => {
       for (const [engine, aborted] of [['codex', false], ['claude', true]] as const) {
         const r = atWork(engine), first = await r.ask(NOTE)
