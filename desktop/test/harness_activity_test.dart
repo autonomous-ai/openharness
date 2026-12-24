@@ -268,9 +268,7 @@ void main() {
       expect(label(), 'Background');
     });
 
-    testWidgets('Background has the look of Idle: its colour and no mark', (
-      tester,
-    ) async {
+    test('Background has the look of Idle: its colour and no mark', () {
       show({'count': 1});
       final state = harnessActivity(app, 'm', 'a0')!;
       expect(nativeActivityPayload(state), {
@@ -282,17 +280,6 @@ void main() {
         activityColor(state, darkTerminalTheme),
         activityColor(HarnessActivity.idle, darkTerminalTheme),
       );
-      // A row that shows a mark for every state draws Idle's.
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ActivityMark(
-            activity: state,
-            color: Colors.white,
-            showIdle: true,
-          ),
-        ),
-      );
-      expect(find.text('○'), findsOneWidget);
     });
   });
 

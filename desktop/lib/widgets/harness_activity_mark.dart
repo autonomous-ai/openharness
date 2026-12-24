@@ -175,9 +175,7 @@ class _ActivityMarkState extends State<ActivityMark> {
   Widget build(BuildContext context) {
     final mark = _listening
         ? activitySpinnerFrames[clock.frame]
-        : widget.showIdle &&
-              (widget.activity == HarnessActivity.idle ||
-                  widget.activity == HarnessActivity.background)
+        : widget.showIdle && widget.activity == HarnessActivity.idle
         ? '○'
         : widget.activity.mark;
     final cell = workspaceBarCellSizeOf(context);
