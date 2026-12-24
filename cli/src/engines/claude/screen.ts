@@ -27,7 +27,7 @@ export function questionPane(capture: string): PaneView {
   // A walked screen's title and rows are fixed, none of the pane's words, so there is nothing to mask. Masked, a pane
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
-  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at))
+  return walked ? view : maskPaneView(view, capture, questionTab(capture, found.at), found.spaced)
 }
 
 /** A Claude Code question whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640). */

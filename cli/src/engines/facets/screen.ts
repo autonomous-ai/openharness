@@ -146,7 +146,9 @@ export interface QueuedReading {
    *  the newest as the core takes: what tells an answer that went in at once from one that went nowhere. */
   sent: string[]
 }
-export interface FoundDialog { view: QuestionView | ReviewView; at: number }
+/** A dialog found on a pane, where it ends, and the rows whose every wrap its reader proved was at a space, so none
+ *  broke a word, a key's neither (`spaced`, lib/paneQuestionMask.ts, #6166). */
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; spaced?: ReadonlySet<string> }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean

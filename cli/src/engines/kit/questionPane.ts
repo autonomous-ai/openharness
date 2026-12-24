@@ -971,8 +971,10 @@ export function parsePermissionPane(lines: string[], raw: string[] = lines, engi
   }
   // Rows run 1, 2, 3: any other run is not a dialog's own rows, and its digits press others.
   if (start < 0 || at.length < 2 || at.some((line, k) => parseRow(lines[line])!.number !== String(k + 1))) return null
-  // Each label with its wrap.
-  const width = widthOf(lines)
+  // Each label with its wrap. Claude Code wraps a row a cell short of its own frame, so a row's next line had no room
+  // there one cell sooner than at the pane's edge: at 60 columns `…auto mode handles` | `these prompts for you` (#6166).
+  const frame = engine === 'claude' ? range(0, start).findLast((i) => CLAUDE_FRAME_RE.test(lines[i])) : undefined
+  const width = frame === undefined ? widthOf(lines) : () => cells(lines[frame].trimEnd()) - 1
   const rows = at.map((i) => readRow(lines, i, width)!)
   if (!offersApproval(rows)) return null
 
@@ -1020,12 +1022,13 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   const lines = raw.map((line) => line.replace(/\u00a0/g, ' '))
   const found = findDialog(lines, raw, engine, capture)
   if (!found || !engine) return found && { view: found.view, at: found.at }
-  const { view, at } = looseRows(placeApproval(found, lines, engine), lines, found.start, engine)
+  const { view, at, spaced } = looseRows(placeApproval(found, lines, engine), lines, found.start, engine)
+  const kept = spaced === undefined ? {} : { spaced }
   const own = ownQuestion(found, lines, engine)
   const rows = exactRows(found, lines, raw, engine) ?? own
-  if (rows === null || view.kind !== 'question') return { view, at }
+  if (rows === null || view.kind !== 'question') return { view, at, ...kept }
   // Which of its call's questions it is, the engine's own reader reads (`place`).
-  return { view: { ...view, mark: requestMark(rows), ...(own === null ? {} : { place: null }) }, at }
+  return { view: { ...view, mark: requestMark(rows), ...(own === null ? {} : { place: null }) }, at, ...kept }
 }
 
 
@@ -1097,7 +1100,8 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
   // A row that reads two ways is the computer's alone: Yes once and No say nothing of its folder.
   const joined = { ...view, rows: view.rows.map((r) => scoped.has(r.number) ? { ...r, label: scoped.get(r.number)! }
     : doubt.has(r.number) ? { ...r, label: doubt.get(r.number)!.label, onComputer: true as const } : r) }
-  if (loose.size === 0) return scoped.size === 0 && doubt.size === 0 ? found : { view: joined, at }
+  // A folder's row read one way only was broken at spaces alone: no key of it is cut there (#6166).
+  if (loose.size === 0) return scoped.size === 0 && doubt.size === 0 ? found : { view: joined, at, spaced: new Set(scoped.keys()) }
   // A command card's rows go to the computer by its being not whole alone, as the mask makes it again from bare rows.
   if (view.command !== undefined) return { view: recardCommand({ ...joined, command: view.command }, view.command, false), at }
   return { view: { ...joined, rows: joined.rows.map((r) => loose.has(r.number) && !DECLINE_RE.test(r.label) ? { ...r, onComputer: true } : r) }, at }

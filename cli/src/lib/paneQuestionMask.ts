@@ -157,14 +157,14 @@ export function questionCounter(capture: string, view: PaneView): number | null 
  * reading sees one question at a time, so two masked alike would read as one. 0, a call's only question, gains none. One
  * named by its asking carries [place] besides, masked or not (#6153).
  */
-export function maskPaneView(view: PaneView, capture: string, place: number | null): PaneView {
+export function maskPaneView(view: PaneView, capture: string, place: number | null, spaced: ReadonlySet<string> = new Set()): PaneView {
   if (view?.kind !== 'question') return view
-  const shown = { ...maskQuestion(view, capture, place), ...(view.place === undefined ? {} : { place }) }
+  const shown = { ...maskQuestion(view, capture, place, spaced), ...(view.place === undefined ? {} : { place }) }
   if (!view.permission && !offersApproval(view.rows)) return shown
   return { ...shown, mark: requestMark(JSON.stringify([view.question, view.command, view.rows.map((row) => row.label), view.mark])) }
 }
 
-function maskQuestion(view: QuestionView, capture: string, place: number | null): QuestionView {
+function maskQuestion(view: QuestionView, capture: string, place: number | null, spaced: ReadonlySet<string>): QuestionView {
   const lines = screenLines(capture)
   const width = lines.reduce((widest, line) => Math.max(widest, line.length), 0)
   // The line a text ends on, as the reading took it: an option's row, a question's line, a title's argument.
@@ -175,8 +175,10 @@ function maskQuestion(view: QuestionView, capture: string, place: number | null)
     && brokenAtEnd(lines[lines.findLastIndex((line) => line.trim() === text) - 1], width)
   // A label starts after its number on its own line, so only its end can be broken. One the reading joined over lines
   // the pane wrapped ends, as one screen line did, at the first of its own lines the pane may have broken a key at: past
-  // it is the rest of a run, which no shape matches apart.
+  // it is the rest of a run, which no shape matches apart. A row its reader proved broke at spaces alone ([spaced]) is
+  // its words as they are: no run of it is cut (#6166).
   const masked = view.rows.map((row) => {
+    if (spaced.has(row.number)) return maskBroken(row.label, false, false)
     const own = wrappedLines(lines, row)
     const cut = own && cutAtBreak(own, width)
     return cut === null ? maskBroken(row.label, false, endsBroken(row.label)) : maskBroken(cut, false, true)
