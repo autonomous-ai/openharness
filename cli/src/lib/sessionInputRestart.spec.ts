@@ -20,6 +20,7 @@ type Paste = boolean | TerminalActionResult
 type Engine = RegisteredSession['engine']
 const REFUSED = 'Harness restarted before this message was sent. Send it again.'
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
+const STOPPED = 'Not sent: you pressed Stop while it waited.'
 const withheld = terminalEnterWithheld('screen_unreadable')
 const never = <T>() => new Promise<T>(() => {})
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
@@ -309,6 +310,66 @@ describe('a teammate\'s message over a restart, with its real mailbox', () => {
   })
 })
 
+// An older app gives its message no id, and it may come with no receipt either: a first task is told by what it is, never by that.
+describe('a person\'s message with neither an id nor a receipt', () => {
+  it.each(WAITS)('waiting %s: refused in the error event, once, and never typed', async (how, engine, over, wait) => {
+    const t = setup(engine, over())
+    wait(t, () => { t.controller.submit('a1', 'waiting') })
+    await pass(0)
+    await t.controller.answerWaiting()
+    // The write ahead of it has none either.
+    expect(t.errors).toEqual(how === 'behind another write' ? [REFUSED, REFUSED] : [REFUSED])
+    await after(t)
+    expect(t.typed).toEqual([])
+  })
+
+  it('sent after the step began: refused', async () => {
+    const t = setup()
+    await t.controller.answerWaiting()
+    t.controller.submit('a1', 'too late')
+    await after(t)
+    expect([t.errors, t.typed]).toEqual([[REFUSED], []])
+  })
+
+  it.each([
+    ['typed, its turn not seen', async () => ok, NOT_CONFIRMED],
+    ['being pasted, not over within ANSWER_WITHIN_MS', () => never<Paste>(), NOT_CONFIRMED],
+    ['its Enter held back', () => new Promise<Paste>((resolve) => setTimeout(resolve, 100, withheld)), messageStillWaitsText('codex')],
+    ['its paste typing nothing', () => new Promise<Paste>((resolve) => setTimeout(resolve, 100, terminalActionRejected('no'))), REFUSED],
+  ] as const)('%s: told in the error event, once', async (_how, paste, words) => {
+    const t = setup()
+    t.paste.mockImplementationOnce(paste)
+    t.controller.submit('a1', 'go on')
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect(t.errors).toEqual([words])
+    await after(t)
+  })
+
+  it('a Stop came before the step: told that, once', async () => {
+    const t = setup(), paste = pasting(t)
+    t.controller.submit('a1', 'being pasted')
+    await pass(0)
+    t.controller.submit('a1', 'behind it')
+    t.sendKey.mockImplementation(() => never())
+    t.controller.cancel('a1')
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    paste.end(terminalActionNotStarted(STOPPED_FIRST))
+    await answered
+    expect(t.errors.filter((words) => words !== 'Stop did not reach this agent.')).toEqual([STOPPED, STOPPED])
+  })
+
+  it('no stop: a check after its paste that fails tells its sender, as with a receipt', async () => {
+    const t = setup('cursor', { capture: () => Promise.reject(new Error('the pane is gone')) })
+    t.controller.submit('a1', 'go on')
+    await pass(60_000)
+    expect(t.errors).toEqual([NOT_CONFIRMED])
+  })
+})
+
 describe('an agent\'s first task, off its row to be typed', () => {
   /** The row, which said typed as the task was handed over: each task it was given back. */
   const row = (saved: () => Promise<boolean> = async () => true) => {
@@ -393,6 +454,29 @@ describe('an agent\'s first task, off its row to be typed', () => {
     await t.controller.cancelConfirmed('a1')
     await t.controller.answerWaiting()
     expect(back).toEqual([])
+  })
+
+  it('typed and given up, then a message with no receipt typed after it: the message is told of, the task is not', async () => {
+    const { back, over } = row(), t = setup('openclaw', over)
+    t.controller.submitFirstTask('a1', task)
+    await pass(0)
+    t.controller.onTurnStarted('a1', 'another turn')
+    t.controller.onTurnEnded('a1')
+    await pass(5_000)
+    expect(t.controller.firstTaskWaiting('a1')).toBe(true)
+    t.controller.submit('a1', 'and then')
+    await pass(0)
+    expect(t.typed).toHaveLength(2)
+    await t.controller.answerWaiting()
+    expect([back, t.errors]).toEqual([[], [NOT_CONFIRMED]])
+  })
+
+  it('an earlier daemon typed it, and it is awaited as Harness stops: nobody is told', async () => {
+    const { back, over } = row(), t = setup('openclaw', over)
+    expect(t.controller.adoptTypedFirstTask('a1', task)).toBe(true)
+    await t.controller.answerWaiting()
+    await after(t)
+    expect([back, t.errors]).toEqual([[], []])
   })
 
   it('expected, and not handed over yet: its row has it still', async () => {
@@ -644,7 +728,6 @@ describe('what is being pasted when Harness stops', () => {
 
 /** What a Stop found not typed is over with it, whatever comes next: its sender hears of the Stop, not of the restart (#6050). */
 describe('a Stop of the person\'s before Harness stops', () => {
-  const STOPPED = 'Not sent: you pressed Stop while it waited.'
   const refusing = (t: Rig) => { t.paste.mockImplementation(async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED)) }
   /** Where the Stop finds the message, typed nowhere. */
   const places: Array<[string, () => Partial<SessionInputDeps>, (t: Rig) => void]> = [
