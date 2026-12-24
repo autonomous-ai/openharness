@@ -223,6 +223,10 @@ describe('a look at an agent', () => {
   it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
     ['idle', { activity: 'idle', backgroundCommands: 2 }, { state: 'idle', dialog: null, commands: 2 }],
     ['idle, its commands not known', { activity: 'idle', backgroundCommands: null }, { state: 'idle', dialog: null, commands: 0 }],
+    // Its screen says how many, and the process table can't: `background` is there beside a count that is null.
+    ['idle, a Codex\'s', { activity: 'idle', backgroundCommands: null, background: { count: 2 } }, { state: 'idle', dialog: null, commands: 2 }],
+    ['idle, none of a Codex\'s', { activity: 'idle', backgroundCommands: null, background: { count: 0 } }, { state: 'idle', dialog: null, commands: 0 }],
+    ['working, its turn held open by its commands', { activity: 'working', background: { count: 2, waits: true } }, { state: 'working', dialog: null, commands: 0 }],
     ['idle, a message on its way to it', { activity: 'idle', backgroundCommands: 0, inputUnderWay: true }, { state: 'idle', dialog: null, commands: 0, coming: true }],
     ['working', { activity: 'working' }, { state: 'working', dialog: null, commands: 0 }],
     ['at a dialog', { activity: 'needs_input', dialog: 'account' }, { state: 'asks', dialog: 'account', commands: 0 }],
@@ -325,6 +329,12 @@ describe('an agent followed until it no longer works', () => {
       lines[0].push('agent_activity')
       expect(await rested).toMatchObject({ state: rest })
     }
+  })
+
+  // The automatic switch, and one that was told Now, look this way: neither asks the person about a count the restart doesn't.
+  it('says the commands that the restart goes by, not those a screen alone counts', async () => {
+    const { core } = daemon((type) => type === 'agents_watch' ? { ok: true } : { activity: 'idle', backgroundCommands: null, background: { count: 2 } })
+    expect([await core.settled(ROW, never()), await core.rested(ROW, never())]).toEqual(Array(2).fill({ state: 'idle', dialog: null, commands: 0 }))
   })
 
   it('does not look for a change of another agent', async () => {
