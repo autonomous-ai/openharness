@@ -92,9 +92,10 @@ String accountName(EngineAccount account) => account.isDefault
     ? kSystemDefault
     : _accountName(account.name, account.number);
 
-/// The added account an agent of [engine] runs on, by its folder [home], as a row about the agent names it. Null on System
-/// default, which no row names (#6156): no folder, or one that is none of [accounts], its computer's of [engine] (it was
-/// removed, and such an agent goes back to System default, #5895, or the list isn't read yet).
+/// The added account an agent of [engine] runs on, by its folder [home], as a row about the agent names it. [accounts] are
+/// its computer's of [engine]. Null on System default, which no row of an agent names (#6156): its id is no folder's
+/// ([accountId]). Null also for a folder that is no listed account's: the account was removed, and its agent goes back to
+/// System default (#5895), or the list isn't read yet.
 String? agentAccountLabel(
   List<EngineAccount> accounts,
   AccountEngine engine,
