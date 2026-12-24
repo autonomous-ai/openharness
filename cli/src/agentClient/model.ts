@@ -3,6 +3,7 @@
  * a harness's row in `harness ps`, which harness a name means, and its last turn from a page of its transcript.
  */
 import { PTY_HOST_PANE } from '../lib/ptyHost/instance.js'
+import type { Background } from '../lib/backgroundCommands.js'
 import type { AgentLaunch } from '../lib/registry.js'
 import type { EngineLiveness } from '../lib/paneEngineProcess.js'
 import { MISSING_HELPER, REPLACED_PROGRAM, TRANSCRIPT_REPLACED } from '../engines/kit/identityScan.js'
@@ -11,6 +12,8 @@ import { cutText, shownOneLine } from '../lib/cleanText.js'
 import { engineName } from '../messages/model.js'
 import type { AgentAccount } from './agentAccounts.js'
 import type { Ledger, LedgerMember } from './ledger.js'
+
+export type { Background }
 
 /** The part of the daemon's `AgentFrame` (lib/agentFrame.ts) the verbs read. */
 export interface Frame {
@@ -69,9 +72,6 @@ export interface Caller extends LedgerMember {
  *  taken its first task yet; `failed`: one its machine refused, or whose launch started nothing (`listedStateOf`).
  *  `held`: one Harness cannot follow until the person acts (`namedStateOf`). */
 export type State = 'working' | 'idle' | 'needs-input' | 'held' | 'stopped' | 'offline' | 'unknown' | 'installing' | 'starting' | 'failed'
-
-/** The commands an agent still runs with its turn over: how many, and `waits` when its turn is held open for them alone. */
-export interface Background { count: number; waits?: true }
 
 /** With the account it runs on, its limit and its switch, as far as its machine says (agentAccounts.ts). */
 export interface Row extends AgentAccount {
