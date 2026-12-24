@@ -131,7 +131,8 @@ const QUESTION_GUTTER = /^ {2}\u2502 /
 /**
  * [question] as its reader joined it from rows behind Claude Code's `│ ` gutter, cut before a row's last run that the
  * next row's first completes as one the mask hides, as a command's rows are (#6166): joined at a space, the mask would
- * see neither half. Null where it has no such rows, or no such run.
+ * see neither half. Its reader's own cut (`…`, at a row full to the wrap) is such a question too, and only the breaks
+ * before it are its words'. Null where it has no such rows, or no such run.
  */
 function gutterCut(lines: string[], question: string): string | null {
   for (let end = lines.length - 1; end > 0; end--) {
@@ -139,8 +140,9 @@ function gutterCut(lines: string[], question: string): string | null {
     let start = end
     while (start > 0 && QUESTION_GUTTER.test(lines[start - 1])) start--
     const rows = lines.slice(start, end + 1).map((line) => line.trimEnd().replace(QUESTION_GUTTER, ''))
-    if (rows.length < 2 || rows.join(' ') !== question) { end = start; continue }
-    for (let k = 0; k + 1 < rows.length; k++) {
+    const shown = question.endsWith('\u2026') ? question.slice(0, -1) : question
+    if (rows.length < 2 || (rows.join(' ') !== question && !(shown !== question && rows.join(' ').startsWith(shown)))) { end = start; continue }
+    for (let k = 0, at = rows[0].length; k + 1 < rows.length && at < shown.length; at += 1 + rows[++k].length) {
       if (maskSecrets(`${lastRun(rows[k])}${/^\S*/.exec(rows[k + 1])![0]}`).count === 0) continue
       const words = rows.slice(0, k + 1).join(' ')
       return `${words.slice(0, Math.max(0, words.lastIndexOf(' ')))}\u2026`
