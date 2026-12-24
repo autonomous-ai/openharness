@@ -4339,6 +4339,9 @@ export class CableSession {
   /** Whether that open question rang on this dial before the devices restarted: if so it is told, so giveQuestion gives it
    *  back with no ring, and its Needs you row is told as rung. */
   private toldBefore(agentId: string, id: string): boolean {
+    // An older round dial (no `questionTier`, no P4 board) files no silent row and mutes nothing by id: told, the question
+    // would give it no frame at all, and its card would be gone. In doubt it rings, as before.
+    if (!this.questionTier && !this.seqOn) return false
     if (this.greetedMac === null || !this.host.rang?.knows(this.greetedMac, id)) return false
     this.questionInbox.rang(agentId, id)
     this.rangRows.add(questionRowId(id))
