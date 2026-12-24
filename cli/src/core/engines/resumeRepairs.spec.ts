@@ -1,6 +1,6 @@
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createResumeRepairWorker } from '../../engines/resumeRepairs.js'
 import { controlTranscriptEvidence } from '../../engines/transcriptBindings.js'
@@ -8,6 +8,7 @@ import { RESUME_REPAIR_CAPABILITIES, RESUME_REPAIR_LOCATE, RESUME_REPAIR_PREPARE
   type RepairAnswer, type RepairPreparation } from '../../engines/worker/resumeRepairProtocol.js'
 import { codexSessionMeta } from '../../testing/codexRollout.js'
 import { SPELLINGS, spelled } from '../../testing/otherSpelling.js'
+import { Watcher } from '../../watcher/watcher.js'
 import { createResumeRepairs } from './resumeRepairs.js'
 
 vi.mock('node:fs', async real => ({ ...await real<object>(), linkSync: vi.fn((await real<typeof import('node:fs')>()).linkSync) }))
@@ -254,6 +255,24 @@ it('bounds a stuck Watcher hold and releases one that arrives after the operatio
   expect(t.release).toHaveBeenCalledOnce()
   expect(t.setTail).not.toHaveBeenCalled()
   expect(readFileSync(t.file, 'utf8')).toBe(body)
+})
+
+// The repair holds the tail by the path it located, the rollout's real path; a restart into an account Harness made tails
+// it through the account's `sessions` link (#6088). Before, that hold was null.
+it("holds the tail of its rollout named another way, and names nothing for the tail: what it tells names it as its row does", async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const t = setup(), account = join(t.home, 'account')
+  symlinkSync(join(t.home, 'sessions'), account, process.platform === 'win32' ? 'junction' : 'dir')
+  const tailed = join(account, basename(t.file)), watcher = new Watcher()
+  try {
+    await watcher.addSession({ sessionId: id, engine: 'codex', transcriptPath: tailed })
+    t.hold.mockImplementation(((sessionId: string, file: string, timeoutMs: number) => watcher.hold(sessionId, file, timeoutMs)) as never)
+    expect(await t.repairs.prepare(t.source, () => true)).toMatchObject({ repairedItems: 1 })
+    const [[, located]] = t.hold.mock.calls as unknown as Array<[string, string]>
+    expect(located).not.toBe(tailed)
+    expect(await t.hold.mock.results[0].value).not.toBeNull()
+    expect([watcher.tails(id, located), watcher.tails(id, tailed)]).toEqual([false, true])
+  } finally { await watcher.stop() }
 })
 
 it('a restore can publish before Watcher tracks the history', async () => {

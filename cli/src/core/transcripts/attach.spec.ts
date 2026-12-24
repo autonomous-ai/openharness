@@ -1,5 +1,5 @@
 import { liveFor } from '../../engines/live.js'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -22,9 +22,15 @@ import { createBinding, type BindDeps } from '../agents/bind.js'
 import { createDiscoveryHandlers, type DiscoveryDeps } from '../agents/discovery.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
 import { findLiveSession } from '../../lib/sessionRepair.js'
+import { transcriptRealpath } from '../../engines/kit/transcriptOpen.js'
 
 vi.mock('../../lib/deletedSessions.js', () => ({ isRecentlyDeleted: () => false }))
 // The repair's look for a process's conversation, which binding asks (agents/bind.ts).
+/** Each real-path look of a transcript: one a case of a file named another way (#6088) makes fail. */
+vi.mock('../../engines/kit/transcriptOpen.js', async (real) => {
+  const actual = await real<typeof import('../../engines/kit/transcriptOpen.js')>()
+  return { ...actual, transcriptRealpath: vi.fn(actual.transcriptRealpath) }
+})
 vi.mock('../../lib/sessionRepair.js', async (real) => ({ ...await real<object>(), findLiveSession: vi.fn(async () => null) }))
 
 /**
@@ -1375,12 +1381,42 @@ describe('attaching a session', () => {
     })
 
     it('drops it for a conversation whose transcript is another file now', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       const p = remoteSetup(), s = session('claude', '/private/transcript')
       vi.mocked(p.remote.install).mockReturnValueOnce(false)
       await p.attach.attachSession(s)
       // An attach of the other file that reads nothing and installs nothing.
       vi.mocked(p.remote.prepare).mockRejectedValueOnce(new Error('ENGINE_UNAVAILABLE'))
       await p.attach.attachSession(session('claude', '/private/another'), true)
+      await p.attach.attachSession(session('claude', '/private/transcript'), true)
+      expect(vi.mocked(p.remote.prepare).mock.calls.map(call => call[1].end)).toEqual([undefined, undefined, undefined])
+      // Neither is there: its look could not answer, and says so once, by its kind (#6088).
+      expect(warn.mock.calls.map(([line]) => String(line)).filter(line => line.includes('named another way')))
+        .toEqual(['[agent] claude-a named another way · could not look it up: ENOENT'])
+    })
+
+    // The restart's attach read it through an account's linked `sessions` folder; the hook's names its real path (#6088).
+    it('keeps it for the same file named another way (#6088)', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'core-attach-'))
+      dirs.push(dir)
+      mkdirSync(join(dir, 'default', 'sessions'), { recursive: true })
+      mkdirSync(join(dir, 'account'))
+      symlinkSync(join(dir, 'default', 'sessions'), join(dir, 'account', 'sessions'), process.platform === 'win32' ? 'junction' : 'dir')
+      writeFileSync(join(dir, 'default', 'sessions', 'rollout.jsonl'), '')
+      const p = remoteSetup()
+      vi.mocked(p.remote.install).mockReturnValueOnce(false)
+      await p.attach.attachSession(session('claude', join(dir, 'account', 'sessions', 'rollout.jsonl')))
+      await p.attach.attachSession(session('claude', join(dir, 'default', 'sessions', 'rollout.jsonl')), true)
+      expect(askedEnd(p)).toBe(20)
+      // Each an attach's hold: the look at the remembered read is not the attach's one look at the tail, its hold's.
+      expect(vi.mocked(p.deps.watcher.hold).mock.calls.map(call => call[3])).toEqual([true, true])
+    })
+
+    it('drops it for a conversation that names no transcript now', async () => {
+      const p = remoteSetup(), s = session('claude', '/private/transcript')
+      vi.mocked(p.remote.install).mockReturnValueOnce(false)
+      await p.attach.attachSession(s)
+      await p.attach.attachSession(session('claude', undefined, { transcriptPath: null }), true)
       await p.attach.attachSession(session('claude', '/private/transcript'), true)
       expect(vi.mocked(p.remote.prepare).mock.calls.map(call => call[1].end)).toEqual([undefined, undefined, undefined])
     })
@@ -1741,6 +1777,109 @@ describe('attaching a session', () => {
         expect(log.mock.calls).toEqual([[`[agent] claude-a attach retry failed: ${kind}`]])
         expect(vi.getTimerCount()).toBe(0)
       })
+    })
+  })
+
+  // Codex 0.177.4 names a resumed rollout by its real path: after a switch into an account Harness made, whose `sessions`
+  // links to System default's, the restart follows `<account>/sessions/…` and the SessionStart hook names System default's
+  // (measured 2026-12-24). A turn that ended between the two attaches was folded as history by the hook's, and its tail
+  // replaced: the turn was never told live (#6088).
+  describe('a transcript its hook names another way (#6088)', () => {
+    const turn = (engine: 'codex' | 'claude', prompt: string, n: number): unknown[] => engine === 'codex'
+      ? [{ events: [started(prompt)], open: true }, { events: [{ type: 'turn_ended', payload: {} }], close: true }]
+      : [{ type: 'user', message: { role: 'user', content: prompt }, uuid: `u${n}` },
+        { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn' }, uuid: `a${n}` }]
+    const write = (file: string, lines: unknown[]): void => appendFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''))
+    /** A conversation's folder and an account's link to it, with the transcript's history by its real path. */
+    const folders = (engine: 'codex' | 'claude') => {
+      const dir = mkdtempSync(join(tmpdir(), 'core-attach-'))
+      dirs.push(dir)
+      const real = join(dir, 'default', 'sessions')
+      mkdirSync(real, { recursive: true })
+      mkdirSync(join(dir, 'account'))
+      symlinkSync(real, join(dir, 'account', 'sessions'), process.platform === 'win32' ? 'junction' : 'dir')
+      const byRealPath = join(real, 'rollout.jsonl')
+      write(byRealPath, turn(engine, 'first', 1))
+      return { dir, byLink: join(dir, 'account', 'sessions', 'rollout.jsonl'), byRealPath }
+    }
+    /** The restart's attach on [restarted], the next turn written and left unread, then the hook's reset attach on [hooked]. */
+    const restartThenHook = async (engine: 'codex' | 'claude', restarted: string, hooked: string, written: string) => {
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const watcher = new Watcher(), run = setup({ watcher }), emit = vi.fn()
+      const row = session(engine, restarted)
+      createIngest({ liveFor, has: () => true, bySession: () => bindings.get(row.agentId), device: () => undefined,
+        runtimeProfiles: { ingest: vi.fn(), evidence: vi.fn() }, tokenUsage: { changed: vi.fn() }, normalizers: run.normalizers,
+        announceTurnAborted: vi.fn(), setIdentityHold: vi.fn(), announceSession: vi.fn(), emit, attachSession: run.attach.attachSession }).wireWatcher(watcher)
+      try {
+        expect(await run.attach.attachSession(row)).toBe(true)
+        write(written, turn(engine, 'and now?', 2))
+        // The registry took the hook's path for the same conversation: SessionStart attaches it again (agents/bind.ts).
+        const bound = session(engine, hooked)
+        expect(await run.attach.attachSession(bound, true)).toBe(true)
+        await watcher.pollSession(bound.sessionId)
+        const events = (calls: unknown[][]) => calls.flatMap(([, events]) => events as Array<{ type: string; payload?: { userMessage?: string } }>)
+        return {
+          live: events(emit.mock.calls), attached: events(vi.mocked(run.deps.emit).mock.calls),
+          tails: log.mock.calls.filter(([line]) => /^\[watcher\] tail /.test(String(line))).length,
+          // Whether the session's tail is the file by the hook's path, and by the restart's.
+          tailed: [watcher.tails(bound.sessionId, hooked), watcher.tails(bound.sessionId, restarted)],
+        }
+      } finally { await watcher.stop() }
+    }
+    const asked = (prompt: string) => expect.objectContaining({ type: 'turn_started', payload: expect.objectContaining({ userMessage: prompt }) })
+
+    it.each(['codex', 'claude'] as const)("%s: a turn that ended before the hook's attach is told live, once", async (engine) => {
+      const { byLink, byRealPath } = folders(engine)
+      const run = await restartThenHook(engine, byLink, byRealPath, byRealPath)
+      expect(run.live.filter((event) => event.type === 'turn_started')).toEqual([asked('and now?')])
+      expect(run.live.filter((event) => event.type === 'turn_ended')).toHaveLength(1)
+      expect(run.attached).not.toContainEqual(asked('and now?'))
+      expect(run.tails).toBe(1)
+      expect(run.tailed).toEqual([true, true])
+    })
+
+    // A third spelling's attach came between: its hold could not look, its profile could not be read, and its read was
+    // remembered while the tail delivered on. The look at that remembered read is not the hold's: the hook's hold still
+    // looks, takes the tail over, and nothing the tail delivered is delivered again.
+    it("a remembered read's look leaves the hold its own: the tail is held and no line is told twice", async () => {
+      const { dir, byLink, byRealPath } = folders('codex')
+      symlinkSync(join(dir, 'default', 'sessions'), join(dir, 'other'), process.platform === 'win32' ? 'junction' : 'dir')
+      const byOther = join(dir, 'other', 'rollout.jsonl')
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const watcher = new Watcher(), run = setup({ watcher }), emit = vi.fn(), hold = vi.spyOn(watcher, 'hold')
+      const row = session('codex', byLink)
+      createIngest({ liveFor, has: () => true, bySession: () => bindings.get(row.agentId), device: () => undefined,
+        runtimeProfiles: { ingest: vi.fn(), evidence: vi.fn() }, tokenUsage: { changed: vi.fn() }, normalizers: run.normalizers,
+        announceTurnAborted: vi.fn(), setIdentityHold: vi.fn(), announceSession: vi.fn(), emit, attachSession: run.attach.attachSession }).wireWatcher(watcher)
+      const told = () => emit.mock.calls.flatMap(([, events]) => events as Array<{ type: string }>).filter((event) => event.type === 'turn_started')
+      try {
+        expect(await run.attach.attachSession(row)).toBe(true)
+        vi.mocked(transcriptRealpath).mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }))
+        vi.mocked(run.deps.runtimeProfiles.beginHydrate).mockReturnValueOnce({ ...run.profile, config: async () => { throw new Error('unreadable') } } as never)
+        expect(await run.attach.attachSession(session('codex', byOther), true)).toBe(true)
+        write(byRealPath, turn('codex', 'and now?', 2))
+        await watcher.pollSession(row.sessionId)
+        expect(told()).toEqual([asked('and now?')])
+        const bound = session('codex', byRealPath)
+        expect(await run.attach.attachSession(bound, true)).toBe(true)
+        await watcher.pollSession(bound.sessionId)
+        expect(await hold.mock.results.at(-1)!.value).not.toBeNull()
+        expect(told()).toEqual([asked('and now?')])
+      } finally { await watcher.stop() }
+    })
+
+    it('a hook naming another file is another conversation, as today', async () => {
+      const { dir, byLink, byRealPath } = folders('codex')
+      // A copy in another home: the same name, its own file.
+      const copy = join(dir, 'other', 'sessions', 'rollout.jsonl')
+      mkdirSync(join(dir, 'other', 'sessions'), { recursive: true })
+      writeFileSync(copy, readFileSync(byRealPath))
+      const run = await restartThenHook('codex', byLink, copy, copy)
+      expect(run.tails).toBe(2)
+      expect(run.tailed).toEqual([true, false])
+      expect(run.live).not.toContainEqual(asked('and now?'))
     })
   })
 
