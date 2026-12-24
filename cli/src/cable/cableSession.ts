@@ -993,6 +993,9 @@ export class CableSession {
    *  NeedsDial as rung and left at the next frame, so it neither rings nor takes the screen (#6157). Emptied at each
    *  greeting and when the link closes. */
   private rangRows = new Set<string>()
+  /** The link has said that a question waits for its first greeting: the core asks every open one again as the devices
+   *  start, and a line each would say the same thing many times. */
+  private heldSaid = false
   /** This session has spoken with a real dial at least once. Never reset: a port that has been a dial
    *  can go quiet (a hung firmware, a reboot) without ever becoming somebody else's. */
   private everGreeted = false
@@ -1681,6 +1684,7 @@ export class CableSession {
     this.greetedMac = null
     this.greetedFw = null
     this.ringsHeard = []
+    this.heldSaid = false
     this.appFocusGeneration += 1
     this.drivingAppFocus = false
     this.expectedAppFocusEcho = ''
@@ -5109,7 +5113,10 @@ export class CableSession {
     // greeting it waits for the walk. One the inbox cannot hold whole is kept as its summary, and rung in its words.
     const open = this.questionInbox.read(agentId)
     if (!open.ok || this.greeting) return
-    if (this.greetedMac === null) this.log('cable: question · held for the greeting')
+    if (this.greetedMac === null && !this.heldSaid) {
+      this.heldSaid = true
+      this.log('cable: question · held for the greeting')
+    }
     await this.giveQuestion(agentId, id, coreWords(agentId, id, open.questions[0].q))
   }
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
