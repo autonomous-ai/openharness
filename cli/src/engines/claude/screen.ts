@@ -422,12 +422,13 @@ const HELD_MESSAGE_LINES = [
   row('Deny — drop it and tell the sender it was declined'),
   /^\s*ctrl\+x a to always deliver\b/,
 ]
-/** An MCP server's form, or a URL it wants opened, by the server's name in either quotes and the footers of each. A bare
- *  `esc to cancel` never counts: the fake engine's numbered `!elicit` is a question (e2e/hookStatus.e2e.ts). */
+/** An MCP server's form, a URL it wants opened and its wait for the server after that, by the server's name in either
+ *  quotes, the buttons wherever the caret is, and the footers of each. A bare `esc to cancel` never counts: the fake
+ *  engine's numbered `!elicit` is a question (e2e/hookStatus.e2e.ts). */
 const MCP_INPUT_LINES = [
-  /^\s*MCP server [“"].*[”"] (?:requests your input|wants to open a URL)/,
-  row('Accept {2,}Decline'),
-  /^\s*↑\/↓ to navigate · backspace to unset\b/,
+  /^\s*MCP server [“"].*[”"] (?:requests your input|wants to open a URL|— waiting for\b)/,
+  row('(?:Accept {2,}(?:❯ )?Decline|Reopen URL {2,}Skip confirmation)'),
+  /^\s*↑\/↓ to navigate · (?:backspace to unset\b|esc to cancel\s*$)/,
   /^\s*←\/→ to switch · esc to cancel\b/,
 ]
 /** Auto mode unable to reach its safety check. */

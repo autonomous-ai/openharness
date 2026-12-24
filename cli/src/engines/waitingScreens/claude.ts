@@ -181,7 +181,12 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: [],
     outcome: {
       read: 'mcp_input',
-      captures: [...sizes('mcp-elicitation-form', '2.1.351', SHAPES), ...sizes('mcp-elicitation-url', '2.1.351', SHAPES)],
+      captures: [...sizes('mcp-elicitation-form', '2.1.351', SHAPES), ...sizes('mcp-elicitation-url', '2.1.351', SHAPES),
+        // Each step of a form, and the URL's wait for the server after its Accept (#6154).
+        ...['form-text', 'form-choice', 'form-choice-expanded', 'url', 'url-waiting'].flatMap((name) =>
+          sizes(`mcp-elicitation-${name}`, '2.1.358', ['80x24', '40x24'])),
+        ...['form-text-typed', 'form-text-required', 'form-text-on-accept', 'form-text-on-decline', 'form-choice-picked']
+          .flatMap((name) => sizes(`mcp-elicitation-${name}`, '2.1.358', ['80x24']))],
     },
   },
   // Asked as an AskUserQuestion.
