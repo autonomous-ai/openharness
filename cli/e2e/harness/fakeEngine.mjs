@@ -1701,6 +1701,24 @@ export async function run(engine, config = {}, { native = false } = {}) {
         .map((label, i) => `${cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
       '', ' tab to amend · esc to cancel']
   }
+  /**
+   * A command's approval as Codex 0.180.0 draws it, at the pane's width
+   * (src/engines/codex/__fixtures__/approval-command-ordinary-0.180.0-80x24.txt, approval-command-rows-, and 0.172.0's
+   * codex-0.172.0-approval-100x30.txt): its title, its environment, `$ ` and the command with its further rows two in,
+   * two blank rows, its three rows (one too wide wraps at a space, its wrap five in) and the footer. It names no reason:
+   * the model gives one, and this stand-in has none. Without its title the reader offers no yes from afar (#6063).
+   */
+  const codexPermit = (command, cursor) => {
+    const wide = columns()
+    const [first, ...more] = command.split('\n')
+    const rows = ['Yes, proceed (y)', `Yes, and don't ask again for commands that start with \`${command.split('\n')[0]}\` (p)`,
+      'No, and tell Codex what to do differently (esc)'].flatMap((label, i) => {
+      const [head, ...wrap] = boxRows(`${i + 1}. ${label}`, wide - 2).map((row) => row.replace(/^ /, ''))
+      return [`${cursor === i ? '›' : ' '} ${head}`, ...wrap.map((row) => `     ${row}`)]
+    })
+    return ['  Would you like to run the following command?', '', '  Environment: local', '',
+      `  $ ${first}`, ...more.map((line) => `  ${line}`), '', '', ...rows, '', '  Press enter to confirm or esc to cancel']
+  }
   const drawDialog = () => {
     const rule = '─'.repeat(60)
     const mark = (i, on) => (dialog.cursor === i ? on : ' ')
@@ -1722,9 +1740,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const command = dialog.command
     const lines = dialog.kind === 'permit' ? (engine === 'claude'
       ? claudePermit(command, dialog.cursor)
-      : [`  $ ${command}`, '',
-          `${mark(0, '›')} 1. Yes, proceed (y)`, `${mark(1, '›')} 2. Yes, and don't ask again for commands that start with \`${command}\` (p)`,
-          `${mark(2, '›')} 3. No, and tell Codex what to do differently (esc)`, '', '  Press enter to confirm or esc to cancel'])
+      : codexPermit(command, dialog.cursor))
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
       : dialog.kind === 'account' ? accountScreen(ACCOUNT_EMAIL, ACCOUNT_EMAIL)
