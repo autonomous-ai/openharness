@@ -24,7 +24,7 @@ a Claude Code or Codex box are not joined to the next message after a restart.
 - The refusal's words, exactly: `Harness restarted before this message was sent. Send it again.`
 - `in_prompt` and `unknown` use today's words; a message behind a mark hears today's `messageBehindText`.
 - The mark holds a process identity and a time. No text, hash or length, on disk or in a log. No `messageId` in a log.
-- The mark is for Claude Code and Codex only, and it never makes Harness press Enter.
+- The mark is for the engines whose box Harness reads, and it never makes Harness press Enter.
 - No timer reads a box. The mark is over after 24 hours.
 - A row with no process identity isn't marked.
 - The step takes at most 1 s. With nothing waiting it sets no timer and writes nothing.

@@ -13,7 +13,7 @@ Measured at main `93e77d3b14`, isolated daemon, stand-in engines, a stop and a s
 - Claude Code and Codex, typed with its Enter held back: the words stayed in the box and the next message was sent
   joined to them, 6 of 6.
 
-What waits is only in memory: the queue in `cli/src/lib/sessionInput.ts`, which 14 of the 16 engines use while a turn is
+What waits is only in memory: the queue in `cli/src/lib/sessionInput.ts`, which 13 of the 16 engines use while a turn is
 open (the dial's words wait there too, under `dial:` ids), and the words in a box in `cli/src/core/leftInBox.ts`. The
 Wi-Fi device has a queue of its own (`cli/src/core/deviceInput.ts`) and, by its code, is told `DAEMON_RESTART` after one.
 
@@ -27,8 +27,8 @@ Wi-Fi device has a queue of its own (`cli/src/core/deviceInput.ts`) and, by its 
 5. With nothing waiting, a stop and an update take no longer than now.
 6. A mark never holds an agent for good.
 
-Not goals: typing a waiting message after the restart; an engine whose box Harness doesn't read (all but Claude Code and
-Codex), where words left in the box are joined to the next message today even without a restart.
+Not goals: typing a waiting message after the restart; an engine whose box Harness doesn't read (all but Claude Code, Codex
+and Antigravity), where words left in the box are joined to the next message today even without a restart.
 
 ## A. At a stop or an update: answer what waits
 
@@ -50,14 +50,19 @@ One step, first in both teardowns, while the connections are open. From then on 
   would be typed again.
 - An agent's first task not typed yet goes back to its row.
 - With nothing waiting the step returns at once: no wait, no write.
+- A message the person's Stop came before (#6050) is told of that Stop, as with no restart, and never of the restart as well.
+- After its answer nothing goes in: a message still being typed after 1 s stops where it is, its Enter unpressed; a Stop whose
+  key isn't in yet presses none, and the person reads "Stop did not reach this agent."
 
 ## B. The mark: Harness's words may be in this box
 
-One optional field on the agent's registry row: which engine process it was typed into, and when. Only for Claude Code and Codex.
+One optional field on the agent's registry row: which engine process it was typed into, and when. Only for an engine whose box
+Harness reads: Claude Code, Codex and, since #6050, Antigravity.
 
 **Set**
 - when a message's Enter is held back, or was never seen taken;
-- at a stop, for a message in the box or sent with its turn not seen yet (A).
+- at a stop, for a message in the box or sent with its turn not seen yet (A);
+- when a Stop put a teammate's words back in the box (#6050), or may have: its key was on its way as Harness stopped.
 
 **Removed**
 - once the words are seen to have left the box, as `leftInBox.ts` sees it today;
@@ -136,11 +141,11 @@ decides. An app closed at that moment, or at a stop, loses its text, as today.
 ## Tests, red first
 
 Over a real stop and start with stand-in engines:
-1. Antigravity, a turn open: answered `refused` once, never typed after.
+1. Command Code, a turn open (Antigravity takes typing mid-turn since #6050): answered `refused` once, never typed after.
 2. The same with a permission open in the turn.
 3. Claude Code and Codex, a turn open: still typed once (green today).
 4. Claude Code and Codex, Enter held back (#5716's case): `in_prompt`, and the next message is never joined.
-5. The dial's waiting message, for Antigravity (a turn open) and Claude Code (a draft in the box): refused, not silent. Red
+5. The dial's waiting message, for Command Code (a turn open) and Claude Code (a draft in the box): refused, not silent. Red
    today, 4 of 4. It runs only on a Mac whose screen belongs to the account that runs the test.
 6. A teammate's message waiting over the restart: delivered once (green today, by its code).
 7. The update's teardown as well as the stop.
