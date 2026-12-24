@@ -280,12 +280,20 @@ describe('Claude Code\'s Submit tab under its `Ask` line (#6158)', () => {
 
   const named = (name: string) => ask(name).replaceAll('Tea', 'Submit answers').replaceAll('Coffee', 'Cancel')
   const submit = ask('ask-submit-2.1.357-80x24')
+  // The second of four, its header Submit: the last tab of the bar's first row, over a row whose header its spaces hide.
+  const wrapped = ask('ask-four-second-2.1.357-43x24').replace('Side dishes', 'Submit').replace('Garden seats', 'Garden    seats')
+
+  it('says nothing for a wrapped bar with a row it can\'t split', () => {
+    expect(barOf(ask('ask-four-second-2.1.357-43x24').replace('Side dishes', 'Submit'))).toEqual({ answered: [true, false, false, false], open: 2 })
+    expect(barOf(wrapped)).toBeNull()
+  })
 
   // By the open Submit tab and its row together: a model may give an option either name.
   it.each([
     ['one question with an option `Submit answers`', named('ask-one-2.1.357-80x24')],
     ['one of several with an option `Submit answers`', named('ask-first-2.1.357-80x24')],
     ['a question whose tab is named Submit', named('ask-first-2.1.357-80x24').replace('Drink', 'Submit')],
+    ['the same in a wrapped bar with a row that can\'t be split', wrapped.replaceAll('Bread', 'Submit answers')],
     ['a question under a message quoting the Submit tab', `${submit}\n${named('ask-one-2.1.357-80x24')}`],
     ['the Submit tab\'s words with another tab open', submit.replace('\u001b[1;7m Submit ', ' Submit ').replace(' With ✔ ', '\u001b[7m With ✔ \u001b[0m')],
     ['the Submit tab without its row', submit.replace('Submit answers', 'Send them')],
