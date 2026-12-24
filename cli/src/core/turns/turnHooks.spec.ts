@@ -2248,6 +2248,17 @@ describe('a lead that works on after a subagent ends', () => {
       expect(run.turns()).toBe(1)
     })
 
+    it('one told after its lead\'s Stop closed the turn itself, its last words unread: that answer is a turn too', async () => {
+      const run = follow()
+      run.prompt(); run.agent('b'); await run.after(2)
+      run.stops('b'); run.stop([]); await run.after(5); expect(run.ends()).toEqual(END)
+      run.told.length = run.rests.length = 0
+      run.hears('b'); run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect([run.turns(), run.ends()]).toEqual([1, END])
+    })
+
     it('each wake that fails too is a failed turn, told once: one a subagent, and no more', async () => {
       const run = follow()
       run.prompt(); run.agent('b'); run.agent('c'); await run.after(5)
