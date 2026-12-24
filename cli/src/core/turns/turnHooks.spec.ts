@@ -1863,12 +1863,14 @@ describe('a lead that works on after a subagent ends', () => {
         run.call(`call-${id}`, 'Agent'); run.starts(id)
         run.result(`call-${id}`, { toolUseResult: { isAsync: true, status: 'async_launched', agentId: id } })
       },
-      /** That subagent ends, and its notice wakes the lead. */
-      wakes: (id: string) => {
-        run.stops(id)
-        read(record('user', `<task-notification>\n<tool-use-id>call-${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`))
-        hooks.onPromptHook('s1', Date.now())
+      /** The lead is told a subagent's end: in a prompt that wakes it, or, at work, in an attachment. */
+      hears: (id: string, atWork = false) => {
+        const notice = `<task-notification>\n<tool-use-id>call-${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`
+        if (!atWork) hooks.onPromptHook('s1', Date.now())
+        read(atWork ? JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: notice } }) : record('user', notice))
       },
+      /** That subagent ends, and its notice wakes the lead. */
+      wakes: (id: string) => { run.stops(id); run.hears(id) },
     }
     return run
   }
@@ -2046,15 +2048,61 @@ describe('a lead that works on after a subagent ends', () => {
   })
 
   // Each hook is a process of its own: under load the Stop of the end before came after the lead was at work again.
-  it('a late Stop of the end before leaves it at work; its own ends it once', async () => {
+  it.each([['after', 0, 1], ['before', 1, 0]])('a late Stop of the end before, taken %s its first call: at work; its own ends it once', async (_, late, first) => {
     const run = follow()
     run.prompt(); run.agent('a'); await run.after(2)
     run.says('one runs'); const ranAt = Date.now(); await run.after(10)
-    run.wakes('a'); await run.after(1); run.call('b1')
-    run.stop(['a'], ranAt); await run.after(300)
+    run.wakes('a'); await run.after(1)
+    if (first) run.call('b1')
+    run.stop(['a'], ranAt); await run.after(4)
+    if (late) run.call('b1')
+    await run.after(300)
     expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
     run.result('b1'); run.says(); run.stop([]); await run.after(2)
     expect(run.ends()).toEqual(END)
+  })
+
+  // The lead was writing its answer as a subagent ended: that Stop lists none, and Claude Code wakes it right after.
+  describe('a subagent that ends while its lead is at work', () => {
+    const writing: [string, (run: Lead) => Promise<void>][] = [
+      ['in its own turn', async run => { run.stops('a'); run.hears('a', true) }],
+      ['in a wrap-up', async run => { run.says('two run'); run.stop(['a', 'b']); await run.after(10); run.wakes('a'); run.call('b0'); run.result('b0') }],
+    ]
+    const ending = async (before: (run: Lead) => Promise<void>): Promise<Lead> => {
+      const run = follow()
+      run.prompt(); run.agent('a'); run.agent('b'); await run.after(2)
+      await before(run); expect(run.hooks.held('s1')).toBe(false)
+      run.stops('b'); await run.after(1); run.says()
+      return run
+    }
+
+    it.each(writing)('%s: the Stop before it is told ends nothing, and the one after ends the turn once', async (_, before) => {
+      const run = await ending(before)
+      run.stop([]); await run.after(1); run.hears('b'); await run.after(4)
+      run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END)
+      await run.after(600); expect(run.ends()).toEqual(END)
+    })
+
+    it.each(writing)('%s, and it is told nothing after: its Stop ends the turn', async (_, before) => {
+      const run = await ending(before)
+      run.stop([]); await run.after(2); expect(run.ends()).toEqual(END)
+    })
+
+    it.each(writing)('%s, and it is woken but writes nothing: that Stop counts as lost', async (_, before) => {
+      const run = await ending(before); run.pane.moves = false
+      run.stop([]); await run.after(1); run.hears('b')
+      await run.after(110); expect(run.ends()).toEqual([])
+      await run.after(20); expect(run.ends()).toEqual(END)
+    })
+
+    it('told while it works: its Stop ends the turn with no wait', async () => {
+      const run = await ending(writing[0][1])
+      run.hears('b', true); run.stop([]); await vi.advanceTimersByTimeAsync(0)
+      expect(run.ends()).toEqual(END)
+    })
   })
 
   it('read again, a call\'s result still answers it and an Esc still ends it, and its words are no new work', async () => {
