@@ -59,8 +59,8 @@ export interface StopPolicy {
 
 /** What a pane shows of a prompt core typed. Facts only: core decides whether Enter is pressed again. */
 export interface SubmissionReading {
-  /** The prompt's text is still in the composer: the rows from the last prompt marker down (the whole
-   *  pane when none is drawn) hold it, unsent. */
+  /** The prompt's text is still in the composer: the box's rows hold it, unsent, where the engine's reader finds
+   *  them; else the rows from the last prompt marker down (the whole pane when none is drawn). */
   draft: boolean
   /** A row starts with a prompt marker: a composer is on screen. */
   composer: boolean

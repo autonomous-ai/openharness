@@ -2284,16 +2284,29 @@ class _TerminalPageState extends State<TerminalPage>
   /// refusal's words flash.
   Future<bool> _sendSharedChat(String text) async {
     final acts = _acts;
+    // Of the agent it was typed to, whatever the page shows once it is answered.
+    final TerminalPage(:notifier, :machineId, :agentId) = widget;
     final session = await _sessionForInput(why: 'chat');
-    final pane = widget.notifier.paneOfAgent(widget.machineId, widget.agentId);
+    final pane = notifier.paneOfAgent(machineId, agentId);
     if (session == null || pane == null) {
       if (mounted) _flash('✗ not sent', error: true);
       return false;
     }
-    final refused = await widget.notifier.sendSharedChat(pane, text);
-    if (refused != null && mounted) _flash(refused, error: true);
+    final refused = await notifier.sendSharedChat(pane, text);
+    if (refused == null) {
+      notifier.sentMessages.took(machineId, agentId, text);
+    } else if (mounted) {
+      _flash(refused, error: true);
+    }
     return _followSent(refused == null, acts);
   }
+
+  /// Whose words the page's composer holds, one's own agent or another account's.
+  ComposerAgent get _composerAgent => (
+    sent: widget.notifier.sentMessages,
+    machineId: widget.machineId,
+    agentId: widget.agentId,
+  );
 
   /// Where Chat begins, under the title, which floats over the page's top as it does over a terminal.
   static const _chatTop = 72.0;
@@ -4253,6 +4266,7 @@ class _TerminalPageState extends State<TerminalPage>
                                           ? 2
                                           : 6,
                                       onSend: _sendSharedChat,
+                                      agent: _composerAgent,
                                     ),
                             )
                           else if (chat != null && !shared)
@@ -4330,11 +4344,7 @@ class _TerminalPageState extends State<TerminalPage>
                                   ),
                                   sheetCommands:
                                       _sheetCommands[agent?.engine] ?? const {},
-                                  agent: (
-                                    sent: widget.notifier.sentMessages,
-                                    machineId: widget.machineId,
-                                    agentId: widget.agentId,
-                                  ),
+                                  agent: _composerAgent,
                                 );
                                 return Column(
                                   mainAxisSize: MainAxisSize.min,

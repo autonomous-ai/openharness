@@ -388,3 +388,17 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
+## A narrow pane (#6110)
+
+Real captures of Claude Code 2.1.358 (the installed binary) on macOS (arm64), in a private tmux server 40 columns by 24
+rows with `focus-events` on: a throwaway `HOME` and `CLAUDE_CONFIG_DIR`, its config marking onboarding done and the work
+folder trusted, `ANTHROPIC_BASE_URL` at a local stub of the Messages API that answers each message `Done.`, a fake
+`ANTHROPIC_AUTH_TOKEN`, no network but the machine's own, the fullscreen offer answered `Not now`. Format: `tmux
+capture-pane -p -e -J -S -100`, as Harness reads a pane (`lib/tmuxCapture.ts`). `-J` joins wrapped rows, so a narrow
+pane reaches the reader as Claude Code's own narrow layout, never rows cut from a wider one. Nothing was edited; the work
+folder is drawn `~/work`.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `renamed-session-2.1.358-40x24.txt` | an empty box under the rule named `my-renamed-buddy`, `⏵⏵ auto mode on` under it | `hello` sent, then `/rename my-renamed-buddy` |
+| `multiline-draft-2.1.358-40x24.txt` | a draft of two lines in the box | the first line typed with a closing `\`, Enter, then the second |

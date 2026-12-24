@@ -11,9 +11,11 @@ import { openInTime } from './coreDoor.js'
 /** How often a line that was cut or didn't open is tried again by itself: 1 s later, then twice as long each time. */
 const TRIES_MAX = 6
 
-export function createTurnWatch({ open, ended, rests, caughtUp, log }: {
+export function createTurnWatch({ open, ended, rests, caughtUp, asked, log }: {
   open(): Promise<Daemon>
   ended(agentId: string): void
+  /** A question of its opened: its words are not told here, only that it asks. */
+  asked?(agentId: string): void
   /** It waits for nobody, or a question of its was answered, with no turn that ended: one that was asked between two. */
   rests(agentId: string): void
   /** Agents are followed that were not just before. */
@@ -53,6 +55,7 @@ export function createTurnWatch({ open, ended, rests, caughtUp, log }: {
     if (!ids.length) return drop()
     const follows = await mine.watch?.(ids, (agentId, { type, payload }) => {
       if (type === 'turn_ended') ended(agentId)
+      else if (type === 'commander_question') asked?.(agentId)
       else if (type === 'commander_question_close' || type === 'agent_activity' && payload.state === 'idle') rests(agentId)
     }, (error) => {
       if (line === mine) failed(error)

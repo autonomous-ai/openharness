@@ -693,6 +693,116 @@ void main() {
     await leave(tester);
   });
 
+  /// [label] tapped in the sheet, the chat it shows read already.
+  Future<void> inMenu(WidgetTester tester, String label) async {
+    await openSheet(tester);
+    await tester.tap(find.text(label));
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+
+  Finder box() => find.descendant(
+    of: find.byType(ChatComposer),
+    matching: find.byType(TextField),
+  );
+
+  testWidgets('write: typed words and their caret stay through Show terminal', (
+    tester,
+  ) async {
+    await openShared(tester);
+    await showChat(tester);
+    await tester.enterText(box(), 'half a thought');
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'half a thought',
+        selection: TextSelection.collapsed(offset: 6),
+      ),
+    );
+    await tester.pump();
+    await inMenu(tester, 'Show terminal');
+    expect(find.byType(ChatComposer), findsNothing);
+    await inMenu(tester, 'Show chat');
+    expect(composerField(tester).controller!.text, 'half a thought');
+    expect(composerField(tester).controller!.selection.extentOffset, 6);
+    await leave(tester);
+  });
+
+  for (final (went, typed, left) in [
+    (true, '', ''),
+    (true, ' and this', 'and this'),
+    (false, '', 'ship it'),
+    (false, ' and this', 'ship it and this'),
+  ]) {
+    testWidgets('write: "ship it" ${went ? 'goes' : 'is refused'} while the '
+        'terminal shows, "$typed" typed since: "$left" is left', (
+      tester,
+    ) async {
+      await openShared(tester);
+      await showChat(tester);
+      await tester.enterText(box(), 'ship it');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      await tester.enterText(box(), 'ship it$typed');
+      await inMenu(tester, 'Show terminal');
+      final send = windows.single.requests.singleWhere(
+        (request) => request.type == 'observer_chat_send',
+      );
+      if (went) {
+        send.answer.complete({'requestId': 'r', 'ok': true});
+      } else {
+        send.answer.completeError(
+          WsRequestFailure(
+            responseType: 'observer_chat_send_result',
+            code: 'VIEW_ONLY',
+          ),
+        );
+      }
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await inMenu(tester, 'Show chat');
+      expect(composerField(tester).controller!.text, left);
+      expect(rig.app.sentMessages.line('om', 'x'), isNull);
+      await leave(tester);
+    });
+  }
+
+  for (final chatOpen in [true, false]) {
+    testWidgets('write: typed words outlast a window that ended, and go with '
+        'the grant, the ${chatOpen ? 'chat' : 'terminal'} showing', (
+      tester,
+    ) async {
+      await openShared(tester);
+      await showChat(tester);
+      await tester.enterText(box(), 'half a thought');
+      await tester.pump();
+      if (!chatOpen) await inMenu(tester, 'Show terminal');
+      // Her agent stopped: the grant is still in the shares.
+      unawaited(
+        windows.single.event(sharedWindowClosed, {'code': 'SHARING_ENDED'}),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      windows.last.up();
+      await tester.pump();
+      windows.last.answer(readOnly: false);
+      await tester.pump(const Duration(milliseconds: 100));
+      await ready(tester);
+      if (!chatOpen) await inMenu(tester, 'Show chat');
+      expect(composerField(tester).controller!.text, 'half a thought');
+      if (!chatOpen) await inMenu(tester, 'Show terminal');
+
+      rig.api.onShares = () async => const [];
+      rig.api.sharesChanged();
+      unawaited(rig.app.refreshMachines());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Sharing ended'), findsOneWidget);
+      expect(rig.app.sentMessages.box('om', 'x'), isEmpty);
+      await leave(tester);
+    });
+  }
+
   testWidgets("one's own chat: a message that did not go flashes no line over "
       'it', (tester) async {
     // Pat's own `a` on `m`, beside the shared one, as chat; its terminal never answers the take.

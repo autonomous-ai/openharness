@@ -54,3 +54,10 @@ idf_build_set_property(COMPILE_OPTIONS "-fdebug-prefix-map=${_pro_fw}=/PRO_FW" A
 idf_build_set_property(COMPILE_OPTIONS "-fmacro-prefix-map=${_pro_fw}=/PRO_FW" APPEND)
 
 project(harness_max)
+
+# The crash hooks are in the image and in internal RAM, or the build fails (#6131).
+idf_build_get_property(_python PYTHON)
+add_custom_command(TARGET ${CMAKE_PROJECT_NAME}.elf POST_BUILD
+    COMMAND ${_python} -I ${CMAKE_CURRENT_LIST_DIR}/../../firmware-release/check_panic_hooks.py
+            ${CMAKE_NM} $<TARGET_FILE:${CMAKE_PROJECT_NAME}.elf>
+    VERBATIM)

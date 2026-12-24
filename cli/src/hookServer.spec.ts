@@ -14,6 +14,14 @@ import { engineHooks } from './engines/hooks.js'
 import { pipeRequest } from './lib/windows/pipeClient.js'
 import type { DoorRequest } from './core/serviceRoutes.js'
 import { createDeviceHookCalls } from './core/deviceHookCalls.js'
+import { parseObservedHook } from './core/observedHook.js'
+
+/** This host as Windows, when a test says so: a hook's `\\?\` path is made plain on Windows only (#6111). */
+const host = vi.hoisted(() => ({ win32: false }))
+vi.mock('./engines/kit/windowsFiles.js', async (real) => {
+  const actual = await real<typeof import('./engines/kit/windowsFiles.js')>()
+  return { ...actual, hostPlatform: () => host.win32 ? 'win32' : actual.hostPlatform() }
+})
 
 // The e2e harness's own reader, so this spec sees the daemon's output as the harness does (testing/daemonListeningPort.spec.ts).
 const { listeningPort } = await import('../e2e/harness/daemon.js' as string) as { listeningPort: (output: string) => number | null }
@@ -1345,6 +1353,116 @@ describe('what a hook says of its own environment', () => {
   })
 })
 
+// Real Codex 0.177.4 names a resumed rollout \\?\C:\…, and the admission refused it (#6111): the daemon takes a hook's
+// path in its plain form before every check, so each check, the length limit too, runs on the spelling that is stored.
+describe("a hook's long Windows path (#6111)", () => {
+  afterEach(() => { host.win32 = false })
+
+  /** A plain drive path of exactly [length] characters. */
+  const plainOf = (length: number) => {
+    const head = `C:\\${`${'x'.repeat(99)}\\`.repeat(Math.floor((length - 20) / 100))}`
+    return `${head}${'y'.repeat(length - head.length - 6)}.jsonl`
+  }
+
+  /** A Codex session-start naming [transcriptPath], from the pane of a live agent, as "a held hook is logged by its
+   *  hold's code" sets it up: `registry.register` is spied and resolves. */
+  async function sessionStart(transcriptPath: unknown) {
+    vi.spyOn(engineHooks.codex, 'admit').mockReturnValue({ accepted: true })
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const agent = { engine: 'codex', sessionId: '', agentId: 'codex-agent', active: true,
+      runtimes: [{ backend: 'tmux', paneId: '%41' }], primaryRuntimeKey: 'tmux\u0000%41',
+      processIdentity: { pid: 4242, startMarker: 'fixture', executable: '<codex>' } } as RegisteredSession
+    vi.spyOn(registry, 'byAgent').mockReturnValue(agent)
+    const register = vi.spyOn(registry, 'register')
+      .mockResolvedValue({ entry: agent, isNew: true, evicted: null, rebound: null, orphaned: null })
+    const { base, headers } = await start({ resolveHookAgent: async () => agent })
+    const registered = called(register)
+    const response = await fetch(`${base}/api/hook/session-start`, { method: 'POST', headers,
+      body: JSON.stringify({ engine: 'codex', sessionId: 'session-1', tmuxPane: '%41', hookEvent: 'SessionStart', transcriptPath }) })
+    return { register, registered, response }
+  }
+
+  /** The path [register] was given. */
+  const registeredPath = (register: MockInstance<typeof registry.register>) => register.mock.calls[0]?.[0].transcriptPath
+
+  it('takes a Codex rollout named \\\\?\\C:\\ in its plain form', async () => {
+    host.win32 = true
+    const { register, registered, response } = await sessionStart('\\\\?\\C:\\Users\\a\\.codex\\sessions\\t.jsonl')
+    expect(response.status).toBe(200)
+    await registered
+    expect(registeredPath(register)).toBe('C:\\Users\\a\\.codex\\sessions\\t.jsonl')
+  })
+
+  it.each([
+    '\\\\?\\UNC\\server\\share\\x',
+    '\\\\?\\C:\\a\\..\\t.jsonl',
+    '\\\\?\\GLOBALROOT\\Device\\x\\t.jsonl',
+  ])('passes %j on as written, for the checks after it to refuse as today', async (path) => {
+    host.win32 = true
+    const { register, registered } = await sessionStart(path)
+    await registered
+    expect(registeredPath(register)).toBe(path)
+  })
+
+  it('runs the length limit on the plain form', async () => {
+    host.win32 = true
+    const longest = plainOf(4_096)
+    expect(longest).toHaveLength(4_096)
+    const { register, registered, response } = await sessionStart(`\\\\?\\${longest}`)
+    expect(response.status).toBe(200)
+    await registered
+    expect(registeredPath(register)).toBe(longest)
+    server?.close()
+
+    const observedPath = plainOf(1_024)
+    expect(observedPath).toHaveLength(1_024)
+    const onObserved = vi.fn((body: unknown) => parseObservedHook(body) ? 'ok' as const : 'invalid' as const)
+    const { base, headers } = await start({ onObserved })
+    const observed = await fetch(`${base}/api/hook/observed`, { method: 'POST', headers, body: JSON.stringify({
+      engine: 'codex', sessionId: 'session-1', event: 'turn-stop', callerPid: 123, hostHints: {}, transcriptPath: `\\\\?\\${observedPath}` }) })
+    expect(observed.status).toBe(200)
+    expect(onObserved).toHaveBeenCalledWith(expect.objectContaining({ transcriptPath: observedPath }))
+  })
+
+  it('gives a turn-stop and an observed event the plain path', async () => {
+    host.win32 = true
+    const onTurnStop = vi.fn(), onObserved = vi.fn(() => 'ok' as const)
+    const agent = { engine: 'claude', sessionId: 'real-session', agentId: 'agent-1', runtimes: [], processIdentity: null } as unknown as RegisteredSession
+    vi.spyOn(registry, 'bySession').mockReturnValue(agent)
+    vi.spyOn(registry, 'byAgent').mockReturnValue(agent)
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { base, headers } = await start({ onTurnStop, onObserved, resolveHookAgent: async () => agent })
+    const written = '\\\\?\\C:\\Users\\a\\.claude\\projects\\p\\real-session.jsonl'
+    const plain = 'C:\\Users\\a\\.claude\\projects\\p\\real-session.jsonl'
+    expect((await fetch(`${base}/api/hook/turn-stop`, { method: 'POST', headers,
+      body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', tmuxPane: '%1', callerPid: 123, transcriptPath: written }) })).status).toBe(200)
+    expect(onTurnStop).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'real-session', transcriptPath: plain }))
+    expect((await fetch(`${base}/api/hook/observed`, { method: 'POST', headers,
+      body: JSON.stringify({ engine: 'claude', sessionId: 'real-session', transcriptPath: written }) })).status).toBe(200)
+    expect(onObserved).toHaveBeenCalledWith({ engine: 'claude', sessionId: 'real-session', transcriptPath: plain })
+  })
+
+  it('leaves a transcriptPath that is no string as it came', async () => {
+    host.win32 = true
+    const taken = await sessionStart(null)
+    expect(taken.response.status).toBe(200)
+    await taken.registered
+    server?.close()
+    vi.restoreAllMocks()
+    const refused = await sessionStart(7)
+    expect(refused.response.status).toBe(400)
+    expect(await refused.response.json()).toEqual({ error: 'invalid hook body' })
+    expect(refused.register).not.toHaveBeenCalled()
+  })
+
+  it('keeps every path as written off Windows', async () => {
+    const written = '\\\\?\\C:\\Users\\a\\.codex\\sessions\\t.jsonl'
+    const { register, registered } = await sessionStart(written)
+    await registered
+    expect(registeredPath(register)).toBe(written)
+  })
+})
+
 // Hermes 0.22+ runs every session's hooks in one shared gateway, so a hook names the gateway's pane: on DESKTOP-0TFH0OJ
 // (2026-11-09) `p2-0.5.80:%2002`, the first Hermes pane, for a conversation typed in `%2005`. The pane a session was
 // opened from is frozen with its policy in Hermes' store, from the client's `terminal.client_env_passthrough` names.
@@ -1783,7 +1901,7 @@ describe('the daemon socket', () => {
     const dir = mkdtempSync('/tmp/hsock-')
     const socketPath = join(dir, 'daemon.sock')
     const onServiceRoute = vi.fn((_path: string, _request: DoorRequest, _localOk: boolean, socket: boolean) => Promise.resolve({ status: socket ? 200 : 403, body: {} }))
-    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onServiceRoute }, { socketPath })
+    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onServiceRoute }, { socketPath, peerAccount: async () => true })
     server = started.server
     try {
       const local = { 'x-adapter-local': '1' }
@@ -1806,7 +1924,7 @@ describe('the daemon socket', () => {
     const dir = mkdtempSync('/tmp/hsock-')
     const socketPath = join(dir, 'daemon.sock')
     const onDaemonStop = vi.fn(async () => ({ status: 202, body: { ok: true } }))
-    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onDaemonStop }, { socketPath })
+    const started = await startHookServer(0, { onRegistered: vi.fn(), onSessionEnd: vi.fn(), onDaemonStop }, { socketPath, peerAccount: async () => true })
     server = started.server
     try {
       const local = { 'x-adapter-local': '1' }
@@ -2058,7 +2176,7 @@ describe('the loopback port wants this OS user\'s local credential', () => {
     const started = await startHookServer(0, {
       onRegistered: vi.fn(), onSessionEnd: vi.fn(), onMachinesList,
       onStatus: () => ({ version: '9.9.9', pid: 42, corePid: 43, computerId: 'c1', machineId: 'm1', dataDir: '/secret/data', signedIn: true, localWs: { path: '/api/local-ws' }, localSocket: null }),
-    } as Partial<HookServerHandlers> as HookServerHandlers)
+    } as Partial<HookServerHandlers> as HookServerHandlers, { peerAccount: async () => true })
     server = started.server
     const port = started.port
     const credential = readHookCredential(env.ADAPTER_DATA_DIR)!

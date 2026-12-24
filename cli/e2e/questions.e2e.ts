@@ -184,9 +184,7 @@ describe('an agent asks a question', () => {
       const refused = client.frames.slice(from).find((frame) => frame.type === 'error' && frame.agentId === agent.id)
       return refused ? String(refused.payload?.message) : null
     }, 20_000, 250)
-    expect(outcome).toBe(engine === 'claude'
-      ? 'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send the message again.'
-      : 'Codex is asking for approval. Answer it first, in the app or in its terminal, then send the message again.')
+    expect(outcome).toBe(`${engine === 'claude' ? 'Claude Code' : 'Codex'} is asking for permission. Answer it first, in the app or in its terminal, then send the message again.`)
     // Still asking: the answer goes through its own path, and No leaves the command unrun.
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
     expect((await answer(client, agent.id, String(question.payload?.requestId), { [shaped.q]: shaped.options[2] })).error).toBeUndefined()

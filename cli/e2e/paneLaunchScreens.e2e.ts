@@ -4,7 +4,7 @@
  * is read from its launch, the window is told the screen by its kind with none of its words, and the bind hands the
  * wait over, so it stays one request, rung once and closed once.
  * - Claude Code at its trust screen (`trustPrompt`): trusted in the pane, its SessionStart binds it.
- * - Codex at its update screen (`updateAvailable`): skipped in the pane, its session starts and binds.
+ * - Codex at its update screen (`updateAvailable`): Harness skips it (#6109), its session starts and binds.
  */
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -36,7 +36,8 @@ describe('a launch screen in a Harness pane', () => {
   it.each<Engine>(['claude', 'codex'])('%s: its launch screen rings Needs you before the bind, by its kind alone, and the bind keeps it one request, closed once', async (engine) => {
     const d = daemon = await IsolatedDaemon.create(engine === 'claude' ? { trustPrompt: true } : {})
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-150).join('\n')}`) })
-    if (engine === 'codex') updateWaiting(d)
+    // Drawn once the accounts service's looks as the launch starts are done: the launch read rings it first.
+    if (engine === 'codex') updateWaiting(d, { startDelayMs: 3_000 })
     await d.start()
     const client = await LocalClient.connect(d)
     const cwd = join(d.projectsDir, `launch-${engine}`)
@@ -55,16 +56,15 @@ describe('a launch screen in a Harness pane', () => {
     const before = await row(client, agentId)
     expect(before?.sessionId || '').toBe('')
     const pane = String(before?.tmuxPane)
-    expect(await d.capture(pane)).toContain(WORDS[engine])
 
-    // Answered in the pane (Claude Code highlights `No, exit` first; Codex's Esc skips the update): the conversation
-    // binds, and the dialog closes under the id it rang with.
-    const closed = client.next((frame) => frame.type === 'commander_question_close' && frame.payload?.requestId === requestId, RUNG_MS, 'commander_question_close')
+    // Answered in the pane (Claude Code highlights `No, exit` first; Harness skips Codex's update itself, #6109): the
+    // conversation binds, and the dialog closes under the id it rang with.
+    const closed = client.waitFor((frame) => frame.type === 'commander_question_close' && frame.payload?.requestId === requestId, RUNG_MS,
+      'commander_question_close', client.frames.indexOf(asked))
     if (engine === 'claude') {
+      expect(await d.capture(pane)).toContain(WORDS[engine])
       await d.tmux.run('send-keys', '-t', pane, 'Down')
       await d.tmux.run('send-keys', '-t', pane, 'Enter')
-    } else {
-      await d.tmux.run('send-keys', '-t', pane, 'Escape')
     }
     await closed
     const bound = await until('the conversation to bind', async () => {

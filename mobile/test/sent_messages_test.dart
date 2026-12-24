@@ -60,12 +60,13 @@ class _App {
 
 /// A message box: what the person types in it, and its send.
 class _Box {
-  _Box(this._app, [this._agent = 'a', String text = ''])
+  _Box(this._app, [this._agent = 'a', String text = '', this._machine = 'm'])
     : field = TextEditingController(text: text) {
     follow(_agent);
   }
 
   final _App _app;
+  final String _machine;
   String _agent;
   final TextEditingController field;
   late final _box = SentBox(_app.sent, field);
@@ -76,7 +77,7 @@ class _Box {
 
   void follow(String agent) {
     _agent = agent;
-    _box.follow('m', agent);
+    _box.follow(_machine, agent);
   }
 
   void type(String text) {
@@ -95,7 +96,7 @@ class _Box {
   /// Enter.
   String send([String? text]) {
     if (text != null) replace(text);
-    return _app.sent.begin('m', _agent, this.text.trimRight());
+    return _app.sent.begin(_machine, _agent, this.text.trimRight());
   }
 
   /// Send in Chat, which may take the terminal back first: [send] is the page's.
@@ -616,7 +617,7 @@ void main() {
     box.follow('a');
     expect(box.text, 'one\n\nnext');
     box.follow('b');
-    expect(box.text, '');
+    expect(box.text, 'for b');
   });
 
   _run('a box turned away or closed while its send is under way', (app) {
@@ -639,12 +640,219 @@ void main() {
     expect(app.sent.returned('m', 'a'), 'one');
   });
 
-  _run('a box that goes lets go what was typed, not what came back', (app) {
+  _run('a box that goes leaves what was typed, and its caret', (app) {
+    _Box(app)
+      ..type('half a thought')
+      ..caret = 6
+      ..close();
+    final again = _Box(app);
+    expect(again.text, 'half a thought');
+    expect(again.caret, 6);
+
+    // The same box turned to another agent and back.
+    again.follow('b');
+    expect(again.text, '');
+    again
+      ..type('for b')
+      ..caret = 0
+      ..follow('a');
+    expect(again.text, 'half a thought');
+    expect(again.caret, 6);
+    again.follow('b');
+    expect(again.text, 'for b');
+    expect(again.caret, 0);
+
+    // Deleted by the person, it does not come back.
+    again
+      ..replace('')
+      ..close();
+    expect(_Box(app, 'b').text, '');
+  });
+
+  for (final usedGoesLast in [true, false]) {
+    _run('of the boxes that show one agent, the caret is that of the one typed '
+        'in, which goes ${usedGoesLast ? 'last' : 'first'}', (app) {
+      // A pager of two agents wraps: each is on more than one of its pages.
+      final other = _Box(app);
+      final used = _Box(app)
+        ..type('half a thought')
+        ..caret = 6;
+      final next = _Box(app);
+      expect(next.caret, 6);
+      used
+        ..type('ish')
+        ..caret = 2;
+      for (final box in [
+        if (!usedGoesLast) used,
+        other,
+        next,
+        if (usedGoesLast) used,
+      ]) {
+        box.close();
+      }
+      final again = _Box(app);
+      expect(again.text, 'half aish thought');
+      expect(again.caret, 2);
+    });
+  }
+
+  _run("another agent's box, or another computer's, never shows it", (app) {
     _Box(app)
       ..type('half a thought')
       ..close();
-    expect(app.sent.box('m', 'a'), '');
+    expect(_Box(app, 'b').text, '');
+    expect(_Box(app, 'a', '', 'n').text, '');
+    expect(_Box(app).text, 'half a thought');
+  });
 
+  _run('typed, sent and the box gone: nothing is left of it', (app) {
+    final box = _Box(app)..type('ship it');
+    final id = box.send();
+    box
+      ..type('next')
+      ..close();
+    app.hear(id, 'sent');
+    expect(_Box(app).text, 'next');
+  });
+
+  _run('refused with no box there, it comes back once, above the draft', (app) {
+    final box = _Box(app);
+    final id = box.send('ship it');
+    box
+      ..type('half a thought')
+      ..caret = 4
+      ..close();
+    app.hear(id, 'refused', _words);
+    app.hear(id, 'refused', _words);
+    final again = _Box(app);
+    expect(again.text, 'ship it\n\nhalf a thought');
+    // Still after "half".
+    expect(again.caret, 'ship it\n\nhalf'.length);
+  });
+
+  for (final (went, left) in [
+    (true, 'and this'),
+    (false, 'ship it and this'),
+  ]) {
+    _run('the box goes while its send is under way, which '
+        '${went ? 'goes' : 'does not go'}', (app) {
+      final box = _Box(app)..type('ship it');
+      final terminal = Completer<void>();
+      box.press((text) async {
+        await terminal.future;
+        if (went) app.send(text);
+        return went;
+      });
+      box
+        ..type(' and this')
+        ..caret = 'ship it and'.length
+        ..close();
+      terminal.complete();
+      app._time.flushMicrotasks();
+      final again = _Box(app);
+      expect(again.text, left);
+      expect(again.text.substring(0, again.caret), endsWith('and'));
+    });
+  }
+
+  for (final (typed, left) in [
+    ('', ''),
+    ('\n\nnext', 'next'),
+    ('ems, all of them', 'ship items, all of them'),
+  ]) {
+    _run("sent to another account's agent, \"ship it$typed\" in its box: "
+        '"$left" is left, and no line', (app) {
+      final box = _Box(app)
+        ..type('  ship it$typed')
+        ..caret = 9 + typed.length;
+      app.sent.took('m', 'a', '  ship it');
+      expect(box.text.trim(), left);
+      expect(box.caret, box.text.length);
+      app.after(3000);
+      expect(app.line, isNull);
+      expect(app.sent.returned('m', 'a'), isNull);
+    });
+  }
+
+  _run('a computer that left the account takes what was typed to its agents', (
+    app,
+  ) {
+    for (final machine in ['m', 'n']) {
+      for (final agent in ['a', 'b']) {
+        _Box(app, agent, '', machine)
+          ..type('for $agent')
+          ..close();
+      }
+    }
+    app.sent.machineGone('m');
+    expect(app.sent.box('m', 'a'), '');
+    expect(app.sent.box('m', 'b'), '');
+    expect(app.sent.box('n', 'a'), 'for a');
+  });
+
+  _run('a deleted agent and a sign-out let go what was typed', (app) {
+    void leave(String agent) => _Box(app, agent)
+      ..type('for $agent')
+      ..close();
+    leave('a');
+    leave('b');
+    expect(app.sent.box('m', 'a'), 'for a');
+    app.sent.agentGone('m', 'a');
+    expect(_Box(app).text, '');
+    expect(app.sent.box('m', 'b'), 'for b');
+    app.sent.clear();
+    expect(_Box(app, 'b').text, '');
+  });
+
+  _run('what is typed for 20 agents is kept, the one left longest ago first '
+      'to go', (app) {
+    // It came back: neither dropped nor counted.
+    app.hear(app.send('ship it', agent: 'back'), 'refused', _words);
+    // On the screen: nor is this.
+    final shown = _Box(app, 'shown')..type('shown');
+    for (var i = 0; i < 20; i++) {
+      _Box(app, '$i')
+        ..type('for $i')
+        ..close();
+    }
+    expect(app.sent.box('m', '0'), 'for 0');
+    // Looked at again, it is the last to go.
+    _Box(app, '0').close();
+    _Box(app, '20')
+      ..type('for 20')
+      ..close();
+    expect(app.sent.box('m', '1'), '');
+    for (final i in [0, for (var i = 2; i <= 20; i++) i]) {
+      expect(app.sent.box('m', '$i'), 'for $i');
+    }
+    expect(app.sent.box('m', 'back'), 'ship it');
+
+    // The agent a box turns to is on the screen before the one it leaves counts.
+    shown.follow('2');
+    expect(shown.text, 'for 2');
+    expect(app.sent.box('m', 'shown'), 'shown');
+  });
+
+  _run('and 200,000 characters of it in all', (app) {
+    void leave(String agent, int characters) => _Box(app, agent)
+      ..type('x' * characters)
+      ..close();
+    int kept(String agent) => app.sent.box('m', agent).length;
+    leave('a', 100000);
+    leave('b', 60000);
+    leave('c', 40000);
+    expect([kept('a'), kept('b'), kept('c')], [100000, 60000, 40000]);
+    leave('d', 1);
+    expect([kept('a'), kept('b'), kept('c'), kept('d')], [0, 60000, 40000, 1]);
+
+    // One alone over it is not kept, and takes none with it.
+    leave('e', 200001);
+    expect([kept('b'), kept('c'), kept('d'), kept('e')], [60000, 40000, 1, 0]);
+    leave('f', 200000);
+    expect([kept('b'), kept('c'), kept('d'), kept('f')], [0, 0, 0, 200000]);
+  });
+
+  _run('what came back stays when its box goes, changed or not', (app) {
     // A box is made with its first text; what came back goes before it.
     expect(_Box(app, 'a', 'a first task').text, 'a first task');
     expect(app.sent.box('m', 'a'), 'a first task');
@@ -765,10 +973,10 @@ void main() {
 
   _run("a turn's end looks for what was left in the agent's prompt", (app) {
     final box = _Box(app);
-    void ends(ConversationEnd? end) {
+    void ends(ConversationEnd? end, {bool replay = false}) {
       app.after(1000);
       app.reads.clear();
-      app.sent.turnEnded('m', 'a');
+      app.sent.turnEnded('m', 'a', replay: replay);
       expect(app.reads, ['m/a']);
       app.read(end);
       expect(app.reads, ['m/a'], reason: 'once');
@@ -778,6 +986,8 @@ void main() {
     app.hear(first, 'in_prompt', _words);
     app.hear(second, 'in_prompt', 'The second.');
     ends(null);
+    // One read again from the agent's history does too.
+    ends(null, replay: true);
     expect(app.line, (text: 'The second.', error: true));
     ends([app.asked('one', const Duration(minutes: 1)), app.asked('other')]);
     expect(app.line, (text: 'The second.', error: true));
@@ -830,6 +1040,29 @@ void main() {
     expect(app.line, (text: _words, error: true));
     ends([app.asked('go on'), app.asked('go on')]);
     expect(app.line, isNull);
+  });
+
+  _run('what one computer has open says nothing of another', (app) {
+    final box = _Box(app);
+    app.sent.outcome('m', {
+      'messageId': box.send('one'),
+      'state': 'refused',
+      'message': _words,
+      'question': {'id': 'q'},
+    });
+    app.sent.questionsOpen('n', {});
+    app.sent.questionAsked('n', 'a', 'other');
+    app.sent.questionAsked('m', 'b', 'other');
+    app.sent.questionClosed('n', 'a', 'q');
+    app.sent.questionClosed('m', 'b', 'q');
+    app.sent.turnEnded('m', 'b');
+    expect(app.line?.text, _words);
+
+    // Changed by the person, the text stays too.
+    box.type(' more');
+    app.sent.questionsOpen('m', {});
+    expect(app.line, isNull);
+    expect(box.text, 'one more');
   });
 
   _run('a gone agent takes its messages and its text', (app) {
