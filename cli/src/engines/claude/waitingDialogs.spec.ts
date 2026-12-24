@@ -59,7 +59,9 @@ describe('Claude Code\'s view scrolled up over its dialog', () => {
   const SCROLLED = ['permission-up-2.1.358-80x24', 'permission-up-2.1.358-100x30', 'permission-up-2.1.358-43x40',
     'permission-pageup-2.1.358-100x30', 'permission-pageup-2.1.358-43x40', 'permission-pageup-first-2.1.358-80x24',
     'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24',
-    'permission-up-light-2.1.358-80x24', 'permission-up-truecolor-2.1.358-80x24', 'permission-up-light-truecolor-2.1.358-80x24']
+    'permission-up-light-2.1.358-80x24', 'permission-up-truecolor-2.1.358-80x24', 'permission-up-light-truecolor-2.1.358-80x24',
+    // Drawn over one of the person's own message rows, on that row's background, with no escape of its own (Builder04).
+    'permission-up-own-message-2.1.358-80x24']
   const scrolled = (name: string) => own(`scrolled-${name}.txt`)
 
   it.each(SCROLLED)('reads scrolled-%s as the scrolled dialog, held, and no question', (name) => {
@@ -76,6 +78,14 @@ describe('Claude Code\'s view scrolled up over its dialog', () => {
     const capture = scrolled('permission-up-2.1.358-80x24').replaceAll('\u001b[38;5;231m\u001b[48;5;236m', colours)
     expect(capture).not.toBe(scrolled('permission-up-2.1.358-80x24'))
     expectWaiting(capture, 'scrolled', 'scrolled_open')
+  })
+
+  // The same permission redrawn after a scroll, its rows padded with spaces to the pane's width: the same mark, so one id.
+  it('marks a permission redrawn with its rows padded as the one first drawn', () => {
+    const first = screen.inspect(own('permission-first-drawn-2.1.358-80x24.txt')).question
+    const redrawn = screen.inspect(own('permission-redrawn-2.1.358-80x24.txt')).question
+    expect(first?.kind === 'question' && first.mark).toBeTruthy()
+    expect(redrawn).toEqual(first)
   })
 
   // A teammate's message waits there as at any dialog, and says so: no one types in that pane (Builder04's tries).
@@ -99,6 +109,11 @@ describe('Claude Code\'s view scrolled up over its dialog', () => {
     ['with its colour codes drawn as letters', (rows: string[]) => {
       const kept = rows.filter(Boolean)
       return [...kept.slice(0, -1), '  [38;5;231m[48;5;236m Waiting for your answer (click) ↓ ']
+    }],
+    // A background set earlier on the row, then reset: the words draw on none.
+    ['after a background is reset', (rows: string[]) => {
+      const kept = rows.filter(Boolean)
+      return [...kept.slice(0, -1), '\u001b[48;5;236m a row \u001b[49m Waiting for your answer (click) ↓ ']
     }],
   ])('reads the words %s as no dialog', (_how, change) => {
     const rows = change(scrolled('permission-up-2.1.358-80x24').split('\n'))

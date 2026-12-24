@@ -975,7 +975,8 @@ function exactRows({ view, at, start }: FoundDialog & { start?: number }, lines:
   const box = lines.slice(top, notes).findIndex((line) => DASHED_RULE_RE.test(line))
   const asked = raw.slice(top, notes).filter((row, i) => row.trim() || (box >= 0 && i > box) || rule < 0)
     .map((row) => /^[─━═▔╌]{6,}\s*$/.test(row) ? row[0] : row.replace(/ +$/, ''))
-  const noted = raw.slice(notes, start).map((row) => row.replace(/^\s*│(?= )/, '')).join(' ').replace(/\s+/g, ' ').replace(CLOCK_RE, '$1')
+  // Trimmed: a redraw pads its rows to the pane's width (2.1.358, after a scroll), and the same dialog keeps its mark (#6144).
+  const noted = raw.slice(notes, start).map((row) => row.replace(/^\s*│(?= )/, '')).join(' ').replace(/\s+/g, ' ').trim().replace(CLOCK_RE, '$1')
   const choices = raw.slice(start, end).map((row) => row.replace(CURSOR_RE, '').trim()).join(' ')
   // A dialog of before 2.1.347 draws no dashed rule: its yes is the computer's, but for a plan's.
   return [rule < 0 ? asked.join('\n').replace(CLOCK_RE, '$1') : asked.join('\n'), noted, choices].join('\n')

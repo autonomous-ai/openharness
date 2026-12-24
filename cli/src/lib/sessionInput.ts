@@ -594,10 +594,10 @@ function turnKey(content: string): string {
   return fingerprint(content.replace(/[\s\x00-\x1f\x7f]+/g, ''))
 }
 
-/** Engine-aware prompt injection. Terminal TUIs get a bounded per-session FIFO while a turn is busy. */
 /** The holds of an ask open, at which a Stop takes the engine's own key (SubmissionPolicy.askedKey, #6141, #6144). */
 const ASKED: ReadonlySet<MessageHold | null> = new Set<MessageHold>(['permission_open', 'question_open', 'scrolled_open'])
 
+/** Engine-aware prompt injection. Terminal TUIs get a bounded per-session FIFO while a turn is busy. */
 export class SessionInputController {
   private states = new Map<string, InputState>()
   /** The messages waiting for each agent's engine's reader to start (`engineReady`), by session. */

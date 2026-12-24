@@ -418,3 +418,5 @@ on `48;2;50;50;50` dark and `38;2;0;0;0` on `48;2;240;240;240` light.
 | scrolled-question-up-2.1.358-{80x24,100x30}.txt | an AskUserQuestion below the edge |
 | scrolled-{permission,question}-bottom-2.1.358-{80x24,100x30}.txt | the same two, the view back at the bottom |
 | scrolled-permission-up-{light,truecolor,light-truecolor}-2.1.358-80x24.txt | a permission below the edge in a light theme, in true colour, and both |
+| scrolled-permission-up-own-message-2.1.358-80x24.txt | the notice over one of the person's own message rows: on that row's background, with no escape of its own |
+| permission-first-drawn-2.1.358-80x24.txt, permission-redrawn-2.1.358-80x24.txt | one permission as first drawn, and redrawn after a scroll with its rows padded to the pane's width: one mark |

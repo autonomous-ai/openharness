@@ -294,11 +294,14 @@ export const screen: EngineScreen = {
 /**
  * Claude Code's view scrolled up over its permission or question (2.1.358, #6144), the dialog below the edge: its last row
  * says it waits, in its own colours on its own background, drawn over that row's middle. `(click) ↓` once it has seen the
- * mouse, else the key that scrolls (`fn+↓` on a Mac). By a background set right before the words and the last row only:
- * the agent's words never carry an escape. Any colour of 256 or of true colour: a light theme and Windows draw others.
+ * mouse, else the key that scrolls (`fn+↓` on a Mac). By a background in effect at the words and the last row only: the
+ * agent's words carry no escape and draw on none. Over one of the person's own message rows the notice takes that row's
+ * background, set before its words, with no escape of its own (Builder04). Any colour of 256 or of true colour: a light
+ * theme and Windows draw others. A reset (`0`, `49` or none) between them is no background there.
  */
 const SGR_COLOUR = String.raw`(?:5;\d{1,3}|2;\d{1,3};\d{1,3};\d{1,3})`
-const SCROLLED_AWAY = new RegExp(String.raw`\u001b\[(?:38;${SGR_COLOUR}m\u001b\[|38;${SGR_COLOUR};)?48;${SGR_COLOUR}m Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) `)
+const SGR_RESET = String.raw`\u001b\[(?:[0-9;]*;)?(?:0|49)?m`
+const SCROLLED_AWAY = new RegExp(String.raw`\u001b\[(?:[0-9;]*;)?48;${SGR_COLOUR}(?:;[0-9;]*)?m(?:(?!${SGR_RESET})[^\n])*? Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) `)
 function scrolledAway(capture: string): boolean {
   const rows = capture.replace(/\n+$/, '').split('\n')
   return SCROLLED_AWAY.test(rows.at(-1) ?? '')
