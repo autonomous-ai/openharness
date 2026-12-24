@@ -3254,7 +3254,8 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, ...records,
       readPane: async (_session, pane) => inspect(pane), onQuestion, onDialog, onQuestionGone })
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: waits, ...records,
-      readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
+      readQuestion: async (_session, pane) => { const { dialog, question } = inspect(pane); return dialog === 'draft' ? dialog : question },
+      sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
       questionControlFor: () => ({ apply }), heldRequestId: (id, view) => watcher.heldRequestId(id, view),
       heldQuestion: (id, requestId, view) => watcher.heldQuestion(id, requestId, view),
       onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
@@ -3342,12 +3343,13 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     again.watcher.stopAll()
   })
 
+  /** [pane] with [count] in place of its own `1 of 2`, or none. */
+  const counted = (pane: string, count: string) =>
+    pane.replace(/ {2,}((?:\u001b\[[0-9;]*m)*)1 of 2/, (drawn, sgr: string) => count === 'none' ? sgr : drawn.slice(0, -6) + count)
+
   // Claude Code writes how many requests wait on the heading of a dialog already open too (2.1.358).
   describe('the count of what waits (#6172)', () => {
     const LEADS = screen('permission-count-2.1.358-43x40'), FIRST_OF_TWO = screen('permission-subagent-count-first-2.1.358-100x40')
-    /** [pane] with [count] in place of its own, or none. */
-    const counted = (pane: string, count: string) =>
-      pane.replace(/ {2,}((?:\u001b\[[0-9;]*m)*)1 of 2/, (drawn, sgr: string) => count === 'none' ? sgr : drawn.slice(0, -6) + count)
     const WHOSE = [['the lead\'s own', LEADS], ['a subagent\'s', FIRST_OF_TWO]]
 
     it.each(WHOSE)('comes to an open dialog and grows: one alert, and the first card\'s Yes goes in: %s', async (_whose, pane) => {
@@ -3401,6 +3403,90 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       state.pane = counted(FIRST_OF_TWO, after)
       await t.polls(2)
       expect(new Set(t.ids()).size).toBe(alerts)
+      t.watcher.stopAll()
+    })
+
+    // The network request, which a short pane cuts at its choices, where no heading and no count is drawn (#6154).
+    const HOST = stripAnsi(AGENTS[1][1]).replace(/^ Network request outside of sandbox · from the worker agent/m, (heading) => `${heading.padEnd(93)}1 of 2`)
+    const HOST_CUT = HOST.replace(/^[^]*\n(?= ❯ 1\. )/, ''), OVER = screen('draft-permission-2.1.358-100x30')
+
+    it('is read off the network request, and none off one cut by its pane', () => {
+      expect(inspect(HOST).question).toMatchObject({ waiting: 2, place: null })
+      expect(inspect(HOST_CUT).question).toMatchObject({ partial: true })
+      expect(inspect(HOST_CUT).question).not.toHaveProperty('waiting')
+    })
+
+    // That it draws none there says nothing of the total: it is compared once read whole.
+    it.each([
+      ['cut', '1 of 2', 1, HOST, HOST_CUT], ['cut', '1 of 3', 1, HOST, HOST_CUT], ['cut', 'none', 2, HOST, HOST_CUT],
+      ['under a draft', '1 of 2', 1, FIRST_OF_TWO, OVER], ['under a draft', '1 of 3', 1, FIRST_OF_TWO, OVER], ['under a draft', 'none', 2, FIRST_OF_TWO, OVER],
+    ])('a subagent\'s of `1 of 2`, then %s, then whole with %s: requests told, %i', async (_how, count, alerts, pane, over) => {
+      const state: State = { pane, asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      state.pane = over
+      await t.polls(3)
+      state.pane = counted(pane, count)
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(alerts)
+      expect(t.onDialog).not.toHaveBeenCalled()
+      t.watcher.stopAll()
+    })
+
+    it.each([['cut', HOST, HOST_CUT], ['over a draft', FIRST_OF_TWO, OVER]])('a subagent\'s told %s, then by its words and a count, is one until its total falls', async (_how, pane, over) => {
+      const state: State = { pane: over, asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      t.watcher.awaitDialog('session')
+      await t.polls(3)
+      const id = t.onDialog.mock.calls[0][1]
+      for (const count of ['1 of 2', '1 of 3']) { state.pane = counted(pane, count); await t.polls(2) }
+      expect(t.ids()).toEqual([id])
+      state.pane = counted(pane, '1 of 2')
+      await t.polls(2)
+      expect(t.ids()).toEqual([id, expect.not.stringMatching(id)])
+      t.watcher.stopAll()
+    })
+
+    // Answered here and still drawn, it is the turn before's to the next turn. Fewer waiting, another may stand in its place.
+    it.each<[string, string[], string, number]>([
+      ['falls by the next turn\'s start', [], 'none', 2], ['falls after a read of it', ['1 of 2'], 'none', 2], ['rises, then falls', ['1 of 3'], '1 of 2', 2],
+      ['stays', ['1 of 2'], '1 of 2', 1], ['rises', ['1 of 2'], '1 of 3', 1],
+    ])('a subagent\'s answered as a turn ends, its total %s', async (_what, reads, last, alerts) => {
+      const state: State = { pane: FIRST_OF_TWO, asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane: counted(FIRST_OF_TWO, reads[0] ?? last), asking: NEXT, call: undefined })
+      t.nextTurn()
+      for (const count of [...reads, last, last]) { state.pane = counted(FIRST_OF_TWO, count); await t.polls() }
+      expect(new Set(t.ids()).size).toBe(alerts)
+      t.watcher.stopAll()
+    })
+
+    it('a subagent\'s drawn as a prompt is typed here is told once its total falls', async () => {
+      const state: State = { pane: FIRST_OF_TWO, asking: NEXT }
+      const t = daemon(state)
+      t.watcher.notePrompt('session', state.pane, inspect(state.pane).question)
+      t.watcher.noteTurnStart('session')
+      await t.polls(2)
+      expect(t.ids()).toEqual([])
+      state.pane = counted(FIRST_OF_TWO, 'none')
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    it('the lead\'s own answered as its turn ends, its total falls: not told anew', async () => {
+      const state: State = { pane: LEADS, asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+      Object.assign(state, { pane: LEADS, asking: NEXT, call: undefined })
+      t.nextTurn()
+      await t.polls()
+      state.pane = counted(LEADS, 'none')
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(1)
       t.watcher.stopAll()
     })
 
@@ -3519,6 +3605,35 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
         state.pane = NARROW
         await t.polls(2)
         expect(t.ids()).toHaveLength(1)
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      // Under a draft none of its words are read, so the read after it is still the first at a new width (#6173).
+      it('under a draft as its pane is resized', async () => {
+        const { t, state } = await told(WIDE)
+        state.pane = screen('draft-permission-2.1.358-40x24')
+        await t.polls(3)
+        state.pane = NARROW
+        await t.polls(2)
+        expect(new Set(t.ids()).size).toBe(1)
+        expect(t.onDialog).not.toHaveBeenCalled()
+        expect(t.onQuestionGone).not.toHaveBeenCalled()
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('told over a draft, then by its words, then at a new width', async () => {
+        const state: State = { pane: screen('draft-permission-2.1.358-40x24'), asking: FIRST, call: 'toolu_2' }
+        const t = daemon(state)
+        t.watcher.awaitDialog('session')
+        await t.polls(3)
+        state.pane = NARROW
+        await t.polls(2)
+        state.pane = WIDE
+        await t.polls(2)
+        expect(t.ids()).toEqual([t.onDialog.mock.calls[0][1]])
+        expect(t.onQuestionGone).not.toHaveBeenCalled()
         expect(await first(t, how)).toEqual({ ok: true })
         t.watcher.stopAll()
       })
@@ -3649,6 +3764,31 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
         expect(t.apply).not.toHaveBeenCalled()
         t.watcher.stopAll()
       })
+    })
+
+    // As at one width (askedAnew): past a read that missed it, a call settled since is doubt.
+    it('a read missed it as another call settled beside it: another at the new width', async () => {
+      const { t, state } = await told(WIDE)
+      state.pane = ''
+      await t.polls()
+      Object.assign(state, { pane: NARROW, asking: SECOND })
+      expect(await first(t, 'plain')).toMatchObject(STALE)
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      t.watcher.stopAll()
+    })
+
+    it('another command at the new width once its draft is cleared, no read between: another', async () => {
+      const { t, state } = await told(WIDE)
+      state.pane = screen('draft-permission-2.1.358-40x24')
+      expect(await first(t, 'plain')).toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Clear your message to answer' })
+      await t.polls(2)
+      state.pane = MAIN[43]
+      expect(await first(t, 'plain')).toMatchObject(STALE)
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      expect(t.apply).not.toHaveBeenCalled()
+      t.watcher.stopAll()
     })
 
     it.each([['at the width it was told', WIDE], ['at a new width', NARROW]])('its id with words it was never told with types nothing: %s', async (_when, pane) => {
