@@ -552,7 +552,7 @@ export class AskQuestionController {
     let submitUncertain = false
     let looks = 0
     // The boxes an answer's ticks leave ticked, for the question's own Submit row to be checked against (#6158).
-    let ticks: { question: string; labels: Set<string>; typed: boolean } | undefined
+    let ticks: { question: string; labels: Set<string>; typed?: string } | undefined
     const used = new Set<string>()
     const reviewedComplete = () => !reviewed || used.size === reviewed.expectedQuestions!.length
     let lastQuestion = ''
@@ -634,9 +634,12 @@ export class AskQuestionController {
       // Our ticks keyed, the cursor on the question's own Submit row: Enter sends the boxes as they stand, so they are read
       // first and must be the answer's, each of them and no other (#6158).
       if (view.atSubmit && ticks && ticks.question === view.question && view.question === lastQuestion) {
-        const wanted = ticks, shown = view.rows.filter((row) => row.checked).map(offeredLabel)
+        // Claude Code draws typed words in the free-text row's place, ticked: that row is the typed answer, not a box.
+        const wanted = ticks, typedRow = wanted.typed === undefined ? undefined
+          : view.rows.find((row) => row.checked && row.label === wanted.typed!.trim())
+        const shown = view.rows.filter((row) => row.checked && row !== typedRow).map(offeredLabel)
         ticks = undefined
-        if ((view.typeRow?.checked === true) !== wanted.typed || shown.length !== wanted.labels.size || shown.some((label) => !wanted.labels.has(label))) {
+        if ((view.typeRow?.checked === true || !!typedRow) !== (wanted.typed !== undefined) || shown.length !== wanted.labels.size || shown.some((label) => !wanted.labels.has(label))) {
           console.warn(`[question] ${terminalTarget.slice(0, 8)} the boxes on screen are not the answer's — nothing sent`)
           return TICKS_NOT_TAKEN
         }
@@ -727,7 +730,7 @@ export class AskQuestionController {
           : (partitionLabels(view.rows, picked.value) ?? picked.value.split(',').map(label => matchRow(view.rows, label.trim())))
             .filter((row): row is QuestionRow => !!row && !row.checked)
         const freeText = !reviewed && !rows.length && view.typeRow ? { row: view.typeRow, text: picked.value } : undefined
-        ticks = { question: view.question, typed: !!freeText,
+        ticks = { question: view.question, ...(freeText ? { typed: freeText.text } : {}),
           labels: new Set(reviewed ? labels : [...view.rows.filter((row) => row.checked), ...rows].map(offeredLabel)) }
         const toggled = await enter({ kind: 'multiple', rows, ...(freeText ? { freeText } : {}) })
         if (toggled) return toggled
