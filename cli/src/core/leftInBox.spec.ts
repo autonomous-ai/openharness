@@ -10,7 +10,7 @@ import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 import { terminalActionNotStarted, terminalEnterWithheld, TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import { createInput, createKeyRequest, messageWriter, type InputDeps } from './input.js'
-import { LeftInBox, MARK_MAX_MS } from './leftInBox.js'
+import { LeftInBox, MARK_MAX_MS, MAX_STOPS } from './leftInBox.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed', value: undefined } as never
 const rule = '─'.repeat(60)
@@ -810,6 +810,24 @@ it('words the box let go of, found gone before the Stop says so: nothing is kept
   expect([left.has('a1'), t.session.wordsInBox]).toEqual([false, undefined])
   left.typed(t.session, 'from the dial')
   expect([left.has('a1'), left.hasBack('a1'), t.session.wordsInBox]).toEqual([true, false, expect.anything()])
+})
+
+it('a message stopped as it is typed gets no Enter though its agent is closed meanwhile', async () => {
+  const a = agent('claude')
+  a.whileTyping(() => { a.left.stop('a1'); a.left.forget('a1') })
+  expect(await a.write('a1', 'stopped')).toMatchObject({ reason: 'enter_withheld:stopped' })
+  expect(a.t).toMatchObject({ box: 'stopped', sent: [], keys: [] })
+})
+
+it('keeps the last Stop of so many agents, the ones stopped longest ago going first', () => {
+  const { left } = agent('claude')
+  left.stop('a1')
+  const first = left.going('a1')
+  for (let n = 1; n < MAX_STOPS; n++) left.stop(`b${n}`)
+  const again = left.going('b1')
+  left.stop('a1')
+  left.stop('c1')
+  expect([first(), again(), left.going('a1')()]).toEqual([false, false, true])
 })
 
 it('keeps nothing for an engine whose box is not read', () => {

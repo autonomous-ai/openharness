@@ -4,7 +4,7 @@ import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -672,6 +672,16 @@ describe('the session input controller\'s dependencies', () => {
     expect(await session.injectCommand!('a1', '/session', () => true)).toMatchObject({ state: 'succeeded' })
   })
 
+  // It waits for the pane once its screen was read, seconds for one another write holds.
+  it('types no command of the engine\'s own once it no longer may, asked again as the paste begins', async () => {
+    let may = true
+    const run = deps(), submit = vi.fn(async (_id: string, _line: string, options?: SubmitOptions) => { may = false; return options!.allowed!() ? ok : terminalActionNotStarted('revoked') })
+    run.deps.terminal.submitTerminalAction = submit
+    const session = sessionInputDeps(run.deps, () => lock(run.calls))
+    expect(await session.injectCommand!('a1', '/session', () => may)).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    expect(submit).toHaveBeenCalledOnce()
+  })
+
   // The same through real captures of Claude Code 2.1.327, 2.1.337 and 2.1.339, each at the height it was taken: a dialog
   // whose question line is cut, and the shortest pane that shows it (engines/claude/__fixtures__/README.md). Each holds
   // every route for the question, a command too: the fullscreen dialog draws over the person's echoed `❯` line, so no
@@ -946,6 +956,34 @@ describe('createInput', () => {
     expect(acquire).toHaveBeenCalledWith('a1', { forAnswer: true })
     expect(release).toBeTypeOf('function')
     release!()
+  })
+
+  // Command Code's box is not read, so no Stop is kept for it: only the end of the stop's answers holds its Enter (#6058).
+  it('presses no Enter once Harness has answered as it stops, on an engine whose box is not read', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const steps: string[] = []
+    const run = deps()
+    run.deps.terminal.captureTerminal = async () => '> \n'
+    run.deps.readScreen = (async () => ({ busy: false, waiting: false, messageHold: null, teamHold: null, pane: { draft: false, idle: true } })) as unknown as InputDeps['readScreen']
+    run.deps.terminal.submitTerminalAction = async (_id: string, text: string, options?: SubmitOptions) => {
+      if (!options!.allowed!()) return terminalActionNotStarted('revoked')
+      steps.push(`paste ${text}`)
+      await new Promise((pasted) => setTimeout(pasted, 2 * ANSWER_WITHIN_MS))
+      const why = await options!.beforeEnter!()
+      if (why) return terminalEnterWithheld(why)
+      steps.push('Enter')
+      return ok
+    }
+    const inputs = createInput(run.deps), told: unknown[][] = []
+    inputs.submitAgent('cc', 'hello', undefined, (...said: unknown[]) => { told.push(said) })
+    await vi.advanceTimersByTimeAsync(0)
+    const answered = inputs.answerWaiting()
+    await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS)
+    await answered
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(steps).toEqual(['paste hello'])
+    expect(told).toEqual([['ambiguous', 'The message delivery could not be confirmed. Check the agent before trying again.']])
   })
 
   it('takes control of a pane only when both the queue and the terminal grant it, and gives both back', () => {
@@ -1757,7 +1795,8 @@ describe('a person\'s message to a plain Terminal', () => {
       expect(t.told()).toHaveLength(3)
     })
 
-    it.each([['typed, its Enter not yet', ['%1 ls']], ['not pasted yet', []]])('one still being typed after 1 s (%s) is unknown, once, and nothing more goes in', async (how, writes) => {
+    it.each([['typed, its Enter not yet', ['%1 ls'], 'unknown', NOT_CONFIRMED, 'ambiguous'], ['not pasted yet', [], 'refused', RESTARTED, 'held']])(
+      'one still on its way after 1 s (%s) is answered by whether its paste began, once, and nothing more goes in', async (how, writes, state, words, counted) => {
       const t = terminal(), slow = gate()
       if (writes.length) t.pasted = () => slow.shut
       else vi.mocked(t.backend.paneState).mockImplementation(async () => { await slow.shut; return t.pane })
@@ -1766,12 +1805,12 @@ describe('a person\'s message to a plain Terminal', () => {
       const answered = t.inputs.answerWaiting()
       await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS)
       await answered
-      expect(t.told(), how).toEqual([outcome('unknown', NOT_CONFIRMED), error(NOT_CONFIRMED)])
+      expect(t.told(), how).toEqual([outcome(state, words), error(words)])
       slow.open()
       await minute()
       expect(t.writes).toEqual(writes)
       expect(t.told()).toHaveLength(2)
-      expect(t.usage.mock.calls).toEqual([['ambiguous']])
+      expect(t.usage.mock.calls).toEqual([[counted]])
     })
 
     it('one that comes after is refused, and a copy of one already sent is told so', async () => {

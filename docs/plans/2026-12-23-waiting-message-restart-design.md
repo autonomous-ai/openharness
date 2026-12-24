@@ -37,7 +37,7 @@ One step, first in both teardowns, while the connections are open. From then on 
 | The message is | It gets |
 |---|---|
 | waiting, never typed | `refused`: "Harness restarted before this message was sent. Send it again." |
-| being typed | up to 1 s to finish, then as one of the rows below |
+| being typed | up to 1 s to finish, then as one of these rows; its paste not begun by then, `refused` |
 | in the box, its Enter not pressed | `in_prompt`, with today's words, and the mark (B) |
 | sent with Enter, its turn not seen yet | `unknown`; the app looks in the conversation (#6057); the mark (B) |
 
@@ -51,14 +51,14 @@ One step, first in both teardowns, while the connections are open. From then on 
 - An agent's first task not typed yet goes back to its row.
 - With nothing waiting the step returns at once: no wait, no write.
 - A message the person's Stop came before (#6050) is told of that Stop, as with no restart, and never of the restart as well.
-- After its answer nothing goes in: a message still being typed after 1 s stops where it is, its Enter unpressed, on an engine
-  whose box Harness reads (B). On any other its Enter may still go in, and its sender was told it is in doubt. A look at the
-  box that may press an Enter held back is waited for as a message being typed is. A Stop whose key isn't in yet, one that
-  waits for the pane included, presses none, and the person reads "Stop did not reach this agent." Nor is any other key of
-  Harness's pressed: the clear of an engine's echo, or an Enter pressed again. Nor is a command of the engine's own
-  typed: not Codex's `/stop` after a Stop (#6069), whose person is told how to end what still runs.
+- After its answer nothing goes in, on any engine: a message still being typed after 1 s stops where it is, its Enter
+  unpressed, and one whose paste has not begun is never pasted. A message still being typed for an agent closed meanwhile is
+  answered too. A look at the box that may press an Enter held back is waited for as a message being typed is. A Stop whose
+  key isn't in yet, one that waits for the pane included, presses none, and the person reads "Stop did not reach this
+  agent." Nor is any other key of Harness's pressed: the clear of an engine's echo, or an Enter pressed again. Nor is a
+  command of the engine's own typed: not Codex's `/stop` after a Stop (#6069), whose person is told how to end what still runs.
 - A plain Terminal's messages (#6067) wait outside `sessionInput.ts`, for the pane or for its move: the same step answers them
-  the same way. One being typed is waited for up to 1 s: sent, or in doubt.
+  the same way. One being typed is waited for up to 1 s: sent, refused with its paste not begun, or in doubt.
 
 ## B. The mark: Harness's words may be in this box
 
@@ -159,6 +159,9 @@ Over a real stop and start with stand-in engines:
 6. A teammate's message waiting over the restart: delivered once (green today, by its code).
 7. The update's teardown as well as the stop.
 8. A kill after an Enter was held back: the next message isn't joined.
+
+Any order of messages, Stops, dialogs, slow panes, moves and closed agents, then a stop: from fixed seeds, through the real
+input code (`cli/src/core/inputRandom.spec.ts`).
 
 Units: the mark goes at an empty read, at another process, after the person's Enter, and at 24 hours; the stored row
 holds no text, hash or length; nothing waiting means no wait and

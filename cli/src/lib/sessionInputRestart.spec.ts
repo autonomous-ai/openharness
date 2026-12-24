@@ -42,7 +42,8 @@ function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
     /** What each delivery was told since it was taken: `queued` says nothing of its end. */
     ends: () => t.deliveries.filter((event) => (event as { state: string }).state !== 'queued'),
   }
-  const inject = async (agentId: string, text: string): Promise<Paste> => {
+  const inject = async (agentId: string, text: string, _delivery?: true, starts?: () => boolean): Promise<Paste> => {
+    starts?.()
     const result = await t.paste(agentId, text)
     if (typeof result === 'boolean' ? result : result.state !== 'failed') t.typed.push(text)
     return result
@@ -801,6 +802,81 @@ describe('what is being pasted when Harness stops', () => {
     paste.end(ok)
     await pass(60_000)
     expect([receipts.length, t.errors, t.leftCalls, t.keys]).toEqual([1, errors, leftCalls, []])
+  })
+
+  /** A paste that waits for its pane, its first byte not in yet: `goes` lets it go, if it still may. */
+  const notBegun = (over: Partial<SessionInputDeps> = {}) => {
+    const pasted: string[] = []
+    let goes!: () => void
+    const waits = (text: string, starts?: () => boolean) => new Promise<Paste>((resolve) => {
+      goes = () => { if (starts!()) pasted.push(text); resolve(terminalActionNotStarted('terminal control revoked')) }
+    })
+    const t = setup('codex', { inject: (_id, text, _delivery, starts) => waits(text, starts), injectTeam: (_id, text, _delivery, starts) => waits(text, starts), ...over })
+    return { t, pasted, goes: () => goes() }
+  }
+  const late = async (t: Rig) => {
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+  }
+
+  it('a person\'s, not begun within ANSWER_WITHIN_MS: refused, and never pasted', async () => {
+    const { t, pasted, goes } = notBegun(), receipts = t.send('go on')
+    await pass(0)
+    await late(t)
+    goes()
+    await pass(60_000)
+    expect([receipts, t.errors, pasted, t.leftCalls]).toEqual([[['held', REFUSED]], [REFUSED], [], []])
+  })
+
+  it('a teammate\'s, not begun within ANSWER_WITHIN_MS: told nothing, so its mailbox hands it to the next daemon', async () => {
+    const { t, pasted, goes } = notBegun()
+    t.controller.submit('a1', 'from a teammate', 'team:1')
+    await pass(0)
+    await late(t)
+    goes()
+    await pass(60_000)
+    expect([t.ends(), t.errors, pasted]).toEqual([[], [], []])
+  })
+
+  it('a first task, not begun within ANSWER_WITHIN_MS: back on its row, and never pasted', async () => {
+    const untypeFirstTask = vi.fn(async () => true), { t, pasted, goes } = notBegun({ untypeFirstTask })
+    t.controller.expectFirstTask('a1')
+    t.controller.submitFirstTask('a1', 'the task')
+    await pass(0)
+    await late(t)
+    goes()
+    await pass(60_000)
+    expect(untypeFirstTask).toHaveBeenCalledExactlyOnceWith('a1', 'the task')
+    expect([pasted, t.errors]).toEqual([[], []])
+  })
+
+  // Its sender's app showed it as being sent for good: closed, its agent had no state left for the stop to answer from.
+  it.each([
+    ['taken', ok, ['ambiguous', NOT_CONFIRMED]],
+    ['not typed', terminalActionNotStarted(TERMINAL_LEASE_REFUSED), ['held', REFUSED]],
+    ['not over in time', null, ['ambiguous', NOT_CONFIRMED]],
+  ] as const)('for an agent closed meanwhile: answered once, as it ended: %s', async (_how, result, answer) => {
+    const t = setup(), paste = pasting(t), receipts = t.send('go on')
+    await pass(0)
+    t.controller.forget('a1')
+    const answered = t.controller.answerWaiting()
+    if (result) paste.end(result)
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    paste.end(ok)
+    await pass(60_000)
+    expect([receipts, t.errors]).toEqual([[answer], answer.slice(1)])
+  })
+
+  it('for an agent closed meanwhile, over before the stop: answered then, and not again', async () => {
+    const t = setup(), paste = pasting(t), receipts = t.send('go on')
+    await pass(0)
+    t.controller.forget('a1')
+    paste.end(ok)
+    await pass(0)
+    await t.controller.answerWaiting()
+    expect([receipts, t.errors]).toEqual([[['ambiguous', 'This harness is no longer available.']], []])
   })
 
   it('three agents, each being pasted: ANSWER_WITHIN_MS in all, not each', async () => {

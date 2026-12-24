@@ -258,6 +258,10 @@ interface UnderWay {
   first?: true
   /** Whether no Stop came since its write began: past one it is never typed, nor its Enter pressed (core/leftInBox.ts). */
   going: () => boolean
+  /** The paste of its last try began: some of it may be in the box from then on. */
+  began?: true
+  /** It was answered as typed nowhere while it waited to be pasted: it never is. */
+  over?: true
   /** Its last try at the pane, still running or ended: its paste, or a look that may press the Enter held back
    *  ([finishTyped]). None yet, or one that typed nothing: the message only waits. Null: it left the box, unseen how. */
   paste?: Promise<boolean | TerminalActionResult | null>
@@ -388,10 +392,10 @@ export interface SessionInputDeps {
   validateRuntime: (session: RegisteredSession) => Promise<boolean>
   /** Boolean is retained for direct controller tests and legacy embedders. Production returns dispatch evidence. A
    *  [delivery] that is not Agent Messages' is typed only into an empty box, else refused, nothing written ([BOX_NOT_EMPTY]);
-   *  a person's message into the box as it stands. */
-  inject: (terminalTarget: string, content: string, delivery?: true) => Promise<boolean | TerminalActionResult>
+   *  a person's message into the box as it stands. [starts]: asked last, as the paste begins; false, nothing is typed. */
+  inject: (terminalTarget: string, content: string, delivery?: true, starts?: () => boolean) => Promise<boolean | TerminalActionResult>
   /** Host serializes the preflight and paste with other terminal writers. */
-  injectTeam?: (terminalTarget: string, content: string, deliveryId: string) => Promise<boolean | TerminalActionResult>
+  injectTeam?: (terminalTarget: string, content: string, deliveryId: string, starts?: () => boolean) => Promise<boolean | TerminalActionResult>
   /** A command of the engine's own and its Enter, typed as `inject` types a message but into an empty box, whether or not
    *  the pane can send a message yet: the command is what makes it able to ([typeCommand]). [allowed]: asked last, once the
    *  pane is this write's and right before the paste. */
@@ -570,6 +574,8 @@ export class SessionInputController {
   /** The daemon stops: nothing more is taken, and a write whose paste ends now leaves its answer to [answerAll]. */
   private stopping = false
   private answering?: Promise<void>
+  /** The states [forget] let go while a message was still being written, until that ends: a stop answers it too. */
+  private readonly forgotten = new Map<InputState, string>()
 
   constructor(private readonly deps: SessionInputDeps) {}
 
@@ -964,7 +970,8 @@ export class SessionInputController {
     const now = this.deps.now ?? Date.now
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     let deadline = now() + LEASE_WAIT_MS
-    const attempt = (): Promise<boolean | TerminalActionResult> => { state.attempt = {}; const tried = paste(); state.underWay!.paste = tried; return tried }
+    const writing = state.underWay!
+    const attempt = (): Promise<boolean | TerminalActionResult> => { state.attempt = {}; writing.began = undefined; const tried = paste(); writing.paste = tried; return tried }
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
@@ -1261,6 +1268,7 @@ export class SessionInputController {
     const running = state.writes ? state.writes.then(write, write) : write()
     const clear = (): void => {
       state.underWay = undefined
+      this.forgotten.delete(state)
       if (state.writes === settled) state.writes = undefined
     }
     const settled = running.then(clear, clear)
@@ -1919,6 +1927,7 @@ export class SessionInputController {
       }
       state.held = []
       state.cancelled = true
+      if (state.underWay) this.forgotten.set(state, sessionId)
     }
     this.states.delete(sessionId)
     state?.wake?.()
@@ -1939,10 +1948,13 @@ export class SessionInputController {
    * was typed, or may have been, as it does of any: told nothing, it hands the message to the next daemon, typed twice. A first
    * task of which nothing was typed goes back to its row, for the next daemon to type. A message the person's Stop came before
    * hears of that, as with no daemon stopping; and what a Stop's key on its way may put back in the box is kept as left there.
+   * One still being written for an agent closed meanwhile is answered here too: nobody else would.
    */
   private async answerAll(): Promise<void> {
     this.stopping = true
-    const states = [...this.states]
+    // Of an agent closed meanwhile only the message still being written is left to answer: it heard of all the others then.
+    for (const state of this.forgotten.keys()) state.awaitingFingerprint = null
+    const states = [...this.states, ...[...this.forgotten].map(([state, id]) => [id, state] as const)]
     this.states.clear()
     let refused = 0, inPrompt = 0, unknown = 0
     const refuse = (sessionId: string, { deliveryId, receipt, first }: Pick<HeldInput, 'deliveryId' | 'receipt' | 'first'>): void => {
@@ -1979,8 +1991,11 @@ export class SessionInputController {
         const team = deliveryId?.startsWith('team:') === true
         const result = await Promise.race([paste!.catch(() => null), late])
         const stopped = !going() || state.attempt?.stopped === true
-        // Still being typed when its answer is due, it goes no further.
-        if (result === null) this.deps.left?.stop(session.agentId)
+        // Its paste not begun when its answer is due, it is typed nowhere, and never is.
+        const waited = result === null && !underWay.began
+        if (waited) underWay.over = true
+        // Still being typed then, it goes no further.
+        else if (result === null) this.deps.left?.stop(session.agentId)
         if (result !== null && wasTyped(result) && stopped && !team) {
           this.delivery(sessionId, deliveryId, 'unknown', 'cancelled_after_paste')
           receipt?.('cancelled')
@@ -1993,7 +2008,7 @@ export class SessionInputController {
           this.delivery(sessionId, deliveryId, 'unknown', 'enter_withheld')
           receipt?.('withheld', words)
           this.deps.onError(sessionId, words)
-        } else if (result !== null && !wasTyped(result)) {
+        } else if (waited || (result !== null && !wasTyped(result))) {
           notTyped(underWay)
           if (first && row !== null) await giveBack(late)
         } else {
@@ -2056,6 +2071,12 @@ export class SessionInputController {
     if (cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.key(session.agentId, 'C-u')
   }
 
+  /** Whether the paste of the message being [writing] may begin, asked as it does: from then on some of it may be in the box. */
+  private pasteStarts(writing: UnderWay): boolean {
+    if (writing.over) return false
+    return writing.began = true
+  }
+
   /** Preserve the established injection path for every caller that opts out of receipts. */
   private async injectLegacy(sessionId: string, session: RegisteredSession, content: string, receipt?: MessageReceipt, firstPaste?: number): Promise<void> {
     const state = this.state(sessionId), writing = state.underWay!, { going } = writing
@@ -2098,7 +2119,7 @@ export class SessionInputController {
       }
     }
     if (!current()) { gone(); return }
-    const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return going() ? this.deps.inject(session.agentId, content) : stoppedFirst() },
+    const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return going() ? this.deps.inject(session.agentId, content, undefined, () => this.pasteStarts(writing)) : stoppedFirst() },
       current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, false,
       (open) => {
         receipt?.waits?.(messageBehindText(session.engine, open))
@@ -2206,7 +2227,7 @@ export class SessionInputController {
         throw error
       })
     }
-    const { going } = state.underWay!
+    const writing = state.underWay!, { going } = writing, starts = (): boolean => this.pasteStarts(writing)
     state.deliveryId = deliveryId
     state.deliveryFingerprint = undefined
     state.dispatching = true
@@ -2254,10 +2275,10 @@ export class SessionInputController {
       state.observedStart = undefined
       state.writing = true
       const written = await this.injectWhenLeased(state, !deliveryId.startsWith('team:')
-        ? () => going() ? this.deps.inject(session.agentId, content, true) : stoppedFirst()
+        ? () => going() ? this.deps.inject(session.agentId, content, true, starts) : stoppedFirst()
         // Never ahead of a Stop's key on its way, which could clear it from the box unread.
         : async () => !going() ? stoppedFirst() : state.cancelling ? terminalActionNotStarted('team_waiting_control')
-          : this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId) : this.deps.inject(session.agentId, content),
+          : this.deps.injectTeam ? this.deps.injectTeam(session.agentId, content, deliveryId, starts) : this.deps.inject(session.agentId, content, undefined, starts),
       () => !state.cancelled && this.states.get(sessionId) === state, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste,
       !this.typesWhileBusy(session.engine), (open) => { if (!deliveryId.startsWith('team:')) this.deps.onError(sessionId, messageBehindText(session.engine, open)) })
       if (this.stopping) return

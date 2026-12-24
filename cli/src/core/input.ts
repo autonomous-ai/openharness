@@ -120,10 +120,11 @@ function leftInBox(deps: InputDeps): LeftInBox {
  * A list of suggestions opened by the message itself is no reason. `submitTerminalAction` is called here and
  * nowhere else in this file, and input.spec.ts keeps it so. An engine whose policy says so names the key after that Enter
  * (`keyAfterEnter`), asked here alone too, in the message's own write (#6050). `going`, taken as the message was sent, says
- * whether no Stop came since: past one nothing is pasted, and no Enter goes in.
+ * whether no Stop came since: past one nothing is pasted, and no Enter goes in. `starts` is asked last, as the paste begins, and
+ * may still refuse it: who asked for the message knows by it whether any of it was typed.
  */
 export function messageWriter({ readScreen, submission, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction, keyTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen' | 'submission'>, left?: LeftInBox) {
-  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null, going = left?.going(id)): Promise<TerminalActionResult> => {
+  return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null, going = left?.going(id), starts?: () => boolean): Promise<TerminalActionResult> => {
     const session = resolve(id)
     if (!session) return terminalActionNotStarted('terminal agent is unavailable')
     const stopped = (): boolean => going?.() === false
@@ -224,7 +225,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
       }
     }
     // A Stop is asked about last before the paste, and before the Enter: either would begin a turn behind it.
-    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (stopped() ? 'stopped' : null), allowed: () => !stopped() })
+    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (stopped() ? 'stopped' : null), allowed: () => !stopped() && starts?.() !== false })
     if (stopped() && result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
     if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: stopped() })
     if (asked && result.dispatch === 'executed') await pressNext(asked)
@@ -350,19 +351,23 @@ export function sessionInputDeps(
     validateRuntime: validateTerminal,
     // Under the pane's write lock, typed into a running turn (an OpenClaw's, only once it can send): a person's message into
     // the box as it stands, their own draft included; a delivery only into an empty box, read in the lock.
-    inject: (id, text, delivery) => {
+    inject: (id, text, delivery, starts) => {
       const going = left.going(id)
-      return deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold, going))
+      return deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold, going, starts))
     },
-    injectCommand: (id, line, allowed) => deviceInput().legacyWrite(id, () => writeMessage(id, line,
-      (session, screen, capture) => allowed?.() === false ? STOPPED_FIRST : commandHold(session, screen, capture))),
+    // [allowed] is asked with the pane read, before it is waited for, and again last, right before the paste and its Enter.
+    injectCommand: (id, line, allowed) => {
+      const going = left.going(id), goes = (): boolean => going() && allowed?.() !== false
+      return deviceInput().legacyWrite(id, () => writeMessage(id, line,
+        (session, screen, capture) => goes() ? commandHold(session, screen, capture) : STOPPED_FIRST, goes))
+    },
     // An Agent Messages turn waits for a ready composer, and for its mailbox to still want it written.
-    injectTeam: (id, text, deliveryId) => {
+    injectTeam: (id, text, deliveryId, starts) => {
       const going = left.going(id)
       return deviceInput().legacyWrite(id, async () => {
         if (!resolve(id)) return terminalActionNotStarted('team_waiting_unavailable')
         const written = await writeMessage(id, text, (_session, screen) => paneHold(screen)
-          ?? (deliveries.canWrite(deliveryId) ? null : 'team_waiting_control'), going)
+          ?? (deliveries.canWrite(deliveryId) ? null : 'team_waiting_control'), going, starts)
         // Behind words that only the person can send or clear, or that nothing reads, it goes back too: waited for here, it
         // would hold up the person's own next message, and nobody would be told.
         const behind = behindLeft(written)
@@ -521,7 +526,10 @@ export function createInput(deps: InputDeps) {
   const messageRequest = createMessageRequest((id, content, receipt, seen) => submitAgent(id, content, undefined, receipt, seen), deps.typed, told)
   /** What the daemon does first as it stops or restarts for an update: every message that waits is answered, an agent's and a
    *  Terminal's, and none is typed after (#6058). */
-  const answerWaiting = async (): Promise<void> => { await Promise.all([input.answerWaiting(), terminalMessages.answerWaiting()]) }
+  const answerWaiting = async (): Promise<void> => {
+    await Promise.all([input.answerWaiting(), terminalMessages.answerWaiting()])
+    left.end()
+  }
   return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest, told, answerWaiting }
 }
 
@@ -580,8 +588,9 @@ export function createCloudMessage({ owns, deliver, take, told }: {
   }
 }
 
-/** One not answered yet. [writing]: the pane is its own, and it is being typed. [end] answers it, once. */
-interface TerminalMessage { writing?: true; done?: Promise<void>; end(outcome: MessageOutcome, words?: string): void }
+/** One not answered yet. [writing]: the pane is its own. [pasting]: its paste began, so some of it may be typed. [end] answers it,
+ *  once. */
+interface TerminalMessage { writing?: true; pasting?: true; done?: Promise<void>; end(outcome: MessageOutcome, words?: string): void }
 
 /**
  * A person's message to a plain Terminal: typed as a paste by hand is, then one Enter, and nothing after it (#6067). No engine
@@ -601,13 +610,13 @@ function createTerminalMessages(deps: InputDeps, { take, alone, error }: {
   const line = paneLine()
   const waiting = new Set<TerminalMessage>()
   let stopping = false, answered = false
-  const write = async (agentId: string, text: string): Promise<[MessageOutcome, string?]> => {
+  const write = async (agentId: string, text: string, starts: () => boolean): Promise<[MessageOutcome, string?]> => {
     const type = await deps.terminal.terminalShell(agentId)
     const result = typeof type === 'string' ? terminalActionNotStarted(type) : await messageWriter({ ...deps,
       // A shell's screen reads as no dialog when it was not read at all: nothing says the Enter would not answer one.
       readScreen: async (session, capture) => capture === null ? null : deps.readScreen(session, capture),
       terminal: { ...deps.terminal, validateTerminal: async () => true, submitTerminalAction: (_id, words, options) => type(words, options) },
-    })(agentId, text, undefined, () => !answered)
+    })(agentId, text, undefined, () => !answered, starts)
     if (result.state === 'succeeded') return ['taken']
     const typed = result.dispatch === 'possibly_executed', engine = deps.resolve(agentId)?.engine
     if (!engine) return [typed ? 'ambiguous' : 'agent_gone', GONE]
@@ -635,7 +644,7 @@ function createTerminalMessages(deps: InputDeps, { take, alone, error }: {
     const type = async (): Promise<[MessageOutcome, string?] | null> => {
       if (!waiting.has(message)) return null
       message.writing = true
-      return write(agentId, text)
+      return write(agentId, text, () => message.pasting = true)
     }
     const deliver = (): Promise<void> => message.done = (async () => {
       const done = await alone(agentId, Date.now() + KEYS_WAIT_MS, type)
@@ -660,9 +669,9 @@ function createTerminalMessages(deps: InputDeps, { take, alone, error }: {
     let timer: NodeJS.Timeout | undefined
     await Promise.race([Promise.all([...waiting].map((message) => message.done)), new Promise((late) => { timer = setTimeout(late, ANSWER_WITHIN_MS) })])
     clearTimeout(timer)
-    // Still being typed when its answer is due, it goes no further.
+    // Still being typed when its answer is due, it goes no further; one whose paste has not begun is typed nowhere.
     answered = true
-    for (const message of [...waiting]) message.end('ambiguous', NOT_CONFIRMED)
+    for (const message of [...waiting]) message.pasting ? message.end('ambiguous', NOT_CONFIRMED) : message.end('held', HOLD_REFUSAL_TEXT.restarting)
   }
   return { send, answerWaiting }
 }

@@ -62,10 +62,15 @@ export interface LeftInBoxDeps {
 /** Whether both rows' engine is one process, or neither has one yet. */
 const sameProcess = ({ processIdentity: a }: RegisteredSession, { processIdentity: b }: RegisteredSession): boolean => (!a && !b) || sameProcessIdentity(a, b)
 
+/** The agents whose last Stop is kept: many more than have a message being typed at once. */
+export const MAX_STOPS = 500
+
 export class LeftInBox {
   private readonly left = new Map<string, Left>()
-  /** Each agent's last Stop, so that a message being typed across one is told from the next ([going]). */
+  /** Each agent's last Stop, so that a message being typed across one is told from the next ([going]). Of the last MAX_STOPS
+   *  agents stopped, a closed one's too: a message may still be being typed for it. */
   private readonly stops = new Map<string, object>()
+  private over = false
   constructor(private readonly deps: LeftInBoxDeps) {}
 
   /** [text] was typed into [session]'s box and its Enter not pressed. [stopped]: the person stopped the agent meanwhile. */
@@ -138,15 +143,23 @@ export class LeftInBox {
    *  put [back] go only before a message sent after the Stop, so they stay as they are, whether or not its key goes in. */
   stop(agentId: string): void {
     const session = this.deps.resolve(agentId)
-    if (session && this.deps.submission.policy(session.engine)) this.stops.set(agentId, {})
+    if (session && this.deps.submission.policy(session.engine)) {
+      this.stops.delete(agentId)
+      this.stops.set(agentId, {})
+      if (this.stops.size > MAX_STOPS) this.stops.delete([...this.stops.keys()][0])
+    }
     const entry = this.entry(agentId)
     if (entry && !entry.back) entry.stopped = true
   }
 
-  /** Whether no Stop came since this was asked: read last, right before each Enter. Always, for an engine not kept here. */
+  /** The daemon stops, and everyone was told what became of their message: nothing more goes in, on any engine (#6058). */
+  end(): void { this.over = true }
+
+  /** Whether no Stop came since this was asked: read last, right before each paste and Enter. No Stop is kept for an engine
+   *  whose box is not read; [end] holds for all. */
   going(agentId: string): () => boolean {
     const last = this.stops.get(agentId)
-    return () => this.stops.get(agentId) === last
+    return () => !this.over && this.stops.get(agentId) === last
   }
 
   /** A turn began with [prompt]: when that is the text left in [agentId]'s box, as it is or inside the engine's own envelope,
@@ -171,7 +184,7 @@ export class LeftInBox {
   entered(agentId: string): boolean { return this.left.get(agentId)?.entered === true }
 
   /** The row keeps its mark: the engine may run on, its box as it was, and the mark goes with the process or the row. */
-  forget(agentId: string): void { this.left.delete(agentId); this.stops.delete(agentId) }
+  forget(agentId: string): void { this.left.delete(agentId) }
 
   /** Whether words of Harness's may be in [agentId]'s box. */
   has(agentId: string): boolean { return this.entry(agentId) !== undefined }
