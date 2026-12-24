@@ -23782,9 +23782,11 @@ class AppNotifier extends ChangeNotifier {
             // reconnect and when attaching to a turn that was already mid-dialog, and a window
             // that beeped at those would sound an alarm every time the network hiccuped.
             if (!repeat && !questionNotificationRead(machineId, agentId)) {
+              // With its mark gone, as a limit's answer takes it, nothing would show it.
               final isTold =
                   _toldQuestions[(machineId, agentId)]?.requestId ==
-                  asked.requestId;
+                      asked.requestId &&
+                  agentUnread.kindFor(machineId, agentId) != null;
               if (!isTold) {
                 _noteQuestionTold(
                   machineId,
