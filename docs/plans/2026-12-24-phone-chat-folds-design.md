@@ -104,7 +104,8 @@ Open                >_ Ran 11 commands  ⌄
 - **The head:** the language the agent named, else `Code`; then wrap and copy. Once copied, copy is a check mark for two
   seconds and a screen reader hears `Copied`.
 - **Long lines** scroll sideways inside the block, as today. Wrap breaks them at the block's edge, for that block alone,
-  and stays with it while the answer still comes.
+  and stays with it while the answer still comes. While it is on, its icon is in the words' colour: on short code nothing
+  else shows that the tap did something.
 - **One ground:** the block's. The second, darker one behind the words goes. Code inside a sentence keeps its own.
 - Copy gives the code alone, as the agent wrote it.
 - A quote stays as it is.
@@ -125,7 +126,8 @@ and the frame go into the design doc and its gallery.
 - **Height:** the run's row, and a single command's, is drawn about 32 points high. A touch reaches over the 6-point gap
   above and below it too, which makes 44, the size of a target. A run of eleven goes from about 290 points to 32; a single
   command from about 26 to 32.
-- **The lines of an open run** stand under each other with no gap to reach over: 44 points, or 36. Pictures of both decide.
+- **The lines of an open run** stand under each other with no gap to reach over: 36 points, picked from pictures of 36 and
+  44. It reads as one list, and a wrong tap only opens the neighbour.
 - **Large text:** the row stays one line and is cut at its end, before `· 1 failed`. A screen reader hears it all.
 - **No motion:** a fold is there at once.
 
@@ -206,7 +208,7 @@ older ones need too. 6. **Rollback:** none needed. 7. **Audience:** a guest sees
 
 1. **At the end, a tap holds the row, and the chat stops following** until the reader is at the end again. Yes; else the
    row flies out from under the finger.
-2. **The row is about 32 points high and is touched on 44.** The lines of an open run: 36 or 44, by the pictures.
+2. **The row is about 32 points high and is touched on 44.** The lines of an open run: 36, picked from pictures of both.
 3. **The tool's name at 13 points,** and none before a description. Yes.
 4. **Sub-agents count under `used 2 tools`.** Yes for now; the issue names five kinds.
 5. **Past 100 tools in the page, the dots stay.** Yes, until the computer can send the ends alone.

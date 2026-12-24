@@ -668,14 +668,15 @@ agent's next turn, once the message is in the conversation, and as the app
 closes. Codex ended or started again has nothing in its prompt: what it had not
 read is back in the message box, under the same line as below. Of any other
 agent, words in its prompt may be someone else's: the message's are back in the
-box, under `This may not have been sent. Check the agent first.` Nothing on it
-can be pressed. A message says its wait in one place: while the line over the
-message box gives its reason, the bubble has no `Waiting`. While one stands,
-`Stopped after 12s` is left out: the message is the next turn. A screen reader
-hears the words and `Waiting` as one item, and `Waiting` as it comes; without
-`Waiting`, the words alone. Only the phone that sent a message shows it waiting.
-It alone knows of it until the agent reads it: another phone shows the message
-from then on, and the Desktop's terminal shows the agent's own queue.
+box, under `This may not have been sent. Check the agent first.` Only a long
+one's `Show more` can be pressed. A message says its wait in one place: while
+the line over the message box gives its reason, the bubble has no `Waiting`.
+While one stands, `Stopped after 12s` is left out: the message is the next turn.
+A screen reader hears the words and `Waiting` as one item, and `Waiting` as it
+comes; without `Waiting`, the words alone. Only the phone that sent a message
+shows it waiting. It alone knows of it until the agent reads it: another phone
+shows the message from then on, and the Desktop's terminal shows the agent's own
+queue.
 
 **Phone chat's place** (`mobile/lib/chat/chat_place.dart`, #6101): at the end,
 within 16 points of it, the chat follows what arrives. Anywhere else the lines
@@ -685,14 +686,42 @@ room under them. Only the keyboard moves them: the last line over the message
 box stays the last one. A round ↓ (`Jump to latest` to a screen reader), 44
 points, stands at the bottom right over the conversation while the reader is
 not at the end; a tap goes to the end and follows again, as does a send that
-went.
+went. A tap that opens or folds something keeps what is over it where it is, at
+the end too, and what opens comes under it (#6163). `Show less` stands at the
+foot of a long message, so there the foot stays. Where the whole chat fits the
+screen its end wins: no blank room is made under it.
 
-**Phone chat's tools** (`mobile/lib/chat/chat_view.dart`, #6101): a tool's line
-starts with a 14-point mark: a spinner while it runs or waits for permission, a
-check mark once it went well, an x in red once it failed, and a small dot where
-the conversation went on and the phone was not told how it went. Once the turn is
-over the chat on the screen reads its newest page again, and the dot becomes what
-it was. Not where that page would hold more than 100 tools.
+**Phone chat's tools** (`mobile/lib/chat/chat_run.dart`, #6101, #6163): the
+tools between two messages are one row, folded: `Edited 2 files, ran 9 commands`
+after New harness's Terminal icon, and a chevron. It says what changed files
+first, then `ran`, `read`, `searched` and `used 2 tools`; a file counts once.
+`· 1 failed` stands behind it, never cut and never in red. While the agent works
+and the run is the newest thing in the chat, the row says its newest step with
+that step's mark. Open, each tool is a line under the row, 36 points high. A
+tool alone is a line with no row over it. A tap on a line shows all the tool was
+given, in the small code type under it, with 8 points more room under than over
+it: it belongs to its own line. The row, and a tool alone, is drawn 32 points
+high; a touch reaches 6 points over and under it, so 44. All of it is in the
+meta size and the secondary color, a tool's name semibold in the text color. A
+tool's line starts with a 14-point mark: a spinner while it runs or waits for
+permission, a check mark once it went well, an x in red once it failed, and a
+small dot where the conversation went on and the phone was not told how it went.
+Once the turn is over the chat on the screen reads its newest page again, and
+the dot becomes what it was. Not where that page would hold more than 100 tools.
+
+**Phone chat's long message** (`mobile/lib/chat/chat_view.dart`, #6163): a
+message of the person's longer than 8 lines shows 8 and `Show more`, a text
+button under its words in the bubble; open, `Show less`. One that waits does
+too. A finger on it moves the chat, never the words in it. Select all, then
+Copy, gives the whole message, folded or not. An agent's answer never folds.
+
+**Phone chat's code** (`mobile/lib/chat/chat_code.dart`, #6163): a code block in
+an answer has one ground, `AppSurface.wellFill`, at radius 8. Its head says the
+language the agent named, else `Code`, in the meta size and the secondary color,
+and has two icon buttons of 44 points: Wrap and Copy. A long line scrolls
+sideways; Wrap breaks the lines of that block alone, and its icon is in the text
+color while it is on. Copy gives the code alone and is a check mark for 2
+seconds; a screen reader hears `Copied`.
 
 **Phone chat's work** (`mobile/lib/chat/chat_view.dart`, #6134): `Working…`, the
 typing dots and Stop show from the start of a turn the phone heard to its end,
