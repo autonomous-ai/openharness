@@ -2347,8 +2347,10 @@ export class SessionInputController {
           this.leftComposer(sessionId, session, state, reading.composer)
           return
         }
-        // With no composer drawn, the whole pane was read, and a message taken is on it too.
-        inBox = reading.composer
+        // With no composer drawn, the whole pane was read, and a message taken is on it too. An engine's own reader says
+        // whether it found its box: only a box read to hold the words says they still wait there (#6057's line was told of
+        // Codex's footer, #6110).
+        inBox = 'box' in reading ? reading.box !== 'unreadable' : reading.composer
       }
       // capture === null (dep missing / unreadable) → fall through to today's blind retry/error so a
       // real delivery failure is never hidden.

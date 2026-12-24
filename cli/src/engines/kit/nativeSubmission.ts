@@ -7,7 +7,7 @@
 import type { SubmissionReading } from '../facets/submission.js'
 import type { AgentEngine } from '../types.js'
 import { inspectPane } from './pane.js'
-import { composerHolds, composerShown, visibleTerminal } from './submission.js'
+import { composerHolds, composerShown, normalizedTerminalText, visibleTerminal } from './submission.js'
 
 /** The Device's reading: only `❯` and `›` start a composer, a pane with neither is unreadable rather than read
  *  whole, and the prompt is compared as typed. */
@@ -45,8 +45,18 @@ function readBox(engine: AgentEngine, capture: string, rows: string[] | null, pr
   return typed.includes(shown) ? 'maybe' : 'other'
 }
 
-/** [engine]'s reading, the rows of its box found by its own composer reader. */
+/**
+ * [engine]'s reading, the rows of its box found by its own composer reader. Where it finds them, the prompt is still a draft
+ * only when they hold it: read from the last prompt marker down, Codex's footer counted, and it shows the thread's title,
+ * which in a new thread is the prompt itself (Codex 0.175+, the Dell's 0.177.4), so an empty box held a message Codex had
+ * taken, which got Enters and was told refused (#6110). With none found, the pane is read as before.
+ */
 export function nativeSubmission(engine: AgentEngine, composerRows: (capture: string) => string[] | null) {
-  return (capture: string, prompt: string): SubmissionReading => ({ draft: composerHolds(capture, prompt), composer: composerShown(capture),
-    nativeDraft: nativeDraft(capture, prompt), box: readBox(engine, capture, composerRows(capture), prompt) })
+  return (capture: string, prompt: string): SubmissionReading => {
+    const rows = composerRows(capture), box = readBox(engine, capture, rows, prompt), composer = composerShown(capture)
+    if (!rows) return { draft: composerHolds(capture, prompt), composer, nativeDraft: nativeDraft(capture, prompt), box }
+    const expected = normalizedTerminalText(prompt)
+    const holds = !!expected && box !== 'empty' && normalizedTerminalText(rows.join('\n')).includes(expected)
+    return { draft: holds, composer, nativeDraft: holds ? 'pending' : 'clear', box }
+  }
 }
