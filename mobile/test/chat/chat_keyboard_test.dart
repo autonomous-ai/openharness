@@ -13,6 +13,8 @@ import 'package:harness_mobile/phone/agent_swipe.dart';
 import 'package:harness_mobile/phone/agent_index.dart';
 import 'package:harness_mobile/phone/agent_swipe_list.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/terminal_search.dart';
+import 'package:harness_mobile/phone/tty_controls.dart' show TtyFieldMic;
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
@@ -119,6 +121,23 @@ class _Glass extends ChatGlass {
   }
 
   Offset get middle => tester.getCenter(list);
+
+  /// The harness menu, from the title.
+  Future<void> openMenu() async {
+    await tester.tap(
+      find.byKey(const ValueKey('terminal-title')).hitTestable(),
+    );
+    await frames(tester);
+  }
+
+  /// What was opened over the page goes.
+  Future<void> goBack() async {
+    Navigator.of(
+      tester.element(find.byType(TerminalPage)),
+      rootNavigator: true,
+    ).pop();
+    await frames(tester);
+  }
 }
 
 /// The phone's own page over agents `a` and `b` of the computer `m`.
@@ -244,6 +263,18 @@ class _Phone extends _Glass {
     expect(voice.status, VoiceInputStatus.listening);
     await tester.tap(button);
     await frames(tester, count: 3, duration: const Duration(milliseconds: 20));
+  }
+
+  /// The mic tapped twice, and what was said still on its way back as words.
+  Future<Completer<String>> speakSlowly() async {
+    final heard = mic.stt.pending = Completer<String>();
+    final button = find.byType(ChatMicButton);
+    await tester.tap(button);
+    await tester.pump();
+    await tester.tap(button);
+    await tester.pump();
+    expect(voice.status, VoiceInputStatus.transcribing);
+    return heard;
   }
 
   Future<void> event(String type, Map<String, dynamic> payload) async {
@@ -610,8 +641,297 @@ void main() {
       await frames(tester);
       expect(phone.holder, _Holder.terminal);
       await phone.showsChat(true);
+      await phone.expectClosed();
+      final keys = phone.keys.toString();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(phone.keys.toString(), keys);
       await phone.close();
     });
+  });
+
+  testWidgets('typing in the terminal, then Show chat: nothing typed reaches '
+      'the terminal under it', (tester) async {
+    final phone = await open(tester);
+    await phone.openKeyboard();
+    await phone.showsChat(false);
+    await frames(tester);
+    expect(phone.holder, _Holder.terminal);
+    await phone.openMenu();
+    await tester.tap(find.text('Show chat'));
+    await frames(tester);
+    await phone.expectClosed();
+    final keys = phone.keys.toString();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(phone.keys.toString(), keys);
+    await phone.close();
+  }, variant: phoneSystems);
+
+  testWidgets('Tab goes through the chat, and on to the message box', (
+    tester,
+  ) async {
+    final phone = await open(tester, events: linked);
+    T? around<T extends Widget>() => FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<T>();
+    await tester.longPress(find.text('some words of mine'));
+    await tester.pump();
+    expect(around<ChatTranscriptView>(), isNotNull);
+    for (var i = 0; i < 60 && around<ChatComposer>() == null; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(around<ChatComposer>(), isNotNull);
+    await phone.close();
+  });
+
+  group('what the mic has', () {
+    for (final typing in [false, true]) {
+      testWidgets(
+        'begun in Find goes with it${typing ? ', opened while a '
+                  'message was typed' : ''}',
+        (tester) async {
+          final phone = await open(tester, rows: 2);
+          if (typing) await phone.write('half a tho');
+          await tester.dragFrom(
+            phone.middle - const Offset(120, 0),
+            const Offset(300, 0),
+          );
+          await frames(tester);
+          if (typing) await phone.keyboardFalls();
+          final overlay = find.byType(TerminalSearchOverlay);
+          await tester.tap(
+            find.descendant(of: overlay, matching: find.byType(TextField)),
+          );
+          await tester.pump();
+          raiseKeyboard(tester);
+          await frames(tester);
+          await tester.tap(find.byType(TtyFieldMic));
+          await tester.pump();
+          expect(phone.voice.status, VoiceInputStatus.listening);
+
+          await tester.fling(overlay, const Offset(-300, 0), 1500);
+          if (typing) await frames(tester);
+          await phone.keyboardFalls();
+          expect(overlay, findsNothing);
+          expect(phone.voice.isIdle, isTrue);
+          await phone.close();
+        },
+      );
+    }
+
+    testWidgets('begun on a page over the chat goes with it', (tester) async {
+      final phone = await open(tester);
+      unawaited(
+        Navigator.of(tester.element(find.byType(TerminalPage))).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: TextField(autofocus: true)),
+          ),
+        ),
+      );
+      await frames(tester);
+      raiseKeyboard(tester);
+      await frames(tester);
+      unawaited(phone.voice.startListening());
+      await tester.pump();
+      expect(phone.voice.status, VoiceInputStatus.listening);
+
+      Navigator.of(
+        tester.element(find.byType(TerminalPage, skipOffstage: false)),
+      ).pop();
+      await tester.pump();
+      await phone.keyboardFalls();
+      expect(phone.voice.isIdle, isTrue);
+      await phone.close();
+    });
+
+    testWidgets("goes with the terminal's keyboard, which stands over it", (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      await phone.openKeyboard();
+      await tester.tap(find.byType(ChatMicButton));
+      await tester.pump();
+      await phone.showsChat(false);
+      await frames(tester);
+      expect(phone.holder, _Holder.terminal);
+      await tester.ensureVisible(find.text('▾'));
+      await tester.pump();
+      await tester.tap(find.text('▾'));
+      await phone.keyboardFalls();
+      expect(phone.voice.isIdle, isTrue);
+      await phone.close();
+    });
+
+    testWidgets('goes at a tap on the field of Find in terminal, which stands '
+        'in its place', (tester) async {
+      final phone = await open(tester);
+      await tester.tap(find.byType(ChatMicButton));
+      await tester.pump();
+      await phone.openMenu();
+      await tester.tap(find.text('Find in terminal'));
+      await frames(tester);
+      expect(find.byType(ChatMicButton), findsNothing);
+      raiseKeyboard(tester);
+      await frames(tester);
+      expect(phone.voice.isIdle, isTrue);
+      await phone.close();
+    });
+
+    testWidgets('and did not go is there after a tap on the message box', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      phone.goes = false;
+      await phone.speak('run the tests');
+      expect(phone.voice.transcript, 'run the tests');
+      phone.goes = true;
+      await phone.openKeyboard();
+      expect(phone.voice.transcript, 'run the tests');
+      await tester.tap(find.byType(ChatMicButton));
+      await frames(tester);
+      expect(phone.sent, ['run the tests']);
+      await phone.close();
+    });
+
+    testWidgets('goes as words after a tap on the message box, which keeps the '
+        'keyboard', (tester) async {
+      final phone = await open(tester);
+      final heard = await phone.speakSlowly();
+      await phone.openKeyboard();
+      heard.complete('run the tests');
+      await frames(tester);
+      expect(phone.sent, ['run the tests']);
+      expect(phone.holder, _Holder.messageBox);
+      await phone.close();
+    });
+  });
+
+  group('something opened over the chat puts it away, and does not give it '
+      'back:', () {
+    for (final (what, typed, opens) in [
+      (
+        'the harness menu',
+        'half a tho',
+        (WidgetTester tester) => tester.tap(
+          find.byKey(const ValueKey('terminal-title')).hitTestable(),
+        ),
+      ),
+      (
+        'the Model sheet, from its chip',
+        'half a tho',
+        (WidgetTester tester) =>
+            tester.tap(find.bySemanticsLabel(RegExp('^Model, '))),
+      ),
+      (
+        'the Model sheet, from /model',
+        '/model',
+        (WidgetTester tester) => tester.tap(find.byTooltip('Send')),
+      ),
+      (
+        'the ways to attach',
+        'half a tho',
+        (WidgetTester tester) => tester.tap(find.byTooltip('Attach')),
+      ),
+      (
+        'a page',
+        'half a tho',
+        (WidgetTester tester) async => unawaited(
+          Navigator.of(tester.element(find.byType(TerminalPage)))
+              .push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+        ),
+      ),
+    ]) {
+      testWidgets(what, (tester) async {
+        final phone = await open(tester);
+        phone.app.stateOf('m')!.terminalImagePasteAvailable = true;
+        await phone.write(typed);
+        await opens(tester);
+        await frames(tester);
+        expect(_box, findsNothing);
+        await phone.expectClosed();
+        Navigator.of(
+          tester.element(find.byType(TerminalPage, skipOffstage: false)),
+        ).pop();
+        await frames(tester);
+        expect(phone.holder, _Holder.nobody);
+        expect(phone.typed, typed == '/model' ? '' : typed);
+        await phone.openKeyboard();
+        await phone.close();
+      });
+    }
+
+    testWidgets('the harness menu, as a message goes under it', (tester) async {
+      final phone = await open(tester);
+      await phone.write('ship it');
+      final leaves = phone.leaving = Completer<bool>();
+      await phone.tapSend();
+      await phone.openMenu();
+      await phone.keyboardFalls();
+      leaves.complete(true);
+      await frames(tester);
+      expect(phone.sent, ['ship it']);
+      await phone.goBack();
+      expect(phone.holder, _Holder.nobody);
+      await phone.close();
+    });
+
+    testWidgets('the harness menu, quick to Show terminal', (tester) async {
+      final phone = await open(tester);
+      await phone.write('half a tho');
+      await tester.tap(
+        find.byKey(const ValueKey('terminal-title')).hitTestable(),
+      );
+      await phone.keyboardFalls(() async {
+        await frames(tester);
+        await tester.tap(find.text('Show terminal'));
+        await frames(tester);
+        expect(phone.holder, _Holder.nobody);
+      });
+      expect(phone.holder, _Holder.nobody);
+      await phone.close();
+    });
+  });
+
+  group("a screen reader's tap, which no finger makes, closes it too:", () {
+    testWidgets('on ↓', (tester) async {
+      final phone = await open(tester);
+      await phone.up(900);
+      await phone.openKeyboard();
+      tester.semantics.tap(find.semantics.byLabel('Jump to latest'));
+      await tester.pump();
+      await phone.expectClosed();
+      expect(phone.offset, 0);
+      await phone.close();
+    });
+
+    testWidgets('on an answer', (tester) async {
+      final phone = await open(tester);
+      await phone.write('half a tho');
+      await phone.asks(_askYesNo);
+      tester.semantics.tap(find.semantics.byLabel('2. No'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(phone.keys.toString(), '2');
+      await phone.expectClosed();
+      await phone.close();
+    });
+  });
+
+  testWidgets('an answer pressed slowly closes it as it is given', (
+    tester,
+  ) async {
+    final phone = await open(tester);
+    await phone.write('half a tho');
+    await phone.asks(_askYesNo);
+    final finger = await tester.startGesture(
+      tester.getCenter(find.text('2. No')),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await finger.up();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(phone.keys.toString(), '2');
+    await phone.expectClosed();
+    await phone.close();
   });
 
   group('two agents side by side:', () {
@@ -784,11 +1104,12 @@ void main() {
       await phone.up(900);
       await phone.write('half a tho');
       phone.goes = false;
+      final was = phone.lines;
       await phone.speak('run the tests');
       expect(phone.voice.transcript, 'run the tests');
       expect(phone.typed, 'half a tho');
       expect(phone.holder, _Holder.messageBox);
-      expect(phone.offset, greaterThan(800));
+      phone.still(was);
       await phone.close();
     });
 
@@ -797,11 +1118,11 @@ void main() {
       await phone.asks(_askYesNo);
       await phone.up(900);
       await phone.openKeyboard();
-      final at = phone.offset;
+      final was = phone.lines;
       await phone.speak('what is this');
       expect(phone.keys.toString(), isEmpty);
       expect(phone.holder, _Holder.messageBox);
-      expect(phone.offset, greaterThanOrEqualTo(at));
+      phone.still(was);
       await phone.close();
     });
   });
@@ -825,6 +1146,89 @@ void main() {
     await frames(tester);
     expect(phone.sent, ['ship it']);
     expect(tester.testTextInput.isVisible, isTrue);
+    await phone.goBack();
+    await phone.expectClosed();
+    await phone.close();
+  });
+
+  group('a message that went late leaves alone', () {
+    testWidgets('who types the next one', (tester) async {
+      final phone = await open(tester);
+      await phone.write('ship it');
+      final leaves = phone.leaving = Completer<bool>();
+      await phone.tapSend();
+      await tester.enterText(_box, 'and the');
+      await tester.pump();
+      leaves.complete(true);
+      await frames(tester);
+      expect(phone.sent, ['ship it']);
+      expect(phone.holder, _Holder.messageBox);
+      expect(phone.typed, 'and the');
+      await phone.close();
+    }, variant: phoneSystems);
+
+    testWidgets('who typed on while it was still heard', (tester) async {
+      final phone = await open(tester);
+      await phone.write('half a tho');
+      final heard = await phone.speakSlowly();
+      await tester.enterText(_box, 'half a thought');
+      await tester.pump();
+      heard.complete('run the tests');
+      await frames(tester);
+      expect(phone.sent, ['run the tests']);
+      expect(phone.holder, _Holder.messageBox);
+      expect(phone.typed, 'half a thought');
+      await phone.close();
+    });
+
+    testWidgets('who reads what was said before', (tester) async {
+      final phone = await open(tester);
+      await phone.write('ship it');
+      final leaves = phone.leaving = Completer<bool>();
+      await phone.tapSend();
+      await phone.up(900);
+      final was = phone.lines;
+      leaves.complete(true);
+      await frames(tester);
+      expect(phone.sent, ['ship it']);
+      phone.still(was);
+      await phone.close();
+    });
+
+    for (final (what, dy) in [('rests on', 0.0), ('drags', 60.0)]) {
+      testWidgets('a finger that $what the chat', (tester) async {
+        final phone = await open(tester);
+        await phone.up(900);
+        await phone.write('ship it');
+        final leaves = phone.leaving = Completer<bool>();
+        await phone.tapSend();
+        final finger = await tester.startGesture(phone.middle);
+        await finger.moveBy(Offset(0, dy));
+        await finger.moveBy(Offset(0, dy));
+        await tester.pump();
+        final was = phone.lines;
+        leaves.complete(true);
+        await frames(tester, count: 2);
+        expect(phone.sent, ['ship it']);
+        phone.still(was);
+        await finger.up();
+        await phone.close();
+      });
+    }
+  });
+
+  testWidgets('with a keyboard of its own the phone types on after a message '
+      'that went', (tester) async {
+    final phone = await open(tester);
+    await phone.up(900);
+    await tester.tap(_box);
+    await tester.enterText(_box, 'ship it');
+    await tester.pump();
+    await phone.tapSend();
+    await frames(tester);
+    expect(phone.sent, ['ship it']);
+    expect(phone.offset, 0);
+    expect(phone.holder, _Holder.messageBox);
     await phone.close();
   });
 
@@ -930,6 +1334,7 @@ void main() {
     Future<(tab.SharedTabPhone, _Glass)> openShared(
       WidgetTester tester, {
       String screen = 'prompt> ',
+      Phone size = smallPhone,
     }) async {
       await chatViewStore.setChatByDefault(false);
       final phone = tab.SharedTabPhone();
@@ -944,7 +1349,7 @@ void main() {
           .answer
           .complete({'requestId': 'r1', 'events': chatRows(60), 'more': false});
       await frames(tester);
-      setPhone(tester, smallPhone);
+      setPhone(tester, size);
       await frames(tester);
       return (phone, _Glass(tester));
     }
@@ -983,6 +1388,79 @@ void main() {
       await glass.expectClosed();
       expect(glass.typed, isEmpty);
       expect(glass.offset, 0);
+      await phone.shutDown(tester);
+    });
+
+    testWidgets('one that went late leaves what was typed since, and who types '
+        'it', (tester) async {
+      final (phone, glass) = await openShared(tester);
+      await glass.write('ship it');
+      await glass.tapSend();
+      await tester.enterText(_box, 'ship it and the next one');
+      await tester.pump();
+      send(phone).answer.complete({'requestId': 'r2', 'ok': true});
+      await frames(tester);
+      expect(glass.typed, 'ship it and the next one');
+      expect(glass.holder, _Holder.messageBox);
+      await phone.shutDown(tester);
+    });
+
+    testWidgets(
+      'a take carried over from another agent goes as it opens: no mic '
+      'is here to end it',
+      (tester) async {
+        final (phone, glass) = await openShared(tester);
+        final voice = tester
+            .widget<TerminalPage>(find.byType(TerminalPage).hitTestable())
+            .voice;
+        await voice.startListening(pretend: () => 'run the tests');
+        expect(voice.status, VoiceInputStatus.listening);
+        await glass.openKeyboard();
+        expect(voice.isIdle, isTrue);
+        await phone.shutDown(tester);
+      },
+    );
+
+    testWidgets('its window lost while typing, and back: nothing typed reaches '
+        'the terminal under the chat', (tester) async {
+      final (phone, glass) = await openShared(tester);
+      await glass.write('half a tho');
+      final window = phone.windows.last..lose();
+      await frames(tester);
+      expect(find.byType(ChatComposer), findsNothing);
+      expect(glass.holder, _Holder.nobody);
+      await phone.carried(tester);
+      await phone.ownerAnswers(tester);
+      await frames(tester);
+      expect(phone.windows.last, window);
+      expect(find.byType(ChatComposer), findsOneWidget);
+      await glass.expectClosed();
+      final typed = window.bytes.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(window.bytes, hasLength(typed));
+      await phone.shutDown(tester);
+    });
+
+    testWidgets('why it did not go is in sight over a long message, on the '
+        'smallest phone', (tester) async {
+      final (phone, glass) = await openShared(tester, size: smallestPhone);
+      await glass.write([for (var i = 0; i < 6; i++) 'line $i'].join('\n'));
+      await glass.tapSend();
+      send(phone).answer.completeError(
+        WsRequestFailure(
+          responseType: 'observer_chat_send_result',
+          code: 'VIEW_ONLY',
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      final line = tester.getRect(find.text('✗ View only').hitTestable());
+      expect(
+        line.bottom,
+        lessThanOrEqualTo(tester.getRect(find.byType(ChatComposer)).top),
+      );
+      expect(line.height, greaterThan(10));
       await phone.shutDown(tester);
     });
 
