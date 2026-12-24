@@ -148,16 +148,18 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     expect(await engineDownloading('codex', home)).toBe(false)
   })
 
-  it('removes only its own two folders and the package folder it put in place', async () => {
+  it('removes only its own two folders and the package npm staged there, never the person\'s own Codex', async () => {
     const deps = host(), modules = join(prefix, 'lib', 'node_modules')
-    for (const mine of [join(modules, '.harness-codex-update'), join(modules, '@openai', '.harness-codex-before-update')]) {
+    const staged = join(modules, '.harness-codex-update', 'lib', 'node_modules', '@openai', 'codex')
+    for (const mine of [staged, join(modules, '.harness-codex-update'), join(modules, '@openai', '.harness-codex-before-update')]) {
       mkdirSync(mine, { recursive: true })
       await deps.remove(mine)
       expect(existsSync(mine)).toBe(false)
     }
-    for (const other of [join(modules, 'npm'), join(modules, '@openai'), root, join(modules, '.codex-AbCd1234')]) {
+    for (const other of [join(modules, '@openai', 'codex'), join(modules, 'npm'), join(modules, '@openai'), root, join(modules, '.codex-AbCd1234')]) {
       await expect(deps.remove(other)).rejects.toMatchObject({ code: 'NOT_OURS' })
     }
+    expect(existsSync(join(modules, '@openai', 'codex', 'bin', 'codex.js'))).toBe(true)
   })
 
   it('reads a process\'s start time the same in any language or time zone it is started from', async () => {

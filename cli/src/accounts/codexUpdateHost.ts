@@ -10,7 +10,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { access, constants, mkdir, rename, rm, unlink, writeFile, readFile } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
 import { accountHome } from '../lib/accountHome.js'
 import { DOWNLOAD_NAME, engineDownloading } from '../engines/kit/downloadMarker.js'
@@ -114,9 +114,12 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
     async end(pid) { try { process.kill(-pid, 'SIGKILL') } catch { /* gone */ } },
     move: (from, to) => rename(from, to),
     async remove(path) {
-      // Only the installer's own two folders, and the package folder it put in place: never anything else by mistake.
+      // Only the installer's own two folders, and the package npm staged in the first: never anything else by mistake,
+      // the person's own @openai/codex least of all.
       const name = basename(path), parent = basename(dirname(path))
-      if (!(name === STAGING && parent === 'node_modules' || (name === ASIDE || name === 'codex') && parent === '@openai')) {
+      const staging = resolve(path, '..', '..', '..', '..')
+      const staged = basename(staging) === STAGING && resolve(path) === join(staging, 'lib', 'node_modules', '@openai', 'codex')
+      if (!(name === STAGING && parent === 'node_modules' || name === ASIDE && parent === '@openai' || staged)) {
         throw Object.assign(new Error('not the installer\'s'), { code: 'NOT_OURS' })
       }
       await rm(path, { recursive: true, force: true })
