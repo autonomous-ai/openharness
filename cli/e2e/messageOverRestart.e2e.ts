@@ -2,8 +2,8 @@
  * A message that still waits when Harness restarts (#6058): whoever sent it hears what became of it, it is typed once at
  * most, and words Harness left in a box are never sent joined to the next message.
  *
- * Isolated daemons, each stopped as `harness stop` does, replaced by an update, or killed. Antigravity, which takes no
- * typing mid-turn, is a stand-in that notes each line sent, its turns written and ended by the test; Claude Code and
+ * Isolated daemons, each stopped as `harness stop` does, replaced by an update, or killed. Command Code, which takes
+ * no typing mid-turn, is a stand-in that notes each line sent, its turns written and ended by the test; Claude Code and
  * Codex are the fake engines. The dial is a fake one, spoken to: its tests need a Mac whose screen belongs to the account
  * that runs them, as Harness gives a dial to no other.
  *
@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
+import { commandcodeProjectSlug } from '../src/engines/commandcode/contract.js'
 import { b64d, b64e, newIdentity, type Identity } from '../src/lib/e2ee/core.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { CLI_ROOT, IsolatedDaemon, until, type DaemonOptions } from './harness/daemon.js'
@@ -115,27 +116,27 @@ function shared(b: Boot, id: string, pane: string, submits: () => string[]) {
   return rig
 }
 
-/** The stand-in Antigravity, a turn of it open: working, or asking for a permission. Its prompt row is `›`:
+/** The stand-in Command Code, a turn of it open: working, or asking for a permission. Its prompt row is `›`:
  *  Harness reads no `>` of its as a prompt (kit/pane.ts `promptMarker`), and holds a teammate's message there.
  *  [phone]: the key of a phone paired with the computer. */
-async function agy(screen: 'busy' | 'permission', options: DaemonOptions = {}, signedIn = false, phone?: Identity) {
+async function commandCode(screen: 'busy' | 'permission', options: DaemonOptions = {}, signedIn = false, phone?: Identity) {
   const sessionId = randomUUID()
   let screenFile = '', submitsFile = '', pidFile = '', path = '', cwd = ''
-  const step = (type: string, index: number, content: string) => `${JSON.stringify({ type, step_index: index, status: 'DONE', content })}\n`
+  const says = (role: 'user' | 'assistant', text: string) => `${JSON.stringify({ type: 'message', id: randomUUID(), message: { role,
+    content: [{ type: 'text', text }], meta: { source: role === 'user' ? 'user' : 'model' } } })}\n`
   const b = await boot(options, signedIn, async (d) => {
     if (phone) await writeE2ee(d, { 'paired.json': [{ identityPub: b64e(phone.pub), label: 'phone', pairedAt: Date.now(), role: 'web' }] })
-    screenFile = join(d.root, 'agy.screen'); submitsFile = join(d.root, 'agy.submits'); pidFile = join(d.root, 'agy.pid')
-    cwd = join(d.projectsDir, 'agy')
-    d.env.AGY_PATH = join(d.root, 'bin', 'agy')
-    d.env.AGY_HOME = join(d.env.HOME!, 'agy')
-    path = join(d.env.AGY_HOME, 'brain', sessionId, '.system_generated', 'logs', 'transcript_full.jsonl')
+    screenFile = join(d.root, 'engine.screen'); submitsFile = join(d.root, 'engine.submits'); pidFile = join(d.root, 'engine.pid')
+    cwd = join(d.projectsDir, 'commandcode')
+    d.env.COMMANDCODE_PATH = join(d.root, 'bin', 'commandcode')
+    d.env.COMMANDCODE_HOME = join(d.env.HOME!, 'commandcode-home')
+    path = join(d.env.COMMANDCODE_HOME, 'projects', commandcodeProjectSlug(cwd), `${sessionId}.jsonl`)
     for (const dir of [cwd, dirname(path)]) mkdirSync(dir, { recursive: true })
-    writeFileSync(path, step('USER_INPUT', 0, '<USER_REQUEST>Old prompt</USER_REQUEST>') + step('PLANNER_RESPONSE', 1, 'Old answer'))
+    writeFileSync(path, says('user', 'Old prompt') + says('assistant', 'Old answer'))
     writeFileSync(screenFile, 'idle')
-    writeFileSync(d.env.AGY_PATH, `#!${process.execPath}
-if (process.argv.includes('--version')) { console.log('1.1.14'); process.exit(0) }
-if (process.argv.includes('models')) { console.log('gemini-3.7-flash-high\\tGemini 3.7 Flash (High)'); process.exit(0) }
-process.title = 'agy'
+    writeFileSync(d.env.COMMANDCODE_PATH, `#!${process.execPath}
+if (process.argv.includes('--version') || process.argv.includes('--help')) { console.log('1.0.0 --force'); process.exit(0) }
+if (!process.stdin.isTTY) process.exit(0)
 const fs = require('node:fs')
 fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
 process.stdin.setRawMode(true)
@@ -147,7 +148,7 @@ const draw = () => {
   // Row by row, never a cleared screen: tmux keeps what a clear takes away in its history, an answered permission too.
   process.stdout.write('\\x1b[H' + (screen === 'permission'
     ? 'Requesting permission for: rm build\\r\\n\\r\\nDo you want to proceed?\\r\\n> 1. Yes\\r\\n  2. No\\r\\n\\r\\nesc to cancel'
-    : 'Old answer\\r\\n› ' + line + '\\r\\n' + (screen === 'busy' ? 'esc to cancel' : '? for shortcuts') + '                    Gemini 3.7 Flash · high').replaceAll('\\r\\n', '\\x1b[K\\r\\n') + '\\x1b[K\\x1b[J')
+    : 'Old answer\\r\\n› ' + line + '\\r\\n' + (screen === 'busy' ? 'esc to cancel' : '? for shortcuts')).replaceAll('\\r\\n', '\\x1b[K\\r\\n') + '\\x1b[K\\x1b[J')
 }
 process.stdin.on('data', (keys) => {
   for (const ch of keys.toString('utf8').replace(/\\x1b\\[20[01]~/g, '')) {
@@ -161,30 +162,30 @@ setInterval(draw, 50)
 `, { mode: 0o755 })
   })
   const { d } = b, c = await b.connect()
-  const made = await c.request('agent_create', { engine: 'agy', cwd, bypassPermission: true }, 60_000)
+  const made = await c.request('agent_create', { engine: 'commandcode', cwd, bypassPermission: true }, 60_000)
   expect(made.error, JSON.stringify(made)).toBeUndefined()
   const id = String(made.agent.id), pane = String(made.agent.terminal?.runtimes?.[0]?.paneId ?? made.agent.tmuxPane)
   const drawn = (words: string) => until(`the stand-in to draw "${words}"`, async () => (await d.capture(pane)).includes(words) || null, 20_000, 25)
   await drawn('? for shortcuts')
   const hook = async (route: string, hookEvent: string) => expect((await fetch(`http://127.0.0.1:${d.port}/api/hook/${route}`, {
     method: 'POST', signal: AbortSignal.timeout(10_000), headers: { 'content-type': 'application/json', 'x-harness-hook-token': d.hookCredential() },
-    body: JSON.stringify({ engine: 'agy', sessionId, cwd, tmuxPane: pane, transcriptPath: path, callerPid: Number(readFileSync(pidFile, 'utf8')), hookEvent }),
+    body: JSON.stringify({ engine: 'commandcode', sessionId, cwd, tmuxPane: pane, transcriptPath: path, callerPid: Number(readFileSync(pidFile, 'utf8')), hookEvent }),
   })).status).toBe(200)
   await hook('session-start', 'SessionStart')
-  await until('its conversation attached', () => d.log().includes('attached · engine=agy') || null, 30_000, 50)
+  await until('its conversation attached', () => d.log().includes('attached · engine=commandcode') || null, 30_000, 50)
   await d.noAttachLeft('of its start')
   const open = c.next(isTurn('turn_started', id), 15_000, 'its turn')
   writeFileSync(screenFile, screen)
-  appendFileSync(path, step('USER_INPUT', 2, '<USER_REQUEST>Work on it</USER_REQUEST>'))
+  appendFileSync(path, says('user', 'Work on it'))
   await open
   await drawn('esc to cancel')
   return {
     ...shared(b, id, pane, () => linesOf(submitsFile)),
-    queued: () => until('the message queued', () => d.log().includes('queued · engine=agy') || null, 15_000, 25),
+    queued: () => until('the message queued', () => d.log().includes('queued · engine=commandcode') || null, 15_000, 25),
     endTurn: async () => {
       writeFileSync(screenFile, 'idle')
       await drawn('? for shortcuts')
-      appendFileSync(path, step('PLANNER_RESPONSE', 3, 'Done'))
+      appendFileSync(path, says('assistant', 'Done'))
       await hook('turn-stop', 'Stop')
     },
   }
@@ -206,8 +207,8 @@ async function createFake({ d }: Boot, c: LocalClient, engine: Fake): Promise<Ro
   return until('the engine bound', async () => { const row = await rowOf(c, made.agent.id); return row?.sessionId && row.status === 'active' ? row : null }, 60_000, 100)
 }
 
-/** Antigravity's message, still in the queue at the restart: refused once, and never typed. */
-async function refusedOnce(rig: Awaited<ReturnType<typeof agy>>, restart: () => Promise<void>) {
+/** Command Code's message, still in the queue at the restart: refused once, and never typed. */
+async function refusedOnce(rig: Awaited<ReturnType<typeof commandCode>>, restart: () => Promise<void>) {
   const messageId = rig.send(MESSAGE)
   await rig.queued()
   await restart()
@@ -220,7 +221,7 @@ async function refusedOnce(rig: Awaited<ReturnType<typeof agy>>, restart: () => 
 }
 
 /** The update offered and taken, and the app back on the new core. */
-async function updated(rig: Awaited<ReturnType<typeof agy>>, offer: () => void) {
+async function updated(rig: Awaited<ReturnType<typeof commandCode>>, offer: () => void) {
   const from = rig.d.log().length, said = () => rig.d.log().slice(from)
   offer()
   await until('the core to leave for the update', () => said().includes('core exited (code 75) for an update') || null, 90_000, 100)
@@ -228,21 +229,21 @@ async function updated(rig: Awaited<ReturnType<typeof agy>>, offer: () => void) 
   await rig.back()
 }
 
-describe('a message waiting for Antigravity when Harness restarts', () => {
-  it.each([['a turn open', 'busy'], ['a permission open in its turn', 'permission']] as const)('agy, %s: is refused once, and never typed', async (_what, screen) => {
-    const rig = await agy(screen)
+describe('a message waiting for Command Code when Harness restarts', () => {
+  it.each([['a turn open', 'busy'], ['a permission open in its turn', 'permission']] as const)('commandcode, %s: is refused once, and never typed', async (_what, screen) => {
+    const rig = await commandCode(screen)
     await refusedOnce(rig, rig.restart)
   })
 
-  it('agy, an update instead of a stop: is refused once, and never typed', async () => {
+  it('commandcode, an update instead of a stop: is refused once, and never typed', async () => {
     const release = await updates()
-    const rig = await agy('busy', release.options)
+    const rig = await commandCode('busy', release.options)
     await refusedOnce(rig, () => updated(rig, release.offer))
   }, 300_000)
 
   it('a phone over the relay, an update: its waiting message is refused once', async () => {
     const release = await updates(), identity = newIdentity(), token = 'e2e-token-phone'
-    const rig = await agy('busy', release.options, true, identity), backend = rig.backend!
+    const rig = await commandCode('busy', release.options, true, identity), backend = rig.backend!
     backend.addUser(token)
     const onRelay = () => until('the computer on the relay', () => backend.nodeUp(ME.machineId) || null, 30_000)
     await onRelay()
@@ -264,7 +265,7 @@ describe('a message waiting for Antigravity when Harness restarts', () => {
   }, 300_000)
 
   it('a stop with messages waiting logs no word and no id', async () => {
-    const rig = await agy('busy')
+    const rig = await commandCode('busy')
     const messageId = rig.send(MESSAGE)
     await rig.queued()
     await rig.restart()
@@ -363,8 +364,8 @@ async function neverJoined(rig: Awaited<ReturnType<typeof fake>>) {
   expect(got, 'the next message, as the engine got it').toEqual([AFTER])
 }
 
-it('a teammate\'s message waiting for agy when Harness restarts: is typed once', async () => {
-  const rig = await agy('busy', {}, true)
+it('a teammate\'s message waiting for Command Code when Harness restarts: is typed once', async () => {
+  const rig = await commandCode('busy', {}, true)
   const lead = await createFake(rig, rig.clients[0], 'claude')
   rig.backend!.agentMessages = { revision: 1, machines: [{ machineId: ME.machineId, name: ME.name }],
     tabs: [{ id: 'app', name: 'app', panes: [lead.id, rig.id].map((agentId) => ({ machineId: ME.machineId, agentId })) }] }
@@ -409,8 +410,8 @@ describe('words spoken into the dial, waiting when Harness restarts', () => {
     expect(ends(), 'the words typed, or what the dial was told').toHaveLength(1)
   }
 
-  it('agy, a turn open: the dial is told, or its words are typed', async () => {
-    const rig = await agy('busy', {}, true)
+  it('commandcode, a turn open: the dial is told, or its words are typed', async () => {
+    const rig = await commandCode('busy', {}, true)
     const dial = await spoken(rig)
     await rig.queued()
     const since = dial.messages.length
