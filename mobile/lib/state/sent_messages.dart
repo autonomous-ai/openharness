@@ -418,10 +418,11 @@ class SentMessages extends ChangeNotifier {
     // Under this id nothing ever went: the same words in the conversation are another's.
     if (message.since == message.at) message.open = false;
     if (message.boxed) _putBack(agent, message);
-    if (message.failed case final words?) {
-      _fail(agent, message, words, message.question);
-    } else if (!message.boxed || message.heard) {
-      // Who sent it keeps it: the mic, a first task. On an older computer it is the person's text, as typed.
+    final failed = message.failed;
+    if (failed != null) _fail(agent, message, failed, message.question);
+    // Who sent it keeps it: the mic, a first task, a box changed meanwhile. On an older computer it is the person's text, as
+    // typed.
+    if (!message.boxed || failed == null && message.heard) {
       agent.messages.remove(message);
     }
     _changed(agent);
@@ -1196,6 +1197,8 @@ class SentMessages extends ChangeNotifier {
     if (!message.given) _putBack(agent, message);
     // Not of text the person changed or deleted, once its line went.
     if (stood || !message.gone) _fail(agent, message, words, question);
+    // Such text is theirs, and waits no more.
+    if (message.place == _Place.waiting) message.place = _Place.gone;
   }
 
   void _fail(
