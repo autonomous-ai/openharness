@@ -504,6 +504,7 @@ capture-pane -e -p -J -S -100`. Nothing was edited; the work folder is a throwaw
 | `ticks-at-submit-2.1.339-80x24.txt` | the same on 2.1.339, its footer `Enter to confirm` | `1`, then Tab |
 | `ticks-at-submit-2.1.357-60x24.txt` | the same at 60 columns | `1`, then Tab |
 | `ticks-at-submit-light-2.1.357-80x24.txt` | the same in the light theme | `1`, then Tab |
+| `ticks-typed-at-submit-2.1.357-80x24.txt` | words of one's own in the free-text row's place, `4. [✔] Mango and kiwi`, the cursor on `Submit` | `4`, the words, Enter, then Tab |
 | `ticks-two-at-submit-2.1.357-80x24.txt` | Apple and Plum ticked, the cursor on `Submit` | `1`, `3`, then Tab |
 
 ## A Submit tab with a question unanswered (#6158)

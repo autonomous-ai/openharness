@@ -62,6 +62,12 @@ describe('a Claude Code question with boxes to tick, asked alone (#6158)', () =>
     expect(questionRequestId('s1', read)).toBe(questionRequestId('s1', view(ASKED)))
   })
 
+  // 2.1.339 on draws that cursor as `❯` alone, dark or light: a `>` there is another's.
+  it('reads no Submit row under another cursor', () => {
+    expect(AT_SUBMIT).toMatch(/❯(\x1b\[[0-9;]*m)*\s+(\x1b\[[0-9;]*m)*Submit/)
+    expect(view(AT_SUBMIT.replace(/❯((\x1b\[[0-9;]*m)*\s+(\x1b\[[0-9;]*m)*Submit)/, '>$1'))).not.toHaveProperty('atSubmit')
+  })
+
   it('reads it as asked, its cursor on a choice, with no Submit to press', () => {
     expect(view(ASKED)).not.toHaveProperty('atSubmit')
   })
@@ -88,6 +94,23 @@ describe('a Claude Code question with boxes to tick, asked alone (#6158)', () =>
     const r = rig([ASKED, AT_SUBMIT])
     expect(await r.controller.answer(answer(['Apple']))).toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The answers could not be submitted.' })
     expect(r.keys).toEqual(['1', 'Tab', 'Enter'])
+  })
+
+  // Claude Code draws the words in the free-text row's place, ticked: they are the typed answer, not a box of their own.
+  it.each([false, true])('sends words of one\'s own by Enter on its Submit row (its hook known: %s)', async (hook) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([ASKED, screen('typed-at-submit-2.1.357-80x24'), CLOSED], hook)
+    expect(await r.controller.answer({ ...answer([], false, hook), answers: { [QUESTION]: 'Mango and kiwi' } })).toEqual({ ok: true })
+    expect(r.keys).toEqual(['4', 'Enter', 'Tab', 'Enter'])
+  })
+
+  it('sends nothing when the words on its row are not the answer\'s', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = rig([ASKED, screen('typed-at-submit-2.1.357-80x24'), CLOSED])
+    expect(await r.controller.answer({ ...answer([]), answers: { [QUESTION]: 'Mango and lime' } }))
+      .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The ticks did not take, so nothing was sent.' })
+    expect(r.keys).toEqual(['4', 'Enter', 'Tab'])
   })
 
   it('sends two ticks by Enter on its Submit row', async () => {
