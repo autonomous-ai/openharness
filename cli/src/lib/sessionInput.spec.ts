@@ -6029,7 +6029,7 @@ describe('a message the app gave an id', () => {
     // A narrow pane reaches the reader as its app drew it, 40 columns wide (capture-pane -J joins wrapped rows): its box is
     // read whole, so a message ends as on a wide pane.
     const waits = (name: string) => ({ told: [['in_prompt', still(name)]], counted: ['not_submitted'], errors: [NOT_ACCEPTED] })
-    it.each<[Parameters<typeof session>[0], string, string, { told: string[][], counted: string[], errors: string[] }]>([
+    it.each<['codex' | 'claude', string, string, { told: string[][], counted: string[], errors: string[] }]>([
       ['codex', 'codex-0.180.0-titled-40x24.txt', 'hello', taken],
       ['codex', 'codex-0.177.4-titled-40x24.txt', 'hello', taken],
       ['claude', 'renamed-session-2.1.358-40x24.txt', 'auto mode on', taken],
