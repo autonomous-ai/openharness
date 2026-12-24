@@ -1863,11 +1863,13 @@ describe('a lead that works on after a subagent ends', () => {
         run.call(`call-${id}`, 'Agent'); run.starts(id)
         run.result(`call-${id}`, { toolUseResult: { isAsync: true, status: 'async_launched', agentId: id } })
       },
-      /** The lead is told a subagent's end: in a prompt that wakes it, or, at work, in an attachment. */
-      hears: (id: string, atWork = false) => {
+      /** The lead is told a subagent's end: in a prompt that wakes it, its hook and then its record, or, at work, in an
+       *  attachment. */
+      hears: (id: string, by: 'prompt' | 'hook' | 'record' | 'attachment' = 'prompt') => {
         const notice = `<task-notification>\n<tool-use-id>call-${id}</tool-use-id>\n<status>completed</status>\n</task-notification>`
-        if (!atWork) hooks.onPromptHook('s1', Date.now())
-        read(atWork ? JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: notice } }) : record('user', notice))
+        if (by === 'prompt' || by === 'hook') hooks.onPromptHook('s1', Date.now())
+        if (by === 'prompt' || by === 'record') read(record('user', notice))
+        if (by === 'attachment') read(JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: notice } }))
       },
       /** That subagent ends, and its notice wakes the lead. */
       wakes: (id: string) => { run.stops(id); run.hears(id) },
@@ -2072,7 +2074,7 @@ describe('a lead that works on after a subagent ends', () => {
   // The lead was writing its answer as a subagent ended: that Stop lists none, and Claude Code wakes it right after.
   describe('a subagent that ends while its lead is at work', () => {
     const writing: [string, (run: Lead) => Promise<void>][] = [
-      ['in its own turn', async run => { run.stops('a'); run.hears('a', true) }],
+      ['in its own turn', async run => { run.stops('a'); run.hears('a', 'attachment') }],
       ['in a wrap-up', async run => { run.says('two run'); run.stop(['a', 'b']); await run.after(10); run.wakes('a'); run.call('b0'); run.result('b0') }],
     ]
     const ending = async (before: (run: Lead) => Promise<void>): Promise<Lead> => {
@@ -2096,6 +2098,9 @@ describe('a lead that works on after a subagent ends', () => {
     it.each(writing)('%s, and it is told nothing after: its Stop ends the turn', async (_, before) => {
       const run = await ending(before)
       run.stop([]); await run.after(2); expect(run.ends()).toEqual(END)
+      // The next turn's waits for nothing.
+      run.prompt('next'); run.says(); run.stop([]); await vi.advanceTimersByTimeAsync(0)
+      expect(run.ends()).toEqual([...END, ...END])
     })
 
     it.each(writing)('%s, and it is woken but writes nothing: that Stop counts as lost', async (_, before) => {
@@ -2105,9 +2110,46 @@ describe('a lead that works on after a subagent ends', () => {
       await run.after(20); expect(run.ends()).toEqual(END)
     })
 
+    // Real 2.1.357: that prompt comes 4 ms after the Stop, whose turn's last words can be read 200 ms after it.
+    it.each([['Stop, prompt, words'], ['prompt, Stop, words'], ['prompt, words, Stop']])('%s, as they are taken: at work, and told once', async (order) => {
+      const run = follow()
+      run.prompt(); run.agent('b'); await run.after(2)
+      run.stops('b'); await run.after(1)
+      const ranAt = Date.now(); await vi.advanceTimersByTimeAsync(4)
+      for (const taken of order.split(', ')) {
+        if (taken === 'Stop') run.stop([], ranAt)
+        else if (taken === 'prompt') run.hears('b', 'hook')
+        else { run.says(); run.hears('b', 'record') }
+        await vi.advanceTimersByTimeAsync(100)
+      }
+      await run.after(4); run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END)
+    })
+
+    it('two that end together, the second told after it answered the first: at work, and told once', async () => {
+      const run = follow()
+      run.prompt(); run.agent('a'); run.agent('b'); await run.after(2)
+      run.says('two run'); run.stop(['a', 'b']); await run.after(10)
+      run.stops('a'); run.stops('b'); run.hears('a'); await run.after(3)
+      run.says('one is done'); run.stop([]); await run.after(1)
+      run.hears('b'); await run.after(4); run.call('b1'); await run.after(180)
+      expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+      run.result('b1'); run.says(); run.stop([]); await run.after(2)
+      expect(run.ends()).toEqual(END)
+    })
+
+    it('the notice of one before it read again is not its own: its Stop still waits for that', async () => {
+      const run = await ending(writing[0][1])
+      run.hooks.transcript('s1', [{ type: 'subagent_finished', payload: { id: 'call-a', status: 'completed' } }], { replay: true })
+      run.stop([]); await run.after(1); run.hears('b'); await run.after(4)
+      expect(run.ends()).toEqual([])
+    })
+
     it('told while it works: its Stop ends the turn with no wait', async () => {
       const run = await ending(writing[0][1])
-      run.hears('b', true); run.stop([]); await vi.advanceTimersByTimeAsync(0)
+      run.hears('b', 'attachment'); run.stop([]); await vi.advanceTimersByTimeAsync(0)
       expect(run.ends()).toEqual(END)
     })
   })
