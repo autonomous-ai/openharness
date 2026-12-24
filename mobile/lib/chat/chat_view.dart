@@ -18,6 +18,7 @@ import 'package:harness_mobile/shared/widgets/touch_target.dart';
 import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
+import 'chat_code.dart';
 import 'chat_place.dart';
 import 'chat_run.dart';
 import 'chat_transcript.dart';
@@ -136,8 +137,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     return false;
   }
 
-  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓, a fold's button and the
-  /// question's card say it too: a screen reader's tap has no finger, and one pressed slowly is no tap here.
+  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓, a fold's button, those of
+  /// code and the question's card say it too: a screen reader's tap has no finger, and one pressed slowly is no tap here.
   @override
   Widget build(BuildContext context) => NotificationListener(
     onNotification: (ScrollStartNotification start) {
@@ -346,6 +347,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                           key: key,
                           item: row,
                           under: under,
+                          // The answer keeps it for as long as its words stay: asked of the widget then in place.
+                          onPressed: () => widget.onTouched?.call(),
                         ),
                         ChatItem(role: ChatRole.tool) => ChatToolLine(
                           key: key,
@@ -645,15 +648,24 @@ class _WaitingBubble extends StatelessWidget {
 }
 
 class _AssistantText extends StatelessWidget {
-  const _AssistantText({super.key, required this.item, required this.under});
+  const _AssistantText({
+    super.key,
+    required this.item,
+    required this.under,
+    required this.onPressed,
+  });
 
   final ChatItem item;
 
   /// The room to what comes next.
   final double under;
 
+  /// A button of its code was pressed.
+  final VoidCallback onPressed;
+
   @override
   Widget build(BuildContext context) {
+    final code = ChatCode(item, onPressed: onPressed);
     final body = AppType.body(
       color: item.commentary
           ? AppPalette.textSecondary
@@ -667,6 +679,8 @@ class _AssistantText extends StatelessWidget {
         selectable: true,
         softLineBreak: true,
         extensionSet: md.ExtensionSet.gitHubFlavored,
+        builders: {'pre': code},
+        blockSyntaxes: [code.order],
         styleSheet: _markdownStyle(context, body),
         imageBuilder: (uri, title, alt) => Text(
           alt?.isNotEmpty == true ? 'Image: $alt' : 'Image',
@@ -704,7 +718,6 @@ MarkdownStyleSheet _markdownStyle(BuildContext context, TextStyle body) {
       color: AppSurface.wellFill,
       borderRadius: BorderRadius.circular(8),
     ),
-    codeblockPadding: const EdgeInsets.all(AppSpace.m),
     blockSpacing: 8,
     listIndent: 20,
     listBullet: body,

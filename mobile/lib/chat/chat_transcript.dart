@@ -47,6 +47,9 @@ class ChatItem extends ChatRow {
   /// What the agent says on the way rather than as its answer (Codex's commentary): drawn quieter.
   bool commentary = false;
 
+  /// The code blocks whose long lines somebody wrapped, by their number in the words (`chat/chat_code.dart`).
+  late final Set<int> wrapped = {};
+
   final String? toolId;
   final String? tool;
 
