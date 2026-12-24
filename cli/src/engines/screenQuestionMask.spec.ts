@@ -271,7 +271,7 @@ describe('two tabbed questions that mask to the same words', () => {
 
   it('are both answerable from a device, each in its own place', async () => {
     vi.useFakeTimers()
-    const { controller, apply, sendText, current } = answering('claude', [tabbed(1, KEY), tabbed(2, OTHER_KEY)])
+    const { controller, apply, sendText, current } = answering('claude', [tabbed(1, KEY), tabbed(2, OTHER_KEY), fixture('question-review')])
     const announced: Array<{ requestId: string; shaped: ShapedQuestion }> = []
     let pane = () => tabbed(1, KEY)
     const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => pane(), hasDevice: () => true, asking: () => '1|a',
@@ -292,8 +292,9 @@ describe('two tabbed questions that mask to the same words', () => {
     expect(announced[1].requestId).not.toBe(announced[0].requestId)
     expect(await controller.answer({ agentId: 'agent', requestId: announced[1].requestId,
       answers: { [announced[1].shaped.key]: 'Green' } })).toEqual({ ok: true })
-    expect(apply).toHaveBeenCalledTimes(2)
-    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(apply).toHaveBeenCalledTimes(3)
+    expect(apply).toHaveBeenNthCalledWith(2, expect.objectContaining({ kind: 'select', row: expect.objectContaining({ number: '2', label: 'Green' }) }))
+    expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'review' }))
     expect(sendText).not.toHaveBeenCalled()
   })
 })

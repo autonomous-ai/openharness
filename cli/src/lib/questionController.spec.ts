@@ -208,12 +208,12 @@ describe('asynchronous question evidence', () => {
       const question = { kind: 'question' as const, question: 'Pick?', multi: true, typeRow: null,
         rows: labels.map((label, i) => ({ number: String(i + 1), label, checked: false })) }
       const apply = vi.fn(async (_step: { kind: string, rows?: { label: string }[] }) => true)
-      const readQuestion = vi.fn(async (): Promise<PaneView> => null).mockResolvedValueOnce(question)
+      const readQuestion = vi.fn(async (): Promise<PaneView> => null).mockResolvedValueOnce(question).mockResolvedValueOnce({ kind: 'review', submitRow: '1' })
       const controller = new AskQuestionController({ getSession: () => row(), capture: async () => capture, readQuestion,
         sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true), acquireControl: () => vi.fn(), wait: async () => {},
         questionControlFor: () => ({ apply }) })
       expect(await controller.answer({ agentId: 'agent', answers: { 'Pick?': answer } })).toEqual({ ok: true })
-      expect(apply).toHaveBeenCalledOnce()
+      expect(apply.mock.calls.map(([step]) => step.kind)).toEqual(['multiple', 'review'])
       return apply.mock.calls[0][0].rows?.map(row => row.label)
     }
 
@@ -2154,9 +2154,12 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const onQuestion = vi.fn(), onQuestionGone = vi.fn(), failure = vi.fn(() => undefined as 'refused' | undefined)
-    // What a key does to the pane and the records: the dialog closes, unless `keyed` says else.
-    const apply = vi.fn(async (_step: unknown) => {
-      const took = state.keyed ? state.keyed() : (state.pane = '', true)
+    // What a key does to the pane and the records, unless `keyed` says else: the dialog closes, but boxes to tick and a
+    // call's questions go on to the review that sends them.
+    const apply = vi.fn(async (_step: { kind: string }) => {
+      const asked = inspect(state.pane).question
+      const reviewed = asked?.kind === 'question' && !asked.permission && (asked.multi || asked.place !== 0)
+      const took = state.keyed ? state.keyed() : (state.pane = reviewed ? screen('ask-submit-2.1.357-80x24') : '', true)
       failure.mockReturnValue(took === 'refused' ? took : undefined)
       return took === true
     })
@@ -2167,10 +2170,12 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       questionControlFor: () => ({ apply, failure }), asking: () => state.asking, openCall: () => state.openCall, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
       hookQuestions: (id) => watcher.hookQuestions(id), onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
     const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
+    // `typed`: the answer's own keys, not its review's.
+    const typed = () => apply.mock.calls.filter(([step]) => step.kind !== 'review').length
     const answer = async (requestId: string, value: string) => {
-      const typed = apply.mock.calls.length
+      const before = typed()
       const result = await controller.answer({ sessionId: 'session', requestId, answers: { [onQuestion.mock.lastCall?.[2][0].key ?? 'any']: value } })
-      return { result, typed: apply.mock.calls.length - typed }
+      return { result, typed: typed() - before }
     }
     if (hooks.length) watcher.noteHookQuestions('session', hooks)
     watcher.start('session')

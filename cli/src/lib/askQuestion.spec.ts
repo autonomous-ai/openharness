@@ -275,14 +275,14 @@ describe('AskQuestionController.answer', () => {
   })
 
   it('fills a multi-question form in order when the answers name each question', async () => {
-    const h = machine([fixture('tabs'), fixture('single'), CLOSED])
+    const h = machine([fixture('tabs'), fixture('single'), fixture('review'), CLOSED])
     const r = await h.controller.answer({
       requestId: idOf(fixture('tabs')),
       sessionId: 's1',
       answers: { 'Which colors do you like?': 'Blue', 'Which drink would you like?': 'Tea' },
     })
     expect(r.ok).toBe(true)
-    expect(h.keys).toEqual(['2', 'Tab', '1'])
+    expect(h.keys).toEqual(['2', 'Tab', '1', '1'])
   })
 
   it('never types into a later question of the form that the answers do not name', async () => {
@@ -1592,12 +1592,12 @@ describe('reviewed device answers', () => {
   })
   it('clears unreviewed checks and keeps comma-containing options intact', async () => {
     const capture = 'Pick formats\n  1. [ ] CSV, UTF-8\n  2. [✔] JSON\n  3. [ ] XML\nEnter to select · ↑/↓ to navigate · Esc to cancel'
-    const h = machine([capture, CLOSED])
+    const h = machine([capture, fixture('review'), CLOSED])
     expect(await h.controller.answer({ agentId: 's1', answers: { formats: 'CSV, UTF-8' },
       selectedLabels: { formats: ['CSV, UTF-8'] }, expectedQuestions: [
         { key: 'formats', q: 'Pick formats', options: ['CSV, UTF-8', 'JSON', 'XML'], multi: true }],
     })).toEqual({ ok: true })
-    expect(h.keys).toEqual(['1', '2', 'Tab'])
+    expect(h.keys).toEqual(['1', '2', 'Tab', '1'])
     expect(h.texts).toEqual([])
   })
 })

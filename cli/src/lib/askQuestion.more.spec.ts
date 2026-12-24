@@ -533,16 +533,16 @@ describe('AskQuestionController — multi-select', () => {
 
   it('never toggles a box that is already ticked (that would untick it)', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([TOPPINGS, CLOSED])
+    const r = rig([TOPPINGS, fixture('review'), CLOSED])
     expect(await r.controller.answer(toppings('Cheese, Ham'))).toEqual({ ok: true })
-    expect(r.keys).toEqual(['2', 'Tab'])
+    expect(r.keys).toEqual(['2', 'Tab', '1'])
   })
 
   it('types an answer that ticks nothing into the free-text row', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([TOPPINGS, CLOSED])
+    const r = rig([TOPPINGS, fixture('review'), CLOSED])
     expect(await r.controller.answer(toppings('Pineapple'))).toEqual({ ok: true })
-    expect(r.keys).toEqual(['3', 'Enter', 'Tab'])
+    expect(r.keys).toEqual(['3', 'Enter', 'Tab', '1'])
     expect(r.texts).toEqual(['Pineapple'])
   })
 

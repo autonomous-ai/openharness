@@ -18,6 +18,9 @@ const ASKED = screen('asked-2.1.357-80x24')
 const AT_SUBMIT = screen('at-submit-2.1.357-80x24')
 const TWO_AT_SUBMIT = screen('two-at-submit-2.1.357-80x24')
 const CLOSED = '❯ \n  ⏸ plan mode on (shift+tab to cycle)'
+/** Dialogs of other words. */
+const OTHER = readFileSync(join(__dirname, '__fixtures__', 'question-single.txt'), 'utf8')
+const PERMISSION = readFileSync(join(__dirname, '__fixtures__', 'permission-claude.txt'), 'utf8')
 const QUESTION = 'Which fruits go in?'
 /** The asking the question here is (#6153): with none known its id is another each time. */
 const ASKING = '1766538000000|toolu_1'
@@ -111,6 +114,39 @@ describe('a Claude Code question with boxes to tick, asked alone (#6158)', () =>
     expect(await r.controller.answer({ ...answer([]), answers: { [QUESTION]: value } }))
       .toEqual({ ok: false, error: 'STALE_QUESTION', detail: 'That question changed before your answer arrived.' })
     expect(r.keys).toEqual(keys)
+  })
+
+  // Closed at the computer before our Enter: ticked is not sent, whatever is drawn after it.
+  it.each([
+    ['one tick', answer(['Apple']), ['1', 'Tab']],
+    ['one tick, reviewed on the device', answer(['Apple'], true), ['1', 'Tab']],
+    ['words of one\'s own in it', { ...answer([]), answers: { [QUESTION]: 'Mango and kiwi' } }, ['4', 'Enter', 'Tab']],
+  ])('is not sent when it is closed before its Enter, and says it is no longer open: %s', async (_what, payload, keys) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([ASKED, CLOSED, CLOSED])
+    expect(await r.controller.answer(payload)).toEqual({ ok: false, error: 'STALE_QUESTION', detail: 'That question is no longer open.' })
+    expect(r.keys).toEqual(keys)
+  })
+
+  it.each([
+    ['a question, after a read with nothing there', [CLOSED, OTHER], true],
+    ['a question, at the first look', [OTHER], true],
+    ['a permission, after a read with nothing there', [CLOSED, PERMISSION], true],
+    ['a permission, at the first look, from a dial', [PERMISSION], false],
+  ])('is not sent when another dialog is drawn in its place before its Enter, and says so: %s', async (_what, after, allowPermissions) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = rig([ASKED, ...after])
+    expect(await r.controller.answer({ ...answer(['Apple']), allowPermissions }))
+      .toEqual({ ok: false, error: 'STALE_QUESTION', detail: 'That question changed before your answer arrived.' })
+    expect(r.keys).toEqual(['1', 'Tab'])
+  })
+
+  it('is not told as sent when its words stay unread before its Enter', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const r = rig([ASKED, ASKED.replace(QUESTION, ' '.repeat(QUESTION.length))])
+    expect(await r.controller.answer(answer(['Apple']))).toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'The question could not be read.' })
+    expect(r.keys).toEqual(['1', 'Tab'])
   })
 
   it('says the answer was not sent when its Submit row stays after Enter', async () => {
