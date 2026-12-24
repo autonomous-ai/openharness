@@ -241,7 +241,7 @@ class ChatConversation extends ChangeNotifier {
     if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
     load = ChatLoad.loading;
     _changed();
-    await (_reads = _readLooked());
+    await (_reads = _readLooked(again: false, anew: true));
   }
 
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
@@ -259,7 +259,7 @@ class ChatConversation extends ChangeNotifier {
 
   /// [readNewest], once what waits was looked for ([lookFirst]). Whoever asks for the page until then gets this read,
   /// that look among them: the row of what it found goes as the page brings the line.
-  Future<bool> _readLooked({bool again = false, bool anew = false}) {
+  Future<bool> _readLooked({required bool again, required bool anew}) {
     final looked = lookFirst?.call(anew: anew);
     if (looked == null) {
       _again = null;
