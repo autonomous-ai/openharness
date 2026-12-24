@@ -1932,6 +1932,27 @@ void main() {
       });
     }
 
+    _run('sent on in other words while the phone was away: a turn began since, '
+        'and took them', (app) {
+      leftTwo(app);
+      app.after(1000);
+      final changed = app.asked('one\ntwo, and the menu');
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      app.read([changed]);
+      isGone(app);
+    });
+
+    _run('a turn from before they were left there, or of no known time, took '
+        'nothing', (app) {
+      final before = app.asked('fix the page');
+      leftTwo(app);
+      app.after(1000);
+      app.sent.reconnected('m', app.now);
+      app.read([before, (ask: 'fix it', at: app.now, dated: false)]);
+      isLeft(app, ['one', 'two']);
+    });
+
     _run('read, and the chat cannot be: the line would be wrong, so both go', (
       app,
     ) {
