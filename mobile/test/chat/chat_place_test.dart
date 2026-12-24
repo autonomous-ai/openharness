@@ -664,6 +664,27 @@ void main() {
       await chat.close();
     });
 
+    testWidgets('once the keyboard goes is filled', (tester) async {
+      final inFront = ValueNotifier(false);
+      addTearDown(inFront.dispose);
+      final (chat, asked) = await open(
+        tester,
+        newest: [said('go'), answer(paragraphs('read', 5))],
+        read: (page) => folded('old$page'),
+        inFront: inFront,
+      );
+      await chat.keyboard(300);
+      inFront.value = true;
+      await frames(tester);
+      expect(isFull(chat), isTrue);
+      expect(asked, isEmpty);
+      await chat.keyboard(0);
+      await frames(tester);
+      expect(asked, isNotEmpty);
+      expect(isFull(chat), isTrue);
+      await chat.close();
+    });
+
     testWidgets('of long turns is filled with no more than the chat keeps: a '
         'finger can still ask once the agent says something', (tester) async {
       List<Map<String, dynamic>> turn(String name) => [
