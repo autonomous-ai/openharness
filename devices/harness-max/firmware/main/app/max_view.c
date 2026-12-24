@@ -211,7 +211,7 @@
 #define BUTTON_FACE mx_sb_28
 #define DISMISS_Y 32       // its touch box y 0..116, to its drawn foot
 #define DISMISS_HIT_H 116
-#define CLARIFY_Y 140      // y 140..248: y 116..140 takes no tap, so a slip off Clarify does not dismiss
+#define CLARIFY_Y 140      // y 140..248; with buttons y 116..140 takes no tap: a slip off Clarify does not dismiss
 #define CLARIFY_HIT_H 108
 #define REPLY_Y 364        // y 344..480; Reply alone and a menu's Send keep it
 #define REPLY_HIT_Y 344

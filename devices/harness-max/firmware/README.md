@@ -40,9 +40,9 @@ the foot (#6095), Reply or Clarify alone, or `Answer in <app>` and `Tap to open`
 question holds up to the Pro's 959 bytes and 48 lines; a vertical drag on it scrolls it. A sideways swipe turns to the
 next or the previous card. `<` goes back to Apps and the question waits again on the bell; its touch box is the strip's
 top, 240 x 140 px, and the rest of the strip takes no tap. `Dismiss` drops the question, as the Pro's ✕ does
-(`needs.ignore`); a daemon whose welcome does not name `needsIgnore` keeps it, set aside. Nothing between Dismiss's
-touch box and Clarify's takes a tap, so a slip off Clarify does not dismiss. A tap on the question opens the agent on
-the computer. A card that came by itself takes no touch for its first 0.7 s.
+(`needs.ignore`); a daemon whose welcome does not name `needsIgnore` keeps it, set aside. On a card with
+buttons nothing between Dismiss's touch box and Clarify's takes a tap, so a slip off Clarify does not dismiss. A tap on
+the question opens the agent on the computer. A card that came by itself takes no touch for its first 0.7 s.
 
 Reply opens Talk under the agent's name. A message that reaches the agent shows the agent's page.
 One that does not brings the card back with the daemon's words on its line, or `Not sent. Try again.`; 10 s of

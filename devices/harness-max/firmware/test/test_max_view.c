@@ -3263,10 +3263,9 @@ static void test_card_two_buttons(void)
     CHECK(hits.kind == MAX_SCREEN_OVERVIEW && hits.letter_lines == 0);
 }
 
-// A near miss never dismisses (#6095): the 24 px between Dismiss's box (to y 116) and Clarify's (from y 140) take no
-// tap, nor do the 96 px between Clarify's (to y 248) and Reply's (from y 344), nor the 16 px between the letter and the
-// column. Each edge tap lands on its side of the line; < keeps to the
-// strip's top.
+// A slip off Clarify does not dismiss (#6095): the 24 px between Dismiss's box (to y 116) and Clarify's (from y 140)
+// take no tap, nor do the 96 px between Clarify's (to y 248) and Reply's (from y 344), nor the 16 px between the letter
+// and the column. Each edge tap lands on its side of the line; < keeps to the strip's top.
 static void test_card_near_miss(void)
 {
     fresh();
@@ -3334,6 +3333,7 @@ static void test_card_reply_alone(void)
     draw_card(NOW);
     check_button(CLARIFY_TOP, RIM, CARD, 2, INK, "Clarify", false, true);
     CHECK(text_run(&BTN_FONT, "Reply") == NULL && drawn_button(REPLY_TOP) == NULL);
+    check_dismiss(true);
     CHECK(hits.n == 4);
     check_clarify_hit(1, "n2");
     check_dismiss_hit(2, "n2");
