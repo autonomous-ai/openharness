@@ -209,7 +209,7 @@ first option is cut. 2.1.339 names its free-text row `Type something else`; earl
 
 ## Question dialogs since 2.1.357 (#6158)
 
-Each `ask-*` file is the same dialog as 2.1.357 draws it, and 2.1.358 the same. Right under the dialog's one rule stands a
+Each `ask-*-2.1.357-*` file is the same dialog as 2.1.357 draws it, and 2.1.358 the same. Right under the dialog's one rule stands a
 bold `Ask`: then ` · ` and the header where the call asks one question, or one tab for each question and `Submit`. The open
 tab is reversed, and nothing else tells it; an answered one ends in ` ✔`. The bar is never cut: a full line wraps, and
 `Submit` can stand alone on the last. One question that takes several answers has no tabs, only an unnumbered `Submit`
@@ -231,6 +231,21 @@ cut to start at the dialog's rule.
 | ask-three-second-2.1.357-80x24.txt | 80 × 24 | three questions, the second open |
 | ask-four-first-2.1.357-43x24.txt, ask-four-second-2.1.357-43x24.txt, ask-four-third-2.1.357-43x24.txt, ask-four-fourth-2.1.357-43x24.txt | 43 × 24 | four questions, each open in turn, the bar on two or three lines |
 | ask-four-submit-2.1.357-43x24.txt | 43 × 24 | their Submit tab, the bar on three lines |
+
+### Their Submit tab before 2.1.357
+
+The last step of a call with several questions, or with one that takes several answers, under the older bar
+`←  ☒ Drink  ☒ With  ✔ Submit  →`: the open tab filled, a bold `Review your answers`, each question with its answer, and
+two rows, with nothing under them. Up to 2.1.326 `Ready to submit your answers?` stands over the rows; 2.1.327 dropped it,
+and 2.1.337 draws the same. The same source and cut as above.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| ask-submit-2.1.326-80x24.txt | 80 × 24 | two questions, both answered, with `Ready to submit your answers?` |
+| ask-submit-2.1.327-80x24.txt | 80 × 24 | the same without that line |
+| ask-submit-2.1.337-80x24.txt, ask-submit-2.1.337-60x24.txt, ask-submit-2.1.337-43x24.txt | 80 × 24, 60 × 24, 43 × 24 | the same |
+| ask-many-submit-2.1.337-80x24.txt, ask-many-submit-2.1.337-60x24.txt, ask-many-submit-2.1.337-43x24.txt | 80 × 24, 60 × 24, 43 × 24 | one question that takes several answers, one ticked |
+| ask-first-2.1.337-80x24.txt | 80 × 24 | two questions, the first open, nothing answered |
 
 ## Other captures
 
