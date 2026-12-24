@@ -1849,6 +1849,169 @@ void main() {
     expect(app.line, isNull);
   }
 
+  /// They are in the agent's own prompt: the line says so, their rows stand without a wait, and nothing is in the box.
+  void isLeft(_App app, List<String> texts, [String words = kStillInPrompt]) {
+    expect(
+      [for (final row in app.sent.rows('m', 'a')) (row.text, row.says)],
+      [for (final text in texts) (text, false)],
+    );
+    expect(app.line, (text: words, error: true));
+    expect(app.chatLine, app.line);
+    expect(app.sent.box('m', 'a'), '');
+  }
+
+  group("left in the agent's own prompt, its row stands with the line", () {
+    /// Two that waited, put back there by a Stop.
+    void leftTwo(_App app) {
+      queued(app, 'one');
+      app.after(1000);
+      app.hear(app.send('two'), 'sent');
+      app.working = false;
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.draft);
+      app.read([]);
+      isLeft(app, ['one', 'two']);
+      app.reads.clear();
+    }
+
+    void isGone(_App app) {
+      expect(app.rows, isEmpty);
+      expect(app.line, isNull);
+      expect(app.sent.box('m', 'a'), '');
+    }
+
+    for (final (what, ends) in <(String, void Function(_App))>[
+      ('one more is sent', (app) => app.send('three')),
+      (
+        "Enter is pressed in the agent's terminal here",
+        (app) => app.sent.entered('m', 'a'),
+      ),
+      ("the agent's next turn, by them", (app) => app.start('one\ntwo')),
+      ("the agent's next turn, by another word", (app) => app.start('')),
+      ('their line, in the middle of a turn', (app) => app.says('one\ntwo')),
+      ('the agent gone', (app) => app.sent.agentGone('m', 'a')),
+      ('the computer gone', (app) => app.sent.machineGone('m')),
+      ('signed out', (app) => app.sent.clear()),
+    ]) {
+      _run('until $what', (app) {
+        leftTwo(app);
+        ends(app);
+        isGone(app);
+        app.after(3600000);
+        expect(app.sent.box('m', 'a'), '');
+        expect(app.reads, isEmpty);
+      });
+    }
+
+    for (final (what, looks) in <(String, void Function(_App))>[
+      ("a turn's end", (app) => app.sent.turnEnded('m', 'a')),
+      ('the computer back', (app) => app.sent.reconnected('m', app.now)),
+    ]) {
+      _run('$what, and their line is in the conversation: until the chat has '
+          'it', (app) {
+        leftTwo(app);
+        app.after(1000);
+        looks(app);
+        app.chat = Completer();
+        app.read([app.asked('one\ntwo')]);
+        isLeft(app, ['one', 'two']);
+        app.chat!.complete(true);
+        app._time.flushMicrotasks();
+        isGone(app);
+      });
+
+      _run('$what, and it is not: they stand', (app) {
+        leftTwo(app);
+        looks(app);
+        app.read([]);
+        isLeft(app, ['one', 'two']);
+        looks(app);
+        app.read(null);
+        isLeft(app, ['one', 'two']);
+      });
+    }
+
+    _run('read, and the chat cannot be: the line would be wrong, so both go', (
+      app,
+    ) {
+      leftTwo(app);
+      app.after(1000);
+      app.sent.turnEnded('m', 'a');
+      app.chat = Completer();
+      app.read([app.asked('one\ntwo')]);
+      app.chat!.complete(false);
+      app._time.flushMicrotasks();
+      isGone(app);
+    });
+
+    _run('one of the two read: the other stands on', (app) {
+      leftTwo(app);
+      app.says('one');
+      isLeft(app, ['two']);
+      app.after(1000);
+      app.sent.turnEnded('m', 'a');
+      app.read([app.asked('two')]);
+      isGone(app);
+    });
+
+    _run('read, as another is looked for: it goes', (app) {
+      app.working = true;
+      final first = app.send('one'), second = app.send('two');
+      app.hear(first, 'in_prompt', _words);
+      app.after(1000);
+      app.hear(second, 'unknown', _words);
+      app.read([app.asked('one')]);
+      expect(app.line, isNull);
+      expect(app.rows, ['two']);
+    });
+
+    _run('its engine gone, or a question answered: they stand on', (app) {
+      leftTwo(app);
+      app.sent.engineGone('m', 'a');
+      app.asking = true;
+      app.sent.entered('m', 'a');
+      isLeft(app, ['one', 'two']);
+    });
+
+    _run('the app closed: neither is there after', (app) {
+      leftTwo(app);
+      final again = app.reopened();
+      again.sent.reconnected('m', app.now);
+      isGone(again);
+      expect(again.reads, isEmpty);
+    });
+
+    _run('as the computer tells it, in the order sent, with the one that waits '
+        'on', (app) {
+      app.working = true;
+      final ids = [
+        for (final text in ['one', 'two', 'three'])
+          () {
+            app.after(100);
+            return app.send(text);
+          }(),
+      ];
+      app.hear(ids[2], 'in_prompt', _words);
+      app.hear(ids[0], 'in_prompt', _words);
+      expect(
+        [for (final row in app.sent.rows('m', 'a')) (row.text, row.says)],
+        [('one', false), ('two', true), ('three', false)],
+      );
+      expect(app.chatLine, (text: _words, error: true));
+      app.hear(ids[1], 'in_prompt', _words);
+      isLeft(app, ['one', 'two', 'three'], _words);
+    });
+
+    _run('one that never had a row gets none', (app) {
+      app.hear(app.send('one'), 'in_prompt', _words);
+      isLeft(app, [], _words);
+      app.working = true;
+      app.hear(app.send('/clear'), 'in_prompt', _words);
+      isLeft(app, [], _words);
+    });
+  });
+
   group('sent while the agent works', () {
     _run('a row at once, and none after its line', (app) {
       app.working = true;
@@ -2020,15 +2183,13 @@ void main() {
       expect(box.text, 'fix the footer');
     });
 
-    for (final (state, line) in [('cancelled', null), ('in_prompt', _words)]) {
-      _run('$state: no row, and nothing back', (app) {
-        app.working = true;
-        app.hear(app.send('fix the footer'), state, _words);
-        expect(app.rows, isEmpty);
-        expect(app.sent.box('m', 'a'), '');
-        expect(app.chatLine?.text, line);
-      });
-    }
+    _run('cancelled: no row, and nothing back', (app) {
+      app.working = true;
+      app.hear(app.send('fix the footer'), 'cancelled', _words);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.chatLine, isNull);
+    });
 
     _run('not known what became of it: it waits on while the agent works', (
       app,
@@ -2266,9 +2427,7 @@ void main() {
       app.after(30000);
       app.pane(AgentScreen.draft);
       app.read([app.asked('fix the page', const Duration(minutes: 1))]);
-      expect(app.rows, isEmpty);
-      expect(app.sent.box('m', 'a'), '');
-      expect(app.line, (text: kStillInPrompt, error: true));
+      isLeft(app, ['fix the footer', 'then the header']);
       expect(app.kept, isEmpty);
       app.after(3600000);
       expect(app.reads, hasLength(1));
@@ -2276,6 +2435,7 @@ void main() {
       // Enter there, in its terminal here.
       app.sent.entered('m', 'a');
       expect(app.line, isNull);
+      expect(app.rows, isEmpty);
     });
 
     _run('the pane holds what waited, and it was read: no row, no line', (app) {

@@ -12,6 +12,7 @@ import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/waiting_messages_store.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 
 import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
@@ -264,6 +265,29 @@ class _Phone {
     expect(messages.last['content'], text);
   }
 
+  Future<void> inMenu(String label) async {
+    await tester.tap(find.byKey(const ValueKey('terminal-title')));
+    await frames(tester);
+    await tester.tap(find.text(label));
+    await frames(tester);
+  }
+
+  /// The keyboard comes up over the terminal, its Return is pressed, and it goes down.
+  Future<void> enterInTerminal() async {
+    await tester.tapAt(
+      tester.getTopLeft(find.byType(TerminalView)) + const Offset(40, 60),
+    );
+    await frames(tester);
+    raiseKeyboard(tester);
+    await frames(tester);
+    await tester.testTextInput.receiveAction(TextInputAction.newline);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(app.sentMessages.line('m', 'a'), isNull, reason: 'Enter was heard');
+    await tester.tap(find.text('▾'));
+    lowerKeyboard(tester);
+    await frames(tester);
+  }
+
   /// [text] goes into the agent's own queue.
   Future<void> queue(String text) async {
     await send(text);
@@ -353,6 +377,18 @@ class _Phone {
     expect(_waiting, findsNothing);
     expect(boxText, isEmpty);
     expect(find.text(_mayNotBeSent), findsNothing);
+  }
+
+  /// [texts] are in the agent's own prompt, and the line says so: each is in the chat once, with no wait.
+  void isLeft(List<String> texts) {
+    for (final text in texts) {
+      expect(_bubble(text), findsOneWidget);
+    }
+    expect(_waiting, findsNothing);
+    expect(boxText, isEmpty);
+    expect(find.text(_mayNotBeSent), findsNothing);
+    expect(find.text(_inPrompt), findsOneWidget);
+    expect(find.textContaining('Stopped after'), findsNothing);
   }
 
   /// [text] is the person's again, with the line that says why.
@@ -746,15 +782,86 @@ void main() {
       await tester.pump(const Duration(seconds: 29));
       phone.waits();
       await tester.pump(const Duration(seconds: 2));
-      expect(_bubble(_text), findsNothing);
-      expect(phone.boxText, isEmpty);
-      expect(find.text(_mayNotBeSent), findsNothing);
-      expect(find.text(_inPrompt), findsOneWidget);
+      phone.isLeft([_text]);
       expect(phone.kept, isEmpty);
       // Enter there.
       await phone.turnStarts(_text);
       phone.isRead();
       expect(find.text(_inPrompt), findsNothing);
+      await phone.close();
+    });
+
+    /// Stopped with two waiting, both now in Codex's own prompt.
+    Future<_Phone> openWithTwoLeft(WidgetTester tester) async {
+      final phone = await open(
+        tester,
+        _Computer(engine: 'codex')..pane = 'draft',
+      );
+      await phone.turnStarts('Fix the page');
+      await phone.queue('one');
+      await phone.queue('two');
+      await phone.turnEnds(stopped: true);
+      await tester.pump(const Duration(seconds: 31));
+      phone.isLeft(['one', 'two']);
+      return phone;
+    }
+
+    testWidgets('stopped with two waiting: both are seen, in the order sent, '
+        'and Enter in the terminal makes them lines as any other', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final phone = await openWithTwoLeft(tester);
+      double top(Finder of) => tester.getTopLeft(of).dy;
+      expect(top(_bubble('one')), lessThan(top(_bubble('two'))));
+      expect(top(_bubble('two')), lessThan(top(find.text(_inPrompt))));
+      final heard = tester.getSemantics(_bubble('one'));
+      expect('${heard.label}${heard.value}', 'one');
+
+      await phone.inMenu('Show terminal');
+      await phone.enterInTerminal();
+      await phone.turnStarts('one\ntwo');
+      await phone.inMenu('Show chat');
+      expect(find.text(_inPrompt), findsNothing);
+      expect(_bubble('one'), findsNothing);
+      expect(_bubble('two'), findsNothing);
+      phone.isRead('one\ntwo');
+      expect(phone.messages, hasLength(2), reason: 'nothing sent by itself');
+      semantics.dispose();
+      await phone.close();
+    });
+
+    testWidgets('left there, and sent on in the middle of a turn: once in the '
+        'chat', (tester) async {
+      final phone = await openWithTwoLeft(tester);
+      await phone.takesIn('one\ntwo');
+      expect(find.text(_inPrompt), findsNothing);
+      expect(_bubble('one'), findsNothing);
+      expect(_bubble('two'), findsNothing);
+      phone.isRead('one\ntwo');
+      await phone.close();
+    });
+
+    testWidgets('left there, and sent on while the line was away: once in the '
+        'chat', (tester) async {
+      final phone = await openWithTwoLeft(tester);
+      phone.computer.has('one\ntwo', phone.now);
+      await phone.dropAndReconnect();
+      expect(find.text(_inPrompt), findsNothing);
+      expect(_bubble('one'), findsNothing);
+      expect(_bubble('two'), findsNothing);
+      phone.isRead('one\ntwo');
+      await phone.close();
+    });
+
+    testWidgets('left there, and another is sent: they go with the line', (
+      tester,
+    ) async {
+      final phone = await openWithTwoLeft(tester);
+      await phone.send('three');
+      expect(find.text(_inPrompt), findsNothing);
+      expect(_bubble('one'), findsNothing);
+      expect(_bubble('two'), findsNothing);
       await phone.close();
     });
 
