@@ -99,6 +99,31 @@ const PHONE_PAGE: Frame = {
   ],
 }
 
+/** An edit's tool_start input as each engine's normalizer gives it: the engine's own names, passed through. Its file
+ *  goes to the phone as `file_path` whatever the engine named it, a notebook's as `notebook_path`, and the content
+ *  does not go. An edit names one file; several come only in a patch, whose frame lines are kept (PATCH_FRAME). */
+const ENGINE_EDITS: Array<[engine: string, tool: string, input: Frame, phone: Frame]> = [
+  ['Claude Code', 'Edit', { file_path: '/repo/a.ts', old_string: 'old', new_string: 'new', replace_all: false }, { file_path: '/repo/a.ts' }],
+  ['Command Code', 'Edit', { file_path: '/repo/a.ts', old_string: 'old', new_string: 'new', replace_all: false }, { file_path: '/repo/a.ts' }],
+  ['Devin', 'Edit', { file_path: '/repo/a.ts', old_string: 'old', new_string: 'new', replace_all: false }, { file_path: '/repo/a.ts' }],
+  ['Devin, a notebook', 'Edit', { notebook_path: '/repo/n.ipynb', cell_number: 2, new_source: 'print(1)', cell_type: 'code', edit_mode: 'replace' }, { notebook_path: '/repo/n.ipynb' }],
+  ['Grok', 'Write', { file_path: '/repo/a.ts', content: 'new' }, { file_path: '/repo/a.ts' }],
+  ['Cursor', 'Edit', { path: 'a.ts' }, { file_path: 'a.ts' }],
+  ['Copilot', 'Write', { path: '/private/tmp/copilot-e2e/note.txt', file_text: 'DONE' }, { file_path: '/private/tmp/copilot-e2e/note.txt' }],
+  ['OpenCode', 'Edit', { path: '/repo/a.ts', oldString: 'old', newString: 'new', replaceAll: false }, { file_path: '/repo/a.ts' }],
+  ['OpenCode 1', 'Edit', { filePath: '/repo/a.ts', oldString: 'old', newString: 'new', replaceAll: false }, { file_path: '/repo/a.ts' }],
+  ['Kilo', 'Write', { filePath: '/repo/a.ts', content: 'new' }, { file_path: '/repo/a.ts' }],
+  ['Pi', 'Edit', { path: '/repo/a.ts', edits: [{ oldText: 'old', newText: 'new' }] }, { file_path: '/repo/a.ts' }],
+  ['omp', 'Write', { path: '/repo/a.ts', content: 'new' }, { file_path: '/repo/a.ts' }],
+  ['OpenClaw', 'Edit', { path: '/repo/a.ts', edits: [{ oldText: 'old', newText: 'new' }] }, { file_path: '/repo/a.ts' }],
+  ['Amp', 'Edit', { path: '/repo/a.ts', old_str: 'old', new_str: 'new', replace_all: false }, { file_path: '/repo/a.ts' }],
+  ['Hermes', 'Edit', { path: '/repo/a.ts', old_string: 'old', new_string: 'new', replace_all: false }, { file_path: '/repo/a.ts' }],
+  ['Antigravity, a new file', 'Write', { TargetFile: '/repo/a.ts', CodeContent: 'new', Overwrite: false }, { file_path: '/repo/a.ts' }],
+  ['Antigravity', 'Edit', { TargetFile: '/repo/a.ts', ReplacementChunks: [{ TargetContent: 'old', ReplacementContent: 'new' }] }, { file_path: '/repo/a.ts' }],
+  ['Antigravity, its edit_file', 'Edit', { target_file: '/repo/a.ts' }, { file_path: '/repo/a.ts' }],
+  ['OpenCode, a patch', 'Edit', { patchText: PATCH }, { patchText: PATCH_FRAME }],
+]
+
 const sockets: BackendSocket[] = []
 afterEach(async () => { await Promise.all(sockets.splice(0).map((socket) => socket.stop())); vi.restoreAllMocks() })
 
@@ -159,6 +184,13 @@ describe('a page of a chat, asked by a phone', () => {
     const slim = await ask(socket, phone, 'phone-1')
     const whole = await ask(socket, computer, 'mac-1')
     expect(slim.wire.length * 50).toBeLessThan(whole.wire.length)
+  })
+
+  it.each(ENGINE_EDITS)('gives an edit\'s file as file_path, whatever the engine named it: %s', async (_engine, tool, input, phone) => {
+    const socket = machine({ ...PAGE, events: [{ type: 'tool_start', payload: { id: 'e1', tool, input } }] })
+    const client = await pairedClient(socket, 'phone-1', { kind: 'viewer' })
+    const { page } = await ask(socket, client, 'phone-1')
+    expect(page.events).toEqual([{ type: 'tool_start', payload: { id: 'e1', tool, input: phone } }])
   })
 
   it('answers an error as it is', async () => {

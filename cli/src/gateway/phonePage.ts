@@ -25,7 +25,11 @@ const INPUT_DEPTH = 4
 /** The tools whose input is a file's content: only its path goes. A notebook's path first, as the phone shows the
  *  first string it finds when it finds none of its keys. */
 const EDITS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
-const EDIT_PATHS = ['notebook_path', 'file_path'] as const
+/** The names engines give an edit's file, each engine's own (Pi, omp, OpenClaw, Amp, Hermes, Copilot, Cursor and
+ *  OpenCode `path`, OpenCode 1 and Kilo `filePath`, Antigravity `TargetFile` and `target_file`): it goes as
+ *  `file_path`, the name the phone looks for. An edit names one file; several come only
+ *  in a patch, whose frame lines are kept. */
+const EDIT_FILES = ['file_path', 'path', 'filePath', 'TargetFile', 'target_file'] as const
 
 const BEGIN_PATCH = '*** Begin Patch'
 const END_PATCH = '*** End Patch'
@@ -70,7 +74,11 @@ function inputForPhone(tool: unknown, input: unknown): unknown {
   const given = input as Fields
   const edit = typeof tool === 'string' && EDITS.has(tool)
   const kept: Fields = {}
-  if (edit) for (const key of EDIT_PATHS) if (typeof given[key] === 'string') kept[key] = cut(given[key])
+  if (edit) {
+    if (typeof given.notebook_path === 'string') kept.notebook_path = cut(given.notebook_path)
+    const file = EDIT_FILES.map((key) => given[key]).find((value) => typeof value === 'string')
+    if (typeof file === 'string') kept.file_path = cut(file)
+  }
   for (const [key, value] of Object.entries(given).slice(0, INPUT_ITEMS)) {
     if (typeof value === 'string' && isPatch(tool, value)) kept[key] = patchFrame(value)
     else if (!edit) {
