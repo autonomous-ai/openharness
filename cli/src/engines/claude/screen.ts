@@ -36,23 +36,25 @@ function leadsWidth(capture: string, start: number): number {
     ? cells(lines[top].trimEnd()) : 0
 }
 
-/** The first row of a heading its pane has no room for, in two columns: `Bash        · from the general-purpose` over
- *  `command     agent` (2.1.358 at 43 cells, __fixtures__/permission-subagent-*). */
-const COLUMNS_RE = /^( \S+ {2,})(· from the(?: \S+)?)$/
+/** The first row of a heading its pane has no room for (2.1.358 at 43 cells, __fixtures__/permission-subagent-*): in two
+ *  columns, `Bash        · from the general-purpose` over `command     agent`, or its kind whole and only the agent's name
+ *  broken, `Edit file · from the general-purpose` over `agent` in the `·`'s column. */
+const BROKEN_RE = /^( \S+ {2,}| \S+(?: \S+)* )(· from the(?: \S+)?)$/
 
 /**
  * [drawn] with the heading over the row at [start] on one row, as a wider pane draws it, and the row under it blank; null
- * where it isn't in two columns. Only a kind of heading known from the lead and an agent's whole name are joined: one
- * broken inside a word, or over a third row, stays as drawn, and its yes on the computer (#6172).
+ * where it isn't broken so. Only a kind of heading known from the lead and an agent's whole name are joined: one broken
+ * inside a word, or over a third row, stays as drawn, and its yes on the computer (#6172).
  */
 function oneRowHeading(drawn: string, start: number): string | null {
   const lines = plainRows(drawn), top = ownTop(lines, start)
-  const columns = top < 0 ? null : COLUMNS_RE.exec(lines[top + 1].trimEnd())
-  if (!columns) return null
-  const at = columns[1].length, next = lines[top + 2].trimEnd()
-  const kind = `${columns[1].trim()} ${next.slice(0, at).trim()}`, whose = `${columns[2]} ${next.slice(at)}`
-  if (!next.slice(0, at).endsWith(' ') || !LEAD_HEADINGS.has(kind) || !/^· from the \S+ agent$/.test(whose)
-    || lines[top + 3].startsWith('  ')) return null
+  const broken = top < 0 ? null : BROKEN_RE.exec(lines[top + 1].trimEnd())
+  if (!broken) return null
+  const at = broken[1].length, next = lines[top + 2].trimEnd(), first = broken[1].trim(), rest = next.slice(0, at).trim()
+  const kind = rest ? `${first} ${rest}` : first, whose = `${broken[2]} ${next.slice(at)}`
+  // Two blanks or more before the `·` are a column's, with the rest of the kind under it.
+  if (broken[1].endsWith('  ') !== (rest !== '') || !next.slice(0, at).endsWith(' ') || !LEAD_HEADINGS.has(kind)
+    || !/^· from the \S+ agent$/.test(whose) || lines[top + 3].startsWith('  ')) return null
   return drawn.split('\n').with(top + 1, ` ${kind} ${whose}`).with(top + 2, '').join('\n')
 }
 
