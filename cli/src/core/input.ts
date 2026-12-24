@@ -465,6 +465,11 @@ export function deviceInputDeps(
       const screen = await deps.readScreen(session, pane)
       return pane === null || !screen || screen.messageHold !== null
     },
+    asking: async session => {
+      const pane = await captureTerminal(session.agentId)
+      const hold = pane === null ? null : (await deps.readScreen(session, pane))?.messageHold
+      return hold === 'permission_open' || hold === 'question_open' || hold === 'scrolled_open'
+    },
     acquireControl: id => input().acquireControl(id, { duringTurn: true }),
     legacySubmit: (id, text, deliveryId) => input().submit(id, text, deliveryId),
     legacyCancel: id => input().cancelDelivery(id),
@@ -488,7 +493,12 @@ export function createInput(deps: InputDeps) {
     if (deviceInput.paneHeld(agentId)) return null
     const releaseInput = input.acquireControl(agentId, opts)
     if (!releaseInput) return null
-    const releaseTerminal = pinTerminalControl(agentId)
+    let releaseTerminal: (() => void) | null
+    try { releaseTerminal = pinTerminalControl(agentId) } catch (error) {
+      // Kept, it would refuse every answer to this pane until the daemon restarts.
+      releaseInput()
+      throw error
+    }
     if (!releaseTerminal) {
       releaseInput()
       return null

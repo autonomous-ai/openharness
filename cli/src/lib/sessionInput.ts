@@ -328,6 +328,10 @@ interface InputState {
   /** A message is being written, or its late Enter pressed ([finishTyped]), and nothing answered yet: one that waited for its
    *  pane is typed if the pane can send it, and a Stop's key waits for the turn that may begin ([stopKey]). */
   pasting: boolean
+  /** The check after a paste reads the pane and may press the message's Enter again ([armSubmitCheck]): an answer waits for
+   *  it, as its key would land among the answer's, and so does OpenClaw's clear, which only it presses. A flag of its own, as
+   *  a write may begin meanwhile (two messages alike). */
+  checking: boolean
   /** The declared Stop reading the screen and pressing its key now ([pressStop]): a second waits for it, and presses nothing. */
   stopping?: Promise<boolean | TerminalActionResult>
   /** A Stop that pressed nothing while a message's Enter had gone in: that message's turn, should it show by [until], is
@@ -1015,6 +1019,11 @@ export class SessionInputController {
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
+    if (state.controlLocked) {
+      if (!await this.paneFree(state, current)) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
+      if (held()) return refused()
+      deadline = now() + LEASE_WAIT_MS
+    }
     let delivery: boolean | TerminalActionResult
     state.pasting = true
     try { delivery = await attempt() } finally { state.pasting = false }
@@ -1047,6 +1056,13 @@ export class SessionInputController {
           return { state: 'failed', dispatch: 'not_started', reason: GAVE_WAY }
         }
         if (notReady && (state.controlLocked || state.awaitingFingerprint !== null)) continue
+        if (state.controlLocked) {
+          // The wait for the pane is no part of the lease's.
+          const waiting = now()
+          if (!await this.paneFree(state, current)) break
+          deadline += now() - waiting
+          if (held()) return refused()
+        }
         state.pasting = true
         try { delivery = await attempt() } finally { state.pasting = false }
       }
@@ -1054,6 +1070,18 @@ export class SessionInputController {
       state.paneWait = false
     }
     return delivery
+  }
+
+  /**
+   * Until no answer or other caller holds the pane, for a write about to type there (#6176): woken as it lets go, the agent
+   * is forgotten or the daemon stops. Whether the write goes on.
+   */
+  private async paneFree(state: InputState, current: () => boolean): Promise<boolean> {
+    while (state.controlLocked && current() && !this.stopping) {
+      await new Promise<void>((resolve) => { state.wake = resolve })
+      state.wake = undefined
+    }
+    return current() && !this.stopping
   }
 
   private state(sessionId: string): InputState {
@@ -1070,6 +1098,7 @@ export class SessionInputController {
         firstTask: false,
         paneWait: false,
         pasting: false,
+        checking: false,
         draftTold: false,
         adopted: false,
         cleared: false,
@@ -1350,16 +1379,21 @@ export class SessionInputController {
     this.dropExpired(sessionId, state)
     const turnBlocks = state.turnOpen && !opts?.forAnswer && !opts?.duringTurn
     const queued = !opts?.forAnswer && state.queue.length > 0 && !waitingUntyped(state) && !heldBehindFirstTask(state)
-    if (state.controlLocked || state.cancelling || turnBlocks || state.awaitingFingerprint || state.settling || queued) return null
+    // An answer waits only for what is in the pane now, never for a message typed that waits for a turn of its own: that
+    // turn may wait for the answer (#6176).
+    const typing = opts?.forAnswer ? state.pasting || state.checking : state.awaitingFingerprint !== null
+    if (state.controlLocked || state.cancelling || turnBlocks || typing || state.settling || queued) return null
     state.controlLocked = true
     let released = false
     return () => {
       if (released) return
       released = true
-      const current = this.states.get(sessionId)
-      if (current !== state) return
-      current.controlLocked = false
-      this.drainOne(sessionId, current)
+      state.controlLocked = false
+      // A write waiting for the pane looks again ([paneFree]), the daemon stopping meanwhile too: [drainOne] wakes it only
+      // while the agent is known.
+      state.wake?.()
+      if (this.states.get(sessionId) !== state) return
+      this.drainOne(sessionId, state)
     }
   }
 
@@ -2529,7 +2563,11 @@ export class SessionInputController {
     state.timer = setTimeout(() => {
       state.timer = null
       if (!state.awaitingFingerprint || state.turnOpen) return
-      const retry = this.retrySubmit(sessionId, session, state)
+      // Nothing is read or pressed while an answer holds the pane or a write is in it: looked at again after, uncounted.
+      if (state.controlLocked || state.pasting) { this.armSubmitCheck(sessionId, session, state); return }
+      // Taken in the same tick: an answer waits for the check until it returns, as for a write ([acquireControl]).
+      state.checking = true
+      const retry = this.retrySubmit(sessionId, session, state).finally(() => { state.checking = false })
       const { deliveryId, awaitingReceipt, pastedAt } = state
       void retry.catch((error: unknown) => {
         if (this.stopping) return
@@ -2619,6 +2657,19 @@ export class SessionInputController {
       if (state.ambiguousDispatch) {
         this.failAmbiguousSubmission(sessionId, state)
         return
+      }
+      // Its screen is read before the Enter as the others' are: a question asked there took the message, and the key would
+      // answer it. One not read gets no key either: looked at again, bounded, then the words of one not confirmed (#6176).
+      const capture = await this.deps.capture?.(session.agentId)
+      if (!this.awaited(sessionId, state)) return
+      if (capture !== undefined) {
+        const screen = capture === null ? null : await this.deps.readScreen(this.readingSession(session), capture)
+        if (!this.awaited(sessionId, state)) return
+        const hold = screen ? screen.messageHold : 'screen_unreadable'
+        if (hold === 'screen_unreadable' || ASKED.has(hold)) {
+          await this.overComposer(sessionId, session, state, capture, hold)
+          return
+        }
       }
     } else {
       // An engine whose policy says its own code reads the pane, and Command Code: verify against the terminal
@@ -2959,7 +3010,12 @@ export class SessionInputController {
     if (capture === undefined) return false
     const screen = await this.deps.readScreen(this.readingSession(session), capture)
     if (this.states.get(sessionId) !== state || state.turnOpen || !state.awaitingFingerprint) return true
-    const hold = screen ? screen.messageHold : 'screen_unreadable'
+    return this.overComposer(sessionId, session, state, capture, screen ? screen.messageHold : 'screen_unreadable')
+  }
+
+  /** [dialogOverComposer] for the [hold] read off [capture]. */
+  private async overComposer(sessionId: string, session: RegisteredSession, state: InputState, capture: string | null,
+    hold: MessageHold | null): Promise<boolean> {
     if (!hold) return false
     // A capture that failed says nothing yet: looked at again, bounded, with no Enter. Not so once a write may have gone through.
     if (capture === null && !state.ambiguousDispatch && state.observes < SUBMIT_MAX_OBSERVES) {
