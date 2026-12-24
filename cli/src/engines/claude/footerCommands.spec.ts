@@ -4,8 +4,15 @@
  */
 import { readFileSync } from 'node:fs'
 import { stripVTControlCharacters } from 'node:util'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { screenLines } from '../kit/composer.js'
+import { backgroundCommands } from './activity.js'
 import { screen } from './screen.js'
+
+vi.mock('../kit/composer.js', async (original) => {
+  const kit = await original<typeof import('../kit/composer.js')>()
+  return { ...kit, screenLines: vi.fn(kit.screenLines) }
+})
 
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/background-${name}.txt`, import.meta.url), 'utf8')
 const SHELL = fixture('shell-2.1.357-130x40'), NONE = fixture('none-2.1.357-130x40')
@@ -64,6 +71,15 @@ describe('the commands Claude Code\'s footer says still run', () => {
     ['a row that is not its footer', '  1 shell · 2 monitors'],
   ])('says none from %s', (_what, row) => {
     expect(screen.inspect(withFooter(row)).background).toBeUndefined()
+  })
+
+  // Every look at an idle Claude Code comes here, and most have nothing left running.
+  it('takes no screen apart that names no shell and no monitor', () => {
+    vi.mocked(screenLines).mockClear()
+    expect(backgroundCommands(NONE)).toBe(0)
+    expect(screenLines).not.toHaveBeenCalled()
+    expect(backgroundCommands(SHELL)).toBe(1)
+    expect(screenLines).toHaveBeenCalled()
   })
 
   // Made from the capture with no command left.
