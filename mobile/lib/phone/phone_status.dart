@@ -149,12 +149,15 @@ enum PhoneActivity {
 /// The one place that makes working, background or idle of what the phone knows: the turn
 /// ([MachineState.processingAgentIds]) and the count on the agent's frame ([Agent.background]).
 ///
+/// The count stands only while its machine's list does ([MachineState.agentsListedAt]): a dropped
+/// socket ends the turn as the phone knows it, and nobody would say here that the commands ended.
+///
 /// ⚠️ **For the word alone.** What an agent can do (the mic, Stop, the order of a list) reads
 /// [AppNotifier.agentIsProcessing] or `AgentEntry.isWorking`, which stay true while an engine holds
 /// its turn open for its commands. Every state that says more (asking, stopped, exited, done) is
 /// the caller's to say first.
 PhoneActivity phoneActivityOf(MachineState machine, Agent agent) {
-  final background = agent.background;
+  final background = machine.agentsListedAt == null ? null : agent.background;
   // `waits`: the engine holds the turn open for its commands alone. A count without it beside a
   // turn at work is a command that runs along.
   if (machine.processingAgentIds.contains(agent.id) &&
