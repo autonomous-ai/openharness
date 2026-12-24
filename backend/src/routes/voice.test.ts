@@ -4,7 +4,10 @@
 // the account's plan bounds its seconds a day, and an upload the process-wide voice memory budget cannot
 // hold is refused before it is buffered. Deepgram is never called for a refused clip, and every answered
 // clip gives its memory back.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import http from 'node:http'
+import { once } from 'node:events'
+import type { AddressInfo } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
 const authenticateAccessToken = vi.hoisted(() => vi.fn())
@@ -733,6 +736,7 @@ describe('POST /api/voice/stt', () => {
       ['a timeout', timeout, 'timeout'],
       ['no connection', async () => { throw new TypeError('fetch failed') }, 'network'],
       ['an answer that is not JSON', async () => new Response(`<html>${MARKER}</html>`, { status: 200 }), 'response'],
+      ['a 200 with no results', async () => new Response(JSON.stringify({ err_code: MARKER }), { status: 200 }), 'response'],
     ])('%s is answered by the fallback\'s words, charged and counted once', async (_name, fault, cause) => {
       answer = fault
       const res = await ask(app, 'lang=vi', 'user-1', DIAL)
@@ -750,6 +754,74 @@ describe('POST /api/voice/stt', () => {
       expect(lines('voice-stt')).toEqual([])
       expect(lines('voice-stt failed')).toEqual([])
       expect(voiceInflightBytes()).toBe(0)
+    })
+
+    it('Deepgram\'s real answer of no words is no fault: not sent on, and a second try is offered', async () => {
+      answer = async () => new Response(JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: '', confidence: 0 }] }] } }), { status: 200 })
+      const res = await ask(app, 'lang=vi')
+      expect(res.json().data).toEqual({ transcript: '', lang: 'vi', fallback: true })
+      expect(transcribeFallback).not.toHaveBeenCalled()
+      expect(lines('deepgram empty transcript')).toHaveLength(1)
+      expect(statuses()).toEqual(['committed'])
+    })
+
+    // A real server and client: an injected request has no connection to lose.
+    describe('the client\'s connection', () => {
+      /** Posts a clip on `agent`; `failDeepgram` answers Deepgram's pending call with a 402. */
+      const start = async (agent: http.Agent) => {
+        let failDeepgram!: () => void
+        answer = () => new Promise((resolve) => { failDeepgram = () => { void status(402)().then(resolve) } })
+        const asked = vi.mocked(fetch).mock.calls.length
+        const { payload, headers } = multipart(wav(3))
+        const req = http.request({ agent, host: '127.0.0.1', port: (app.server.address() as AddressInfo).port, method: 'POST',
+          path: `${VOICE_STT_PATH}?lang=vi`,
+          headers: { ...headers, 'content-length': payload.length, authorization: 'Bearer token-of-user-1' } })
+        req.end(payload)
+        await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(asked + 1))
+        return { req, failDeepgram }
+      }
+      /** How many connections the server took, and the last one's close. */
+      const listen = async () => {
+        const seen = { count: 0, closed: Promise.resolve() as Promise<unknown> }
+        app.server.on('connection', (socket) => { seen.count++; seen.closed = once(socket, 'close') })
+        await app.listen({ port: 0, host: '127.0.0.1' })
+        const agent = new http.Agent({ keepAlive: true, maxSockets: 1 })
+        onTestFinished(() => agent.destroy())
+        return { seen, agent }
+      }
+
+      it('gone before Deepgram fails: the fallback is not asked, and the seconds go back', async () => {
+        const { seen, agent } = await listen()
+        const { req, failDeepgram } = await start(agent)
+        req.on('error', () => { /* its own hang-up */ })
+        req.destroy()
+        await seen.closed
+        failDeepgram()
+        await vi.waitFor(() => {
+          expect(statuses()).not.toEqual(['pending'])
+          expect(voiceInflightBytes()).toBe(0)
+        })
+        expect(transcribeFallback).not.toHaveBeenCalled()
+        expect(statuses()).toEqual(['released'])
+        expect(usedSeconds('user-1')).toBe(0)
+        expect(recordVoiceUsage).not.toHaveBeenCalled()
+        expect(lines('voice-stt fallback skipped: client gone')).toEqual([{ user: 'user-1', cause: '402' }])
+        expect(lines('voice-stt failed')).toEqual([{ user: 'user-1', error: '402', sttMs: expect.any(Number) }])
+      })
+
+      it('still open, and used again for the next clip: the fallback\'s words arrive each time', async () => {
+        const { seen, agent } = await listen()
+        for (let i = 1; i <= 2; i++) {
+          const { req, failDeepgram } = await start(agent)
+          failDeepgram()
+          const [res] = await once(req, 'response') as [http.IncomingMessage]
+          const body = Buffer.concat(await res.toArray()).toString()
+          expect(res.statusCode).toBe(200)
+          expect(JSON.parse(body).data).toEqual({ transcript: 'xin chào', lang: 'vi', fallback: false })
+          expect(transcribeFallback).toHaveBeenCalledTimes(i)
+        }
+        expect(seen.count).toBe(1)
+      })
     })
 
     it('no Deepgram key is a fault too', async () => {

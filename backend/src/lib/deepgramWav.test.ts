@@ -1,4 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import type { AddressInfo } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { logger } from '../utils/logger.js'
 import { transcribeWavWithDeepgram } from './deepgramWav.js'
 
@@ -80,7 +83,7 @@ describe('transcribeWavWithDeepgram on an empty transcript', () => {
   })
 
   it('logs undefined fields, once, when the answer has no metadata and the audio is no PCM WAV', async () => {
-    answer({ results: { channels: [] } })
+    answer({ results: { channels: [{ alternatives: [{ transcript: '' }] }] } })
     await expect(transcribeWavWithDeepgram(Buffer.from('not a wav'), 'audio/wav', 'fr')).resolves.toBe('')
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0][1]).toEqual({
@@ -124,9 +127,82 @@ describe('transcribeWavWithDeepgram on a fault', () => {
   })
 
   it('is response for an answer it cannot read', async () => {
-    for (const body of ['<html>busy</html>', 'null', '{"results":{"channels":[{"alternatives":[{"transcript":5}]}]}}']) {
+    for (const body of ['<html>busy</html>', 'null', '{"results":{"channels":[{"alternatives":[{"transcript":5}]}]}}',
+      // A 200 that holds no transcript at all, not one with no words.
+      '{}', '{"err_code":"x"}', '{"results":{"channels":{"0":{"alternatives":[{"transcript":""}]}}}}',
+      '{"results":{"channels":[]}}', '{"results":{"channels":[{"alternatives":[]}]}}']) {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200 })))
-      await expect(ask()).rejects.toMatchObject({ code: 'response' })
+      await expect(ask(), body).rejects.toMatchObject({ code: 'response' })
     }
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  describe('a refusal whose words are slow', () => {
+    afterEach(() => { vi.useRealTimers() })
+
+    /** A 503 whose body is `body`'s to write, and whether it was let go. */
+    const refusing = () => {
+      const cancelled = vi.fn()
+      let body!: ReadableStreamDefaultController<Uint8Array>
+      vi.stubGlobal('fetch', vi.fn(async () =>
+        new Response(new ReadableStream<Uint8Array>({ start: (c) => { body = c }, cancel: cancelled }), { status: 503 })))
+      return { cancelled, write: (text: string) => body.enqueue(new TextEncoder().encode(text)), end: () => body.close() }
+    }
+    const settle = () => {
+      const seen: { error?: unknown } = {}
+      ask().catch((error: unknown) => { seen.error = error })
+      return seen
+    }
+
+    it('waits 1 s for them, then is its status all the same, with the body let go and no timer left', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { cancelled } = refusing()
+      const seen = settle()
+      await vi.advanceTimersByTimeAsync(999)
+      expect(seen.error).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(seen.error).toMatchObject({ code: '503', message: 'Deepgram HTTP 503: ' })
+      expect(cancelled).toHaveBeenCalledOnce()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('keeps words that come within it, as before', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const { cancelled, write, end } = refusing()
+      const seen = settle()
+      await vi.advanceTimersByTimeAsync(500)
+      write('no ')
+      await vi.advanceTimersByTimeAsync(400)
+      write('credit')
+      end()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen.error).toMatchObject({ code: '503', message: 'Deepgram HTTP 503: no credit' })
+      expect(cancelled).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('is its status when the call\'s own deadline ends first', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () =>
+        new Response(new ReadableStream({ start: (body) => body.error(timedOut()) }), { status: 503 })))
+      await expect(ask()).rejects.toMatchObject({ code: '503', message: 'Deepgram HTTP 503: ' })
+    })
+
+    it('leaves no connection open to a real server that stalls', async () => {
+      let closed: Promise<unknown> | undefined
+      const server = createServer((req, res) => {
+        closed = once(res, 'close')
+        req.resume()
+        res.writeHead(503)
+        res.write('no cre')
+      })
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      onTestFinished(() => { server.closeAllConnections(); server.close() })
+      const realFetch = globalThis.fetch
+      vi.stubGlobal('fetch', (_url: string, init: RequestInit) =>
+        realFetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, init))
+      await expect(ask()).rejects.toMatchObject({ code: '503' })
+      await closed
+    })
   })
 })
