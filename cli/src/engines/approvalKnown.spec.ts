@@ -884,7 +884,7 @@ describe('Claude Code: a permission at a phone\'s width', () => {
       expect(wholeCard(view)).toBe(true)
     })
 
-    // Built: an Edit was not recorded from a subagent at this width.
+    // Built: at 43 columns an Edit's kind has room (below); a narrower pane may break it as it does a command's.
     it('an Edit\'s too', () => {
       const view = read('claude', redrawn(EDIT, [' Edit file'], [' Edit     \u00b7 from the general-purpose', ' file     agent']))
       expect(view).toMatchObject({ question: 'Approve Edit file \u00b7 from the general-purpose agent: notes.txt', place: null })
@@ -905,6 +905,8 @@ describe('Claude Code: a permission at a phone\'s width', () => {
       ['a kind of dialog the lead is not known by', [' Network     \u00b7 from the general-purpose', ' request     agent']],
       ['a count beside it', [' Bash        \u00b7 from the general-purpose   1 of 2', ' command     agent']],
       ['words of another agent', [' Bash        \u00b7 for the general-purpose', ' command     agent']],
+      ['a kind in two columns with one blank between them', [' Edit \u00b7 from the general-purpose', ' file agent']],
+      ['a kind with nothing under it, its column wider', [' Fetch   \u00b7 from the general-purpose', '         agent']],
     ])('is the computer\'s, and in doubt, as no recording draws it: %s', (_, rows) => {
       const view = read('claude', headed(...rows))
       expect(view).toMatchObject({ whole: false, place: null })
@@ -939,6 +941,69 @@ describe('Claude Code: a permission at a phone\'s width', () => {
       const leads = drawn([' Bash command'])
       expect(leads).toMatchObject({ whole: false, command: expect.not.stringContaining('1234567890') })
       expect(drawn(COLUMNS)).toMatchObject({ whole: false, command: leads!.command })
+    })
+  })
+
+  // Its kind has room there, so only the agent's name breaks: the rest of it stands under the `\u00b7`.
+  describe('a heading whose agent\'s name alone breaks', () => {
+    const AGENTS_EDIT = 'permission-subagent-edit-2.1.358-43x40.txt', AGENTS_WIDE = 'permission-subagent-edit-2.1.358-100x40.txt'
+    const HEADING = [' Edit file \u00b7 from the general-purpose', '           agent']
+    const TITLE = 'Approve Edit file \u00b7 from the general-purpose agent: '
+    /** The Edit under [heading]. */
+    const edited = (heading: string[]) => read('claude', redrawn(AGENTS_EDIT, HEADING, heading))
+    /** The same of a file called `agent`, for which its question's row has room. */
+    const ofAgent = (heading: string[]) =>
+      read('claude', redrawn(AGENTS_EDIT, [...HEADING, ' notes.txt'], [...heading, ' agent']).replace('\n notes.txt?', ' agent?'))
+
+    it('an Edit\'s reads as at 100 columns, and is still in doubt', () => {
+      const told = (name: string) => {
+        const view = read('claude', own('claude', name))
+        return { question: view?.question, command: view?.command, whole: view?.whole, rows: view?.rows, place: view?.place, mark: view?.mark }
+      }
+      expect(told(AGENTS_EDIT)).toEqual(told(AGENTS_WIDE))
+      expect(told(AGENTS_EDIT)).toMatchObject({ question: `${TITLE}notes.txt`, command: 'notes.txt', place: null })
+      expect(read('claude', own('claude', AGENTS_EDIT))?.dialog).toMatch(/^Edit file \u00b7 from the general-purpose agent\n+ notes\.txt\n/)
+      expect(wholeCard(read('claude', own('claude', AGENTS_EDIT)))).toBe(true)
+    })
+
+    // Its path stands over three rows of a link, so what it reads stays the computer's, as in the lead's own.
+    it('a Read\'s says whose it is, and offers what the lead\'s does', () => {
+      const [agents, leads] = ['agent-read', 'read'].map((name) => read('claude', own('claude', `permission-long-folder-${name}-2.1.358-43x70.txt`)))
+      expect(agents).toMatchObject({ question: leads!.question.replace('Read file', 'Read file \u00b7 from the general-purpose agent'), place: null })
+      expect({ rows: agents!.rows, whole: agents!.whole, command: agents!.command }).toEqual({ rows: leads!.rows, whole: leads!.whole, command: leads!.command })
+    })
+
+    it('a name that breaks before it', () => {
+      expect(edited([' Edit file \u00b7 from the', '           general-purpose agent'])).toMatchObject({ question: `${TITLE}notes.txt`, whole: true, place: null })
+    })
+
+    it.each<[string, string[]]>([
+      ['a second row one column before', [HEADING[0], '          agent']],
+      ['a second row one column after', [HEADING[0], '            agent']],
+      ['a second row at the dialog\'s edge', [HEADING[0], ' agent']],
+      ['more after the name', [HEADING[0], '           agent now']],
+      ['more before the name', [HEADING[0], ' now       agent']],
+      ['a kind of dialog the lead is not known by', [' Edit rows \u00b7 from the general-purpose', '           agent']],
+      ['a third row', [...HEADING, '           agent']],
+      ['a name broken inside a word', [' Edit file \u00b7 from the reviews-of-every-s', '           ort agent']],
+      ['a name of two words', [' Edit file \u00b7 from the second', '           look agent']],
+      ['its last word off the pane', [' Edit file \u00b7 from the', '           general-purpose']],
+      ['two blanks after its kind', [' Edit file  \u00b7 from the general-purpose', '            agent']],
+      ['a count beside it', [' Edit file \u00b7 from the reviewer   1 of 2', '           agent']],
+    ])('stays as drawn, and the computer\'s: %s', (_, heading) => {
+      const view = edited(heading)
+      expect(view?.dialog).toContain(heading.join('\n').trim())
+      expect(view?.place).toBeNull()
+      expect(view?.question).not.toBe(`${TITLE}notes.txt`)
+      expect(free(view)).toEqual(['3. No'])
+    })
+
+    it('a file called `agent` is the file, under any heading', () => {
+      const leads = ofAgent([' Edit file'])
+      expect(leads).toMatchObject({ question: 'Approve Edit file: agent', command: 'agent', whole: true })
+      expect(leads?.place).toBeUndefined()
+      expect(ofAgent([' Edit file \u00b7 from the reviewer agent'])).toMatchObject({ question: 'Approve Edit file \u00b7 from the reviewer agent: agent', command: 'agent', place: null })
+      expect(ofAgent(HEADING)).toMatchObject({ question: `${TITLE}agent`, command: 'agent', whole: true, place: null })
     })
   })
 

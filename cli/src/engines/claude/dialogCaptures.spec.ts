@@ -237,9 +237,9 @@ describe('whose permission it is', () => {
 
   it.each(['100x30', '120x34', '60x20'].map(size => `teammate-permission-2.1.351-${size}.txt`)
     .concat(['100x30', '80x24'].map(size => `permission-teammate-2.1.357-${size}.txt`))
-    // At 43 columns its heading stands in two columns over two rows; a long name is cut; a workflow's says no `agent`.
+    // At 43 columns its heading stands over two rows, a command's in two columns; a long name is cut; a workflow's says no `agent`.
     .concat(['permission-subagent-2.1.358-43x24.txt', 'permission-subagent-long-2.1.358-43x24.txt', 'permission-subagent-long-2.1.358-100x40.txt',
-      'permission-subagent-workflow-2.1.358-100x40.txt'])
+      'permission-subagent-workflow-2.1.358-100x40.txt', 'permission-subagent-edit-2.1.358-43x40.txt', 'permission-subagent-edit-2.1.358-100x40.txt'])
     .concat(['in', 'ls', 'read'].map(name => `permission-long-folder-agent-${name}-2.1.358-43x70.txt`)))(
     'one that names who asks says no place: %s', (name) => {
       expect(placeOf(own(name))).toBeNull()
@@ -445,7 +445,7 @@ describe('the width a permission is drawn at', () => {
       expect(widthOf(`${name}-2.1.358-${width}x40.txt`)).toBe(width)
     })
 
-  it.each(['permission-subagent-width-2.1.358-100x40.txt', 'permission-subagent-width-2.1.358-43x40.txt', 'permission-teammate-2.1.357-100x30.txt', 'permission-rows-cut-2.1.357-100x12.txt', 'question-4opt-2.1.337-60x27.txt'])(
+  it.each(['permission-subagent-width-2.1.358-100x40.txt', 'permission-subagent-width-2.1.358-43x40.txt', 'permission-subagent-edit-2.1.358-43x40.txt', 'permission-teammate-2.1.357-100x30.txt', 'permission-rows-cut-2.1.357-100x12.txt', 'question-4opt-2.1.337-60x27.txt'])(
     'is not said of one not known for the lead\'s, nor of a question: %s', (name) => {
       expect(widthOf(name)).toBeUndefined()
     })
