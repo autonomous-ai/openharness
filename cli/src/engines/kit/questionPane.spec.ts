@@ -259,6 +259,8 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
     ['a header its spaces hide', second.replace('Drink', 'Side    dish')],
     ['no tab open', second.replace(OPEN, ' With ')],
     ['two tabs open', second.replace(' Drink ✔ ', '\u001b[7m Drink ✔ \u001b[0m')],
+    // A wrapped bar can hold one open tab only, whichever of its rows that is on.
+    ['two tabs open, on two rows of a wrapped bar', ask('ask-four-third-2.1.357-43x24').replace(' Morning cups ✔ ', '\u001b[7m Morning cups ✔ \u001b[0m')],
     ['a reverse that is no tab\'s', second.replace(OPEN, ' W\u001b[7mith \u001b[0m')],
     ['no Submit', second.replace('\u001b[0m  Submit', '\u001b[0m')],
     ['an `Ask` that is not bold', second.replace('\u001b[1mAsk', 'Ask')],
