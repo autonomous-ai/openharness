@@ -10,7 +10,7 @@ import { transcriptWaits } from '../lib/transcriptWaits.js'
 import { inChild } from '../testing/inChild.js'
 import { inoHandle, LARGE_INO } from '../testing/largeFileId.js'
 import { notAFile } from '../testing/notAFile.js'
-import { Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
+import { sameTranscript, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
 
 /** Each path chokidar is given to watch, its own walk up to a missing file's folder too. */
 const added = vi.hoisted(() => [] as string[])
@@ -594,6 +594,15 @@ describe('Watcher, a file named another way (#6088)', () => {
   }
   const quiet = () => vi.spyOn(console, 'log').mockImplementation(() => {})
   const said = (log: ReturnType<typeof quiet>, start: string) => log.mock.calls.filter(([line]) => String(line).startsWith(start))
+
+  it('takes the same text for one file with no look, even one not there, and two that cannot be resolved for none', async () => {
+    looks.mockClear()
+    const [here, there] = [join(tmpdir(), 'nowhere', 'session.jsonl'), join(tmpdir(), 'nowhere', 'other.jsonl')]
+    expect(await sameTranscript(here, here)).toBe(true)
+    expect(looks).not.toHaveBeenCalled()
+    expect(await sameTranscript(here, there)).toBe(false)
+    expect(looks.mock.calls.map(([path]) => path)).toEqual([here, there])
+  })
 
   it.for(ways)('holds the tail of a file named %s where delivery stopped, and tails it so', async ([, way], ctx) => {
     const { tailedAs, named, watcher, lines, history } = await spelled(way, ctx)

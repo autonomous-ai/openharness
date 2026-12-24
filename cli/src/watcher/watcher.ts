@@ -7,7 +7,7 @@ import type { BigIntStats } from 'fs'
 import type { FileHandle } from 'fs/promises'
 import { basename, dirname } from 'path'
 import type { LiveStamp } from '../engines/worker/liveProtocol.js'
-import { openTranscript, TranscriptRefused, transcriptStat } from '../engines/kit/transcriptOpen.js'
+import { openTranscript, TranscriptRefused, transcriptRealpath, transcriptStat } from '../engines/kit/transcriptOpen.js'
 import type { AgentEngine } from '../engines/types.js'
 import { errorKind } from '../lib/log.js'
 import { guardTranscripts, pathToWatch } from '../lib/pathToWatch.js'
@@ -84,6 +84,26 @@ export const HISTORY_MAX_BYTES = 32 * 1024 * 1024
  *  (`TailHold.expired`) and must keep the normalizer delivery went back to. */
 export const HOLD_TIMEOUT_MS = 30_000
 
+/** The most one real-path look may take: a drive that does not answer (a mapped network drive, a stale NFS mount) names no
+ *  file past it, and the two spellings are then another file each, as two texts were before #6088. */
+export const SAME_TRANSCRIPT_MS = 2_000
+
+/** Whether [a] and [b] name one transcript: the same text, with no look at the disk; else the same real path, both looked
+ *  up now (a link, a junction, `/private`, a Windows short name, other letters). Codex names a resumed rollout by its real
+ *  path, through an account's `sessions` link, while its restart follows the account's spelling (#6088). Asked only as a
+ *  tail starts or an attach comes, never per line. One that cannot be resolved (missing, refused, past the bound) is no
+ *  other file's: two different files are never taken for one. */
+export async function sameTranscript(a: string, b: string): Promise<boolean> {
+  if (a === b) return true
+  const real = (path: string): Promise<string | null> => new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), SAME_TRANSCRIPT_MS)
+    timer.unref()
+    void transcriptRealpath(path).then(resolve, () => resolve(null)).finally(() => clearTimeout(timer))
+  })
+  const [first, second] = await Promise.all([real(a), real(b)])
+  return first !== null && first === second
+}
+
 interface FileState extends WatchedSession {
   /** Given the ids of a bigint stat: a Number one rounds NTFS's file ids above 2^53. */
   stamp?: (device: bigint, inode: bigint, first: Buffer, last: Buffer) => LiveStamp
@@ -114,6 +134,9 @@ interface FileState extends WatchedSession {
   /** A read of it was refused: what watched it may have ended with that (lib/pathToWatch.ts). A Cursor tail is gone by then
    *  (engines/others/streams.ts). */
   unwatched: boolean
+  /** The spelling its session's last attach named it by, which may be another than the one it is read by (#6088): known
+   *  with no look again, and what it tells names it so, as the session's row does. */
+  named: string
 }
 
 const DEBOUNCE_MS = 40
@@ -159,8 +182,11 @@ export class Watcher extends EventEmitter {
    *  rather than lost between the two. False when what is there is not a regular file, which is said as at a read: a
    *  tail started there would deliver as new all it holds once it is one, so none is. */
   async addSession(session: WatchedSession, opts: { fromStart?: boolean; fromOffset?: number; cursorLines?: readonly string[]; stamp?: FileState['stamp']; validate?: () => Promise<void>; current?: () => boolean; deliveryAllowed?: (size?: number) => boolean } = {}): Promise<void | false> {
-    const oldPath = this.bySession.get(session.sessionId)
-    if (oldPath && oldPath !== session.transcriptPath) await this.removeSession(session.sessionId)
+    const oldPath = this.bySession.get(session.sessionId), old = oldPath === undefined ? undefined : this.files.get(oldPath)
+    // The session's own file under another spelling keeps its tail, taken over below as for the same text (#6088).
+    const kept = oldPath !== undefined && old !== undefined && (oldPath === session.transcriptPath
+      || old.named === session.transcriptPath || await this.namedAnotherWay(session.sessionId, oldPath, old, session.transcriptPath))
+    if (oldPath && !kept) await this.removeSession(session.sessionId)
 
     let offset = 0
     let cursorLines: string[] = []
@@ -182,12 +208,14 @@ export class Watcher extends EventEmitter {
       this.emit('refused', { sessionId: session.sessionId, engine: session.engine, transcriptPath: session.transcriptPath } satisfies RefusedEvent)
       return false
     }
-    const existing = this.files.get(session.transcriptPath)
+    const tailedAs = kept && this.files.get(oldPath) === old ? oldPath : session.transcriptPath
+    const existing = this.files.get(tailedAs)
     if (existing) {
       this.rewatch(existing)
       existing.engine = session.engine
       existing.sessionId = session.sessionId
-      this.bySession.set(session.sessionId, session.transcriptPath)
+      existing.named = session.transcriptPath
+      this.bySession.set(session.sessionId, tailedAs)
       return
     }
     // Two rounds of "the CLI accepted it but the adapter never saw the line" were spent guessing whether
@@ -216,6 +244,7 @@ export class Watcher extends EventEmitter {
       cursorLines,
       watchedAs,
       unwatched: false,
+      named: session.transcriptPath,
     }
     this.files.set(session.transcriptPath, state)
     this.bySession.set(session.sessionId, session.transcriptPath)
@@ -240,10 +269,15 @@ export class Watcher extends EventEmitter {
    * normalizer being replaced nor read twice. Every hold must be released. One held past `timeoutMs`
    * lets go on its own and says so (`expired`), so a stream is never frozen for good; the attach that
    * held it must then keep the normalizer delivery resumed into, which has seen every line since.
+   *
+   * The tailed file named another way is held too (#6088): a hook that spells it otherwise than the restart did would
+   * otherwise fold, as history, a turn the tail had not delivered yet.
    */
   async hold(sessionId: string, transcriptPath: string, timeoutMs = HOLD_TIMEOUT_MS): Promise<TailHold | null> {
-    const state = this.bySession.get(sessionId) === transcriptPath ? this.files.get(transcriptPath) : undefined
-    if (!state) return null
+    const at = this.bySession.get(sessionId), state = at === undefined ? undefined : this.files.get(at)
+    if (at === undefined || !state || (at !== transcriptPath && state.named !== transcriptPath
+      && !await this.namedAnotherWay(sessionId, at, state, transcriptPath))) return null
+    state.named = transcriptPath
     if (!state.holds.size) state.unheld = new Promise((resolve) => { state.settleUnheld = resolve })
     if (state.debounce) { clearTimeout(state.debounce); state.debounce = null }
     const moves = state.moves
@@ -264,7 +298,7 @@ export class Watcher extends EventEmitter {
       state.settleUnheld?.()
       state.unheld = null
       state.settleUnheld = null
-      if (this.files.get(transcriptPath) === state) this.schedule(transcriptPath)
+      if (this.files.get(at) === state) this.schedule(at)
     }
     // Counted from the request: an attach that never lets go is hung however long its read took.
     const timer = setTimeout(() => {
@@ -284,9 +318,19 @@ export class Watcher extends EventEmitter {
     return hold
   }
 
-  /** Whether `transcriptPath` is the file being tailed for the session. */
+  /** Whether `transcriptPath` is the file being tailed for the session: by its own spelling, or the one its last attach
+   *  proved. No look at the disk. */
   tails(sessionId: string, transcriptPath: string): boolean {
-    return this.bySession.get(sessionId) === transcriptPath && this.files.has(transcriptPath)
+    const at = this.bySession.get(sessionId), state = at === undefined ? undefined : this.files.get(at)
+    return !!state && (at === transcriptPath || state.named === transcriptPath)
+  }
+
+  /** Whether [path] names the file the session's tail [state] reads at [at], looked up on the disk, the tail still the
+   *  session's once it has: said once a spelling, as the tail is taken over. */
+  private async namedAnotherWay(sessionId: string, at: string, state: FileState, path: string): Promise<boolean> {
+    if (!await sameTranscript(at, path) || this.bySession.get(sessionId) !== at || this.files.get(at) !== state) return false
+    console.log(`[watcher] ${state.engine} ${sessionId.slice(0, 8)} named another way · took over its tail`)
+    return true
   }
 
   /** Move a byte-tailed session's read cursor to a known length after the file was rewritten in place
@@ -417,7 +461,7 @@ export class Watcher extends EventEmitter {
         // attached again, which reads what it needs from that end (lib/attachTranscript.ts).
         state.offset = size
         state.historicalUntil = 0
-        this.emit('rewritten', { sessionId: state.sessionId, engine: state.engine, transcriptPath: filePath } satisfies RewrittenEvent)
+        this.emit('rewritten', { sessionId: state.sessionId, engine: state.engine, transcriptPath: state.named } satisfies RewrittenEvent)
         return
       }
       // The file shrank: rewritten in place (or recreated). Whatever it holds now is read from byte 0,
@@ -500,7 +544,7 @@ export class Watcher extends EventEmitter {
     if (!(err instanceof TranscriptRefused)) return false
     state.unwatched = true
     if (this.files.get(filePath) === state && state.deliveryAllowed?.() !== false) {
-      this.emit('refused', { sessionId: state.sessionId, engine: state.engine, transcriptPath: filePath } satisfies RefusedEvent)
+      this.emit('refused', { sessionId: state.sessionId, engine: state.engine, transcriptPath: state.named } satisfies RefusedEvent)
     }
     return true
   }
