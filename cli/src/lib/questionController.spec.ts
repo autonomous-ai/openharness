@@ -1942,6 +1942,15 @@ describe('an approval is one asking', () => {
     t.watcher.stopAll()
   })
 
+  // After an update every client comes back in the same few seconds.
+  it('a device that joins at each of those reads does not make it wait longer', async () => {
+    const t = watching()
+    t.state.asking = undefined
+    for (let read = 0; read < 4; read++) { await t.polls(); t.watcher.reset() }
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
   it('answered in the terminal while it waited for its transcript, the wait its hook said still ends', async () => {
     const t = watching()
     t.state.asking = undefined
