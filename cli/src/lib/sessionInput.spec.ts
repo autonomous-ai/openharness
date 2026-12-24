@@ -3719,7 +3719,7 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       const keys: string[] = [], onError = vi.fn()
       let alive = true
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-        getSession: () => session('codex'), validateRuntime: async () => alive, inject: async () => true,
+        getSession: () => session('codex'), validateRuntime: async () => true, terminalGone: async () => !alive, inject: async () => true,
         sendKey: async (_id, key) => { keys.push(key); alive = false; return true },
         capture: async () => alive ? screen('working-command') : null, onError })
       expect(await controller.cancelConfirmed('s1')).toBe(true)
@@ -3727,10 +3727,32 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(onError).not.toHaveBeenCalled()
     })
 
-    it('takes a Codex whose screen can\'t be read after its key, still running, as not known to have stopped', async () => {
+    // A probe of the terminal that can't answer, as on a busy computer, says nothing of the engine: its Stop is not known
+    // to have stopped anything, and nothing settles. Nor does a terminal known gone only once the Stop's hold is over.
+    it.each([
+      ['still running', async () => false],
+      ['its terminal not known gone, the probe never answering', () => new Promise<boolean>(() => {})],
+      ['its terminal known gone only after the Stop\'s hold', () => new Promise<boolean>((done) => setTimeout(() => done(true), 6_000))],
+    ])('takes a Codex whose screen can\'t be read after its key, %s, as not known to have stopped', async (_why, terminalGone) => {
+      vi.useFakeTimers()
+      try {
+        const keys: string[] = [], onError = vi.fn()
+        const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+          // Its probe as on a busy computer once the key is in: not alive, which is not gone.
+          getSession: () => session('codex'), validateRuntime: async () => keys.length === 0, terminalGone, inject: async () => true,
+          sendKey: async (_id, key) => { keys.push(key); return true },
+          capture: async () => keys.length === 0 ? screen('working-command') : null, onError })
+        const stopped = controller.cancel('s1')
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(await stopped).toBe(false)
+        expect(keys).toEqual(['Escape'])
+      } finally { vi.useRealTimers() }
+    })
+
+    it('tells the person a Codex whose screen can\'t be read after its key, still running, didn\'t stop', async () => {
       const keys: string[] = [], onError = vi.fn()
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
-        getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true,
+        getSession: () => session('codex'), validateRuntime: async () => true, terminalGone: async () => false, inject: async () => true,
         sendKey: async (_id, key) => { keys.push(key); return true },
         capture: async () => keys.length === 0 ? screen('working-command') : null, onError })
       expect(await controller.cancel('s1')).toBe(false)

@@ -65,6 +65,7 @@ function deps(over: Partial<InputDeps> = {}) {
     terminal: {
       captureTerminal: vi.fn(async () => pane),
       validateTerminal: vi.fn(async () => true),
+      terminalGone: async () => false,
       submitTerminalAction: vi.fn(async (id: string, text: string) => { calls.push(`submit ${id} ${text}`); return ok }),
       keyTerminalAction: vi.fn(async (id: string, key: string) => { calls.push(`key ${id} ${key}`); return ok }),
       pinTerminalControl: vi.fn(() => () => { calls.push('unpin') }),

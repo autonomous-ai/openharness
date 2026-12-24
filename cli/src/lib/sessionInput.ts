@@ -400,6 +400,9 @@ export interface SessionInputDeps {
   onDelivery?: (event: SessionInputDelivery) => void
   getSession: (sessionId: string) => RegisteredSession | undefined
   validateRuntime: (session: RegisteredSession) => Promise<boolean>
+  /** Whether the session's terminal is known to be gone (core/terminals/control.ts `terminalGone`): a probe that could not
+   *  answer says no. Absent, none is known gone. */
+  terminalGone?: (session: RegisteredSession) => Promise<boolean>
   /** Boolean is retained for direct controller tests and legacy embedders. Production returns dispatch evidence. A
    *  [delivery] that is not Agent Messages' is typed only into an empty box, else refused, nothing written ([BOX_NOT_EMPTY]);
    *  a person's message into the box as it stands. */
@@ -1805,13 +1808,14 @@ export class SessionInputController {
   /** The screen once it shows the turn ended, read for [STOP_SHOWN_MS] after the key; still going on, the person is told
    *  the engine didn't stop, and nothing is settled. Read past [released], when the held messages go on, a turn going on
    *  may be theirs: nothing is known then, and nothing said or settled. Null when the engine ended after the key, before
-   *  its screen could say so: the Stop ended it, as its end after the person's Stop is no stop of its own (#6135). */
+   *  its screen could say so: the Stop ended it, as its end after the person's Stop is no stop of its own (#6135). Only a
+   *  terminal known gone, and known so before [released], says that: a probe that times out on a busy computer is no end. */
   private async stopShown(session: RegisteredSession, stop: StopPolicy, released: number): Promise<ScreenReading | null> {
     const deadline = this.now() + STOP_SHOWN_MS
     for (;;) {
       const screen = await this.stopRead(session, deadline)
       if (screen && !stopGoesOn(stop, screen)) return screen
-      if (!screen && !await this.deps.validateRuntime(session)) return null
+      if (!screen && await this.by(released, this.deps.terminalGone?.(session) ?? Promise.resolve(null))) return null
       if (!screen || this.now() >= deadline) throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true)
       await this.pause(STOP_REDRAW_MS)
     }
