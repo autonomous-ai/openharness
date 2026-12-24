@@ -185,8 +185,14 @@ export function askBar(rows: string[], at: number): AskBar | null {
   const tabs: string[] = []
   let open = 0
   for (let i = rule + 1; i < at; i++) {
-    const row = i === rule + 1 ? barTabs(first, 6) : barTabs(drawnRow(rows[i], sgr), 2)
-    if (!row) break
+    const drawn = i === rule + 1 ? first : drawnRow(rows[i], sgr)
+    const row = barTabs(drawn, i === rule + 1 ? 6 : 2)
+    if (!row) {
+      // Under the bar stands a blank row, or words from the dialog's margin on. Any other row is more of the bar, and the
+      // tab before it, whose header may be `Submit`, isn't its last.
+      if (drawn.text.trim() && (drawn.text.startsWith('   ') || drawn.inverse.includes('*'))) return null
+      break
+    }
     if (row.open >= 0) {
       if (open) return null
       open = tabs.length + row.open + 1
