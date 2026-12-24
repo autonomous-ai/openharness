@@ -2719,6 +2719,32 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     t.watcher.stopAll()
   })
 
+  it.each(AGENTS.flatMap(([what, pane]) => [[what, 1, pane], [what, 2, pane]] as const))('answered as a turn ends and still drawn as the lead\'s next starts, it is not told anew: %s, starts in one batch: %i', async (_what, starts, pane) => {
+    const state: State = { pane, asking: FIRST, call: 'toolu_2', keyed: () => { state.pane = '' } }
+    const t = daemon(state)
+    await t.polls(2)
+    expect(await t.answer(t.ids()[0])).toEqual({ ok: true })
+    Object.assign(state, { pane, asking: NEXT, call: undefined })
+    for (let start = 0; start < starts; start++) t.nextTurn()
+    await t.polls(3)
+    expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it.each(AGENTS)('answered in the terminal as the lead\'s next turn starts, and gone by the next read, it is not told: %s', async (_what, pane) => {
+    const state: State = { pane: '', asking: FIRST }
+    const t = daemon(state)
+    await t.polls()
+    Object.assign(state, { pane, asking: NEXT })
+    t.nextTurn()
+    await vi.advanceTimersByTimeAsync(0)
+    state.pane = ''
+    await t.polls(3)
+    expect(t.ids()).toEqual([])
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    t.watcher.stopAll()
+  })
+
   it.each(AGENTS)('answered as a turn ends and still drawn as the lead\'s next opens a call, it rings once more, then closes: %s', async (_what, pane) => {
     const state: State = { pane, asking: FIRST, call: 'toolu_2', keyed: () => { state.pane = '' } }
     const t = daemon(state)
