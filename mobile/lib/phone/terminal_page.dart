@@ -1381,7 +1381,7 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// How tall [_sentLine]'s words stand over the mic, which take the lines they need.
   double get _sentLineHeight {
-    final said = _sentLine;
+    final said = _sentLine();
     if (said == null) return 0;
     final painter = TextPainter(
       text: TextSpan(
@@ -1428,7 +1428,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (said != null && !_firstTaskStands) {
       return _StatusLine(text: said.text, color: said.color);
     }
-    if (_sentLine case final said?) {
+    if (_sentLine() case final said?) {
       return _StatusLine(
         text: said.text,
         color: said.error ? tty.red : tty.faint,
@@ -2312,24 +2312,27 @@ class _TerminalPageState extends State<TerminalPage>
   /// Where Chat begins, under the title, which floats over the page's top as it does over a terminal.
   static const _chatTop = 72.0;
 
-  /// What is said of the messages sent to this agent (#6057). Chat shows itself which ones wait (#6149).
-  SentLine? get _sentLine => widget.notifier.sentMessages.line(
-    widget.machineId,
-    widget.agentId,
-    inChat: _showsChat,
-  );
+  /// What is said of the messages sent to this agent (#6057). [chat], the one in sight, shows itself which ones wait
+  /// (#6149), once it has its lines.
+  SentLine? _sentLine([ChatConversation? chat]) =>
+      widget.notifier.sentMessages.line(
+        widget.machineId,
+        widget.agentId,
+        inChat: chat?.load == ChatLoad.loaded,
+      );
 
-  /// Chat with [_sentLine] at its foot, over the composer: the words take the lines they need up to the title, and past
-  /// that they scroll from their end, which says what to do. So Send stays over the keyboard on a small phone.
+  /// [view] with [_sentLine] at its foot, over the composer: the words take the lines they need up to the title, and past
+  /// that they scroll from their end, which says what to do. So Send stays over the keyboard on a small phone. [view] is
+  /// [chat], or stands in its place.
   ///
   /// Another account's chat answers each message itself, so there it is what [_flash] says. One's own keeps the words in
   /// its composer, and flashes nothing over them.
-  Widget _overSentLine(Widget chat) => LayoutBuilder(
+  Widget _overSentLine(Widget view, [ChatConversation? chat]) => LayoutBuilder(
     builder: (context, room) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: Listener(onPointerDown: (_) => _acts++, child: chat),
+          child: Listener(onPointerDown: (_) => _acts++, child: view),
         ),
         ConstrainedBox(
           constraints: BoxConstraints(
@@ -2342,10 +2345,11 @@ class _TerminalPageState extends State<TerminalPage>
               listenable: Listenable.merge([
                 widget.notifier.sentMessages,
                 _barMessage,
+                chat,
               ]),
               builder: (context, _) => switch (_shared
                   ? _barMessage.value
-                  : _sentLine) {
+                  : _sentLine(chat)) {
                 null => const SizedBox.shrink(),
                 (:final text, :final error) => ChatFlash(text, error: error),
               },
@@ -4132,35 +4136,36 @@ class _TerminalPageState extends State<TerminalPage>
                                   if (chat != null &&
                                       (signedOut || firstRunSession != null))
                                     Positioned.fill(
-                                      child: _overSentLine(
-                                        ListenableBuilder(
-                                          listenable:
-                                              firstRunSession?.outputTicks ??
-                                              chat,
-                                          builder: (context, _) {
-                                            if (!signInNow()) {
-                                              return ownChat(chat);
-                                            }
-                                            return EngineSignInPanel(
-                                              notifier: widget.notifier,
-                                              machineId: widget.machineId,
-                                              agentId: widget.agentId,
-                                              engine: agent?.engine ?? 'claude',
-                                              folder: agent?.project?.cwd,
-                                              setup: signedInNow(),
-                                              checking: checkingNow(),
-                                              engineName:
-                                                  agent?.engine == 'codex'
-                                                  ? 'Codex'
-                                                  : 'Claude Code',
-                                              machineName:
-                                                  machine
-                                                      ?.machine
-                                                      .displayName ??
-                                                  'this computer',
-                                            );
-                                          },
-                                        ),
+                                      child: ListenableBuilder(
+                                        listenable:
+                                            firstRunSession?.outputTicks ??
+                                            chat,
+                                        builder: (context, _) => signInNow()
+                                            ? _overSentLine(
+                                                EngineSignInPanel(
+                                                  notifier: widget.notifier,
+                                                  machineId: widget.machineId,
+                                                  agentId: widget.agentId,
+                                                  engine:
+                                                      agent?.engine ?? 'claude',
+                                                  folder: agent?.project?.cwd,
+                                                  setup: signedInNow(),
+                                                  checking: checkingNow(),
+                                                  engineName:
+                                                      agent?.engine == 'codex'
+                                                      ? 'Codex'
+                                                      : 'Claude Code',
+                                                  machineName:
+                                                      machine
+                                                          ?.machine
+                                                          .displayName ??
+                                                      'this computer',
+                                                ),
+                                              )
+                                            : _overSentLine(
+                                                ownChat(chat),
+                                                chat,
+                                              ),
                                       ),
                                     )
                                   else if (chat != null && shared)
@@ -4181,7 +4186,7 @@ class _TerminalPageState extends State<TerminalPage>
                                     )
                                   else if (chat != null)
                                     Positioned.fill(
-                                      child: _overSentLine(ownChat(chat)),
+                                      child: _overSentLine(ownChat(chat), chat),
                                     )
                                   else if (sharedChatCover != null)
                                     Positioned.fill(
@@ -4279,7 +4284,10 @@ class _TerminalPageState extends State<TerminalPage>
                                   onTyped: () => _acts++,
                                   enabled: !blocked,
                                   // The words over it need the room ([_overSentLine]).
-                                  maxLines: _keyboardUp && _sentLine != null
+                                  maxLines:
+                                      _keyboardUp &&
+                                          _sentLine(blocked ? null : chat) !=
+                                              null
                                       ? 2
                                       : 6,
                                   // A terminal another app holds is taken back by the send
