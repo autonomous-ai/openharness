@@ -19,7 +19,8 @@ import '../voice_fakes.dart';
 /// How often a computer says an agent works (`TURN_HEARTBEAT_MS`, cli/src/core/turns/heartbeats.ts).
 const _beat = Duration(seconds: 5);
 
-/// Past the app's own watchdog (`turnActivityTimeout`), which ends a turn nothing is heard of.
+/// Past the app's own watchdog (`turnActivityTimeout`), after which its lists no longer say an agent nothing is heard of
+/// works.
 const _pastWatchdog = Duration(seconds: 13);
 
 final _stop = find.byTooltip('Stop');
@@ -151,24 +152,21 @@ class _Phone {
     await frames(tester);
   }
 
-  /// At work: the words ([timed], or none of the turn's time), the dots and Stop, all three or none.
-  void works({required bool timed}) {
+  /// At work: the words ([timed], or none of the turn's time), the dots and Stop, all three or none. The lists say so too
+  /// when [listed].
+  void works({required bool timed, bool listed = true}) {
     expect(find.text('Working…'), timed ? findsNothing : findsOneWidget);
     expect(_timed, timed ? findsOneWidget : findsNothing);
     expect(find.byType(TypingDots), findsOneWidget);
     expect(_stop, findsOneWidget);
-    expect(app.agentIsProcessing('m', 'a'), isTrue, reason: 'as the list says');
+    expect(app.agentIsProcessing('m', 'a'), listed, reason: 'the lists');
   }
 
   void rests() {
     expect(find.textContaining('Working…'), findsNothing);
     expect(find.byType(TypingDots), findsNothing);
     expect(_stop, findsNothing);
-    expect(
-      app.agentIsProcessing('m', 'a'),
-      isFalse,
-      reason: 'as the list says',
-    );
+    expect(app.agentIsProcessing('m', 'a'), isFalse, reason: 'the lists');
   }
 
   Future<void> close() async {
@@ -179,7 +177,7 @@ class _Phone {
   }
 }
 
-/// The chat says the agent works exactly while the app does (#6134).
+/// The chat says the agent works from the start of a turn it heard to its end, and else while the app does (#6134).
 void main() {
   setUp(() => chatViewStore.storageForTest = MemoryKeyValueStore());
   tearDown(() => chatViewStore.setChatByDefault(false));
@@ -259,7 +257,8 @@ void main() {
     final phone = _Phone(tester);
     await phone.open();
     await phone.starts();
-    phone.works(timed: true);
+    await tester.pump(_pastWatchdog);
+    phone.works(timed: true, listed: false);
 
     await phone.drops();
     phone.rests();
@@ -325,9 +324,11 @@ void main() {
       final phone = _Phone(tester);
       await phone.open();
       await phone.starts();
-      phone.works(timed: true);
+      await tester.pump(_pastWatchdog);
+      phone.works(timed: true, listed: false);
 
       await away(phone);
+      phone.rests();
       await phone.beats();
       phone.works(timed: false);
       await phone.ends();
@@ -380,19 +381,28 @@ void main() {
   );
 
   testWidgets(
-    'a wait on the person past the watchdog: neither, then the turn goes on with its time',
+    'a question that waits past the watchdog: its turn goes on, with its time and Stop',
     (tester) async {
       final phone = _Phone(tester);
       await phone.open();
       await phone.starts();
-      await phone.ends();
-      await phone.starts();
       // Working is withheld while the person is asked (cli turnHooks.ts `withheld`): no heartbeat.
       await phone.reads('unknown');
+      await phone.hear('commander_question', {
+        'requestId': 'q1',
+        'questions': [
+          {
+            'key': 'k',
+            'q': 'Which changelog?',
+            'options': ['The app', 'The CLI'],
+          },
+        ],
+      });
       await tester.pump(_pastWatchdog);
-      phone.rests();
-      expect(_worked, findsNothing, reason: 'that was the turn before');
+      phone.works(timed: true, listed: false);
 
+      await phone.hear('commander_question_close', {'requestId': 'q1'});
+      phone.works(timed: true, listed: false);
       await phone.beats();
       phone.works(timed: true);
       await phone.ends();
@@ -402,29 +412,25 @@ void main() {
     },
   );
 
-  testWidgets('a computer that sends no heartbeat, or one with no activity', (
-    tester,
-  ) async {
-    final phone = _Phone(tester);
-    await phone.open();
-    await phone.starts();
-    phone.works(timed: true);
-    await tester.pump(_beat);
-    phone.works(timed: true);
-    await phone.ends();
-    phone.rests();
-    expect(_worked, findsOneWidget);
+  testWidgets(
+    'a turn heard begin, then no heartbeat for longer than the watchdog: at work to its end',
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      // A long quiet tool of an engine whose screen can't say it works (OpenCode, Cursor): the heartbeats stop once the
+      // last evidence is 30 s old (`WORK_EVIDENCE_MS`, cli/src/lib/turnActivity.ts).
+      await phone.beats(6);
+      await phone.reads('unknown');
+      await tester.pump(const Duration(minutes: 5));
+      phone.works(timed: true, listed: false);
 
-    await phone.starts();
-    for (var i = 0; i < 4; i++) {
-      await tester.pump(_beat);
-      await phone.hear('turn_heartbeat');
-    }
-    phone.works(timed: true);
-    await phone.ends();
-    phone.rests();
-    await phone.close();
-  });
+      await phone.ends();
+      phone.rests();
+      expect(_worked, findsOneWidget);
+      await phone.close();
+    },
+  );
 
   testWidgets('an agent with no session yet', (tester) async {
     final phone = _Phone(tester, sessionId: null);
