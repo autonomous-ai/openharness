@@ -27,9 +27,9 @@ function paragraphsEnd(lines: readonly string[], composer: number): number | nul
   return footer.length <= 3 && footer.every(drawn) && lines.slice(composer + 1, last).every((line) => !line.trim() || drawn(line)) ? last : null
 }
 
-/** The composer as drawn: its first row's index, the index past its last, and whether 0.174+'s rule is above it; null with
- *  none on screen. */
-function composerBox(lines: string[], raw: string[]): { composer: number; end: number; ruled: boolean } | null {
+/** The composer as drawn: its first row's index, the index past its last, whether 0.174+'s rule is above it and whether it
+ *  is shaded; null with none on screen. */
+function composerBox(lines: string[], raw: string[]): { composer: number; end: number; ruled: boolean; shaded: boolean } | null {
   const composer = lines.findLastIndex((line) => CODEX_COMPOSER.test(line) && !CODEX_PICKER_ROW.test(line))
   // Bold, on a row of its own under a blank one or Codex's rule: not a line of the conversation, nor a disabled composer.
   const ruled = RULE.test(lines[composer - 1] ?? '')
@@ -49,19 +49,24 @@ function composerBox(lines: string[], raw: string[]): { composer: number; end: n
     if (paragraphs === null) return null
     end = paragraphs
   }
-  return { composer, end, ruled }
+  return { composer, end, ruled, shaded: !!shade }
 }
 
-/** The rows of the composer, its `›` off the first, as many as it shows; null with none on screen. */
-export function composerRows(capture: string): string[] | null {
+/**
+ * The rows of the composer, its `›` off the first, as many as it shows, and the screen's rows under them where nothing drawn
+ * ends it: no rule under it, no shade, no footer alone under its paragraphs. Ended at its first blank row over a numbered
+ * list, or its rule off screen, it may go on there; Codex's footer, which shows the thread's title from 0.175, is never among
+ * them, as those draw a rule or a shade (#6110). Null with none on screen.
+ */
+export function composerRows(capture: string): { rows: string[]; under: string[] } | null {
   const { lines, raw } = screenLines(capture)
   const box = composerBox(lines, raw)
   if (!box) return null
-  const { composer, ruled } = box
+  const { composer, ruled, shaded } = box
   // A draft in paragraphs goes on past its first blank row: to the rule under it, or with none to the footer.
-  const under = ruled ? lines.findIndex((line, index) => index > composer && RULE.test(line)) : paragraphsEnd(lines, composer) ?? -1
-  const end = Math.max(box.end, under)
-  return [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, end)]
+  const drawn = ruled ? lines.findIndex((line, index) => index > composer && RULE.test(line)) : paragraphsEnd(lines, composer) ?? -1
+  const end = Math.max(box.end, drawn)
+  return { rows: [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, end)], under: drawn < 0 && !shaded ? lines.slice(end) : [] }
 }
 
 export function composerState(capture: string): ComposerState {
