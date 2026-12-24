@@ -3018,10 +3018,10 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
       questionControlFor: () => ({ apply }), heldRequestId: (id, view) => watcher.heldRequestId(id, view),
       onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
-    // Its last row, a No: the only one the network request takes from afar.
-    const answer = (requestId: string) => {
+    // Its last row, a No, unless [label] says another: the only one the network request takes from afar.
+    const answer = (requestId: string, label?: string) => {
       const { question, rows } = inspect(state.pane).question as QuestionView
-      return controller.answer({ sessionId: 'session', requestId, answers: { [question]: rows.at(-1)!.label } })
+      return controller.answer({ sessionId: 'session', requestId, answers: { [question]: label ?? rows.at(-1)!.label } })
     }
     const nextTurn = () => { watcher.linger('session', 'turn'); watcher.start('session'); watcher.noteTurnStart('session') }
     watcher.start('session')
@@ -3100,6 +3100,49 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     const { told, toldAgain, again } = await overRestart(LEAD)
     expect(toldAgain).toBe(told)
     again.watcher.stopAll()
+  })
+
+  // Claude Code writes how many requests wait on the heading of a dialog already open too (2.1.358).
+  describe('the count of what waits (#6172)', () => {
+    const LEADS = screen('permission-count-2.1.358-43x40'), FIRST_OF_TWO = screen('permission-subagent-count-first-2.1.358-100x40')
+    /** [pane] with [count] in place of its own, or none. */
+    const counted = (pane: string, count: string) =>
+      pane.replace(/ {2,}((?:\u001b\[[0-9;]*m)*)1 of 2/, (drawn, sgr: string) => count === 'none' ? sgr : drawn.slice(0, -6) + count)
+    const WHOSE = [['the lead\'s own', LEADS], ['a subagent\'s', FIRST_OF_TWO]]
+
+    it.each(WHOSE)('comes to an open dialog and grows: one alert, and the first card\'s Yes goes in: %s', async (_whose, pane) => {
+      const state: State = { pane: counted(pane, 'none'), asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      state.pane = pane
+      await t.polls(2)
+      state.pane = counted(pane, '1 of 3')
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(1)
+      expect(await t.answer(t.ids()[0], 'Yes')).toEqual({ ok: true })
+      expect(t.apply).toHaveBeenCalledOnce()
+      t.watcher.stopAll()
+    })
+
+    it('the next of two alike is told', async () => {
+      const state: State = { pane: FIRST_OF_TWO, asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      state.pane = screen('permission-subagent-count-second-2.1.358-100x40')
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      t.watcher.stopAll()
+    })
+
+    it('the lead\'s own keeps its id over a restart, a count on it since', async () => {
+      const before = daemon({ pane: counted(LEADS, 'none'), asking: FIRST, call: 'toolu_2' })
+      await before.polls(2)
+      before.watcher.stopAll()
+      const again = daemon({ pane: LEADS, asking: FIRST, call: 'toolu_2' })
+      await again.polls(2)
+      expect(again.ids()).toEqual(before.ids())
+      again.watcher.stopAll()
+    })
   })
 
   it.each([...AGENTS, ['the lead\'s own, taller than its pane', TALL]])('gets a new id over a restart, and the old one types nothing: %s', async (_what, pane) => {

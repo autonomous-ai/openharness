@@ -564,6 +564,20 @@ asks into the heading, ` · from the <name> agent`, but for 2.1.209's network re
 | permission-ready-plan-2.1.209-60x40.txt | the same on 2.1.209: the question, under a frame of its own, wraps at 60 columns |
 | sandbox-strip-2.1.358-100x40.txt | the sandbox refused a host: `Allow example.com in the sandbox?` in a strip over the ready prompt, no dialog |
 
+## How many requests wait, on a permission's heading (#6172)
+
+Real captures of Claude Code 2.1.358 in a container with no network, a throwaway home and a stand-in Messages API. Format:
+`tmux capture-pane -e -p`, the `first` and `second` ones with no colours. Nothing was edited; the work folder is a throwaway
+one under `/tmp`. While more than one waits the heading's row ends in `1 of 2`, a cell short of the frame, also on a dialog
+already open; the next one drawn says `2 of 2`. It is left out where fewer than two blanks would part it from the heading (54
+columns for a subagent's, 21 for the lead's), and where the heading stands in two columns.
+
+| File | Shows |
+|---|---|
+| permission-count-2.1.358-43x40.txt | the lead's own command, `1 of 2`: a background subagent's came while it was open |
+| permission-subagent-count-{first,second}-2.1.358-100x40.txt | two background subagents' dialogs for one command, `1 of 2`, then `2 of 2` |
+| permission-subagent-count-three-2.1.358-60x40.txt | the first of three subagents', `1 of 3` |
+
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 
 Real captures of Claude Code 2.1.358 (linux-arm64, from its npm package) in a container with no network: a throwaway

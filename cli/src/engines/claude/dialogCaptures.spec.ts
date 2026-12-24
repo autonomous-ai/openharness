@@ -320,7 +320,7 @@ describe('whose permission it is', () => {
 
   it('knows every permission of the lead\'s recorded here with its heading on the pane', () => {
     const names = readdirSync(new URL('./__fixtures__/', import.meta.url))
-      .filter(name => /^(?:permission|autoblock|scrolled-permission-bottom|stop-permission)-(?!teammate-|subagent-|(?:rows|long)-cut-|ready-plan-2\.1\.209-|esc-|sweep-)/.test(name))
+      .filter(name => /^(?:permission|autoblock|scrolled-permission-bottom|stop-permission)-(?!teammate-|subagent-|count-|(?:rows|long)-cut-|ready-plan-2\.1\.209-|esc-|sweep-)/.test(name))
     expect(LEAD.map(([name]) => name).sort()).toEqual(names.sort())
   })
 
@@ -342,6 +342,80 @@ describe('whose permission it is', () => {
 
   it.each(['Copy it · from the x agent', 'From the docs, copy the marker'])('the model\'s words under it name no agent: %s', (words) => {
     expect(placeOf(headed(ORDINARY, 'Bash command', words))).toBeUndefined()
+  })
+})
+
+/**
+ * How many requests wait (#6172): Claude Code 2.1.358 writes `1 of 2` at the right end of the heading, also of a dialog
+ * already open, so it is no word of what is asked.
+ */
+describe('the count of the requests that wait', () => {
+  const LEADS = own('permission-count-2.1.358-43x40.txt'), FIRST = own('permission-subagent-count-first-2.1.358-100x40.txt')
+  const SECOND = own('permission-subagent-count-second-2.1.358-100x40.txt'), THREE = own('permission-subagent-count-three-2.1.358-60x40.txt')
+  const asked = (capture: string) => {
+    const { question } = screen.inspect(capture)
+    if (question?.kind !== 'question') throw new Error('no question read')
+    return question
+  }
+  /** [capture] with the count of its heading taken out, or [count] in its place. */
+  const withCount = (capture: string, count?: string) =>
+    capture.replace(/ {2,}((?:\u001b\[[0-9;]*m)*)[123] of [23]/, (drawn, sgr: string) => count === undefined ? sgr : drawn.slice(0, -6) + count)
+  /** [capture] with [words] at the right end of the row [below] its dialog's frame, a cell short of it as the count is. */
+  const atEdge = (capture: string, below: number, words: string, short = 1) => {
+    const lines = capture.split('\n'), plain = lines.map(line => stripVTControlCharacters(line).trimEnd())
+    const top = plain.findLastIndex(line => /^─{6,}$/.test(line))
+    lines[top + below] = plain[top + below].padEnd(plain[top].length - short - words.length) + words
+    return lines.join('\n')
+  }
+
+  it.each([
+    ['the lead\'s', LEADS, 'Approve Bash command: touch main.txt', undefined],
+    ['a subagent\'s', FIRST, 'Approve Bash command · from the general-purpose agent: date >> ran.txt', null],
+    ['the second of two', SECOND, 'Approve Bash command · from the general-purpose agent: date >> ran.txt', null],
+    ['one of three', THREE, 'Approve Bash command · from the general-purpose agent: touch a.txt', null],
+  ])('is no word of the dialog, nor of whose it is: %s', (_whose, capture, question, place) => {
+    const view = asked(capture)
+    expect(view).toMatchObject({ question, whole: true })
+    expect(view.place).toBe(place)
+    expect(view.dialog).not.toMatch(/\d of \d/)
+    expect(screenReading(structuredClone(screen.inspect(capture)))).toBe(true)
+  })
+
+  // Edited: an Edit was not recorded with a count.
+  it('a dialog known by its heading is read with it as with none', () => {
+    const edit = own('permission-edit-2.1.357-100x30.txt')
+    const { question, rows, command, whole, mark, place } = asked(edit)
+    expect(whole).toBe(true)
+    expect(asked(atEdge(edit, 1, '1 of 2'))).toMatchObject({ question, rows, command, whole, mark })
+    expect(asked(atEdge(edit, 1, '1 of 2')).place).toBe(place)
+  })
+
+  it('its first number tells the next of two alike, its total nothing', () => {
+    const { mark } = asked(FIRST)
+    expect([asked(withCount(FIRST)).mark, asked(withCount(FIRST, '1 of 3')).mark]).toEqual([mark, mark])
+    expect(asked(SECOND).mark).not.toBe(mark)
+    expect(asked(withCount(SECOND, '2 of 3')).mark).toBe(asked(SECOND).mark)
+  })
+
+  it('a command that ends in the same words keeps them', () => {
+    const echo = (count: string) => asked(LEADS.replaceAll('touch main.txt', `echo   ${count}`))
+    expect(echo('1 of 2')).toMatchObject({ question: 'Approve Bash command: echo   1 of 2', command: 'echo   1 of 2', whole: true })
+    expect(echo('1 of 3').mark).not.toBe(echo('1 of 2').mark)
+  })
+
+  // Each edited from the lead's with no count, so what stays is in its dialog.
+  it.each([
+    ['at the edge of the row under the heading', 2, '1 of 2', 1],
+    ['two cells short of the frame', 1, '1 of 2', 2],
+    ['a first number past the total', 1, '3 of 2', 1],
+    ['one alone', 1, '1 of 1', 1],
+  ])('the same words as no recording draws the count stay: %s', (_where, below, words, short) => {
+    expect(asked(atEdge(withCount(LEADS), below, words, short)).dialog).toContain(words)
+  })
+
+  it('an earlier dialog\'s, over one whose top its pane hides, stays as drawn', () => {
+    const view = asked(`${FIRST.trimEnd()}\n${own('permission-rows-cut-2.1.357-100x12.txt')}`)
+    expect(view.mark).not.toBe(asked(`${withCount(FIRST).trimEnd()}\n${own('permission-rows-cut-2.1.357-100x12.txt')}`).mark)
   })
 })
 
