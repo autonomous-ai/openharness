@@ -2470,6 +2470,19 @@ describe('a question of Claude Code is one asking (#6153)', () => {
         t.watcher.stopAll()
       })
 
+    it('the log says nothing typed only of an answer no key went in for', async () => {
+      const state: State = { pane: MANY, asking: FIRST }
+      const t = await told(state)
+      const said = () => vi.mocked(console.log).mock.lastCall?.[0]
+      expect(await t.answer('q_0a1b2c3d', read(MANY).rows[1].label)).toMatchObject(STALE)
+      expect(said()).toMatch(/refused · STALE_QUESTION, nothing typed \(req=q_0a1b2c3d\)$/)
+      // Its box ticked, another hand ends it before our Submit.
+      state.keyed = () => { state.pane = ''; return true }
+      expect(await t.answer(t.ids()[0], read(MANY).rows[1].label)).toMatchObject({ result: { error: 'STALE_QUESTION' }, typed: 1 })
+      expect(said()).toMatch(/refused · STALE_QUESTION, after a key went in \(req=q_\w+\)$/)
+      t.watcher.stopAll()
+    })
+
     it.each<[string, boolean, string, string | null]>([
       ['the records come after the drive gave up', true, FIRST, SECOND],
       ['a key failed, and it may have gone in', false, FIRST, SECOND],

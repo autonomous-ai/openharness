@@ -353,6 +353,7 @@ export type QuestionAnswerResult = { ok: true } | { ok: false; error: QuestionAn
 
 const STALE_CHANGED: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION', detail: 'That question changed before your answer arrived.' }
 const STALE_GONE: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION', detail: 'That question is no longer open.' }
+const typedSaid = (keyed: boolean): string => keyed ? 'after a key went in' : 'nothing typed'
 const failed = (detail: string): QuestionAnswerResult => ({ ok: false, error: 'ANSWER_FAILED', detail })
 // Its card stays told under a view scrolled up over it (#6144): its line says why nothing was typed.
 const SCROLLED = failed(DIALOG_LINES.scrolled)
@@ -523,14 +524,15 @@ export class AskQuestionController {
         console.warn(`[question] ${sessionId.slice(0, 8)} answer dropped · ${errorKind(error)}`)
         return failed('The answer could not be prepared. Nothing was typed.')
       }
+      const asked = { requestId, owners, keyed: false }
       const result = queued
         ? await this.driveQueued(terminalTarget, session!, requestId, queued, native)
-        : await this.drive(terminalTarget, answers, this.deps.getSession(sessionId)?.engine ?? 'claude', payload.allowPermissions !== false, { requestId, owners }, reviewed, native)
+        : await this.drive(terminalTarget, answers, this.deps.getSession(sessionId)?.engine ?? 'claude', payload.allowPermissions !== false, asked, reviewed, native)
       this.pending.delete(requestId)
       if (result.ok) for (const owner of owners) this.deps.onAnswered?.(owner, requestId)
       // A queued answer's line is the drive's own, by its code (logQueued).
       if (queued) return result
-      const outcome = result.ok ? 'submitted' : result.error === 'STALE_QUESTION' ? 'refused · STALE_QUESTION, nothing typed' : 'FAILED'
+      const outcome = result.ok ? 'submitted' : result.error === 'STALE_QUESTION' ? `refused · STALE_QUESTION, ${typedSaid(asked.keyed)}` : 'FAILED'
       console.log(`[question] ${sessionId.slice(0, 8)} answered from device · ${outcome} (req=${requestId || 'none'})`)
       return result
     } finally {
@@ -552,7 +554,7 @@ export class AskQuestionController {
     answers: Record<string, string>,
     engine: AgentEngine,
     allowPermissions: boolean,
-    asked: { requestId: string; owners: string[] },
+    asked: { requestId: string; owners: string[]; keyed: boolean },
     reviewed?: QuestionAnswerPayload,
     native?: QuestionControlSession,
   ): Promise<QuestionAnswerResult> {
@@ -560,7 +562,10 @@ export class AskQuestionController {
     const apply = async (step: QuestionStep) => {
       const outcome = await this.applyStep(terminalTarget, engine, step, wait, native)
       // Refused, no key was typed. One that failed may have gone in.
-      if (outcome !== 'refused') for (const owner of asked.owners) this.deps.onKeyed?.(owner, asked.requestId)
+      if (outcome !== 'refused') {
+        asked.keyed = true
+        for (const owner of asked.owners) this.deps.onKeyed?.(owner, asked.requestId)
+      }
       return outcome
     }
     const notEntered = (outcome: Awaited<ReturnType<typeof apply>>): QuestionAnswerResult | null =>
@@ -745,7 +750,7 @@ export class AskQuestionController {
         : pickAnswer(answers, view.question, used, { positional, exact: !positional && (view.permission === true || !keepsIdByWords(view)) })
       if (!picked) {
         if (answered > 0 && reviewedComplete()) return { ok: true }
-        console.warn(`[question] ${terminalTarget.slice(0, 8)} no answer names the question of ${view.question.length} chars — nothing typed`)
+        console.warn(`[question] ${terminalTarget.slice(0, 8)} no answer names the question of ${view.question.length} chars — ${typedSaid(asked.keyed)}`)
         return STALE_CHANGED
       }
       used.add(picked.key)
