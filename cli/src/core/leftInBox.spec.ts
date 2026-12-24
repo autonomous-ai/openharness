@@ -2286,6 +2286,42 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       r.done()
     })
 
+    it('the next message, sent before the answer lets the pane go, waits for the look and is typed after the words it kept', async () => {
+      const r = atWork('codex'), first = await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      r.input.onTurnEnded('a1', false, true)
+      await pass(400)
+      r.t.dialog = null
+      const sending = r.send(LAST, 'app')
+      await pass(500)
+      answer()
+      await pass(6_000)
+      await sending
+      expect(first.counted).toEqual(['withheld'])
+      expect(r.t).toMatchObject({ box: '', sent: [NOTE], queue: [LAST], keys: ['Enter'] })
+      r.done()
+    })
+
+    it.each(['the question', 'the working line'])('%s still drawn as the look begins: read again until the words show', async (what) => {
+      const r = atWork('codex'), first = await r.ask(NOTE)
+      r.t.dialog = captured('open')
+      const answer = r.input.acquireControl('a1', { forAnswer: true })!
+      r.t.queue.splice(0)
+      Object.assign(r.t, what === 'the question' ? { box: '', working: false } : { box: '', working: true, dialog: null })
+      r.input.onTurnEnded('a1', false, true)
+      await pass(900)
+      answer()
+      await pass(300)
+      Object.assign(r.t, { box: NOTE, working: false, dialog: captured('after') })
+      await pass(3_000)
+      expect(first.counted).toEqual(['withheld'])
+      expect(r.said).toEqual([messageStillWaitsText('codex')])
+      r.done()
+    })
+
     it('a turn that ends as ever, or Claude Code\'s, is not looked at', async () => {
       for (const [engine, aborted] of [['codex', false], ['claude', true]] as const) {
         const r = atWork(engine), first = await r.ask(NOTE)
