@@ -1473,11 +1473,13 @@ describe('Watcher, following by size (Windows)', () => {
     }
     let held: (ReturnType<typeof gate> & { only?: string }) | undefined
     let growing = false
+    let lookMs = 0
     /** Every look asked for, with the clock's time. */
     const asked: { path: string; at: number }[] = []
     const statFile = async (path: string) => {
       asked.push({ path, at: Date.now() })
       if (held && (held.only ?? path) === path) await held.shut
+      if (lookMs) await new Promise((resolve) => setTimeout(resolve, lookMs))
       if (growing) looks.set(path, grown(looks.get(path)!))
       return looks.get(path)!
     }
@@ -1495,7 +1497,9 @@ describe('Watcher, following by size (Windows)', () => {
     }
     /** From now, each transcript has grown at each look. */
     const grow = () => { growing = true }
-    return { paths, looks, asked, watcher, add, holdLooks, grow }
+    /** From now, each look answers a millisecond after it is asked, as one on disk does. */
+    const slow = () => { lookMs = 1 }
+    return { paths, looks, asked, watcher, add, holdLooks, grow, slow }
   }
   /** The same file grown by one byte, as a write would leave it. */
   const grown = (look: BigIntStats): BigIntStats => ({ ...look, size: look.size + 1n }) as BigIntStats
@@ -1556,6 +1560,21 @@ describe('Watcher, following by size (Windows)', () => {
       // The 36 the first batch left are the first of the next.
       const second = asked.slice(from + 64, from + 128).map(({ path }) => path)
       expect(new Set([...asked.slice(from, from + 64).map(({ path }) => path), ...second.slice(0, 36)])).toEqual(new Set(paths))
+    })
+
+    it('past its batch, a full batch a tick still, when each look answers a moment after its tick', async () => {
+      // A look on disk answers a moment after the tick that asked it, so one being written was next due a moment after the
+      // next tick, and past the batch that tick left it to the one after: 65 being written were each looked at every
+      // 500 ms, not every 250.
+      const { asked, watcher, add, grow, slow } = await quiet(FOLLOW_BATCH + 1)
+      watcher.start()
+      await add()
+      grow()
+      slow()
+      await vi.advanceTimersByTimeAsync(2 * FOLLOW_QUIET_MS)
+      const from = asked.length
+      await vi.advanceTimersByTimeAsync(8 * FOLLOW_TICK_MS)
+      expect(asked.length - from).toBe(8 * FOLLOW_BATCH)
     })
 
     it('one timer follows them all', async () => {
