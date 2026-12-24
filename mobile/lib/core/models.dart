@@ -208,6 +208,32 @@ final _automaticHarnessName = RegExp(
 bool isAutomaticHarnessName(String name) =>
     _automaticHarnessName.hasMatch(name);
 
+/// The commands an agent's ended turn left running (`background` on its frame). The desktop's
+/// `AgentBackground`, read the same way.
+class AgentBackground {
+  const AgentBackground(this.count, {this.waits = false});
+
+  final int count;
+
+  /// Its engine still holds the turn open, only to wait for them.
+  final bool waits;
+
+  /// Null for a count that says nothing runs, or is no count.
+  static AgentBackground? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final count = value['count'];
+    if (count is! int || count < 1) return null;
+    return AgentBackground(count, waits: value['waits'] == true);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentBackground && count == other.count && waits == other.waits;
+
+  @override
+  int get hashCode => Object.hash(count, waits);
+}
+
 class Agent {
   final String id;
   final String? sessionId;
@@ -296,6 +322,10 @@ class Agent {
   /// limit, under way, or how it ended. Null: nothing, and from an older computer.
   final AgentAccountState? accountState;
 
+  /// The commands its ended turn left running; null when none do, and from an older computer.
+  /// `phoneActivityOf` (`phone/phone_status.dart`) makes the word of it.
+  final AgentBackground? background;
+
   /// The conversation's token count as its machine last measured it — input, output and cached
   /// input together. Null from a daemon that does not report usage.
   final int? tokensUsed;
@@ -372,6 +402,7 @@ class Agent {
     this.terminalUnavailableReason,
     this.namedState,
     this.accountState,
+    this.background,
     this.tokensUsed,
     this.tokensUpdatedAt,
     this.outputStats,
@@ -452,6 +483,7 @@ class Agent {
                 'terminal unavailable (no verified terminal pane)',
       namedState: _safeDetail(j['namedState']),
       accountState: AgentAccountState.read(j['accountState']),
+      background: AgentBackground.fromJson(j['background']),
       tokensUsed: tokens,
       tokensUpdatedAt: tokens != null && usage is Map
           ? _safeTime(usage['updatedAt'])
@@ -510,6 +542,7 @@ class Agent {
     terminalUnavailableReason: terminalUnavailableReason,
     namedState: namedState,
     accountState: accountState,
+    background: background,
     tokensUsed: tokensUsed,
     tokensUpdatedAt: tokensUpdatedAt,
     outputStats: outputStats,

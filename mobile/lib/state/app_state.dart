@@ -3874,7 +3874,7 @@ class AppNotifier extends ChangeNotifier {
         final had = {for (final agent in machine.agents) agent.id};
         cache.rememberAgents(machineId, [
           for (final item in rawAgents)
-            if (item is Map<String, dynamic>) item,
+            if (item is Map<String, dynamic>) _agentJsonToKeep(item),
         ]);
         if (agents.length != had.length ||
             !agents.every((agent) => had.contains(agent.id))) {
@@ -3949,6 +3949,7 @@ class AppNotifier extends ChangeNotifier {
           prev.terminalUnavailableReason != agent.terminalUnavailableReason ||
           prev.namedState != agent.namedState ||
           prev.accountState != agent.accountState ||
+          prev.background != agent.background ||
           // A row's stats line (`sheet_agent_lines.dart`) — the desktop
           // compares these three too.
           prev.tokensUsed != agent.tokensUsed ||
@@ -5971,7 +5972,7 @@ class AppNotifier extends ChangeNotifier {
       if (cache != null) {
         cache.rememberAgents(machine.machine.machineId, [
           for (final item in rawAgents)
-            if (item is Map<String, dynamic>) item,
+            if (item is Map<String, dynamic>) _agentJsonToKeep(item),
         ]);
         // Several machines answering together write once: a save asked for while an older one
         // still waits replaces it, and the encode is off the UI thread ([MachineCache.save]).
@@ -11948,10 +11949,18 @@ class AppNotifier extends ChangeNotifier {
   void _cacheAgentJson(MachineState machine, Map<String, dynamic> json) {
     final cache = _machineCache;
     if (cache == null) return;
-    if (cache.rememberAgent(machine.machine.machineId, json)) {
+    if (cache.rememberAgent(
+      machine.machine.machineId,
+      _agentJsonToKeep(json),
+    )) {
       _saveMachineCacheSoon();
     }
   }
+
+  /// [json] without the count of commands still running (`background`): true of this moment alone,
+  /// so it is never written down, and the next launch does not draw one that ended long ago.
+  static Map<String, dynamic> _agentJsonToKeep(Map<String, dynamic> json) =>
+      json.containsKey('background') ? ({...json}..remove('background')) : json;
 
   /// When the machine cache goes out after a harness was added to or removed from it — see
   /// [_saveMachineCacheSoon].
