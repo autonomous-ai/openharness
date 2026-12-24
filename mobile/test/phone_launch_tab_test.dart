@@ -196,6 +196,11 @@ void main() {
       Map<String, dynamic> frame, {
       PagerConn? conn,
     }) async {
+      // The page has its voice, whose microphone has no plugin here.
+      const microphone = MethodChannel('com.llfbandit.record/messages');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(microphone, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
       final app = pagerApp(conn ?? PagerConn());
       addTearDown(app.dispose);
       final machine = app.machines.single;
@@ -317,11 +322,6 @@ void main() {
     group("in the empty folder Desktop's setup makes", () {
       testWidgets("Desktop's own task is offered, typed, back once the prompt "
           'is emptied, and sent once', (tester) async {
-        // Send goes by the page's voice, whose microphone has no plugin here.
-        const microphone = MethodChannel('com.llfbandit.record/messages');
-        final messenger = tester.binding.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(microphone, (_) async => null);
-        addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
         final conn = _FolderConn(() async => {'files': <String>[]});
         final app = await tour(tester, freshIn(setupFolder), conn: conn);
         expect(conn.asked, [setupFolder]);

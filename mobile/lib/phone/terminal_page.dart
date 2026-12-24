@@ -249,7 +249,8 @@ class _ReadyTask {
   final ({String machineId, String agentId, String text}) line;
 
   /// Null while its computer is still asked what the folder holds ([asked]): nothing is offered or
-  /// typed before the answer, so the words never change under the person.
+  /// typed before the answer, so the words never change under the person. A starter found in
+  /// OpenCode's box is the task whatever the answer.
   String? task;
   Future<void>? asked;
 
@@ -1469,10 +1470,10 @@ class _TerminalPageState extends State<TerminalPage>
     }
     // The onboarding's one line, until the first send — see [AppNotifier.firstSessionLine].
     if (_firstSessionLine() case final line?) {
-      // It hands over a task that is still being chosen.
-      if (_offersFirstTask && _readyTask == null) return null;
       final session = _facts?.session;
       final task = session == null ? null : _firstTask(session);
+      // It hands over a task that is still being chosen.
+      if (_offersFirstTask && _readyTask == null) return null;
       if (session != null && task != null) {
         // A take is on: the mic's own face speaks, and the suggestion waits with its line — a line
         // left over an empty row would point at nothing. Both are back if the take is dropped.
@@ -1530,13 +1531,12 @@ class _TerminalPageState extends State<TerminalPage>
 
   static const _firstTaskEngines = ['claude', 'codex', 'opencode'];
 
+  /// This hand-over's [_ready], which another's is not.
+  _ReadyTask? get _readyHere =>
+      _ready?.line == widget.notifier.firstSessionLine ? _ready : null;
+
   /// The task chosen for this hand-over; null until it is ([_chooseTask]).
-  String? get _readyTask {
-    final ready = _ready;
-    return ready != null && ready.line == widget.notifier.firstSessionLine
-        ? ready.task
-        : null;
-  }
+  String? get _readyTask => _readyHere?.task;
 
   /// The hand-over whose task this page has asked for.
   _ReadyTask? _chosenHere;
@@ -1557,7 +1557,7 @@ class _TerminalPageState extends State<TerminalPage>
         chosen.asked = widget.notifier
             .folderIsEmpty(widget.machineId, folder)
             .then((empty) {
-              chosen.task = empty ? setupTask : firstTaskIdeas.first;
+              chosen.task ??= empty ? setupTask : firstTaskIdeas.first;
             });
       } else {
         chosen.task = firstTaskIdeas.first;
@@ -1579,8 +1579,8 @@ class _TerminalPageState extends State<TerminalPage>
   /// no prompt on it, or half drawn ([Terminal.synchronizedOutputHeld]), leaves it as last read
   /// ([_offered]). Null outside the first session, and until its task is chosen.
   String? _firstTask(TerminalSession session) {
-    final task = _readyTask;
-    if (task == null || !_firstTaskSession(session)) return null;
+    final ready = _readyHere;
+    if (ready == null || !_firstTaskSession(session)) return null;
     final buffer = session.terminal.buffer;
     final whole = !session.terminal.synchronizedOutputHeld;
     final typed = whole ? typedPromptText(buffer, session.engineId) : null;
@@ -1593,10 +1593,10 @@ class _TerminalPageState extends State<TerminalPage>
     // offered the same task as the others. Kept, so a box emptied on the keyboard still offers it,
     // never what was half typed there.
     if (read && _firstSessionLine() == OnboardingCopy.micSendIt) {
-      if (!_ready!.boxRead && typed != null) _ready!.task = typed;
-      _ready!.boxRead = true;
+      if (!ready.boxRead && typed != null) ready.task = typed;
+      ready.boxRead = true;
     }
-    return typed ?? task;
+    return ready.task == null ? null : typed ?? ready.task;
   }
 
   /// The task on offer as last read off the terminal, and the pane it is read from. The words change
@@ -1747,7 +1747,8 @@ class _TerminalPageState extends State<TerminalPage>
       return;
     }
     // Parked, a chat, reconnecting, the keyboard still moving, a take the keyboard would end, or its task not chosen
-    // yet: wait on — the next change asks again.
+    // yet: wait on — the next change asks again. What stands in OpenCode's box is read first: it may be the task.
+    _firstTask(session);
     final task = _readyTask;
     if (task == null ||
         !widget.isActive ||
