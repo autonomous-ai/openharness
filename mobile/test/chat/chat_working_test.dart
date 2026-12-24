@@ -68,7 +68,7 @@ class _Phone {
       (type, _) => type != 'session_get'
           ? null
           : readable
-          ? {'events': page, 'hasMore': false}
+          ? {'events': page, 'hasMore': hasMore}
           : {'error': 'timeout'},
     )..handshaken = true;
     app = edgeApp(
@@ -94,8 +94,9 @@ class _Phone {
   late final TerminalSession _session;
   late final _voice = edgeVoice().voice;
 
-  /// The chat's newest page as `session_get` answers it next, and whether it can.
+  /// The chat's newest page as `session_get` answers it next, whether an older one is before it, and whether it can.
   List<Map<String, dynamic>> page = [_asked];
+  bool hasMore = false;
   bool readable = true;
   int get pagesRead =>
       conn.requests.where((type) => type == 'session_get').length;
@@ -1030,5 +1031,59 @@ void main() {
         await phone.close();
       },
     );
+
+    // A turn, and more after it than a page holds.
+    List<Map<String, dynamic>> farBack(Iterable<String> tools) => [
+      ..._turn(tools),
+      for (var i = 0; i < 45; i++) ..._turn([]),
+    ];
+
+    // Some computers have no pages of a conversation, and answer with all of it each time (`wholeHistoryPage`,
+    // cli/src/engines/others/transcripts.ts).
+    testWidgets(
+      'a chat that comes whole, 101 tools far back in it: no read after a short turn',
+      (tester) async {
+        final phone = _Phone(tester)..page = farBack(tools(101));
+        await phone.open();
+        phone.page = [
+          ...phone.page,
+          ..._turn(['t']),
+        ];
+        await phone.turn(['t']);
+        expect(phone.pagesRead, 1);
+        expect(_dot, findsOneWidget);
+        await phone.close();
+      },
+    );
+
+    testWidgets('one as long, from a computer that pages: one read', (
+      tester,
+    ) async {
+      final phone = _Phone(tester)
+        ..page = farBack(tools(101))
+        ..hasMore = true;
+      await phone.open();
+      phone.page = [
+        ...phone.page,
+        ..._turn(['t']),
+      ];
+      await phone.turn(['t']);
+      marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    testWidgets('one that comes whole with few tools: one read', (
+      tester,
+    ) async {
+      final phone = _Phone(tester)..page = farBack(tools(2));
+      await phone.open();
+      phone.page = [
+        ...phone.page,
+        ..._turn(['t']),
+      ];
+      await phone.turn(['t']);
+      marked(phone, reads: 2);
+      await phone.close();
+    });
   });
 }
