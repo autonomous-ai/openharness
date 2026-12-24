@@ -48,7 +48,7 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
     },
     version: async (path) => answerOf(path, ['--version'], await env()),
     writable: (folder) => can(folder, constants.W_OK),
-    exists: (path) => can(path, constants.X_OK),
+    exists: (path) => can(path, constants.F_OK),
     async run(command, args, extra, ms, started) {
       const engine = startEngine({ file: command, args, env: { ...await env(), ...extra }, platform, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
       const pid = engine.pid

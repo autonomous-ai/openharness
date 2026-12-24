@@ -27,16 +27,23 @@ beforeEach(() => {
 })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
+// Another node first on the PATH, as Homebrew's or another nvm version can be: it is never the one that installs.
 const host = (platform: NodeJS.Platform = 'darwin') => codexUpdateHost({
-  dataDir: root, env: async () => ({ PATH: join(prefix, 'bin') + ':/usr/bin:/bin' }), log: (line) => { lines.push(line) }, platform,
+  dataDir: root, env: async () => ({ PATH: `${join(root, 'other')}:${join(prefix, 'bin')}:/usr/bin:/bin` }), log: (line) => { lines.push(line) }, platform,
 })
 
 describe.skipIf(process.platform === 'win32')('the update behind Skip, on this computer (#6109)', () => {
   it('finds the Codex agents launch, runs the npm beside it, and reads the new version from the program', async () => {
-    script(join(prefix, 'bin', 'npm'), `[ "$*" = "install -g @openai/codex@latest" ] && [ ! -t 0 ] && echo 0.180.0 > '${join(root, 'version')}'`)
+    const cli = join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    mkdirSync(join(cli, '..'), { recursive: true })
+    writeFileSync(cli, '')
+    mkdirSync(join(root, 'other'))
+    script(join(root, 'other', 'node'), `echo wrong > '${join(root, 'version')}'`)
+    script(join(prefix, 'bin', 'node'),
+      `[ "$*" = "${cli} install -g @openai/codex@latest" ] && [ "$npm_config_prefix" = '${prefix}' ] && [ ! -t 0 ] && echo 0.180.0 > '${join(root, 'version')}'`)
     const deps = host()
     const program = (await deps.program())!
-    expect(installerOf(program.real, 'darwin')).toMatchObject({ kind: 'npm', command: join(prefix, 'bin', 'npm') })
+    expect(installerOf(program.real, 'darwin')).toMatchObject({ kind: 'npm', command: join(prefix, 'bin', 'node') })
     await createCodexUpdate(deps).skipped()
     expect(lines).toEqual(['[codex-update] update · npm · 0.175.0 → 0.180.0 · worked'])
     expect(JSON.parse(readFileSync(join(root, UPDATES_FILE), 'utf8'))).toEqual([])

@@ -33,10 +33,13 @@ function setup(over: Partial<UpdateDeps> & { versions?: (string | null)[]; real?
 }
 
 describe('Codex is updated behind Skip, once for each program and version (#6109)', () => {
-  it('updates an npm Codex after Skip, with the npm beside it and fixed arguments, and keeps nothing of a good one', async () => {
+  it('updates an npm Codex after Skip, with the npm and node beside it and fixed arguments, and keeps nothing of a good one', async () => {
     const t = setup()
     await t.update.skipped()
-    expect(t.runs).toEqual([{ command: '/u/.nvm/versions/node/v24/bin/npm', args: ['install', '-g', '@openai/codex@latest'], env: {} }])
+    // Not the npm on the PATH, nor its own `#!/usr/bin/env node`: another node, or a prefix in ~/.npmrc, installs elsewhere.
+    expect(t.runs).toEqual([{ command: '/u/.nvm/versions/node/v24/bin/node',
+      args: ['/u/.nvm/versions/node/v24/lib/node_modules/npm/bin/npm-cli.js', 'install', '-g', '@openai/codex@latest'],
+      env: { npm_config_prefix: '/u/.nvm/versions/node/v24' } }])
     expect(t.lines).toEqual(['[codex-update] update · npm · 0.175.0 → 0.180.0 · worked'])
     expect(t.entries()).toEqual([])
   })
@@ -74,7 +77,7 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
   it('puts the version it had back once when the new one doesn\'t answer, with the same npm and bounds, and says both', async () => {
     const t = setup({ versions: ['codex-cli 0.175.0', null, 'codex-cli 0.175.0'] })
     await t.update.skipped()
-    expect(t.runs.map(({ args }) => args)).toEqual([['install', '-g', '@openai/codex@latest'], ['install', '-g', '@openai/codex@0.175.0']])
+    expect(t.runs.map(({ args }) => args.slice(1))).toEqual([['install', '-g', '@openai/codex@latest'], ['install', '-g', '@openai/codex@0.175.0']])
     expect(t.lines).toEqual(['[codex-update] update · npm · 0.175.0 → none · failed · done', '[codex-update] put back · npm · 0.175.0 · worked'])
     expect(t.entries()).toEqual([{ key: '1:42', version: '0.175.0', path: '/u/bin/codex', real: NPM_REAL, state: 'failed', at: 1_000 }])
   })
@@ -156,7 +159,7 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
   })
 
   it('names the installer only by where the program lives', () => {
-    expect(installerOf(NPM_REAL, 'linux')).toMatchObject({ kind: 'npm', command: '/u/.nvm/versions/node/v24/bin/npm' })
+    expect(installerOf(NPM_REAL, 'linux')).toMatchObject({ kind: 'npm', command: '/u/.nvm/versions/node/v24/bin/node' })
     // Homebrew: Skip only, as an upgrade a signal ends leaves no Codex.
     expect(installerOf(BREW_REAL, 'darwin')).toBeNull()
     expect(installerOf('/home/linuxbrew/.linuxbrew/Cellar/codex/0.175.0/bin/codex', 'linux')).toBeNull()

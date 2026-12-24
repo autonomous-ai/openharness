@@ -43,7 +43,16 @@ export interface UpdateEntry {
 
 export interface Program { path: string; real: string; key: string }
 
-export type Installer = { kind: 'npm'; command: string; args: readonly string[]; env: Record<string, string>; folders: readonly string[] }
+export type Installer = {
+  kind: 'npm'
+  command: string
+  /** Its arguments to install [spec], such as `latest`. */
+  args(spec: string): string[]
+  env: Record<string, string>
+  /** What must be there for it to run. */
+  needs: readonly string[]
+  folders: readonly string[]
+}
 
 export interface UpdateDeps {
   platform: NodeJS.Platform
@@ -52,6 +61,7 @@ export interface UpdateDeps {
   /** `codex --version`, bounded. Null: no answer. */
   version(path: string): Promise<string | null>
   writable(folder: string): Promise<boolean>
+  /** Whether [path] is there. */
   exists(path: string): Promise<boolean>
   /** Runs it with no shell, its input closed, in a process group of its own ended at [ms]. [started] with its process. */
   run(command: string, args: readonly string[], env: Record<string, string>, ms: number,
@@ -81,8 +91,11 @@ export function installerOf(real: string, platform: NodeJS.Platform): Installer 
   const modules = parts.findIndex((part, at) => part === 'node_modules' && parts[at - 1] === 'lib' && parts[at + 1] === '@openai' && parts[at + 2] === 'codex')
   if (modules > 1) {
     const prefix = parts.slice(0, modules - 1).join(sep)
-    return { kind: 'npm', command: join(prefix, 'bin', 'npm'), args: ['install', '-g', '@openai/codex@latest'], env: {},
-      folders: [join(prefix, 'lib', 'node_modules'), join(prefix, 'bin')] }
+    // npm by the node beside it, never by its own `#!/usr/bin/env node`, and into this prefix, whatever ~/.npmrc says:
+    // another node first on the PATH, or a prefix of the person's, would install a second Codex elsewhere.
+    const cli = join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'), node = join(prefix, 'bin', 'node')
+    return { kind: 'npm', command: node, args: (spec) => [cli, 'install', '-g', `@openai/codex@${spec}`], env: { npm_config_prefix: prefix },
+      needs: [node, cli], folders: [join(prefix, 'lib', 'node_modules'), join(prefix, 'bin')] }
   }
   return null
 }
@@ -124,7 +137,7 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
   async function putBack({ version, path, real }: Pick<UpdateEntry, 'version' | 'path' | 'real'>): Promise<void> {
     const installer = installerOf(real, deps.platform)
     if (!installer) return
-    await deps.run(installer.command, ['install', '-g', `@openai/codex@${version}`], installer.env, INSTALL_MS, async () => {})
+    await deps.run(installer.command, installer.args(version), installer.env, INSTALL_MS, async () => {})
     log(`[codex-update] put back · npm · ${version} · ${versionOf(await deps.version(path)) === version ? 'worked' : 'failed'}`)
   }
 
@@ -133,7 +146,7 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
     const program = await deps.program()
     if (!program) return
     const installer = installerOf(program.real, deps.platform)
-    if (!installer || !await deps.exists(installer.command)) return
+    if (!installer || !(await Promise.all(installer.needs.map((path) => deps.exists(path)))).every(Boolean)) return
     const version = versionOf(await deps.version(program.path))
     if (!version) return
     const { key, path, real } = program
@@ -144,7 +157,7 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
       return
     }
     const at = deps.now()
-    const how = await deps.run(installer.command, installer.args, installer.env, INSTALL_MS, async (pid, pidStart) => {
+    const how = await deps.run(installer.command, installer.args('latest'), installer.env, INSTALL_MS, async (pid, pidStart) => {
       await keep((now) => [...now, { key, version, path, real, state: 'running', at, pid, pidStart }])
     })
     await ended({ key, version, path, real }, installer.kind, how)
