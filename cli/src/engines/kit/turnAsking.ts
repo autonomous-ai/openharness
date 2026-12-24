@@ -10,7 +10,8 @@ const CALL_ID_MAX = 128
  * - before a turn's start is read, or when its opening record says no time;
  * - past a record that is cut, or a call or result with no id: it may be the one that settled;
  * - while two calls are open, or one that can ask more than once: an answer settles nothing before the next is asked;
- * - in a turn a subagent worked in: it asks in its lead's pane, and its calls settle in a transcript of its own.
+ * - in a turn a subagent worked in, where its dialog, drawn in its lead's pane, doesn't say whose it is (Codex): its calls
+ *   settle in a transcript of its own.
  */
 export class TurnAsking {
   private openedAt: number | undefined
@@ -20,7 +21,7 @@ export class TurnAsking {
   private told = false
 
   /** A turn opened, its record written at [at]; [subagents]: one launched before it may still work. */
-  opened(at: number | undefined, subagents: boolean): void {
+  opened(at: number | undefined, subagents = false): void {
     this.openedAt = at
     this.settled = ''
     this.open.clear()

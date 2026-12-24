@@ -30,7 +30,6 @@ function setup(over: Partial<QuestionDeps> = {}) {
     deviceInput: { setUserAction: vi.fn() },
     waitOver: vi.fn(),
     liveTurn: () => undefined,
-    subagentsRun: () => false,
     ...over,
   }
   return { deps, asking: createQuestions(deps) }
@@ -465,7 +464,7 @@ describe('questions', () => {
   it('says which asking it is, and its call, while a subagent runs', () => {
     const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1', call: 'c2' }) } as const
     const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
-      liveTurn: () => live, ...{ subagentsRun: () => true } })
+      liveTurn: () => live })
     expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
     expect(given(asking.questions).openCall('a1')).toBe('c2')
   })
