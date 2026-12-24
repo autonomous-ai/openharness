@@ -124,7 +124,7 @@ interface FileState extends WatchedSession {
    *  (engines/others/streams.ts). */
   unwatched: boolean
   /** Following by size: the file as it was last looked at (or read whole, for Cursor), when it is next due a look, and
-   *  when it last changed. */
+   *  when it last changed, on the monotonic clock: a wall clock moved back would hold every look up for as long. */
   seen: BigIntStats | undefined
   due: number
   changedAt: number
@@ -255,7 +255,7 @@ export class Watcher extends EventEmitter {
       watchedAs,
       unwatched: false,
       seen,
-      due: Date.now() + FOLLOW_QUIET_MS,
+      due: performance.now() + FOLLOW_QUIET_MS,
       changedAt: -Infinity,
       looking: false,
       unread: false,
@@ -596,7 +596,7 @@ export class Watcher extends EventEmitter {
     if (this.followTimer && this.followAt <= at) return
     this.unfollow()
     this.followAt = at
-    this.followTimer = setTimeout(() => this.followTick(), at - Date.now())
+    this.followTimer = setTimeout(() => this.followTick(), at - performance.now())
     this.followTimer.unref()
   }
 
@@ -609,7 +609,7 @@ export class Watcher extends EventEmitter {
    *  a slow disk or a network folder holds up its own transcripts alone, each asked once until it answers. */
   private followTick(): void {
     this.followTimer = null
-    const now = this.tickedAt = Date.now()
+    const now = this.tickedAt = performance.now()
     let due: FileState[] = []
     for (const state of this.files.values()) if (!state.looking && state.due <= now) due.push(state)
     if (due.length > FOLLOW_BATCH) due = due.sort((a, b) => a.due - b.due).slice(0, FOLLOW_BATCH)
@@ -630,7 +630,7 @@ export class Watcher extends EventEmitter {
     state.looking = false
     // Gone while it looked: removed, moved, or the watcher stopped.
     if (this.files.get(filePath) !== state) return
-    const now = Date.now()
+    const now = performance.now()
     if (look && !sameLook(look, state.seen)) {
       state.seen = look
       state.changedAt = now
