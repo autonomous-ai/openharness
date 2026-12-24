@@ -44,3 +44,18 @@ it('an installer that did not end well leaves half a package whose program answe
   await createCodexUpdate(host()).skipped()
   expect(existsSync(join(target, 'rest'))).toBe(true)
 })
+
+const npmDone = () => script(join(prefix, 'bin', 'node'), `mkdir -p '${staging}/lib/node_modules/@openai/codex/bin'\nprintf '#!/bin/sh\\nexit 3\\n' > '${staging}/lib/node_modules/@openai/codex/bin/codex.js'\nprintf '#!/bin/sh\\ncase "$0" in *harness-codex-update*) echo codex-cli 0.180.0;; *) exit 3;; esac\\n' > '${staging}/lib/node_modules/@openai/codex/bin/codex.js'\nchmod 755 '${staging}/lib/node_modules/@openai/codex/bin/codex.js'`)
+it('a rename back that failed once: the next start puts the Codex back, by a failed entry too', async () => {
+  npmDone(); const deps = host(); let refuse = true
+  const flaky = { ...deps, move: async (from: string, to: string) => { if (refuse && from === aside) throw Object.assign(new Error('x'), { code: 'EIO' }); await deps.move(from, to) } }
+  await createCodexUpdate(flaky).skipped(); refuse = false
+  await createCodexUpdate(deps).resumed(1)
+  expect(existsSync(target)).toBe(true)
+})
+it('a staging folder that can\'t be deleted doesn\'t keep the Codex away: it goes back first', async () => {
+  const deps = host(); await deps.write([running()]); renameSync(target, aside); mkdirSync(staging)
+  const stuck = { ...deps, remove: async (path: string) => { if (path === staging) throw Object.assign(new Error('x'), { code: 'ENOTEMPTY' }); await deps.remove(path) } }
+  await createCodexUpdate(stuck).resumed(1)
+  expect(existsSync(target)).toBe(true)
+})

@@ -244,7 +244,7 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
       t.dirs.set(ASIDE, 'codex-cli 0.175.0')
       t.dirs.set(STAGING, null)
       await t.update.resumed(1)
-      expect([[...t.dirs], t.lines]).toEqual([[[TARGET, 'codex-cli 0.175.0']], ['[codex-update] leftovers · staging removed · put back']])
+      expect([[...t.dirs], t.lines]).toEqual([[[TARGET, 'codex-cli 0.175.0']], ['[codex-update] leftovers · put back · staging removed']])
     })
 
     it('leaves the set-aside package while a download holds launches past an installer\'s time, and says so', async () => {
