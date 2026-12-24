@@ -480,6 +480,19 @@ right after and 2 s later; Esc closes it and ends the turn, the same 2 s later.
 | stop-permission-2.1.358-80x24.txt | the permission as the Stop comes: `node scripts/check-links.mjs --write report.txt` |
 | stop-permission-esc-2.1.358-80x24.txt | right after Esc: `Did not run 1 call`, `Interrupted · What should Claude do instead?`, an idle box |
 
+## Claude Code 2.1.358 with a long folder in a choice (#6172)
+
+Real captures (`tmux capture-pane -e -p`) of Claude Code in a container, on a stand-in model, in a 43 × 70 pane; nothing was
+edited and every name is made up. The folder has about 100 letters, so the choice that names it stands over five lines,
+the first and four under it.
+
+| File | Shows |
+|---|---|
+| permission-long-folder-read-2.1.358-43x70.txt | a read of a file in that folder: three choices |
+| permission-long-folder-ls-2.1.358-43x70.txt | a command that lists that folder: four choices |
+| permission-long-folder-in-2.1.358-43x70.txt | a command in a project in such a folder: four choices |
+| permission-long-folder-agent-{read,ls,in}-2.1.358-43x70.txt | the same three, asked by a background subagent |
+
 ## Claude Code 2.1.358 view scrolled up over its dialog (#6144)
 
 Captured by Builder04 with `tmux capture-pane -e -p -J -S -100`, made-up content. With its own view scrolled up, Claude Code
