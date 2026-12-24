@@ -102,7 +102,7 @@ const WAITS: Array<[string, Engine, () => Partial<SessionInputDeps>, (t: Rig, se
   ['queued behind a turn', 'opencode', none, (t, send) => { t.controller.setTurnOpen('a1', true); send() }],
   ['behind another write', 'codex', none, (t, send) => {
     t.paste.mockImplementation(async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED))
-    t.controller.submit('a1', 'the write ahead of it'); send()
+    t.controller.submit('a1', 'the write ahead of it', 'team:ahead'); send()
   }],
   ['held by a cancel', 'claude', none, (t, send) => { t.sendKey.mockImplementation(() => never()); t.controller.cancel('a1'); send() }],
   ['held by a move', 'codex', none, (t, send) => { t.gate.hold('a1'); send() }],
@@ -312,13 +312,12 @@ describe('a teammate\'s message over a restart, with its real mailbox', () => {
 
 // An older app gives its message no id, and it may come with no receipt either: a first task is told by what it is, never by that.
 describe('a person\'s message with neither an id nor a receipt', () => {
-  it.each(WAITS)('waiting %s: refused in the error event, once, and never typed', async (how, engine, over, wait) => {
+  it.each(WAITS)('waiting %s: refused in the error event, once, and never typed', async (_how, engine, over, wait) => {
     const t = setup(engine, over())
     wait(t, () => { t.controller.submit('a1', 'waiting') })
     await pass(0)
     await t.controller.answerWaiting()
-    // The write ahead of it has none either.
-    expect(t.errors).toEqual(how === 'behind another write' ? [REFUSED, REFUSED] : [REFUSED])
+    expect(t.errors).toEqual([REFUSED])
     await after(t)
     expect(t.typed).toEqual([])
   })
@@ -360,6 +359,16 @@ describe('a person\'s message with neither an id nor a receipt', () => {
     paste.end(terminalActionNotStarted(STOPPED_FIRST))
     await answered
     expect(t.errors.filter((words) => words !== 'Stop did not reach this agent.')).toEqual([STOPPED, STOPPED])
+  })
+
+  it('no stop, a delivery answered already: a check after its paste that fails tells nobody again', async () => {
+    let screen: () => Promise<string> = async () => ''
+    const t = setup('cursor', { capture: () => screen() })
+    t.controller.submit('a1', 'go on', 'dial:1')
+    await pass(0)
+    screen = () => Promise.reject(new Error('the pane is gone'))
+    await pass(60_000)
+    expect([t.ends().filter((end) => end.state === 'unknown').length, t.errors]).toEqual([1, [NOT_CONFIRMED]])
   })
 
   it('no stop: a check after its paste that fails tells its sender, as with a receipt', async () => {

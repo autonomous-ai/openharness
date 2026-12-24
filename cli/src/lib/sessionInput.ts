@@ -243,12 +243,16 @@ interface HeldInput {
   /** A write waiting behind another one ([scheduleWrite]), not a move or a cancel: a delivery's is on its way
    *  ([deliveryOnItsWay]). */
   write?: true
+  /** The agent's first task ([submitFirstTask]). */
+  first?: true
 }
 
 /** The message being written ([InputState.underWay]). */
 interface UnderWay {
   session: RegisteredSession
   content: string
+  /** As it came: the state's own is cleared once the delivery is answered. */
+  deliveryId?: string
   receipt?: MessageReceipt
   /** The agent's first task ([submitFirstTask]). */
   first?: true
@@ -348,6 +352,9 @@ interface InputState {
   firstTaskDropped: boolean
   /** The receipt of the person's message typed last, until it is settled ([settle]). */
   awaitingReceipt?: MessageReceipt
+  /** The message typed last is a person's with no delivery id, whether or not a receipt came with it: neither a delivery nor
+   *  the agent's first task, which only its turn or the person ends ([firstTaskEnded]). */
+  awaitingPersons?: boolean
   controlLocked: boolean
   /** Cancels still pressing their Ctrl-C: a message sent meanwhile waits for it, in `held` (`interrupting`). */
   cancelling: number
@@ -487,10 +494,16 @@ export function leftUnreadable(delivery: boolean | TerminalActionResult): boolea
     && delivery.reason === LEFT_UNREADABLE
 }
 
-/** Whether a stop answers a message ([SessionInputController.answerWaiting]): a person's has a receipt and a delivery its id.
- *  Not a teammate's, whose mailbox takes back one it hears nothing of; an agent's first task has neither, and waits on its row. */
-function stopAnswers(deliveryId: string | undefined, receipt: MessageReceipt | undefined): boolean {
-  return deliveryId === undefined ? receipt !== undefined : !deliveryId.startsWith('team:')
+/** Whether a message being written is a person's with no delivery id. */
+function personsOwn({ deliveryId, first }: UnderWay): boolean {
+  return deliveryId === undefined && !first
+}
+
+/** Whether a stop answers a message ([SessionInputController.answerWaiting]). Not a teammate's, whose mailbox takes back one it
+ *  hears nothing of, nor an agent's [first] task, which waits on its row. A person's always, by the `error` event where it came
+ *  with no receipt. */
+function stopAnswers(deliveryId: string | undefined, first?: true): boolean {
+  return !first && !deliveryId?.startsWith('team:')
 }
 
 /** A write that waited for its pane and gave way to the agent's first task, nothing written ([GAVE_WAY]). */
@@ -1113,7 +1126,7 @@ export class SessionInputController {
     if (said === null) return
     // Only now: a copy of one already sent was told so above, and never that it was not.
     if (this.stopping) {
-      if (stopAnswers(deliveryId, said)) this.rejectHeldMessage(sessionId, deliveryId, said, 'restarting')
+      if (stopAnswers(deliveryId)) this.rejectHeldMessage(sessionId, deliveryId, said, 'restarting')
       return
     }
     // Sent after a Stop, it is work the person began: no Stop of theirs ends it.
@@ -1201,7 +1214,7 @@ export class SessionInputController {
     const state = this.state(sessionId)
     let pending: HeldInput | undefined
     if (state.writes) {
-      pending = { deliveryId, receipt, bytes: Buffer.byteLength(content, 'utf8'), cancelled: false, write: true }
+      pending = { deliveryId, receipt, bytes: Buffer.byteLength(content, 'utf8'), cancelled: false, write: true, first }
       state.held.push(pending)
     }
     const write = (): Promise<void> => {
@@ -1215,7 +1228,7 @@ export class SessionInputController {
       // whose box is not read. On any other it was dropped as the cancel began ([dropWaiting]).
       if (state.cancelling) {
         this.holdForCancel(sessionId, state, pending?.bytes ?? Buffer.byteLength(content, 'utf8'), deliveryId, receipt, 'writes',
-          () => void this.scheduleWrite(sessionId, content, deliveryId, receipt, firstPaste, first))
+          () => void this.scheduleWrite(sessionId, content, deliveryId, receipt, firstPaste, first), first)
         return Promise.resolve()
       }
       if (first) {
@@ -1234,7 +1247,7 @@ export class SessionInputController {
         if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, GONE)
         return Promise.resolve()
       }
-      state.underWay = { session: current, content, receipt, first, going: this.going(current.agentId) }
+      state.underWay = { session: current, content, deliveryId, receipt, first, going: this.going(current.agentId) }
       return this.inject(sessionId, current, content, deliveryId, receipt, firstPaste)
     }
     const running = state.writes ? state.writes.then(write, write) : write()
@@ -1821,9 +1834,9 @@ export class SessionInputController {
   /** Hold one message for the cancel pressing now, cancellable as queued ones are: one sent now counted against the
    *  queue's limits, and a write whose turn came ([scheduleWrite]) not again. */
   private holdForCancel(sessionId: string, state: InputState, bytes: number, deliveryId: string | undefined,
-    receipt: MessageReceipt | undefined, kind: 'writes' | 'sent', go: () => void): void {
+    receipt: MessageReceipt | undefined, kind: 'writes' | 'sent', go: () => void, first?: true): void {
     if (kind === 'sent' && this.refusedFull(sessionId, state, bytes, deliveryId, receipt)) return
-    const item: HeldInput = { deliveryId, receipt, bytes, cancelled: false }
+    const item: HeldInput = { deliveryId, receipt, bytes, cancelled: false, first }
     state.held.push(item)
     console.log(`[inject] ${sid(sessionId)} held · a cancel is pressing Ctrl-C · depth=${state.held.length}`)
     state.afterCancel[kind].push(() => {
@@ -1913,8 +1926,8 @@ export class SessionInputController {
     const states = [...this.states]
     this.states.clear()
     let refused = 0, inPrompt = 0, unknown = 0
-    const refuse = (sessionId: string, deliveryId?: string, receipt?: MessageReceipt): void => {
-      if (!stopAnswers(deliveryId, receipt)) return
+    const refuse = (sessionId: string, { deliveryId, receipt, first }: Pick<HeldInput, 'deliveryId' | 'receipt' | 'first'>): void => {
+      if (!stopAnswers(deliveryId, first)) return
       refused++
       this.rejectHeldMessage(sessionId, deliveryId, receipt, 'restarting')
     }
@@ -1932,13 +1945,16 @@ export class SessionInputController {
       const giveBack = (late: Promise<null>): Promise<unknown> =>
         Promise.race([this.untypeFirstTask(sessionId, this.controlSession(sessionId)?.agentId ?? sessionId, row!), late])
       if (row !== null && (state.firstTaskAhead || (underWay?.first && !underWay.paste))) waits.push(giveBack)
+      // A delivery answered already, as one taken back, is told nothing more.
+      const answers = !!underWay && (deliveryId !== undefined || personsOwn(underWay)) && stopAnswers(deliveryId)
       const notTyped = ({ going, receipt }: UnderWay): void => {
-        if (going()) refuse(sessionId, deliveryId, receipt)
-        else if (stopAnswers(deliveryId, receipt)) this.neverTyped(sessionId, deliveryId, receipt)
+        if (!answers) return
+        if (going()) refuse(sessionId, { deliveryId, receipt })
+        else this.neverTyped(sessionId, deliveryId, receipt)
       }
       if (underWay && !underWay.paste) notTyped(underWay)
-      for (const item of state.held) if (!item.cancelled) refuse(sessionId, item.deliveryId, item.receipt)
-      for (const item of state.queue) refuse(sessionId, item.deliveryId, item.receipt)
+      for (const item of state.held) if (!item.cancelled) refuse(sessionId, item)
+      for (const item of state.queue) refuse(sessionId, item)
       if (underWay?.paste) waits.push(async (late) => {
         const { session, content, receipt, first, going, paste } = underWay
         const team = deliveryId?.startsWith('team:') === true
@@ -1952,7 +1968,7 @@ export class SessionInputController {
         } else if (result !== null && enterWithheldReason(result)) {
           this.deps.left?.stop(session.agentId)
           if (team) this.delivery(sessionId, deliveryId, 'queued', 'enter_withheld')
-          if (!stopAnswers(deliveryId, receipt)) return
+          if (!answers) return
           inPrompt++
           const words = messageStillWaitsText(session.engine)
           this.delivery(sessionId, deliveryId, 'unknown', 'enter_withheld')
@@ -1966,8 +1982,10 @@ export class SessionInputController {
           else if (result !== null) this.delivery(sessionId, deliveryId, 'delivered')
           else if (team) this.delivery(sessionId, deliveryId, 'unknown', 'dispatch_ambiguous')
           state.deliveryId = deliveryId
+          state.awaitingFingerprint = fingerprint(content)
           state.awaitingContent = content
           state.awaitingReceipt = receipt
+          state.awaitingPersons = personsOwn(underWay)
           state.ambiguousDispatch = result === null || (typeof result !== 'boolean' && result.state !== 'succeeded')
           if (this.answerTyped(sessionId, state)) unknown++
         }
@@ -1987,7 +2005,8 @@ export class SessionInputController {
    *  Stop's key on its way may put it back in the box. */
   private answerTyped(sessionId: string, state: InputState): boolean {
     const session = this.controlSession(sessionId)
-    const tell = stopAnswers(state.deliveryId, state.awaitingReceipt)
+    const tell = state.deliveryId !== undefined ? stopAnswers(state.deliveryId)
+      : state.awaitingReceipt !== undefined || (state.awaitingPersons === true && state.awaitingFingerprint !== null)
     const sent = !!session && !state.ambiguousDispatch && this.sentAtOnce(session, state)
     if (tell && !sent) this.failAmbiguousSubmission(sessionId, state)
     else if (tell) {
@@ -2149,6 +2168,7 @@ export class SessionInputController {
     if (now - state.pastedAt >= ITEM_TTL_MS) state.ahead = []
     state.pastedAt = firstPaste ?? now
     state.adopted = false
+    state.awaitingPersons = !!state.underWay && personsOwn(state.underWay)
     if (firstPaste === undefined && !state.firstTask) state.cleared = false
   }
 
@@ -2360,13 +2380,14 @@ export class SessionInputController {
       state.timer = null
       if (!state.awaitingFingerprint || state.turnOpen) return
       const retry = this.retrySubmit(sessionId, session, state)
-      const { deliveryId, awaitingReceipt } = state
+      const { deliveryId, awaitingReceipt, pastedAt } = state
       void retry.catch((error: unknown) => {
         if (this.stopping) return
         console.warn(`[inject] ${sid(sessionId)} check after the paste failed · engine=${session.engine} · ${errorKind(error)}`)
         // A person's message only while it is the one awaited: its turn may have opened, or the next one been typed, meanwhile.
-        // A first task has no receipt, and is never given up here ([firstTaskEnded]).
-        if (deliveryId || (awaitingReceipt && awaitingReceipt === state.awaitingReceipt && !state.turnOpen)) this.failAmbiguousSubmission(sessionId, state)
+        // A first task is never given up here ([firstTaskEnded]).
+        const awaited = state.awaitingPersons && state.awaitingFingerprint !== null && awaitingReceipt === state.awaitingReceipt && pastedAt === state.pastedAt
+        if (deliveryId || (awaited && !state.turnOpen)) this.failAmbiguousSubmission(sessionId, state)
       })
     }, this.deps.submission.policy(session.engine)?.verifyMs ?? (session.engine === 'opencode'
         ? OPENCODE_SUBMIT_VERIFY_MS
