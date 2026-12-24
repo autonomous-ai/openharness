@@ -3847,6 +3847,7 @@ class AppNotifier extends ChangeNotifier {
       final agents = rawAgents
           .map((item) => Agent.fromJson(item as Map<String, dynamic>))
           .toList();
+      final heldThroughDrop = _listHeldThroughDrop(machine);
       // Answered over this socket, changed or not: the list is current as of now. Only once the
       // machine's list has been confirmed — a tick never stands in for that first one.
       if (machine.agentLoadStatus == AgentLoadStatus.loaded &&
@@ -3865,6 +3866,8 @@ class AppNotifier extends ChangeNotifier {
           _accountRead(machine, agent);
         }
         _lookForSentMessages(machine);
+        // The counts on it stand again (`phoneActivityOf`), and nothing else would draw them.
+        if (heldThroughDrop) notifyListeners();
         return;
       }
       // The machine's own list for the next launch too: what changed reached this phone without a
