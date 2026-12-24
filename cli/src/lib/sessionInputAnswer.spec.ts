@@ -398,6 +398,19 @@ describe('an answer goes in whatever message was typed before it', () => {
     r.controller.forget('s1')
   })
 
+  it('presses nothing when a permission is drawn over its words between the check\'s two reads, and does not call them taken', async () => {
+    vi.useFakeTimers()
+    const drawn = readFileSync(new URL('../engines/claude/__fixtures__/draft-permission-2.1.358-80x24.txt', import.meta.url), 'utf8')
+    let captures = 0
+    const r = rig('claude', { capture: async () => ++captures === 1 ? claudeBox('half a made-up sentence') : drawn })
+    r.send('half a made-up sentence')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(captures).toBeGreaterThan(1)
+    expect(r.enters()).toBe(0)
+    expect(r.said).toEqual(['ambiguous'])
+    r.controller.forget('s1')
+  })
+
   it('keeps the answer out while the check reads the screen, and presses its Enter on what it read', async () => {
     vi.useFakeTimers()
     const read = deferred<string>()
