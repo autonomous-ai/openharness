@@ -332,9 +332,11 @@ describe('an agent followed until it no longer works', () => {
   })
 
   // The automatic switch, and one that was told Now, look this way: neither asks the person about a count the restart doesn't.
-  it('says the commands that the restart goes by, not those a screen alone counts', async () => {
+  it('says the commands that the restart goes by, and those a screen alone counts only where they are asked for', async () => {
     const { core } = daemon((type) => type === 'agents_watch' ? { ok: true } : { activity: 'idle', backgroundCommands: null, background: { count: 2 } })
-    expect([await core.settled(ROW, never()), await core.rested(ROW, never())]).toEqual(Array(2).fill({ state: 'idle', dialog: null, commands: 0 }))
+    const without = [await core.settled(ROW, never()), await core.rested(ROW, never()), await core.look(ROW, false)]
+    expect(without).toEqual(Array(3).fill({ state: 'idle', dialog: null, commands: 0 }))
+    expect(await core.settled(ROW, never(), true)).toEqual({ state: 'idle', dialog: null, commands: 2 })
   })
 
   it('does not look for a change of another agent', async () => {

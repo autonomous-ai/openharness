@@ -2585,8 +2585,8 @@ describe('a Codex with two background commands', () => {
   const CODEX = '01a20001-1111-7222-8333-444455556666', ROLLOUT = `sessions/2026/12/24/rollout-2026-12-24T10-00-00-${CODEX}.jsonl`
   const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 10_000 })
   let agent: AgentView, spare: string, activity: string, service: Service
-  /** What each restart was asked, and how often Esc was pressed. */
-  let restarts: Json[], pressed: number
+  /** What each restart was asked, how often Esc was pressed, and how many commands its screen counts. */
+  let restarts: Json[], pressed: number, count: number
   beforeEach(async () => {
     spare = join(harnessPath('codex-profiles', home), 'spare')
     mkdirSync(spare, { recursive: true })
@@ -2596,7 +2596,7 @@ describe('a Codex with two background commands', () => {
     }
     await linkCodexProfile(spare)
     people = { 'codex default': signedIn(X), spare: signedIn(Y) }
-    restarts = []; pressed = 0; activity = 'idle'
+    restarts = []; pressed = 0; count = 2; activity = 'idle'
     agent = { agentId: 'one', engine: 'codex', sessionId: CODEX, codexHome: null, claudeHome: null, model: null, transcriptPath: join(home, '.codex', ROLLOUT),
       registeredAt: 1, active: true, frameEpoch: 'core:1' } as AgentView
     mkdirSync(dirname(agent.transcriptPath!), { recursive: true })
@@ -2605,7 +2605,7 @@ describe('a Codex with two background commands', () => {
   /** What the daemon answers, as the core does. */
   const answer = async (type: string, payload: Json): Promise<Json> => {
     switch (type) {
-      case 'agent_close': return activity === 'idle' ? { activity, backgroundCommands: null, background: { count: 2 } } : { activity }
+      case 'agent_close': return activity === 'idle' ? { activity, backgroundCommands: null, background: { count } } : { activity }
       case 'agent_keys': pressed++; activity = 'idle'; return { ok: true }
       case 'agent_restart':
         restarts.push(payload)
@@ -2642,6 +2642,30 @@ describe('a Codex with two background commands', () => {
   it('at its limit: the choice names them', async () => {
     runs(true)
     await soon(() => expect(last()).toMatchObject({ show: 'choice', to: spareId(), commands: 2 }))
+  })
+
+  it('at its limit, its choice made before the screen counted them: a tap is held, and goes once two may end', async () => {
+    count = 0
+    runs(true)
+    await soon(() => expect(last()).toMatchObject({ show: 'choice', to: spareId() }))
+    const { stop } = last()
+    count = 2
+    expect(await pick({ stop, action: 'switch', to: spareId() })).toEqual({ ok: true })
+    await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'commands', commands: 2, stop }))
+    expect(restarts).toEqual([])
+    expect(await pick({ stop, action: 'switch', to: spareId(), mayEnd: 2 })).toEqual({ ok: true })
+    await soon(() => expect(restarts).toEqual([expect.objectContaining({ home: spare, endBackground: 2 })]))
+  })
+
+  it('at work, picked by name: it is held once its turn ends', async () => {
+    activity = 'working'
+    runs()
+    await pick({ to: spareId() })
+    await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+    activity = 'idle'
+    turns.end('one')
+    await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'commands', commands: 2 }))
+    expect(restarts).toEqual([])
   })
 
   it('picked by name, it is held, and goes once two may end', async () => {
