@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { askingOver } from '../../lib/questionController.js'
 import { live } from './live.js'
 
 const line = (timestamp: string | undefined, payload: object) => JSON.stringify({ ...(timestamp ? { timestamp } : {}), type: 'event_msg', payload })
@@ -96,6 +97,13 @@ describe('which asking an approval of Codex is', () => {
     expect(open(go(), call('a'))).toBe('a')
     expect(open(go(), call('a'), output('a'), call('b'))).toBe('b')
     for (const lines of [[go()], [go(), call('a'), output('a')], [go(), call('a'), call('b')], [go(), call('a'), go('next')], [call('a')]]) expect(open(...lines)).toBeUndefined()
+    const [asked, beside] = [turnAfter(go(), call('a'), output('a'), call('b')), turnAfter(go(), call('a'), output('a'), call('b'), call('c'), output('c'))]
+    const over = (...lines: string[]) => askingOver(asked.asking!, asked.call, turnAfter(...lines).asking!)
+    expect(askingOver(asked.asking!, asked.call, beside.asking!)).toBe(false)
+    expect(over(go(), call('a'), output('a'), call('b'))).toBe(false)
+    expect(over(go(), call('a'), output('a'), call('b'), output('b'))).toBe(true)
+    expect(over(go('next', '2026-12-24T02:00:00.000Z'))).toBe(true)
+    expect(askingOver(asked.asking!, undefined, beside.asking!)).toBe(false)
   })
 
   it('is not told before a turn opens, with no opening time, past a cut record or a call with no id, nor while two calls are open', () => {

@@ -2163,7 +2163,7 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: async () => {},
       readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
-      questionControlFor: () => ({ apply, failure }), asking: () => state.asking, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      questionControlFor: () => ({ apply, failure }), asking: () => state.asking, openCall: () => state.openCall, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
       hookQuestions: (id) => watcher.hookQuestions(id), onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
     const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
     const answer = async (requestId: string, value: string) => {
@@ -2405,7 +2405,7 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       ['a permission, in its turn', PERMISSION, 'Yes', false],
       ['a question', LINE, 'Postgres', false],
     ])('asked again at once, the answer went in, and it is told as another: %s', async (_what, pane, choice, turns) => {
-      const state: State = { pane, asking: FIRST }
+      const state: State = { pane, asking: FIRST, openCall: 'toolu_2' }
       const t = await told(state)
       state.keyed = () => {
         state.asking = SECOND
@@ -2460,6 +2460,14 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       await t.polls(4)
       expect(new Set(t.ids()).size).toBe(2)
       expect(t.ids()).toHaveLength(2)
+      t.watcher.stopAll()
+    })
+
+    it('another call settles beside it as its key is not taken: the answer says so', async () => {
+      const state: State = { pane: PERMISSION, asking: FIRST, openCall: 'toolu_2' }
+      const t = await told(state)
+      state.keyed = () => { state.asking = '1766538000000|toolu_9'; return true }
+      expect(await t.answer(t.ids()[0], 'No')).toEqual(NOT_TAKEN)
       t.watcher.stopAll()
     })
 

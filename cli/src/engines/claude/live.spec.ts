@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { askingOver } from '../../lib/questionController.js'
 import { live } from './live.js'
 
 const at = (record: object, timestamp?: string) => JSON.stringify({ ...record, ...(timestamp === undefined ? {} : { timestamp }) })
@@ -77,6 +78,13 @@ describe('which asking an approval of Claude Code is', () => {
     expect(open(go(), call('a'))).toBe('a')
     expect(open(go(), call('a'), result('a'), call('b'))).toBe('b')
     for (const lines of [[go()], [go(), call('a'), result('a')], [go(), call('a'), call('b')], [go(), call('a'), go('next')], [call('a')]]) expect(open(...lines)).toBeUndefined()
+    const [asked, beside] = [turnAfter(go(), call('a'), result('a'), call('b')), turnAfter(go(), call('a'), result('a'), call('b'), call('c'), result('c'))]
+    const over = (...lines: string[]) => askingOver(asked.asking!, asked.call, turnAfter(...lines).asking!)
+    expect(askingOver(asked.asking!, asked.call, beside.asking!)).toBe(false)
+    expect(over(go(), call('a'), result('a'), call('b'))).toBe(false)
+    expect(over(go(), call('a'), result('a'), call('b'), result('b'))).toBe(true)
+    expect(over(go('next', '2026-12-24T02:00:00.000Z'))).toBe(true)
+    expect(askingOver(asked.asking!, undefined, beside.asking!)).toBe(false)
   })
 
   it('is not told before a turn opens, nor in one whose opening record says no time', () => {
