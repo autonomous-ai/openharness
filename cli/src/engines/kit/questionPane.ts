@@ -154,7 +154,7 @@ function findSubmitTab(capture: string, lines: string[]): { row: string; index: 
   return /^← .* →/.test(words(bar.map(({ text }) => text))) && words(open) === '✔ Submit' ? { row: submit.number, index: last - 1 } : null
 }
 
-/** What the `Ask` line over a Claude Code question says (2.1.357, claude/__fixtures__/README.md). */
+/** What the `Ask` line over a Claude Code question says (seen since 2.1.339, claude/__fixtures__/README.md). */
 export interface AskBar {
   /** Each question's tab in order, whether it is drawn answered (` ✔`): none for one question, whose line has no tabs. */
   answered: boolean[]
@@ -170,13 +170,15 @@ const REVERSED = '\u0000'
  * place, right under the dialog's rule, and its bold `Ask`, never by words: a message may quote one. A header is the
  * model's own words, so a tab is told by how it is drawn: a space on both sides of its header, one more between two tabs,
  * and the open one reversed, which nothing else says. A full line wraps, so tabs go on until a row that isn't tabs alone.
+ * Three spaces inside a header read as two tabs: the places after it move on by one, the same at every look.
  */
 export function askBar(rows: string[], at: number): AskBar | null {
   let rule = at
   while (rule >= 0 && !ruled(rows[rule])) rule--
   if (rule < 0 || !/^ {2}Ask /.test(plainRow(rows[rule + 1] ?? ''))) return null
   // An answered dialog's, left in the scrollback over one whose own top is gone.
-  if (earlierDialogEnd(rows.slice(0, at + 1).map(plainRow), at, at - rule) > rule) return null
+  const dialog = rows.slice(rule, at).map(plainRow)
+  if (earlierDialogEnd(dialog, dialog.length, dialog.length) >= 0) return null
   const sgr = new SgrCarry()
   for (const row of rows.slice(0, rule + 1)) sgr.feed(row)
   const first = drawnRow(rows[rule + 1], sgr)
@@ -1177,7 +1179,7 @@ function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undef
   // a label's words that read as a row.
   if (engine && (lines.slice(footer + 1).some((line) => parseRow(line)) || rows.some((row, k) => row.number !== String(k + 1)))) return null
 
-  // Claude Code's Submit tab since 2.1.357, which has a footer and no "Ready to submit your answers" (#6158). By its open tab
+  // Claude Code's Submit tab since 2.1.339, which has a footer and no "Ready to submit your answers" (#6158). By its open tab
   // and its row together: a model may name an option, or a header, either way.
   const submitRow = engine === 'claude' ? rows.find((row) => /^submit answers$/i.test(row.label)) : undefined
   if (submitRow && askBar(capture.split('\n'), start)?.open === 'submit') {
