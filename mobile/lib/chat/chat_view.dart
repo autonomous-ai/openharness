@@ -331,8 +331,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                           atWork:
                               conversation.working &&
                               identical(
-                                row.tools.last,
-                                conversation.items.last,
+                                row.unfolded ? row.tools.last : row,
+                                rows.last,
                               ),
                           onTap: () => fold(row),
                         ),

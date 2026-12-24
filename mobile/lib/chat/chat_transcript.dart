@@ -693,7 +693,14 @@ class ChatConversation extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  static final _word = RegExp(r'\S');
+
   List<ChatRow> _drawn() {
+    // An answer may begin with line breaks alone: until it has a word there is nothing to see, and it ends no run.
+    final items = [
+      for (final item in this.items)
+        if (item.role == ChatRole.tool || item.text.contains(_word)) item,
+    ];
     final rows = <ChatRow>[], taken = <ChatRun>{};
     for (var at = 0; at < items.length;) {
       if (items[at].role != ChatRole.tool) {
@@ -705,16 +712,18 @@ class ChatConversation extends ChangeNotifier {
         at++;
       }
       final tools = items.sublist(from, at);
-      final was = [for (final tool in tools) ?tool._run];
-      // The run its tools were in. Parted by a message, the later part is a new one, open as they were.
+      final was = {for (final tool in tools) ?tool._run};
+      // The run its tools were in. Parted by a message, the later part is a new one.
       final run =
-          was.where((run) => !taken.contains(run)).firstOrNull ??
-          (ChatRun()..open = was.firstOrNull?.open ?? false);
+          was.where((run) => !taken.contains(run)).firstOrNull ?? ChatRun();
+      // Open if any they were in was, so that none folds under its reader. One alone was folded and opened as its line;
+      // one taken holds its new tools by now, and is open as it was.
+      run.open = was.any(
+        (run) => run.tools.length == 1 && !taken.contains(run)
+            ? run.tools.single.open
+            : run.open,
+      );
       taken.add(run);
-      // One alone was folded and opened as its line.
-      if (run.tools.length == 1 && tools.length > 1) {
-        run.open = run.tools.single.open;
-      }
       run.tools = tools;
       for (final tool in tools) {
         tool._run = run;

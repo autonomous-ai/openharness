@@ -68,8 +68,8 @@ Open                >_ Ran 11 commands  ⌄
 - **What was done,** in this order, a kind with none left out: `Edited 2 files` · `ran 9 commands` · `read 4 files` ·
   `searched` · `used 2 tools`. What changes files comes first (the PM's point).
   - Edited: Edit, Write, MultiEdit, NotebookEdit, ApplyPatch, as the computer counts changed files today
-    (`handoffChangedFiles.ts`). Ran: Bash. Read: Read. Searched: Grep, Glob, LS, WebSearch. Used: every other, sub-agents
-    and web pages too.
+    (`handoffChangedFiles.ts`). Ran: Bash, Shell (Cursor's name for it). Read: Read. Searched: Grep, Glob, LS,
+    WebSearch. Used: every other, sub-agents and web pages too.
   - Files are counted by path: one file edited five times is one. Where a patch came cut, so that its files can't be
     counted, it says `Edited files`, without a number.
 - **At work:** while the run is the newest thing in the chat and the agent works, the row says its newest step with that

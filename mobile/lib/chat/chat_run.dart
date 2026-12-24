@@ -8,6 +8,7 @@ import 'package:harness_mobile/shared/theme/app_type.dart';
 
 import 'chat_place.dart';
 import 'chat_transcript.dart';
+import 'tool_input.dart';
 
 /// A run's row, and a command alone, as high as it is drawn. A touch reaches over the gaps above and below it too: a
 /// row of the list is hit only inside its own box, so they are in it, and its neighbours leave them out.
@@ -20,12 +21,10 @@ const double runLineHeight = 36;
 enum _Does { edit, run, read, search, other }
 
 _Does _doing(String? tool) => switch (tool) {
-  'Edit' ||
-  'Write' ||
-  'MultiEdit' ||
-  'NotebookEdit' ||
-  'ApplyPatch' => _Does.edit,
-  'Bash' => _Does.run,
+  'Edit' || 'Write' || 'MultiEdit' || 'NotebookEdit' => _Does.edit,
+  _ when patchTools.contains(tool) => _Does.edit,
+  // `Shell`: Cursor's.
+  'Bash' || 'Shell' => _Does.run,
   'Read' => _Does.read,
   'Grep' || 'Glob' || 'LS' || 'WebSearch' => _Does.search,
   _ => _Does.other,

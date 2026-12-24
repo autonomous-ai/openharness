@@ -1,5 +1,6 @@
 /// What a tool was given. [says]: the agent's own words on it. [line]: else what its line says beside its name.
-/// [given]: all of it, up to 2,000 characters. [files]: those it names; null for a patch that came cut.
+/// [given]: all of it, up to 2,000 characters. [files]: those it names; null for a patch whose files aren't known, as
+/// it came cut or their names are longer than that.
 typedef ToolInput = ({
   String? says,
   String line,
@@ -7,11 +8,15 @@ typedef ToolInput = ({
   List<String>? files,
 });
 
-/// Where what a tool was given stands, first come first; else it is the first text there is.
+/// Where what a tool was given stands, first come first; else it is the first text there is. A file is `filePath` for
+/// OpenCode and Kilo, `TargetFile` for Antigravity.
 const _keys = [
   'command',
   'cmd',
   'file_path',
+  'filePath',
+  'TargetFile',
+  'target_file',
   'notebook_path',
   'path',
   'pattern',
@@ -26,6 +31,10 @@ const _described = {'command', 'cmd', 'prompt'};
 
 const _fileTools = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Read'};
 final _pathKey = RegExp(r'path$', caseSensitive: false);
+const _targetKeys = {'TargetFile', 'target_file'};
+
+/// An engine's own `apply_patch`, as its computer names it.
+const patchTools = {'ApplyPatch', 'Apply_patch', 'Apply Patch'};
 
 const _beginPatch = '*** Begin Patch';
 final _endPatch = RegExp(r'^\*\*\* End Patch', multiLine: true);
@@ -60,21 +69,28 @@ ToolInput readToolInput(String tool, Object? input, {required bool live}) {
       .firstOrNull;
   final text = key == null ? '' : read(key);
 
-  final patch = const ['patch', 'input', 'raw', '']
+  final patches = patchTools.contains(tool);
+  final patch = const ['patch', 'patchText', 'input', 'raw', '']
       .map(read)
-      .where((text) => tool == 'ApplyPatch' || text.startsWith(_beginPatch))
+      .where((text) => patches || text.startsWith(_beginPatch))
       .map(_patchLines)
-      .where(_patchFile.hasMatch)
+      // A guest gets the first line alone, with no file in it.
+      .where((text) => !patches || _patchFile.hasMatch(text))
       .firstOrNull;
-  if (patch != null || tool == 'ApplyPatch') {
+  if (patch != null || patches) {
     final files = [
       for (final file in _patchFile.allMatches(patch ?? '')) file[1]!.trim(),
     ];
+    final names = files.join('\n');
+    final known =
+        files.isNotEmpty &&
+        names.length <= _most &&
+        _endPatch.hasMatch(patch ?? '');
     return (
       says: null,
       line: _line(files.isEmpty ? text : files.join(', ')),
-      given: _whole(files.isEmpty ? text : files.join('\n')),
-      files: _endPatch.hasMatch(patch ?? '') ? files : null,
+      given: _whole(files.isEmpty ? text : names),
+      files: known ? files : null,
     );
   }
 
@@ -85,7 +101,7 @@ ToolInput readToolInput(String tool, Object? input, {required bool live}) {
   final namesFile =
       _fileTools.contains(tool) &&
       key != null &&
-      (key.isEmpty || _pathKey.hasMatch(key));
+      (key.isEmpty || _pathKey.hasMatch(key) || _targetKeys.contains(key));
   return (
     says: says.isEmpty ? null : says,
     line: _line(text),
@@ -113,7 +129,10 @@ String _line(String text) {
   return line.length > 160 ? _start(line, 159) : line;
 }
 
-String _whole(String text) => text.length > 2000 ? _start(text, 2000) : text;
+/// The most characters kept of what a tool was given.
+const _most = 2000;
+
+String _whole(String text) => text.length > _most ? _start(text, _most) : text;
 
 /// The first [length] of [text], never half a character: that can't be drawn.
 String _start(String text, int length) {
