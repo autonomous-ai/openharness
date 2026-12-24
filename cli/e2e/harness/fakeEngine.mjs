@@ -2727,7 +2727,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
         await finish('(question cancelled)')
         return
       }
-      // The tool call is written once it is answered, as the real CLIs flush it.
+      // The tool call is written once it is answered, with its result. The real Claude Code writes it as it draws the dialog.
       if (engine === 'claude') {
         const id = `toolu_${turn}`
         claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }], stop_reason: 'tool_use' } })

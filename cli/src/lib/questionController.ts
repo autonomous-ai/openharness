@@ -1093,10 +1093,9 @@ export function pollsQuestions(engine: AgentEngine): boolean {
 }
 
 /**
- * The OUT half. The obvious source — the transcript's AskUserQuestion `tool_use` line — is useless here:
- * the CLI does not flush that line until the question has been ANSWERED (its JSONL `timestamp` is the
- * message's creation time, not its write time), so a device would only ever learn about a question after
- * it no longer exists. The dialog itself, on the other hand, is on screen the whole time it is waiting.
+ * The OUT half. The transcript's AskUserQuestion `tool_use` line is not the source: Claude Code writes it about as the
+ * dialog is drawn (0.3 s before it on 2.1.337 and 2.1.358, up to 0.1 s after it on 2.1.209), so it says a question was
+ * asked, not what an answer's key would go into now. The dialog itself is on screen the whole time it is waiting.
  *
  * So while a turn is open, and for a while after it or an attach (linger), we read the pane. This also means
  * the question survives an adapter restart and re-announces to a device that attaches mid-question — neither
