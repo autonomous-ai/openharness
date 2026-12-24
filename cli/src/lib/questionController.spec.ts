@@ -3286,6 +3286,18 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
+    it.each([['rises', 'none', '1 of 2', 1], ['falls', '1 of 2', 'none', 2]])('a subagent\'s total %s over a read that missed its dialog', async (_what, before, after, alerts) => {
+      const state: State = { pane: counted(FIRST_OF_TWO, before), asking: FIRST, call: 'toolu_2' }
+      const t = daemon(state)
+      await t.polls(2)
+      state.pane = ''
+      await t.polls()
+      state.pane = counted(FIRST_OF_TWO, after)
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(alerts)
+      t.watcher.stopAll()
+    })
+
     it('its total falls under the lead\'s own, its asking the same: one alert, and the first card\'s Yes goes in', async () => {
       const state: State = { pane: LEADS, asking: FIRST, call: 'toolu_2' }
       const t = daemon(state)
@@ -3463,6 +3475,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       ['a row that breaks elsewhere at one width', boxed(100, 'touch made.txt', 'echo done'), boxed(100, 'touch made.txt echo done'), {}],
       ['a row that breaks elsewhere at one width, after another width', NARROW, boxed(60, 'touch made.txt', '&& echo done'), {}],
       ['another call at a new width', WIDE, NARROW, { asking: SECOND, call: 'toolu_3' }],
+      ['a new width with its top cut off by the pane', WIDE, NARROW.slice(NARROW.indexOf('\n Bash command\n') + 1), {}],
       ['no call named at a new width', WIDE, NARROW, { call: undefined }],
       ['other words at a new width', WIDE, boxed(60, 'touch mode.txt &&', 'echo done'), {}],
       ['words gone from the end at a new width', boxed(100, 'touch made.txt && echo done twice'), NARROW, {}],
