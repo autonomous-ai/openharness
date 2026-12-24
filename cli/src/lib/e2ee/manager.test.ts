@@ -1064,7 +1064,7 @@ describe('what is sent as a session opens, with the gateway in the core\'s proce
     expect([h.mgr.hasSession('unpaired'), h.mgr.hasSession('bad')]).toEqual([false, false])
   })
 
-  it('keeps no session whose opening throws: the app, welcomed, is told it is gone, and its next hello opens one', () => {
+  it('keeps no session whose opening throws: the app\'s first frame is refused by its name, and its next hello opens one', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     let broken = true
     const dropped: string[] = []
@@ -1072,8 +1072,11 @@ describe('what is sent as a session opens, with the gateway in the core\'s proce
     const web = new WebPeer()
     h.mgr.trustPeer({ pub: pub(web), ...APPS.owner })
     h.mgr.handleFrame('app', web.hello())
-    expect(h.sent.map(({ frame }) => frame.type)).toEqual(['e2e_welcome', 'e2e_session_unknown'])
     expect(h.mgr.hasSession('app')).toBe(false)
+    // As any frame sealed for a session this machine does not hold: named, so the app knows it was not taken.
+    expect(h.mgr.sessionGone('app', { type: 'message', payload: { __e2e: { n: 0 } } }))
+      .toEqual({ type: 'e2e_session_unknown', payload: { refused: { type: 'message', n: 0 } } })
+    expect(h.sent.map(({ frame }) => frame.type)).toEqual(['e2e_welcome'])
     // What was opened of it on the way is let go too.
     expect(dropped).toEqual(['app'])
     expect(warn.mock.calls).toEqual([['[e2ee] a session could not be opened: Error']])

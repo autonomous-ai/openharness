@@ -1,6 +1,6 @@
 import { parseEngineQuestionPane } from '../engines/screens.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { questionRequestId, type QuestionView } from '../lib/questionController.js'
+import { LAUNCH_READ_MS, questionRequestId, type QuestionView } from '../lib/questionController.js'
 import type { PaneAsk, PersonDialog } from '../engines/facets/screen.js'
 import { DIALOG_LINES } from '../lib/dialogLines.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -551,6 +551,26 @@ describe('questions', () => {
       asking.questionWatcher.stopAll()
       expect(each).toEqual([7, 0, 0, 0, 0, 0])
     })
+  })
+
+  // With a window here nothing goes unread for want of a client, but a launch screen held past its cap is read on no clock,
+  // only once as a client comes (questionController.ts `readPastCap`), an app away from this desk as any other.
+  it('has a launch screen skipped in the terminal, past its cap, close for an app that connects while a window is here', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const row = { agentId: 'a5', sessionId: '', boundAt: null, engine: 'codex', active: true, registeredAt: 1, primaryRuntimeKey: 'tmux:%1' } as RegisteredSession
+    let dialog: PersonDialog | null = 'update'
+    const { deps, asking } = setup({ resolve: () => row, readQuestion: async () => ({ question: null, dialog }) })
+    asking.questionWatcher.readLaunch(row)
+    await vi.advanceTimersByTimeAsync(LAUNCH_READ_MS + 60_000)
+    dialog = null
+    const remote = vi.mocked(deps.clients.sendRemote)
+    remote.mockClear()
+    asking.reannounceRemote('joined', false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    asking.questionWatcher.stopAll()
+    vi.useRealTimers()
+    expect(remote.mock.calls.map(([frame]) => frame.type)).toEqual(['commander_question', 'commander_questions_open', 'commander_question_close'])
   })
 
   // Another app, a window here among them, finds a client here already: nothing went unread for want of one.
