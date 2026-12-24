@@ -294,8 +294,8 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       // The same file under another spelling keeps its tail and the holds on it (#6088).
       const kept = !!previous && (previous.path === path || previous.named === path
         || (fromOffset === undefined && await tailNamed(id, previous, path)))
-      // Forgotten, or followed anew, while it looked: that is the session's tail now.
-      if (tails.get(id) !== previous) return
+      // Forgotten, followed anew, or bound to another path while it looked: the newest follow's is the session's tail.
+      if (tails.get(id) !== previous || deps.bySession(id)?.transcriptPath !== path) return
       if (kept) { previous.named = path; rewatch(previous); schedule(id); return }
       if (previous) {
         tails.delete(id)
