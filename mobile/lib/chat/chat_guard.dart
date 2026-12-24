@@ -38,13 +38,7 @@ class ChatGuard extends StatefulWidget {
 
 class _ChatGuardState extends State<ChatGuard> {
   /// Found once the answer is laid out: the next frame shows the plain words.
-  void _failed() {
-    final item = widget.item;
-    // Flutter has told the error itself, and does not hand it on.
-    if (!item.plain && item.unread == null) _tell('a part of it was not drawn');
-    // Another page with this chat may have found it first, and asks only for itself.
-    setState(() => item.plain = true);
-  }
+  void _failed() => setState(() => _turnPlain(widget.item));
 
   @override
   Widget build(BuildContext context) {
@@ -57,17 +51,23 @@ class _ChatGuardState extends State<ChatGuard> {
     }());
     return Padding(
       padding: widget.padding,
-      child: item.plain
-          ? words
-          : _Guarded(
-              item: item,
-              words: words,
-              onFailed: _failed,
-              // Words that could not be read are not read again until others come.
-              child: item.unread == item.text ? words : answer,
-            ),
+      child: _Guarded(
+        item: item,
+        words: words,
+        onFailed: _failed,
+        // Words that could not be read are not read again until others come.
+        child: item.plain || item.unread == item.text ? words : answer,
+      ),
     );
   }
+}
+
+/// A part of [item] was not built or not laid out.
+void _turnPlain(ChatItem item) {
+  // Flutter has told the error itself, and does not hand it on. Another page with this chat may have found it first,
+  // and asks only for itself.
+  if (!item.plain && item.unread == null) _tell('a part of it was not drawn');
+  item.plain = true;
 }
 
 /// The first time an answer fails, so one line each. Never the error's own words: they can quote the answer.
@@ -91,7 +91,7 @@ class _Guarded extends SingleChildRenderObjectWidget {
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderGuarded(onFailed);
+      _RenderGuarded(onFailed, (context as _GuardedElement).showWords);
 
   @override
   void updateRenderObject(BuildContext context, _RenderGuarded renderObject) =>
@@ -123,14 +123,27 @@ class _GuardedElement extends SingleChildRenderObjectElement {
       return super.updateChild(null, words, newSlot);
     }
   }
+
+  /// Puts the plain words in the answer's place while it is laid out.
+  void showWords() {
+    final _Guarded(:item, :words, :onFailed) = widget as _Guarded;
+    _turnPlain(item);
+    owner!.buildScope(
+      this,
+      () => update(
+        _Guarded(item: item, words: words, onFailed: onFailed, child: words),
+      ),
+    );
+  }
 }
 
 /// Looks at the answer as it is laid out: Flutter has put an error's box in the place of a part that could not be
 /// built, and left one that could not be laid out without a size.
 class _RenderGuarded extends RenderProxyBox {
-  _RenderGuarded(this.onFailed);
+  _RenderGuarded(this.onFailed, this.showWords);
 
   VoidCallback onFailed;
+  final VoidCallback showWords;
 
   bool _mayFail = false;
 
@@ -138,17 +151,20 @@ class _RenderGuarded extends RenderProxyBox {
   /// the answer is, and has no size until then.
   bool get _failed => _mayFail = _mayFail && _holdsError(child!);
 
-  /// In the frame it fails in, the answer keeps the room it had.
+  /// In the frame it fails in, the answer keeps the room it had. One that comes in that frame has none, and other rows
+  /// would stand there: all of it is laid out just now, so it has failed for sure, and is plain at once.
   @override
   void performLayout() {
-    final child = this.child!;
-    child.layout(constraints, parentUsesSize: true);
+    child!.layout(constraints, parentUsesSize: true);
     // Looked through each time: an answer's size says nothing of a part that failed in a frame of its own, or while
     // another part grew.
-    _mayFail = _holdsError(child);
-    size = _mayFail
-        ? constraints.constrain(hasSize ? size : Size.zero)
-        : child.size;
+    _mayFail = _holdsError(child!);
+    if (_mayFail && !hasSize) {
+      invokeLayoutCallback<BoxConstraints>((_) => showWords());
+      child!.layout(constraints, parentUsesSize: true);
+      _mayFail = false;
+    }
+    size = _mayFail ? constraints.constrain(size) : child!.size;
     if (!_mayFail) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!attached) return;
