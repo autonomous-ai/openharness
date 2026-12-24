@@ -264,6 +264,15 @@ describe('the 10-minute limit', () => {
     expect(agents.size).toBe(0)
   })
 
+  it('an Esc at its own time: a start run before it and taken after is of one it ended, and one run after it stays', () => {
+    const agents = new RunningSubagents(() => 100)
+    agents.start('next', 6); agents.launched('launched')
+    agents.interrupted(5)
+    expect(agents.size).toBe(1)
+    agents.start('waited-on', 4); expect(agents.size).toBe(1)
+    agents.start('launched', 4); agents.start('later', 7); expect(agents.size).toBe(3)
+  })
+
   it('keeps the last SUBAGENTS_MAX launches', () => {
     const agents = new RunningSubagents()
     for (let i = 0; i <= SUBAGENTS_MAX; i++) agents.launched(`a${i}`)

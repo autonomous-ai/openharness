@@ -1832,9 +1832,9 @@ describe('a lead that works on after a subagent ends', () => {
       announceTurnAborted: vi.fn(), armWaitWatch: vi.fn(), clearWaitWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
       turnActivity, tell: beats.tell, awaitDialog: vi.fn(), startHeartbeat: beats.startHeartbeat,
     })
-    const read = (line: string) => {
+    const read = (line: string, how: TranscriptRead = {}) => {
       const { events, at, over } = parser.ingest(line)
-      hooks.transcript('s1', events, { at, over, turn: parser.snapshot() })
+      hooks.transcript('s1', events, { at, over, turn: parser.snapshot(), ...how })
     }
     /** What an account switch and `harness wait` ask of it before they act (core/agents/close.ts), its pane not read. */
     const look = () => inspectCloseActivity(row, null, normalizers.sessionTurnState('s1'), false)
@@ -2149,6 +2149,28 @@ describe('a lead that works on after a subagent ends', () => {
       run.prompt(); run.call('call-b', 'Agent')
       run.result('call-b', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'b' } }); run.starts('b'); await run.after(5)
       run.read(record('user', ESC)); await works(run)
+    })
+
+    // Each hook is a process of its own: the start of one its lead waited on can come after the Esc that ended it is read, and
+    // it sends no stop. Counted, it was work for 10 minutes, and kept a switch waiting.
+    it.each<[string, (run: Lead) => void]>([
+      ['an Esc', () => {}],
+      ['a cancel, whose Esc is read after it', run => run.normalizers.closeTurns('s1')],
+    ])('one its lead waited on, its start taken after %s: no work', async (_, stopped) => {
+      const run = follow()
+      run.prompt(); run.call('call-c', 'Agent'); const ranAt = Date.now(); await run.after(1)
+      stopped(run); run.read(record('user', ESC))
+      run.hooks.onSubagent({ sessionId: 's1', started: true, subagentId: 'c', firedAt: ranAt })
+      expect(run.look()).not.toBe('working')
+      await run.after(5); expect(run.state()).toBe('idle')
+    })
+
+    it('an Esc read as history: the one its lead waited on is gone, and one started since runs', async () => {
+      const run = follow()
+      run.prompt(); run.call('call-c', 'Agent'); run.starts('c'); await run.after(5)
+      const esc = record('user', ESC); await run.after(5); run.starts('d')
+      run.read(esc, { replay: true }); expect(run.look()).toBe('working')
+      run.stops('d'); expect(run.look()).not.toBe('working')
     })
 
     // What the person stopped, or a failure did, is no work: a switch of its model or its account goes on.
