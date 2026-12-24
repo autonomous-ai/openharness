@@ -11,7 +11,7 @@ class _Enters extends SentMessages {
   _Enters()
     : super(
         answers: (_) => false,
-        asking: (_, _) => null,
+        asking: (_, _) => false,
         readEnd: (_, _) async => null,
       );
   var told = 0;

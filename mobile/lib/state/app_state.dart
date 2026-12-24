@@ -629,7 +629,7 @@ class AppNotifier extends ChangeNotifier {
   late final sentMessages = SentMessages(
     answers: (machineId) =>
         stateOf(machineId)?.messageOutcomeAvailable ?? false,
-    asking: (machineId, agentId) => questionFor(machineId, agentId)?.requestId,
+    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
     readEnd: _readConversationEnd,
     now: () => syncClock(),
   );

@@ -23,8 +23,7 @@ class _App {
 
   late final sent = SentMessages(
     answers: (_) => answers,
-    asking: (machineId, agentId) =>
-        asking && '$machineId/$agentId' == 'm/a' ? 'q' : null,
+    asking: (machineId, agentId) => asking && '$machineId/$agentId' == 'm/a',
     readEnd: (machineId, agentId) {
       reads.add('$machineId/$agentId');
       final read = Completer<ConversationEnd?>();

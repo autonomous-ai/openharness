@@ -5136,7 +5136,7 @@ class AppNotifier extends ChangeNotifier {
   late final sentMessages = SentMessages(
     answers: (machineId) =>
         machineStates[machineId]?.messageOutcomeAvailable == true,
-    asking: (machineId, agentId) => questionFor(machineId, agentId)?.requestId,
+    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
     readEnd: _readConversationEnd,
     onNeedsBox: _openMessageBoxes,
     now: () => clock.now(),

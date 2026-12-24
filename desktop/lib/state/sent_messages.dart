@@ -146,9 +146,6 @@ class _Agent {
   /// it, when it was only left in the agent's prompt.
   _Message? last, beforeLeft;
 
-  /// The last question that closed: a refusal for it may be heard after.
-  String? closed;
-
   bool reading = false;
   Timer? timer;
 
@@ -191,8 +188,8 @@ class SentMessages extends ChangeNotifier {
   /// Whether the computer says what became of a message.
   final bool Function(String machineId) answers;
 
-  /// The question the agent has open.
-  final String? Function(String machineId, String agentId) asking;
+  /// Whether the agent has a question open.
+  final bool Function(String machineId, String agentId) asking;
 
   /// Reads the end of the agent's conversation; null when it can't.
   final Future<ConversationEnd?> Function(String machineId, String agentId)
@@ -309,11 +306,6 @@ class SentMessages extends ChangeNotifier {
           _ => null,
         };
         _giveBack(agent, message, words, question);
-        // Its answer came first. One asked again with the same words has the same id.
-        if (agent.closed case final closed?
-            when closed != asking(machineId, agent.key.agentId)) {
-          _answered(agent, (question) => question.id == closed);
-        }
       case 'unknown':
         message
           ..heard = true
@@ -351,18 +343,17 @@ class SentMessages extends ChangeNotifier {
   /// What joins a running turn starts none, and the computer says no more of it.
   void entered(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
-    if (agent == null || asking(machineId, agentId) != null) return;
+    if (agent == null || asking(machineId, agentId)) return;
     final left = agent.left.toList();
     if (left.isEmpty) return;
     agent.errors.removeWhere(left.contains);
     _changed(agent);
   }
 
-  /// The agent's question [id] is no longer asked, wherever it was answered.
+  /// The agent's question [id] is no longer asked, wherever it was answered. A refusal for it is always heard before.
   void questionClosed(String machineId, String agentId, Object? id) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null || id is! String) return;
-    agent.closed = id;
     _answered(agent, (question) => question.id == id);
   }
 
