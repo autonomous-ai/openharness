@@ -39,9 +39,7 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
   const wrong: string[] = [], began = Date.now()
   const note = (event: string): void => { trace.push(`${Date.now() - began} ${event}`) }
   const later = (ms: number): Promise<void> => ms ? new Promise((done) => { setTimeout(done, ms) }) : Promise.resolve()
-  let slow = 0, checks = 0, closing = false, stopping = false, answered = false, errors = 0
-  /** What was told as its agent was closed. */
-  const over = new Set<string>()
+  let slow = 0, checks = 0, stopping = false, answered = false, errors = 0
   /** The pane: what its box holds, and what the engine was given of it. */
   const pane = { box: '', dialog: false, readable: true, lease: true, working: false, queue: [] as string[], took: [] as string[], pasted: [] as string[], processes: [] as number[] }
   let row: RegisteredSession | undefined = { agentId: 'a1', engine, sessionId: 's1', processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [], active: true } as unknown as RegisteredSession
@@ -79,7 +77,6 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
     if (process() !== its) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
     options?.at?.('pasting')
-    if (over.has(text.replace('words of ', ''))) wrong.push(`${text}: typed after its agent was closed`)
     touched(`paste ${text}`)
     pane.pasted.push(text)
     pane.box += text
@@ -103,7 +100,6 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
   const add = (to: Map<string, string[]>, id: string, what: string): void => {
     to.set(id, [...to.get(id) ?? [], what])
     note(`${id} told ${what}`)
-    if (closing) over.add(id)
     if (!stopping) return
     // A stop knows how far each got.
     const text = people.get(id) ?? `words of ${id}`, pressed = pane.took.some((words) => holds(words, text))
@@ -190,7 +186,7 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
     // Longer than a stop waits: a check of the pane, or a key's answer, that hangs.
     [2, () => { checks = chance(0.5) ? 0 : upTo(6_000); note(`checks ${checks}`) }],
     [1, () => { if (gate.holding('a1')) { note('moved'); void gate.release('a1') } else { note('moves'); gate.hold('a1') } }],
-    [1, () => { if (closed) return; closed = true; const then = next(); note(then < 0.5 ? 'closed' : then < 0.75 ? 'handed over again' : 'a new process'); closing = true; inputs.input.forget('a1'); inputs.deviceInput.forget('a1'); closing = false
+    [1, () => { if (closed) return; closed = true; const then = next(); note(then < 0.5 ? 'closed' : then < 0.75 ? 'handed over again' : 'a new process'); inputs.input.forget('a1'); inputs.deviceInput.forget('a1')
       // Its pane goes too, and what its box held.
       if (then < 0.5) { row = undefined; pane.box = '' } else if (then >= 0.75) {
         // As the registry has it: a new row, or this one changed in place.

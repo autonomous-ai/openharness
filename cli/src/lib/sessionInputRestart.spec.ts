@@ -947,19 +947,52 @@ describe('what is being pasted when Harness stops', () => {
     expect(keep).toHaveBeenCalledExactlyOnceWith('a1', 'go on', process(2))
   })
 
-  it.each([
-    ['a person\'s', undefined, 'agent_gone'], ['the dial\'s', 'dial:1', 'unknown'], ['a teammate\'s', 'team:1', 'unknown'],
-  ])('%s, not begun as its agent is closed: told so once, and never pasted into the id\'s next process', async (_whose, id, told) => {
-    const { t, pasted, goes } = notBegun(), receipts: unknown[][] = []
-    t.controller.submit('a1', 'go on', id, id ? undefined : (...said: unknown[]) => { receipts.push(said) })
+  it('sent again, its Enter alone going in: the process there as that Enter began, noted afresh by each try', async () => {
+    const process = (pid: number) => ({ pid, executable: 'codex', startMarker: `${pid}` }), keep = vi.fn()
+    const row = { agentId: 'a1', sessionId: 'a1', engine: 'codex', runtimes: [], processIdentity: process(1) } as unknown as RegisteredSession
+    let tries = 0
+    const t = setup('codex', { getSession: () => row, inject: async (_id, _text, _delivery, typing) => {
+      typing!.at('entering')
+      return ++tries === 1 ? terminalActionNotStarted(TERMINAL_LEASE_REFUSED) : never()
+    } })
+    Object.assign((t.controller as unknown as { deps: SessionInputDeps }).deps.left!, { keep })
+    t.send('go on')
     await pass(0)
-    t.controller.forget('a1')
-    goes()
-    await pass(60_000)
-    expect(pasted).toEqual([])
-    expect(id ? t.ends() : receipts).toEqual([id ? { deliveryId: id, state: told, reason: 'agent_gone' } : [told, 'This harness is no longer available.']])
+    row.processIdentity = process(2)
+    await pass(1_000)
+    expect(tries).toBe(2)
+    row.processIdentity = process(3)
     await late(t)
-    expect([receipts.length, t.ends().length]).toEqual(id ? [0, 1] : [1, 0])
+    expect(keep).toHaveBeenCalledExactlyOnceWith('a1', 'go on', process(2))
+  })
+
+  it('held back, then its Enter going in at a look: still the process of its paste', async () => {
+    const process = (pid: number) => ({ pid, executable: 'codex', startMarker: `${pid}` }), keep = vi.fn()
+    const row = { agentId: 'a1', sessionId: 'a1', engine: 'codex', runtimes: [], processIdentity: process(1) } as unknown as RegisteredSession
+    const t = setup('codex', { getSession: () => row, inject: async (_id, _text, _delivery, typing) => { typing!.at('pasting'); typing!.at('pasted'); return withheld } })
+    Object.assign((t.controller as unknown as { deps: SessionInputDeps }).deps.left!, { keep })
+    t.left.add('a1')
+    t.look.mockImplementationOnce((_id, enters) => { row.processIdentity = process(2); enters!(); return never() })
+    t.send('go on')
+    await pass(1_000)
+    expect(t.look).toHaveBeenCalledOnce()
+    await late(t)
+    expect(keep).toHaveBeenCalledExactlyOnceWith('a1', 'go on', process(1))
+  })
+
+  // The agent lives on, and its row says that the task was typed: dropped here, it would never be.
+  it('a first task forgotten by a rebound while it waits for its paste is typed all the same', async () => {
+    const typed: string[] = []
+    let goes!: () => void
+    const t = setup('openclaw', { inject: (_id, text, _delivery, typing) => new Promise((done) => {
+      goes = () => { if (typing!.goes()) typed.push(text); done(typed.length ? ok : terminalActionNotStarted('terminal control revoked')) }
+    }) })
+    t.controller.submitFirstTask('a1', 'the task')
+    await pass(0)
+    t.controller.rebound('a1')
+    goes()
+    await pass(30_000)
+    expect(typed).toEqual(['the task'])
   })
 
   it('for an agent closed meanwhile, over before the stop: answered then, and not again', async () => {

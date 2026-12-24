@@ -53,12 +53,11 @@ One step, first in both teardowns, while the connections are open. From then on 
 - A message the person's Stop came before (#6050) is told of that Stop, as with no restart, and never of the restart as well.
 - After its answer nothing goes in, on any engine: a message still being typed after 1 s stops where it is, its Enter
   unpressed, and one whose paste has not begun is never pasted. A message still being typed for an agent closed
-  meanwhile is answered too, and marked only in the process it was typed into; one not pasted as its agent closed never
-  is. A look at the box that may press an Enter held back is waited for as a message being typed is, and answered by
-  whether that Enter began. A Stop whose key isn't in yet, one that waits for the pane included, presses none, and the
-  person reads "Stop did not reach this agent." Nor is any other key of Harness's pressed: the clear of an engine's
-  echo, or an Enter pressed again. Nor is a command of the engine's own typed: not Codex's `/stop` after a Stop (#6069),
-  whose person is told how to end what still runs.
+  meanwhile is answered too, and marked only in the process it was typed into. A look at the box that may press an Enter
+  held back is waited for as a message being typed is, and answered by whether that Enter began. A Stop whose key isn't
+  in yet, one that waits for the pane included, presses none, and the person reads "Stop did not reach this agent." Nor
+  is any other key of Harness's pressed: the clear of an engine's echo, or an Enter pressed again. Nor is a command of
+  the engine's own typed: not Codex's `/stop` after a Stop (#6069), whose person is told how to end what still runs.
 - A plain Terminal's messages (#6067) wait outside `sessionInput.ts`, for the pane or for its move: the same step answers them
   the same way. One being typed is waited for up to 1 s, then answered by how far it got, as above.
 

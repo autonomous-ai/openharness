@@ -260,9 +260,9 @@ interface UnderWay {
   going: () => boolean
   /** How far its last try at the pane got. */
   step: SubmitStep
-  /** The agent's process as its paste began: the registry changes a row in place. */
+  /** The agent's process as its paste began, or its Enter where words already there needed none: the registry changes a row in place. */
   typedInto?: ProcessIdentity | null
-  /** It was answered by that step, by a stop or as its agent closed: it goes no further. */
+  /** A stop answered it by that step: it goes no further. */
   over?: true
   /** Its last try at the pane, still running or ended: its paste, or a look that may press the Enter held back
    *  ([finishTyped]). None yet, or one that typed nothing: the message only waits. Null: it left the box, unseen how.
@@ -999,7 +999,7 @@ export class SessionInputController {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
     let deadline = now() + LEASE_WAIT_MS
     const writing = state.underWay!
-    const attempt = (): Promise<boolean | TerminalActionResult> => { state.attempt = {}; writing.step = 'waiting'; const tried = paste(); writing.paste = tried; return tried }
+    const attempt = (): Promise<boolean | TerminalActionResult> => { state.attempt = {}; writing.step = 'waiting'; writing.typedInto = undefined; const tried = paste(); writing.paste = tried; return tried }
     const refused = (): TerminalActionResult => ({ state: 'failed', dispatch: 'not_started', reason: 'held' })
     if (held()) return refused()
     if (!current()) return { state: 'failed', dispatch: 'not_started', reason: TERMINAL_LEASE_REFUSED }
@@ -1955,11 +1955,7 @@ export class SessionInputController {
       }
       state.held = []
       state.cancelled = true
-      if (state.underWay) {
-        this.forgotten.set(state, sessionId)
-        // Not pasted yet, it never is: its sender hears that the agent is gone, and the id may be a new process's by then.
-        if (state.underWay.step === 'waiting') state.underWay.over = true
-      }
+      if (state.underWay) this.forgotten.set(state, sessionId)
     }
     this.states.delete(sessionId)
     state?.wake?.()
@@ -2107,7 +2103,7 @@ export class SessionInputController {
   private typingOf(writing: UnderWay): Typing {
     return { goes: () => !writing.over, at: (step) => {
       writing.step = step
-      if (step === 'pasting') writing.typedInto = this.controlSession(writing.session.agentId)?.processIdentity
+      if (step === 'pasting' || (step === 'entering' && writing.typedInto === undefined)) writing.typedInto = this.controlSession(writing.session.agentId)?.processIdentity
     } }
   }
 
