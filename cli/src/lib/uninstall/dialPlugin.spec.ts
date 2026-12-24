@@ -15,7 +15,7 @@ import { runDeviceCommand } from '../../deviceClaude/command.js'
 import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from '../../devices/claudePlugin.js'
 import { installedRoot, type CodexRun } from '../../devices/codexPlugin.js'
 import * as trust from '../../devices/codexPluginTrust.js'
-import { DIAL_SKILLS } from '../../devices/dialSkill.js'
+import { DIAL_SKILLS, DIAL_SKILL_NAMES } from '../../devices/dialSkill.js'
 import * as records from '../../devices/dialSkillFiles.js'
 import { DIAL_SETUP_FILE, DIAL_SKILL_FILE, readPluginHomes, readRemoved, readSetup, readWritten, writePluginHomes, writeRemoved, writeSetup, type DialEngine, type DialSetupRecord } from '../../devices/dialSkillFiles.js'
 import { recordRunning } from '../../testing/engineRunRecord.js'
@@ -211,10 +211,10 @@ function rig(over: Partial<DialPluginDeps> = {}) {
     writeFileSync(configFile(home), text)
     return home
   }
-  /** [text] as the dial skill in [home]'s `skills/`, whose path is the answer. */
-  const skill = (home: string, text = DIAL_SKILLS.claude): string => {
-    mkdirSync(join(home, 'skills', 'dial'), { recursive: true, mode: 0o700 })
-    writeFileSync(join(home, 'skills', 'dial', 'SKILL.md'), text)
+  /** [text] as the dial skill in [home]'s `skills/`, under [name], whose path is the answer. */
+  const skill = (home: string, text = DIAL_SKILLS.claude, name = 'dial'): string => {
+    mkdirSync(join(home, 'skills', name), { recursive: true, mode: 0o700 })
+    writeFileSync(join(home, 'skills', name, 'SKILL.md'), text)
     return join(home, 'skills')
   }
   const setup = (record: Partial<DialSetupRecord>): void => {
@@ -794,7 +794,7 @@ describe('the dial skill', () => {
     const r = rig()
     const [setup, command, edited, theirs] = [r.skill(r.at('a')), r.skill(r.at('b')), r.skill(r.at('c'), OLD_SKILL), r.skill(r.at('d'), '---\nname: dial\n---\nmine\n')]
     r.skill(r.claudeHome)
-    r.skill(r.codexHome, DIAL_SKILLS.codex)
+    r.skill(r.codexHome, DIAL_SKILLS.codex, DIAL_SKILL_NAMES.codex)
     r.setup({ homes: { claude: [setup], codex: [edited] } })
     writeRemoved(r.dataDir, 'codex', false, [command, theirs, setup])
     const removal = await r.run()
@@ -804,6 +804,22 @@ describe('the dial skill', () => {
     expect(textOf(join(edited, 'dial', 'SKILL.md'))).toBe(OLD_SKILL)
     expect(textOf(join(theirs, 'dial', 'SKILL.md'))).toBe('---\nname: dial\n---\nmine\n')
     expect(r.calls).toEqual([])
+  })
+
+  // A Codex home a release before #6075 wrote into still holds Codex's text under dial, until the devices move it.
+  it('a Codex home\'s skill under both names: this release\'s goes, the older text stays and is said, and the home stays recorded', async () => {
+    const r = rig()
+    const older = DIAL_SKILLS.codex.replace(`name: ${DIAL_SKILL_NAMES.codex}`, 'name: dial')
+    r.skill(r.codexHome, older)
+    const skills = r.skill(r.codexHome, DIAL_SKILLS.codex, DIAL_SKILL_NAMES.codex)
+    r.setup({ homes: { claude: [], codex: [skills] } })
+    expect(await r.run()).toEqual({
+      ...NOTHING, done: ['removed the dial skill from ~/.codex/skills'],
+      notes: ["left ~/.codex/skills/dial/SKILL.md: it is not this version's text. Delete it if you do not want it"],
+    })
+    expect(existsSync(join(skills, DIAL_SKILL_NAMES.codex))).toBe(false)
+    expect(textOf(join(skills, 'dial', 'SKILL.md'))).toBe(older)
+    expect(readSetup(r.dataDir).homes.codex).toEqual([skills])
   })
 
   it('one folder of both engines\' is cleared once', async () => {
@@ -817,7 +833,7 @@ describe('the dial skill', () => {
   it.skipIf(onWindows)('one that could not be removed is a problem, and the next one goes', async () => {
     const r = rig()
     const shut = r.skill(r.claudeHome)
-    r.skill(r.codexHome, DIAL_SKILLS.codex)
+    r.skill(r.codexHome, DIAL_SKILLS.codex, DIAL_SKILL_NAMES.codex)
     chmodSync(join(shut, 'dial'), 0o500)
     cleanup.push(() => chmodSync(join(shut, 'dial'), 0o700))
     expect(await r.run()).toEqual({
