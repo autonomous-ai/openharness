@@ -293,10 +293,12 @@ export const screen: EngineScreen = {
 
 /**
  * Claude Code's view scrolled up over its permission or question (2.1.358, #6144), the dialog below the edge: its last row
- * says it waits, in its own white on grey, drawn over that row's middle. `(click) ↓` once it has seen the mouse, else the
- * key that scrolls (`fn+↓` on a Mac). By the colours and the last row only: the agent's words never carry them.
+ * says it waits, in its own colours on its own background, drawn over that row's middle. `(click) ↓` once it has seen the
+ * mouse, else the key that scrolls (`fn+↓` on a Mac). By a background set right before the words and the last row only:
+ * the agent's words never carry an escape. Any colour of 256 or of true colour: a light theme and Windows draw others.
  */
-const SCROLLED_AWAY = /\u001b\[38;5;231m\u001b\[48;5;236m Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) /
+const SGR_COLOUR = String.raw`(?:5;\d{1,3}|2;\d{1,3};\d{1,3};\d{1,3})`
+const SCROLLED_AWAY = new RegExp(String.raw`\u001b\[(?:38;${SGR_COLOUR}m\u001b\[|38;${SGR_COLOUR};)?48;${SGR_COLOUR}m Waiting for your answer (?:\(click\) ↓|· \S{1,12} to scroll) `)
 function scrolledAway(capture: string): boolean {
   const rows = capture.replace(/\n+$/, '').split('\n')
   return SCROLLED_AWAY.test(rows.at(-1) ?? '')

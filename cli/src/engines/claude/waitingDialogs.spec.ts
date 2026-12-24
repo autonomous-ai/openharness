@@ -65,6 +65,23 @@ describe('Claude Code\'s view scrolled up over its dialog', () => {
     expectWaiting(scrolled(name), 'scrolled', 'scrolled_open')
   })
 
+  // Another theme or terminal draws other colours (Builder07): a light one's 256, Windows's true colour, in one code or two.
+  it.each([
+    ['a light theme\'s', '\u001b[38;5;16m\u001b[48;5;254m'],
+    ['true colour', '\u001b[38;2;255;255;255m\u001b[48;2;55;55;55m'],
+    ['true colour in one code', '\u001b[38;2;255;255;255;48;2;55;55;55m'],
+    ['a background alone', '\u001b[48;2;55;55;55m'],
+  ])('reads the line in %s colours as the scrolled dialog', (_how, colours) => {
+    const capture = scrolled('permission-up-2.1.358-80x24').replace('\u001b[38;5;231m\u001b[48;5;236m', colours)
+    expect(capture).not.toBe(scrolled('permission-up-2.1.358-80x24'))
+    expectWaiting(capture, 'scrolled', 'scrolled_open')
+  })
+
+  // A teammate's message waits there as at any dialog, and says so: no one types in that pane (Builder04's tries).
+  it.each(SCROLLED)('holds a teammate\'s message at scrolled-%s as at a dialog', (name) => {
+    expect(screen.inspect(scrolled(name)).teamHold).toBe('team_waiting_user')
+  })
+
   it.each([
     ['permission-bottom-2.1.358-80x24', 'permission_open'], ['permission-bottom-2.1.358-100x30', 'permission_open'],
     ['question-bottom-2.1.358-80x24', 'question_open'], ['question-bottom-2.1.358-100x30', 'question_open'],
