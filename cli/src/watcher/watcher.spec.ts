@@ -1568,6 +1568,20 @@ describe('Watcher, following by size (Windows)', () => {
       expect(vi.getTimerCount()).toBe(1)
     })
 
+    it('wakes only when a look is due: once a quiet interval while every transcript is quiet', async () => {
+      // Idle daemon work is a hot path: a tick that finds nothing due is a wakeup for nothing, on a battery all day.
+      const { watcher, add } = await quiet(3)
+      watcher.start()
+      const from = Date.now()
+      await add()
+      const wakes: number[] = []
+      while (Date.now() - from < 5 * FOLLOW_QUIET_MS) {
+        await vi.advanceTimersToNextTimerAsync()
+        wakes.push(Date.now() - from)
+      }
+      expect(wakes).toEqual([1, 2, 3, 4, 5].map((n) => n * FOLLOW_QUIET_MS))
+    })
+
     it('a look that has not answered holds up no other transcript, and is not asked again while it is out', async () => {
       // A slow disk or a network folder: its stat may take seconds, and the others' turns go on meanwhile.
       const { paths: [slow, other], asked, watcher, add, holdLooks } = await quiet(2)
