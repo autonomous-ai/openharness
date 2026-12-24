@@ -44,6 +44,15 @@ describe('a yes from afar', () => {
   })
 })
 
+// The card is made again as its words are masked, off its bare rows.
+it('a card not known whole stays so once it is masked, with only its No free', () => {
+  for (const [name, waiting] of [['permission-80x30', null], ['permission-lines-hidden-80x30', null], ['permission-80x30', ['echo ho', 'echo hi']]] as const) {
+    const { question } = legacyScreen('agy', fixture(name), waiting)
+    expect(question).toMatchObject({ whole: false, question: expect.stringMatching(/^Not the whole command: /), mark: expect.stringMatching(/^[0-9a-f]{8}$/) })
+    if (question?.kind === 'question') expect(question.rows.map((row) => row.onComputer ?? false)).toEqual([true, true, true, false])
+  }
+})
+
 describe('the command on the card', () => {
   it('is the record\'s, with its own spaces', () => {
     expect(card(fixture('permission-80x30'), ['echo   hi'])).toEqual({ command: 'echo   hi', ...yes })

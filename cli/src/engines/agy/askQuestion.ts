@@ -24,8 +24,8 @@ import type { FoundDialog, PaneView, QuestionRow } from '../../lib/askQuestion.j
 import { maskSecrets } from '../../lib/secretMask.js'
 import { screenLines } from '../kit/composer.js'
 import { permissionCard } from '../kit/questionPane.js'
+import { requestMark } from '../kit/requestMark.js'
 import { isFooter, RULE } from './pane.js'
-import { requestMark } from './requestMark.js'
 import { beforeKey, brokenKeyAt, joined, locateAgySubagentPermission } from './subagentPermission.js'
 
 /** `Question 1/1: <text>`: the `N/M` counter is what tells this dialog apart from an echoed prompt. */

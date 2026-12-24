@@ -17,9 +17,6 @@ import {
 } from './askQuestion.js'
 import type { RegisteredSession } from './registry.js'
 
-// Salted anew in each process, so it is the one part of a reading that can't be recorded.
-vi.mock('../engines/agy/requestMark.js', () => ({ requestMark: (words: string) => `of-${words.length}` }))
-
 // Real `tmux capture-pane` output from Claude Code 2.1.220 dialogs (the single-select one still carries
 // its SGR codes, exactly as captureTmuxPane returns it).
 const fixture = (name: string): string =>
@@ -1394,9 +1391,12 @@ describe('every captured dialog keeps its requestId', () => {
   // single dialog may change id: a moved id is a question re-announced to every client, and an answer in
   // flight refused as stale. A new fixture is pinned here by being added to the folder. An approval's mark is another
   // in each process (engines/kit/requestMark.ts), so its id is pinned without it.
-  const pinnedIn = (file: string, pane: string): string => questionRequestId('s1', { ...viewIn(file, pane), mark: undefined })
+  const pinnedIn = (file: string, pane: string): string => {
+    const { mark: _, ...view } = viewIn(file, pane)
+    return questionRequestId('s1', { ...view, dialog: view.dialog?.replace(/ command-[0-9a-f]{8}$/, '') })
+  }
   const PINNED: Record<string, string> = {
-    'permission-agy.txt': 'q_cce585f6',
+    'permission-agy.txt': 'q_d17f9d16',
     'permission-claude-edit.txt': 'q_1e726361',
     'permission-claude-plan.txt': 'q_5a686475',
     'permission-claude.txt': 'q_3e2bb796',

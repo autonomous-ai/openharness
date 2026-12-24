@@ -30,9 +30,6 @@ import { engineLoaded, inProcessScreen } from './inProcess.js'
 import * as takeoverScreens from '../lib/__fixtures__/takeoverScreens.js'
 import * as rewindPickers from '../lib/__fixtures__/rewindPickers.js'
 
-// Salted anew in each process, so it is the one part of a reading that can't be recorded.
-vi.mock('./agy/requestMark.js', () => ({ requestMark: (words: string) => `of-${words.length}` }))
-
 const SRC = fileURLToPath(new URL('..', import.meta.url))
 const GOLDEN = fileURLToPath(new URL('./__fixtures__/other-screens.golden.json', import.meta.url))
 const RECORD = process.env.RECORD_OTHER_ENGINES_GOLDEN === '1'
@@ -108,11 +105,11 @@ const screens = createScreens({
   inline: (engine, capture) => inProcessScreen(engine, capture),
 })
 
-/** An approval's mark is another in each process (kit/requestMark.ts). */
+/** An approval's mark, and the one in agy's `dialog`, is another in each process (kit/requestMark.ts). */
 const unmarked = (reading: ScreenReading | null): ScreenReading | null => {
   if (reading?.question?.kind !== 'question') return reading
   const { mark: _, ...question } = reading.question
-  return { ...reading, question }
+  return { ...reading, question: question.dialog === undefined ? question : { ...question, dialog: question.dialog.replace(/ command-[0-9a-f]{8}$/, '') } }
 }
 
 type Readings = Pick<Golden, 'readings' | 'screens' | 'keys'>
