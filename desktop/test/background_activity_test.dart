@@ -278,6 +278,37 @@ void main() {
   });
 
   testWidgets(
+    'a project\'s preview: Finished and Failed stand over Idle, and reading '
+    'what finished moves nothing',
+    (tester) async {
+      final app = _app();
+      await _frame(app, 'a0', name: 'Idle one');
+      await _frame(app, 'a1', name: 'Finished one', background: {'count': 1});
+      await _frame(app, 'a2', name: 'Failed one');
+      app.agentUnread.mark('m', 'a1', AlertKind.done);
+      app.machineStates['m']!.failedTurnAgents.add('a2');
+      await mount(tester, app);
+      await _search(tester, '#workbench');
+      List<double> tops() => [
+        for (final name in ['Finished one', 'Failed one', 'Idle one'])
+          tester
+              .getTopLeft(
+                find.descendant(of: _preview, matching: find.text(name)),
+              )
+              .dy,
+      ];
+      final [finished, failed, idle] = tops();
+      expect(finished, lessThan(idle));
+      expect(failed, lessThan(idle));
+      app.markAgentSeen('m', 'a1');
+      await tester.pump();
+      expect(_previewSays('Background'), findsOneWidget);
+      expect(tops(), [finished, failed, idle]);
+      await _end(tester, app);
+    },
+  );
+
+  testWidgets(
     'the List column says Background · 4m · <computer>, and Idle once the '
     'count goes',
     (tester) async {
