@@ -12557,8 +12557,14 @@ class AppNotifier extends ChangeNotifier {
       // another window, or on the dial. Whoever got there first, everyone else
       // is told to stop drawing it.
       case 'commander_question_close':
-        final agentId = _eventAgentId(machine, event, payload);
         final requestId = payload['requestId'];
+        // By the request first: once the agent moved conversation (a `/clear`), the frame names the one it left.
+        final agentId =
+            machine.blockedAgents.values
+                .where((asked) => asked.requestId == requestId)
+                .firstOrNull
+                ?.agentId ??
+            _eventAgentId(machine, event, payload);
         if (agentId != null) {
           final open = machine.blockedAgents[agentId];
           // Only if it is the one being closed: a stale close must not wipe the
