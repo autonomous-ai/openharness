@@ -708,7 +708,8 @@ and the run is the newest thing in the chat, the row says its newest step with
 that step's mark. Open, each tool is a line under the row, 36 points high. A
 tool alone is a line with no row over it. A tap on a line shows all the tool was
 given, in the small code type under it, with 8 points more room under than over
-it: it belongs to its own line. The row, and a tool alone, is drawn 32 points
+it: it belongs to its own line. In the line itself then stands what the agent
+says of the tool, whole, else the tool's name alone. The row, and a tool alone, is drawn 32 points
 high; a touch reaches 6 points over and under it, so 44. The words are in the
 meta size and the secondary color, what a tool was given in the small code type;
 in a line its name is semibold in the text color. A tool's line starts with a

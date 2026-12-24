@@ -154,7 +154,7 @@ class ChatToolLine extends StatelessWidget {
             item,
             name: AppPalette.textPrimary,
             ink: ink,
-            whole: open,
+            open: open,
           ),
         ),
       ],
@@ -216,26 +216,27 @@ Widget _toolMark(ChatItem tool, Color color) => tool.toolDone || tool.toolOver
         ),
       );
 
-/// What the agent says of a tool, else its name and what it was given: cut at the line's end, or [whole].
+/// What the agent says of a tool, else its name and what it was given, cut at the line's end. [open], what the agent
+/// says is whole, and a name stands alone: what the tool was given is under it.
 class _ToolWords extends StatelessWidget {
   const _ToolWords(
     this.tool, {
     required this.name,
     required this.ink,
-    this.whole = false,
+    this.open = false,
   });
 
   final ChatItem tool;
   final Color name;
   final Color ink;
-  final bool whole;
+  final bool open;
 
   @override
   Widget build(BuildContext context) {
     Text words(String text, TextStyle style) => Text(
       text,
-      maxLines: whole ? null : 1,
-      overflow: whole ? null : TextOverflow.ellipsis,
+      maxLines: open ? null : 1,
+      overflow: open ? null : TextOverflow.ellipsis,
       style: style,
     );
     if (tool.input?.says case final says?) {
@@ -245,7 +246,7 @@ class _ToolWords extends StatelessWidget {
       tool.tool ?? 'Tool',
       AppType.caption(color: name, fontWeight: FontWeight.w600),
     );
-    if (tool.text.isEmpty) return called;
+    if (open || tool.text.isEmpty) return called;
     return Row(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
