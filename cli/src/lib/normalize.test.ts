@@ -307,6 +307,19 @@ describe('a turn Claude Code starts itself, at a task\'s end', () => {
     expect(lineToEvents(notice('n2'), state)).toEqual([finished])
     expect(lineToEvents(answer('a3'), state)).toEqual([{ type: 'text_delta', payload: { content: 'it passed' } }])
   })
+
+  // Real 2.1.358: the API refused a lead's request while its subagent ran, and 24 s later that one's end woke it.
+  it('of a subagent that ran on past a failed turn is one, whether the turn or its wrap-up failed', () => {
+    for (const wrapUp of [[], [answer('a2'), notice('n0')]]) {
+      const state = newTurnState()
+      for (const each of [userPrompt('u1', 'count in the background'), asstToolUse('a1', 'toolu_1', 'Agent'), userToolResult('r1', 'toolu_1'), ...wrapUp]) lineToEvents(each, state)
+      lineToEvents(line({ type: 'assistant', uuid: 'e1', isApiErrorMessage: true,
+        message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 400' }], stop_reason: 'stop_sequence' } }), state)
+      expect(state.turnOpen).toBe(false)
+      expect(lineToEvents(notice('n1'), state)).toEqual([finished])
+      expect(lineToEvents(answer('a3'), state)[0]).toEqual({ type: 'turn_started', payload: { userMessage: SUMMARY } })
+    }
+  })
 })
 
 describe('bash-mode lines are not turns', () => {

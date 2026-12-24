@@ -2577,7 +2577,7 @@ function refused(at: number): string {
   }).join('')
 }
 
-const SESSION = '00000000-0000-4000-8000-000000000001'
+const SESSION = '00000000-0000-4000-8000-000000000001', OTHER_SESSION = '00000000-0000-4000-8000-000000000002'
 
 describe('an agent that stops at its limit', () => {
   let path = '', at = 0
@@ -4535,6 +4535,31 @@ describe('an agent that stops at its limit', () => {
         expect([restarts.map(({ commandsMayEnd }) => commandsMayEnd), said]).toEqual([[2], [`${said1} ${stoppedLine('`npm run watch`, `make serve`')}`]])
         await soon(() => expect(autoEnds()).toEqual(['account_switch_claude_auto_done']))
         expect(logged.join('\n')).not.toContain('npm run watch')
+      })
+
+      // The core reads an agent idle once its turn failed, though its subagents run (core/turns/turnHooks.ts, R5), so only the
+      // failure's kind says whether it is moved. Looked at one after another: the one at no limit has been, as the other moves.
+      it('with a subagent at work: it goes at a usage limit, and after no other failure', async () => {
+        const failed = (sessionId: string, change: Json = {}): string => refused(at).split('\n').filter(Boolean).flatMap((each) => {
+          const line = JSON.parse(each)
+          if (line.isApiErrorMessage !== true) return [each]
+          const by = (type: string, content: Json, more: Json = {}) => JSON.stringify({ type, sessionId, timestamp: line.timestamp, message: { role: type, content: [content] }, ...more })
+          return [
+            by('assistant', { type: 'tool_use', id: 'toolu_1', name: 'Agent', input: {} }),
+            by('user', { type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }, { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } }),
+            JSON.stringify({ ...line, ...change }),
+          ]
+        }).map((each) => `${each}\n`).join('')
+        const other = row({ agentId: 'other', sessionId: OTHER_SESSION, claudeHome: join(places(), 'spare'), transcriptPath: join(folder('spare/projects/p'), `${OTHER_SESSION}.jsonl`) })
+        begin({ rows: async () => [other, agent] })
+        at = Date.now()
+        writeFileSync(other.transcriptPath!, failed(OTHER_SESSION, { error: 'server_error', apiError: undefined, apiErrorParams: undefined, apiErrorStatus: 529,
+          message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: 'API Error: 529 Overloaded' }], stop_reason: 'stop_sequence' } }))
+        service.tell({ kind: 'running', session: other })
+        writeFileSync(path, failed(SESSION))
+        service.tell({ kind: 'running', session: agent })
+        await isMoved()
+        expect(restarts.map(({ row: { agentId }, home: to }) => [agentId, to])).toEqual([['one', join(places(), 'spare')]])
       })
 
       it('with unsent text: the switch\'s own row says so, and nothing is ended or thrown away', async () => {
