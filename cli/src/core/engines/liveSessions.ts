@@ -71,6 +71,7 @@ export function createLiveSessions(deps: LiveSessionDeps) {
   let stopped = false
   const valid = (s: SessionState): boolean => !stopped && s.identity === transcriptReadIdentity(deps.bySession(s.ask.session.sessionId))
   const refusal = (error: unknown): boolean => error instanceof EngineLiveError && error.code === 'ENGINE_TRANSCRIPT_REFUSED'
+  const info = (line: string): void => (deps.log ?? console.log)(line)
   const report = (id: string, error: unknown): void => {
     // The line its hold writes is the one line a refused transcript has.
     if (refusal(error)) return
@@ -187,7 +188,7 @@ export function createLiveSessions(deps: LiveSessionDeps) {
           if (error instanceof EngineLiveError && error.code === 'ENGINE_TRANSCRIPT_CHANGED') {
             // No cursor from the changed file is accepted. Re-attach under a hold and a new identity.
             // Said once per rewrite, as the legacy tailer says it (core/transcripts/ingest.ts).
-            if (!tail.rewritten) (deps.log ?? console.log)(`[engine] ${id} transcript rewritten in place — attaching it again from where it was rewritten`)
+            if (!tail.rewritten) info(`[engine] ${id} transcript rewritten in place — attaching it again from where it was rewritten`)
             tail.rewritten = tail.unwatched = true
             const session = deps.bySession(id)
             if (session) retry(session)
@@ -220,7 +221,7 @@ export function createLiveSessions(deps: LiveSessionDeps) {
    *  once a spelling, as the tail is taken over (#6088). */
   const namedAnotherWay = async (id: string, tail: Tail, path: string): Promise<boolean> => {
     if (!await sameTranscript(tail.path, path) || tails.get(id) !== tail) return false
-    ;(deps.log ?? console.log)(`[engine] ${id.slice(0, 8)} named another way · took over its tail`)
+    info(`[engine] ${id.slice(0, 8)} named another way · took over its tail`)
     return true
   }
   const removeSession = async (id: string): Promise<void> => {
