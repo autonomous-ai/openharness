@@ -990,7 +990,8 @@ export class CableSession {
    *  a hello or a closed link in between says the dial lost it (a reboot, a pulled cable), and it is not kept. */
   private ringsHeard: string[] = []
   /** The Needs you row ids (questionRowId) of the requests dial-rang.json kept as told on this dial: each is told to
-   *  NeedsDial as rung at the next frame, so it rings no more (#6157). Emptied at each greeting and when the link closes. */
+   *  NeedsDial as rung and left at the next frame, so it neither rings nor takes the screen (#6157). Emptied at each
+   *  greeting and when the link closes. */
   private rangRows = new Set<string>()
   /** This session has spoken with a real dial at least once. Never reset: a port that has been a dial
    *  can go quiet (a hung firmware, a reboot) without ever becoming somebody else's. */
@@ -4269,7 +4270,7 @@ export class CableSession {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
       const rows = this.host.needRows!()
       if (this.rangRows.size > 0) {
-        for (const row of rows) if (row.newAt !== undefined && this.rangRows.delete(row.id)) this.needsDial.rang(row.id, row.newAt)
+        for (const row of rows) if (row.newAt !== undefined && this.rangRows.delete(row.id)) this.needsDial.rangBefore(row.id, row.newAt)
       }
       const frame = this.needsDial.frame(rows, (id) => this.whoIs(id), performance.now(), Date.now(), forced,
         this.picks, this.ages, this.rows20)
@@ -4337,7 +4338,7 @@ export class CableSession {
   }
 
   /** Whether that open question rang on this dial before the devices restarted: if so it is told, so giveQuestion gives it
-   *  back with no ring, and its Needs you row is told as rung. */
+   *  back with no ring, and its Needs you row is told as rung and left. */
   private toldBefore(agentId: string, id: string): boolean {
     // An older round dial (no `questionTier`, no P4 board) files no silent row and mutes nothing by id: told, the question
     // would give it no frame at all, and its card would be gone. In doubt it rings, as before.
