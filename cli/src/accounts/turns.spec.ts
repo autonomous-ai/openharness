@@ -5,7 +5,7 @@ import { createTurnWatch } from './turns.js'
 type Watch = NonNullable<Daemon['watch']>
 /** The lines that were opened: whom each follows, and what its daemon does. */
 interface Line { ids: string[][]; options: unknown[]; closed: boolean; tell(agentId: string, type: string, payload?: Record<string, unknown>): void; cut(): void }
-let lines: Line[], opens: (() => Promise<void>)[], answers: boolean[]
+let lines: Line[], opens: (() => Promise<void>)[], answers: (boolean | Promise<boolean>)[]
 let ended: string[], rested: string[], worked: string[], back: number, added: string[][], logged: string[]
 let turns: ReturnType<typeof createTurnWatch>
 
@@ -189,6 +189,20 @@ describe('the ends of turns', () => {
     lines[0].cut()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(added.slice(3)).toEqual([['a', 'b', 'c']])
+  })
+
+  it('one that ends and runs again while the daemon answers is another run of it, and is looked for', async () => {
+    turns.follow(['a'])
+    await settled()
+    let answer!: (follows: boolean) => void
+    answers = [new Promise((resolve) => { answer = resolve })]
+    turns.follow(['a', 'b'])
+    await settled()
+    turns.follow(['b'])
+    turns.follow(['a', 'b'])
+    answer(true)
+    await settled()
+    expect(added).toEqual([['a'], ['a', 'b']])
   })
 
   it('a turn\'s start is told to who asks for it, and is neither an end nor a rest', async () => {
