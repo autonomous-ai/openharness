@@ -51,12 +51,13 @@ const ESC_TO_INTERRUPT = /esc(?:ape)? to (?:interrupt|cancel|stop)/i
 // A narrow pane can break that line anywhere, `esc to cancel` itself too: so any space between its words (#5661).
 const LIMIT_WAIT = /continuing\s+automatically\s+at\b[^·]{0,40}·\s*esc\s+to\s+cancel/i
 const LIMIT_WAITS = new RegExp(LIMIT_WAIT.source, 'gi')
-/** Whether [rows] say `esc to interrupt` as an agent draws it at work. In a capture with its styles, only where the words
- *  are drawn muted, as Claude Code and Codex draw their status: an answer saying the same is drawn plain, and read as work
- *  it kept an idle Codex busy (#6069). With no styles, the words alone. */
-function atWork(rows: readonly string[]): boolean {
+/** Whether [rows] say `esc to interrupt` as an agent draws it at work. Codex's, in a capture with its styles, only where
+ *  the words are drawn muted, as Codex draws its status: an answer saying the same is drawn plain, and read as work it kept
+ *  an idle Codex busy (#6069). Claude Code's colours come from the person's theme, so its words alone count, as with no
+ *  styles. */
+function atWork(engine: AgentEngine, rows: readonly string[]): boolean {
   const text = rows.map((row) => stripVTControlCharacters(row)).join('\n').replace(LIMIT_WAITS, (wait) => wait.replace(/[^\n]/g, ' '))
-  const styled = rows.some((row) => /\u001b\[[0-9;:]*m/.test(row))
+  const styled = engine === 'codex' && rows.some((row) => /\u001b\[[0-9;:]*m/.test(row))
   for (const match of text.matchAll(new RegExp(ESC_TO_INTERRUPT.source, 'gi'))) {
     const end = match.index + match[0].length - 1, before = text.lastIndexOf('\n', end)
     if (!styled || mutedAt(rows[text.slice(0, end).split('\n').length - 1], end - before - 1)) return true
@@ -102,7 +103,7 @@ export function assembleScreen(engine: AgentEngine, capture: string, pane: PaneI
   // purge checks read `busy`, and a spinner the engine's reader does not know (pushed up by a long todo list, say) left a
   // working pane idle to them. A dialog's `Esc to cancel` stays the person's to answer.
   const busy = !!activity || workGoesOn(engine, rows)
-    || (typesWhileBusy && pane.idle && !question && atWork(rows))
+    || (typesWhileBusy && pane.idle && !question && atWork(engine, rows))
   const dialog = question ? null : personDialogOf(modal)
   return { pane, question, messageHold, teamHold: teamHold(engine, capture, pane, question, typesWhileBusy), activity, busy, stoppedGoal, dialog,
     ...dialog && BEFORE_CONVERSATION.has(dialog) ? { beforeConversation: true } : {},
