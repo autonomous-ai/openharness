@@ -4,30 +4,34 @@ import { createTurnWatch } from './turns.js'
 
 type Watch = NonNullable<Daemon['watch']>
 /** The lines that were opened: whom each follows, and what its daemon does. */
-interface Line { ids: string[][]; closed: boolean; tell(agentId: string, type: string, payload?: Record<string, unknown>): void; cut(): void }
+interface Line { ids: string[][]; options: unknown[]; closed: boolean; tell(agentId: string, type: string, payload?: Record<string, unknown>): void; cut(): void }
 let lines: Line[], opens: (() => Promise<void>)[], answers: boolean[]
-let ended: string[], rested: string[], back: number, logged: string[]
+let ended: string[], rested: string[], worked: string[], back: number, added: string[][], logged: string[]
 let turns: ReturnType<typeof createTurnWatch>
 
 const open = async (): Promise<Daemon> => {
   await opens.shift()?.()
   let heard: Parameters<Watch>[1], lost: Parameters<Watch>[2]
   const line: Line = {
-    ids: [], closed: false,
+    ids: [], options: [], closed: false,
     tell: (agentId, type, payload = {}) => heard(agentId, { type, payload }),
     cut: () => lost!(new AgentClientError('DISCONNECTED', 'gone')),
   }
   lines.push(line)
   return {
     machineId: 'm', request: vi.fn(), close: () => { line.closed = true },
-    watch: async (ids, listener, gone) => { heard = listener; lost = gone; line.ids.push(ids); return answers.shift() ?? true },
+    watch: async (ids, listener, gone, options) => { heard = listener; lost = gone; line.ids.push(ids); line.options.push(options); return answers.shift() ?? true },
   } as Daemon
 }
 
+const heard = {
+  open, ended: (agentId: string) => { ended.push(agentId) }, rests: (agentId: string) => { rested.push(agentId) },
+  caughtUp: (ids: string[]) => { back++; added.push(ids) }, log: (line: string) => { logged.push(line) },
+}
 beforeEach(() => {
   vi.useFakeTimers()
-  lines = []; opens = []; answers = []; ended = []; rested = []; back = 0; logged = []
-  turns = createTurnWatch({ open, ended: (agentId) => { ended.push(agentId) }, rests: (agentId) => { rested.push(agentId) }, caughtUp: () => { back++ }, log: (line) => { logged.push(line) } })
+  lines = []; opens = []; answers = []; ended = []; rested = []; worked = []; back = 0; added = []; logged = []
+  turns = createTurnWatch(heard)
 })
 afterEach(() => { vi.useRealTimers() })
 const settled = () => vi.advanceTimersByTimeAsync(0)
@@ -171,5 +175,51 @@ describe('the ends of turns', () => {
     await settled()
     expect(lines[0].ids[0]).toHaveLength(128)
     expect(lines[0].ids[0][0]).toBe('agent-0')
+  })
+
+  it('says whom it did not follow just before, and after a line that was cut all of them', async () => {
+    turns.follow(['a', 'b'])
+    await settled()
+    turns.follow(['b', 'c'])
+    await settled()
+    // One that left and is back was not followed meanwhile.
+    turns.follow(['a', 'b', 'c'])
+    await settled()
+    expect(added).toEqual([['a', 'b'], ['c'], ['a']])
+    lines[0].cut()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(added.slice(3)).toEqual([['a', 'b', 'c']])
+  })
+
+  it('a turn\'s start is told to who asks for it, and is neither an end nor a rest', async () => {
+    turns = createTurnWatch({ ...heard, works: (agentId) => { worked.push(agentId) } })
+    turns.follow(['a', 'b'])
+    await settled()
+    lines[0].tell('a', 'agent_activity', { state: 'working' })
+    lines[0].tell('b', 'agent_activity', { state: 'idle' })
+    lines[0].tell('b', 'agent_activity', { state: 'unknown' })
+    lines[0].tell('b', 'turn_ended', { state: 'idle' })
+    expect([worked, ended, rested]).toEqual([['a'], ['b'], ['b']])
+  })
+
+  it('asks the daemon for turns only when it is told to, and as any watch when not', async () => {
+    turns.follow(['a'])
+    await settled()
+    expect(lines[0].options).toEqual([undefined])
+    turns = createTurnWatch({ ...heard, turnsOnly: true })
+    turns.follow(['a'])
+    turns.follow(['a', 'b'])
+    await settled()
+    turns.follow(['b'])
+    await settled()
+    expect(lines[1].options).toEqual([{ turnsOnly: true }, { turnsOnly: true }])
+  })
+
+  it('names in the log whose line it is', async () => {
+    opens = [async () => { throw new Error('x') }]
+    turns = createTurnWatch({ ...heard, name: 'background' })
+    turns.follow(['a'])
+    await settled()
+    expect(logged).toEqual(['[background] turns not followed · Error'])
   })
 })
