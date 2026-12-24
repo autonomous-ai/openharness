@@ -585,7 +585,14 @@ class _FoldingText extends StatelessWidget {
     final words = TextPainter(
       text: TextSpan(
         text: text,
-        style: DefaultTextStyle.of(context).style.merge(style),
+        // As [SelectableText] draws them, in bold too where the phone asks for it.
+        style: DefaultTextStyle.of(context).style
+            .merge(style)
+            .merge(
+              MediaQuery.boldTextOf(context)
+                  ? const TextStyle(fontWeight: FontWeight.bold)
+                  : null,
+            ),
       ),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
