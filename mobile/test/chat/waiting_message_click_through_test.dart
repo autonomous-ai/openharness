@@ -68,8 +68,9 @@ class _Computer {
   /// What it says of its agent beside the usual.
   Map<String, dynamic> says = const {};
 
-  /// What the agent's screen shows it at.
+  /// What the agent's screen shows it at, and whether something is being typed into it.
   String pane = 'idle';
+  bool typedInto = false;
   int panesAsked = 0, endsRead = 0;
 
   List<Map<String, dynamic>> events = [
@@ -138,7 +139,7 @@ class _Computer {
       'agent_close': (payload) {
         if (payload['mode'] != 'inspect') return {'closed': true};
         panesAsked++;
-        return {'activity': pane};
+        return {'activity': pane, if (typedInto) 'inputUnderWay': true};
       },
       'agent_restart': (_) => {'agent': agent, 'resumed': true},
     });
@@ -591,6 +592,31 @@ void main() {
       phone.isBack();
       await phone.close();
     });
+
+    for (final (pane, typedInto, seconds) in [
+      ('idle', false, 30),
+      ('draft', false, 30),
+      ('unknown', false, 60),
+      ('needs_input', false, null),
+      ('idle', true, null),
+    ]) {
+      testWidgets('its turn ended, its screen $pane'
+          '${typedInto ? ' and typed into' : ''}: '
+          '${seconds == null ? 'it waits' : 'back after $seconds s'}', (
+        tester,
+      ) async {
+        final phone = await openWithOneQueued(tester);
+        phone.computer
+          ..pane = pane
+          ..typedInto = typedInto;
+        await phone.turnEnds();
+        await tester.pump(Duration(seconds: (seconds ?? 181) - 1));
+        phone.waits();
+        await tester.pump(const Duration(seconds: 2));
+        seconds == null ? phone.waits() : phone.isBack();
+        await phone.close();
+      });
+    }
 
     testWidgets('a heartbeat is no rest', (tester) async {
       final phone = await openWithOneQueued(tester);
