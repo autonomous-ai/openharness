@@ -1000,11 +1000,20 @@ void main() {
         await phone.send(_text);
         await phone.refusedFor({'id': 'q1'});
 
-        Future<void> cannotGo({required bool answered}) async {
+        // Its terminal shows no question, so once the phone had time to read it the chat says that one is asked
+        // (#6101), beside what became of the words in the box, and until it is answered.
+        const asked = 'Needs you';
+        await tester.pump(const Duration(seconds: 1));
+        expect(phone.said, [asked, _refused]);
+
+        Future<void> cannotGo({
+          required List<String> beside,
+          bool answered = false,
+        }) async {
           await tester.pump(const Duration(milliseconds: 600));
           final leaving = phone.leaving = Completer();
           await phone.tapSend();
-          expect(phone.said, isEmpty);
+          expect(phone.said, beside);
           if (answered) await phone.answered();
           phone.leaving = null;
           leaving.complete(false);
@@ -1012,11 +1021,11 @@ void main() {
           expect(phone.boxText, _text);
         }
 
-        await cannotGo(answered: false);
-        expect(phone.said, [_refused]);
-        await cannotGo(answered: true);
+        await cannotGo(beside: [asked]);
+        expect(phone.said, [asked, _refused]);
+        await cannotGo(beside: [asked], answered: true);
         expect(phone.said, isEmpty);
-        await cannotGo(answered: false);
+        await cannotGo(beside: []);
         await onlyTheLineWent(tester, phone, sent: 4);
         await phone.close();
       });

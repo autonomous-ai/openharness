@@ -129,8 +129,8 @@ void main() {
         }
       }
     }
-    // As many as before it was asked whether they are whole.
-    expect(read, hasLength(125));
+    // The 125 read before it was asked whether they are whole, and #6124's two of Codex's approval under a live line.
+    expect(read, hasLength(127));
     expect(cut, _cut);
     expect(blank, _noQuestion);
     // The row that opens a text field is no answer.
