@@ -130,6 +130,18 @@ describe("the sign-ins into an account's folder, ended", () => {
   })
 })
 
+// #6146: one that waits for its engine can't be switched off an account that is removed.
+describe('an agent closed now', () => {
+  it.each([[{ closed: true }, true], [{ closed: true, withoutConversation: true }, true], [{ error: 'AGENT_CHANGED' }, false], [{ error: 'STOP_UNCONFIRMED' }, false]])(
+    'by its row and its conversation: %j is %s', async (reply, closed) => {
+      const { core, request, close } = door(reply)
+      expect(await core.close(ROW)).toBe(closed)
+      expect(request.mock.calls).toEqual([['agent_close', {
+        agentId: ROW.agentId, sessionId: ROW.sessionId, createdAt: new Date(ROW.registeredAt).toISOString(), mode: 'now' }, 60_000]])
+      expect(close).toHaveBeenCalledTimes(1)
+    })
+})
+
 // An account taken off takes its stopped agents to System default (#5895).
 describe("a stopped agent's record, onto System default", () => {
   it('asks for that record alone, and says it was done', async () => {

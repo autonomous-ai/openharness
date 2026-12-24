@@ -60,6 +60,8 @@ export interface CoreDoor {
   endSignIn(id: string): Promise<void>
   /** How the last sign-in into the account [id]'s folder stands. Rejects when that can't be told. */
   signInStands(id: string): Promise<SignInStands>
+  /** Closes the agent now, whatever it does: its conversation is kept with its stopped record. False: it may be open yet. */
+  close(row: AgentView): Promise<boolean>
   /** Puts the stopped agent [agentId]'s record on System default, off the account folder [home], in its conversation there,
    *  which has to be in System default's folder already: the core says where (core/agents/lifecycle.ts). `running`: it runs, or
    *  is coming back, now. `gone`: there is no such record. `elsewhere`: it isn't on [home]. Rejects when the daemon can't be
@@ -87,6 +89,9 @@ const SAY_MS = 60_000
 /** How long the key door may wait for the pane: it waits 8 s at most (core/input.ts), and a key pressed later would stop
  *  whatever the agent does by then. */
 const KEY_MS = 5_000
+
+/** What every close is given: it saves the screen, and an engine that hangs is waited for, then killed. */
+const CLOSE_MS = 60_000
 
 const STATES = new Map<unknown, Look['state']>([
   ['idle', 'idle'], ['working', 'working'], ['needs_input', 'asks'], ['draft', 'draft'], ['unknown', 'unreadable'],
@@ -130,10 +135,11 @@ function rowsOf({ questions }: Record<string, unknown>): string[] {
   return more.length || multi || canText || !Array.isArray(options) ? [] : options.filter((each): each is string => typeof each === 'string')
 }
 
-async function lookOn(line: Daemon, { agentId, sessionId, registeredAt }: AgentView): Promise<Look> {
-  const { activity, dialog, backgroundCommands, inputUnderWay } = await line.request('agent_close', {
-    agentId, sessionId, createdAt: new Date(registeredAt).toISOString(), mode: 'inspect',
-  })
+/** What names the agent of a row, as it is in that conversation, to `agent_close`. */
+const closing = ({ agentId, sessionId, registeredAt }: AgentView) => ({ agentId, sessionId, createdAt: new Date(registeredAt).toISOString() })
+
+async function lookOn(line: Daemon, row: AgentView): Promise<Look> {
+  const { activity, dialog, backgroundCommands, inputUnderWay } = await line.request('agent_close', { ...closing(row), mode: 'inspect' })
   const state = STATES.get(activity) ?? 'unknown'
   return {
     state, dialog: state === 'asks' && typeof dialog === 'string' ? dialog : null,
@@ -372,6 +378,10 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       if (error === 'ACCOUNT_NOT_FOUND') return 'none'
       if (!STANDS.has(state as SignInStands)) throw refusal(error, 'Harness did not say how the sign-in stands.')
       return state as SignInStands
+    },
+    async close(row) {
+      const line = await open()
+      try { return (await line.request('agent_close', { ...closing(row), mode: 'now' }, CLOSE_MS)).closed === true } finally { line.close() }
     },
     async toDefault(agentId, home) {
       const { ok, error } = await ask('agent_saved_home', { agentId, home })

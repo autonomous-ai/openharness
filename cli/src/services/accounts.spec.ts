@@ -194,8 +194,8 @@ const link = async (name: string): Promise<void> => {
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 /** A removal stopped by agents that can't go to System default now, the first of [them] named first (#5895). */
 const staying = (...them: Json[]): Json => ({ error: 'AGENT_STAYS', agents: them })
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault'> = {
-  toDefault: async () => 'done',
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'rested' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say' | 'interrupt' | 'toDefault' | 'close'> = {
+  toDefault: async () => 'done', close: async () => true,
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => null, waitAtLimitMenu: async () => false,
   // A switch that waits goes on at its agent's turn's end here, as its looks are followed in the switcher's own spec.
   rested: (_row, signal) => new Promise((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) }),
@@ -2211,6 +2211,45 @@ describe('an account removed, with agents on it', () => {
     expect(all[0]).toMatchObject({ claudeHome: null })
     expect(await listed()).not.toContain(idOf('work'))
     expect(logged).toContain('[accounts] claude switch · tap · done')
+  })
+
+  // #6146: its restart's engine hangs, or has not come up yet, so no switch can take it, and a Remove never waits for one.
+  // `inactive`: as the next core has it until its restore.
+  it.each([['active', true], ['inactive', false]])('one that waits for its engine, %s: closed, its record on System default, then the account goes', async (_, active) => {
+    const row = onWork('one', { active, awaitsEngine: true, processIdentity: null })
+    const closed: string[] = []
+    begin({
+      restart: async () => ({ refused: 'other' }),
+      toDefault: async (agentId, from) => all.find((each) => each.agentId === agentId)!.awaitsEngine ? 'running' : ((await savedHome({ agentId, home: from })).ok ? 'done' : 'elsewhere'),
+      close: async ({ agentId }) => {
+        closed.push(agentId)
+        all = all.map((each) => each.agentId === agentId ? { ...each, active: false, awaitsEngine: undefined } : each)
+        return true
+      },
+    })
+    if (active) service.tell({ kind: 'running', session: row })
+    expect(await remove()).toEqual({ ok: true })
+    expect(closed).toEqual(['one'])
+    expect(all).toEqual([expect.objectContaining({ agentId: 'one', sessionId: row.sessionId, active: false, claudeHome: null })])
+    expect(await listed()).not.toContain(idOf('work'))
+  })
+
+  it('one that waits for its engine and can\'t be closed holds the account, named', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    begin({ close: async () => false })
+    expect(await remove()).toEqual(staying({ agentId: 'one', why: 'unsure' }))
+    expect(await listed()).toContain(idOf('work'))
+  })
+
+  it('one that waits for its engine is not closed while a running one holds the account', async () => {
+    onWork('one', { active: true, awaitsEngine: true, processIdentity: null })
+    const busy = onWork('two', { active: true })
+    doing.set('two', { state: 'working', dialog: null, commands: 0 })
+    const close = vi.fn(async () => true)
+    begin({ close })
+    service.tell({ kind: 'running', session: busy })
+    expect(await remove()).toEqual(staying({ agentId: 'two', why: 'busy' }))
+    expect(close).not.toHaveBeenCalled()
   })
 
   // System default with the account's own sign-in is a place to go like any other (#5893): Remove moves its agent there too.
