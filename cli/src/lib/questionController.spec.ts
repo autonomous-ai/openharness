@@ -3593,7 +3593,6 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
         state.pane = NARROW
         t.watcher.linger('session', 'turn')
         await vi.advanceTimersByTimeAsync(0)
-        Object.assign(state, { asking: null, call: undefined })
         await t.polls(3)
         expect(t.ids()).toHaveLength(1)
         expect(t.onQuestionGone).not.toHaveBeenCalled()
@@ -3841,13 +3840,125 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
-    it.each([['at the width it was told', []], ['at a new width', [NARROW]]])('an ordinary poll asks the records nothing: %s', async (_when, panes) => {
+    // The records are read a little behind the screen, and catch up: what they say is asked at every read at another width.
+    describe.each(HOW)('a permission at another width is held by its call: %s', (how) => {
+      // The same letters as WIDE, a line break of its own where that one has a blank.
+      const BROKEN = boxed(60, 'touch made.txt', '&& echo done')
+      const LATER: Array<[string, Partial<State>]> = [
+        ['the records name another call', { asking: SECOND, call: 'toolu_3' }], ['two calls are open, so none is named', { call: undefined }],
+      ]
+      it.each(LATER)('drawn before the records say it, then %s', async (_what, records) => {
+        const { t, state } = await told(WIDE)
+        state.pane = BROKEN
+        await t.polls()
+        Object.assign(state, records)
+        await t.polls(4)
+        expect(new Set(t.ids()).size).toBe(2)
+        expect(t.ids()).toHaveLength(2)
+        expect(await first(t, how)).toMatchObject(STALE)
+        expect(t.apply).not.toHaveBeenCalled()
+        t.watcher.stopAll()
+      })
+
+      it.each(LATER)('the answer comes before the next read, and %s', async (_what, records) => {
+        const { t, state } = await told(WIDE)
+        state.pane = BROKEN
+        await t.polls()
+        Object.assign(state, records)
+        expect(await first(t, how)).toMatchObject(STALE)
+        expect(t.apply).not.toHaveBeenCalled()
+        t.watcher.stopAll()
+      })
+
+      it('let go there, it is not the first again back at the width it was told at', async () => {
+        const { t, state } = await told(WIDE)
+        for (const pane of [NARROW, WIDE, NARROW, WIDE]) {
+          Object.assign(state, { pane, call: undefined })
+          await t.polls(2)
+          expect(await first(t, how)).toMatchObject(STALE)
+        }
+        expect(new Set(t.ids()).size).toBe(5)
+        expect(t.apply).not.toHaveBeenCalled()
+        t.watcher.stopAll()
+      })
+
+      it('let go there by an answer alone, it is told anew back at the width it was told at', async () => {
+        const { t, state } = await told(WIDE)
+        Object.assign(state, { pane: NARROW, call: undefined })
+        expect(await first(t, how)).toMatchObject(STALE)
+        Object.assign(state, { pane: WIDE, call: 'toolu_2' })
+        expect(await first(t, how)).toMatchObject(STALE)
+        await t.polls(2)
+        expect(new Set(t.ids()).size).toBe(2)
+        expect(t.apply).not.toHaveBeenCalled()
+        t.watcher.stopAll()
+      })
+
+      it('never let go there, back at the width it was told at it holds as at one width', async () => {
+        const { t, state } = await told(WIDE)
+        for (const pane of [NARROW, WIDE]) { state.pane = pane; await t.polls(2) }
+        state.call = undefined
+        await t.polls(2)
+        expect(t.ids()).toHaveLength(1)
+        expect(await first(t, how)).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('told before the records named its call, the first they name is kept: a later one is another', async () => {
+        const { t, state } = await told(WIDE, { call: undefined })
+        for (const call of ['toolu_2', 'toolu_3']) { state.call = call; await t.polls() }
+        state.pane = NARROW
+        expect(await first(t, how)).toMatchObject(STALE)
+        await t.polls(2)
+        expect(new Set(t.ids()).size).toBe(2)
+        t.watcher.stopAll()
+      })
+
+      // The records name no call once their turn is over.
+      it('its turn ends: told once more, and that card\'s Yes goes in', async () => {
+        const { t, state } = await told(WIDE)
+        state.pane = NARROW
+        await t.polls()
+        Object.assign(state, { asking: null, call: undefined })
+        t.watcher.linger('session', 'turn')
+        await t.polls(4)
+        expect(t.ids()).toHaveLength(2)
+        expect(await first(t, how)).toMatchObject(STALE)
+        expect(await t.answer(t.ids()[1], 'Yes')).toEqual({ ok: true })
+        t.watcher.stopAll()
+      })
+
+      it('told before the records named its call, one named once another settled is not its own', async () => {
+        const { t, state } = await told(WIDE, { call: undefined })
+        Object.assign(state, { asking: SECOND, call: 'toolu_3' })
+        await t.polls()
+        state.pane = NARROW
+        expect(await first(t, how)).toMatchObject(STALE)
+        await t.polls(2)
+        expect(new Set(t.ids()).size).toBe(2)
+        t.watcher.stopAll()
+      })
+    })
+
+    it.each([['at the width it was told', [], 0], ['back at it', [NARROW, WIDE], 0], ['at another width, once a poll', [NARROW], 5]])('a poll asks the records for its call: %s', async (_when, panes, times) => {
       const { t, state } = await told(WIDE)
       for (const pane of panes) { state.pane = pane; await t.polls() }
       const asked = vi.fn(() => 'toolu_2')
       Object.defineProperty(state, 'call', { get: asked })
       await t.polls(5)
-      expect(asked).not.toHaveBeenCalled()
+      expect(asked).toHaveBeenCalledTimes(times)
+      t.watcher.stopAll()
+    })
+
+    it('a poll asks the records for its call until they name one, and no more', async () => {
+      const { t, state } = await told(WIDE, { call: undefined })
+      const asked = vi.fn((): string | undefined => undefined)
+      Object.defineProperty(state, 'call', { get: asked })
+      await t.polls(2)
+      expect(asked).toHaveBeenCalledTimes(2)
+      asked.mockReturnValue('toolu_2')
+      await t.polls(5)
+      expect(asked).toHaveBeenCalledTimes(3)
       t.watcher.stopAll()
     })
 
