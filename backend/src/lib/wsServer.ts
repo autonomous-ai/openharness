@@ -13,12 +13,19 @@
 import { WebSocketServer } from 'ws'
 import type { IncomingMessage } from 'http'
 import type { Socket } from 'net'
+import type { Duplex } from 'stream'
 
 // A raw upgrade socket carries its pre-auth-slot release fn under this symbol (set in server.ts). createWss
 // calls it on a successful upgrade so a completed handshake frees its slot immediately, rather than being
 // held for the connection's lifetime or a fixed timeout.
 export const RELEASE_UPGRADE_SLOT = Symbol('releaseUpgradeSlot')
 export type SlotSocket = Socket & { [RELEASE_UPGRADE_SLOT]?: () => void }
+
+/** First in every 'upgrade' handler: the socket has an error listener for its whole life. Node destroys an errored socket
+ *  and still emits 'close', which is what frees whatever the socket held. */
+export function keepErrorListener(socket: Duplex): void {
+  socket.on('error', () => { /* 'close' follows */ })
+}
 
 export const WS_LIMITS = {
   /** Terminal envelopes are capped at 512 KiB (terminalRelay); chat/RPC frames are far smaller. */
