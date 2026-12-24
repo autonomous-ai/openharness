@@ -129,13 +129,12 @@ class SessionActivityLabel extends StatelessWidget {
   /// still say Background.
   String? _background(BuildContext context, TextScaler textScaler) {
     if (activity.status != HarnessActivity.background) return null;
-    final text = [
-      HarnessActivity.background.label,
-      if (age case final age? when age.isNotEmpty) age,
-    ].join(' · ');
+    final word = HarnessActivity.background.label;
     final painter = TextPainter(
       text: TextSpan(
-        text: text,
+        // The widest time, whatever it is now: the word never goes because the
+        // time grew a digit.
+        text: '$word · 59m',
         style: DefaultTextStyle.of(context).style.merge(style),
       ),
       textDirection: Directionality.of(context),
@@ -144,6 +143,8 @@ class SessionActivityLabel extends StatelessWidget {
     )..layout();
     final fits = painter.width <= rowWidth / 2;
     painter.dispose();
-    return fits ? text : age ?? '';
+    final time = age ?? '';
+    if (!fits) return time;
+    return time.isEmpty ? word : '$word · $time';
   }
 }
