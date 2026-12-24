@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xterm/xterm.dart' show TerminalKey, TerminalView;
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/first_task_suggestion.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
@@ -608,6 +609,26 @@ void main() {
 
     String keys() => sent.where((e) => e.$1 == 'keys').map((e) => e.$2).join();
 
+    /// Its computer lists it: a new session, which names no conversation.
+    void listIt() {
+      const machine = Machine(
+        machineId: 'm',
+        authMode: MachineAuthMode.remote,
+        name: 'studio',
+      );
+      app.machineStates['m'] = MachineState(machine)
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected
+        ..agents = [
+          const Agent(
+            id: 'c',
+            name: 'c',
+            engine: 'claude',
+            terminalAvailable: true,
+          ),
+        ];
+    }
+
     /// Claude Code's prompt between its rules, with [typed] in it and the cursor after it — written
     /// as the session writes output: the tick first, then the text. Its glyph is followed by a
     /// no-break space, as Claude Code draws it.
@@ -771,6 +792,93 @@ void main() {
         keysBeforeMessage(),
         matches(RegExp('^${ideas.first}\x0b+\x15+\$')),
       );
+      expect(app.firstSessionLine, isNull);
+      await tester.pump(const Duration(seconds: 1));
+      await leave(tester);
+    });
+
+    testWidgets('its page gone before the words are heard out, they still '
+        'replace the task left there', (tester) async {
+      listIt();
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
+      final words = transcriber.pending = Completer<String>();
+      await tester.tap(find.byType(VoiceMicButton));
+      await settleSend(tester);
+      await tester.tap(find.byType(VoiceMicButton));
+      await settleSend(tester);
+      expect(voice.status, VoiceInputStatus.transcribing);
+      await leave(tester);
+
+      words.complete('add a login page');
+      for (var i = 0; i < 4; i++) {
+        await settleSend(tester);
+      }
+      expect(messages(), ['add a login page']);
+      expect(keysBeforeMessage(), contains('\x15'));
+    });
+
+    testWidgets('left and come back to, its task still unsent there: what is '
+        'said replaces it, and never words typed there', (tester) async {
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
+      await leave(tester);
+      sent.clear();
+
+      await open(tester, page: 'c');
+      expect(app.firstSessionLine, isNull);
+      await speak(tester, 'add a login page');
+      expect(messages(), ['add a login page']);
+      expect(keysBeforeMessage(), contains('\x15'));
+      await tester.pump(const Duration(seconds: 3));
+      sent.clear();
+
+      drawPrompt('in the web folder,');
+      await speak(tester, 'add a test');
+      expect(messages(), ['add a test']);
+      expect(keysBeforeMessage(), isEmpty);
+      await tester.pump(const Duration(seconds: 1));
+      await leave(tester);
+    });
+
+    testWidgets('words said on top of an answer replace the task that came as '
+        'the question went', (tester) async {
+      listIt();
+      drawQuestion();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      await speak(tester, 'yes and build a login page');
+      expect(keys(), '1');
+
+      drawPrompt();
+      await settleSend(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(keys(), '1${ideas.first}');
+      drawPrompt(ideas.first);
+      await tester.pump(const Duration(seconds: 1));
+      await settleSend(tester);
+      expect(messages(), ['build a login page']);
+      expect(keysBeforeMessage(), contains('\x15'));
       expect(app.firstSessionLine, isNull);
       await tester.pump(const Duration(seconds: 1));
       await leave(tester);
