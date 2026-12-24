@@ -429,6 +429,19 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
 | permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
 
+## Claude Code 2.1.358: a plain web search (#6177)
+
+`DO:WebSearch {"query":"green tea"}` with no rule, in a Harness pane, a stand-in model and a throwaway home. In a pane up
+to 96 columns wide Claude Code closes the dialog with `│ This tool: Web Search` under the box; from 97 it draws none
+(swept 40 to 120). 2.1.351 and 2.1.357 drew it too; 2.1.345, 2.1.339 and 2.1.326 didn't. At 50 columns and under, the words go
+onto a second row behind the gutter. Past two rows they are cut with `…`, and `(ctrl+o to expand description)` is drawn
+under them; the call in the box (`Web Search("…")`) holds them all.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-search-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | the search: at 43 its words on a second row and the `This tool` row, at 80 the `This tool` row, at 120 neither |
+| permission-search-2.1.339-80x30.txt | 80 × 30 | 2.1.339's: no `This tool` row, and its row 2 `Yes, and don't ask again for Web Search commands in …` |
+
 ## Claude Code 2.1.357: a folder's "always allow" row full to its wrap (#6166)
 
 `date >> ran.txt` in a project folder of a chosen length, so that its `Yes, and always allow access to … from this

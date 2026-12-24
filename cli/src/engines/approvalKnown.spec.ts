@@ -125,6 +125,33 @@ describe('the dialogs it knows keep their yes from afar', () => {
     expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
   })
 
+  // #6177: a plain web search, as Claude Code draws it in a pane up to 96 columns wide since 2.1.351 (2.1.345 drew none): its
+  // `\u2502 This tool: Web Search` row under the box, and at 43 its words on a second row under its prefix.
+  it.each(['permission-search-2.1.358-43x30.txt', 'permission-search-2.1.358-80x30.txt', 'permission-search-2.1.358-120x30.txt',
+    'permission-search-2.1.339-80x30.txt'])('Claude Code: a plain web search keeps its yes: %s', (name) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question: 'Approve web search: green tea', whole: true })
+    expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
+  })
+
+  it.each<[string, string, string]>([
+    ['its words on two rows that its call doesn\'t hold', ' \u2502 green tea', ' \u2502 green coffee'],
+    ['its words cut by Claude Code', ' \u2502 green tea', ' \u2502 green\u2026'],
+    ['its words over three rows', ' \u2502 green tea', ' \u2502 green\n \u2502 tea'],
+    ['its call holding other words', ' Web Search("green tea")', ' Web Search("green tea and more")'],
+    ['its call over two rows', ' Web Search("green tea")', ' \u2502 Web Search("green\n \u2502 tea")'],
+    ['its last row naming another tool', ' \u2502 This tool: Web Search', ' \u2502 This tool: Web Fetch'],
+    ['a row under its last row', ' \u2502 This tool: Web Search', ' \u2502 This tool: Web Search\n Something else'],
+    ['a row over its last row', ' \u2502 This tool: Web Search', ' Something else\n \u2502 This tool: Web Search'],
+  ])('Claude Code: a web search with %s is not whole', (_, from, to) => {
+    const lines = own('claude', 'permission-search-2.1.358-43x30.txt').split('\n')
+    const at = lines.findIndex((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd() === from)
+    expect(at).toBeGreaterThan(0)
+    const view = read('claude', [...lines.slice(0, at), to, ...lines.slice(at + 1)].join('\n'))
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
   // The frame and its heading are drawn from the pane's first column, the words a column in: words that read as another
   // dialog's are the command dialog's words.
   it.each<[string, string[]]>([

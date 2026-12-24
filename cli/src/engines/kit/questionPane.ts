@@ -462,7 +462,23 @@ const CLAUDE_SCOPE_START_RE = /^Yes, (?:allow reading from|and (?:always )?allow
 const CLAUDE_SCOPE_RE = /^Yes, (?:allow reading from|and (?:always )?allow access to) \S.* (?:during this session|from this project)$/
 // Claude Code's own warnings that a change isn't shown whole (2.1.357's binary): a dialog with one is the computer's.
 const CLAUDE_UNSHOWN_RE = /cannot be (?:reviewed|shown in full)|too large to preview|could not be parsed for preview|was not previewed|approving will write/
-const TOOL_SUBJECT_RE = /^ (?:\S.* \u2014 .+ \(MCP\)|\u2502 Claude wants to search the web for: (.+))$/
+const TOOL_SUBJECT_RE = /^ \S.* \u2014 .+ \(MCP\)$/
+// A web search names its words over the box, behind a gutter, wrapped onto a second row where they don't fit (2.1.358 at
+// 43 columns; past two rows it cuts them with `\u2026`), and its call in the box (`Web Search("<words>")`). In a pane up to 96
+// columns wide it closes with `\u2502 This tool: Web Search` (2.1.351 on, 2.1.345 drew none: engines/claude/__fixtures__/permission-search-*).
+const SEARCH_HEAD = ' \u2502 Claude wants to search the web for: '
+const SEARCH_CALL_RE = /^ Web Search\("(.*)"\)$/
+const SEARCH_TAIL = ' \u2502 This tool: Web Search'
+
+/** A search's words from its rows over the box [heads] and in it [boxes], each as drawn, or null where they can't be told:
+ *  one row, or two whose join is the words of its call alone on its row, since a break inside a word reads as one at a
+ *  space. */
+function searchWords(heads: string[], boxes: string[]): string | null {
+  if (heads.length === 1) return heads[0].startsWith(SEARCH_HEAD) ? heads[0].slice(SEARCH_HEAD.length) : null
+  const call = boxes.length === 1 ? SEARCH_CALL_RE.exec(boxes[0])?.[1] : undefined
+  if (heads.length !== 2 || call === undefined || !/^ \u2502 \S/.test(heads[1])) return null
+  return `${heads[0]} ${heads[1].slice(3)}` === `${SEARCH_HEAD}${call}` ? call : null
+}
 
 /** The card of a Claude Code dialog headed `heading` under its frame at `top` that a subject names, or null for any
  *  other heading. */
@@ -490,7 +506,8 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
   // a gutter, are its own); and none of its warnings anywhere, over two rows either.
   const name = heading.replace(TEAMMATE_RE, '')
   const tail = under.slice(0, ask)
-  const own = (i: number, k: number) => name === 'Tool use' && (k === 0 ? /^ About the \S/.test(row(i)) : /^ \u2502 /.test(row(i)))
+  const own = (i: number, k: number) => name === 'Tool use'
+    && (k === 0 ? /^ About the \S/.test(row(i)) || (tail.length === 1 && row(i) === SEARCH_TAIL) : /^ \u2502 /.test(row(i)))
   const plain = tail.every((i, k) => own(i, k))
     && !CLAUDE_UNSHOWN_RE.test(range(top + 1, start).map((i) => lines[i].trim().replace(/^\u2502 /, '')).join(' '))
   const card = (command: string | null, layout: boolean, header = heading): ReadCommand => ({ header, command: command ?? '\u2026',
@@ -531,14 +548,12 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
       return card(call !== null && /^Read\(.+\)$/.test(call) ? call : null, head.length === 0 && PROCEED_RE.test(asked))
     }
     case 'Tool use': {
-      // Its tool, with its server, or its search, alone over the box. A tool's title is its server's to word: a row naming
-      // more than one server and tool reads either way. A search is carded by its words: `Approve web search: <words>`.
+      // Its search, carded by its words (`Approve web search: <words>`), or its tool with its server, alone over the box. A
+      // tool's title is its server's to word: a row naming more than one server and tool reads either way.
+      const words = searchWords(head.map((i) => raw[i].trimEnd()), box.map((i) => raw[i].trimEnd()))
+      if (words !== null) return card(words, PROCEED_RE.test(asked), heading.replace(/^Tool use/, 'web search'))
       const subject = head.length === 1 ? TOOL_SUBJECT_RE.exec(row(head[0])) : null
-      const one = subject !== null && (subject[1] !== undefined || (row(head[0]).split(' \u2014 ').length === 2 && row(head[0]).split('(MCP)').length === 2))
-      if (subject?.[1] !== undefined) {
-        const words = shown(head[0]).replace(/^\u2502 Claude wants to search the web for: /, '')
-        return card(words, one && PROCEED_RE.test(asked), heading.replace(/^Tool use/, 'web search'))
-      }
+      const one = subject !== null && row(head[0]).split(' \u2014 ').length === 2 && row(head[0]).split('(MCP)').length === 2
       return card(subject == null ? null : shown(head[0]), one && PROCEED_RE.test(asked))
     }
     default:
