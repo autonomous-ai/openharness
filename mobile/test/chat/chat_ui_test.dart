@@ -28,6 +28,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
+import '../support/real_fonts.dart';
 import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
 import 'chat_fixture.dart';
@@ -890,6 +891,40 @@ void main() {
         await chat.close();
       });
     }
+
+    group("with the phone's Bold Text on,", () {
+      const family = 'A sans and its bold';
+      setUpAll(() => loadSansWithBold(family));
+
+      testWidgets('of 9 lines shows 8, as its bold letters break them', (
+        tester,
+      ) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(boldText: true);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        AppFont.apply(
+          uiFamily: family,
+          codeFamily: null,
+          uiScale: 1,
+          codeSize: 12.5,
+        );
+        addTearDown(AppFont.reset);
+        final chat = await openChat(tester, events: const []);
+        var text = 'Now', most = 0.0;
+        while (more.evaluate().isEmpty) {
+          text += ' fix the mess on the page';
+          chat.hear([said(text)]);
+          await tester.pump();
+          expect(drawn(tester, text).text!.style!.fontWeight, FontWeight.bold);
+          most = math.max(most, lines(tester, text));
+          expect(most, lessThan(8.5), reason: 'it never folds');
+        }
+        expect(most, moreOrLessEquals(8, epsilon: .01));
+        await chat.close();
+      });
+    });
 
     for (final brightness in Brightness.values) {
       testWidgets('opens and folds by its button, on ${brightness.name}', (

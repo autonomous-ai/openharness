@@ -77,8 +77,8 @@ Open                >_ Ran 11 commands  ⌄
   doesn't jump between the two after each step.
 - **Failed:** `· 1 failed`, never cut off, however long the rest. Quiet, as the PM asks. Red "only where the turn itself
   ended with an error" can't be told apart: a turn's end says only whether it was stopped. So quiet it is, never red.
-- **A run of one** is its own line, in the same place and height. When a second tool comes, the same row becomes the
-  run's. If it was open, the run is open, with that line open in it.
+- **A run of one** is its own line, in the same place and height. When a second tool comes, the run's row stands there.
+  If the command was open, the run is open and the command is a line of it, still open, its text where it was.
 - **Open:** each tool is a line under the row, with the mark it has today. A tap on a line shows what it was given, whole,
   under it, wrapped, in the code type; its words then stand whole too. It can be selected.
 - **Waiting for a permission:** the row says the step and spins, the question card stands as today.
@@ -141,6 +141,15 @@ and the frame go into the design doc and its gallery.
 - **What was tapped stays under the finger,** at the end too, where the list is laid out from its foot and would push it
   up and away. The run's row, a line, `Show more` and wrap keep what is over them; what opens comes under it. `Show less`
   stands at the foot of a long message, so there the foot stays and the words over it come down.
+- **A command open alone** keeps its text in place, and what is selected in it, as a second tool joins it: the run's row
+  comes over it, and the lines over that go up by the row's height.
+- **A long waiting message** that the agent reads while its middle is on the screen comes into the conversation folded,
+  and the chat goes to the end, where it stands.
+- **A page shorter than the screen.** Folded, a page is often a few rows. While the room over the oldest row is in sight,
+  the page before it is read by itself, five in a row at most until the reader scrolls, and only in the chat in front. None
+  comes by itself once the chat holds 750 messages and tools, half of what it keeps: past 1,500 the oldest go, and none
+  before them can be asked for. One that failed is asked for again only by a scroll. The spinner turns only while a page is
+  being read; its room stays.
 - **The chat's own ends win,** in the same frame and with no spring: where the whole chat fits the screen there is nothing
   under the row to give way, so it moves up as far as the lines need. No blank room is made under the last message.
 - After an opening at the end the reader is up, ↓ shows, and the chat doesn't follow. It follows again as today, once the
@@ -151,7 +160,8 @@ and the frame go into the design doc and its gallery.
 
 - `ChatConversation` keeps its items as they are, and beside them the rows drawn from them: a message, or a run. A run is
   an object of its own that stays the same while tools come to it, an older page joins it, its oldest go or the page is
-  read again: it is known by the tools in it. So its row stays the same row, open or folded.
+  read again: it is known by the tools in it. So its row stays the same row, open or folded. A command alone is known by its
+  tool, so it is the same row once it is a line of the run.
 - What is open or wrapped lies on the message, the tool or the run, in memory. Kept while the app holds the chat (the last
   6 opened, as today); nothing is stored or sent. A waiting message opened folds once it is read.
 - **Changed:** `chat_transcript.dart`, `chat_view.dart`, `chat_place.dart` (what a tap holds, and which row is held for a

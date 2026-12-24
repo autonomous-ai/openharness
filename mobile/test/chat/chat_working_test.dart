@@ -65,10 +65,14 @@ class _Phone {
           'agents': [agentJson('a', sessionId: sessionId)],
         },
       },
-      (type, _) => type != 'session_get'
+      (type, payload) => type != 'session_get'
           ? null
           : readable
-          ? {'events': page, 'hasMore': hasMore}
+          ? {
+              'events': payload['before'] == null ? page : older,
+              'hasMore': hasMore,
+              if (older != null) 'oldestCursor': '$pagesRead',
+            }
           : {'error': 'timeout'},
     )..handshaken = true;
     app = edgeApp(
@@ -101,10 +105,13 @@ class _Phone {
   int get pagesRead =>
       conn.requests.where((type) => type == 'session_get').length;
 
+  /// Each page before the newest, one more always there; null where none can be asked for.
+  List<Map<String, dynamic>>? older;
+
   /// What went to the agent's terminal as keys.
   final List<String> keys = [];
 
-  Future<void> open() async {
+  Future<void> open({bool isActive = true}) async {
     setPhone(tester, largePhone);
     await chatViewStore.setChatByDefault(true);
     _session = TerminalSession(
@@ -123,19 +130,22 @@ class _Phone {
     app.adoptSessionForTest(_session);
     await goLive(_session);
     _session.status = TerminalSessionStatus.controlling;
-    await show();
+    await show(isActive: isActive);
   }
 
   /// The agent's page, on the screen or beside the one that is.
   Future<void> show({bool isActive = true}) async {
     await tester.pumpWidget(
       phoneApp(
-        TerminalPage(
-          notifier: app,
-          machineId: 'm',
-          agentId: 'a',
-          voice: _voice,
-          isActive: isActive,
+        TickerMode(
+          enabled: isActive,
+          child: TerminalPage(
+            notifier: app,
+            machineId: 'm',
+            agentId: 'a',
+            voice: _voice,
+            isActive: isActive,
+          ),
         ),
       ),
     );
@@ -877,6 +887,28 @@ void main() {
 
       await phone.show();
       marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    // Shorter than the screen, it asks for the pages before it too.
+    testWidgets('beside the page on the screen, and short: as it comes there, '
+        'the newest page, and only then those before it', (tester) async {
+      final phone = _Phone(tester)
+        ..hasMore = true
+        ..older = _turn(['older']);
+      await phone.open(isActive: false);
+      await phone.turn(['t']);
+      phone.page = _turn(['t']);
+      expect(phone.pagesRead, 1);
+
+      await phone.show();
+      await frames(tester, count: 12);
+      final asked = [
+        for (final read in phone.conn.payloads['session_get']!) read['before'],
+      ];
+      expect(asked.take(2), [null, null]);
+      expect(asked.skip(2), isNot(contains(null)));
+      expect(asked.length, greaterThan(2));
       await phone.close();
     });
 

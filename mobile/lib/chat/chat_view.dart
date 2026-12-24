@@ -19,6 +19,7 @@ import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
 import 'chat_code.dart';
+import 'chat_guard.dart';
 import 'chat_place.dart';
 import 'chat_run.dart';
 import 'chat_transcript.dart';
@@ -127,14 +128,44 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     }
   }
 
+  /// On while this chat is the one in front: those beside it are mounted too, and a page may open over it.
+  ValueListenable<TickerModeData>? _front;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Heard, not depended on: a page that opens over this one builds nothing here.
+    final front = TickerMode.getValuesNotifier(context);
+    if (!identical(front, _front)) {
+      _front?.removeListener(_fillOnceDrawn);
+      _front = front..addListener(_fillOnceDrawn);
+    }
+  }
+
   @override
   void dispose() {
+    _front?.removeListener(_fillOnceDrawn);
     _noTap();
     focus.dispose();
     _place.dispose();
     _away.dispose();
     super.dispose();
   }
+
+  /// The room over the oldest row: a spinner's, with 16 points over and under it.
+  static const _olderRoom = 68.0;
+
+  /// While that room is in sight, the page before is read into it ([ChatConversation.fill]).
+  void _fill() {
+    if (!mounted || !_place.hasClients || !_front!.value.enabled) return;
+    if (_place.position.extentAfter <
+        widget.topInset + AppSpace.s + _olderRoom) {
+      widget.conversation.fill();
+    }
+  }
+
+  void _fillOnceDrawn() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _fill());
 
   bool _moved(Notification notification) {
     // The list's own, not those of code in one of its rows; and none said while it is laid out, when nothing can be
@@ -149,6 +180,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
         }
       case ScrollMetricsNotification(depth: 0, :final metrics):
         _away.value = !ChatPlace.atEnd(metrics.pixels);
+        _fill();
     }
     return false;
   }
@@ -259,7 +291,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           "Update Harness on ${conversation.updateOn ?? "the owner's computer"}",
         );
       case ChatLoad.loaded:
-        break;
+        // A page all of one run with the rows there changes none of the list's measures.
+        _fillOnceDrawn();
     }
     final rows = conversation.rows;
     void fold(ChatRow row) {
@@ -300,7 +333,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           child: CustomScrollView(
             controller: _place,
             reverse: true,
-            // One shorter than the screen moves too: that is how the page before it is asked for.
+            // One shorter than the screen moves too: a finger asks for the page before it where [_fill] no longer does.
             physics: const AlwaysScrollableScrollPhysics(),
             semanticChildCount: count,
             slivers: [
@@ -317,19 +350,28 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                     ChatRun(:final unfolded) => unfolded,
                     ChatItem() => false,
                   },
+                  overText: (index) =>
+                      switch (index == 0 ? null : rows[rows.length - index]) {
+                        ChatRun(tools: [_]) => runRowHeight + 2 * runRowReach,
+                        ChatItem(role: ChatRole.tool) => runLineHeight,
+                        _ => 0,
+                      },
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
                       if (index == 0) return foot;
                       if (index > rows.length) {
-                        return const Padding(
-                          padding: EdgeInsets.all(AppSpace.l),
-                          child: Center(
-                            child: CircularProgressIndicator.adaptive(),
-                          ),
+                        // It spins only while a page is read, and its room stays, so that the lines under it do.
+                        return SizedBox(
+                          height: _olderRoom,
+                          child: conversation.loadingOlder
+                              ? const Center(
+                                  child: CircularProgressIndicator.adaptive(),
+                                )
+                              : null,
                         );
                       }
                       final row = rows[rows.length - index];
-                      final key = ObjectKey(row);
+                      final key = ObjectKey(_known(row));
                       final under = _roomUnder(
                         row,
                         index == 1 ? null : rows[rows.length - index + 1],
@@ -393,8 +435,9 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                     // Asked once a change for each row built, and answered from the newest: no walk of all of them for
                     // a reader near the end.
                     findChildIndexCallback: (key) {
-                      final at = rows.lastIndexOf(
-                        (key as ObjectKey).value! as ChatRow,
+                      final known = (key as ObjectKey).value;
+                      final at = rows.lastIndexWhere(
+                        (row) => identical(_known(row), known),
                       );
                       return at < 0 ? null : rows.length - at;
                     },
@@ -428,6 +471,13 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     );
   }
 }
+
+/// What [row] is known by: a command alone by its tool, so that it is the same row as a line of its run, once others join
+/// it.
+ChatRow _known(ChatRow row) => switch (row) {
+  ChatRun(tools: [final tool]) => tool,
+  _ => row,
+};
 
 /// The room from the words of [row] to those of [next], or as much of it as is not in the box of [next]. It lies under
 /// the upper row: a row's top edge holds the reader's place, and may not move for what comes over it. A run has its own.
@@ -580,7 +630,14 @@ class _FoldingText extends StatelessWidget {
     final words = TextPainter(
       text: TextSpan(
         text: text,
-        style: DefaultTextStyle.of(context).style.merge(style),
+        // As [SelectableText] draws them, in bold too where the phone asks for it.
+        style: DefaultTextStyle.of(context).style
+            .merge(style)
+            .merge(
+              MediaQuery.boldTextOf(context)
+                  ? const TextStyle(fontWeight: FontWeight.bold)
+                  : null,
+            ),
       ),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
@@ -840,7 +897,9 @@ class _AssistantText extends StatelessWidget {
           : AppPalette.textPrimary,
       height: 1.45,
     );
-    return Padding(
+    return ChatGuard(
+      item: item,
+      style: body,
       padding: EdgeInsets.only(bottom: under),
       child: MarkdownBody(
         data: item.text,

@@ -165,6 +165,7 @@ class ChatRows extends SliverList {
     required super.delegate,
     required this.rows,
     required this.isOpenRun,
+    required this.overText,
   });
 
   final int rows;
@@ -172,12 +173,16 @@ class ChatRows extends SliverList {
   /// The row at this index is that of an open run of tools, which stand under it as rows of their own.
   final bool Function(int index) isOpenRun;
 
+  /// How much of the row at this index stands over the text read in it: less for a command once it is a line of a run.
+  final double Function(int index) overText;
+
   @override
   RenderSliverList createRenderObject(BuildContext context) => _RenderChatRows(
     childManager: context as SliverMultiBoxAdaptorElement,
     position: Scrollable.of(context).position as _ChatPosition,
     rows: rows,
     isOpenRun: isOpenRun,
+    overText: overText,
   );
 
   @override
@@ -187,12 +192,13 @@ class ChatRows extends SliverList {
   ) => (renderObject as _RenderChatRows)
     ..position = Scrollable.of(context).position as _ChatPosition
     ..rows = rows
-    ..isOpenRun = isOpenRun;
+    ..isOpenRun = isOpenRun
+    ..overText = overText;
 }
 
 /// Where a row stands: its top edge, or its bottom one for [foot], and its index then, which goes up as rows come under
-/// it.
-typedef _Place = ({RenderBox row, double edge, bool foot, int at});
+/// it. [over]: how much of it stood over its text ([ChatRows.overText]).
+typedef _Place = ({RenderBox row, double edge, bool foot, int at, double over});
 
 class _RenderChatRows extends RenderSliverList {
   _RenderChatRows({
@@ -200,15 +206,20 @@ class _RenderChatRows extends RenderSliverList {
     required this.position,
     required this.rows,
     required this.isOpenRun,
+    required this.overText,
   });
 
   _ChatPosition position;
   int rows;
   bool Function(int index) isOpenRun;
+  double Function(int index) overText;
 
   /// The rows on the screen as they were last laid out, the topmost first. The first still there is held: the oldest
   /// rows are let go of as new ones come.
   List<_Place> _onScreen = const [];
+
+  /// The foot's height while it stood alone on the screen; else 0.
+  double _footAlone = 0;
 
   /// [row] is the one held in the frame being made.
   void holdTapped(RenderBox row, {required bool foot}) {
@@ -219,6 +230,7 @@ class _RenderChatRows extends RenderSliverList {
         edge: foot ? childScrollOffset(row)! : _topOf(row),
         foot: foot,
         at: indexOf(row),
+        over: overText(indexOf(row)),
       ),
       ..._onScreen,
     ];
@@ -245,8 +257,8 @@ class _RenderChatRows extends RenderSliverList {
     final correction = geometry!.scrollOffsetCorrection;
     if (correction != null) {
       _onScreen = [
-        for (final (:row, :edge, :foot, :at) in _onScreen)
-          (row: row, edge: edge + correction, foot: foot, at: at),
+        for (final (:row, :edge, :foot, :at, :over) in _onScreen)
+          (row: row, edge: edge + correction, foot: foot, at: at, over: over),
       ];
       return;
     }
@@ -256,8 +268,17 @@ class _RenderChatRows extends RenderSliverList {
       for (var row = lastChild; row != null; row = childBefore(row))
         if (indexOf(row) case final index when index > 0 && index <= rows)
           if (childScrollOffset(row)! < top && _topOf(row) > bottom)
-            (row: row, edge: _topOf(row), foot: false, at: index),
+            (
+              row: row,
+              edge: _topOf(row),
+              foot: false,
+              at: index,
+              over: overText(index),
+            ),
     ];
+    _footAlone = _onScreen.isEmpty && indexOf(firstChild!) == 0
+        ? paintExtentOf(firstChild!)
+        : 0;
     // Older tools that join an open run come between its row and the lines being read: one of those is held.
     if (_onScreen.length > 1 && isOpenRun(_onScreen.first.at)) {
       _onScreen.add(_onScreen.removeAt(0));
@@ -279,12 +300,53 @@ class _RenderChatRows extends RenderSliverList {
   /// Puts the held row's edge back where it was, and the rows under it one under the other. True when the scroll offset
   /// has to follow, and the list is laid out again with it.
   bool _hold() {
-    final held = _onScreen
-        .where((each) => each.row.parent == this && !_keptAlive(each.row))
-        .firstOrNull;
-    if (held == null) return false;
-    final (:row, :edge, :foot, :at) = held;
+    var there = _onScreen.where(
+      (each) => each.row.parent == this && !_keptAlive(each.row),
+    );
+    if (_onScreen
+        case [
+          (row: final tapped, :final edge, :final foot, at: final was, over: _),
+          ...,
+        ]
+        when position._tapped && tapped.parent != this) {
+      // A command folded as another tool joins it: the row of their run is a new one, in its place. Any other tells how
+      // many rows came under it.
+      final other = there.firstOrNull;
+      final at = was + (other == null ? 0 : indexOf(other.row) - other.at);
+      var row = firstChild;
+      while (row != null && indexOf(row) != at) {
+        row = childAfter(row);
+      }
+      if (row != null && at <= rows) {
+        there = [
+          (row: row, edge: edge, foot: foot, at: at, over: overText(at)),
+        ];
+      }
+    }
     final box = constraints.asBoxConstraints();
+    if (there.isEmpty) {
+      final place = constraints.scrollOffset;
+      if (_footAlone <= place) return false;
+      firstChild!.layout(box, parentUsesSize: true);
+      if (paintExtentOf(firstChild!) > place) return false;
+      // The foot ends under the screen now: a long message that waited was read there, and the agent has it. It is the
+      // newest row, at the end.
+      geometry = SliverGeometry(
+        scrollOffsetCorrection: -place - constraints.precedingScrollExtent,
+      );
+      return true;
+    }
+    // As other tools join a command alone, their run's row comes over it: the command is held, before the lines over it.
+    final held = position._tapped
+        ? there.first
+        : there.firstWhere(
+            (each) => each.over != overText(indexOf(each.row)),
+            orElse: () => there.first,
+          );
+    final (:row, :foot, :at, over: was, edge: before) = held;
+    final over = overText(indexOf(row));
+    // A tap is on the line over the text, whose own words stand in the middle of it.
+    final edge = before - (was - over) / (position._tapped ? 2 : 1);
     row.layout(box, parentUsesSize: true);
     var offset = foot ? edge : edge - paintExtentOf(row);
     _place(row, offset);
@@ -328,14 +390,17 @@ class _RenderChatRows extends RenderSliverList {
         ? offset - math.max(screen, under * (top - offset) / (now - under + 1))
         : 0.0;
     if (off.abs() < precisionErrorTolerance) {
-      _onScreen = [(row: row, edge: edge, foot: foot, at: now), ..._onScreen];
+      _onScreen = [
+        (row: row, edge: edge, foot: foot, at: now, over: over),
+        ..._onScreen,
+      ];
       return false;
     }
     for (RenderBox? each = first; each != null; each = childAfter(each)) {
       _place(each, childScrollOffset(each)! - off);
       if (each == row) break;
     }
-    _onScreen = [(row: row, edge: edge - off, foot: foot, at: now)];
+    _onScreen = [(row: row, edge: edge - off, foot: foot, at: now, over: over)];
     geometry = SliverGeometry(scrollOffsetCorrection: -off);
     return true;
   }

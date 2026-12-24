@@ -51,6 +51,12 @@ class ChatItem extends ChatRow {
   /// The code blocks whose long lines somebody wrapped, by their number in the words (`chat/chat_code.dart`).
   late final Set<int> wrapped = {};
 
+  /// The words of an answer that Markdown could not read last: shown plain until others come (`chat/chat_guard.dart`).
+  String? unread;
+
+  /// Drawing the answer in Markdown failed: shown plain from then on, as trying again at each word would blink.
+  bool plain = false;
+
   final String? toolId;
   final String? tool;
 
@@ -515,18 +521,39 @@ class ChatConversation extends ChangeNotifier {
         : 0;
   }
 
+  /// Not while the newest page is read again ([_held]), or is about to be ([_again]): it brings a cursor of its own.
+  bool get _readsOlder =>
+      hasMore &&
+      _oldestCursor != null &&
+      !loadingOlder &&
+      load == ChatLoad.loaded &&
+      _held == null &&
+      _again == null;
+
   /// Reads the page before the oldest one held, for a reader scrolled to the top.
   Future<void> loadOlder() {
-    final cursor = _oldestCursor;
-    // Not while the newest page is read again ([_held]): it brings a cursor of its own.
-    if (!hasMore ||
-        cursor == null ||
-        loadingOlder ||
-        load != ChatLoad.loaded ||
-        _held != null) {
-      return Future.value();
+    _filled = 0;
+    return _readsOlder ? _reads = _readBefore(_oldestCursor!) : Future.value();
+  }
+
+  /// The most pages read since somebody scrolled for one ([fill]): each costs the computer and the line something.
+  static const maxFilled = 5;
+  int _filled = 0;
+
+  /// The page before this cursor could not be read.
+  String? _failed;
+
+  /// The room over the oldest row is in sight with nobody scrolling there: tools fold, so a page can be shorter than the
+  /// screen. The page before is read. One that failed is asked for again by a finger alone. None comes once half of what a
+  /// chat keeps is there: the next can be as long, and past [maxItems] the pages before it can be asked for no more.
+  void fill() {
+    if (_readsOlder &&
+        _filled < maxFilled &&
+        _oldestCursor != _failed &&
+        items.length < maxItems / 2) {
+      _filled++;
+      unawaited(_reads = _readBefore(_oldestCursor!));
     }
-    return _reads = _readBefore(cursor);
   }
 
   Future<void> _readBefore(String cursor) async {
@@ -548,6 +575,7 @@ class ChatConversation extends ChangeNotifier {
       _oldestCursor = page.oldestCursor;
     } catch (_) {
       // The top stays where it is; scrolling there again asks again.
+      if (generation == _generation) _failed = cursor;
     } finally {
       if (generation == _generation) {
         loadingOlder = false;

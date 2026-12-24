@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -233,12 +234,14 @@ void main() {
         WidgetTester tester,
         List<Map<String, dynamic>> events, {
         List<Map<String, dynamic>> older = const [],
+        Future<void>? olderComes,
         Phone phone = largePhone,
         double textScale = 1,
       }) => openChat(
         tester,
         events: events,
         older: older,
+        olderComes: olderComes,
         phone: phone,
         textScale: textScale,
         brightness: brightness,
@@ -647,13 +650,16 @@ void main() {
       });
 
       testWidgets("an older page's tools join an open run", (tester) async {
+        final older = Completer<void>();
         final chat = await open(
           tester,
           [_start('c'), _start('d'), answer('Built.')],
           older: [_asked, _start('a'), _start('b')],
+          olderComes: older.future,
         );
         await chat.tap(find.text('Ran 2 commands'));
-        await chat.conversation.loadOlder();
+        unawaited(chat.conversation.loadOlder());
+        older.complete();
         await frames(tester);
         expect(find.text('Ran 4 commands'), findsOneWidget);
         expect(chat.commands.toSet(), {'a make', 'b make', 'c make', 'd make'});

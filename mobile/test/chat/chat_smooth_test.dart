@@ -1,10 +1,11 @@
 /// How smoothly a long chat is flicked through (#6163): the time of each frame from its end to its top. Set CHAT_SMOOTH
-/// to measure. The numbers are a debug build's, so only two commits on the same quiet machine can be compared.
+/// to measure. The numbers are a debug build's, so only two commits on the same machine can be compared.
 ///
 /// It leans on nothing newer than the commit before the folds, so that the same file measures both.
 library;
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +24,10 @@ const _frame = Duration(milliseconds: 16);
 /// Frames from one flick to the next: the chat is still on its way then, as under a hurried thumb.
 const _framesAFlick = 40;
 const _mostFlicks = 300;
+
+/// The frames of every run are the same, so the shortest time of each is its own, without what else the machine did.
+/// As many runs as take about a minute.
+const _runs = 18;
 
 /// The oldest message, by which the top is known.
 const _oldest = 'The very first thing asked';
@@ -108,8 +113,8 @@ List<Map<String, dynamic>> _tool(
   chatEvent('tool_end', {'id': 'tool$i', 'isError': false}),
 ];
 
-/// Flicks a new chat from its end to its top, and gives the time of each frame pumped here, in microseconds, the
-/// shortest first. The two or so a flick has under the finger are the test's own to pump, and are not in it.
+/// Flicks a new chat from its end to its top, and gives the time of each frame pumped here, in microseconds. The two or
+/// so a flick has under the finger are the test's own to pump, and are not in it.
 Future<List<int>> _flickThrough(WidgetTester tester) async {
   final chat = await openChat(tester, events: _conversation());
   expect(chat.conversation.items, hasLength(_items));
@@ -132,7 +137,7 @@ Future<List<int>> _flickThrough(WidgetTester tester) async {
   }
   expect(find.textContaining(_oldest), findsOneWidget);
   await chat.close();
-  return times..sort();
+  return times;
 }
 
 /// How many rows of the list are built while [run] runs. A row is what has an [ObjectKey]: a message, an answer or a
@@ -151,11 +156,26 @@ Future<int> _rowsBuilt(Future<void> Function() run) async {
   return built;
 }
 
-int _middle(List<int> sorted) => sorted[sorted.length ~/ 2];
-
-String _said(List<int> sorted) =>
-    'middle ${_middle(sorted)}, p90 ${sorted[sorted.length * 9 ~/ 10]}, '
-    'p99 ${sorted[sorted.length * 99 ~/ 100]}';
+/// Makes the rows of [chat] anew 200 times, as each event does, and says how long that takes.
+void _makeRows(ChatConversation chat) {
+  final times = <int>[];
+  Object? last;
+  for (var i = 0; i < 200; i++) {
+    chat.ingest('turn_ended', {});
+    final watch = Stopwatch()..start();
+    // By a name looked up as it runs: the commit before the folds has none.
+    final Object rows = (chat as dynamic).rows;
+    watch.stop();
+    expect(rows, isNot(same(last)));
+    last = rows;
+    times.add(watch.elapsedMicroseconds);
+  }
+  times.sort();
+  debugPrint(
+    'CHAT_SMOOTH rows made anew, µs: middle ${times[100]}, slowest ${times.last}',
+  );
+  expect(times[100], lessThan(500));
+}
 
 void main() {
   testWidgets(
@@ -163,50 +183,36 @@ void main() {
     (tester) async {
       await tester.runAsync(loadRealFonts);
       // The run that warms up counts the rows, as counting takes time of its own.
-      final rows = await _rowsBuilt(() => _flickThrough(tester));
-      final runs = [for (var i = 0; i < 3; i++) await _flickThrough(tester)];
-      final counts = [...runs]
-        ..sort((a, b) => _middle(a).compareTo(_middle(b)));
+      late List<int> times;
+      final built = await _rowsBuilt(() async {
+        times = await _flickThrough(tester);
+      });
+      for (var run = 0; run < _runs; run++) {
+        final again = await _flickThrough(tester);
+        expect(again, hasLength(times.length), reason: 'the frames of a run');
+        for (final (frame, time) in again.indexed) {
+          times[frame] = math.min(times[frame], time);
+        }
+      }
+      final sum = times.reduce((a, b) => a + b), count = times.length;
+      times.sort();
       debugPrint(
-        'CHAT_SMOOTH ${counts[1].length} frames, $rows rows built, µs a frame: ${_said(counts[1])} '
-        '(the runs: ${runs.map(_said).join(' | ')})',
+        'CHAT_SMOOTH $count frames, $built rows built, µs a frame: middle ${times[count ~/ 2]}, '
+        'p90 ${times[count * 9 ~/ 10]}, p99 ${times[count * 99 ~/ 100]}, slowest ${times.last}, all the way up ${sum ~/ 1000} ms',
       );
+      // Fewer rows than items: the chat folds, and makes its rows of them.
+      if (built != _items) {
+        final chat = ChatConversation(
+          read: (_) async =>
+              (events: _conversation(), hasMore: false, oldestCursor: null),
+        );
+        addTearDown(chat.dispose);
+        await chat.open();
+        _makeRows(chat);
+      }
     },
     skip: !measures,
     // A phone makes none unless a screen reader is on.
     semanticsEnabled: false,
   );
-
-  test('the rows of $_items items are made anew at each event', () async {
-    final chat = ChatConversation(
-      read: (_) async =>
-          (events: _conversation(), hasMore: false, oldestCursor: null),
-    );
-    addTearDown(chat.dispose);
-    await chat.open();
-    // By a name looked up as it runs: the commit before the folds has none.
-    List<Object> rows() => (chat as dynamic).rows as List<Object>;
-    List<Object> last;
-    try {
-      last = rows();
-    } on NoSuchMethodError {
-      return markTestSkipped('This commit draws the items themselves.');
-    }
-    final times = <int>[];
-    for (var i = 0; i < 200; i++) {
-      chat.ingest('turn_ended', {});
-      final watch = Stopwatch()..start();
-      final now = rows();
-      watch.stop();
-      expect(now, isNot(same(last)));
-      last = now;
-      times.add(watch.elapsedMicroseconds);
-    }
-    times.sort();
-    debugPrint(
-      'CHAT_SMOOTH rows made anew from $_items items, ${last.length} rows, µs: middle ${_middle(times)}, '
-      'slowest ${times.last}',
-    );
-    expect(_middle(times), lessThan(500));
-  }, skip: !measures);
 }
