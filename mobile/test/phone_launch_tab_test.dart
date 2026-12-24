@@ -251,6 +251,57 @@ void main() {
       });
     }
 
+    /// Codex titles its terminal with the folder, a long one cut short, and the computer names the
+    /// agent by it: the folder Desktop's setup makes is one.
+    Map<String, dynamic> inLongFolder() => {
+      ...fresh('codex'),
+      'name': 'make-a-small-web-page...',
+      'project': {
+        'name': 'make-a-small-web-page-that',
+        'cwd': '/make-a-small-web-page-that',
+      },
+    };
+
+    testWidgets('a new Codex named after its long folder is offered it too', (
+      tester,
+    ) async {
+      await tour(tester, {...inLongFolder(), 'permissionMode': 'auto'});
+      expect(find.text(OnboardingCopy.micPickUp), findsNothing);
+      expect(find.text(firstTaskIdeas.first), findsOneWidget);
+      await leave(tester);
+    });
+
+    testWidgets('the task goes once a conversation begins on the computer', (
+      tester,
+    ) async {
+      final app = await tour(tester, fresh('claude'));
+      expect(send, findsOneWidget);
+      await app.handleEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {
+          'agent': {
+            ...fresh('claude'),
+            'sessionId': 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+            'updatedAt': '2026-12-24T09:31:02.118Z',
+          },
+        },
+      });
+      await tester.pump();
+      expect(send, findsNothing);
+      expect(find.text(OnboardingCopy.micSayWhat), findsNothing);
+
+      // Its prompt, empty again, gets nothing typed into it.
+      final session = app.paneOfAgent('m', 'a')!.session!;
+      session.outputTicks.value++;
+      session.terminal.write(
+        '────────────\r\n❯\u00a0\r\n────────────\x1b[2;3H',
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(typed.toString(), isEmpty);
+      await leave(tester);
+    });
+
     for (final words in ['', 'my own words']) {
       testWidgets(
         words.isEmpty
@@ -306,6 +357,7 @@ void main() {
         ...fresh('codex'),
         'name': 'work · 11f3',
       },
+      'a Codex found running in a long folder': inLongFolder(),
       'an engine started by hand in a Harness terminal': {
         ...fresh('claude'),
         'name': 'Terminal harness 12-24 9:29',

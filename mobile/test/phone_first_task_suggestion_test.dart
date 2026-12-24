@@ -718,6 +718,25 @@ void main() {
       await leave(tester);
     });
 
+    testWidgets('a question drawn as Send is tapped gets neither the task nor '
+        'the keys that clear a prompt', (tester) async {
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      // Not drawn on the page yet: Send is still under the finger.
+      drawQuestion();
+      await tester.tap(sendButton);
+      await settleSend(tester);
+      expect(messages(), isEmpty);
+      expect(keys(), isEmpty);
+      expect(app.firstSessionLine, isNotNull);
+      await tester.pump(const Duration(milliseconds: 300));
+      await leave(tester);
+    });
+
     testWidgets('gets the first idea typed into its prompt, unsent, once the '
         'prompt is drawn', (tester) async {
       await open(

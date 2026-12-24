@@ -503,5 +503,11 @@ void main() {
         expect(typedPromptText(words.buffer, 'claude'), 'fix it');
       },
     );
+
+    test('one that never closes hides no words: the prompt is not empty', () {
+      final screen = _raw('❯\u00a0[⧉ In a very… fix it\x1b[1;24H');
+      expect(emptyPromptAtCursor(screen.buffer), isFalse);
+      expect(typedPromptText(screen.buffer, 'claude'), endsWith('fix it'));
+    });
   });
 }
