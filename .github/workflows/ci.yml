@@ -443,7 +443,7 @@ jobs:
           sparse-checkout: |
             components/json
       - name: Prepare the SDK's pinned cJSON source
-        run: git -C "$IDF_PATH" submodule update --init --depth 1 components/json/cJSON
+        run: bash ../scripts/submodule-bounded.sh "$IDF_PATH" components/json/cJSON
       - run: python3 -m pip install --user --break-system-packages pillow==12.1.1
       - name: Use Clang for the Pro sim's sanitizers, as firmware-checks
         run: |
@@ -670,7 +670,7 @@ jobs:
             components/json
             components/esp_rom
       - name: Prepare the SDK's pinned cJSON source
-        run: git -C "$IDF_PATH" submodule update --init --depth 1 components/json/cJSON
+        run: bash scripts/submodule-bounded.sh "$IDF_PATH" components/json/cJSON
       - name: Use Clang for the host fixture warning and sanitizer contracts
         run: |
           clang-18 --version
@@ -874,7 +874,7 @@ jobs:
           sparse-checkout: |
             components/json
       - name: Prepare the SDK's pinned cJSON source
-        run: git -C "$IDF_PATH" submodule update --init --depth 1 components/json/cJSON
+        run: bash scripts/submodule-bounded.sh "$IDF_PATH" components/json/cJSON
       - name: Use Clang for the host sanitizer contracts, as firmware-checks
         run: |
           clang-18 --version
