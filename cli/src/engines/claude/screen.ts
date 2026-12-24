@@ -11,7 +11,8 @@ import { policy } from './submissionPolicy.js'
 
 /** Every heading recorded over a permission its lead asks, 2.1.209 to 2.1.358 (__fixtures__/). What a tool, a server, a file
  *  or a host is called stands on the rows under it. Never `Network request outside of sandbox`: 2.1.209 names no agent there,
- *  and one call can ask for a host more than once. */
+ *  and one call can ask for a host more than once.
+ *  It rests on Claude Code drawing no row of a command or a text at the pane's first column (2.1.209 to 2.1.358). */
 const LEAD_HEADINGS: ReadonlySet<string> = new Set(['Bash command', 'PowerShell command', 'Edit file', 'Create file', 'Overwrite file',
   'Edit notebook', 'Read file', 'Fetch', 'Tool use', 'Exit plan mode?', 'Ready to code?', 'Run a dynamic workflow?'])
 /** A name after the heading, should a pane wrap it onto the next row. */
