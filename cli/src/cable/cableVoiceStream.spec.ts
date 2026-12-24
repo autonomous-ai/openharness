@@ -286,7 +286,7 @@ describe('every dial', () => {
     await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ partials=1 .* end=batch kind=UPSTREAM_FAILED$/)))
   })
 
-  it('the day\'s voice spent: today\'s words at the end, nothing sent to the batch path or the agent', async () => {
+  it('the day\'s voice spent: "Daily voice limit reached" at the end, nothing sent to the batch path or the agent', async () => {
     const { port, host, lines, backend, transcribe, greet, begin, speak, end, answered } = await talk()
     await greet(PRO_HELLO)
     begin({ agentId: 'a1' })
@@ -294,14 +294,34 @@ describe('every dial', () => {
     backend.peers[0]!.say({ type: 'error', code: 'DAILY_VOICE_LIMIT_REACHED', resetAt: '2026-12-19T00:00:00Z' })
     speak(); end()
     await answered()
-    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Voice service busy. Try again shortly' }])
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Daily voice limit reached' }])
     expect(transcribe).not.toHaveBeenCalled()
     expect(host.sendTurn).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=error kind=DAILY_VOICE_LIMIT_REACHED$/)))
   })
 
-  // The batch upload counts against the same minute (backend/src/lib/rateLimit.ts).
-  it('the minute\'s limit refuses the stream, then the batch upload: "Voice service busy" once, and nothing tried again', async () => {
+  // The day can run out between the stream and the upload that takes over from it (#6102).
+  it('the stream fails, then its upload is refused for the day: "Daily voice limit reached" once, nothing to the agent', async () => {
+    const transcribe = vi.fn(async (_pcm: Buffer): Promise<Transcription> => { throw new DeviceLine('voice_limit') })
+    const { port, host, lines, backend, greet, begin, speak, end, answered } = await talk({ transcribe })
+    await greet(PRO_HELLO)
+    begin({ agentId: 'a1' })
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
+    const peer = backend.peers[0]!
+    peer.say({ type: 'ready', model: 'nova-3' })
+    speak()
+    peer.say({ type: 'error', code: 'UPSTREAM_FAILED' })
+    await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'close' }]))
+    end()
+    await answered()
+    await vi.waitFor(() => expect(lines).toContainEqual(expect.stringMatching(/ end=batch kind=UPSTREAM_FAILED$/)))
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Daily voice limit reached' }])
+    expect(transcribe).toHaveBeenCalledTimes(1)
+    expect(host.sendTurn).not.toHaveBeenCalled()
+  })
+
+  // Only the daily code says the day is used up: any other 429 may pass, so it stays "busy".
+  it('a 429 without the daily code refuses the stream, then the batch upload: "Voice service busy" once, and nothing tried again', async () => {
     const transcribe = vi.fn(async (_pcm: Buffer): Promise<Transcription> => { throw new DeviceLine('quota') })
     const { port, host, lines, backend, greet, begin, speak, end, answered } = await talk({ transcribe }, 429)
     await greet(PRO_HELLO)
@@ -638,7 +658,7 @@ describe('a Reply on a Needs you card', () => {
     expect(t.host.transcribe).toHaveBeenCalledTimes(1)
   })
 
-  it('the minute\'s limit refuses the stream: the batch path\'s words answer the card once', async () => {
+  it('a 429 refuses the stream: the batch path\'s words answer the card once', async () => {
     const t = await card({ transcribe: vi.fn(async () => transcription('staging')) }, 429)
     await t.press()
     await vi.waitFor(() => expect(t.backend.upgrades).toHaveLength(1))
