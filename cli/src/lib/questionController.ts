@@ -617,15 +617,18 @@ export class AskQuestionController {
       // known to be over, or they stand at another place of its call (#6153): in doubt they are ours, not taken yet.
       const now = { asking: this.deps.asking?.(current.sessionId) ?? null, call: this.deps.openCall?.(current.sessionId), place: onScreen?.place }
       const over = !!lastAsked?.asking && !!now.asking && askingOver(lastAsked.asking, lastAsked.call, now.asking)
-      // A choice is sent by its own key, boxes to tick by the Enter or the review after them.
-      const unsent = !submitUncertain && !!ticks
+      // A choice is sent by its own key, boxes to tick by the Enter or the review after them, Claude Code's form by its
+      // review alone.
+      const form = engine === 'claude' && !!lastAsked?.place
+      const unsent = !submitUncertain && (!!ticks || form)
       if (view.kind === 'question' && view.question && (view.question !== lastQuestion
         ? gone > 0 && Object.keys(answers).every((key) => used.has(key))
         : !namedByWords(view) && ((over && !unsent) || (lastAsked?.place && now.place && now.place !== lastAsked.place)))) {
         return reviewedComplete() ? { ok: true } : STALE_CHANGED
       }
       // Over before the key that sends it: another hand ended it, ours never went in, and no key goes to what is drawn now.
-      if (view.kind === 'question' && view.question === lastQuestion && over && unsent) return STALE_CHANGED
+      // A form is looked at again, as in doubt: the records can be a call late, and its review would stand there untold.
+      if (view.kind === 'question' && view.question === lastQuestion && over && unsent && !form) return STALE_CHANGED
       gone = 0
       if (!allowPermissions && view.kind === 'question' && view.permission) return failed('Permission prompts cannot be answered from here.')
       if (view.kind === 'question' && view.partial) {
