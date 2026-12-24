@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -472,6 +473,81 @@ void main() {
     expectPlain(chat, 'Some **words** and unbuildable ones');
     expect(log.lines, hasLength(1));
   });
+
+  for (final MapEntry(key: word, value: way) in _ways.entries) {
+    group('an answer that fails $way in the frame it comes in', () {
+      final bad = 'Some $word words\n\n${paragraphs('bad', 2)}'.trim();
+
+      testWidgets('at the end of an older page moves nothing that is read '
+          'under it', (tester) async {
+        setPhone(tester, largePhone);
+        final older = Completer<void>();
+        final conversation = ChatConversation(
+          read: (before) async {
+            if (before != null) await older.future;
+            return (
+              events: before == null
+                  ? chatRows(12)
+                  : [...chatRows(30, 'old'), answer(bad)],
+              hasMore: before == null,
+              oldestCursor: before == null ? 'older' : null,
+            );
+          },
+        );
+        await conversation.open();
+        await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+        await frames(tester);
+        final chat = OpenChat(tester, conversation);
+        // Near enough to the top for the older rows to come in sight.
+        await chat.up(chat.position.maxScrollExtent - 40);
+        expect(conversation.loadingOlder, isTrue);
+        final was = chat.inSight;
+        expect(was, contains('r0 asks for the next one'));
+
+        older.complete();
+        await tester.idle();
+        expect(conversation.items.first.text, startsWith('old0'));
+        for (var i = 0; i < 4; i++) {
+          await tester.pump();
+          chat.still(was);
+        }
+        expectTold(tester, word);
+        expect(chat.lines, contains(bad));
+        await chat.close();
+      }, variant: phoneSystems);
+
+      testWidgets('between two others leaves them where they are as the chat '
+          'opens', (tester) async {
+        setPhone(tester, largePhone);
+        final conversation = ChatConversation(
+          read: (_) async => (
+            events: [
+              ...chatRows(30),
+              _asked('before it'),
+              answer(bad),
+              _asked('after it'),
+            ],
+            hasMore: false,
+            oldestCursor: null,
+          ),
+        );
+        await conversation.open();
+        await tester.pumpWidget(phoneApp(ChatPage(conversation)));
+        final chat = OpenChat(tester, conversation);
+        final was = {
+          for (final words in ['before it', 'after it'])
+            words: chat.inSight[words]!,
+        };
+        for (var i = 0; i < 4; i++) {
+          await tester.pump();
+          chat.still(was);
+        }
+        expectTold(tester, word);
+        expectPlain(chat, bad);
+        await chat.close();
+      }, variant: phoneSystems);
+    });
+  }
 
   testWidgets('a button pressed in a live answer as its next words come leaves '
       'it in Markdown', (tester) async {
