@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,6 +29,11 @@ beforeEach(() => {
 })
 afterEach(() => { rmSync(root, { recursive: true, force: true }) })
 
+/** The hold's processes this one started: its children whose command line names a download. */
+const holders = (): string[] => {
+  try { return execFileSync('pgrep', ['-P', String(process.pid), '-f', 'harness-download'], { encoding: 'utf8' }).split('\n').filter(Boolean) } catch { return [] }
+}
+
 // Another node first on the PATH, as Homebrew's or another nvm version can be: it is never the one that installs.
 const host = (platform: NodeJS.Platform = 'darwin') => codexUpdateHost({
   dataDir: root, env: async () => ({ PATH: `${join(root, 'other')}:${join(prefix, 'bin')}:/usr/bin:/bin` }), log: (line) => { lines.push(line) }, platform,
@@ -44,7 +50,7 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     // As npm does with that prefix: the package in its lib/node_modules, here a program that answers 0.180.0.
     const staging = join(prefix, 'lib', 'node_modules', '.harness-codex-update')
     script(join(prefix, 'bin', 'node'), [
-      `[ "$*" = "${cli} install -g @openai/codex@latest" ] && [ "$npm_config_prefix" = '${staging}' ] && [ ! -t 0 ] || exit 1`,
+      `[ "$*" = "${cli} install -g --prefix=${staging} @openai/codex@latest" ] && [ ! -t 0 ] || exit 1`,
       `mkdir -p '${staging}/lib/node_modules/@openai/codex/bin' '${staging}/bin'`,
       `printf '#!/bin/sh\\necho "codex-cli 0.180.0"\\n' > '${staging}/lib/node_modules/@openai/codex/bin/codex.js'`,
       `chmod 755 '${staging}/lib/node_modules/@openai/codex/bin/codex.js'`,
@@ -95,6 +101,17 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     await vi.waitFor(() => { expect(() => process.kill(left, 0)).toThrow() }, { timeout: 1_000 })
   })
 
+  it('ends the installer, and says so, when its record can\'t be written', async () => {
+    script(join(prefix, 'bin', 'npm'), 'sleep 30 & wait')
+    let leader = 0
+    const ran = host().run(join(prefix, 'bin', 'npm'), [], {}, 60_000, async (pid) => {
+      leader = pid
+      throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+    })
+    await expect(ran).rejects.toMatchObject({ code: 'ENOSPC' })
+    expect(() => process.kill(-leader, 0)).toThrow()
+  })
+
   it('ends a group by its leader\'s pid, as a restart that finds one past its time does', async () => {
     const child = join(root, 'child.pid')
     script(join(prefix, 'bin', 'npm'), `sleep 30 & echo $! > '${child}.part' && mv '${child}.part' '${child}'; wait`)
@@ -127,6 +144,27 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     for (const other of [join(modules, 'npm'), join(modules, '@openai'), root, join(modules, '.codex-AbCd1234')]) {
       await expect(deps.remove(other)).rejects.toMatchObject({ code: 'NOT_OURS' })
     }
+  })
+
+  it('reads a process\'s start time the same in any language or time zone it is started from', async () => {
+    const saved = { LC_ALL: process.env.LC_ALL, LC_TIME: process.env.LC_TIME, TZ: process.env.TZ }
+    try {
+      Object.assign(process.env, { LC_ALL: 'C', LC_TIME: 'C', TZ: 'UTC' })
+      const plain = await host().started(process.pid)
+      Object.assign(process.env, { LC_ALL: 'de_DE.UTF-8', LC_TIME: 'de_DE.UTF-8', TZ: 'Pacific/Auckland' })
+      expect(await host().started(process.pid)).toBe(plain)
+      expect(plain).toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) /)
+    } finally {
+      for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value
+    }
+  })
+
+  it('leaves no holder when the hold can\'t be written', async () => {
+    mkdirSync(join(root, 'home'), { recursive: true })
+    // Its run folder can't be made where .harness is a file.
+    writeFileSync(join(root, 'home', '.harness'), '')
+    await expect(host().hold()).rejects.toMatchObject({ code: 'ENOTDIR' })
+    await vi.waitFor(() => { expect(holders()).toEqual([]) }, { timeout: 2_000 })
   })
 
   it('reads a process\'s start time while it runs, and none once it is gone', async () => {

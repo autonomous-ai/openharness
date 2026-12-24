@@ -16,6 +16,8 @@ import { accountHome } from '../lib/accountHome.js'
 import { DOWNLOAD_NAME, engineDownloading } from '../engines/kit/downloadMarker.js'
 import { engineBin, executableFileIdentity } from '../lib/engineBin.js'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
+import { psEnv } from '../lib/childLocale.js'
+import { lstartMs } from '../lib/lstart.js'
 import { startEngine } from '../lib/engineProcess.js'
 import { atomicWriteFileAsync, readState } from '../lib/secureState.js'
 import { ASIDE, STAGING, type UpdateDeps, type UpdateEntry } from './codexUpdate.js'
@@ -32,6 +34,17 @@ const HOLD_READY_MS = 2_000
 
 const answerOf = (file: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<string | null> => new Promise((resolve) => {
   execFile(file, args, { env, timeout: ASK_MS, maxBuffer: 64 * 1024 }, (error, stdout) => { resolve(error ? null : stdout.trim() || null) })
+})
+
+/** A process's start as `ps` prints it, in the C form and UTC: the same text whatever language or time zone this Harness
+ *  was started under, so that a restart knows its installer again. Null: no process has [pid] (ps answers 1, with
+ *  nothing); undefined: ps gave no answer it can read. */
+const startOf = (pid: number): Promise<string | null | undefined> => new Promise((resolve) => {
+  execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...psEnv(), TZ: 'UTC' }, timeout: ASK_MS, maxBuffer: 64 * 1024 }, (error, stdout) => {
+    const text = stdout.trim()
+    if (error) resolve((error as { code?: unknown }).code === 1 && !text ? null : undefined)
+    else resolve(lstartMs(text) === undefined ? undefined : text)
+  })
 })
 
 const isEntry = (value: unknown): value is UpdateEntry => {
@@ -66,23 +79,29 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
       const engine = startEngine({ file: command, args, env: { ...await env(), ...extra }, platform, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
       const pid = engine.pid
       if (pid === null) return 'failed'
-      const since = await answerOf('ps', ['-o', 'lstart=', '-p', String(pid)], process.env)
-      await started(pid, since ?? '')
       let late = false
       const end = (signal: NodeJS.Signals): void => { try { process.kill(-pid, signal) } catch { /* gone */ } }
+      // The bound first: nothing after it, such as a record that can't be written, leaves npm with none.
       const timer = setTimeout(() => {
         late = true
         end('SIGTERM')
         setTimeout(() => { end('SIGKILL') }, END_GRACE_MS).unref()
       }, ms)
       timer.unref()
+      try { await started(pid, await startOf(pid) ?? '') } catch (error) {
+        // Not left to run unrecorded: a restart would neither wait for it nor end it.
+        clearTimeout(timer)
+        end('SIGKILL')
+        await engine.ended
+        throw error
+      }
       const code = await engine.ended
       clearTimeout(timer)
       // Nothing of a group past its time is left to write beside what runs next, such as a put-back.
       if (late) end('SIGKILL')
       return late ? 'timeout' : code === 0 ? 'done' : 'failed'
     },
-    started: (pid) => answerOf('ps', ['-o', 'lstart=', '-p', String(pid)], process.env),
+    started: startOf,
     async end(pid) { try { process.kill(-pid, 'SIGKILL') } catch { /* gone */ } },
     move: (from, to) => rename(from, to),
     async remove(path) {
@@ -97,14 +116,21 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
       if (await engineDownloading('codex', home)) return null
       const folder = harnessPath('run', home), marker = join(folder, 'downloading-codex')
       const holder = spawn(process.execPath, ['-e', `setTimeout(() => {}, ${HOLD_MS})`, DOWNLOAD_NAME], { stdio: 'ignore', windowsHide: true })
+      // One that can't start (out of processes or files) is told by this event, later: unheard, it ends the service.
+      holder.on('error', () => {})
       const pid = holder.pid
       const release = async (): Promise<void> => {
         if (pid !== undefined && (await readFile(marker, 'utf8').catch(() => '')).trim() === String(pid)) await unlink(marker).catch(() => {})
         holder.kill('SIGKILL')
       }
       if (pid === undefined) return null
-      await mkdir(folder, { recursive: true, mode: 0o700 })
-      await writeFile(marker, String(pid))
+      try {
+        await mkdir(folder, { recursive: true, mode: 0o700 })
+        await writeFile(marker, String(pid))
+      } catch (error) {
+        holder.kill('SIGKILL')
+        throw error
+      }
       // As a launch reads it: the holder's command line is its own once it runs.
       for (const until = Date.now() + HOLD_READY_MS; !await engineDownloading('codex', home);) {
         if (Date.now() > until) { await release(); return null }

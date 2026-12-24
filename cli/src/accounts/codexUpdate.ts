@@ -87,8 +87,8 @@ export interface UpdateDeps {
   /** Runs it with no shell, its input closed, in a process group of its own ended at [ms]. [started] with its process. */
   run(command: string, args: readonly string[], env: Record<string, string>, ms: number,
     started: (pid: number, pidStart: string) => Promise<void>): Promise<'done' | 'failed' | 'timeout'>
-  /** The start time of the process [pid], or null when none runs. */
-  started(pid: number): Promise<string | null>
+  /** The start time of the process [pid]; null when none runs, undefined when it can't be told. */
+  started(pid: number): Promise<string | null | undefined>
   /** Ends the process group [pid] leads. */
   end(pid: number): Promise<void>
   /** A rename, which fails where [to] is there. */
@@ -122,11 +122,12 @@ export function installerOf(real: string, platform: NodeJS.Platform): Installer 
   const prefix = parts.slice(0, modules - 1).join(sep), nodeModules = join(prefix, 'lib', 'node_modules')
   const scope = join(nodeModules, '@openai'), target = join(scope, 'codex'), staging = join(nodeModules, STAGING)
   const staged = join(staging, 'lib', 'node_modules', '@openai', 'codex')
-  // npm by the node beside it, never by its own `#!/usr/bin/env node`, and into our staging folder, whatever ~/.npmrc
-  // says: another node first on the PATH, or a prefix of the person's, would install a second Codex elsewhere.
+  // npm by the node beside it, never by its own `#!/usr/bin/env node`, and into our staging folder by an argument, which
+  // wins over ~/.npmrc and the person's npm_config_prefix or NPM_CONFIG_PREFIX (npm reads either case, the last one
+  // set winning): another node first on the PATH, or a prefix of the person's, would install a second Codex elsewhere.
   const cli = join(nodeModules, 'npm', 'bin', 'npm-cli.js'), node = join(prefix, 'bin', 'node')
-  return { kind: 'npm', command: node, args: (spec) => [cli, 'install', '-g', `@openai/codex@${spec}`],
-    env: { npm_config_prefix: staging, npm_config_fund: 'false', npm_config_audit: 'false', npm_config_update_notifier: 'false' },
+  return { kind: 'npm', command: node, args: (spec) => [cli, 'install', '-g', `--prefix=${staging}`, `@openai/codex@${spec}`],
+    env: { npm_config_fund: 'false', npm_config_audit: 'false', npm_config_update_notifier: 'false' },
     needs: [node, cli, target], folders: [nodeModules, scope], target, staging, staged,
     stagedProgram: join(staged, relative(target, real)), aside: join(scope, ASIDE) }
 }
@@ -288,11 +289,26 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
       }
       try {
         for (const entry of (await entries()).filter(({ state }) => state === 'running')) {
-          const runs = async (): Promise<boolean> => entry.pid !== undefined && await deps.started(entry.pid) === entry.pidStart
-          while (await runs() && deps.now() < entry.at + INSTALL_MS) await new Promise((resolve) => { setTimeout(resolve, everyMs).unref?.() })
+          // A group of its own only: the record is the person's file, and 1 or a negative pid names others' processes.
+          const pid = entry.pid !== undefined && Number.isInteger(entry.pid) && entry.pid > 1 ? entry.pid : undefined
+          // Running while ps says so, or can't tell: one taken for ended would have its folder cleared under it.
+          const start = async (): Promise<string | null | undefined> => pid === undefined ? null : deps.started(pid)
+          let now = await start()
+          while ((now === undefined || now === entry.pidStart) && deps.now() < entry.at + INSTALL_MS) {
+            await new Promise((resolve) => { setTimeout(resolve, everyMs).unref?.() })
+            now = await start()
+          }
+          // Not known as ours, nor as gone: never ended by a pid that may be another's now, and kept for the next start.
+          if (now === undefined) {
+            log(`[codex-update] update · resumed · ${entry.version} · not known`)
+            // Nor is what it may still write cleared under it.
+            const installer = installerOf(entry.real, deps.platform)
+            if (installer) looked.add(installer.target)
+            continue
+          }
           // Past its time: the timer that would have ended it went with the process that started it.
-          const late = await runs()
-          if (late) await deps.end(entry.pid!)
+          const late = now === entry.pidStart
+          if (late) await deps.end(pid!)
           log(`[codex-update] update · resumed · ${entry.version} · stopped · ${late ? 'timeout' : 'restarted'}`)
           // Settled by the record's own program: killed between the renames, the bin link leads nowhere and the PATH finds
           // none, or another Codex. Kept until settled, for the next start; then the next Skip tries again.

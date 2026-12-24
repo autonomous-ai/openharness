@@ -69,8 +69,9 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
     const t = setup()
     await t.update.skipped()
     // Not the npm on the PATH, nor its own `#!/usr/bin/env node`: another node, or a prefix in ~/.npmrc, installs elsewhere.
-    expect(t.runs).toEqual([{ command: `${P}/bin/node`, args: [CLI, 'install', '-g', '@openai/codex@latest'],
-      env: { npm_config_prefix: STAGING, npm_config_fund: 'false', npm_config_audit: 'false', npm_config_update_notifier: 'false' } }])
+    // The prefix as an argument: npm reads its variables in any case, and the person's NPM_CONFIG_PREFIX could win.
+    expect(t.runs).toEqual([{ command: `${P}/bin/node`, args: [CLI, 'install', '-g', `--prefix=${STAGING}`, '@openai/codex@latest'],
+      env: { npm_config_fund: 'false', npm_config_audit: 'false', npm_config_update_notifier: 'false' } }])
     expect(t.steps).toEqual(['hold', `move ${TARGET} ${ASIDE}`, `move ${STAGED} ${TARGET}`, `remove ${ASIDE}`, 'release'])
     expect(t.lines).toEqual(['[codex-update] update · npm · 0.175.0 → 0.180.0 · worked'])
     expect([[...t.dirs], t.entries()]).toEqual([[[TARGET, 'codex-cli 0.180.0']], []])
@@ -205,6 +206,24 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
       alive = false
       await resuming
       expect([t.runs, t.entries(), t.ended]).toEqual([[], [], []])
+    })
+
+    it('one whose start can\'t be read is waited on as still running, then kept: never ended by a pid not known as its', async () => {
+      let read = 0
+      const t = setup({ started: async () => { read++; return undefined }, now: () => 1_000 + (read > 2 ? INSTALL_MS : 0) })
+      t.dirs.set(STAGED, 'codex-cli 0.180.0')
+      await t.write([running])
+      await t.update.resumed(0)
+      expect([t.ended, t.lines, t.entries(), t.dirs.has(STAGED)]).toEqual([[], ['[codex-update] update · resumed · 0.175.0 · not known'], [running], true])
+    })
+
+    it('never ends a group by a pid that is no whole number above 1', async () => {
+      for (const pid of [1, 0, -4321, 4321.5]) {
+        const t = setup({ started: async () => 'S', now: () => 1_000 + INSTALL_MS })
+        await t.write([{ ...running, pid }])
+        await t.update.resumed(0)
+        expect([t.ended, t.lines]).toEqual([[], ['[codex-update] update · resumed · 0.175.0 · stopped · restarted']])
+      }
     })
 
     it('one still running past its time is ended with its group, as its own timer would have', async () => {
