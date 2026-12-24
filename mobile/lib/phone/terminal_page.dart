@@ -2339,13 +2339,12 @@ class _TerminalPageState extends State<TerminalPage>
                 widget.notifier.sentMessages,
                 _barMessage,
               ]),
-              builder: (context, _) =>
-                  switch (_shared ? _barMessage.value : _sentLine) {
-                    null => const SizedBox.shrink(),
-                    (:final text, :final error) => AppLook(
-                      child: ChatFlash(text, error: error),
-                    ),
-                  },
+              builder: (context, _) => switch (_shared
+                  ? _barMessage.value
+                  : _sentLine) {
+                null => const SizedBox.shrink(),
+                (:final text, :final error) => ChatFlash(text, error: error),
+              },
             ),
           ),
         ),
@@ -3701,6 +3700,8 @@ class _TerminalPageState extends State<TerminalPage>
     final sharedChatCover = showsChat && shared && chat == null
         ? _sharedChatCover(sharedStatus, _facts?.sharedEnded)
         : null;
+    // The page is the chat's, in the app's look; else the terminal's ([AppLook]).
+    final overChat = chat != null || sharedChatCover != null;
     // A guest types in it only while its window is live and it may type; a switch to view keeps the rows.
     final sharedChatWritable =
         sharedStatus == SharedWindowStatus.live && !sharedViewOnly;
@@ -3756,8 +3757,11 @@ class _TerminalPageState extends State<TerminalPage>
       );
     }
     final scaffold = Scaffold(
-      // On the terminal's palette, which stays dark in a light app — see [TerminalLook].
-      backgroundColor: TerminalLook.read(context, () => AppPalette.windowBg),
+      // On the terminal's palette, which stays dark in a light app — see [TerminalLook]. Under a
+      // chat it is the chat's.
+      backgroundColor: overChat
+          ? AppPalette.windowBg
+          : TerminalLook.read(context, () => AppPalette.windowBg),
       // ⚠️ No fab. New agent is the `+` in the header — see the note there.
       // A Scaffold fab floats over the body, and the body here is the
       // terminal: it covered the newest line of output, which on a page
@@ -4189,11 +4193,9 @@ class _TerminalPageState extends State<TerminalPage>
                                     )
                                   else if (sharedChatCover != null)
                                     Positioned.fill(
-                                      child: AppLook(
-                                        child: ColoredBox(
-                                          color: AppPalette.windowBg,
-                                          child: sharedChatCover,
-                                        ),
+                                      child: ColoredBox(
+                                        color: AppPalette.windowBg,
+                                        child: sharedChatCover,
                                       ),
                                     ),
                                   // The mic and Search, floating in the
@@ -4235,10 +4237,7 @@ class _TerminalPageState extends State<TerminalPage>
                           // insets (see [didChangeMetrics]).
                           // Find in terminal takes the key bar's place: on the keyboard while
                           // its field has one, at the terminal's foot while not.
-                          if (_find == null &&
-                              (chat != null || sharedChatCover != null))
-                            AppLook(child: _accountCard())
-                          else if (_find == null && _ownsInput)
+                          if (_find == null && (_ownsInput || overChat))
                             _accountCard(),
                           if (session != null && _find != null)
                             TerminalFindBar(find: _find!, onClose: _closeFind)
@@ -4353,15 +4352,13 @@ class _TerminalPageState extends State<TerminalPage>
                                     // Chat's mic is the same take as the terminal's: its line stands
                                     // over the composer (#5723).
                                     if (session != null && !blocked)
-                                      AppLook(
-                                        child: Container(
-                                          color: AppPalette.windowBg,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                          ),
-                                          child: VoiceStatusText(
-                                            voice: widget.voice,
-                                          ),
+                                      Container(
+                                        color: AppPalette.windowBg,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                        ),
+                                        child: VoiceStatusText(
+                                          voice: widget.voice,
                                         ),
                                       ),
                                     composer,
@@ -4372,8 +4369,7 @@ class _TerminalPageState extends State<TerminalPage>
                           // Nothing to type with on an agent this account may only watch, nor under its chat.
                           else if (session != null &&
                               !sharedViewOnly &&
-                              chat == null &&
-                              sharedChatCover == null)
+                              !overChat)
                             TerminalInputDock(
                               session: session,
                               keyboardUp: _keyBarUp,
@@ -4506,10 +4502,7 @@ class _TerminalPageState extends State<TerminalPage>
                     // scrolls like any list; scrolling down is the way back to the stream.
                     // The line above the mic: what is going on, in a few words — see [_statusLine]. Not over a chat, nor
                     // over what stands in a shared one's place.
-                    if (!_ownsInput &&
-                        _find == null &&
-                        chat == null &&
-                        sharedChatCover == null)
+                    if (!_ownsInput && _find == null && !overChat)
                       Positioned(
                         left: 0,
                         right: 0,
@@ -4651,14 +4644,17 @@ class _TerminalPageState extends State<TerminalPage>
       ),
     );
     final switching = _switchingTo;
-    return switching == null
-        ? scaffold
-        : Stack(
-            children: [
-              scaffold,
-              _SwitchingVeil(label: switching),
-            ],
-          );
+    return AppLook(
+      applies: overChat,
+      child: switching == null
+          ? scaffold
+          : Stack(
+              children: [
+                scaffold,
+                _SwitchingVeil(label: switching),
+              ],
+            ),
+    );
   }
 
   /// Pops after the frame: this runs from inside a build, where popping a route synchronously is
@@ -6604,7 +6600,7 @@ class _SharedBar extends StatelessWidget {
       _ => null,
     };
     return ColoredBox(
-      color: tty.ground,
+      color: TerminalTitle.groundOf(context, tty),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(Tty.origin, 0, Tty.origin, 4),
         child: Column(

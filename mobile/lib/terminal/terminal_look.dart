@@ -31,11 +31,12 @@ class TerminalLook extends StatelessWidget {
 
   final Widget child;
 
-  /// Whether [context] stands on a terminal's page, and not in an [AppLook] there. Read without a
-  /// dependency: whether a widget is under one does not change while it is mounted, and the
-  /// palettes it reads come with [AppTheme.watch].
+  /// Whether [context] stands on a terminal's page, and not in an [AppLook] there. A dependency:
+  /// going from the chat to the terminal changes it under what stays mounted ([AppLook.applies]).
+  /// The palettes themselves come with [AppTheme.watch].
   static bool on(BuildContext context) =>
-      context.getInheritedWidgetOfExactType<_LookScope>()?.terminal ?? false;
+      context.dependOnInheritedWidgetOfExactType<_LookScope>()?.terminal ??
+      false;
 
   /// Where a sheet or a dialog opened from [context] takes its look from: the place just above the
   /// terminal's page when [context] is on one, in an [AppLook] or not, else [context] itself.
@@ -112,27 +113,38 @@ class TerminalLook extends StatelessWidget {
 /// What stands on a terminal's page and is the app's, not the terminal's: the chat. Its colours are
 /// the app's tokens; without this, what it leaves to Material (a field's ground, the keyboard, a
 /// quote, a table's lines) and to [Tty] would be the terminal's, dark in a light app: near-black
-/// words on a near-black box (#6151). Under it all of them are the app's again.
+/// words on a near-black box (#6151). Under it all of them are the app's again, and the status bar.
 ///
 /// The same tree whether or not the palettes differ, as [TerminalLook]'s: a Theme switched while a
 /// message is typed keeps the words, the cursor and the keyboard.
 class AppLook extends StatelessWidget {
-  const AppLook({super.key, required this.child});
+  const AppLook({super.key, this.applies = true, required this.child});
+
+  /// False leaves [child] the look of what is round it, in the same tree: an agent's page goes
+  /// from its chat to its terminal and back, and keeps all it holds.
+  final bool applies;
 
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final app =
-        context.dependOnInheritedWidgetOfExactType<_LookScope>()?.app ??
-        Theme.of(context);
+    final around = context.dependOnInheritedWidgetOfExactType<_LookScope>();
+    final here = Theme.of(context);
+    final app = around?.app ?? here;
+    final theme = applies ? app : here;
     return _LookScope(
-      terminal: false,
+      terminal: !applies && (around?.terminal ?? false),
       app: app,
       child: Theme(
-        data: app,
-        // The page's Scaffold set the terminal's, whose colour a line under or through words takes.
-        child: DefaultTextStyle(style: app.textTheme.bodyMedium!, child: child),
+        data: theme,
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: systemBarsFor(theme.brightness),
+          // The page's Scaffold set the terminal's, whose colour a line under or through words takes.
+          child: DefaultTextStyle(
+            style: theme.textTheme.bodyMedium!,
+            child: child,
+          ),
+        ),
       ),
     );
   }
@@ -151,5 +163,6 @@ class _LookScope extends InheritedWidget {
   final ThemeData app;
 
   @override
-  bool updateShouldNotify(_LookScope oldWidget) => app != oldWidget.app;
+  bool updateShouldNotify(_LookScope oldWidget) =>
+      terminal != oldWidget.terminal || app != oldWidget.app;
 }
