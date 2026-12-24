@@ -101,6 +101,7 @@ void main() {
   test('every capture the phone reads is still read, and whole but where the '
       'pane cut it', () {
     final read = <String>[], cut = <String>{}, blank = <String>{};
+    final typed = <String>[];
     for (final (engine, folder, name) in [
       (QuestionEngine.claude, 'engines/claude/__fixtures__', ''),
       (QuestionEngine.codex, 'engines/codex/__fixtures__', ''),
@@ -118,6 +119,9 @@ void main() {
         if (view == null) continue;
         final called = capture.replaceFirst('.txt', '');
         read.add(called);
+        if (view.rows.any((row) => row.label.startsWith('Type something'))) {
+          typed.add(called);
+        }
         if (!view.answerable) {
           blank.add(called);
         } else if (!view.whole) {
@@ -129,6 +133,20 @@ void main() {
     expect(read, hasLength(125));
     expect(cut, _cut);
     expect(blank, _noQuestion);
+    // The row that opens a text field is no answer.
+    expect(typed, isEmpty);
+  });
+
+  test('Claude Code\'s "Type something else" is not offered as an answer', () {
+    final view = _claude(
+      _capture('engines/claude/__fixtures__/question-4opt-2.1.339-60x24.txt'),
+    );
+    expect(view.rows.map((row) => '${row.number}. ${row.label}'), [
+      '1. Redis',
+      '2. Postgres',
+      '3. In-process',
+      '4. Measure first',
+    ]);
   });
 
   group('a command is shown whole, a row under a row,', () {
