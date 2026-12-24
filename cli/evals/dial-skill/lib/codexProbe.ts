@@ -247,7 +247,9 @@ async function flight(s: Scenario, { base, homes, tmp }: Record<'base' | 'homes'
       ...PREFLIGHT.flatMap(({ id, want }, i) => WAYS.filter((way) => said[way]![i] !== want || (id === 'ring' && !rang.includes(way))).map((way) => `${id} · ${way}`)),
       ...JS_CHECKS.filter(({ id, want }) => js[id] !== want).map(({ id }) => `${id} · JavaScript`),
     ]
-    if (exit.code !== 0) faults.push('exit')
+    // One the door cut did not end well, whatever it exited with: 0.180.0 exits 0 where its turn ended first (exec/src/lib.rs:1667
+    // at rust-v0.180.0).
+    if (exit.code !== 0 || exit.timedOut) faults.push('exit')
     if (!kept(home)) faults.push('login kept')
     // Of its own login, which is nobody's. A run that asked nothing has other faults.
     if (carried(stub.tokens, since, accessSha(login)) === false) faults.push(LOGIN_SOURCE)

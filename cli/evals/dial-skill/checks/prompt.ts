@@ -429,11 +429,13 @@ function homeIn(dir: string): EvalHome {
   return home
 }
 
-/** One `codex exec`, and its first request. One that did not end well is no side of a comparison. */
+/** One `codex exec`, and its first request. One that did not end well is no side of a comparison, nor is one the door cut:
+ *  0.180.0 ends its turn at the door's SIGTERM, and exits 1, or 0 where the turn ended first (exec/src/lib.rs:1439, :1667 and
+ *  :1862 at rust-v0.180.0). */
 async function codex(name: string, p: Place, stub: CodexStub, root: string, prompt: string, out: Out): Promise<StubRequest> {
   const exit = await runCut(execArgs({ cwd: p.cwd, prompt, thread: null }), p, stub.stub, root, RUN_MS)
-  const how = `codex exec · ${name} · ${exit.code ?? exit.signal}`
-  if (exit.code !== 0) throw new Error(scrub(`${how} · ${exit.stderr.split('\n').filter(Boolean).at(-1)}`, { root }))
+  const how = `codex exec · ${name} · ${exit.timedOut ? 'cut' : exit.code ?? exit.signal}`
+  if (exit.code !== 0 || exit.timedOut) throw new Error(scrub(`${how} · ${exit.stderr.split('\n').filter(Boolean).at(-1)}`, { root }))
   const [first] = stub.requests
   if (!first) throw new Error(`codex exec · ${name} · no request`)
   out(how)
