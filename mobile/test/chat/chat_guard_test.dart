@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_guard.dart';
@@ -9,6 +11,7 @@ import 'package:harness_mobile/chat/chat_place.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../phone_edge/edge_fixture.dart';
@@ -26,8 +29,48 @@ MarkdownBody _failing(MarkdownBody answer) => MarkdownBody(
   onTapLink: answer.onTapLink,
   blockSyntaxes: [...?answer.blockSyntaxes, const _WholeTable()],
   inlineSyntaxes: [_Words()],
-  builders: {...answer.builders, 'part': _Part()},
+  builders: {'pre': _Code(answer.builders['pre']!), 'part': _Part()},
 );
+
+/// The code's own builder and its frame, made to fail at a word of the code.
+class _Code extends MarkdownElementBuilder {
+  _Code(this.own);
+
+  final MarkdownElementBuilder own;
+
+  @override
+  void visitElementBefore(md.Element element) =>
+      own.visitElementBefore(element);
+
+  @override
+  Widget visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final code = element.children!.single as md.Element;
+    final word = _ways.keys.where(code.textContent.contains).firstOrNull;
+    // Too short for the language the builder cuts out of it.
+    if (word == 'unreadable') code.attributes['class'] = 'sh';
+    final frame = own.visitElementAfterWithContext(
+      context,
+      element,
+      preferredStyle,
+      parentStyle,
+    )!;
+    return switch (word) {
+      null => frame,
+      'unbuildable' => Column(children: [frame, const _Unbuildable()]),
+      // Its head can't be laid out with no end to its width.
+      'undrawable' => UnconstrainedBox(child: frame),
+      _ => SizedBox(
+        height: 100,
+        child: Stack(children: [frame, const _Unbuildable()]),
+      ),
+    };
+  }
+}
 
 /// What it throws quotes the answer, as a parser's own errors can.
 class _Unread implements Exception {
@@ -40,7 +83,8 @@ class _Unread implements Exception {
 }
 
 class _Words extends md.InlineSyntax {
-  _Words() : super('unreadable|unbuildable|undrawable|unframed|pressable');
+  _Words()
+    : super('unreadable|unbuildable|undrawable|unframed|pressable|explained');
 
   @override
   bool onMatch(md.InlineParser parser, Match match) {
@@ -76,6 +120,13 @@ class _Part extends MarkdownElementBuilder {
     'unbuildable' => const _Unbuildable(),
     'undrawable' => const _Undrawable(),
     'pressable' => const _Pressable(),
+    'explained' => const Tooltip(
+      message: 'What it is',
+      child: ColoredBox(
+        color: Colors.red,
+        child: SizedBox.square(dimension: 40),
+      ),
+    ),
     _ => const SizedBox(width: 200, height: 40, child: _Unbuildable()),
   };
 }
@@ -545,6 +596,367 @@ void main() {
         chat.still(was);
       }
     });
+  });
+
+  group('an answer with code', () {
+    final wrap = find.byIcon(LucideIcons.textWrap);
+    final copy = find.byIcon(LucideIcons.copy);
+    final copied = find.byIcon(LucideIcons.check);
+    final long = 'final rows = ${'_rowsOf(items) + ' * 12}1;';
+    final sideways = find.byWidgetPredicate(
+      (widget) =>
+          widget is SingleChildScrollView &&
+          widget.scrollDirection == Axis.horizontal,
+    );
+    String fenced(String code) => '```dart\n$code\n```';
+    Map<String, dynamic> ran(String name) => chatEvent('tool_start', {
+      'id': name,
+      'tool': 'Bash',
+      'input': {'command': '$name make'},
+    });
+
+    for (final MapEntry(key: word, value: way) in _ways.entries) {
+      testWidgets('whose code fails $way is plain, once come and while it '
+          'comes', (tester) async {
+        final words = 'As **in**:\n\n${fenced('$word = 1;')}\n\nAnd on.';
+        final chat = await openChat(
+          tester,
+          streamsText: true,
+          events: [_asked('before it'), answer(words), _asked('after it')],
+        );
+        expectTold(tester, word);
+        expectPlain(chat, words);
+        expect(chat.inSight, contains('before it'));
+        expect(chat.inSight, contains('after it'));
+        expect(log.lines, hasLength(1));
+        expect(
+          log.lines.single,
+          contains(
+            word == 'unreadable'
+                ? 'RangeError at package:harness_mobile/chat/chat_code.dart'
+                : 'a part of it was not drawn',
+          ),
+        );
+        expect(log.lines.single, isNot(contains(word)));
+
+        chat.hear([answer('Next:\n\n${fenced('a = 1;')}')]);
+        await frames(tester);
+        expect(copy, findsOneWidget);
+        // Pressed in the frame it goes.
+        await tester.tap(copy);
+        await tester.tap(wrap);
+        chat.hear([answer('\n\n${fenced('$word = 2;')}')]);
+        await frames(tester);
+        expectTold(tester, word);
+        expectPlain(
+          chat,
+          'Next:\n\n${fenced('a = 1;')}\n\n${fenced('$word = 2;')}',
+        );
+        expect(chat.inSight, contains('after it'));
+        expect(log.lines, hasLength(2));
+        await tester.pump(const Duration(seconds: 3));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    group(
+      'that is fine stays Markdown as its next words come in the frame of',
+      () {
+        final code = find.text(long);
+        for (final MapEntry(key: what, value: does)
+            in <
+                  String,
+                  Future<void> Function(
+                    WidgetTester,
+                    Future<void> Function([Duration]),
+                  )
+                >{
+                  'Copy, and of its mark going': (tester, comes) async {
+                    await tester.tap(copy);
+                    await tester.idle();
+                    await comes();
+                    expect(copied, findsOneWidget);
+                    await comes(const Duration(seconds: 2));
+                    expect(copy, findsOneWidget);
+                  },
+                  'Wrap, on and off': (tester, comes) async {
+                    await tester.tap(wrap);
+                    await comes();
+                    expect(sideways, findsNothing);
+                    await tester.tap(wrap);
+                    await comes();
+                    expect(sideways, findsOneWidget);
+                  },
+                  'a long press on a button': (tester, comes) async {
+                    final finger = await tester.startGesture(
+                      tester.getCenter(copy),
+                    );
+                    await comes(const Duration(seconds: 1));
+                    await finger.up();
+                    await comes();
+                  },
+                  'a long press that shows a tooltip': (tester, comes) async {
+                    final finger = await tester.startGesture(
+                      tester.getCenter(find.byType(Tooltip)),
+                    );
+                    await comes(const Duration(seconds: 1));
+                    await comes();
+                    expect(find.text('What it is'), findsOneWidget);
+                    await finger.up();
+                    await comes();
+                    await comes(const Duration(seconds: 2));
+                    await comes(const Duration(seconds: 1));
+                    expect(find.text('What it is'), findsNothing);
+                  },
+                  'its code moved sideways': (tester, comes) async {
+                    final left = tester.getTopLeft(code).dx;
+                    final finger = await tester.startGesture(
+                      tester.getBottomLeft(code) + const Offset(300, 5),
+                    );
+                    for (var i = 0; i < 4; i++) {
+                      await finger.moveBy(const Offset(-40, 0));
+                      await comes(const Duration(milliseconds: 16));
+                    }
+                    await finger.up();
+                    await comes();
+                    expect(tester.getTopLeft(code).dx, lessThan(left - 90));
+                  },
+                  'words selected in it': (tester, comes) async {
+                    final finger = await tester.startGesture(
+                      tester.getTopLeft(code) + const Offset(100, 5),
+                    );
+                    await comes(const Duration(seconds: 1));
+                    await finger.up();
+                    await comes();
+                    expect(
+                      tester
+                          .state<EditableTextState>(code)
+                          .textEditingValue
+                          .selection
+                          .isCollapsed,
+                      isFalse,
+                    );
+                  },
+                }
+                .entries) {
+          testWidgets(what, (tester) async {
+            final chat = await openChat(
+              tester,
+              streamsText: true,
+              events: [
+                _asked('before it'),
+                answer('explained\n\nOne **thing**:\n\n${fenced(long)}\n\nAnd'),
+              ],
+            );
+            final row = find.byType(ChatGuard).first;
+            final messenger = tester.binding.defaultBinaryMessenger;
+            messenger.setMockMethodCallHandler(
+              SystemChannels.platform,
+              (_) async => null,
+            );
+            addTearDown(
+              () => messenger.setMockMethodCallHandler(
+                SystemChannels.platform,
+                null,
+              ),
+            );
+            await does(tester, ([wait = Duration.zero]) async {
+              chat.hear([answer(' on')]);
+              await tester.pump(wait);
+              expect(tester.takeException(), isNull);
+              // Drawn in that frame too.
+              expect(row, isNot(paintsNothing));
+              expect(chat.inSight.keys, contains(endsWith(' on')));
+              expect(code, findsOneWidget);
+            });
+            await frames(tester, count: 20);
+            expect(find.byType(MarkdownBody), findsOneWidget);
+            expect(log.lines, isEmpty);
+            await chat.close();
+          }, variant: phoneSystems);
+        }
+      },
+    );
+
+    testWidgets('has the same block wrapped once its next words mend it, and '
+        'read again, and what is read further up stays', (tester) async {
+      final events = [...chatRows(30), _asked('before it')];
+      final chat = await openChat(tester, streamsText: true, events: events);
+      List<bool> wrapped() => [
+        for (var i = 0; i < find.text(long).evaluate().length; i++)
+          find
+              .ancestor(of: find.text(long).at(i), matching: sideways)
+              .evaluate()
+              .isEmpty,
+      ];
+      var said = '${fenced(long)}\n\nOr:\n\n${fenced(long)}';
+      chat.hear([answer(said)]);
+      await frames(tester);
+      await tester.tap(wrap.at(1));
+      await tester.pump();
+      expect(wrapped(), [false, true]);
+
+      Future<void> comes(String more) async {
+        said += more;
+        chat.hear([answer(more)]);
+        await frames(tester);
+        expect(tester.takeException(), isNull);
+      }
+
+      await chat.down();
+      await comes('\n\n$_table\n| c');
+      expect(chat.lines, contains(said));
+      events.add(answer(said));
+      await chat.conversation.readNewest();
+      await frames(tester);
+      expect(chat.lines, contains(said));
+      await comes(' cell | d cell |');
+      expect(wrapped(), [false, true]);
+      expect(chat.offset, 0);
+
+      await chat.up(tester.getSize(find.byType(ChatGuard).first).height - 100);
+      // The answer's own lines are one while it is plain.
+      final was = chat.inSight
+        ..removeWhere((line, _) => said.contains(line.trim()));
+      expect(was, contains('before it'));
+      for (final more in [
+        '\n\n$_table\n| c',
+        ' cell | d cell |',
+        '\n\nAn unbuildable end',
+        ' of it',
+      ]) {
+        chat.hear([answer(more)]);
+        for (var i = 0; i < 3; i++) {
+          await tester.pump();
+          chat.still(was);
+        }
+      }
+      expectTold(tester, 'unbuildable');
+      await chat.close();
+    });
+
+    for (final MapEntry(key: word, value: way) in _ways.entries) {
+      final bad = 'Some:\n\n${fenced('$word = 1;')}\n\n${paragraphs('bad', 4)}';
+      final message = [for (var i = 0; i < 40; i++) 'line $i of mine']
+          .join('\n');
+
+      /// An open run, a long message folded and an open command alone in sight, over a live answer.
+      Future<(OpenChat, Completer<void>)> open(WidgetTester tester) async {
+        final older = Completer<void>();
+        final chat = await openChat(
+          tester,
+          streamsText: true,
+          older: [...chatRows(30, 'old'), answer(bad)],
+          olderComes: older.future,
+          events: [
+            _asked(message),
+            for (var i = 0; i < 3; i++) ran('run$i'),
+            answer('Between them.'),
+            ran('alone'),
+            _asked('the last asked'),
+            answer(paragraphs('live', 2)),
+          ],
+        );
+        await tester.tap(find.text('alone make'));
+        await frames(tester);
+        return (chat, older);
+      }
+
+      for (final where in ['at the end of the last one', 'under']) {
+        for (final (tap, opens) in [
+          ('', null),
+          (', in the frame of a tap that opens a run', true),
+          (', in the frame of a tap that folds one', false),
+        ]) {
+          testWidgets('that fails $way $where, leaves what is read where it '
+              'is$tap', (tester) async {
+            final (chat, older) = await open(tester);
+            final run = find.text('Ran 3 commands');
+            if (opens != true) await tester.tap(run);
+            await frames(tester);
+            await chat.up(opens == true ? 40 : 120);
+            unawaited(chat.conversation.loadOlder());
+            await frames(tester);
+            final read = [
+              message,
+              'Show more',
+              'Ran 3 commands',
+              // A tap moves those under it.
+              if (opens == null) ...[
+                for (var i = 0; i < 3; i++) 'run$i make',
+                'Between them.',
+                'alone make',
+                'the last asked',
+              ],
+            ];
+            List<double> places() => [
+              for (final words in read)
+                tester.getTopLeft(find.text(words).first).dy,
+            ];
+            final was = places();
+
+            if (opens != null) await tester.tap(run);
+            switch (where) {
+              case 'under':
+                chat.hear([_asked('go on'), answer(bad)]);
+              case 'over':
+                older.complete();
+                await tester.idle();
+              default:
+                chat.hear([answer('\n\n$bad')]);
+            }
+            for (var i = 0; i < 4; i++) {
+              await tester.pump();
+              expect(places(), [
+                for (final top in was) moreOrLessEquals(top, epsilon: .01),
+              ]);
+            }
+            expectTold(tester, word);
+            if (where == 'under') await chat.down();
+            expect(chat.lines.keys, contains(endsWith(bad.trim())));
+            await chat.close();
+          });
+        }
+      }
+
+      testWidgets('that fails $way has the room under it a drawn one has', (
+        tester,
+      ) async {
+        final next = <String, (List<Map<String, dynamic>>, Finder)>{
+          'a message': ([_asked('next')], find.text('next')),
+          'a command': ([ran('next')], find.text('next make')),
+          'a run': ([ran('a'), ran('b')], find.text('Ran 2 commands')),
+          'words on the way': (
+            [
+              chatEvent('text_delta', {'content': 'next', 'commentary': true}),
+            ],
+            find.text('next'),
+          ),
+        };
+        for (final MapEntry(key: what, value: (events, words))
+            in next.entries) {
+          Future<double> room(String said) async {
+            final chat = await openChat(
+              tester,
+              events: [_asked('before it'), answer(said), ...events],
+            );
+            final drawn = find.byWidgetPredicate(
+              (widget) => widget is MarkdownBody && widget.data == said,
+            );
+            final body = drawn.evaluate().isEmpty ? find.text(said) : drawn;
+            final gap = tester.getRect(words).top - tester.getRect(body).bottom;
+            await chat.close();
+            return gap;
+          }
+
+          final under = await room('Fine:\n\n${fenced('a = 1;')}');
+          expect(under, greaterThan(0));
+          final plain = await room('Some:\n\n${fenced('$word = 1;')}');
+          expect(plain, moreOrLessEquals(under, epsilon: .01), reason: what);
+          expectTold(tester, word);
+        }
+      });
+    }
   });
 
   // Markdown failed on both (#6174).
