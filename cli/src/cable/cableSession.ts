@@ -168,7 +168,7 @@ const ATTACH_READS_MS = 500
  *  welcome, where the count restarts (a Pro's keepalive hello comes every 15 s), and bounded all the same: an attach's
  *  restores alone are every agent's history. A gap older than this many summaries is past repair, as it was before. */
 const SUMMARY_SEQS = 256
-/** The rings a dial's next frame says it heard: more than one frame's worth of rows, as a frame comes every 5 s. */
+/** The rings one pong says the dial heard: more than one frame's worth of rows, as rings can follow one another before it. */
 const RINGS_HEARD = 64
 /** A resync's `lost`: the lowest and highest seq the Pro or Max saw its gaps skip since its last resync. Anything but two
  *  whole seqs, first to last, is read as none, the answer an older firmware gets, which sends no `lost`. */
@@ -986,7 +986,7 @@ export class CableSession {
   private get plain(): DialPlainText { return this.plainText ??= new DialPlainText(this.dialLog.dir) }
   private timer: NodeJS.Timeout | null = null
   private greetedMac: string | null = null
-  /** The requests a ringing frame was written whole for, waiting for the dial's next frame to say it was heard (#6157):
+  /** The requests a ringing frame was written whole for, waiting for the dial's pong to the ping sent after it (#6157):
    *  a hello or a closed link in between says the dial lost it (a reboot, a pulled cable), and it is not kept. */
   private ringsHeard: string[] = []
   /** The Needs you row ids (questionRowId) of the requests dial-rang.json kept as told on this dial: each is told to
@@ -1944,7 +1944,7 @@ export class CableSession {
       const said = str(key)
       return said === undefined ? 'no reason given' : codeOrLength(said)
     }
-    this.heard(msg.t === 'hello')
+    this.heard(msg.t)
 
     switch (msg.t) {
       case 'hello': {
@@ -4281,10 +4281,12 @@ export class CableSession {
       // A pane request's row that rang is kept by its request's id, as its question frame is: no other row is.
       const requests = new Map(this.questionInbox.open().map(({ id }) => [questionRowId(id), id]))
       // NeedsDial.frame's items, each with its id and, when it rings, `ring`.
+      const rang: string[] = []
       for (const item of frame.items as ReadonlyArray<{ id: string; ring?: true }>) {
         const request = item.ring ? requests.get(item.id) : undefined
-        if (request !== undefined) this.ringWritten(request)
+        if (request !== undefined) rang.push(request)
       }
+      await this.ringsWritten(rang)
     })
   }
 
@@ -4325,7 +4327,7 @@ export class CableSession {
       const { name, machine } = this.whoIs(agentId)
       const sent = await this.send({ t: 'question', agentId, name, machine, id, ...tier,
         questions: [{ key: '', q: noticeSummary(words), options: [] }] })
-      if (sent && tier.tier !== 'list') this.ringWritten(id)
+      if (sent && tier.tier !== 'list') await this.ringsWritten([id])
     }
     if (!inbox.told(agentId, id)) {
       if (inbox.ask(agentId, id)) await send({})
@@ -4343,21 +4345,30 @@ export class CableSession {
     return true
   }
 
-  /** A ringing frame for request [id] was written whole: kept once the dial answers after it (heard). */
-  private ringWritten(id: string): void {
+  /** A ringing frame for requests [ids] was written whole: each is kept once the dial pongs the ping sent right after it
+   *  (heard). The dial answers in order, so that pong says it read the frame; a round dial's or a Pro's keepalive hello,
+   *  which says it lost what rang, comes every 15 s, and the cadence's ping alone (5 s) could meet it first. One ping a
+   *  ringing frame, and none with no file to keep it in. */
+  private async ringsWritten(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0 || !this.host.rang) return
     // Not by the dial's `muted` or `quiet`: the first is its Sound setting (the card still pins and the glass wakes), the
     // second stills its companion's artwork alone, so either way the person had it.
-    if (this.ringsHeard.includes(id)) return
-    this.ringsHeard.push(id)
-    if (this.ringsHeard.length > RINGS_HEARD) this.ringsHeard.shift()
+    for (const id of ids) {
+      if (this.ringsHeard.includes(id)) continue
+      this.ringsHeard.push(id)
+      if (this.ringsHeard.length > RINGS_HEARD) this.ringsHeard.shift()
+    }
+    this.lastPing = Date.now()
+    await this.send({ t: 'ping' })
   }
 
-  /** The dial sent a frame: what rang before it was heard, unless it is a greeting, which says the dial lost it. */
-  private heard(greets: boolean): void {
-    if (this.ringsHeard.length === 0) return
+  /** The dial sent a frame of type [t]: a pong says what rang before it was heard, a hello that the dial lost it. Any other
+   *  says neither: what the dial sends on its own (a change on its glass, a finger on it) can cross the ring on the wire. */
+  private heard(t: unknown): void {
+    if (this.ringsHeard.length === 0 || (t !== 'pong' && t !== 'hello')) return
     const heard = this.ringsHeard
     this.ringsHeard = []
-    if (greets || this.greetedMac === null) return
+    if (t === 'hello' || this.greetedMac === null) return
     // Only a request still open: the file was told of a close (or of a new id in its place) at once, and an entry written
     // after it would outlive its request.
     const open = new Set(this.questionInbox.open().map(({ id }) => id))
