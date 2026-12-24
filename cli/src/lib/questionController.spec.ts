@@ -3751,6 +3751,8 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     it.each([
       ['a plan', plan(100), plan(60)],
       ['its description starts with a bar', described(100, '\u2502 Make a file'), described(60, '\u2502 \u2502 Make a', '\u2502 file')],
+      ['a row full to the edge', boxed(100, `${'touch made.txt && '.repeat(5)}touch`, 'made.txt && echo done'),
+        boxed(60, ...Array<string>(2).fill('touch made.txt && '.repeat(3).trim()), 'echo done')],
       ['its cursor on another row', stripAnsi(MAIN[100]).replace(' \u276f 1. Yes', '   1. Yes').replace('   2. Yes', ' \u276f 2. Yes'), MAIN[60]],
       ['its clock ran on', ...[['autoblock-2.1.347-100x30', '\n rm -rf "$X"/* && echo done'], ['autoblock-2.1.347-60x30', '\n \u2502 rm -rf "$X"/* &&\n \u2502 echo done']]
         .map(([name, command]) => stripAnsi(screen(name)).replace('\n rm -rf "$X"/*', () => command)) as [string, string]],

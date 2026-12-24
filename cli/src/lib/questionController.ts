@@ -1619,7 +1619,10 @@ export class QuestionWatcher {
         || this.isCutTold(sessionId, view))
     // Its hook's words went with the turn (endTurn), so from here it is held as the screen alone has it (#6153).
     const held = this.lastWords.get(sessionId)
-    if (drawn && view?.kind === 'question' && held) Object.assign(held, { by: heldBy(view), width: view.drawn?.width })
+    // Fewer waiting than before is left for the next poll to tell (heldRequestId).
+    if (drawn && view?.kind === 'question' && held) {
+      Object.assign(held, { by: heldBy(view), width: view.drawn?.width, waiting: Math.max(held.waiting, waitingWith(view)) })
+    }
     const misses = drawn ? 0 : (this.misses.get(sessionId) ?? 0) + 1
     if (drawn || (misses < GONE_TICKS && this.deps.hasDevice(sessionId))) {
       // Drawn, it ends a run of misses as a poll's read does: one flicker after is one miss, not a close.
@@ -1910,14 +1913,15 @@ export class QuestionWatcher {
   /**
    * Whether [view] is the permission of the lead's that is held, drawn at another width since the last read (#6172): by the
    * records the call it was told for is still the one open, and it says the same but for where its pane breaks it. The
-   * records are read a little behind the screen, so at one width a row that breaks elsewhere is another request's.
+   * records are read a little behind the screen, so at one width a row that breaks elsewhere is another request's, back at
+   * the width it was told at too.
    */
   private sameOverWidth(sessionId: string, { lead, asking, width }: Asked & { width?: number }, view: QuestionView): boolean {
     if (!lead || !view.drawn || view.drawn.width === width) return false
     const call = this.deps.openCall?.(sessionId)
     // Told before the records named its call: with none settled since, the one open is its.
     return call !== undefined && (lead.call === undefined ? this.deps.asking?.(sessionId) === asking : lead.call === call)
-      && sameButBreaks(lead.told, view)
+      && (view.drawn.width === lead.told.drawn?.width ? heldBy(lead.told) === heldBy(view) : sameButBreaks(lead.told, view))
   }
 
   /** Whether what is drawn in the place of the question held, alike, is another asking: known only past a read that missed

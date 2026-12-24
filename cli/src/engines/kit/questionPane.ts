@@ -1177,8 +1177,12 @@ function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: strin
   // A dialog of before 2.1.347 draws no dashed rule: its yes is the computer's, but for a plan's.
   const words = [rule < 0 ? asked.join('\n').replace(CLOCK_RE, '$1') : asked.join('\n'),
     noted.join(' ').replace(/\s+/g, ' ').trim().replace(CLOCK_RE, '$1'), choices.join(' ')].join('\n')
+  // A rule of its own reaches the frame's end, a plan's two cells short of it; its gutter stands before two rows or more.
+  const edge = cells(lines[top].trimEnd()) - 2
+  const barred = (row = '') => GUTTER_RE.test(row)
   const drawn = [...asked, noted.join('\n').replace(CLOCK_RE, '$1'), ...choices].join('\n').split('\n')
-    .map((row) => row.replace(DRAWN_RULE_RE, '$1').replace(GUTTER_RE, '')).join('\n')
+    .map((row, i, rows) => barred(rows[i - 1]) || barred(rows[i + 1]) ? row.replace(GUTTER_RE, '')
+      : cells(row) >= edge ? row.replace(DRAWN_RULE_RE, '$1') : row).join('\n')
   return { words, drawn }
 }
 
