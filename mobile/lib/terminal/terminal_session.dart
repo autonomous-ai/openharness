@@ -1701,6 +1701,9 @@ class TerminalSession extends ChangeNotifier {
       // ⌥⏎ has to become a Meta-prefixed Return before it reaches the pty, or the engine's prompt
       // reads it as the submit it is byte-identical to. See [MetaEnterInputHandler].
       inputHandler: harnessInputHandler,
+      // The no-break space Claude Code draws after its prompt's glyph ends a word too: a selected
+      // word would hold the glyph (#6137).
+      wordSeparators: {...Buffer.defaultWordSeparators, 0xA0},
       // The remote pane owns its grid and redraws after resize. Reflowing TUI
       // rows locally both changes their geometry and exercises an xterm.dart
       // circular-buffer bug when a remote/local switch changes viewport size.

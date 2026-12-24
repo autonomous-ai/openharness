@@ -202,10 +202,10 @@ const _boxSide = 0x2502;
 /// An open question's answer, which the cursor sits on too: `❯ 1. Yes`. Not a prompt.
 final _answerRow = RegExp(r'^\d+[.)]\s');
 
-/// Where the text typed into the program's prompt is — from just past `❯ ` to its last character —
-/// or null when nothing is typed there: an empty prompt, one showing only its grey placeholder, an
-/// open question, or a prompt this cannot read (a plain shell's `%`, which cannot be told apart from
-/// what was typed after it).
+/// Where the text typed into the program's prompt is — from just past `❯ `, and past Claude Code's
+/// chips ([_pastChips]), to its last character — or null when nothing is typed there: an empty
+/// prompt, one showing only its grey placeholder, an open question, or a prompt this cannot read (a
+/// plain shell's `%`, which cannot be told apart from what was typed after it).
 ///
 /// Found from the cursor, as [isPromptTap] finds the prompt: walked up to the row with the prompt's
 /// glyph, then down through the rows the text wrapped onto, to the box's rule or a blank row.
@@ -242,7 +242,7 @@ BufferRangeLine? promptInputRange(Buffer buffer) {
     if (!_isTyped(line) || _promptGlyphColumn(line) != null) break;
     last = row;
   }
-  final start = CellOffset(glyph + 2, top);
+  final start = _pastChips(buffer, CellOffset(glyph + 2, top), last);
   final end = CellOffset(_textEnd(lines[last]), last);
   if (!start.isBefore(end)) return null;
   final range = BufferRangeLine(start, end);
@@ -290,9 +290,12 @@ bool _isRuleRow(BufferLine line) {
 /// The column of [line]'s prompt glyph — 0, or 2 inside a box's side — or null when the line does
 /// not start a prompt. Always followed by a blank, which is what keeps a `#` or `>` the person
 /// typed at the start of a wrapped row from reading as a new prompt: those rows are indented.
+///
+/// ⚠️ **Either space, and no other white space** ([_isBlank]): Codex draws a plain one, Claude Code
+/// a no-break one, and a line of the conversation that only begins like a prompt is none (#6137).
 int? _promptGlyphColumn(BufferLine line) {
   int at(int column) => column < line.length ? line.getCodePoint(column) : 0;
-  bool blank(int column) => at(column) == 0 || at(column) == 0x20;
+  bool blank(int column) => _isBlank(at(column));
   if (_promptGlyphs.contains(at(0)) && blank(1)) return 0;
   if (at(0) == _boxSide &&
       blank(1) &&
@@ -303,14 +306,42 @@ int? _promptGlyphColumn(BufferLine line) {
   return null;
 }
 
+/// A cell never written, or holding either space a TUI draws: plain, or no-break.
+bool _isBlank(int codePoint) =>
+    codePoint == 0 || codePoint == 0x20 || codePoint == 0xA0;
+
+/// The cell past the chips Claude Code draws first in its prompt for what the person's editor has
+/// open or selected, `❯ [⧉ In .env]`, wrapped as far as row [last] or not — or [from] when there is
+/// none. Claude Code sends them along itself: they are not words anybody typed.
+CellOffset _pastChips(Buffer buffer, CellOffset from, int last) {
+  var cell = from;
+  int width() => buffer.lines[cell.y].getTrimmedLength();
+  bool more() => cell.y < last || cell.x < width();
+  int code([int ahead = 0]) => cell.x + ahead < width()
+      ? buffer.lines[cell.y].getCodePoint(cell.x + ahead)
+      : 0;
+  void step() => cell = cell.y < last && cell.x + 1 >= width()
+      ? CellOffset(0, cell.y + 1)
+      : CellOffset(cell.x + 1, cell.y);
+  // `[⧉`, up to its `]`.
+  while (code() == 0x5B && code(1) == 0x29C9) {
+    while (more() && code() != 0x5D) {
+      step();
+    }
+    step();
+    while (more() && _isBlank(code())) {
+      step();
+    }
+  }
+  return cell;
+}
+
 /// Where [line]'s text ends, short of a box's closing side and the padding before it.
 int _textEnd(BufferLine line) {
   var end = line.getTrimmedLength();
   if (end > 0 && line.getCodePoint(end - 1) == _boxSide) {
     end--;
-    while (end > 0 &&
-        (line.getCodePoint(end - 1) == 0 ||
-            line.getCodePoint(end - 1) == 0x20)) {
+    while (end > 0 && _isBlank(line.getCodePoint(end - 1))) {
       end--;
     }
   }
@@ -318,7 +349,8 @@ int _textEnd(BufferLine line) {
 }
 
 /// Whether [range] holds the prompt's placeholder rather than anything typed: faint text, as both
-/// TUIs draw it (`Try "fix lint errors"`), all of it but the cell the TUI's own cursor is drawn on.
+/// TUIs draw it (`Try "fix lint errors"`), all of it but the cell the TUI's own cursor is drawn on —
+/// or blanks alone, drawn to the end of the row.
 bool _isPlaceholder(Buffer buffer, BufferRangeLine range) {
   var cells = 0;
   var faint = 0;
@@ -328,10 +360,10 @@ bool _isPlaceholder(Buffer buffer, BufferRangeLine range) {
     final to = (segment.end ?? line.length).clamp(0, line.length);
     for (var x = from; x < to; x++) {
       final codePoint = line.getCodePoint(x);
-      if (codePoint == 0 || codePoint == 0x20) continue;
+      if (_isBlank(codePoint)) continue;
       cells++;
       if (line.getAttributes(x) & CellFlags.faint != 0) faint++;
     }
   }
-  return faint > 0 && faint >= cells - 1;
+  return cells == 0 || (faint > 0 && faint >= cells - 1);
 }
