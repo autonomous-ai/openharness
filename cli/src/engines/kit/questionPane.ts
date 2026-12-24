@@ -565,7 +565,9 @@ function wrappedPath(rows: Array<{ line: string, text: string }>, wrap: number):
   return path
 }
 
-/** At most this many ways a folder's row may be joined: two at each of its full rows, so eight full rows (#6166). */
+/** At most this many ways a folder's row may be joined: two at each of its full rows, so eight full rows (#6166). A row
+ *  has up to ROW_WRAPS lines under it, so a folder of full rows would make 4,096 joins at each read, in the core: past
+ *  this, the row is read as not whole. */
 const SCOPE_JOINS = 256
 
 /**
@@ -1071,9 +1073,10 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
     if (joins.length === 1) { scoped.set(row.number, joins[0]); text = joins[0] }
     else if (joins.length > 1 && before !== null) {
       // Cut before the run the row broke at, as a mask drops a run a pane broke: no letter of the folder past where it
-      // may part, and none of a key that may stand there. Every join ends in the same words (CLAUDE_SCOPE_RE).
+      // may part, and none of a key that may stand there. Every join ends in the same words (CLAUDE_SCOPE_RE), and its
+      // words before begin with that row's own (`Yes, …`), so a space is there.
       const space = before.lastIndexOf(' ')
-      doubt.set(row.number, { joins, label: `${space < 0 ? before : before.slice(0, space)}\u2026 ${/(?:during this session|from this project)$/.exec(joins[0])![0]}` })
+      doubt.set(row.number, { joins, label: `${before.slice(0, space)}\u2026 ${/(?:during this session|from this project)$/.exec(joins[0])![0]}` })
       text = joins[0]
     } else loose.add(row.number)
   }

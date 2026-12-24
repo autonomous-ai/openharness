@@ -770,10 +770,23 @@ describe('Claude Code: a folder\'s "always allow" row full to its wrap', () => {
     expect(rowsOf(view)).toEqual([['Yes', false], [access(`/w/${'a'.repeat(28)}`), false], ['No', false]])
   })
 
+  // Up to ROW_WRAPS lines hang under a row, two joins at each full one: past SCOPE_JOINS (nine full rows) none is tried.
+  it.each([8, 9, 11, 12])('%s full rows: past eight, not whole, its joins never made', (fulls) => {
+    const view = built([full, ...Array.from({ length: fulls - 1 }, () => 'b'.repeat(73)), 'c from this project'])
+    if (fulls === 8) {
+      expect(view).toMatchObject({ whole: true })
+      expect(rowsOf(view)).toEqual([['Yes', false], [cut, true], ['No', false]])
+    } else {
+      expect(view?.whole).toBe(false)
+      expect(onlyNo(view)).toBe(true)
+    }
+  })
+
   it.each<[string, string[]]>([
     ['neither join its row', [full, 'bbb from that project']],
     ['a letter drawn as nothing', [full, 'b\u200bb from this project']],
     ['words hanging under it', [full, 'bbb from this project', 'and more']],
+    ['a letter two cells wide', [full.replace('aa', '\u8336'), 'bbb from this project']],
   ])('both joins in doubt, but %s: not whole, as before', (_, rows) => {
     const view = built(rows)
     expect(view?.whole).toBe(false)
