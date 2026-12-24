@@ -66,6 +66,13 @@ describe('a folded message', () => {
     expect(holding(codex.read(codexBox(`[Pasted Content ${[...prompt].length} chars]`), prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'own' })
   })
 
+  // Codex sets the label where the paste went in: after the person's words, as a message typed behind them is.
+  it('is still a draft in Codex after the person\'s words, its label its own', () => {
+    const prompt = `${'words é😀 '.repeat(200)}end`, count = [...prompt].length
+    expect(holding(codex.read(codexBox(`my note [Pasted Content ${count}`, 'chars]'), prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+    expect(holding(codex.read(codexBox(`my note [Pasted Content ${count + 1} chars]`), prompt))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+  })
+
   it('could be its own in Claude Code when the label alone counts its lines, never surely', () => {
     expect(claude.read(claudeBox('[Pasted text #1 +4 lines]'), lines).box).toBe('maybe')
     expect(claude.read(claudeBox('[Pasted text #2]'), 'x'.repeat(900)).box).toBe('maybe')
@@ -182,6 +189,27 @@ describe('a draft in the box is still one', () => {
     ['a teammate\'s words put back above it, 0.178.0 scrolled back 2 rows', scrolledBack(p178.replace('From lead', 'put back\n  From lead'), 2), paragraphs],
   ])('codex, %s: read in part, it is still a draft', (_how, capture, prompt) => {
     expect(holding(codex.read(capture, prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
+  })
+
+  // The screen under a box read in part is read from the box's own first row: a `→`, `›` or `❯` in a row under it started the
+  // pane's last-marker reading there. And the message may start under a blank row the reader ended the box at, after the
+  // person's words. Both were told sent with no Enter while they waited in the box.
+  const arrows = 'Please do these:\n\n1. fix the login → retry bug\n2. run the tests', marked = paragraphs.replace('See 3f2a9c1', 'See › 3f2a9c1')
+  const short = 'Do these:\n1. fix the login bug'
+  it.each([
+    ['a row with → in it, 0.172.0 over a numbered list', d172.replace('fix the login bug', arrows.replaceAll('\n', '\n  ')), arrows, 'maybe'],
+    ['a row with › in it, 0.178.0 scrolled back 2 rows', scrolledBack(p178.replace('See 3f2a9c1', 'See › 3f2a9c1'), 2), marked, 'maybe'],
+    ['the person\'s words and a blank row before it, 0.172.0 over a numbered list', d172.replace('fix the login bug', `my note\n\n${short}`.replaceAll('\n', '\n  ')), short, 'other'],
+    ['the person\'s words and a blank row before it, 0.178.0 scrolled back 2 rows', scrolledBack(p178.replace('From lead', 'my note\n\n  From lead'), 2), paragraphs, 'other'],
+  ])('codex, %s: read on under the box, it is still a draft', (_how, capture, prompt, box) => {
+    expect(holding(codex.read(capture, prompt))).toEqual({ draft: true, nativeDraft: 'pending', box })
+  })
+
+  // A box whose end its reader sees, its shade's here (0.180.0 at 40 columns), is never read on under it: the footer's title.
+  it('codex: the person\'s numbered words in a shaded box, the message only as the thread title shows it, are not the message', () => {
+    const drawn = fixture('codex', 'codex-0.180.0-titled-40x24.txt'), placeholder = '\u001b[2mAsk Codex to do anything', at = drawn.lastIndexOf(placeholder)
+    const typing = `${drawn.slice(0, at)}my list:\n\n  1. fix the login bug${drawn.slice(at + placeholder.length)}`
+    expect(holding(codex.read(typing, 'hello'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
   })
 
   it.each([
