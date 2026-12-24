@@ -180,7 +180,8 @@ function sgrMutedForeground(params: readonly string[]): boolean | null {
 /** Whether the visible character at [at] of [row], counted as stripVTControlCharacters counts, is drawn muted: dim, or in
  *  a grey foreground ([sgrMutedForeground]), as agents draw their own status and hints and never an answer's words. */
 export function mutedAt(row: string, at: number): boolean {
-  let dim = false, grey = false, seen = 0
+  // Past the row's end nothing is drawn, so nothing muted.
+  let dim = false, grey = false, seen = 0, muted = false
   for (const [whole, params] of row.matchAll(/\u001b\[([0-9;:]*)m|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|[\s\S]/g)) {
     if (params !== undefined) {
       const codes = params.split(/[;:]/), fg = sgrMutedForeground(codes)
@@ -190,11 +191,14 @@ export function mutedAt(row: string, at: number): boolean {
       }
       if (fg !== null) grey = fg
     } else if (!whole.startsWith('\u001b')) {
-      if (seen === at) return dim || grey
+      if (seen === at) {
+        muted = dim || grey
+        break
+      }
       seen++
     }
   }
-  return false
+  return muted
 }
 
 /**
