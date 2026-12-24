@@ -1799,8 +1799,8 @@ describe('a lead that works on after a subagent ends', () => {
       processIdentity: { pid: 1, startMarker: 'a', executable: 'claude' } } as RegisteredSession
     const resolve = (id: string) => id === 's1' ? row : undefined
     const told: LiveEvent[] = [], rests: string[] = []
-    /** Its pane's sign of work, which moves whenever it is read, or stands still. */
-    const pane = { moves: true }
+    /** Its pane's sign of work, which moves whenever it is read, or stands still, and how often it was read. */
+    const pane = { moves: true, reads: 0 }
     const parser = claudeLive.create(row)
     for (const line of history) parser.ingest(line)
     let hooks!: TurnHooks, beats!: ReturnType<typeof createHeartbeats>, spinner = 0
@@ -1808,7 +1808,7 @@ describe('a lead that works on after a subagent ends', () => {
     normalizers.liveParsers.set('s1', parser)
     const { turnActivity, runtimeActivity } = createTurnActivity({
       readScreen: async () => ({ activity: { indicator: `${pane.moves ? ++spinner : spinner}` }, stoppedGoal: false }) as unknown as ScreenReading,
-      terminals: { capture: async () => ({ state: 'succeeded', value: 'pane' }) },
+      terminals: { capture: async () => { pane.reads++; return { state: 'succeeded', value: 'pane' } } },
       bySession: resolve, sessionTurnOpen: normalizers.sessionTurnOpen, drain: async () => {}, nativeActivity: async () => 'unknown',
       withheld: id => hooks.withheld(id), atWork: id => hooks.atWork(id), claimed: id => beats.watchClaim(id),
     })
@@ -1946,6 +1946,13 @@ describe('a lead that works on after a subagent ends', () => {
     expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
     run.says(); run.stop([]); await run.after(2)
     expect(run.ends()).toEqual(END)
+  })
+
+  it('its heartbeat reads its pane once a beat, as any open turn\'s, and no file', async () => {
+    const files = vi.spyOn(engineHooks.claude, 'subagentsWroteAt')
+    const run = await woken(); run.call('b1'); run.pane.reads = 0
+    await run.after(300)
+    expect(run.pane.reads).toBe(60); expect(files).not.toHaveBeenCalled()
   })
 
   it('its pane\'s sign stands still: its Stop is lost, at the limit or as the last claim of work lapses', async () => {
