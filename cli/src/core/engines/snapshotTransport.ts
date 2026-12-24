@@ -33,8 +33,10 @@ export function createSnapshotTransport(deps: SnapshotTransportDeps, kind: Snaps
       const state = states.get(service)
       if (state) { state.generation++; state.connected = false; state.capable = false }
     },
-    /** The reply's `answer`, once `valid` and within the reply bound; otherwise an EngineReadError. */
-    async read(engine: string, method: string, payload: Record<string, unknown>, valid: (answer: unknown) => boolean): Promise<unknown> {
+    /** The reply's `answer`, once `valid` and within the reply bound; otherwise an EngineReadError. A [payload] given as a
+     *  function is made as its frame is sent, from the ms the read has left, for a worker that stops when the core does. */
+    async read(engine: string, method: string, payload: Record<string, unknown> | ((waitMs: number) => Record<string, unknown>),
+      valid: (answer: unknown) => boolean): Promise<unknown> {
       if (!readerEngine(engine)) fail('ENGINE_INVALID_REQUEST')
       const service = READER_SERVICES[engine as ReaderEngine], state = states.get(service)!
       const generation = state.generation + (state.connected ? 0 : 1)
@@ -48,7 +50,7 @@ export function createSnapshotTransport(deps: SnapshotTransportDeps, kind: Snaps
         if (state.waiting.length >= kind.queued) fail('ENGINE_BUSY')
         await new Promise<void>(resolve => { state.waiting.push(resolve) })
       } else state.pending++
-      const call = async (name: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const call = async (name: string, body: typeof payload): Promise<Record<string, unknown>> => {
         const remaining = Math.ceil(deadline - performance.now())
         if (remaining <= 0) fail('ENGINE_UNAVAILABLE')
         // Service startup has its own wait. Enforce one wall-clock budget here,
@@ -56,7 +58,7 @@ export function createSnapshotTransport(deps: SnapshotTransportDeps, kind: Snaps
         let timer: ReturnType<typeof setTimeout> | undefined
         let reply: Record<string, unknown>
         try {
-          reply = await Promise.race([deps.call(service, name, { version: kind.version, ...body }, remaining),
+          reply = await Promise.race([deps.call(service, name, { version: kind.version, ...typeof body === 'function' ? body(remaining) : body }, remaining),
             new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new EngineReadError('ENGINE_UNAVAILABLE')), remaining) })])
         } finally { clearTimeout(timer) }
         if (performance.now() > deadline) fail('ENGINE_UNAVAILABLE')
