@@ -53,13 +53,23 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   A card that takes a yes from afar shows what the yes is for, whole (Leader01, on Builder09's and Builder12's reviews):
   each known dialog but a plan is carded by its subject, read from its own rows as a command is (Claude Code: between
   its heading and its first dashed rule, and the box between the rules; Codex: its `Destination:`). It goes through the
-  same card as a command: masked, cut, letters drawn as nothing, room. One not read whole, wrapped or cut with `…` by
-  the engine itself, is not whole, and only its No is free. A short pane drops Claude Code's blank rows: blank rows
+  same card as a command: masked, cut, letters drawn as nothing, room. One not read whole, or cut with `…` by the
+  engine itself, is not whole, and only its No is free. A short pane drops Claude Code's blank rows: blank rows
   don't count. The card holds the whole name, however long; whoever shows less of it shows no yes. Between Claude Code's
   box and its question no row but its own (an MCP tool's `About the …` and its description); a row it doesn't draw
   there, or one of its warnings anywhere in the dialog (`… cannot be reviewed, so approval is one-time only (deny unless
   expected)`, `… cannot be shown in full`, `… too large to preview`, `… not previewed`), is the computer's. `Enter plan
   mode?` stays left out until it has its capture.
+
+  A path the engine wraps is read over its rows (Leader01, with Builder09): the file of an edit, a write or a read,
+  the folder in an "allow reading from" or "always allow access to" row, Codex's destination. The person at the
+  terminal reads the same rows, so the card tells no less than the dialog. A row full to the dialog's own width
+  (Claude Code: a cell short of its frame; Codex: two short of its rows, whose trailing spaces the capture keeps) joins
+  the next with nothing; a shorter one was broken at a space and joins it with that one space. A letter not one cell
+  wide, a width not known, another indent, a row that neither fills nor was broken at a space: not whole. Where the
+  question names the file, it is the path's last part. The engine drops a space it breaks at, so a space falling right
+  at the edge reads as nothing; no `/` or `..` can hide there. Never a command's words, an MCP argument, a search or an
+  address: those are read from one row.
 
   | Engine | Dialog | Its subject | Card |
   |---|---|---|---|
@@ -67,23 +77,26 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   | | Edit file, Create file, Overwrite file | the one row under the heading, the file its question names | `Approve Edit file: <file>` |
   | | Edit notebook | the same, then its change (`… cell …`) | `Approve Edit notebook: <file>` |
   | | Read file (outside the folder) | its call alone in the box | `Approve Read file: Read(<path>)` |
-  | | Fetch | its address, on its `url:` row or the one under it, with its query; its host the one the dialog and a "don't ask again" row name | `Approve Fetch: <address>` |
+  | | Fetch | its address, on its `url:` row or the one under it, with its query; its host written as it is reached (no name before it, no other script, no number) and the one the dialog and a "don't ask again" row name | `Approve Fetch: <address>` |
   | | Tool use | the one row naming one `<server> — <tool> (MCP)` | `Approve Tool use: <server> — <tool> (MCP)` |
   | | A web search | its words | `Approve web search: <words>` |
   | | Plan: `Exit plan mode?`, `Ready to code?` | none: its frame and title | its question |
   | Codex 0.178.0 / 0.180.0 | Command | its command | `Approve Shell command: <command>` |
-  | | Edits | its destination on one row; one over many rows is joined and not whole (a break at a space and one in a word read alike) | `Approve edits: <destination>` |
+  | | Edits | its destination, wrapped as a path; its description and destination the only rows | `Approve edits: <destination>` |
   | | Plan (`Implement this plan?`) | none: its title and its rows | its title |
-  | | An MCP server's tool | its title, right under `Field n/m`, naming server and tool | its title |
+  | | An MCP server's tool | its title, right under the one `Field n/m` row, naming server and tool | its title |
 
   Codex: a dialog is read only with one of Codex's approval titles (by their own first words) in the whole pane, and
   its own rows; a title the conversation or a command draws makes it not whole, and no dialog's end above sets one aside
-  (a footer's words may be a command's). A model's own `Do you want to …?` is no title. Each dialog's rows to the letter; its Cancel is free as a No is.
-  A row with words hanging under it that weren't read as its own (a scope the pane wrapped) is a row cut short. A dialog
+  (a footer's words may be a command's). A title it wraps is its title still (an MCP tool's long name wraps before
+  `MCP server to`). A model's own `Do you want to …?` is no title. Each dialog's rows to the letter; its Cancel is free as a No is.
+  A row with words hanging under it that aren't its label's next words, in order, is a row cut short; under a row
+  that declines or asks for words (a plan's `Tell Claude what to change` and its hint) they give no yes. A dialog
   whose yes is not its first row (Codex's hooks review) is an approval too.
 
-  Real captures at 80×24 and 60×20, with short and long names: short ones keep their yes; long ones are not whole or not
-  known (fixtures `*-60x20`, `*-80x24`, `*-long-*`).
+  Real captures at 80×24 and 60×20 with short and long names, and paths of 60 to 160 letters at 80 and 100 columns:
+  they keep their yes (fixtures `*-60x20`, `*-80x24`, `*-long-*`, `*-path*`); a name the engine cuts itself (Claude
+  Code past 160 letters, an MCP tool's) is not whole.
 
   Left out, so approved on the computer: Claude Code's network request outside the sandbox and any other heading or
   older layout (before 2.1.347, no dashed rules); a tool use naming no server and tool; Codex's network access, its
@@ -96,7 +109,8 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   a variation selector).
 - **An answer counts only for its own dialog** (Builder08): with no request id, an approval takes an answer only
   under its own text to the letter; with one, every approval's id rests on a salted mark of its rows as drawn, from its
-  own top, so two that read alike, masked or not, never share one.
+  own top, so two that read alike, masked or not, never share one. A lower pane drops Claude Code's blank rows outside
+  its dashed box: those aren't in the mark, so a resize keeps an open dialog's id.
 - **Masking:** the command goes through the same secret masking as a question's text.
   - From the hook, it is masked on the whole string, so a key can't break over rows.
   - From the screen, rows are masked as `maskPaneView` masks a wrapped label: a key broken at the edge shows no part (#6056's tests).
@@ -151,7 +165,12 @@ The screen alone can't tell these apart; the hook's command (part 2) can. None i
 - A letter tmux drops from a capture (`ls` + a filler + `x` can read `lsx`).
 - A row the pane wrapped and a real line break look the same.
 - Right-to-left letters show in another order.
-- Codex under 46 columns wraps its title: no command is read, and its yes is the computer's.
+- Codex under 46 columns wraps its title: no command is read, and its yes is the computer's. Under 45 columns
+  headings and a plan's choices are cut.
+- A path's space right at the edge where the engine wraps reads as nothing.
+- Two Codex plans that differ only ten or more rows over their title share an id (as on main).
+- A Fetch address with a line break, then ` prompt: …`, shows its first part; its host is right.
+- The conversation starting a row with one of Codex's titles takes the yes away (the safe side).
 
 ## Left to the builder
 

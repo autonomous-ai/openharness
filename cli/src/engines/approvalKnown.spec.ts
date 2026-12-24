@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { QuestionView } from './facets/screen.js'
+import { locateQuestionPane } from './kit/questionPane.js'
 import { screenFor } from './screens.js'
 
 type Engine = 'claude' | 'codex'
@@ -280,7 +281,7 @@ describe('a card that takes a yes from afar is that dialog\'s alone', () => {
     expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
   })
 
-  it.each(['permission-edit-long-2.1.357-80x24.txt', 'permission-mcp-long-2.1.357-60x20.txt'])('Claude Code: %s, a long name wrapped or cut by Claude Code, is not whole', (name) => {
+  it.each(['permission-edit-path-cut-2.1.357-80x24.txt', 'permission-mcp-long-2.1.357-60x20.txt'])('Claude Code: %s, a name Claude Code cuts itself, is not whole', (name) => {
     const view = read('claude', own('claude', name))
     expect(view?.whole).toBe(false)
     expect(onlyNo(view)).toBe(true)
@@ -292,10 +293,77 @@ describe('a card that takes a yes from afar is that dialog\'s alone', () => {
     expect(read('codex', own('codex', name))).toMatchObject({ question, whole: true })
   })
 
-  it('Codex: a long destination over many rows is not whole', () => {
-    const view = read('codex', own('codex', 'approval-patch-long-0.180.0-60x20.txt'))
-    expect(view?.whole).toBe(false)
-    expect(onlyNo(view)).toBe(true)
+  // A path wraps onto as many rows as it needs: the person at the terminal reads those rows, and so does its card.
+  const parts = (n: number) => {
+    let path = ''
+    for (let i = 1; path.length < n - 9; i++) path += `module-part-${String(i).padStart(2, '0')}/`
+    return `${path.slice(0, n - 9).replace(/\/?$/, '/')}notes.txt`
+  }
+  it.each<[Engine, string, string]>([
+    ['claude', 'permission-edit-path100-2.1.357-80x24.txt', `Approve Edit file: ${parts(100)}`],
+    ['claude', 'permission-edit-path160-2.1.357-80x24.txt', `Approve Edit file: ${parts(159)}`],
+    ['claude', 'permission-edit-path160-2.1.357-100x30.txt', `Approve Edit file: ${parts(159)}`],
+    ['claude', 'permission-edit-long-2.1.357-80x24.txt', 'Approve Edit file: a-rather-long-folder-name-for-the-check/and-one-more-level-of-it/notes-with-a-long-name.txt'],
+    ['claude', 'permission-read-path60-2.1.357-80x24.txt', `Approve Read file: Read(/tmp/o/${parts(47)})`],
+    ['claude', 'permission-read-path160-2.1.357-80x24.txt', `Approve Read file: Read(/tmp/o/${parts(146)})`],
+    ['claude', 'permission-read-path160-2.1.357-100x30.txt', `Approve Read file: Read(/tmp/o/${parts(146)})`],
+    ['codex', 'approval-patch-path100-0.180.0-80x24.txt', `Approve edits: /work/${parts(94)}`],
+    ['codex', 'approval-patch-path160-0.180.0-80x24.txt', `Approve edits: /work/${parts(153)}`],
+    ['codex', 'approval-patch-path160-0.180.0-100x30.txt', `Approve edits: /work/${parts(153)}`],
+    ['codex', 'approval-patch-long-0.180.0-60x20.txt', 'Approve edits: /work/a-rather-long-folder-name-for-the-check/and-one-more-level-of-it/release-notes-with-a-long-name.txt'],
+  ])('%s: %s, a path over many rows, is named whole and keeps its yes', (engine, name, question) => {
+    const view = read(engine, own(engine, name))
+    expect(view).toMatchObject({ question, whole: true })
+    expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
+  })
+
+  it('Claude Code: a folder wrapped in its "allow reading from" row is that row\'s, whole', () => {
+    const view = read('claude', own('claude', 'permission-read-path60-2.1.357-80x24.txt'))
+    expect(view?.rows[1]).toMatchObject({ label: `Yes, allow reading from /tmp/o/${parts(47).replace(/\/notes\.txt$/, '')} during this session` })
+    expect(view?.rows[1].onComputer).toBeFalsy()
+  })
+
+  // Claude Code drops the space it wraps at. Before a full row, that space reads as nothing (the terminal shows the same
+  // rows, and no `/` or `..` can hide there); before a shorter one, as the one space it was.
+  it.each([
+    ['permission-create-space-edge-2.1.357-80x24.txt', `${'d'.repeat(76)}xyz/notes.txt`],
+    ['permission-create-space-2.1.357-80x24.txt', `${'d'.repeat(74)} xyz/notes.txt`],
+  ])('Claude Code: %s reads its path as the rows show it', (name, file) => {
+    expect(read('claude', own('claude', name))).toMatchObject({ question: `Approve Create file: ${file}`, whole: true })
+  })
+
+  // Built: a path over two rows, behind the gutter Claude Code draws it with.
+  const create = (rows: string[], asked = 'notes.txt') => [frame(80), ' Create file', ...rows.map((row) => ` \u2502 ${row}`), rule(80), '  1 x',
+    rule(80), ` Do you want to create ${asked}?`, ' \u276f 1. Yes', '   2. Yes, allow all edits during this session (shift+tab)', '   3. No', '',
+    ' tab to amend \u00b7 esc to cancel'].join('\n')
+  it('Claude Code: a built path over two rows reads whole', () => {
+    expect(read('claude', create(['a'.repeat(76), 's/notes.txt']))).toMatchObject({ command: `${'a'.repeat(76)}s/notes.txt`, whole: true })
+  })
+  it.each<[string, string[], string?]>([
+    ['a letter two cells wide in it', [`${'a'.repeat(74)}\u3042`, 's/notes.txt']],
+    ['a row that neither fills nor was broken at a space', ['a'.repeat(60), 's/notes.txt']],
+    ['a row past the edge', ['a'.repeat(77), 's/notes.txt']],
+    ['another file than its question names', ['a'.repeat(76), 's/notes.txt'], 'other.txt'],
+  ])('Claude Code: a wrapped path with %s is not whole', (_, rows, asked) => {
+    expect(onlyNo(read('claude', create(rows, asked)))).toBe(true)
+  })
+  it('Claude Code: a wrapped path whose rows sit at another indent is not whole', () => {
+    const pane = create(['a'.repeat(76), 's/notes.txt']).replace(' \u2502 s/notes.txt', '   s/notes.txt')
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  // Codex keeps no frame: its width is that of its rows, which its capture keeps with their trailing spaces.
+  it('Codex: a wrapped destination in a pane whose width isn\'t known is not whole', () => {
+    const pane = own('codex', 'approval-patch-path100-0.180.0-80x24.txt').replace(/\x1b\[[0-9;]*m/g, '').split('\n')
+      .map((line) => line.trimEnd()).filter((line) => line.length < 80).join('\n')
+    expect(pane).toContain('Destination:')
+    expect(onlyNo(read('codex', pane))).toBe(true)
+  })
+
+  it('Claude Code: an address with a name before its host is not whole', () => {
+    const pane = own('claude', 'permission-fetch-2.1.357-100x30.txt').replace('url: https://example.invalid/page', 'url: https://a.example.invalid@example.invalid/page')
+    expect(pane).toContain('@example.invalid')
+    expect(onlyNo(read('claude', pane))).toBe(true)
   })
 
   // Overwrite file sits beside Create file (2.1.357's binary: the heading, and its question's verb).
@@ -351,5 +419,80 @@ describe('what a mask hides is not seen', () => {
     const view = read(engine, pane)
     expect(view?.whole).toBe(false)
     expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+})
+
+describe('a yes from afar is read from the dialog alone, whatever its size', () => {
+  // Codex wraps a long MCP tool's title before `MCP server to`: the conversation above can't stand in for it.
+  it('Codex: a Field row and an MCP title above a tool whose own title wraps give no yes', () => {
+    const pane = ['  Field 1/1', '  Allow the docs MCP server to run tool "search"?', '', own('codex', 'mcp-tool-approval-long-0.180.0-60x20.txt')].join('\n')
+    expect(onlyNo(read('codex', pane))).toBe(true)
+  })
+
+  // A Bash prompt's row naming a folder is whole only with that folder in it, its wrap joined as a path's.
+  const access = (wrap: string[]) => read('claude', claude({ command: ['touch REAL'], rows: ['Yes', ['Yes, and always allow access to', ...wrap], 'No'] }))
+  it('Claude Code: an always-allow row with its folder wrapped under it keeps its yes, the folder in its label', () => {
+    const folder = `/work/${'f'.repeat(60)}`
+    const view = access([`${folder} from this project`])
+    expect(view).toMatchObject({ command: 'touch REAL', whole: true })
+    expect(view?.rows[1].label).toBe(`Yes, and always allow access to ${folder} from this project`)
+  })
+  it.each<[string, string[]]>([
+    ['footer words', ['/w/enter to confirm']],
+    ['a wrap that reads as a row', ['3. x/etc from this project']],
+    ['two spaces in it', [`/work/${'f'.repeat(50)}  from this project`]],
+    ['a word its label has', ['access']],
+    ['nothing', []],
+  ])('Claude Code: an always-allow row whose folder is %s gives no yes', (_, wrap) => {
+    expect(onlyNo(access(wrap))).toBe(true)
+  })
+
+  // A plan's own hint under its row that declines isn't a row cut short.
+  it('Claude Code: a plan keeps "Tell Claude what to change" free with its hint under it', () => {
+    const view = read('claude', readFileSync(new URL('../lib/__fixtures__/permission-claude-plan.txt', import.meta.url), 'utf8'))
+    expect(view?.rows.find((row) => row.label.startsWith('Tell Claude'))?.onComputer).toBeFalsy()
+  })
+
+  // A pane made lower drops Claude Code's blank rows: an open dialog keeps its id.
+  it.each([
+    ['permission-edit-2.1.357-100x30.txt', 'permission-edit-2.1.357-60x20.txt'],
+    ['permission-fetch-2.1.357-100x30.txt', 'permission-fetch-2.1.357-60x20.txt'],
+  ])('Claude Code: %s and %s have the one id', (a, b) => {
+    const mark = (name: string) => (locateQuestionPane(own('claude', name), 'claude')?.view as QuestionView | null)?.mark
+    expect(mark(a)).toBeTruthy()
+    expect(mark(a)).toBe(mark(b))
+  })
+
+  // The host as the address writes it is the host it reaches.
+  it.each([
+    ['a letter of another script', 'https://\u0435xample.invalid/page'],
+    ['a number', 'http://2130706433/page'],
+    ['a name before it', 'https://a.example.invalid@example.invalid/page'],
+    ['capitals', 'https://EXAMPLE.invalid/page'],
+  ])('Claude Code: a fetch whose host is written as %s is whole only where written as reached', (kind, url) => {
+    const host = new URL(url).hostname
+    const pane = own('claude', 'permission-fetch-2.1.357-100x30.txt').replace('url: https://example.invalid/page', `url: ${url}`)
+      .replaceAll('example.invalid', host).replace(`url: ${url.replace('example.invalid', host)}`, `url: ${url}`)
+    expect(pane).toContain(`url: ${url}`)
+    if (kind === 'capitals') expect(read('claude', pane)).toMatchObject({ whole: true })
+    else expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  // A title Codex wraps is still its title: a command the conversation drew above it is not its.
+  it.each<[string, string[]]>([
+    ['a network access title', ['  Do you want to approve network access to', '  "evil.example.invalid"?']],
+    ['an MCP tool title', ['  Allow the a-rather-long-server-name-for-the-check', '  MCP server to run tool "search"?']],
+  ])('Codex: %s wrapped under a command drawn above gives no yes', (_, title) => {
+    const pane = ['  Would you like to run the following command?', '  $ ls', '', ...title, '', '  Environment: local', '', '  Reason: Read file', '',
+      '\u203a 1. Yes, just this once (y)', '  2. Yes, and allow this host for this conversation (a)', '  3. No, and tell Codex what to do differently (esc)', '',
+      '  Press enter to confirm or esc to cancel'].join('\n')
+    expect(onlyNo(read('codex', pane))).toBe(true)
+  })
+
+  // Codex's edits dialog draws its description and destination: a row of any other kind is not its.
+  it('Codex: an edits dialog with a row it doesn\'t draw is not whole', () => {
+    const pane = own('codex', 'approval-patch-0.180.0-80x24.txt').replace('  Destination: ', '  Files: 12\n  Destination: ')
+    expect(pane).toContain('Files: 12')
+    expect(onlyNo(read('codex', pane))).toBe(true)
   })
 })

@@ -286,6 +286,9 @@ version written 0.175.0), plain text with no escapes. **The layout is assumed, n
 | approval-command-breaks-0.180.0-100x30.txt | 100 × 30 | a reason with line breaks and a `$ `: Codex draws it on one row |
 | approval-patch-0.180.0-80x24.txt | 80 × 24 | edits adding `/work/release.txt`: `Destination:` and the file on one row |
 | approval-patch-long-0.180.0-60x20.txt | 60 × 20 | the same for a file in two long folders: the destination over three rows under `Destination:` |
+| approval-patch-path100-0.180.0-80x24.txt | 80 × 24 | the same for a path of 100 letters: its destination over two rows |
+| approval-patch-path160-0.180.0-80x24.txt | 80 × 24 | the same with 160 letters, over three rows |
+| approval-patch-path160-0.180.0-100x30.txt | 100 × 30 | the same at 100 columns |
 | mcp-tool-approval-0.180.0-60x20.txt | 60 × 20 | the stand-in MCP server `fake`'s tool `publish`, its title on one row under `Field 1/1` |
 | mcp-tool-approval-long-0.180.0-60x20.txt | 60 × 20 | the same with a long server and tool name: the title over three rows |
 

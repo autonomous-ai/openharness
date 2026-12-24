@@ -368,6 +368,15 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | permission-exit-plan-2.1.357-100x30.txt | the same | `Exit plan mode?` under its own `▔` frame |
 | permission-{edit,fetch}-2.1.357-60x20.txt, permission-read-2.1.357-80x24.txt | 60 × 20, 80 × 24 | the same in a smaller pane: the blank rows over the dashed rule gone |
 | permission-edit-long-2.1.357-80x24.txt | 80 × 24 | an edit to a file in two long folders: the file over two rows behind a `│ ` gutter |
+| permission-edit-path100-2.1.357-80x24.txt | 80 × 24 | an edit to a path of 100 letters: the file over two rows behind a `│ ` gutter |
+| permission-edit-path160-2.1.357-80x24.txt | 80 × 24 | the same with 159 letters, over three rows |
+| permission-edit-path160-2.1.357-100x30.txt | 100 × 30 | the same at 100 columns |
+| permission-edit-path-cut-2.1.357-80x24.txt | 80 × 24 | the same with 161 letters: Claude Code cuts its start, `[+1 chars] …` |
+| permission-read-path60-2.1.357-80x24.txt | 80 × 24 | a read of a path of 60 letters outside the folder: its "allow reading from" row wraps |
+| permission-read-path160-2.1.357-80x24.txt | 80 × 24 | the same with 160 letters: its call and its folder over several rows |
+| permission-read-path160-2.1.357-100x30.txt | 100 × 30 | the same at 100 columns |
+| permission-create-space-edge-2.1.357-80x24.txt | 80 × 24 | a new file whose path wraps at a space right at the edge: the space isn't drawn |
+| permission-create-space-2.1.357-80x24.txt | 80 × 24 | the same with the space two letters in from the edge: the row is broken there |
 | permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
 | permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
 

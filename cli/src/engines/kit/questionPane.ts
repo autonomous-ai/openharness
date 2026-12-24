@@ -351,6 +351,9 @@ const CLAUDE_FRAME_RE = /^\u2500{6,}\s*$/
 const FETCH_ASKS_RE = /^ Do you want to allow Claude to fetch this content\?$/
 const FETCH_HOST_RE = /^ Claude wants to fetch content from (\S+)$/
 const FILE_ASKS_RE = /^ Do you want to (?:make this edit to|create|overwrite) (.+)\?$/
+// Claude Code's rows that name a folder (2.1.357's binary), as they start and whole.
+const CLAUDE_SCOPE_START_RE = /^Yes, (?:allow reading from|and (?:always )?allow access to)(?: |$)/
+const CLAUDE_SCOPE_RE = /^Yes, (?:allow reading from|and (?:always )?allow access to) \S.* (?:during this session|from this project)$/
 // Claude Code's own warnings that a change isn't shown whole (2.1.357's binary): a dialog with one is the computer's.
 const CLAUDE_UNSHOWN_RE = /cannot be (?:reviewed|shown in full)|too large to preview|could not be parsed for preview|was not previewed|approving will write/
 const TOOL_SUBJECT_RE = /^ (?:\S.* \u2014 .+ \(MCP\)|\u2502 Claude wants to search the web for: (.+))$/
@@ -365,6 +368,10 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
   const box = twoRules ? range(rules[0] + 1, rules[1]).filter((i) => lines[i].trim()) : []
   const row = (i: number) => lines[i].trimEnd()
   const shown = (i: number) => raw[i].trimEnd().replace(/^ /, '')
+  // Claude Code wraps its text a cell short of its frame, which spans the pane.
+  const wrap = /^\u2500+$/.test(lines[top].trimEnd()) ? cells(lines[top].trimEnd()) - 1 : 0
+  const drawn = (at: number[], indent: RegExp) => at.every((i) => indent.test(raw[i]))
+    ? wrappedPath(at.map((i) => ({ line: lines[i], text: raw[i].trimEnd().replace(indent, '') })), wrap) : null
   // Between its box and its question, no row it doesn't draw (an MCP tool's `About the …` and its description, behind
   // a gutter, are its own); and none of its warnings anywhere.
   const name = heading.replace(TEAMMATE_RE, '')
@@ -383,7 +390,7 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
       const url = at < 0 ? null : shown(at).replace(/^url: /, '')
       const next = box[box.indexOf(at) + 1]
       const named = lines.slice(start).join('\n').match(/don't ask again for (\S+)\s*$/m)?.[1]
-      return card(url, host !== undefined && hostOf(url) === host && (named === undefined || named === host)
+      return card(url, host !== undefined && hostOf(url) === host && written(url) && (named === undefined || named === host)
         && (next === undefined || row(next).startsWith(' prompt: ')) && FETCH_ASKS_RE.test(asked))
     }
     case 'Edit file':
@@ -391,15 +398,20 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
     case 'Overwrite file':
     case 'Edit notebook': {
       // The file, the one its question names; a notebook's change on the row under it.
+      // One row, or rows behind a gutter where its name wraps.
       const notebook = name === 'Edit notebook'
-      const file = head.length === (notebook ? 2 : 1) && /^ \S/.test(row(head[0])) ? shown(head[0]) : null
+      const at = notebook ? head.slice(0, -1) : head
+      const file = at.length === 1 && /^ \S/.test(row(at[0])) && !/^ \u2502/.test(row(at[0])) ? shown(at[0])
+        : at.length > 1 ? drawn(at, /^ \u2502 /) : null
       const named = FILE_ASKS_RE.exec(asked)?.[1]
       return card(file, file !== null && named !== undefined && (file === named || file.endsWith(`/${named}`))
-        && (!notebook || /^ (?!\/)\S.*\bcell\b/.test(row(head[1]))))
+        && (!notebook || (head.length > 1 && /^ (?!\/)\S.*\bcell\b/.test(row(head[head.length - 1])))))
     }
-    case 'Read file':
-      // Its call alone in the box.
-      return card(box.length === 1 && /^ Read\(.+\)$/.test(row(box[0])) ? shown(box[0]) : null, head.length === 0 && PROCEED_RE.test(asked))
+    case 'Read file': {
+      // Its call alone in the box, over as many rows as its path wraps onto.
+      const call = box.length > 0 && /^ Read\(/.test(row(box[0])) ? drawn(box, /^ (?=\S)/) : null
+      return card(call !== null && /^Read\(.+\)$/.test(call) ? call : null, head.length === 0 && PROCEED_RE.test(asked))
+    }
     case 'Tool use': {
       // Its tool, with its server, or its search, alone over the box. A tool's title is its server's to word: a row naming
       // more than one server and tool reads either way. A search is carded by its words: `Approve web search: <words>`.
@@ -419,6 +431,37 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
 /** The numbers from [from] up to, not with, [to]. */
 function range(from: number, to: number): number[] {
   return Array.from({ length: Math.max(0, to - from) }, (_, k) => from + k)
+}
+
+/**
+ * A path the engine wrapped over [rows] (each the row as drawn, then its text past its indent), joined as the pane wrapped
+ * it, or null where that can't be told. A row full to [wrap] cells broke inside a word and joins the next with nothing;
+ * a shorter one was broken at a space, the next row's first word having no room, and joins it with that one space. The
+ * engine drops a space it breaks at, so one falling right at the edge reads as nothing: the person at the terminal reads
+ * the same rows, and no `/` or `..` can hide there. A letter that isn't one cell wide, a row past the edge or one that
+ * neither fills nor was broken, or a width not known, and it can't be told (#6063). Paths only: a command's words, an
+ * argument, a search or an address are read from one row.
+ */
+function wrappedPath(rows: Array<{ line: string, text: string }>, wrap: number): string | null {
+  if (rows.length === 0 || (rows.length > 1 && !(wrap > 0))) return rows.length === 0 ? null : rows.length === 1 ? rows[0].text : null
+  let path = rows[0].text
+  for (let k = 0; k + 1 < rows.length; k++) {
+    const line = rows[k].line.trimEnd()
+    const next = rows[k + 1].text
+    if ([...line, ...next].some((char) => cellAdvance(char.codePointAt(0)!) !== 1) || !/^\S/.test(next)) return null
+    const width = cells(line)
+    if (width === wrap) path += next
+    else if (width < wrap && width + 1 + cells(/^\S+/.exec(next)![0]) > wrap) path += ` ${next}`
+    else return null
+  }
+  return path
+}
+
+/** Whether an address's host is written as it is reached, capitals aside: a name before it (`a@b` is b's), a letter of
+ *  another script (`xn--…`) or a number (`2130706433` is 127.0.0.1) reads as another place. */
+function written(url: string | null): boolean {
+  const as = url === null ? undefined : /^[a-z][a-z\d+.-]*:\/\/([^/?#]*)/i.exec(url)?.[1]
+  try { return as !== undefined && as.toLowerCase() === new URL(url!).host } catch { return false }
 }
 
 /** An address's host as a browser reads it (`a@b` is b's), or undefined for one that isn't an address. */
@@ -491,7 +534,7 @@ function codexCommand(lines: string[], start: number, raw: string[]): ReadComman
   let title = -1, asks = false
   for (let i = start - 1; i > (own ? -1 : floor) && start - i <= 25; i--) {
     if (CODEX_RUN_RE.test(lines[i])) { title = i; break }
-    asks ||= CODEX_TITLE_RE.test(lines[i])
+    asks ||= codexTitle(lines, i)
   }
   if (title < 0 && own) { const edits = codexEdits(lines, start, raw); if (edits) return edits }
   if (title < 0) return own && !asks ? { header: CODEX_HEADER, command: '\u2026', whole: false } : null
@@ -532,16 +575,23 @@ function codexEdits(lines: string[], start: number, raw: string[]): ReadCommand 
   const rows = lines.slice(start, start + 4).map((line) => line.trimEnd().replace(/^ *(?:\u203a *)?\d\. /, ''))
   const between = lines.slice(title + 1, start)
   const at = between.flatMap((line, i) => /^ {2}Destination:/.test(line) ? [title + 1 + i] : [])
+  // Its rows: a description, then its destination; a row of any other kind is not its.
+  const described = between.slice(0, at[0] === undefined ? 0 : at[0] - title - 1).filter((line) => line.trim())
   const layout = rows.slice(0, 3).join('\n') === CODEX_EDITS_ROWS.join('\n') && !rows[3]?.trim()
-    && !lines[title + 1].trim() && at.length === 1 && !between.some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))
+    && described.length <= 1 && described.every((line) => /^ {2}Description: \S/.test(line)) && !lines[title + 1].trim() && at.length === 1 && !between.some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))
   if (at.length !== 1) return { header: CODEX_EDITS_HEADER, command: '\u2026', whole: false }
-  const first = raw[at[0]].trimEnd().replace(/^ {2}Destination:\s*/, '')
   let end = at[0] + 1
   while (end < start && lines[end].trim()) end++
-  const more = raw.slice(at[0] + 1, end).map((line) => line.trim())
-  const parts = [first, ...more].filter(Boolean)
+  // Its path on the Destination row or under it, over as many rows as it wraps onto: Codex wraps two cells short of the
+  // pane, as wide as its capture's rows (it keeps their trailing spaces).
+  const first = raw[at[0]].trimEnd().replace(/^ {2}Destination:\s*/, '')
+  const parts = [...(first ? [{ line: lines[at[0]], text: first }] : []),
+    ...range(at[0] + 1, end).map((i) => ({ line: lines[i], text: raw[i].trimEnd().replace(/^ {2}(?=\S)/, '') }))]
+  const indented = range(at[0] + 1, end).every((i) => /^ {2}\S/.test(raw[i]))
+  const path = indented ? wrappedPath(parts, Math.max(...lines.map(cells)) - 2) : null
   const after = lines.slice(end, start).every((line) => !line.trim())
-  return { header: CODEX_EDITS_HEADER, command: parts.join('') || '\u2026', whole: layout && after && parts.length === 1 && !parts[0].endsWith('\u2026') }
+  return { header: CODEX_EDITS_HEADER, command: path ?? (parts.map((part) => part.text.trim()).join('') || '\u2026'),
+    whole: layout && after && path !== null && path !== '' && !path.endsWith('\u2026') }
 }
 
 /** A shell text's words, its quotes taken off as a shell takes them; null where a quote is left open. */
@@ -611,11 +661,15 @@ const CODEX_KNOWN: { title: RegExp; rows: RegExp; under?: RegExp }[] = [
 /** Where each Codex title over line `start` is, in the whole pane: a footer's words may be a command's, so no dialog's
  *  end above it is trusted to set an earlier title aside. */
 function codexTitles(lines: string[], start: number): number[] {
-  return lines.slice(0, start).flatMap((line, i) => CODEX_TITLE_RE.test(line) ? [i] : [])
+  return range(0, start).filter((i) => codexTitle(lines, i))
+}
+/** Whether line `i` starts a title of Codex's, one it wraps too: an MCP tool's long name wraps before `MCP server to`. */
+function codexTitle(lines: string[], i: number): boolean {
+  return CODEX_TITLE_RE.test(lines[i]) || (/^\s*Allow the \S/.test(lines[i]) && /^\s*MCP server to /.test(lines[i + 1] ?? ''))
 }
 // Every title Codex asks an approval under, by its own first words (0.178.0 and 0.180.0 captures, and its source): a pane
 // with two is not read as either, whoever drew the other. A model's own `Do you want to …?` is none.
-const CODEX_TITLE_RE = /^\s*(?:Would you like to (?:run the following command\?|make the following edits\?|grant these permissions\?|send input to )|Do you want to approve network access to |Implement this plan\?|Allow the \S.* MCP server to )/
+const CODEX_TITLE_RE = /^\s*(?:Would you like to (?:run the following command\?|make the following edits\?|grant these permissions\?|send input to\b)|Do you want to approve network access to\b|Implement this plan\?|Allow the \S.* MCP server to )/
 
 /** The title a known dialog of Codex's whose first row is at `start` is carded by, alone on its pane, or null for any
  *  other: its own words, never a row the model's text may draw over it. */
@@ -625,8 +679,10 @@ function codexKnown(lines: string[], start: number, rows: QuestionRow[]): string
   const known = CODEX_KNOWN.find((dialog) => dialog.title.test(lines[titles[0]]))
   if (known === undefined || !known.rows.test(rows.map((row) => row.label).join('\n'))
     || lines.slice(titles[0] + 1, start).some((line) => CODEX_DOLLAR_RE.test(line) || CODEX_HIDDEN_RE.test(line))) return null
-  const above = lines.slice(0, titles[0]).findLast((line) => line.trim())
-  if (known.under && !(above !== undefined && known.under.test(above))) return null
+  // Its `Field n/m` row is the one above its rows, its title right under it: a title of its own that wraps isn't read as
+  // one, and the conversation's can't stand in.
+  const fields = known.under ? lines.slice(0, start).flatMap((line, i) => known.under!.test(line) ? [i] : []) : []
+  if (known.under && !(fields.length === 1 && fields[0] === titles[0] - 1)) return null
   return lines[titles[0]].trim()
 }
 
@@ -785,7 +841,7 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   const lines = raw.map((line) => line.replace(/\u00a0/g, ' '))
   const found = findDialog(lines, raw, engine)
   if (!found || !engine) return found && { view: found.view, at: found.at }
-  const { view, at } = looseRows(placeApproval(found, lines, engine), lines, found.start)
+  const { view, at } = looseRows(placeApproval(found, lines, engine), lines, found.start, engine)
   const rows = exactRows(found, lines, raw, engine)
   return { view: rows === null || view.kind !== 'question' ? view : { ...view, mark: requestMark(rows) }, at }
 }
@@ -797,29 +853,53 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
  * can't tell a wrap from a line of its own) shows that row cut: it is answered on the computer, its No still free; a
  * command card with one isn't whole.
  */
-function looseRows(found: FoundDialog, lines: string[], start: number | undefined): FoundDialog {
+function looseRows(found: FoundDialog, lines: string[], start: number | undefined, engine: PlacedEngine): FoundDialog {
   const { view, at } = found
   if (start === undefined || view.kind !== 'question' || view.typeRow || view.enterSubmits
     || !(view.command !== undefined || approves(view))) return found
   const loose = new Set<string>()
-  let row: QuestionRow | undefined, column = 0, twoColumns = false, text = ''
-  for (let i = start; i < lines.length && !QUESTION_FOOTER_RE.test(lines[i]); i++) {
-    const parsed = parseRow(lines[i])
+  const scoped = new Map<string, string>()
+  let row: QuestionRow | undefined, column = 0, twoColumns = false, text = '', said = ''
+  // Claude Code's row naming a folder: whole only with its folder, one wrapped joined as a path (`wrappedPath`), and in
+  // its own words around it. A wrap that reads as a row is the folder's.
+  const scope = (i: number, first: string): void => {
+    if (engine !== 'claude' || !row || !CLAUDE_SCOPE_START_RE.test(first)) return
+    let end = i + 1
+    while (end < lines.length && lines[end].trim() && (!parseRow(lines[end]) || wrapsAbove(lines, end))
+      && cells(/^\s*/.exec(lines[end])![0]) === column) end++
+    const joined = end === i + 1 ? first : wrappedPath([{ line: lines[i], text: first },
+      ...range(i + 1, end).map((j) => ({ line: lines[j], text: lines[j].trim() }))], paneWidth(lines) - 1)
+    if (joined !== null && CLAUDE_SCOPE_RE.test(joined) && !joined.includes('  ')) { scoped.set(row.number, joined); text = joined } else loose.add(row.number)
+  }
+  // Its rows end at its footer, unless those words hang in a row.
+  for (let i = start; i < lines.length && !(QUESTION_FOOTER_RE.test(lines[i]) && !inRow(lines, i)); i++) {
+    const parsed = wrapsAbove(lines, i) ? null : parseRow(lines[i])
     if (parsed) {
-      row = view.rows.find((r) => r.number === parsed.number); column = labelColumn(lines[i]); text = row?.label ?? ''
+      row = view.rows.find((r) => r.number === parsed.number); column = labelColumn(lines[i]); text = row?.label ?? ''; said = parsed.label
+      scope(i, parsed.label)
       // A row with a second column (Codex's plan and MCP tool: a short label, then what it does): what hangs under it is
-      // the dialog's own, that column's wrap or a row it draws disabled, unnumbered.
-      twoColumns = / {2,}\S/.test(lines[i].slice(column).trimStart())
+      // the dialog's own, that column's wrap or a row it draws disabled, unnumbered. A command's rows have none: two
+      // spaces in one cut it.
+      const second = / {2,}\S/.test(lines[i].slice(column).trimStart())
+      twoColumns = view.command === undefined && second
+      if (view.command !== undefined && second && row) loose.add(row.number)
       continue
     }
     const hang = /^(\s*)(\S.*?)\s*$/.exec(lines[i])
     if (!row || !hang || cells(hang[1]) < column) { if (hang) row = undefined; continue }
-    if (!twoColumns && !text.includes(hang[2])) loose.add(row.number)
+    // What hangs under a row that declines or asks for words (a plan's `Tell Claude what to change` and its hint) gives
+    // no yes. Under any other, it is the label's next words, in order, or the row is cut.
+    if (twoColumns || DECLINE_RE.test(text) || /^tell\b/i.test(text)) continue
+    const next = view.command !== undefined && / {2}/.test(hang[2]) ? undefined
+      : [`${said} ${hang[2]}`, `${said}${hang[2]}`].find((joined) => text.startsWith(joined))
+    if (next === undefined) loose.add(row.number)
+    else said = next
   }
-  if (loose.size === 0) return found
+  const joined = { ...view, rows: view.rows.map((r) => scoped.has(r.number) ? { ...r, label: scoped.get(r.number)! } : r) }
+  if (loose.size === 0) return scoped.size === 0 ? found : { view: joined, at }
   // A command card's rows go to the computer by its being not whole alone, as the mask makes it again from bare rows.
-  if (view.command !== undefined) return { view: recardCommand(view, view.command, false), at }
-  return { view: { ...view, rows: view.rows.map((r) => loose.has(r.number) && !DECLINE_RE.test(r.label) ? { ...r, onComputer: true } : r) }, at }
+  if (view.command !== undefined) return { view: recardCommand(joined, view.command, false), at }
+  return { view: { ...joined, rows: joined.rows.map((r) => loose.has(r.number) && !DECLINE_RE.test(r.label) ? { ...r, onComputer: true } : r) }, at }
 }
 
 const CURSOR_RE = /^\s*[❯›>↑↓]?\s*(?=\d+\. )/
@@ -833,14 +913,17 @@ const CLOCK_RE = /(⚠ [^⚠\n]*(?:\n[^⚠\n]*)?\bin)\s+\d+(?::\d\d){1,2}\b/g
  */
 function exactRows({ view, at, start }: FoundDialog & { start?: number }, lines: string[], raw: string[], engine: PlacedEngine): string | null {
   if (start === undefined || view.kind !== 'question' || view.multi || !approves(view)) return null
-  const top = engine === 'codex' ? lines.slice(0, start).findLastIndex((line) => CODEX_TITLE_RE.test(line)) : claudeTop(lines, start)
+  const top = engine === 'codex' ? range(0, start).findLast((i) => codexTitle(lines, i)) ?? -1 : claudeTop(lines, start)
   if (top < 0) return null
   // Its choices end at its footer, or at the empty row over it.
   let end = start
   while (end < lines.length && lines[end].trim() && !(at > start && end >= at) && !PERMISSION_FOOTER_RE.test(lines[end])) end++
   const rule = engine === 'claude' ? lines.slice(top, start).findLastIndex((line) => DASHED_RULE_RE.test(line)) : -1
   const notes = rule < 0 ? start : top + rule + 1
-  const asked = raw.slice(top, notes).map((row) => /^[─━═▔╌]{6,}\s*$/.test(row) ? row[0] : row.replace(/ +$/, ''))
+  // A lower pane drops Claude Code's blank rows outside its dashed box: those aren't in its mark.
+  const box = lines.slice(top, notes).findIndex((line) => DASHED_RULE_RE.test(line))
+  const asked = raw.slice(top, notes).filter((row, i) => row.trim() || (box >= 0 && i > box) || rule < 0)
+    .map((row) => /^[─━═▔╌]{6,}\s*$/.test(row) ? row[0] : row.replace(/ +$/, ''))
   const noted = raw.slice(notes, start).map((row) => row.replace(/^\s*│(?= )/, '')).join(' ').replace(/\s+/g, ' ').replace(CLOCK_RE, '$1')
   const choices = raw.slice(start, end).map((row) => row.replace(CURSOR_RE, '').trim()).join(' ')
   // A dialog of before 2.1.347 draws no dashed rule: its yes is the computer's, but for a plan's.
