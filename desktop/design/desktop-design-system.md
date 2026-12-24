@@ -826,6 +826,19 @@ no `Pause`. An agent's line says `<from> hit its limit (resets T) · Others are 
 where only paused accounts are left, with the Desktop's buttons, and `<to> is paused`
 for a switch refused so, with `Not now` alone.
 
+**Phone lists' marks** (`mobile/lib/phone/find_row.dart`,
+`mobile/lib/phone/phone_search_row.dart`, #6164): each agent's row in Find and
+on the Harnesses page starts with its engine's mark (`EngineMark`), 18 points,
+centred on its two lines, both lines 8 points to its right, as on the Desktop's
+History and Cmd-P. On the Harnesses page it stands in place of `>_ Claude`; a
+conversation Harness didn't start has it in place of the engine's name at the
+end of its line. Commands, computers and `Show all tabs` have none. An agent
+made from a Store harness shows that harness's initial, as an engine with no
+picture of its own does. A stopped row's mark is dimmed with it. The mark keeps
+its size at any text size: the name is cut, never the mark. A screen reader
+hears the engine's name once, from the mark (the Store harness's for one made
+from it). The row's state word stays at its right edge.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
