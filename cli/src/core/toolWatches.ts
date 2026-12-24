@@ -3,14 +3,16 @@
  * (agentClient/commands.ts) are told when one of them changes, instead of asking for the whole list every 3 s
  * (push, not poll). The windows here get every event already; a tool connection
  * gets nothing else of this computer's, and of these only names and states: never what a harness wrote, its
- * question's words included, which a tool reads with `harness show` when it needs them.
+ * question's words included, which a tool reads with `harness show` when it needs them. A watch of turns only is also told
+ * that a prompt came, and never its words: one typed into an open turn starts none.
  */
-type Frame = { type?: unknown; agentId?: unknown; payload?: unknown }
+type Frame = { type?: unknown; agentId?: unknown; payload?: unknown; replay?: unknown }
 
 /** The events a watch is told: a harness's activity changing, its turn ending, a question opening or closing, its
  *  start, failed launch or hold changing (`agent_synced`), and the harness going. `turn_heartbeat` is how the daemon
- *  says a harness works (core/turns/heartbeats.ts), and is told as the `agent_activity` it would be for any other state. */
-const TOLD = new Set(['agent_activity', 'turn_heartbeat', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
+ *  says a harness works (core/turns/heartbeats.ts), and is told as the `agent_activity` it would be for any other state.
+ *  `user_message` is told to a watch of turns only, each time, but for one read again from a transcript. */
+const TOLD = new Set(['user_message', 'agent_activity', 'turn_heartbeat', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
 
 /** As many harnesses as a full tab holds (agentClient/deskTab.ts `DESK_MAX_PANES`), so one `harness wait` follows all a
  *  tab has (#5656). A number of the core's own: agentClient/deskTab.spec.ts holds the two equal. */
@@ -41,6 +43,7 @@ export function createToolWatches(deps: ToolWatchesDeps) {
 
   /** The frame [watch] is told of [frame] about [agentId], or null when it is nothing new. */
   const toldOf = (type: string, agentId: string, payload: Record<string, unknown>, told: Told): Record<string, unknown> | null => {
+    if (type === 'user_message') return { type, agentId, payload: { agentId } }
     if (type === 'commander_question' || type === 'commander_question_close') {
       // Every question has its id (core/questions.ts, core/agents/cloud.ts).
       const requestId = payload.requestId
@@ -102,7 +105,10 @@ export function createToolWatches(deps: ToolWatchesDeps) {
       const id = frame.type === 'agent_synced' ? (payload.agent as Synced | undefined)?.id : typeof frame.agentId === 'string' ? frame.agentId : payload.agentId
       const agentId = typeof id === 'string' ? id : ''
       if (!agentId) return
-      for (const [connId, { named }] of watches) {
+      const prompt = frame.type === 'user_message'
+      if (prompt && (frame.replay || payload.replay)) return
+      for (const [connId, { named, turnsOnly }] of watches) {
+        if (prompt && !turnsOnly) continue
         const told = named.get(agentId)
         const sent = told && toldOf(frame.type, agentId, payload, told)
         if (sent && !deps.sendTo(connId, sent)) watches.delete(connId)
