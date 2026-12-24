@@ -16,7 +16,8 @@ import { errorKind } from '../lib/log.js'
 import { processRows, type ProcessRow } from '../lib/processTable.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
 
-/** After a turn's end: Codex draws its line of what still runs within about 1 s. */
+/** After a turn's end: for the process table and Antigravity's screen, and so that turns in quick succession are looked at
+ *  once. Codex needs none of it: the redraw that ends its turn has its line of what still runs (20 ms, 0.180.0). */
 export const LOOK_AFTER_MS = 2_000
 export const LOOK_EVERY_MS = 60_000
 /** Measured in a Linux container with stand-in engines: a look costs the daemon 10 ms at the median, and 49 ms at most with
