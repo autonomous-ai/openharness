@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { LiveState } from '../../engines/facets/live.js'
 import type { LiveFrame, LivePage, LivePull } from '../../engines/worker/liveProtocol.js'
 import type { RegisteredSession } from '../../lib/registry.js'
-import { HOLD_TIMEOUT_MS, namedAnotherWay, type TailHold } from '../../watcher/watcher.js'
+import { HOLD_TIMEOUT_MS, namedAnotherWay, type AttachLook, type TailHold } from '../../watcher/watcher.js'
 import { transcriptReadIdentity } from '../transcripts/readIdentity.js'
 import { EngineLiveError, type LiveTransport } from './liveTransport.js'
 import type { TranscriptClose } from '../../lib/transcriptControls.js'
@@ -218,8 +218,8 @@ export function createLiveSessions(deps: LiveSessionDeps) {
     }
   }
   /** Whether [path] names the file [tail] reads (`namedAnotherWay`, #6088). */
-  const tailNamed = (id: string, tail: Tail, path: string): Promise<boolean> =>
-    namedAnotherWay(tail.path, path, () => tails.get(id) === tail, line => info(`[engine] ${id.slice(0, 8)} ${line}`))
+  const tailNamed = (id: string, tail: Tail, path: string, attach?: AttachLook): Promise<boolean> =>
+    namedAnotherWay(tail.path, path, () => tails.get(id) === tail, line => info(`[engine] ${id.slice(0, 8)} ${line}`), attach)
   const removeSession = async (id: string): Promise<void> => {
     firstLive.delete(id)
     const state = states.get(id); states.delete(id)
@@ -285,12 +285,15 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       forget(prepared.state.ask.session.engine, prepared.state.ask.token)
     },
     retry,
-    async follow(session: RegisteredSession): Promise<void> {
+    /** Tail the session's file, as `Watcher.addSession` does: after an attach's read ([fromOffset]) its own tail is kept
+     *  only for what that attach's hold proved, and the tail reads on from that read's cursor otherwise. */
+    async follow(session: RegisteredSession, { fromOffset }: { fromOffset?: number } = {}): Promise<void> {
       const id = session.sessionId, path = session.transcriptPath
       if (!path || !states.has(id)) return
       const previous = tails.get(id)
       // The same file under another spelling keeps its tail and the holds on it (#6088).
-      const kept = !!previous && (previous.path === path || previous.named === path || await tailNamed(id, previous, path))
+      const kept = !!previous && (previous.path === path || previous.named === path
+        || (fromOffset === undefined && await tailNamed(id, previous, path)))
       // Forgotten, or followed anew, while it looked: that is the session's tail now.
       if (tails.get(id) !== previous) return
       if (kept) { previous.named = path; rewatch(previous); schedule(id); return }
@@ -311,9 +314,9 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       const tail = tails.get(id)
       return !!tail && (tail.path === path || tail.named === path)
     },
-    async hold(id: string, path: string, timeoutMs = HOLD_TIMEOUT_MS): Promise<TailHold | null> {
+    async hold(id: string, path: string, timeoutMs = HOLD_TIMEOUT_MS, attach?: AttachLook): Promise<TailHold | null> {
       const tail = tails.get(id)
-      if (!tail || (tail.path !== path && tail.named !== path && !await tailNamed(id, tail, path))) return null
+      if (!tail || (tail.path !== path && tail.named !== path && !await tailNamed(id, tail, path, attach))) return null
       tail.named = path
       let expired = false, released = false
       let offset = 0
