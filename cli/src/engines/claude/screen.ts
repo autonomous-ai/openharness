@@ -1,7 +1,7 @@
 import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { askBar, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow } from '../kit/questionPane.js'
+import { askBar, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
@@ -22,7 +22,7 @@ const NAMES_AGENT_RE = /^\s*(?:· |from the )/
  *  cut by its pane, a scroll mark under its rows, shows none: the frame over it is an earlier dialog's. */
 function leadAsks(capture: string, start: number): boolean {
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
-  if (lines.slice(start).some((line) => SCROLLED.test(line))) return false
+  if (lines.slice(start).some((line) => SCROLLED_RE.test(line))) return false
   const top = claudeTop(lines, start)
   return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
 }
@@ -169,9 +169,6 @@ const SHOWN_CHOICES: readonly ShownChoice[] = [
     footer: /^\s*enter to confirm · esc to cancel\s*$/, rows: ['Turn on', 'Turn off computer use in all projects', 'Not now'] },
 ]
 
-/** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
-const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
-
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
  * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
@@ -246,7 +243,7 @@ function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {
   const footer = lines.findLastIndex(line => line.trim())
   if (footer < from || !choice.footer.test(lines[footer])) return null
   let last = footer - 1
-  while (last >= from && (!lines[last].trim() || SCROLLED.test(lines[last]))) last--
+  while (last >= from && (!lines[last].trim() || SCROLLED_RE.test(lines[last]))) last--
   const first = last - choice.rows.length + 1
   if (first < from || lines[first - 1]?.trim()) return null
   const drawn = choice.rows.map((row, index) => row.drawn.exec(lines[first + index]))
