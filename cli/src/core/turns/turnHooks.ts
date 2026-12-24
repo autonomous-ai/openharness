@@ -14,7 +14,7 @@
  */
 import { hooksFor } from '../../engines/hooks.js'
 import type { HookStop, HookTurnContext } from '../../engines/facets/hooks.js'
-import { isOtherEngine, STOP_RULES } from '../../engines/otherEngines.js'
+import { isOtherEngine, STOP_RULES, type WaitWatch } from '../../engines/otherEngines.js'
 import type { OtherStreams } from '../engines/otherStreams.js'
 import type { TurnRecaps } from './recaps.js'
 import { errorKind, sid } from '../../lib/log.js'
@@ -87,8 +87,9 @@ export interface TurnHookDeps {
   /** Read what the transcript has that the tail has not delivered yet (Watcher.pollSession). */
   drain: (sessionId: string) => Promise<void>
   announceTurnAborted: (sessionId: string, engine: string, message: string) => void
-  armAgyIdleWatch: (sessionId: string) => void
-  clearAgyIdleWatch: (sessionId: string) => void
+  /** A Stop said the engine still waits: watch its pane as the engine declares (core/turns/waitBackstop.ts). */
+  armWaitWatch: (sessionId: string, watch: WaitWatch) => void
+  clearWaitWatch: (sessionId: string) => void
   mirror: Pick<TurnRecaps, 'noteEngineStopped'>
   /** A wait withdraws the Working claim, and every window is told, as a cancel tells it (core/turns/heartbeats.ts). */
   turnActivity: Pick<TurnActivity, 'withdraw'>
@@ -99,7 +100,7 @@ export interface TurnHookDeps {
 }
 
 export function createTurnHooks({
-  resolve, normalizers, others, emit, drain, announceTurnAborted, armAgyIdleWatch, clearAgyIdleWatch, mirror, holdStop, afterStop,
+  resolve, normalizers, others, emit, drain, announceTurnAborted, armWaitWatch, clearWaitWatch, mirror, holdStop, afterStop,
   turnActivity, tell, awaitDialog, log = (line) => console.log(line),
 }: TurnHookDeps) {
   const { liveParsers } = normalizers
@@ -250,10 +251,10 @@ export function createTurnHooks({
       return !changed
     }
     const rule = isOtherEngine(session.engine) ? STOP_RULES[session.engine] : undefined
-    // Waiting is explicitly not a completion: preserve agy's eager backstop signal. agy reports it when it stands by for
-    // its sub-agents; the turn is NOT over, so nothing closes, but the run that proved this necessary also finished its
-    // sub-agents and then never sent another Stop, so a backstop watches the pane instead (core/turns/agyBackstop.ts).
-    if (rule?.backstop && status === 'waiting') { armAgyIdleWatch(sessionId); return }
+    // Waiting is explicitly not a completion. An engine says it when it waits on its own work (agy: a timer, a background
+    // command, its sub-agents, #6051); the turn is NOT over, so nothing closes. A final Stop may still never come (one
+    // measured run), so the pane is watched as the engine declares, until a real Stop clears it (core/turns/waitBackstop.ts).
+    if (rule?.backstop && status === 'waiting') { armWaitWatch(sessionId, rule.backstop); return }
     if (hooks) {
       // Its engine sends Stops: from this one on, its turns end by hook (R0).
       const turn = record(sessionId)
@@ -296,7 +297,7 @@ export function createTurnHooks({
       return
     }
     if (!rule || !current()) return
-    if (rule.backstop) clearAgyIdleWatch(sessionId)
+    if (rule.backstop) clearWaitWatch(sessionId)
     const error = status === 'error'
     void (async () => {
       if (rule.drain) { await drain(sessionId); if (!current()) return }
