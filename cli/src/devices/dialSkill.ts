@@ -1,9 +1,10 @@
 /**
  * The dial skill in one agent home's `skills/<name>/SKILL.md` (both engines read that path), with a text and a name of
  * each engine's own (DIAL_SKILL_NAMES), so a session knows it can ring the dial. Harness writes, refreshes and removes
- * only its own file, known by its marker line: anything else at that path is the person's. The `harness device` command and the devices service both import it, so it loads nothing but Node's own
- * modules (lib/secureState.ts, lib/settingsText.ts, lib/removePath.ts and ./dialSkillFiles.ts load only those, and the
- * last nothing of this file's, so no cycle).
+ * only its own file, known by its marker line: anything else at that path is the person's. The `harness device` command
+ * and the devices service both import it, so it loads nothing but Node's own modules (lib/secureState.ts,
+ * lib/settingsText.ts, lib/removePath.ts and ./dialSkillFiles.ts load only those, and the last nothing of this file's,
+ * so no cycle).
  */
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
