@@ -1227,6 +1227,83 @@ void main() {
       await phone.close();
     });
 
+    group('refused for an open question with something attached: once that is over only what stayed in the prompt is '
+        'said', () {
+      /// [note] alone, and the text still in the box: Send sends it, once, and [note] goes.
+      Future<void> onlyTheNoteStays(
+        WidgetTester tester,
+        _Phone phone,
+        String note, {
+        int sent = 1,
+      }) async {
+        expect(phone.said, [note]);
+        expect(phone.boxText, _text);
+        expect(phone.messages, hasLength(sent));
+
+        await tester.pump(const Duration(milliseconds: 600));
+        await phone.tapSend();
+        expect(phone.messages.last['content'], _text);
+        expect(phone.said, isEmpty);
+        await phone.outcome('sent', message: sent);
+        expect(phone.said, isEmpty);
+        expect(phone.boxText, isEmpty);
+      }
+
+      testWidgets('a picture, and the question is answered', (tester) async {
+        final phone = await open(tester);
+        await phone.attach();
+        await phone.asks();
+        await phone.send(_text);
+        await phone.refusedFor({'id': 'q1'});
+        expect(phone.said.join(' '), '$_refused $_pictureLeft');
+        await phone.answered();
+        expect(phone.said, [_pictureLeft]);
+
+        // Nothing that ends later takes it, only the text.
+        await phone.stillOpen([]);
+        await phone.turnEnds();
+        await onlyTheNoteStays(tester, phone, _pictureLeft);
+        await phone.close();
+      });
+
+      testWidgets('a file, and the turn ends', (tester) async {
+        final phone = await open(tester);
+        await phone.attach(name: 'notes.md');
+        await phone.send(_text);
+        await phone.refusedFor(const {});
+        expect(phone.said.join(' '), '$_refused $_fileLeft');
+        await phone.turnEnds();
+        expect(phone.said, [_fileLeft]);
+        await phone.type('');
+        expect(phone.said, isEmpty);
+        await phone.close();
+      });
+
+      testWidgets("sent again and it can't go", (tester) async {
+        final phone = await open(tester);
+        await phone.attach();
+        await phone.asks();
+        await phone.send(_text);
+        await phone.refusedFor({'id': 'q1'});
+
+        // Answered while it is on its way out, then before.
+        for (final answered in [false, true]) {
+          await tester.pump(const Duration(milliseconds: 600));
+          final leaving = phone.leaving = Completer();
+          await phone.tapSend();
+          if (!answered) await phone.answered();
+          expect(phone.said, isEmpty);
+          phone.leaving = null;
+          leaving.complete(false);
+          await frames(tester);
+          expect(phone.said, [_pictureLeft]);
+          expect(phone.boxText, _text);
+        }
+        await onlyTheNoteStays(tester, phone, _pictureLeft, sent: 3);
+        await phone.close();
+      });
+    });
+
     testWidgets('a picture goes with the message that takes it', (
       tester,
     ) async {
