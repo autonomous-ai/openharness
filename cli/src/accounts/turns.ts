@@ -32,7 +32,7 @@ export function createTurnWatch({ name = 'accounts', turnsOnly, works, open, end
   again(): void
 } {
   let wanted: string[] = []
-  /** Whom the line follows. */
+  /** Whom the line follows, but for those not wanted since. */
   let told = new Set<string>()
   let line: Daemon | null = null
   let running = false, changed = false, tries = 0
@@ -93,6 +93,8 @@ export function createTurnWatch({ name = 'accounts', turnsOnly, works, open, end
       const next = agentIds.slice(0, TOOL_WATCH_MAX_AGENTS).sort()
       if (next.length === wanted.length && next.every((id, i) => id === wanted[i])) return
       wanted = next
+      // One that is wanted again before the line is told of this is another run of its agent, which nobody has looked at.
+      for (const id of told) if (!next.includes(id)) told.delete(id)
       if (!wanted.length) clearTimeout(timer)
       void sync()
     },
