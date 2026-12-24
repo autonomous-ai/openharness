@@ -186,6 +186,104 @@ describe('the dialogs it knows keep their yes from afar', () => {
     expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
   })
 
+  // #6177: a permission an ask rule of the person's settings raises. Claude Code 2.1.358 says which rule asks and from
+  // which settings, under a command's or a fetch's box and at the end of a tool's tail; the card is read as before.
+  const ASKED = ['user', 'project', 'local', 'managed'].flatMap((source) => ['43x30', '80x30', '120x30'].map((size) => `${source}-2.1.358-${size}`))
+    .concat(['user-light-2.1.358-80x30', 'fetch-2.1.358-43x30', 'fetch-2.1.358-80x30', 'fetch-2.1.358-120x30', 'fetch-managed-2.1.358-80x30',
+      'mcp-2.1.358-43x30', 'mcp-2.1.358-80x30', 'mcp-2.1.358-120x30', 'mcp-project-2.1.358-80x30', 'search-2.1.358-80x30'])
+    .map((name) => `permission-ask-rule-${name}.txt`)
+  /** [pane] with an ask rule's paragraph taken out, and the blank row under it. */
+  const unasked = (pane: string) => {
+    const lines = pane.split('\n'), plain = lines.map((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd())
+    const from = plain.findIndex((line) => /^ (?:\u2502 )?Rule \S/.test(line))
+    let to = from
+    while (plain[to + 1].trim()) to++
+    expect(from).toBeGreaterThan(0)
+    return [...lines.slice(0, from), ...lines.slice(to + 2)].join('\n')
+  }
+  const cardOf = (view: QuestionView | null) => JSON.stringify([view?.question, view?.whole, view?.rows.map((row) => [row.number, row.label, row.onComputer ?? false])])
+
+  it.each(ASKED)('Claude Code: an ask rule\'s paragraph changes nothing of the card: %s', (name) => {
+    const pane = own('claude', name)
+    expect(cardOf(read('claude', pane))).toBe(cardOf(read('claude', unasked(pane))))
+  })
+
+  // Whole where the card was whole without a rule: at 43 a fetch's host goes onto a second row, which isn't.
+  it.each<[string, string]>([
+    ...ASKED.filter((name) => /^permission-ask-rule-(?:user|user-light|project|local|managed)-2/.test(name)).map((name): [string, string] => [name, 'Approve Bash command: touch made.txt']),
+    ...ASKED.filter((name) => /-fetch-/.test(name) && !/43x30/.test(name)).map((name): [string, string] => [name, 'Approve Fetch: https://example.com/']),
+    ...ASKED.filter((name) => /-mcp-/.test(name)).map((name): [string, string] => [name, 'Approve Tool use: mini \u2014 Echo Tool: (MCP)']),
+    ['permission-ask-rule-search-2.1.358-80x30.txt', 'Approve web search: green tea'],
+  ])('Claude Code: a permission an ask rule raises keeps its yes: %s', (name, question) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question, whole: true })
+    expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
+  })
+
+  // One request, one card (#6172): the rule's rows wrap elsewhere at each width, inside its long path too, and the card is
+  // the one without them. Up to 74 columns the box wraps the command itself, which the card can't tell, as without a rule.
+  it('Claude Code: a long rule\'s paragraph at every width from 40 to 120', () => {
+    const sweep = JSON.parse(own('claude', 'permission-sweep-ask-rule-2.1.358-40to120x30.json')) as Record<string, string[]>
+    const whole = new Set<string>()
+    for (const [width, lines] of Object.entries(sweep)) {
+      const pane = lines.join('\n'), view = read('claude', pane)
+      expect(cardOf(view)).toBe(cardOf(read('claude', unasked(pane))))
+      if (Number(width) >= 75) whole.add(cardOf(view))
+    }
+    expect([...whole]).toEqual([cardOf({ question: 'Approve Bash command: touch /srv/garden/tools/and/seeds/for/the/spring/and/summer/beds/list.txt', whole: true,
+      rows: [{ number: '1', label: 'Yes' }, { number: '2', label: 'No' }] } as QuestionView)])
+  })
+
+  const RULE = ' Rule Bash(touch:*) from user settings says to ask.', UPDATE = ' /permissions to update rules'
+  it.each<[string, string, string, string]>([
+    ['a warning over it', 'user-2.1.358-80x30', RULE, ` Dangerous rm operation detected\n${RULE}`],
+    ['a warning under it', 'user-2.1.358-80x30', UPDATE, `${UPDATE}\n Dangerous rm operation detected`],
+    ['a warning begun on its last row', 'user-2.1.358-43x30', ' says to ask.', ' says to ask. Dangerous rm operation'],
+    ['a reason beside it', 'user-2.1.358-80x30', RULE, ` This command requires approval\n${RULE}`],
+    ['a source never captured', 'user-2.1.358-80x30', RULE, RULE.replace('user settings', 'command line arguments')],
+    ['no row to update its rules', 'user-2.1.358-80x30', UPDATE, ''],
+    ['a row to update a managed rule', 'managed-2.1.358-80x30', ' Rule Bash(touch:*) from enterprise managed settings says to ask.',
+      ` Rule Bash(touch:*) from enterprise managed settings says to ask.\n${UPDATE}`],
+    ['a rule holding a question', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch? x')],
+    ['a rule holding a numbered row', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch 1. Yes')],
+    ['a rule holding a line of the dialog', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch Do you want to proceed')],
+    ['a rule holding its own words', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch from user settings says to ask. Rule x')],
+    ['a rule holding a mark of the box', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch \u254c\u254c\u254c')],
+    ['a rule over 256 letters', 'user-2.1.358-120x30', RULE, ` \u2502 Rule Bash(touch ${'a/'.repeat(100)}:*)\n \u2502 ${'b/'.repeat(30)} from user settings says to ask.`],
+    ['its rows behind a gutter and not', 'user-2.1.358-43x30', ' says to ask.', ' \u2502 says to ask.'],
+    ['a blank row inside it', 'user-2.1.358-80x30', UPDATE, `\n${UPDATE}`],
+    ['two of it', 'user-2.1.358-80x30', UPDATE, `${UPDATE}\n${RULE}\n${UPDATE}`],
+    ['a tool\'s row between it and the tool\'s last', 'mcp-2.1.358-80x30', UPDATE, `${UPDATE}\n \u2502 Says more`],
+    ['no blank row over it in a tool\'s tail', 'mcp-2.1.358-80x30', ' Rule mcp__mini__echo from user settings says to ask.', ' \u2502 More words\n Rule mcp__mini__echo from user settings says to ask.'],
+  ])('Claude Code: an ask rule\'s paragraph with %s leaves the card as before', (_, name, from, to) => {
+    const lines = own('claude', `permission-ask-rule-${name}.txt`).split('\n')
+    const at = lines.findIndex((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd() === from)
+    expect(at).toBeGreaterThan(0)
+    const pane = [...lines.slice(0, at), ...(to === '' ? [] : [to]), ...lines.slice(at + 1)].join('\n')
+    const view = read('claude', pane)
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
+  // An edit draws no paragraph: one under its box is no row of Claude Code's.
+  it('Claude Code: an ask rule\'s paragraph under an edit leaves the card as before', () => {
+    const lines = own('claude', 'permission-ask-rule-edit-2.1.358-80x30.txt').split('\n')
+    const at = lines.findIndex((line) => /Do you want to make this edit/.test(line))
+    const view = read('claude', [...lines.slice(0, at), ' Rule Edit from user settings says to ask.', UPDATE, '', ...lines.slice(at)].join('\n'))
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
+  // Claude Code draws no paragraph over an edit or a read the rule raises: their cards are as without it.
+  it.each<[string, string]>([
+    ['permission-ask-rule-edit-2.1.358-80x30.txt', 'Approve Edit file: notes.txt'],
+    ['permission-ask-rule-read-2.1.358-80x30.txt', 'Approve Read file: Read('],
+  ])('Claude Code: %s keeps its yes, with no paragraph', (name, question) => {
+    const view = read('claude', own('claude', name))
+    expect(view?.question.startsWith(question)).toBe(true)
+    expect(view?.whole).toBe(true)
+  })
+
   // The frame and its heading are drawn from the pane's first column, the words a column in: words that read as another
   // dialog's are the command dialog's words.
   it.each<[string, string[]]>([

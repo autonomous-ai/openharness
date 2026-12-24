@@ -454,6 +454,30 @@ and 2.1.357 drew it the same in such a pane. The 2.1.357 read captures above hol
 | permission-read-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | `Read(/tmp/outside/notes.txt)`, its path a link |
 | permission-read-far-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | the long path: over two rows at 43 and 80, a link on each; at 43 its "allow reading from" row over four rows |
 
+## Claude Code 2.1.358: a permission an ask rule raises (#6177)
+
+An `ask` rule in the throwaway home's or project's settings (`Bash(touch:*)`, `WebFetch(domain:example.com)`,
+`mcp__mini__echo` of a stand-in MCP server, `WebSearch`, `Edit`, `Read`), in a Harness pane with a stand-in model. Claude
+Code says which rule asks and from where: `Rule <rule> from <source> says to ask.`, then `/permissions to update rules`.
+The sources are `user settings`, `shared project settings`, `project local settings` and `enterprise managed settings`;
+the managed one has no `/permissions` row. Where the rule's row is long it goes behind a `│ ` gutter, and the
+`/permissions` row never does. It is drawn:
+- under a command's box and a fetch's, between blank rows;
+- at the end of an MCP tool's tail, after a blank row and over its `│ This tool:` row;
+- right under a search's box.
+
+An edit and a read draw none. The rows are the same as without a rule (a command's `1. Yes`, `2. No`).
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-ask-rule-{user,project,local,managed}-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | `touch made.txt`, the rule from each source; at 43 over two rows |
+| permission-ask-rule-user-light-2.1.358-80x30.txt | 80 × 30 | the same in the light theme |
+| permission-ask-rule-fetch-2.1.358-{43x30,80x30,120x30}.txt, permission-ask-rule-fetch-managed-2.1.358-80x30.txt | 43, 80 and 120 × 30 | a fetch of `example.com`; at 43 its host on a second row, not whole without a rule either |
+| permission-ask-rule-mcp-2.1.358-{43x30,80x30,120x30}.txt, permission-ask-rule-mcp-project-2.1.358-80x30.txt | the same | the tool `mini — Echo`: after its description, over `│ This tool:` (none at 120) |
+| permission-ask-rule-search-2.1.358-80x30.txt | 80 × 30 | a search: right under the box |
+| permission-ask-rule-{edit,read}-2.1.358-80x30.txt | 80 × 30 | an edit and a read inside the project: no paragraph |
+| permission-sweep-ask-rule-2.1.358-40to120x30.json | 40 to 120 × 30 | `touch` of a 67-letter path whose exact rule asks: the rule's row behind the gutter, broken inside the path at some widths; up to 74 columns the box wraps the command too. The dialog's lines from its frame to its footer |
+
 ## Claude Code 2.1.357: a folder's "always allow" row full to its wrap (#6166)
 
 `date >> ran.txt` in a project folder of a chosen length, so that its `Yes, and always allow access to … from this

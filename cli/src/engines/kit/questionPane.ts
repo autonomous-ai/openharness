@@ -505,7 +505,10 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
   // Between its box and its question, no row it doesn't draw (an MCP tool's `About the …` and its description, behind
   // a gutter, are its own); and none of its warnings anywhere, over two rows either.
   const name = heading.replace(TEAMMATE_RE, '')
-  const tail = under.slice(0, ask)
+  // An ask rule's paragraph (askRule) is all of a fetch's tail, and the last block of a tool's, over its `This tool` row.
+  const all = under.slice(0, ask)
+  const block = name === 'Fetch' ? (askRule(lines, all) ? all : null) : name === 'Tool use' ? toolRule(lines, all, rules[1]) : null
+  const tail = block ? all.filter((i) => !block.includes(i)) : all
   const own = (i: number, k: number) => name === 'Tool use'
     && (k === 0 ? /^ About the \S/.test(row(i)) || (tail.length === 1 && row(i) === SEARCH_TAIL) : /^ \u2502 /.test(row(i)))
   const plain = tail.every((i, k) => own(i, k))
@@ -678,7 +681,46 @@ function claudeCommand(lines: string[], start: number, raw: string[], engine?: P
   // not, keep the yes; a warning (`Dangerous rm operation …`) or a row the reader doesn't know gives it on the computer.
   const said = engine === 'claude' ? range(rules[1] + 1, start).filter((i) => lines[i].trim()).slice(0, -1) : []
   const plain = said.map((i) => lines[i].trim().replace(/^\u2502 /, '')).join(' ').replace(CLAUDE_ORDINARY_RE, '').trim() === ''
-  return { header, command, whole: !command.endsWith('\u2026') && plain }
+  return { header, command, whole: !command.endsWith('\u2026') && (plain || askRule(lines, said)) }
+}
+
+// Why Claude Code asks when a rule of the person's settings says to (2.1.358, engines/claude/__fixtures__/permission-ask-rule-*):
+// `Rule <rule> from <source> says to ask.`, behind a gutter where it is long, then `/permissions to update rules` but for
+// managed settings, under a command's or a fetch's box and at the end of a tool's tail. The rule is the settings' own
+// text, a project's shared settings may write it: it is read only to tell its end, and a rule holding a question, a
+// numbered row, a mark of a dialog or a line Claude Code draws reads as rows of their own. Nothing of it goes on a card.
+const ASK_RULE_RE = /^Rule (\S.*) from (user settings|shared project settings|project local settings|enterprise managed settings) says to ask\.$/
+const ASK_RULE_UPDATE = ' /permissions to update rules'
+const ASK_RULE_FOREIGN_RE = /[?\u276f\u2500-\u257f\u26a0]|\d+\.\s+(?:Yes|No)\b|says to ask|\/permissions|Do you want|esc to cancel|tab to amend|Dangerous|can't be checked|requires approval|automatically block|cannot be (?:reviewed|shown)/i
+/** At most this many letters of a rule, and rows of its paragraph: a longer one is not read. */
+const ASK_RULE_MOST = 256
+const ASK_RULE_ROWS = 16
+
+/** Whether the rows [at] are an ask rule's paragraph alone, one after another, as Claude Code draws it. */
+function askRule(lines: string[], at: number[]): boolean {
+  if (at.length === 0 || at.length > ASK_RULE_ROWS || at.some((i, k) => k > 0 && i !== at[k - 1] + 1)) return false
+  const rows = at.map((i) => lines[i].trimEnd())
+  const update = rows.at(-1) === ASK_RULE_UPDATE
+  const said = update ? rows.slice(0, -1) : rows
+  const gutter = said.length > 0 && GUTTER_RE.test(said[0])
+  if (said.length === 0 || !said.every((row) => (gutter ? /^ \u2502 \S/ : /^ [^\s\u2502]/).test(row))) return false
+  const rule = ASK_RULE_RE.exec(said.map((row) => row.slice(gutter ? 3 : 1)).join(' '))
+  return rule !== null && update === (rule[2] !== 'enterprise managed settings')
+    && rule[1].replace(/\s/g, '').length <= ASK_RULE_MOST && !ASK_RULE_FOREIGN_RE.test(rule[1])
+}
+
+/** The rows of a tool's tail [tail] (row numbers, its blank rows left out) that are an ask rule's paragraph, or null: its
+ *  last block, after a blank row or the box's closing rule at [closing], with only its `This tool` row after it, a blank
+ *  row between. What comes before it is the server's description, read as before. */
+function toolRule(lines: string[], tail: number[], closing: number): number[] | null {
+  const tool = tail.length > 0 && /^ \u2502 This tool: /.test(lines[tail.at(-1)!]) ? 1 : 0
+  const end = tail.length - 1 - tool
+  if (end < 0 || (tool && (tail[end] + 2 !== tail[end + 1] || lines[tail[end] + 1].trim()))) return null
+  let start = end
+  while (start > 0 && tail[start - 1] === tail[start] - 1) start--
+  const above = tail[start] - 1
+  const block = tail.slice(start, end + 1)
+  return (above === closing || !lines[above].trim()) && askRule(lines, block) ? block : null
 }
 
 /** Why Claude Code asks, under a command's box (2.1.357's binary, the last three as its captures draw them): what in
