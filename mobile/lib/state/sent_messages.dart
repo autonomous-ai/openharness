@@ -7,6 +7,7 @@ import '../measurement/product_measurement.dart' show newProductReceipt;
 import 'sent_message_words.dart';
 
 // Kept in step with the Desktop's (desktop/lib/state/sent_messages.dart), which opens a hidden message box.
+// The phone also keeps what was typed once no box shows it, with its caret: the Desktop does not.
 
 export 'sent_message_words.dart' show Attached;
 
@@ -131,10 +132,14 @@ class _Agent {
 
   final _Key key;
 
-  /// The message box's whole text.
+  /// The message box's whole text. It outlives the field that shows it.
   String box = '';
 
-  /// When something last came back into [box], which then outlives the field that shows it. Null once the box is empty.
+  /// Where the caret stood as the last field on [box] went, moved with the text since. Negative for none: the end.
+  int caret = -1;
+
+  /// When something last came back into [box], which is then never dropped for [SentMessages.maxDrafts]. Null once the
+  /// box is empty.
   DateTime? backAt;
 
   /// What is being sent from the box and still in it, and which of that had come back: the terminal may have to be taken
@@ -209,6 +214,9 @@ class SentMessages extends ChangeNotifier {
   final DateTime Function() _now;
 
   static const maxPerAgent = 20;
+
+  /// How much typed text is kept that no box shows: for how many agents, and how many characters in all.
+  static const maxDrafts = 20, maxDraftCharacters = 200000;
   static const waitShownAfter = Duration(seconds: 2);
 
   /// Longer than the two halves of a double tap or a double press are apart, shorter than it takes to read why.
@@ -380,6 +388,15 @@ class SentMessages extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The computer left the account.
+  void machineGone(String machineId) {
+    _agents.keys
+        .where((key) => key.machineId == machineId)
+        .toList()
+        .forEach(_forget);
+    notifyListeners();
+  }
+
   /// Signed out.
   void clear() {
     _agents.keys.toList().forEach(_forget);
@@ -454,12 +471,49 @@ class SentMessages extends ChangeNotifier {
     if (text.trim().isEmpty || agent.back.length != back) _changed(agent);
   }
 
-  /// No message box shows this agent any more.
-  void closed(String machineId, String agentId) {
+  /// [text] went from the box to another account's agent, whose chat answers for it: no message is kept.
+  void took(String machineId, String agentId, String text) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
-    if (agent == null || agent.backAt != null) return;
-    _setBox(agent, agent.sending?.text ?? '');
+    if (agent == null) return;
+    // What was typed after it since stays.
+    if (sentIn(agent.box, text) case final at?) _splice(agent, 0, at.end, '');
   }
+
+  /// No message box shows this agent any more; its caret stood at [caret].
+  void closed(String machineId, String agentId, int caret) {
+    final key = (machineId: machineId, agentId: agentId);
+    final agent = _agents.remove(key);
+    if (agent == null) return;
+    // Now the one left last.
+    _agents[key] = agent..caret = caret;
+    _dropOldDrafts();
+  }
+
+  /// Keeps [maxDrafts] and [maxDraftCharacters]: the one left longest ago goes first. Not what a box shows, came back or
+  /// is being sent.
+  void _dropOldDrafts() {
+    var drafts = 0, characters = 0;
+    for (final agent in _agents.values.toList().reversed) {
+      final length = agent.box.length;
+      if (length == 0 ||
+          agent.backAt != null ||
+          agent.sending != null ||
+          _shown(agent.key)) {
+        continue;
+      }
+      // One alone too long takes no other with it.
+      final fits = length <= maxDraftCharacters;
+      if (fits) {
+        drafts++;
+        characters += length;
+      }
+      if (!fits || drafts > maxDrafts || characters > maxDraftCharacters) {
+        _setBox(agent, '');
+      }
+    }
+  }
+
+  bool _shown(_Key key) => _boxes.any((box) => box._key == key);
 
   @override
   void dispose() {
@@ -643,8 +697,10 @@ class SentMessages extends ChangeNotifier {
     );
   }
 
-  void _setBox(_Agent agent, String text, [int Function(int at)? caret]) {
+  void _setBox(_Agent agent, String text, [int Function(int at)? moved]) {
+    final caret = moved ?? (int at) => math.min(at, text.length);
     agent.box = text;
+    if (agent.caret >= 0) agent.caret = caret(agent.caret);
     // One the person changed is theirs now.
     final standing = {for (final block in agent.blocks) block.message};
     for (final message in agent.back) {
@@ -656,7 +712,7 @@ class SentMessages extends ChangeNotifier {
     }
     for (final box in _boxes) {
       if (box._key == agent.key) {
-        box._show(text, caret ?? (at) => math.min(at, text.length));
+        box._show(text, caret);
       }
     }
   }
@@ -678,16 +734,18 @@ class SentBox {
     final key = (machineId: machineId, agentId: agentId);
     if (key == _key) return;
     final mounted = _key == null;
-    _leave();
-    _key = key;
+    _turn(key);
     final text = _sent.box(machineId, agentId);
+    final caret = _sent._agents[key]?.caret ?? -1;
     if (mounted && text.isEmpty) {
       // The text the field was made with.
       _onField();
     } else {
       _field.value = TextEditingValue(
         text: text,
-        selection: TextSelection.collapsed(offset: text.length),
+        selection: TextSelection.collapsed(
+          offset: caret < 0 ? text.length : caret,
+        ),
       );
     }
   }
@@ -707,20 +765,23 @@ class SentBox {
     } finally {
       // Not the next one: this one may have gone from the box long ago.
       if (agent.sending == sending) agent.sending = null;
+      // It did not go, and its field may have.
+      _sent._dropOldDrafts();
     }
   }
 
   void dispose() {
     _field.removeListener(_onField);
-    _leave();
+    _turn(null);
     _sent._boxes.remove(this);
   }
 
-  void _leave() {
-    final key = _key;
-    _key = null;
-    if (key == null || _sent._boxes.any((box) => box._key == key)) return;
-    _sent.closed(key.machineId, key.agentId);
+  void _turn(_Key? key) {
+    final left = _key;
+    // First: what the field turns to is not dropped for what it leaves.
+    _key = key;
+    if (left == null || _sent._shown(left)) return;
+    _sent.closed(left.machineId, left.agentId, _field.selection.extentOffset);
   }
 
   void _onField() {

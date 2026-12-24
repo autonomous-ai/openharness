@@ -617,7 +617,7 @@ void main() {
     box.follow('a');
     expect(box.text, 'one\n\nnext');
     box.follow('b');
-    expect(box.text, '');
+    expect(box.text, 'for b');
   });
 
   _run('a box turned away or closed while its send is under way', (app) {
@@ -727,6 +727,41 @@ void main() {
       expect(again.text.substring(0, again.caret), endsWith('and'));
     });
   }
+
+  for (final (typed, left) in [
+    ('', ''),
+    ('\n\nnext', 'next'),
+    ('ems, all of them', 'ship items, all of them'),
+  ]) {
+    _run("sent to another account's agent, \"ship it$typed\" in its box: "
+        '"$left" is left, and no line', (app) {
+      final box = _Box(app)
+        ..type('  ship it$typed')
+        ..caret = 9 + typed.length;
+      app.sent.took('m', 'a', '  ship it');
+      expect(box.text.trim(), left);
+      expect(box.caret, box.text.length);
+      app.after(3000);
+      expect(app.line, isNull);
+      expect(app.sent.returned('m', 'a'), isNull);
+    });
+  }
+
+  _run('a computer that left the account takes what was typed to its agents', (
+    app,
+  ) {
+    for (final machine in ['m', 'n']) {
+      for (final agent in ['a', 'b']) {
+        _Box(app, agent, '', machine)
+          ..type('for $agent')
+          ..close();
+      }
+    }
+    app.sent.machineGone('m');
+    expect(app.sent.box('m', 'a'), '');
+    expect(app.sent.box('m', 'b'), '');
+    expect(app.sent.box('n', 'a'), 'for a');
+  });
 
   _run('a deleted agent and a sign-out let go what was typed', (app) {
     void leave(String agent) => _Box(app, agent)

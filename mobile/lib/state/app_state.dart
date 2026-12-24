@@ -3351,6 +3351,7 @@ class AppNotifier extends ChangeNotifier {
     machineStates.removeWhere((id, _) {
       if (visible.contains(id)) return false;
       _accounts?.machineGone(id);
+      sentMessages.machineGone(id);
       return true;
     });
     for (final machine in machines) {
@@ -3445,8 +3446,17 @@ class AppNotifier extends ChangeNotifier {
         ..terminalImagePasteAvailable = true
         ..terminalPasteFileAvailable = true;
     }
+    final before = _sharedMachines;
     _sharedMachines = List.unmodifiable(shared);
     _syncSharedPanes();
+    // What was typed to an agent no longer shared goes, with a pane on it or none.
+    for (final Machine(:machineId, :shares) in before) {
+      for (final SharedHarness(:agentId) in shares) {
+        if (_sharedGrant(machineId, agentId) == null) {
+          sentMessages.agentGone(machineId, agentId);
+        }
+      }
+    }
   }
 
   /// [cache] written out with this run's machines, and the launch record for the machine the next
@@ -8273,6 +8283,7 @@ class AppNotifier extends ChangeNotifier {
     unawaited(_pool?.closeMachine(machineId));
     machineStates.remove(machineId);
     _accounts?.machineGone(machineId);
+    sentMessages.machineGone(machineId);
     machines.removeWhere((m) => m.machineId == machineId);
     _retuneDeafPoll();
     expandedMachines.remove(machineId);
@@ -11370,6 +11381,9 @@ class AppNotifier extends ChangeNotifier {
       case SharedWindowStatus.ended:
         terminal?.transportLost(window.endedText!);
         _dropSharedChat(pane);
+        if (pane.agentId case final agentId?) {
+          sentMessages.agentGone(pane.machineId, agentId);
+        }
       case SharedWindowStatus.connecting ||
           SharedWindowStatus.ownerAway ||
           SharedWindowStatus.noComputer:
