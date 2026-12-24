@@ -197,6 +197,21 @@ describe('MachineListCache.refresh', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('reads again a list from before the clock was set back, whatever maxAgeMs', async () => {
+    vi.useFakeTimers({ now: 3_600_000 })
+    try {
+      const fetch = vi.fn(ok([row()]))
+      const cache = new MachineListCache(fetch, () => 'z', () => {}, DIR(), () => OWNER)
+      await cache.refresh()
+      vi.setSystemTime(1_000_000)
+      await cache.refresh()
+      expect(fetch).toHaveBeenCalledTimes(2)
+      vi.setSystemTime(500_000)
+      await cache.refresh({ maxAgeMs: 30_000 })
+      expect(fetch).toHaveBeenCalledTimes(3)
+    } finally { vi.useRealTimers() }
+  })
+
   // Final review: a read that began before a rename answers with the old name; asked for after it, read again.
   it('a read that must be fresh does not take one that began before it was asked for', async () => {
     vi.useFakeTimers({ now: 1_000_000 })
