@@ -1749,19 +1749,42 @@ describe('an approval is one asking', () => {
     t.watcher.stopAll()
   })
 
-  it('in doubt it is told once while it is drawn, and as a new one after any break', async () => {
+  // One read can miss a dialog mid-repaint. Its row is still open on every client then, so another id rings a second time.
+  it('in doubt it is told under one id while it is drawn, through a read that misses it too', async () => {
     const t = watching(null)
-    await t.polls(4)
+    await t.polls(3)
     expect(t.ids()).toHaveLength(1)
-    t.state.view = null
-    await t.polls()
+    const [told] = t.ids()
+    for (let break_ = 0; break_ < 2; break_++) {
+      t.state.view = null
+      await t.polls()
+      t.state.view = approval
+      await t.polls(2)
+    }
+    expect(new Set(t.ids())).toEqual(new Set([told]))
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(t.watcher.heldRequestId('session', approval)).toBe(told)
+    t.watcher.stopAll()
+  })
+
+  it.each<[string, (t: ReturnType<typeof watching>) => Promise<void>]>([
+    ['its close was told', async (t) => { t.state.view = null; await t.polls(2) }],
+    ['another was drawn between', async (t) => { t.state.view = another; await t.polls(); t.state.view = null; await t.polls() }],
+    ['it was answered from here', async (t) => { t.watcher.noteAnswered('session', t.ids()[0]) }],
+    ['it was answered from here and a read missed it', async (t) => {
+      t.watcher.noteAnswered('session', t.ids()[0]); t.state.view = null; await t.polls()
+    }],
+    ['a read missed it, and the records tell which asking it is', async (t) => { t.state.view = null; await t.polls(); t.state.asking = SECOND }],
+  ])('in doubt it is a new one, told once, when %s', async (_when, happens) => {
+    const t = watching(null)
+    await t.polls(2)
+    const [told] = t.ids()
+    await happens(t)
+    const before = t.ids().length
     t.state.view = approval
     await t.polls(3)
-    expect(t.ids()).toHaveLength(2)
-    t.watcher.noteAnswered('session', t.ids()[1])
-    await t.polls(3)
-    expect(new Set(t.ids()).size).toBe(t.ids().length)
-    expect(t.ids().length).toBeGreaterThan(2)
+    expect(t.ids()).toHaveLength(before + 1)
+    expect(t.ids().at(-1)).not.toBe(told)
     t.watcher.stopAll()
   })
 
