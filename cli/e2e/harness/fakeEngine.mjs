@@ -91,7 +91,8 @@
 // it puts before the task (`[from …, the harness that started you. …]`), as an agent acts on its task, not on that line.
 // Everything else is echoed as the answer. Codex's `/model` is not a prompt: it opens 0.160's model
 // picker over the `models_cache.json` in its CODEX_HOME, and a choice in it is applied to the turns
-// that follow (see `openModelPicker`).
+// that follow, recorded once the thread has had a turn, and the reasoning screen's Enter saves it to
+// config.toml (see `openModelPicker`).
 //
 // Which release is installed is the config's business, so a test can update an engine in place by
 // rewriting its wrapper: `version` is what it reports and writes, `without` lists the flags and
@@ -177,7 +178,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { accountCommand, accountIn, answerClaudeUsage } from './fakeEngineAccounts.mjs'
 import { claudeLimit, codexLimit } from './fakeEngineLimits.mjs'
-import { definitionOf, keepSubagent, lastRun, runLines, settingsRun } from './fakeEngineModels.mjs'
+import { claudeDisplay, claudeModelId, claudeReplyModel, definitionOf, keepSubagent, lastRun, runLines, settingsRun, skillOf } from './fakeEngineModels.mjs'
 import { codexAtWork, messagesWaiting, STOPPED_LINE, unsentAtStop } from './fakeEngineStop.mjs'
 
 /**
@@ -978,8 +979,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let parent = null
   const claude = (record) => {
     const uuid = randomUUID()
+    // Each reply says the effort its turn ran at, as 2.1.357 writes it (#6038): the session's, or its turn's own.
+    const ran = record.type === 'assistant' && record.message?.model !== '<synthetic>' ? { effort: turnEffort ?? claudeEffort } : {}
+    // And the model its turn ran, which under a mode's setting is not the setting's name.
+    const reply = ran.effort ? { message: { ...record.message, model: claudeReplyModel(record.message.model) } } : {}
     // `entrypoint`: who drives it, `cli` from a terminal (lib/sessionSearch/externals/claude.ts reads it to list a session).
-    write({ parentUuid: parent, isSidechain: false, userType: 'external', entrypoint: 'cli', cwd, sessionId, version, timestamp: now(), uuid, ...record })
+    write({ parentUuid: parent, isSidechain: false, userType: 'external', entrypoint: 'cli', cwd, sessionId, version, timestamp: now(), uuid, ...ran, ...record, ...reply })
     parent = uuid
   }
   const codex = (type, payload) => write({ timestamp: now(), type, payload })
@@ -1000,13 +1005,95 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // The model passed on either engine's command line outranks the fixture default, as in the real CLI.
   // Codex writes its model and effort in each turn's context; Claude writes its model in the transcript.
   const modelAt = args.findIndex((arg) => arg === '-m' || arg === '--model')
-  const before = keepsAccounts && resumed ? lastRun(engine, resumedFile) : {}
+  // Codex 0.172.0 and 0.180.0, on the stubs (#6038): a resume restores the thread's model and effort only when its launch
+  // names none of a model, a provider or an effort (merge_persisted_resume_metadata). Else each is the launch's, else the
+  // home's config.toml: Harness's `-c model_provider=…` alone has it run the home's.
+  const namesSettings = engine === 'codex' && args.some((arg, at) => arg === '-m' || arg === '--model'
+    || ['-c', '--config'].includes(args[at - 1]) && /^(model|model_provider|model_reasoning_effort)\s*=/.test(arg))
+  const before = keepsAccounts && resumed && !namesSettings ? lastRun(engine, resumedFile) : {}
   const settings = keepsAccounts ? settingsRun(engine, ownHome) : {}
   const model = (modelAt >= 0 && args[modelAt + 1]) || before.model || settings.model
-  const effort = (keepsAccounts && effortOf(args)) || before.effort || settings.effort || 'high'
+  // Claude Code 2.1.357, on the stubs (#6038): a start or a resume runs `--effort`, else the level the home saved for the model
+  // it runs, else `medium`, never what the conversation ran last. `--effort ultracode` runs ultracode at `xhigh`, and its next
+  // turn says so (`ultra_effort_enter`).
+  // Below 2.1.203 `ultracode` is no level: from 2.1.160 such a level is warned of and the start runs its default (spec note 6;
+  // the warning's words here are made up).
+  const claudeStart = keepsAccounts ? claudeModelId(model || config.claudeModel || 'claude-opus-5-5') : undefined
+  const asked = keepsAccounts && effortOf(args)
+  const taken = engine === 'claude' && asked === 'ultracode' && !versionAtLeast(version, [2, 1, 203]) ? undefined : asked
+  if (asked && !taken) process.stderr.write(`Warning: --effort ${asked} is not a level of this version; using the default.\n`)
+  const effort = engine === 'claude' && keepsAccounts
+    ? taken || settingsRun(engine, ownHome, claudeStart).effort || 'medium'
+    : (keepsAccounts && effortOf(args)) || before.effort || settings.effort || 'high'
   let current = { model: model || config.codexModel || 'gpt-6', effort }
-  let claudeModel = model || config.claudeModel || 'claude-opus-5-5'
-  let claudeEffort = effort
+  /** What a Codex turn's context calls its effort: `effort` from 0.172.0 (0.172.0 and 0.180.0 write no `reasoning_effort`, in
+   *  every rollout of the #6038 kit), `reasoning_effort` before. */
+  const CODEX_EFFORT_KEY = versionAtLeast(version, [0, 172, 0]) ? 'effort' : 'reasoning_effort'
+  let claudeModel = claudeStart ?? (model || config.claudeModel || 'claude-opus-5-5')
+  let ultracode = engine === 'claude' && effort === 'ultracode'
+  let claudeEffort = ultracode ? 'xhigh' : effort
+  /** The attachment the next turn opens with: ultracode's start, or its end once another `/effort` replaced it. */
+  let ultraNext = ultracode ? 'enter' : null
+  /** The effort of this turn alone, where it is not the session's: an `ultrathink` prompt's, or a skill's. */
+  let turnEffort = null
+  /** `settings.json` in Claude Code's own home, changed by [change] and written whole, its other keys kept. */
+  const saveClaudeSettings = (change) => {
+    const file = join(ownHome, 'settings.json')
+    const next = change(JSON.parse((existsSync(file) && settingsText(file)) || '{}'))
+    mkdirSync(ownHome, { recursive: true })
+    writeFileSync(`${file}.${process.pid}`, `${JSON.stringify(next, null, 2)}\n`)
+    renameSync(`${file}.${process.pid}`, file)
+  }
+  /** The level saved for the model the session runs, [level], or none. */
+  const saveLevel = (level) => saveClaudeSettings((saved) => {
+    const id = claudeModelId(claudeModel), { effortLevel: _, ...rest } = saved.modelSettings?.[id] ?? {}
+    const { [id]: __, ...others } = saved.modelSettings ?? {}
+    const own = level ? { ...rest, effortLevel: level } : rest
+    return { ...saved, modelSettings: { ...others, ...(Object.keys(own).length ? { [id]: own } : {}) } }
+  })
+  /** Another `/effort` ends ultracode: the next turn says so, if one said it began. */
+  const endUltracode = () => {
+    if (ultracode) ultraNext = ultraNext === 'enter' ? null : 'exit'
+    ultracode = false
+  }
+  /**
+   * What 2.1.357 does at `/effort <value>`, and the line it answers with (#6038, the kit's runs on the stubs): a level up to
+   * `xhigh` is saved for the model the session runs, `max` and `ultracode` are this session's alone, `auto` removes the saved
+   * level and runs `medium`, and any other word changes nothing. The lines for `low`, `medium` and `high` were not recorded:
+   * their text after the colon is made up.
+   */
+  const setEffort = (value) => {
+    if (['low', 'medium', 'high', 'xhigh'].includes(value)) {
+      endUltracode()
+      claudeEffort = value
+      saveLevel(value)
+      return `Set effort level to ${value} (saved as your default for new sessions): ${EFFORT_LINES[value]}`
+    }
+    if (value === 'max') {
+      endUltracode()
+      claudeEffort = value
+      return `Set effort level to max (this session only): ${EFFORT_LINES.max}`
+    }
+    if (value === 'ultracode') {
+      ultracode = true
+      ultraNext = 'enter'
+      claudeEffort = 'max'
+      return 'Ultracode on (this session only): dynamic workflows on every task. Effort stays max.'
+    }
+    if (value === 'auto') {
+      endUltracode()
+      claudeEffort = 'medium'
+      saveLevel(null)
+      return 'Effort level set to auto'
+    }
+    return `Unknown option: ${value}. Options: low, medium, high, xhigh, max, auto, ultracode [on|off]`
+  }
+  /** `/model <name>`: the model, saved as the home's `model` as it was typed, and the session's effort kept. */
+  const setModel = (value) => {
+    claudeModel = claudeModelId(value)
+    saveClaudeSettings((saved) => ({ ...saved, model: value }))
+    return `Set model to \`${claudeDisplay(value)}\` and saved as your default for new sessions`
+  }
   // Test-owned file gate, used to stop an engine worker after its command reached the live CLI.
   const modelGate = async command => {
     const log = join(config.root, 'model-control-commands')
@@ -1378,7 +1465,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   }
   process.stdout.write(`\x1b[?2004h${engine === 'claude' ? '✻ Welcome to Claude Code (fake)' : '>_ OpenAI Codex (fake)'}\r\n`)
   const running = keepsAccounts && resumed
-    ? runLines(engine, ownHome, resumedFile, engine === 'claude' ? { model: claudeModel, effort: claudeEffort } : current) : []
+    ? runLines(engine, ownHome, resumedFile, engine === 'claude' ? { model: claudeModel, effort: ultracode ? 'ultracode' : claudeEffort } : current) : []
   process.stdout.write(`${[`session ${sessionId}${resumed ? ' (resumed)' : ''}`, ...running].map((line) => `  ${line}\r\n`).join('')}\r\n`)
   drawComposer()
   // `lazySessionStart` (Codex): the source the next prompt's SessionStart names, until that prompt runs it.
@@ -1883,9 +1970,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   }
   const closePicker = () => { erasePicker(); picker = null; drawComposer() }
   /** Applies a model and effort to the thread, as Codex does once a choice is accepted: the settings
-   *  update its app server answers with `thread_settings_applied` (protocol.rs `ThreadSettingsAppliedEvent`). */
-  const applyChoice = (model, effort) => {
+   *  update its app server answers with `thread_settings_applied` (protocol.rs `ThreadSettingsAppliedEvent`). A thread
+   *  with no turn yet has no rollout to write it in: its first turn runs the choice, and nothing says it before (0.180.0 on
+   *  the stubs, #6038). [saved]: the choice is Codex's default, saved to config.toml for new sessions too. */
+  const applyChoice = (model, effort, saved = false) => {
     current = { model, effort }
+    if (saved) saveCodexDefault(model, effort)
+    if (!existsSync(transcript) || !readFileSync(transcript, 'utf8').includes('"type":"turn_context"')) { closePicker(); return }
     codex('event_msg', {
       type: 'thread_settings_applied',
       thread_id: sessionId,
@@ -1895,6 +1986,20 @@ export async function run(engine, config = {}, { native = false } = {}) {
       },
     })
     closePicker()
+  }
+  /** The reasoning screen's Enter, `enter default`, as 0.180.0 saves it on the stubs (#6038): `model` and
+   *  `model_reasoning_effort` in config.toml, each in its own line's place (else above the first table), the rest kept. */
+  const saveCodexDefault = (model, effort) => {
+    const file = join(codexHome, 'config.toml'), text = existsSync(file) ? readFileSync(file, 'utf8') : ''
+    const tableAt = text.search(/^\[/m), rest = tableAt < 0 ? '' : text.slice(tableAt)
+    let top = tableAt < 0 ? text : text.slice(0, tableAt), missing = ''
+    for (const [key, value] of [['model', model], ['model_reasoning_effort', effort]]) {
+      const line = `${key} = ${JSON.stringify(value)}`, own = new RegExp(`^${key}\\s*=.*$`, 'm')
+      if (own.test(top)) top = top.replace(own, line)
+      else missing += `${line}\n`
+    }
+    writeFileSync(`${file}.${process.pid}`, `${missing}${top}${rest}`)
+    renameSync(`${file}.${process.pid}`, file)
   }
   const view = (id, header, items, selected = items.findIndex((item) => item.current)) =>
     ({ id, header, items, selected: Math.max(0, selected), top: 0 })
@@ -1912,7 +2017,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const describe = (effort) => preset.efforts.find((option) => option.effort === effort)?.description ?? ''
     const items = ordinary.map((effort) => ({
       name: `${effortLabel(effort)}${effort === defaultChoice ? ' (default)' : ''}`, description: describe(effort),
-      current: onModel && effort === highlight, accept: () => applyChoice(preset.model, effort),
+      // Enter is the default where `s` is offered beside it (the footer's `enter default · s session`).
+      current: onModel && effort === highlight, accept: () => applyChoice(preset.model, effort, preset.model !== LUNA_RESERVE_MODEL),
       secondary: preset.model === LUNA_RESERVE_MODEL ? null : () => applyChoice(preset.model, effort),
     }))
     if (advanced.length) {
@@ -2164,7 +2270,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   /** A Codex turn's first records: its start, what it runs and the person's prompt. */
   const codexAsked = (prompt) => {
     codex('event_msg', { type: 'task_started', turn_id: open })
-    codex('turn_context', { turn_id: open, model: current.model, reasoning_effort: current.effort, collaboration_mode: { mode: 'default' } })
+    codex('turn_context', { turn_id: open, model: current.model, [CODEX_EFFORT_KEY]: current.effort, collaboration_mode: { mode: 'default' } })
     codex('event_msg', { type: 'item_completed', turn_id: open, item: { type: 'UserMessage', id: open, content: [{ type: 'text', text: prompt, text_elements: [] }] } })
   }
   /**
@@ -2225,12 +2331,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (engine === 'claude' && /^\/(?:model|effort) \S+$/.test(prompt)) {
       await modelGate(prompt)
       const [, command, value] = /^\/(model|effort) (\S+)$/.exec(prompt)
-      if (command === 'model') claudeModel = value
-      else claudeEffort = value
-      // The same control confirmations used in runtimeProfileController.spec.ts and engineReaders.e2e.ts.
-      // This fake tests the process boundary; it is not real-model acceptance evidence.
-      const output = command === 'model' ? `Set model to ${value}` : `Set effort level to ${value}`
-      claude({ type: 'system', content: output })
+      const output = command === 'model' ? setModel(value) : setEffort(value)
+      // Written as 2.1.357 writes a local command (#6038): a caveat, the command and its output, linked by `parentUuid` and
+      // sharing one `promptId`. This fake tests the process boundary; it is not real-model acceptance evidence.
+      const promptId = randomUUID()
+      claude({ type: 'user', isMeta: true, promptId, message: { role: 'user', content: COMMAND_CAVEAT } })
+      claude({ type: 'user', promptId, message: { role: 'user', content: `<command-name>/${command}</command-name>\n            <command-message>${command}</command-message>\n            <command-args>${value}</command-args>` } })
+      claude({ type: 'user', promptId, message: { role: 'user', content: `<local-command-stdout>${output}</local-command-stdout>` } })
       say(`${output}\r\n`)
       return
     }
@@ -2334,6 +2441,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     turn++
     open = `turn-${turn}`
+    turnEffort = null
     // Codex draws its working line as the turn starts: on screen by the time the test knows of the turn.
     if (engine === 'codex') draw()
     if (config.realStop) appendFileSync(join(config.root, 'read-prompts'), `${JSON.stringify(texts)}\n`)
@@ -2346,7 +2454,22 @@ export async function run(engine, config = {}, { native = false } = {}) {
     }
     if (engine === 'claude') {
       if (/^!lagwrite(?:\s|$)/.test(prompt.replace(START_HEADER, ''))) lagging = []
-      claude({ type: 'user', message: { role: 'user', content: texts.length > 1 ? texts.map((text) => ({ type: 'text', text })) : prompt } })
+      // `/<name>` of a skill in the home: its command and its text, and its turn runs at the effort its frontmatter names.
+      const skillName = /^\/([\w-]+)$/.exec(prompt.replace(START_HEADER, ''))?.[1]
+      const skill = skillName ? skillOf(ownHome, skillName) : null
+      if (skill) {
+        const promptId = randomUUID()
+        claude({ type: 'user', promptId, message: { role: 'user', content: `<command-message>${skillName}</command-message>\n<command-name>/${skillName}</command-name>` } })
+        claude({ type: 'user', isMeta: true, promptId, message: { role: 'user', content: [{ type: 'text', text: `Base directory for this skill: ${skill.dir}\n\n${skill.body}` }] } })
+        if (skill.effort) turnEffort = skill.effort
+      } else claude({ type: 'user', message: { role: 'user', content: texts.length > 1 ? texts.map((text) => ({ type: 'text', text })) : prompt } })
+      // An `ultrathink` prompt runs its own turn at `xhigh`, and leaves the session's level as it was.
+      if (/\bultrathink\b/i.test(prompt)) {
+        claude({ type: 'attachment', attachment: { type: 'ultrathink_effort' } })
+        turnEffort = 'xhigh'
+      }
+      if (ultraNext) claude({ type: 'attachment', attachment: ultraNext === 'enter' ? { type: 'ultra_effort_enter', reminderType: 'full' } : { type: 'ultra_effort_exit' } })
+      ultraNext = null
       claude({ type: 'assistant', message: { id: `msg_${turn}_t`, role: 'assistant', model: claudeModel, content: [{ type: 'thinking', thinking: `considering: ${prompt}` }], stop_reason: null } })
       if (late) {
         await released(join(config.root, 'late-stop.release'))
@@ -2450,7 +2573,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       codex('event_msg', { type: 'item_completed', turn_id: open, item: { type: 'SubAgentActivity', id, kind: 'started', agent_thread_id: thread, agent_path: path } })
       codex('response_item', { type: 'function_call_output', call_id: id, output: JSON.stringify({ task_name: path }) })
       child('event_msg', { type: 'task_started', turn_id: `${thread}-1` })
-      if (keepsAccounts) child('turn_context', { turn_id: `${thread}-1`, model, reasoning_effort: effort, collaboration_mode: { mode: 'default' } })
+      if (keepsAccounts) child('turn_context', { turn_id: `${thread}-1`, model, [CODEX_EFFORT_KEY]: effort, collaboration_mode: { mode: 'default' } })
       child('response_item', { type: 'function_call', call_id: `${thread}-ls`, name: 'exec_command', arguments: JSON.stringify({ cmd: 'ls' }) })
       child('response_item', { type: 'function_call_output', call_id: `${thread}-ls`, output: 'one\ntwo\nthree' })
       child('event_msg', { type: 'task_complete', turn_id: `${thread}-1`, last_agent_message: `${name} found 3 files` })
@@ -2796,7 +2919,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // answered, with the notice written after that turn's Stop. `killed` has the lead stop it with TaskStop, in the
       // turn that started it, once the release is written: no SubagentStop comes, and its notice (`killed`) is handed
       // over after that turn's Stop, once the test writes `<name>.notice`.
-      const { name: names, extra, model: askedModel } = spawnOf(directive[2])
+      const { name: names, extra, model: askedModel, effort: askedEffort } = spawnOf(directive[2])
       const agentOf = () => randomUUID().replaceAll('-', '').slice(0, 17)
       const lead = turn
       const type = extra === 'workflow' ? 'workflow-subagent' : 'general-purpose'
@@ -2811,7 +2934,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
           const definition = definitionOf(ownHome, name)
           keepSubagent(transcript, agentId, [
             { ...asks, type: 'user', uuid: randomUUID(), message: { role: 'user', content: `Count the files for ${name}.` } },
-            { ...asks, type: 'assistant', uuid: randomUUID(), message: { role: 'assistant', model: askedModel ?? definition?.model ?? claudeModel, content: [{ type: 'text', text: 'Counting.' }], stop_reason: 'end_turn' } },
+            { ...asks, type: 'assistant', uuid: randomUUID(), effort: askedEffort ?? definition?.effort ?? claudeEffort, message: { role: 'assistant', model: askedModel ?? definition?.model ?? claudeModel, content: [{ type: 'text', text: 'Counting.' }], stop_reason: 'end_turn' } },
           ], { agentType: definition ? name : 'general-purpose', description, ...(askedModel ? { model: askedModel } : {}) })
         }
         const call = extra === 'workflow' ? { name: 'Workflow', input: { name } }
@@ -3214,6 +3337,24 @@ export async function run(engine, config = {}, { native = false } = {}) {
   if (launchPrompt) queue = queue.then(() => handle(launchPrompt))
   process.on('SIGTERM', () => process.exit(0))
   setInterval(() => {}, 60_000)
+}
+
+/** Whether [version] (`a.b.c`) is [least] or later. */
+const versionAtLeast = (version, least) => {
+  const parts = version.split('.').map(Number)
+  const at = least.findIndex((part, i) => (parts[i] ?? 0) !== part)
+  return at < 0 || (parts[at] ?? 0) > least[at]
+}
+
+/** What Claude Code 2.1.357 writes before a local command's own records. */
+const COMMAND_CAVEAT = '<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, and its output goes straight to the user. It\'s recorded here as context for later messages.</local-command-caveat>'
+/** What `/effort` says of each level after its colon: `xhigh` and `max` as 2.1.357 said them, the others made up. */
+const EFFORT_LINES = {
+  low: 'Quick answers with light reasoning',
+  medium: 'Balanced reasoning for everyday tasks',
+  high: 'Thorough reasoning for complex tasks',
+  xhigh: 'Deeper reasoning than high, just below maximum (on supported models)',
+  max: 'Maximum capability with deepest reasoning. May use excessive tokens resulting in long response times or overthinking. Use sparingly for the hardest tasks.',
 }
 
 /** The line `harness new` puts before an agent's task (agentClient/commands.ts `startHeader`). */
