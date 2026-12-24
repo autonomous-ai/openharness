@@ -614,7 +614,7 @@ describe('Watcher, a file named another way (#6088)', () => {
       await watcher.pollSession('s1')
       expect(lines).toEqual(['one'])
       await appendFile(tailedAs, 'two\n')
-      const hold = await watcher.hold('s1', named)
+      const hold = await watcher.hold('s1', named, HOLD_TIMEOUT_MS, { looked: false })
       expect(hold?.offset).toBe(4)
       expect(watcher.tails('s1', named)).toBe(true)
       hold!.release(hold!.offset)
@@ -686,8 +686,9 @@ describe('Watcher, a file named another way (#6088)', () => {
     const log = quiet()
     try {
       const { tailedAs, named, watcher } = await spelled(linked, ctx)
+      /** An attach's hold: each attach its own look. */
       const held = async (path: string) => {
-        const hold = await watcher.hold('s1', path)
+        const hold = await watcher.hold('s1', path, HOLD_TIMEOUT_MS, { looked: false })
         expect(hold).not.toBeNull()
         hold!.release()
       }
@@ -704,6 +705,21 @@ describe('Watcher, a file named another way (#6088)', () => {
         expect(watcher.tails('s1', named)).toBe(true)
         expect(looks).toHaveBeenCalledTimes(2)
         expect(said(log, '[watcher] ').map(([line]) => line)).toEqual(['[watcher] tail codex s1 @0', '[watcher] codex s1 named another way · took over its tail'])
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore() }
+  })
+
+  // The Codex resume repair holds the tail while it renames the rollout, by the path it located (core/engines/resumeRepairs.ts):
+  // that spelling is no row's, and what the tail tells keeps naming the file as its session's last attach did.
+  it("holds for a hold that is not an attach's the file named another way, and names nothing for it", async (ctx) => {
+    const log = quiet()
+    try {
+      const { tailedAs, named, watcher } = await spelled(linked, ctx)
+      try {
+        const hold = await watcher.hold('s1', named, HOLD_TIMEOUT_MS)
+        expect(hold?.offset).toBe(0)
+        hold!.release()
+        expect([watcher.tails('s1', named), watcher.tails('s1', tailedAs)]).toEqual([false, true])
       } finally { await watcher.stop() }
     } finally { log.mockRestore() }
   })

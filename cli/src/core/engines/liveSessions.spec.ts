@@ -362,7 +362,7 @@ describe('a transcript named another way (#6088)', () => {
     await t.attach()
     const named = await linked(t.file)
     looks.mockClear()
-    const hold = await t.live.hold(t.session.sessionId, named)
+    const hold = await t.live.hold(t.session.sessionId, named, HOLD_TIMEOUT_MS, { looked: false })
     expect(hold?.offset).toBe(Buffer.byteLength(prompt('one') + done))
     expect(t.live.tails(t.session.sessionId, named)).toBe(true)
     await appendFile(t.file, prompt('two') + done)
@@ -370,11 +370,22 @@ describe('a transcript named another way (#6088)', () => {
     await t.live.pollSession(t.session.sessionId)
     expect(turnsStarted(t)).toEqual(['two'])
     // Proved once: a hold and a follow by that spelling look no more.
-    ;(await t.live.hold(t.session.sessionId, named))!.release()
+    ;(await t.live.hold(t.session.sessionId, named, HOLD_TIMEOUT_MS, { looked: false }))!.release()
     await t.live.follow(t.bind(named))
     // One look: each spelling's real path, once.
     expect(looks).toHaveBeenCalledTimes(2)
     expect(t.log.mock.calls.filter(([line]) => String(line).includes('named another way'))).toEqual([['[engine] session named another way · took over its tail']])
+  })
+
+  // The Codex resume repair's hold (core/engines/resumeRepairs.ts) names no row's spelling.
+  it("holds for a hold that is not an attach's the file named another way, and names nothing for it", async () => {
+    const t = await setup(prompt('one'))
+    await t.attach()
+    const named = await linked(t.file)
+    const hold = await t.live.hold(t.session.sessionId, named, HOLD_TIMEOUT_MS)
+    expect(hold?.offset).toBe(Buffer.byteLength(prompt('one')))
+    hold!.release()
+    expect([t.live.tails(t.session.sessionId, named), t.live.tails(t.session.sessionId, t.file)]).toEqual([false, true])
   })
 
   it('keeps the tail and its holds when it is followed under another spelling', async () => {
