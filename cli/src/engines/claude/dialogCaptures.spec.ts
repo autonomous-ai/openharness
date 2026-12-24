@@ -278,6 +278,7 @@ describe('whose permission it is', () => {
     ['a plan taller than its pane, its question under a frame of its own', shared('permission-claude-plan.txt').slice(shared('permission-claude-plan.txt').lastIndexOf('\n────') + 1)],
     // Claude Code draws a command's rows behind a gutter: a rule among them is none of the dialog's.
     ['its command\'s rows drawing a rule of their own', ` │ ${'─'.repeat(90)}\n │ Bash command\n${own('permission-rows-cut-2.1.357-100x12.txt').replace(/^\n+/, '')}`],
+    ['cut by its pane, an earlier dialog of the lead\'s above it', `${ORDINARY.trimEnd()}\n${own('permission-rows-cut-2.1.357-100x12.txt')}`],
   ])('with its heading off the pane it says no place: %s', (_how, capture) => {
     expect(placeOf(capture)).toBeNull()
   })
