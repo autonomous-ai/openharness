@@ -2,11 +2,11 @@
 const CALL_ID_MAX = 128
 
 /**
- * Which asking an approval drawn now is, by the engine's own records (facets/live.ts `asking`): its turn, and the last
- * call settled in it. An answer, yes or no, settles its call before the engine asks again, so the same words asked again
+ * Which asking an approval or a question drawn now is, by the engine's own records (facets/live.ts `asking`): its turn,
+ * and the last call settled in it. An answer, yes or no, settles its call before the engine asks again, so the same words asked again
  * are another asking, while a reader started again, which reads the turn from its start, says the same.
  *
- * Not told where the records do not say, and an approval then counts as a new one (lib/questionController.ts):
+ * Not told where the records do not say, and it then counts as a new one (lib/questionController.ts):
  * - before a turn's start is read, or when its opening record says no time;
  * - past a record that is cut, or a call or result with no id: it may be the one that settled;
  * - while two calls are open, or one that can ask more than once: an answer settles nothing before the next is asked;

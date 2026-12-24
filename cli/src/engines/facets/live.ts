@@ -11,8 +11,8 @@ export interface LiveTurn {
   /** When the engine wrote the record that opened this turn (its own timestamp), epoch ms: a Stop hook it ran
    *  before then is about an earlier turn (kit/stopHook.ts). Absent when the record or the engine does not say. */
   readonly openedAt?: number
-  /** Which asking an approval drawn now is, the same in a reader started again (kit/turnAsking.ts). Absent when the
-   *  engine's records do not tell. */
+  /** Which asking an approval or a question drawn now is, the same in a reader started again (kit/turnAsking.ts).
+   *  Absent when the engine's records do not tell. */
   readonly asking?: string
 }
 

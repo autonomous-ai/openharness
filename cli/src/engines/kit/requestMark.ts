@@ -22,7 +22,7 @@ function keyOfComputer(): Buffer {
 const mark = (key: Buffer, words: string): string => createHmac('sha256', key).update(words).digest('hex').slice(0, 8)
 
 /** A mark that tells one request from another and says nothing of its [words]: keyed, and the same in every process of this
- *  computer. It stays on this computer: on a frame only an approval's id does, whose words say which asking it is too
+ *  computer. It stays on this computer: on a frame only the id made with it does, whose words say which asking it is too
  *  (lib/questionController.ts questionRequestId). */
 export const requestMark = (words: string): string => mark(keyOfComputer(), words)
 
