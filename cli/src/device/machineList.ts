@@ -52,12 +52,18 @@ export function machineListCachePath(dataDir = env.ADAPTER_DATA_DIR): string {
   return join(dataDir, 'machines.json')
 }
 
-function stateOf(status: string): FleetMachine['state'] {
+function stateOf(status: unknown): FleetMachine['state'] {
   // `toOwner.status` is resolved live for computer-backed machines (`applyRemoteStatus`), so it is a real
   // presence signal for exactly the machines where presence is a question.
   if (status === 'running') return 'ready'
   if (status === 'stopped' || status === 'offline') return 'offline'
   return 'unknown'
+}
+
+/** The rows of a `GET /api/machines` body, null when it has none. */
+function rowsOf(body: Record<string, unknown>): OwnerMachine[] | null {
+  const raw = body?.machines ?? (body?.data as Record<string, unknown> | undefined)?.machines
+  return Array.isArray(raw) ? raw as OwnerMachine[] : null
 }
 
 export { withStaleMarker } from '../lib/machineListReply.js'
@@ -228,10 +234,11 @@ export class MachineListCache {
    * (a real read that came back wrong) or simply not its business.
    */
   adopt(body: Record<string, unknown>): boolean {
-    const rows = this.rowsOf(body)
+    const rows = rowsOf(body)
     if (!rows) return false
 
-    this.machines = rows
+    const mine = this.localComputerId()
+    this.machines = rows.map((r) => this.toListed(r, mine)).filter((m) => m.machineId)
     this.source = 'backend'
     this.lastBody = body
     this.bodyOwner = this.owner()
@@ -242,17 +249,10 @@ export class MachineListCache {
     return true
   }
 
-  private rowsOf(body: Record<string, unknown>): ListedMachine[] | null {
-    const raw = (body?.machines ?? (body?.data as Record<string, unknown> | undefined)?.machines) as unknown
-    if (!Array.isArray(raw)) return null
-    const mine = this.localComputerId()
-    return raw.map((r) => this.toListed(r as OwnerMachine, mine)).filter((m) => m.machineId)
-  }
-
   /** Whether the last list read shows [machineId] offline. Its owner is not checked, unlike in `lastResponse`: nothing
    *  of it is shown, it only decides on one more read, for a machine this session's own lane has just named. */
   private readOffline(machineId: string): boolean {
-    return !!this.lastBody && !!this.rowsOf(this.lastBody)?.some((m) => m.machineId === machineId && m.state === 'offline')
+    return !!this.lastBody && !!rowsOf(this.lastBody)?.some((r) => r.machineId === machineId && stateOf(r.status) === 'offline')
   }
 
   private toListed(r: OwnerMachine, mine: string): ListedMachine {
@@ -264,7 +264,7 @@ export class MachineListCache {
     return {
       machineId,
       name,
-      state: stateOf(typeof r.status === 'string' ? r.status : ''),
+      state: stateOf(r.status),
       authMode,
       // Derived, never declared — the same rule the desktop app follows.
       local: sameComputer(typeof r.computerId === 'string' ? r.computerId : '', mine),
