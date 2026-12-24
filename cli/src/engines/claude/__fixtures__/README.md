@@ -442,6 +442,15 @@ its name: from 74 letters at 80 columns, 54 at 60 and 37 at 43. The rows of 30 a
 | permission-access-near-2.1.357-80x30.txt | 80 × 30 | the folder alone on its row, one cell short of the wrap |
 | permission-sweep-2.1.357-40to120x30.json | 40 to 120 × 30 | the plain card (`/tmp/htmux-…/projects/real`, the auto-mode row) at every width, the dialog's lines from its frame to its footer; 2.1.358 drew the same |
 
+## Claude Code 2.1.357: a question that wraps (#6166)
+
+A question with boxes to tick, 91 letters long, at three widths: Claude Code draws it behind a `│ ` gutter on each of
+its lines, under the blank row under its `Ask · Fruits` line. A question of one line has no gutter.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| ask-wrapped-2.1.357-{80x30,60x30,43x30}.txt, ask-wrapped-light-2.1.357-60x30.txt | 80, 60, 43 × 30 | the question over two or three gutter rows, its three options and `Type something else` |
+
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
 ## A narrow pane (#6110)
