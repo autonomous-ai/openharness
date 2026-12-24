@@ -669,6 +669,33 @@ void main() {
     expect(_Box(app, 'b').text, '');
   });
 
+  for (final usedGoesLast in [true, false]) {
+    _run('of the boxes that show one agent, the caret is that of the one typed '
+        'in, which goes ${usedGoesLast ? 'last' : 'first'}', (app) {
+      // A pager of two agents wraps: each is on more than one of its pages.
+      final other = _Box(app);
+      final used = _Box(app)
+        ..type('half a thought')
+        ..caret = 6;
+      final next = _Box(app);
+      expect(next.caret, 6);
+      used
+        ..type('ish')
+        ..caret = 2;
+      for (final box in [
+        if (!usedGoesLast) used,
+        other,
+        next,
+        if (usedGoesLast) used,
+      ]) {
+        box.close();
+      }
+      final again = _Box(app);
+      expect(again.text, 'half aish thought');
+      expect(again.caret, 2);
+    });
+  }
+
   _run("another agent's box, or another computer's, never shows it", (app) {
     _Box(app)
       ..type('half a thought')
