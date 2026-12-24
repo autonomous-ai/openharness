@@ -566,3 +566,98 @@ describe('under a command\'s box Claude Code speaks, never the model', () => {
     expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
   })
 })
+
+// Each rule that keeps a card from offering its yes, on the screen it stands for: where nothing drawn shows it, the pane
+// is made up in the engine's own layout.
+describe('a dialog that isn\'t drawn as its engine draws it keeps its yes on the computer', () => {
+  it('Claude Code: a command drawn from the pane\'s edge, not behind its space, is not whole', () => {
+    const pane = claude({ command: ['touch REAL'] }).replace('\n touch REAL\n', '\ntouch REAL\n')
+    expect(pane).toContain('\ntouch REAL\n')
+    expect(read('claude', pane)?.whole).toBe(false)
+    expect(onlyNo(read('claude', pane))).toBe(true)
+  })
+
+  it('Claude Code: a command dialog whose heading row is blank is a command\'s, not whole', () => {
+    const view = read('claude', claude({ command: ['touch REAL'], heading: '' }))
+    expect(view).toMatchObject({ question: 'Not the whole command: Approve Bash command: touch REAL', whole: false })
+    expect(onlyNo(view)).toBe(true)
+  })
+
+  it('Claude Code: a one-row command under blank rows, its frame and first rule out of the pane, is its tail, not whole', () => {
+    const lines = claude({ command: ['touch REAL'] }).split('\n')
+    const view = read('claude', ['', '', ...lines.slice(lines.findIndex((line) => line.startsWith('\u254c')) + 1)].join('\n'))
+    expect(view).toMatchObject({ command: 'touch REAL', whole: false })
+    expect(onlyNo(view)).toBe(true)
+  })
+
+  it('Claude Code: a command not whole whose last row declines in words it doesn\'t know offers nothing from afar', () => {
+    const view = read('claude', claude({ command: ['touch REAL'], rows: ['Yes', 'Deny'],
+      proceed: [' Something else to know', ' Do you want to proceed?'] }))
+    expect(view?.whole).toBe(false)
+    expect(free(view)).toEqual([])
+  })
+
+  it.each<[string, string, string, string]>([
+    ['a fetch that names no address', 'permission-fetch-2.1.357-100x30.txt', ' url: https://example.invalid/page', ' address: https://example.invalid/page'],
+    ['a fetch whose address no browser reads', 'permission-fetch-2.1.357-100x30.txt', ' url: https://example.invalid/page', ' url: https://[example.invalid/page'],
+    ['a read whose box holds no call', 'permission-read-2.1.357-100x30.txt', ' Read(/srv/outside/notes.txt)', ' Cat(/srv/outside/notes.txt)'],
+  ])('Claude Code: %s is not whole', (_, name, from, to) => {
+    const view = read('claude', swap('claude', name, from, to))
+    expect(view?.whole).toBe(false)
+    expect(onlyNo(view)).toBe(true)
+  })
+
+  it.each<[string, string]>([
+    ['edits that name no destination', '  Files: /work/release.txt'],
+    ['edits whose destination is empty', '  Destination:'],
+    ['edits whose destination goes on out of its column', '  Destination: /work/rel\n   ease.txt'],
+  ])('Codex: %s are not whole', (_, to) => {
+    const view = read('codex', swap('codex', 'approval-patch-0.180.0-80x24.txt', '  Destination: /work/release.txt', to))
+    expect(view).toMatchObject({ whole: false })
+    expect(onlyNo(view)).toBe(true)
+  })
+
+  it('Codex: empty edits are carded by `…`', () => {
+    expect(read('codex', swap('codex', 'approval-patch-0.180.0-80x24.txt', '  Destination: /work/release.txt', '  Destination:'))?.command).toBe('\u2026')
+  })
+})
+
+// Codex's always-allow row names the start of the command it allows, its words as a shell reads them.
+describe('the start Codex\'s always row names is read as a shell reads it', () => {
+  const always = (command: string, start: string) => read('codex', codex({ command: [command], rows: ['Yes, proceed (y)',
+    `Yes, and don't ask again for commands that start with \`${start}\` (p)`, 'No, and tell Codex what to do differently (esc)'] }))
+  it.each<[string, string, string]>([
+    ['an escaped space', 'grep a\\ b notes.txt', 'grep a\\ b'],
+    ['a backslash at its end', 'ls \\', 'ls \\'],
+    ['a space after its last word', 'ls -la', 'ls '],
+  ])('%s: the command it names keeps its yes', (_, command, start) => {
+    const view = always(command, start)
+    expect(view).toMatchObject({ command, whole: true })
+    expect(free(view)).toHaveLength(3)
+  })
+  it.each<[string, string, string]>([
+    ['a quote left open', "echo 'a", "echo 'a"],
+    ['two spaces between its words, which cut its row', 'ls  -la', 'ls  -la'],
+    ['words the command doesn\'t begin with', 'grep a b notes.txt', 'grep a\\ b'],
+  ])('%s: not whole', (_, command, start) => {
+    const view = always(command, start)
+    expect(view?.whole).toBe(false)
+    expect(onlyNo(view)).toBe(true)
+  })
+})
+
+describe('a plan to approve', () => {
+  const plan = () => readFileSync(new URL('../lib/__fixtures__/permission-claude-plan.txt', import.meta.url), 'utf8')
+  it('Claude Code: words hanging under its first row that aren\'t that row\'s give that row on the computer, the others free', () => {
+    const lines = plan().split('\n'), at = lines.findIndex((line) => /1\. .*Yes, and use auto mode/.test(line))
+    expect(at).toBeGreaterThan(0)
+    const view = read('claude', [...lines.slice(0, at + 1), '      and something else', ...lines.slice(at + 1)].join('\n'))
+    expect(view?.rows.map((row) => row.onComputer ?? false)).toEqual([true, false, false])
+  })
+  it('Claude Code: one whose plan scrolled out of the pane is marked from its question\'s own frame', () => {
+    const lines = plan().split('\n')
+    const view = read('claude', lines.slice(lines.findIndex((line) => line.startsWith('\u2500')) + 1).join('\n'))
+    expect(view?.rows.map((row) => row.label)).toEqual(['Yes, and use auto mode', 'Yes, manually approve edits', 'Tell Claude what to change'])
+    expect(view?.mark).toBeTruthy()
+  })
+})
