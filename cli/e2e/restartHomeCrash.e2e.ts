@@ -19,6 +19,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } fr
 import { heldPaneFormat } from '../src/lib/nativePaneHold.js'
 import { LocalClient } from './harness/client.js'
 import { CLI_ROOT, fakeEngineShim, IsolatedDaemon, until, type DaemonOptions } from './harness/daemon.js'
+import { linkHome } from './harness/movedHomes.js'
 import { atVersion, withFault } from './harness/release.js'
 import { TmuxGate } from './harness/tmuxGate.js'
 
@@ -110,11 +111,12 @@ describe('a restart into another home whose core stops in between', () => {
     const gate = TmuxGate.install(d)
     const home = join(d.env.HOME!, `${engine}-b`), folder = engine === 'claude' ? 'projects' : 'sessions'
     mkdirSync(home, { mode: 0o700 })
-    writeFileSync(join(d.dataDir, `${engine}-profiles.json`), JSON.stringify([home]), { mode: 0o600 })
     const cwd = join(d.projectsDir, `moving-${engine}`)
     mkdirSync(cwd)
     await d.start()
     const client = await connect(d)
+    // Linked once the daemon is up, as a person does it: a start takes a folder of theirs with no agent on it off the list (#5896).
+    await linkHome(client, engine, home)
     const created = await client.request('agent_create', { engine, cwd, bypassPermission: true }, 90_000)
     expect(created.error, JSON.stringify(created)).toBeUndefined()
     const agentId = created.agent.id as string
@@ -155,6 +157,13 @@ describe('a restart into another home whose core stops in between', () => {
     const master = m.d.child!
     await m.d.kill()
     IsolatedDaemon.killGroup(master)
+  }
+
+  /** Home `b` on the list, once the start since [from] is done with it: it took the folder off, or left it there for the
+   *  harness whose record still named it (#5896). A restart into a home off the list is refused before its receipt is read. */
+  const linkedAgain = async (m: Moving, from: number): Promise<void> => {
+    await until('the start to be done with the folder', () => /folder of the person's · (off|still on) the list/.test(m.d.log().slice(from)), 30_000, 50)
+    await linkHome(await connect(m.d), m.engine, m.b.home)
   }
 
   /** As the record left it: nothing of the new engine, or of which home it is in, has been written since. */
@@ -336,7 +345,9 @@ describe('a restart into another home whose core stops in between', () => {
     await m.d.tmux.run('send-keys', '-t', m.pane, 'Enter')
     const row = await until('the hook to settle the row', () => { const now = savedRow(m); return now.launch?.home ? null : now }, 30_000, 20)
     expect(realpathSync(row.transcriptPath)).toBe(realpathSync(m.a.file))
+    const from = m.d.log().length
     await m.d.start()
+    await linkedAgain(m, from)
     await goesOn(m, 'a', { launches: 1, pane: m.pane })
   })
 
@@ -352,7 +363,9 @@ describe('a restart into another home whose core stops in between', () => {
     await killDaemon(m)
     await m.d.tmux.run('kill-server')
     install(m)
+    const from = m.d.log().length
     await m.d.start()
+    await linkedAgain(m, from)
     await opensWhereItWas(m, 2)
   })
 
@@ -465,7 +478,9 @@ describe('a restart into another home whose core stops in between', () => {
       await ask(m)
       await m.gate.held()
       pendingOnDisk(m)
+      const from = m.d.log().length
       await handOver(m)
+      await linkedAgain(m, from)
       await typedOnce(m, 'a')
       await goesOn(m, 'a', { launches: 1, pane: m.pane, receipt: { state: 'failed', failure: { code: 'AGENT_CHANGED' } } })
     })
