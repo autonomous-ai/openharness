@@ -1,7 +1,7 @@
 import { activity } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { locateQuestionPane, parseRow } from '../kit/questionPane.js'
+import { askBar, locateQuestionPane, parseRow } from '../kit/questionPane.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
@@ -29,6 +29,7 @@ export function questionPane(capture: string): PaneView {
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
   if (walked) return view
   const masked = maskPaneView(view, capture, questionTab(capture, found.at))
+  if (masked?.kind === 'review') return unansweredTab(capture, found.at) ? { ...masked, unanswered: true } : masked
   return masked?.kind === 'question' && masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
 }
 
@@ -36,6 +37,18 @@ export function questionPane(capture: string): PaneView {
 // on it the footer asks for Enter (2.1.339 on, __fixtures__/ticks-*): the answer is sent there (#6158).
 const SUBMIT_ROW_RE = /^\s*[❯›>]\s+Submit\s*$/
 const CONFIRM_FOOTER_RE = /\benter to confirm\b/i // `Enter to confirm` on 2.1.339
+
+/** Whether the tab bar over the review at [at] draws a question unanswered: no ` ✔` on its tab from 2.1.339 (askBar), a `☐`
+ *  until 2.1.337 (__fixtures__/gap-*). A header's own `☐` only keeps the form from going in. */
+function unansweredTab(capture: string, at: number): boolean {
+  const bar = askBar(capture.split('\n'), at)
+  if (bar) return bar.answered.includes(false)
+  const lines = stripAnsi(capture).split('\n')
+  for (let i = Math.min(at, lines.length - 1); i >= 0 && !ruled(lines[i]); i--) {
+    if (/^\s*←.*→\s*$/.test(lines[i])) return lines[i].includes('☐')
+  }
+  return false
+}
 
 /** Whether the cursor stands on that Submit row: the row right over the dialog's footer at [at]. */
 function onSubmitRow(capture: string, at: number): boolean {
