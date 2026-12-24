@@ -5081,8 +5081,10 @@ export class CableSession {
     // Nobody could close it: it would stay on the dial for good.
     if (!agentId || !id) return
     this.questionInbox.set(agentId, id, dialForm(agentId, id, questions, this.questionLong))
-    // During a greeting too: the core asks its open questions again while the dial greets, after its marking ran.
-    if (this.greetedMac !== null) this.toldBefore(agentId, id)
+    // During a greeting too: the core asks its open questions again while the dial greets, after its marking ran. Not one
+    // this dial was told since it greeted: telling its row as rung again would drop what NeedsDial keeps of it, and a row
+    // the person set aside would come back opening by itself.
+    if (this.greetedMac !== null && !this.questionInbox.told(agentId, id)) this.toldBefore(agentId, id)
     this.liveTurns.set(agentId, 'question')
     // The dial beeps at each ask, and the devices and the core ask again what a dial should hold as it arrives or they
     // reconnect: it goes by giveQuestion's rule, rung once and never again after the dial was told it, and during a
