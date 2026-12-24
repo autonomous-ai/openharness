@@ -23,9 +23,13 @@ import { removeRegistryAgent } from '../../testing/registryFixtures.js'
 import { createDiscoveryHandlers } from './discovery.js'
 import { createAgentRestarter, type RestartDeps } from './restart.js'
 import { createAgentRetargeter, type RetargetDeps } from './retarget.js'
+import { createPaneSwap } from './swap.js'
+import { setAgentSignaller } from '../../lib/processSignals.js'
 
-vi.mock('../../lib/paneEngineProcess.js', async original => ({ ...await original<object>(), resolvePaneEngineProcess: vi.fn() }))
-vi.mock('../../lib/deleteAgentFallback.js', async original => ({ ...await original<object>(), checkPidRuntime: async () => ({ state: 'gone', reason: 'fixture' }) }))
+vi.mock('../../lib/paneEngineProcess.js', async original => ({ ...await original<object>(), resolvePaneEngineProcess: vi.fn(),
+  lookupPaneEngineProcess: async () => unreadable ? { ok: false, unknown: true, reason: 'fixture' } : running ? { ok: true, identity: running } : { ok: false, unknown: false, reason: 'fixture' } }))
+vi.mock('../../lib/deleteAgentFallback.js', async original => ({ ...await original<object>(),
+  checkPidRuntime: async ({ processIdentity }: RegisteredSession) => ({ state: running && processIdentity?.pid === running.pid ? 'alive' : 'gone', reason: 'fixture' }) }))
 vi.mock('../../lib/launchOverrides.js', async original => ({ ...await original<object>(), validateLaunchOverrides: async () => ({ ok: true }) }))
 
 const pane = { backend: 'tmux' as const, paneId: '%35' }
@@ -34,6 +38,8 @@ const process = (engine: string, pid: number): ProcessIdentity => ({ pid, startM
 /** What tmux and the process table show of the pane. */
 let running: ProcessIdentity | null
 let engineExit: number | null
+/** Neither tmux nor the process table answers. */
+let unreadable: boolean
 let directory: string
 let store: StoppedAgentStore
 let row: RegisteredSession
@@ -44,7 +50,7 @@ const send = vi.fn()
 const backend = {
   name: 'tmux', instanceId: 'tmux:default',
   holdOpen: async () => ({ state: 'succeeded' }), respawn: async () => ({ state: 'succeeded' }), releaseHold: async () => {},
-  paneState: async () => ({ dead: false, exitStatus: null, command: 'zsh', engineExit }),
+  paneState: vi.fn(async () => unreadable ? 'unknown' : { dead: false, exitStatus: null, command: 'zsh', engineExit }),
   validate: async () => ({ state: 'alive' }),
 } as unknown as TerminalBackend
 
@@ -85,6 +91,7 @@ beforeEach(() => {
   store = new StoppedAgentStore(join(directory, 'stopped'))
   reconcilers = []
   engineExit = null
+  unreadable = false
   vi.mocked(resolvePaneEngineProcess).mockImplementation(async () => running)
 })
 afterEach(async () => {
@@ -177,6 +184,36 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       onlyAgent()
     })
 
+    // The first look ran out. Whatever is in the pane by the second press, one engine is left in the conversation.
+    it.each(['nothing yet', 'its engine, not seen yet', 'what cannot be read'] as const)('takes a second press after its look ran out, over %s', async over => {
+      const reconciler = discovery(engine), done: string[] = [], third = process(engine, 8003)
+      expect(await operation(kind, reconciler, swap(() => {}, async () => null), () => true)).toMatchObject({ ok: false })
+      if (over === 'its engine, not seen yet') running = next
+      unreadable = over === 'what cannot be read'
+      setAgentSignaller((pid, signal) => { done.push(`${signal} ${pid}`); if (running?.pid === pid) running = null })
+      try {
+        const { terminate } = createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {}, keepAbandonedConversation: () => {},
+          stopNative: async () => {}, askRunning: async () => null }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
+        const reply = await operation(kind, reconciler, () => ({ ...swap(() => { done.push('respawn'); running = third }, async () => running)(), terminate }), () => true)
+        expect(done).toEqual(over === 'what cannot be read' ? [] : [...(over === 'nothing yet' ? [] : ['SIGTERM 8002']), 'respawn'])
+        expect(reply).toMatchObject(over === 'what cannot be read' ? { ok: false } : { ok: true })
+      } finally { setAgentSignaller(null) }
+      unreadable = false
+      running = third
+      await passes(reconciler)
+      onlyAgent()
+    })
+
+    it('ends as before when its respawn never reached the pane', async () => {
+      const reconciler = discovery(engine)
+      const reply = await operation(kind, reconciler, () => ({ ...swap(() => {}, async () => null)(), respawn: async () => ({ ok: false, untouched: true }) }), () => true)
+      expect(reply).toMatchObject({ ok: false })
+      expect(registry.byAgent(row.agentId)!.processIdentity).toEqual(old)
+      await passes(reconciler)
+      expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1' })
+      expect(registry.byAgent(row.agentId)).toBeUndefined()
+    })
+
     it('ends as a stopped harness, its conversation kept, when its engine starts and exits', async () => {
       const reconciler = discovery(engine)
       const reply = await operation(kind, reconciler, swap(() => { engineExit = 1 }, async () => null), () => true)
@@ -199,6 +236,42 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     await passes(reconciler)
     expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1' })
     expect(registry.byAgent(row.agentId)).toBeUndefined()
+  })
+
+  it('is kept while its pane does not answer, with one read in two passes and no line', async () => {
+    const reconciler = discovery(engine)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    unreadable = true
+    vi.mocked(backend.paneState).mockClear(); vi.mocked(console.log).mockClear(); vi.mocked(console.warn).mockClear()
+    for (let n = 0; n < 10; n++) await reconciler.trigger()
+    expect(registry.byAgent(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1', processIdentity: null })
+    expect(backend.paneState).toHaveBeenCalledTimes(5)
+    expect(vi.mocked(console.log).mock.calls.concat(vi.mocked(console.warn).mock.calls)).toEqual([])
+  })
+
+  it('reads the pane of no agent that names its process, running or just ended', async () => {
+    const reconciler = discovery(engine)
+    vi.mocked(backend.paneState).mockClear()
+    for (let n = 0; n < 10; n++) await reconciler.trigger()
+    onlyAgent()
+    running = null
+    await passes(reconciler)
+    expect(store.get(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1' })
+    expect(backend.paneState).not.toHaveBeenCalled()
+  })
+
+  // A reboot takes every row's process, and a new server gives its pane ids to others.
+  it('is no wait for a row a reboot left: its pane is another\'s now', async () => {
+    registry.clearProcessIdentity(row.agentId); registry.setActive(row.agentId, false)
+    running = null
+    const reconciler = discovery(engine)
+    for (const kind of ['restart', 'retarget'] as const) {
+      expect(await operation(kind, reconciler, swap(() => { throw new Error('nothing may be started') }, async () => null), () => true)).toEqual({ ok: false, error: 'NO_ACTIVE_PROCESS' })
+    }
+    const retainStopped = vi.fn(async () => ({ state: 'not-published' as const }))
+    await restoreAgents({ registry, livePane: async () => true, liveProcess: async () => running, retainStopped,
+      paneState: () => backend.paneState(pane), log: () => {} } as unknown as RestoreAgentsDeps)
+    expect(retainStopped).toHaveBeenCalledOnce()
   })
 
   // These name no process from the start: their engine is found by the pane, whoever sees it first.

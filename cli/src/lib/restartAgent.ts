@@ -107,7 +107,7 @@ export interface RestartAgentDeps {
   /** Validate + SIGTERM/SIGKILL the saved process. Same contract as `terminateDeletedAgent`. */
   terminate: (checkAfterMs?: number) => Promise<TerminateOutcome>
   /** `tmux respawn-pane -k` (or the pty host's `respawn`, the same in place) with a fully-built argv. */
-  respawn: (argv: string[]) => Promise<{ ok: boolean; reason?: string }>
+  respawn: (argv: string[]) => Promise<{ ok: boolean; reason?: string; /** Refused before it reached the pane. */ untouched?: boolean }>
   /** Why `respawn` would be refused here (a tmux too old for what the relaunch needs), asked before
    *  anything is stopped; null when it would try. Left out, never refused. */
   respawnRefusal?: () => Promise<string | null>
@@ -145,6 +145,11 @@ export interface RestartAgentDeps {
  *  the engine in another one: hostMove/moveAgent.ts). `not-ours` and `failed` are NOT here on purpose: never
  *  respawn over a target the kill sequence could not confirm. */
 export const KILL_CONFIRMED: ReadonlySet<TerminateOutcome> = new Set(['gone', 'terminated', 'killed'])
+
+/** A restart or a retarget started [row]'s engine and did not see it come up (core/agents/restart.ts `namingNone`): it may
+ *  still, in the row's pane, and is this agent's. A row a reboot left with no process is not active. */
+export const awaitsEngine = (row: Pick<RegisteredSession, 'active' | 'processIdentity' | 'launch'>): boolean =>
+  row.active && !row.processIdentity && (row.launch?.state ?? 'ready') === 'ready'
 
 /**
  * [session.continueInFork]: the conversation goes on in a fork of it (`codex fork <id>`) instead of being resumed — the

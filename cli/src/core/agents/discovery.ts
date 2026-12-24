@@ -24,6 +24,7 @@ import { errorKind, sid } from '../../lib/log.js'
 import { matchesLaunchReceipt, type registry, type RegisteredSession, type RegistryAuthority, type LaunchPublication } from '../../lib/registry.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { awaitsEngine } from '../../lib/restartAgent.js'
 import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import type { SessionInputController } from '../../lib/sessionInput.js'
 import { OPENCLAW_STARTING_MS } from '../../lib/agentFrame.js'
@@ -403,9 +404,8 @@ export function createDiscoveryHandlers({
     const backend = terminals.backendFor(runtime)
     const current = () => operationCurrent?.(selected.agentId) !== false
       && terminals.backendFor(runtime) === backend && matchesLaunchReceipt(registry.byAgent(selected.agentId), selected)
-    // No process: a restart or a retarget started its engine again and did not see it come up (restart.ts). Until the pane
-    // says it exited, it may still be starting, and it is this agent's (#6146).
-    if (!agent.processIdentity && agent.launch?.state !== 'failed') {
+    // Until the pane says its engine exited (#6146). A person's Restart or Stop ends the wait for one that never comes.
+    if (awaitsEngine(agent)) {
       const pane = await backend?.paneState(runtime)
       if (pane === 'unknown' || (pane && pane !== 'gone' && !pane.dead && pane.engineExit == null)) return
     }

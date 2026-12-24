@@ -17,7 +17,7 @@ import type { ProcessIdentity, RegisteredSession } from '../../lib/registry.js'
 import { AgentRestartCoordinator, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
-import { ENGINE_SETTLE_MS, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { ENGINE_SETTLE_MS, lookupPaneEngineProcess, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { bypassPermissionActive } from '../../lib/processTable.js'
 import { sameProcessIdentity } from '../../lib/terminalRuntime.js'
 import { signalAgentProcess } from '../../lib/processSignals.js'
@@ -149,6 +149,13 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         // Release that conversation before stopping its terminal client.
         await stopNative(stopped, ownsOriginal)
         if (!ownsOriginal()) return 'not-ours'
+        // The row names none after a restart that did not see its engine (restart.ts `namingNone`): it can be up since.
+        if (!stopped.processIdentity) {
+          const found = await lookupPaneEngineProcess(backend, runtime, session.engine)
+          if (!ownsOriginal()) return 'not-ours'
+          if (!found.ok) return found.unknown ? 'failed' : 'gone'
+          stopped.processIdentity = found.identity
+        }
         return terminateDeletedAgent(stopped, {
           checkRuntime: checkPidRuntime,
           kill: (pid, signal) => { signalAgentProcess(pid, signal); into?.signalled() },
@@ -175,7 +182,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         })
         return result.state === 'succeeded'
           ? { ok: true }
-          : { ok: false, reason: 'reason' in result ? result.reason : 'tmux respawn-pane did not complete' }
+          : { ok: false, ...(result.state === 'failed' ? { untouched: true } : {}), reason: 'reason' in result ? result.reason : 'tmux respawn-pane did not complete' }
       },
       waitForProcess: async () => {
         // Mirrors onCreateAgent's own discovery budget/backoff shape for the same reason: the engine's

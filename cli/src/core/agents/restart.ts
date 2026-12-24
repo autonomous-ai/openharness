@@ -14,7 +14,7 @@ import { heldFirstLaunch, matchesLaunchReceipt, REGISTRY_HOLDS, type LaunchPubli
   type RegisteredSession } from '../../lib/registry.js'
 import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
-import { bypassPermissionFor, restartAgent } from '../../lib/restartAgent.js'
+import { awaitsEngine, bypassPermissionFor, restartAgent, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { restartTargetOf, type RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
@@ -70,6 +70,21 @@ export interface RelaunchCommitDeps {
   registry: Pick<typeof registry, 'confirmLaunch' | 'byAgent'>
   announceSession: (session: RegisteredSession) => void
   refreshGridAssignment: (session: RegisteredSession) => void
+}
+
+/**
+ * A swap's [respawn], the row naming no process from it on. The one it names is confirmed stopped by then, and a row that
+ * names none has the next engine in its pane for its own, however the swap ends: on the dead one's name, that engine took
+ * the pane as a new agent (#6146). A respawn that never reached the pane leaves the row as it was. [moved]: the caller's
+ * receipt of the row is to be taken again.
+ */
+export const namingNone = (rows: Pick<typeof registry, 'byAgent' | 'clearProcessIdentity' | 'updateProcessIdentity'>, agentId: string,
+  respawn: RestartAgentDeps['respawn'], owned: () => boolean, moved: () => void): RestartAgentDeps['respawn'] => async (argv) => {
+  const stopped = rows.byAgent(agentId)?.processIdentity
+  rows.clearProcessIdentity(agentId); moved()
+  const result = await respawn(argv)
+  if (result.untouched && stopped && owned()) { rows.updateProcessIdentity(agentId, stopped); moved() }
+  return result
 }
 
 /**
@@ -269,7 +284,9 @@ export function createAgentRestarter({
         releaseRoute()
       }
     }
-    if (!session.processIdentity) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    // With none seen since the last restart, this one looks in the pane itself before it starts another (swap.ts
+    // `terminate`). A move to another home needs an engine that reads as idle.
+    if (!session.processIdentity && (ask || !awaitsEngine(session))) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
     if (ask) return homeRestart.run(session, place, ask, operation)
     // Launched in the home its conversation is in, which a Claude Code started by hand has no word of in its row (#5751).
     // Nothing is done on it before the inspection below, which asks whether this restart is still current.
@@ -315,9 +332,8 @@ export function createAgentRestarter({
         { engine, sessionId: session.sessionId, ...(session.resumeOnly ? { resumeOnly: true as const } : {}) },
         restartPermission.bypassPermission === true,
         { ...swap, isCurrent: dispatchCurrent, isOwned: current,
-          // The engine the row names is confirmed stopped. Naming none from here on, the row has the next one in its pane
-          // for its own, however this restart ends: on the dead one's name, that engine took the pane as a new agent (#6146).
-          respawn: (argv) => { registry.clearProcessIdentity(target.agentId); target.processIdentity = null; return swap.respawn(argv) } },
+          respawn: namingNone(registry, target.agentId, swap.respawn, current,
+            () => { target.processIdentity = registry.byAgent(target.agentId)?.processIdentity ?? null }) },
       )
 
       if (!current()) return changed
@@ -335,7 +351,7 @@ export function createAgentRestarter({
         return { ok: true, session: row, resumed: true }
       }
       // Held and not started again above, no engine is on its way: discovery retires the row by the one that ended.
-      if (!outcome.ok && outcome.held) registry.updateProcessIdentity(session.agentId, stopped!)
+      if (!outcome.ok && outcome.held && stopped) registry.updateProcessIdentity(session.agentId, stopped)
       // A refused relaunch (Windows: a batch-file engine cmd.exe would misread) stopped nothing: its own code.
       if (!outcome.ok) return { ok: false, error: outcome.error ?? 'RESTART_FAILED', detail: outcome.detail }
 
