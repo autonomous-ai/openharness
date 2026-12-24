@@ -1431,6 +1431,43 @@ describe('a cut Claude Code dialog and its hook question', () => {
   // The person scrolled: row 2 is in view now, the rows' numbers unchanged.
   const SCROLLED: QuestionView = { ...CUT, rows: [option('2', 'eu-west-1'), ...CUT.rows] }
 
+  // #6166: a dialog drawn in part (its last line) that more than one open hook question fits, the same end and choices
+  // in other words, is joined to none: it is told as cut, to answer on the computer. One that fits joins as before.
+  describe('a part that two hook questions fit', () => {
+    const LAST: QuestionView = { ...WHOLE, question: 'should the deploy use?' }
+    const ZONE = 'Which zone should the deploy use?'
+    const TWO = [HOOK[0], { question: ZONE, options: HOOK[0].options }]
+    const watchingDialogs = (view: QuestionView) => {
+      const onQuestion = vi.fn(), onDialog = vi.fn()
+      const w = new QuestionWatcher({ getSession: () => session(), capture: async () => 'pane', hasDevice: () => true,
+        readPane: async () => ({ question: view, dialog: null }), onQuestion, onDialog, asking: () => ASKING })
+      ;(w as unknown as { watch: (id: string) => boolean }).watch('s1')
+      return { w, onQuestion, onDialog }
+    }
+
+    it.each([['its last line', LAST], ['nothing of its words', CUT]])('drawn with %s: told as cut, joined to neither', async (_, view) => {
+      const log = quiet()
+      const { w, onQuestion, onDialog } = watchingDialogs(view)
+      w.noteHookQuestions('s1', TWO)
+      for (let i = 0; i < 3; i++) await tick(w)
+      expect(onQuestion).not.toHaveBeenCalled()
+      expect(onDialog.mock.calls.map(([, , dialog]) => dialog)).toEqual(['cut'])
+      expect(lines(log)).toContain('[question] s1 cut dialog not announced · more than one hook question matches')
+      w.stopAll()
+    })
+
+    it('one fitting: joined with its words, as before', async () => {
+      quiet()
+      const { w, onQuestion, onDialog } = watchingDialogs(LAST)
+      w.noteHookQuestions('s1', [HOOK[0], { question: ZONE, options: ['a', 'b', 'c', 'd'] }])
+      for (let i = 0; i < 3; i++) await tick(w)
+      expect(onDialog).not.toHaveBeenCalled()
+      expect(onQuestion).toHaveBeenCalledOnce()
+      expect(onQuestion.mock.calls[0][2]).toMatchObject([{ q: REGION }])
+      w.stopAll()
+    })
+  })
+
   it('announces a cut Claude Code dialog whole, with its hook question\'s words, once', async () => {
     const log = quiet()
     const { w, onQuestion } = watching([CUT])
