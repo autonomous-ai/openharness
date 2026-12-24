@@ -5,25 +5,29 @@ import { claudeBoxBottom } from '../kit/pane.js'
 const FOOTER = /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/
 /** What it says still runs, a part of that row. */
 const RUNNING = /^(\d{1,2}) (?:shells?|monitors?)$/
-/** A row it starts at the screen's edge, and the one it ends a turn with while sub-agents are at work. */
-const SAID = /^[⏺●✢✳✶✻✽·*] /u
-const AGENTS_AT_WORK = /^\S Waiting for \d+ background agents? to finish$/
+/** Its hint in that row while a turn is at work, also cut at the pane's edge. */
+const INTERRUPT = /^esc(?: to?(?: i[a-z]*)?)? ?…?$/
+/** A row at the screen's edge with its spinner's glyph: a turn or sub-agents at work (`✻ Waiting for 1 background agent to
+ *  finish`), or how its last turn ended. An answer's rows start with `●`, or two columns in. */
+const SPINNER = /^[✢✳✶✻✽·*] /u
+/** The one that says a turn is over: `✻ Brewed for 1m 9s · done 8:41 AM`. */
+const DONE = /^\S \p{L}+ for \d+[dhms](?: \d+[dhms])*(?: ·|$)/u
 
 /**
  * How many commands Claude Code's footer says run on after its turn (`⏵⏵ auto mode on · 1 shell · 1 monitor · ↓ to manage`,
- * 2.1.357), read on Windows, where the process table can't tell (#6127). 0 while a turn or a sub-agent is at work, looked
- * for here in the last rows drawn above the box: 2.1.357 draws its box at the pane's bottom, and the blank rows between it
- * and a short conversation are more than the reading's `busy` looks past.
+ * 2.1.357), read on Windows, where the process table can't tell (#6127). 0 while a turn or a sub-agent is at work, by the
+ * last spinner's row over the box, whatever it says: only a row known to end a turn is none. Not by [activity], which
+ * misses a name with a path in it and a row that wraps, and takes an answer's list for a spinner.
  */
 export function backgroundCommands(capture: string): number {
   const { lines } = screenLines(capture)
   const bottom = claudeBoxBottom(lines)
   if (bottom < 0) return 0
-  const above = lines.slice(0, bottom).filter((line) => line !== '')
-  if (activity(above.join('\n')) || AGENTS_AT_WORK.test(above.findLast((line) => SAID.test(line)) ?? '')) return 0
+  const last = lines.slice(0, bottom).findLast((line) => SPINNER.test(line))
+  if (last !== undefined && !DONE.test(last)) return 0
   // The last such row: a status line of the person's is drawn over it.
   const parts = lines.slice(bottom + 1).findLast((line) => FOOTER.test(line))?.trim().split(' · ') ?? []
-  return parts.includes('esc to interrupt') ? 0 : parts.reduce((sum, part) => sum + Number(RUNNING.exec(part)?.[1] ?? 0), 0)
+  return parts.some((part) => INTERRUPT.test(part)) ? 0 : parts.reduce((sum, part) => sum + Number(RUNNING.exec(part)?.[1] ?? 0), 0)
 }
 
 /** Native live indicator, read only from the current footer. */
