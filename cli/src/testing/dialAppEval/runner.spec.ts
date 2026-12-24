@@ -262,6 +262,15 @@ it('a step that throws still stops the driver, keeps the wrong sends seen so far
     app: 'claude', dim: 'D1', heldOut: false, score: 0, timed: false, evidence: ['step 1 (tap) threw: boom'] })
 })
 
+it('a test skipped as its driver started is no run: the driver stopped, then the skip goes on to the test', async () => {
+  // As vitest's `context.skip` throws it, from the driver's fake dial (e2e/harness/fakeDial.ts).
+  const skip = Object.assign(new Error('test is skipped; abort execution'), { code: 'VITEST_PENDING' })
+  const driver = new Scripted()
+  driver.start = async () => { throw skip }
+  await expect(runScenario(driver, scenario([write]), 'darwin')).rejects.toBe(skip)
+  expect(driver.calls).toEqual(['stop'])
+})
+
 it('a stop that throws fails the run too, and a run that throws nothing has no error', async () => {
   const stuck = await runScenario(new Scripted({ onStop: () => { throw new Error('stuck') } }), scenario([write]), 'darwin')
   expect(stuck.error).toBe('stop threw: stuck')

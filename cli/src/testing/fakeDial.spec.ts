@@ -1,11 +1,20 @@
+import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { getCurrentTest } from 'vitest/suite'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import { echoesCodeMoves } from '../cable/cableSession.js'
 import { shouldOffer } from '../cable/fwPush.js'
+
+const screen = vi.hoisted(() => ({ isOurs: true }))
+vi.mock('../cable/usbConsoleUser.js', () => ({ isUsbConsoleUser: () => screen.isOurs }))
+vi.mock('node:child_process', async (original) => {
+  const real = await original<typeof import('node:child_process')>()
+  return { ...real, spawn: vi.fn(real.spawn) }
+})
 
 const { FakeDial } = await import('../../e2e/harness/fakeDial.js' as string) as {
   FakeDial: {
@@ -20,7 +29,33 @@ const { FakeDial } = await import('../../e2e/harness/fakeDial.js' as string) as 
 
 const roundFw = readFileSync(join(process.cwd(), '../devices/harness-device/firmware/version.txt'), 'utf8').trim()
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => {
+  screen.isOurs = true
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+// The daemon leaves a dial on USB to the user at the screen (usbConsoleUser.ts), so a test that plugged one in under
+// another user waited a minute for it and failed.
+const ANOTHERS = "this computer's screen belongs to another user, and the daemon leaves a dial to them"
+it("skips the test it is called from, saying why and starting nothing, when the screen is another user's", async () => {
+  screen.isOurs = false
+  const skipped = new Error('skipped')
+  const skip = vi.spyOn(getCurrentTest()!.context, 'skip').mockImplementation(() => { throw skipped })
+  vi.mocked(spawn).mockClear()
+  await expect(FakeDial.open()).rejects.toBe(skipped)
+  expect(skip).toHaveBeenCalledExactlyOnceWith(ANOTHERS)
+  expect(spawn).not.toHaveBeenCalled()
+})
+
+let outsideTest: unknown
+beforeAll(async () => {
+  screen.isOurs = false
+  outsideTest = await FakeDial.open().catch((error: unknown) => error)
+  screen.isOurs = true
+})
+it("throws the same reason in a hook, which has no test to skip", () => {
+  expect(outsideTest).toEqual(new Error(ANOTHERS))
+})
 
 // The fake stands in for a round dial on today's firmware: one that greets as older firmware would turn the daemon's
 // echo guard on for every e2e run and the dial eval, a path no current dial takes.
