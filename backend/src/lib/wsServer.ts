@@ -10,7 +10,7 @@
  * Every server is registered so shutdown can drain them (`drainAllSockets`) — `noServer` sockets are
  * invisible to `http.Server#close`, which is why the old shutdown just let `process.exit` cut them.
  */
-import { WebSocketServer } from 'ws'
+import { WebSocket, WebSocketServer } from 'ws'
 import type { IncomingMessage } from 'http'
 import type { Socket } from 'net'
 
@@ -19,6 +19,20 @@ import type { Socket } from 'net'
 // held for the connection's lifetime or a fixed timeout.
 export const RELEASE_UPGRADE_SLOT = Symbol('releaseUpgradeSlot')
 export type SlotSocket = Socket & { [RELEASE_UPGRADE_SLOT]?: () => void }
+
+/** First in every 'upgrade' handler: the socket has an error listener for its whole life. Node destroys an errored socket
+ *  and still emits 'close', which is what frees whatever the socket held. */
+export function keepErrorListener(socket: { on(event: 'error', listener: () => void): unknown }): void {
+  socket.on('error', () => { /* 'close' follows */ })
+}
+
+/** Every WebSocket accepted here: the same from its construction. `ws` closes it itself, with the error's close code. */
+class AcceptedWebSocket extends WebSocket {
+  constructor(...args: any[]) { // the server's own call, passed on as it is
+    super(...args as ConstructorParameters<typeof WebSocket>)
+    keepErrorListener(this)
+  }
+}
 
 export const WS_LIMITS = {
   /** Terminal envelopes are capped at 512 KiB (terminalRelay); chat/RPC frames are far smaller. */
@@ -49,6 +63,7 @@ export interface CreateWssOptions {
 export function createWss(maxPayload: number, opts: CreateWssOptions = {}): WebSocketServer {
   const wss = new WebSocketServer({
     noServer: true,
+    WebSocket: AcceptedWebSocket,
     maxPayload,
     perMessageDeflate: false,
     ...(opts.echoFirstProtocol
