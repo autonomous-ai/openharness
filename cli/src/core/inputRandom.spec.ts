@@ -6,9 +6,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MoveGate } from '../lib/hostMove/gate.js'
-import type { RegisteredSession } from '../lib/registry.js'
+import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
 import { ANSWER_WITHIN_MS } from '../lib/sessionInput.js'
-import { terminalActionNotStarted, terminalEnterWithheld, TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { terminalActionNotStarted, terminalActionPossiblyExecuted, terminalEnterWithheld, TERMINAL_LEASE_REFUSED, type SubmitOptions, type TerminalActionResult } from '../lib/terminalTypes.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { createInput, type InputDeps } from './input.js'
 
@@ -29,23 +29,28 @@ function numbers(seed: number): () => number {
   }
 }
 
-/** One order of events, from its seed: what broke in it, and the order itself. [old]: the person's app gives its messages no id. */
-async function order(engine: Engine, seed: number, old = false): Promise<{ wrong: string[]; trace: string[]; errors: number }> {
+/** The real clock's, for an order whose own never comes to its end. */
+const realTimeout = setTimeout, stopTimeout = clearTimeout
+
+/** One order of events, from its seed: what broke in it, each event written to [trace]. [old]: the person's app gives its messages
+ *  no id. */
+async function order(engine: Engine, seed: number, trace: string[], old = false): Promise<{ wrong: string[]; errors: number }> {
   const next = numbers(seed), chance = (of: number) => next() < of, upTo = (ms: number) => Math.floor(next() * ms)
-  const trace: string[] = [], wrong: string[] = [], began = Date.now()
+  const wrong: string[] = [], began = Date.now()
   const note = (event: string): void => { trace.push(`${Date.now() - began} ${event}`) }
   const later = (ms: number): Promise<void> => ms ? new Promise((done) => { setTimeout(done, ms) }) : Promise.resolve()
-  let slow = 0, answered = false, errors = 0
+  let slow = 0, checks = 0, stopping = false, answered = false, errors = 0
   /** The pane: what its box holds, and what the engine was given of it. */
-  const pane = { box: '', dialog: false, readable: true, lease: true, working: false, queue: [] as string[], took: [] as string[], pasted: [] as string[] }
+  const pane = { box: '', dialog: false, readable: true, lease: true, working: false, queue: [] as string[], took: [] as string[], pasted: [] as string[], processes: [] as number[] }
   let row: RegisteredSession | undefined = { agentId: 'a1', engine, sessionId: 's1', processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [], active: true } as unknown as RegisteredSession
+  const process = (): number | undefined => row?.processIdentity?.pid
   const touched = (what: string): void => { note(what); if (answered) wrong.push(`after the answer: ${what}`) }
   const turn = (text: string): void => {
     pane.working = true
-    const startsIn = upTo(400), lasts = startsIn + 1 + upTo(20_000)
-    setTimeout(() => { if (row && pane.working) { note(`turn ${text}`); inputs.input.setTurnOpen('a1', true); inputs.input.onTurnStarted('a1', text); inputs.deviceInput.onTurnStarted('a1', text) } }, startsIn)
+    const its = process(), startsIn = upTo(400), lasts = startsIn + 1 + upTo(20_000)
+    setTimeout(() => { if (row && pane.working && process() === its) { note(`turn ${text}`); inputs.input.setTurnOpen('a1', true); inputs.input.onTurnStarted('a1', text); inputs.deviceInput.onTurnStarted('a1', text) } }, startsIn)
     setTimeout(() => {
-      if (!pane.working) return
+      if (!pane.working || process() !== its) return
       pane.working = false
       note('turn over')
       if (row) { inputs.input.setTurnOpen('a1', false); inputs.input.onTurnEnded('a1'); inputs.deviceInput.onTurnEnded('a1') }
@@ -63,23 +68,44 @@ async function order(engine: Engine, seed: number, old = false): Promise<{ wrong
     else turn(box)
   }
   const submitTerminalAction = async (_id: string, text: string, options?: SubmitOptions): Promise<TerminalActionResult> => {
+    const its = process()
     await later(slow)
     if (!pane.lease) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    // Asked once more after the pane is checked, as terminals/control.ts and its coordinator do.
     if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+    await later(checks)
+    if (process() !== its) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+    options?.at?.('pasting')
     touched(`paste ${text}`)
     pane.pasted.push(text)
     pane.box += text
+    if (its) pane.processes.push(its)
+    options?.at?.('pasted')
     await later(slow)
     const why = await options?.beforeEnter?.()
     if (why) return terminalEnterWithheld(why)
     if (options?.allowed?.() === false) return terminalEnterWithheld('terminal control revoked')
+    options?.at?.('entering')
+    if (process() !== its) return terminalActionPossiblyExecuted('its pane is another\'s')
     touched(`enter ${pane.box}`)
     press()
+    // Its answer comes late: a stop before it knows only that the Enter went in.
+    await later(checks)
     return ok
   }
   const gate = new MoveGate()
   const outcomes = new Map<string, string[]>(), ends = new Map<string, string[]>()
-  const add = (to: Map<string, string[]>, id: string, what: string): void => { to.set(id, [...to.get(id) ?? [], what]); note(`${id} told ${what}`) }
+  const holds = (words: string, text: string): boolean => new RegExp(`${text}(?!\\d)`).test(words)
+  const add = (to: Map<string, string[]>, id: string, what: string): void => {
+    to.set(id, [...to.get(id) ?? [], what])
+    note(`${id} told ${what}`)
+    if (!stopping) return
+    // A stop knows how far each got.
+    const text = people.get(id) ?? `words of ${id}`, pressed = pane.took.some((words) => holds(words, text))
+    if (what === (people.has(id) ? 'unknown' : 'dispatch_ambiguous') && !pressed && holds(pane.box, text)) wrong.push(`${text}: ${what}, its Enter never pressed`)
+    if (what === 'in_prompt' && pressed) wrong.push(`${text}: in_prompt, its Enter pressed`)
+  }
   const task = { text: null as string | null, typed: false }
   const inputs = createInput({
     resolve: (id: string) => id === 'a1' || id === 's1' ? row : undefined, byAgent: () => row, agentIdFor: (id: string) => id,
@@ -100,11 +126,13 @@ async function order(engine: Engine, seed: number, old = false): Promise<{ wrong
       captureTerminal: async () => { await later(slow); return pane.readable ? JSON.stringify(pane) : null },
       submitTerminalAction,
       keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean) => {
+        const its = process()
         await later(slow)
-        if (!pane.lease || allowed?.() === false) return terminalActionNotStarted('lease')
+        if (!pane.lease || process() !== its || allowed?.() === false) return terminalActionNotStarted('lease')
         touched(`key ${key}`)
         if (key === 'Enter') press()
         else if (!pane.dialog) { pane.working = false; pane.box = '' }
+        await later(checks)
         return ok
       },
       pinTerminalControl: () => () => {},
@@ -123,7 +151,7 @@ async function order(engine: Engine, seed: number, old = false): Promise<{ wrong
     openTurn: async () => [], emit: () => {}, moveGate: gate,
     firstTask: { untype: async (_id: string, text: string) => { await later(slow); note('task back on its row'); if (task.text !== text || !task.typed) return false; task.typed = false; return true },
       retype: async () => { task.typed = true; return task.text }, taken: async () => { task.text = null; return true } },
-    markWordsInBox: (_id: string, mark: never) => { if (row) { if (mark) row.wordsInBox = mark; else delete row.wordsInBox } },
+    markWordsInBox: (_id: string, mark: WordsInBox | null) => { if (mark && !pane.processes.includes(mark.process.pid)) wrong.push(`marked process ${mark.process.pid}, nothing typed there`); if (row) { if (mark) row.wordsInBox = mark; else delete row.wordsInBox } },
   } as unknown as InputDeps)
 
   const people = new Map<string, string>(), team: string[] = [], dial: string[] = []
@@ -155,8 +183,12 @@ async function order(engine: Engine, seed: number, old = false): Promise<{ wrong
       [1, () => { pane.lease = !pane.lease; note(`lease ${pane.lease}`) }]] as Array<[number, () => void]>,
     [1, () => { pane.readable = !pane.readable; note(`readable ${pane.readable}`) }],
     [3, () => { slow = chance(0.5) ? 0 : upTo(1_500); note(`slow ${slow}`) }],
+    // Longer than a stop waits: a check of the pane, or a key's answer, that hangs.
+    [2, () => { checks = chance(0.5) ? 0 : upTo(6_000); note(`checks ${checks}`) }],
     [1, () => { if (gate.holding('a1')) { note('moved'); void gate.release('a1') } else { note('moves'); gate.hold('a1') } }],
-    [1, () => { if (closed) return; closed = true; if (chance(0.7)) row = undefined; note(row ? 'handed over again' : 'closed'); inputs.input.forget('a1'); inputs.deviceInput.forget('a1') }],
+    [1, () => { if (closed) return; closed = true; const then = next(); note(then < 0.5 ? 'closed' : then < 0.75 ? 'handed over again' : 'a new process'); inputs.input.forget('a1'); inputs.deviceInput.forget('a1')
+      // Its pane goes too, and what its box held.
+      if (then < 0.5) { row = undefined; pane.box = '' } else if (then >= 0.75) { row = { ...row!, processIdentity: { ...row!.processIdentity!, pid: 2 } }; delete row.wordsInBox; Object.assign(pane, { box: '', dialog: false, working: false, queue: [] }) } }],
   )
   const total = steps.reduce((sum, [weight]) => sum + weight, 0)
   for (let step = 4 + upTo(10); step > 0; step--) {
@@ -164,8 +196,24 @@ async function order(engine: Engine, seed: number, old = false): Promise<{ wrong
     steps.find(([weight]) => (at -= weight) < 0)![1]()
     if (chance(0.6)) await vi.advanceTimersByTimeAsync(chance(0.5) ? upTo(300) : upTo(6_000))
   }
+  // Closed, or in a new process, while its message is still being typed: the last thing before the stop, often enough.
+  if (chance(0.2)) {
+    Object.assign(pane, { dialog: false, readable: true, lease: true })
+    slow = upTo(500)
+    checks = upTo(6_000)
+    note(`slow ${slow}, checks ${checks}`)
+    person()
+    await vi.advanceTimersByTimeAsync(upTo(8_000))
+    steps.at(-1)![1]()
+  }
   note('HARNESS STOPS')
-  void inputs.answerWaiting().then(() => { answered = true; note('answered') })
+  stopping = true
+  void inputs.answerWaiting().then(() => { answered = true
+    note('answered')
+    // The next daemon knows of the box by the row alone.
+    const inBox = [...people].some(([id, text]) => ['in_prompt', 'unknown'].includes(outcomes.get(id)?.at(-1) ?? '') && holds(pane.box, text))
+    if (inBox && row && !row.wordsInBox && inlineSubmission.policy(engine)) wrong.push('words in the box, and its row says nothing of them')
+  })
   if (chance(0.3)) { await vi.advanceTimersByTimeAsync(upTo(ANSWER_WITHIN_MS)); if (chance(0.5) && !closed) steps.at(-1)![1](); else person() }
   await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS)
   if (!answered) wrong.push('the stop is not over in time')
@@ -197,7 +245,14 @@ async function order(engine: Engine, seed: number, old = false): Promise<{ wrong
   if (task.text && !closed && !stops && task.typed !== times(task.text) > 0) wrong.push(`first task: typed ${times(task.text)} times, its row says ${task.typed ? 'typed' : 'waiting'}`)
   inputs.input.forget('a1')
   inputs.deviceInput.forget('a1')
-  return { wrong, trace, errors }
+  return { wrong, errors }
+}
+
+/** [order], ended with its seed and its events if it hangs: vitest's own timeout names neither. */
+async function bounded(engine: Engine, seed: number, trace: string[], old = false): Promise<{ wrong: string[]; errors: number }> {
+  let timer!: NodeJS.Timeout
+  const hangs = new Promise<{ wrong: string[]; errors: number }>((done) => { timer = realTimeout(done, 5_000, { wrong: ['it hangs'], errors: 0 }) })
+  try { return await Promise.race([order(engine, seed, trace, old), hangs]) } finally { stopTimeout(timer) }
 }
 
 describe('messages in any order, then Harness stops', () => {
@@ -206,13 +261,14 @@ describe('messages in any order, then Harness stops', () => {
 
   it.each<Engine>(['claude', 'codex', 'agy', 'commandcode', 'openclaw', 'terminal'])('%s', async (engine) => {
     for (let seed = 1; seed <= SEEDS; seed++) {
-      const { wrong, trace, errors } = await order(engine, seed)
+      const trace: string[] = [], again: string[] = []
+      const { wrong, errors } = await bounded(engine, seed, trace)
       vi.clearAllTimers()
       // The same order, from an app that gives no ids: it hears of each message in an error alone, as often.
-      const older = await order(engine, seed, true)
+      const older = await bounded(engine, seed, again, true)
       vi.clearAllTimers()
       if (older.errors !== errors) wrong.push(`an older app: told ${older.errors} times, not ${errors}`)
-      if (wrong.length + older.wrong.length) throw new Error([`seed ${seed}`, ...wrong, ...older.wrong.map((what) => `an older app: ${what}`), '', ...trace].join('\n'))
+      if (wrong.length + older.wrong.length) throw new Error([`seed ${seed}`, ...wrong, ...older.wrong.map((what) => `an older app: ${what}`), '', ...wrong.length ? trace : again].join('\n'))
     }
   }, 30_000)
 })

@@ -361,7 +361,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.submit('s1', 'first')
     await pass(60_000)
     expect(t.told()).toEqual(['The message delivery could not be confirmed. Check the agent before trying again.'])
-    expect(t.keep).toHaveBeenCalledWith('s1', 'first')
+    expect(t.keep).toHaveBeenCalledWith('s1', 'first', undefined)
     t.controller.forget('s1')
     expect(t.forget).toHaveBeenCalledWith('s1')
   })

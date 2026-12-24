@@ -13,7 +13,7 @@ import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { MoveGate } from './hostMove/gate.js'
 import { messageStillWaitsText } from './messageHolds.js'
 import type { RegisteredSession } from './registry.js'
-import { ANSWER_WITHIN_MS, BOX_NOT_EMPTY, LEFT_IN_BOX, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, STOPPED_FIRST, TYPED_MID_TURN, type LeftEnd, type SessionInputDeps } from './sessionInput.js'
+import { ANSWER_WITHIN_MS, BOX_NOT_EMPTY, LEFT_IN_BOX, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, STOPPED_FIRST, TYPED_MID_TURN, type LeftEnd, type SessionInputDeps, type Typing } from './sessionInput.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
 
 type Paste = boolean | TerminalActionResult
@@ -37,13 +37,13 @@ function setup(engine: Engine = 'codex', over: Partial<SessionInputDeps> = {}) {
     typed: [] as string[], keys: [] as string[],
     deliveries: [] as unknown[], errors: [] as string[], leftCalls: [] as string[],
     paste: vi.fn<(agentId: string, text: string) => Promise<Paste>>(async () => ok),
-    look: vi.fn<() => Promise<LeftEnd>>(() => never()),
+    look: vi.fn<(agentId: string, enters?: () => boolean) => Promise<LeftEnd>>(() => never()),
     sendKey: vi.fn<SessionInputDeps['sendKey']>(async () => true),
     /** What each delivery was told since it was taken: `queued` says nothing of its end. */
     ends: () => t.deliveries.filter((event) => (event as { state: string }).state !== 'queued'),
   }
-  const inject = async (agentId: string, text: string, _delivery?: true, starts?: () => boolean): Promise<Paste> => {
-    starts?.()
+  const inject = async (agentId: string, text: string, _delivery?: true, typing?: Typing): Promise<Paste> => {
+    typing?.at('pasting')
     const result = await t.paste(agentId, text)
     if (typeof result === 'boolean' ? result : result.state !== 'failed') t.typed.push(text)
     return result
@@ -645,15 +645,15 @@ describe('typed, its Enter held back, and the box being looked at when Harness s
   const sent: LeftEnd = { end: 'sent', result: ok }
   const looking = async (send: (t: Rig) => void) => {
     const t = setup()
-    let end!: (answer: LeftEnd) => void
+    let end!: (answer: LeftEnd) => void, enters!: () => boolean
     t.left.add('a1')
     t.paste.mockImplementationOnce(async () => withheld)
-    t.look.mockImplementationOnce(() => new Promise((resolve) => { end = resolve }))
+    t.look.mockImplementationOnce((_id, asked) => new Promise((resolve) => { end = resolve; enters = asked! }))
     send(t)
     await pass(1_000)
     expect(t.look).toHaveBeenCalledTimes(1)
     t.errors.length = t.deliveries.length = 0
-    return { t, end: (answer: LeftEnd) => { end(answer) } }
+    return { t, end: (answer: LeftEnd) => { end(answer) }, enters: () => enters() }
   }
 
   it.each([
@@ -661,7 +661,7 @@ describe('typed, its Enter held back, and the box being looked at when Harness s
     ['gone', { end: 'gone' }, 'ambiguous', NOT_CONFIRMED],
     ['still there', { end: 'waits', reason: LEFT_IN_BOX }, 'withheld', messageStillWaitsText('codex')],
     ['unreadable', { end: 'unreadable' }, 'withheld', messageStillWaitsText('codex')],
-    ['never', null, 'ambiguous', NOT_CONFIRMED],
+    ['never, its Enter not begun', null, 'withheld', messageStillWaitsText('codex')],
   ] as const)('the look ends %s: its sender is told that, once', async (_how, answer, outcome, words) => {
     let receipts!: unknown[][]
     const { t, end } = await looking((rig) => { receipts = rig.send('go on') })
@@ -677,12 +677,42 @@ describe('typed, its Enter held back, and the box being looked at when Harness s
     expect(receipts).toHaveLength(1)
   })
 
-  it('the look fails: in doubt, once', async () => {
+  it('the look never ends, its Enter not begun: it is never pressed after', async () => {
+    let receipts!: unknown[][]
+    const { t, enters } = await looking((rig) => { receipts = rig.send('go on') })
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect([enters(), receipts]).toEqual([false, [['withheld', messageStillWaitsText('codex')]]])
+  })
+
+  it('the look never ends, its Enter begun: in doubt, once', async () => {
+    let receipts!: unknown[][]
+    const { t, enters } = await looking((rig) => { receipts = rig.send('go on') })
+    expect(enters()).toBe(true)
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect([receipts, t.errors]).toEqual([[['ambiguous', NOT_CONFIRMED]], [NOT_CONFIRMED]])
+  })
+
+  it.each([
+    ['the dial\'s words', 'dial:1', 'unknown'],
+    ['a teammate\'s', 'team:1', 'queued'],
+  ])('%s, the look never ends, its Enter not begun: told its Enter was held back', async (_whose, id, state) => {
+    const { t } = await looking((rig) => { rig.controller.submit('a1', 'go on', id) })
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect(t.deliveries.at(-1)).toEqual({ deliveryId: id, state, reason: 'enter_withheld' })
+  })
+
+  it.each([[false, 'withheld', messageStillWaitsText('codex')], [true, 'ambiguous', NOT_CONFIRMED]] as const)('the look fails, its Enter begun %s: %s, once', async (begun, outcome, words) => {
     const t = setup()
     let fail!: (error: Error) => void
     t.left.add('a1')
     t.paste.mockImplementationOnce(async () => withheld)
-    t.look.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject }))
+    t.look.mockImplementationOnce((_id, enters) => new Promise((_resolve, reject) => { if (begun) enters!(); fail = reject }))
     const receipts = t.send('go on')
     await pass(1_000)
     t.errors.length = 0
@@ -690,7 +720,7 @@ describe('typed, its Enter held back, and the box being looked at when Harness s
     fail(new Error('the pane is gone'))
     await answered
     await after(t)
-    expect([receipts, t.errors]).toEqual([[['ambiguous', NOT_CONFIRMED]], [NOT_CONFIRMED]])
+    expect([receipts, t.errors]).toEqual([[[outcome, words]], [words]])
   })
 
   it('the dial\'s words, the look ends sent: unknown, once', async () => {
@@ -808,10 +838,10 @@ describe('what is being pasted when Harness stops', () => {
   const notBegun = (over: Partial<SessionInputDeps> = {}) => {
     const pasted: string[] = []
     let goes!: () => void
-    const waits = (text: string, starts?: () => boolean) => new Promise<Paste>((resolve) => {
-      goes = () => { if (starts!()) pasted.push(text); resolve(terminalActionNotStarted('terminal control revoked')) }
+    const waits = (text: string, typing?: Typing) => new Promise<Paste>((resolve) => {
+      goes = () => { if (typing!.goes()) pasted.push(text); resolve(terminalActionNotStarted('terminal control revoked')) }
     })
-    const t = setup('codex', { inject: (_id, text, _delivery, starts) => waits(text, starts), injectTeam: (_id, text, _delivery, starts) => waits(text, starts), ...over })
+    const t = setup('codex', { inject: (_id, text, _delivery, typing) => waits(text, typing), injectTeam: (_id, text, _delivery, typing) => waits(text, typing), ...over })
     return { t, pasted, goes: () => goes() }
   }
   const late = async (t: Rig) => {
@@ -827,6 +857,22 @@ describe('what is being pasted when Harness stops', () => {
     goes()
     await pass(60_000)
     expect([receipts, t.errors, pasted, t.leftCalls]).toEqual([[['held', REFUSED]], [REFUSED], [], []])
+  })
+
+  // Asked early, before its pane is checked: that alone types nothing.
+  it('asked whether it may go, and not begun: refused, not in doubt', async () => {
+    const t = setup('codex', { inject: (_id, _text, _delivery, typing) => { typing!.goes(); return never() } }), receipts = t.send('go on')
+    await pass(0)
+    await late(t)
+    expect(receipts).toEqual([['held', REFUSED]])
+  })
+
+  it('typed, its Enter not pressed within ANSWER_WITHIN_MS: told it waits in the box, and never pressed', async () => {
+    let goes!: () => boolean
+    const t = setup('codex', { inject: (_id, _text, _delivery, typing) => { typing!.at('pasting'); typing!.at('pasted'); goes = typing!.goes; return never() } }), receipts = t.send('go on')
+    await pass(0)
+    await late(t)
+    expect([goes(), receipts]).toEqual([false, [['withheld', messageStillWaitsText('codex')]]])
   })
 
   it('a teammate\'s, not begun within ANSWER_WITHIN_MS: told nothing, so its mailbox hands it to the next daemon', async () => {

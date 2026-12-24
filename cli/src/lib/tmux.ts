@@ -11,7 +11,7 @@ import { submitContent, submitSettleMs } from './submitTiming.js'
 import { patientDeadline, patientExec } from './patientExec.js'
 import { inTmuxRoom } from './tmuxControlGate.js'
 import { tmuxFeatures, type TmuxFeatures } from './tmuxVersion.js'
-import type { TerminalPaneInfo, TerminalPaneRead, TerminalPaneState } from './terminalTypes.js'
+import type { SubmitOptions, TerminalPaneInfo, TerminalPaneRead, TerminalPaneState } from './terminalTypes.js'
 import { processRows, type ProcessRow } from './processTable.js'
 import { isKittyGraphicsCommand } from './terminalTitle.js'
 export { captureTmuxPane, tmuxCaptureArgs } from './tmuxCapture.js'
@@ -420,11 +420,11 @@ function tmuxDeleteBuffer(name: string): Promise<void> {
  *  crashed the server while one was attaching: the paste waits for none to be (tmuxControlGate.ts). */
 type PasteResult = 'pasted' | 'not_pasted' | 'uncertain'
 
-function tmuxPasteText(pane: string, content: string, bracketed: boolean, allowed?: () => boolean): Promise<PasteResult> {
-  return inTmuxRoom('notify', () => pasteThroughBuffer(pane, content, bracketed, allowed))
+function tmuxPasteText(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at']): Promise<PasteResult> {
+  return inTmuxRoom('notify', () => pasteThroughBuffer(pane, content, bracketed, allowed, at))
 }
 
-async function pasteThroughBuffer(pane: string, content: string, bracketed: boolean, allowed?: () => boolean): Promise<PasteResult> {
+async function pasteThroughBuffer(pane: string, content: string, bracketed: boolean, allowed?: () => boolean, at?: SubmitOptions['at']): Promise<PasteResult> {
   let bufferName = ''
   for (let attempt = 0; attempt < 2; attempt++) {
     if (allowed && !allowed()) return 'not_pasted'
@@ -443,13 +443,15 @@ async function pasteThroughBuffer(pane: string, content: string, bracketed: bool
   const args = ['paste-buffer', '-t', pane, '-b', bufferName]
   if (bracketed) args.push('-p')
   args.push('-d')
+  at?.('pasting')
   const pasted = await new Promise<boolean>((resolve) => {
     run('tmux', args, { timeout: 2_000 }, (err) => {
       if (err) console.error(`[tmux] paste-buffer to ${pane} failed:`, errorKind(err))
       resolve(!err)
     })
   })
-  if (!pasted) await tmuxDeleteBuffer(bufferName)
+  if (pasted) at?.('pasted')
+  else await tmuxDeleteBuffer(bufferName)
   return pasted ? 'pasted' : 'uncertain'
 }
 
@@ -467,17 +469,18 @@ async function pasteThroughBuffer(pane: string, content: string, bracketed: bool
  * from being pressed, and comes back as `{ withheld }`, the text left typed. An engine can open a dialog
  * in that gap, mid-turn, and the Enter would answer it.
  */
-export function sendToTmux(pane: string, text: string, beforeEnter?: () => Promise<string | null>, allowed?: () => boolean): Promise<boolean | { withheld: string } | { notPasted: string }> {
+export function sendToTmux(pane: string, text: string, { beforeEnter, allowed, at }: SubmitOptions = {}): Promise<boolean | { withheld: string } | { notPasted: string }> {
   const content = submitContent(text)
   return (async () => {
     const settle = submitSettleMs(content)
-    const pasted = await tmuxPasteText(pane, content, true, allowed)
+    const pasted = await tmuxPasteText(pane, content, true, allowed, at)
     if (pasted === 'not_pasted') return { notPasted: 'tmux buffer was not pasted' }
     if (pasted === 'uncertain') return false
     if (settle) await sleep(settle)
     const withheld = beforeEnter ? await beforeEnter() : null
     if (withheld) return { withheld }
     if (allowed && !allowed()) return { withheld: 'terminal control revoked' }
+    at?.('entering')
     return tmuxEnter(pane)
   })()
 }

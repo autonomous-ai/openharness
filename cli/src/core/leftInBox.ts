@@ -106,10 +106,11 @@ export class LeftInBox {
     return entry
   }
 
-  /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept. */
-  keep(agentId: string, text: string): void {
+  /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept.
+   *  [typed]: the agent as it was typed into, where it may have a new process since, whose box holds none of it. */
+  keep(agentId: string, text: string, typed?: RegisteredSession): void {
     const session = this.deps.resolve(agentId)
-    if (session && !this.entry(agentId)) this.typed(session, text, { entered: true })
+    if (session && (!typed || sameProcess(launchBound(typed, session), session)) && !this.entry(agentId)) this.typed(session, text, { entered: true })
   }
 
   /** A Stop left a teammate's [texts], queued by the engine or typed and not entered, in the box, joined by a newline as engines
@@ -223,8 +224,9 @@ export class LeftInBox {
     else if (shown) this.ended(agentId, entry, { end: 'gone' }, 'gone')
   }
 
-  /** One look at [agentId]'s box, and what came of the words left there. */
-  async look(agentId: string): Promise<LeftEnd> {
+  /** One look at [agentId]'s box, and what came of the words left there. [enters]: asked last, right before its Enter; false, none is
+   *  pressed. */
+  async look(agentId: string, enters?: () => boolean): Promise<LeftEnd> {
     const entry = this.entry(agentId), going = this.going(agentId)
     if (!entry) return { end: 'gone' }
     const now = this.deps.resolve(agentId)
@@ -256,7 +258,7 @@ export class LeftInBox {
     if (entry.text === null) return this.waits(agentId, entry, LEFT_UNSURE, 'typed before a restart')
     if (entry.stopped) return this.waits(agentId, entry, LEFT_UNSURE, 'stopped')
     if (box === 'maybe') return this.waits(agentId, entry, LEFT_UNSURE, 'not provably its own')
-    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && going())
+    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && going() && enters?.() !== false)
     if (result.dispatch === 'not_started') return this.waits(agentId, entry, LEFT_IN_BOX, 'terminal_lease')
     return this.ended(agentId, entry, { end: 'sent', result }, 'sent')
   }

@@ -26,7 +26,7 @@ import { LeftInBox } from './leftInBox.js'
 import { screenFor } from '../engines/screens.js'
 import { readerEngine } from '../engines/worker/protocol.js'
 import { agentStarting } from '../lib/agentFrame.js'
-import { messageBehindText } from '../lib/messageHolds.js'
+import { messageBehindText, messageStillWaitsText } from '../lib/messageHolds.js'
 import { RegistryPersistenceUnavailable } from '../lib/registryPersistence.js'
 
 const ok: TerminalActionResult = { state: 'succeeded', dispatch: 'executed' }
@@ -969,7 +969,8 @@ describe('createInput', () => {
     run.deps.terminal.submitTerminalAction = async (_id: string, text: string, options?: SubmitOptions) => {
       if (!options!.allowed!()) return terminalActionNotStarted('revoked')
       steps.push(`paste ${text}`)
-      await new Promise((pasted) => setTimeout(pasted, 2 * ANSWER_WITHIN_MS))
+      options!.at!('pasted')
+      await new Promise((looked) => setTimeout(looked, 2 * ANSWER_WITHIN_MS))
       const why = await options!.beforeEnter!()
       if (why) return terminalEnterWithheld(why)
       steps.push('Enter')
@@ -983,7 +984,65 @@ describe('createInput', () => {
     await answered
     await vi.advanceTimersByTimeAsync(60_000)
     expect(steps).toEqual(['paste hello'])
-    expect(told).toEqual([['ambiguous', 'The message delivery could not be confirmed. Check the agent before trying again.']])
+    expect(told).toEqual([['withheld', messageStillWaitsText('commandcode')]])
+  })
+
+  describe('as Harness stops, by the core\'s own control and coordinator', () => {
+    const pane: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
+    const asked = '00000000-0000-4000-8000-000000000001'
+    beforeEach(() => { vi.useFakeTimers() })
+    afterEach(() => { vi.useRealTimers() })
+
+    /** Claude Code in a pane whose engine is asked for without end once [hangs]. */
+    const agent = () => {
+      const row = { agentId: 'a1', sessionId: 's1', active: true, engine: 'claude', runtimes: [pane], primaryRuntimeKey: terminalRouteKey(pane) } as RegisteredSession
+      const t = { hangs: false, screen: READY_PANE as string | null, held: false, writes: [] as string[] }
+      const backend = {
+        name: 'tmux', instanceId: 'tmux:default',
+        validate: async () => t.hangs ? new Promise(() => {}) : { state: 'alive' },
+        capture: async () => t.screen === null ? { state: 'failed', reason: 'timed out' } : { state: 'succeeded', value: t.screen },
+        submitText: async (_pane: TerminalRuntimeRef, text: string, options?: SubmitOptions) => {
+          t.writes.push(text)
+          options?.at?.('pasted')
+          return terminalEnterWithheld('screen_unreadable')
+        },
+        sendKey: async (_pane: TerminalRuntimeRef, key: string) => { t.writes.push(key); return ok },
+      } as unknown as TerminalBackend
+      const terminals = new TerminalBackendCoordinator([backend], ['tmux']), resolve = (id: string) => id === 'a1' || id === 's1' ? row : undefined
+      const run = deps({ resolve, byAgent: resolve, terminal: createTerminalControl({ resolve, terminals }) })
+      const inputs = createInput(run.deps)
+      return { t, run, terminals, inputs, stop: async () => {
+        const answered = inputs.answerWaiting()
+        await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS)
+        await answered
+      }, told: () => vi.mocked(run.deps.clients.send).mock.calls.map(([frame]) => frame).filter(({ type }) => type === 'message_outcome').map(({ payload }) => (payload as { state: string }).state) }
+    }
+
+    it.each(['a person', 'a teammate'])('a message of %s, its pane leased and its engine being asked for: typed nowhere, and never in doubt', async (whose) => {
+      const { t, run, terminals, inputs, stop, told } = agent(), lease = terminals.acquireLease.bind(terminals)
+      vi.spyOn(terminals, 'acquireLease').mockImplementation(async (session) => { const got = await lease(session); t.hangs = true; return got })
+      if (whose === 'a person') inputs.messageRequest({ agentId: 'a1', content: 'hello', messageId: asked, engine: 'claude' })
+      else inputs.submitAgent('a1', 'hello', 'team:msg:1')
+      await vi.advanceTimersByTimeAsync(100)
+      expect(t.hangs).toBe(true)
+      await stop()
+      expect(t.writes).toEqual([])
+      expect(told()).toEqual(whose === 'a person' ? ['refused'] : [])
+      expect(run.deps.deliveries.settled).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'unknown' }))
+    })
+
+    it('one whose Enter was held back, its pane being asked for again to press it: in the prompt, not in doubt', async () => {
+      const { t, inputs, stop, told } = agent()
+      inputs.messageRequest({ agentId: 'a1', content: 'hello', messageId: asked, engine: 'claude' })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(t.writes).toEqual(['hello'])
+      t.screen = READY_PANE.replace('❯', '❯ hello')
+      t.hangs = true
+      await vi.advanceTimersByTimeAsync(5_000)
+      await stop()
+      expect(t.writes).toEqual(['hello'])
+      expect(told().at(-1)).toBe('in_prompt')
+    })
   })
 
   it('takes control of a pane only when both the queue and the terminal grant it, and gives both back', () => {
@@ -1430,8 +1489,10 @@ describe('a person\'s message to a plain Terminal', () => {
       screen: '$ ls\nREADME.md\n$ ' as string | null,
       refused: false,
       writes: [] as string[],
-      /** Between the text and its Enter. */
+      /** While the text goes in, between it and its Enter, and while that goes in. */
+      inPaste: async () => {},
       pasted: async () => {},
+      entered: async () => {},
       pasting: null as TerminalActionResult | Error | null,
       enter: ok,
     }
@@ -1444,12 +1505,17 @@ describe('a person\'s message to a plain Terminal', () => {
         if (t.pasting instanceof Error) throw t.pasting
         if (t.pasting) return t.pasting
         if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+        options?.at?.('pasting')
         t.writes.push(`${runtime.paneId} ${text}`)
+        await t.inPaste()
+        options?.at?.('pasted')
         await t.pasted()
         const held = await options?.beforeEnter?.()
         if (held) return terminalEnterWithheld(held)
         if (options?.allowed?.() === false) return terminalEnterWithheld('terminal control revoked')
+        options?.at?.('entering')
         t.writes.push(`${runtime.paneId} Enter`)
+        await t.entered()
         return t.enter
       },
       typeLiteral: async () => { t.writes.push('literal'); return ok },
@@ -1795,10 +1861,14 @@ describe('a person\'s message to a plain Terminal', () => {
       expect(t.told()).toHaveLength(3)
     })
 
-    it.each([['typed, its Enter not yet', ['%1 ls'], 'unknown', NOT_CONFIRMED, 'ambiguous'], ['not pasted yet', [], 'refused', RESTARTED, 'held']])(
-      'one still on its way after 1 s (%s) is answered by whether its paste began, once, and nothing more goes in', async (how, writes, state, words, counted) => {
+    it.each<[string, 'inPaste' | 'pasted' | 'entered' | null, string[], string, string, string]>([
+      ['not pasted yet', null, [], 'refused', RESTARTED, 'held'],
+      ['being pasted', 'inPaste', ['%1 ls'], 'unknown', NOT_CONFIRMED, 'ambiguous'],
+      ['typed, its Enter not yet', 'pasted', ['%1 ls'], 'in_prompt', messageStillWaitsText('terminal'), 'withheld'],
+      ['its Enter going in', 'entered', ['%1 ls', '%1 Enter'], 'unknown', NOT_CONFIRMED, 'ambiguous'],
+    ])('one still on its way after 1 s (%s) is answered by how far it got, once, and nothing more goes in', async (how, at, writes, state, words, counted) => {
       const t = terminal(), slow = gate()
-      if (writes.length) t.pasted = () => slow.shut
+      if (at) t[at] = () => slow.shut
       else vi.mocked(t.backend.paneState).mockImplementation(async () => { await slow.shut; return t.pane })
       t.send('ls')
       await now()

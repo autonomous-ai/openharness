@@ -67,9 +67,11 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
         t.at?.('pasted')
         if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
         t.box += text
+        options?.at?.('pasted')
         during?.()
         const why = await options?.beforeEnter?.()
         if (why) return terminalEnterWithheld(why)
+        options?.at?.('entering')
         press(); return ok
       },
     },
@@ -198,6 +200,16 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(await a.left.look('a1')).toEqual({ end: 'gone' })
     read.mockRestore()
     expect(a.t.keys).toEqual([])
+  })
+
+  it('given up, typed into a process the agent no longer has: the new one\'s box holds none of it', () => {
+    const a = agent(engine), typed = a.t.session
+    a.left.keep('a1', 'the first ask', typed)
+    expect(a.t.session.wordsInBox?.process.pid).toBe(1)
+    a.left.forget('a1')
+    a.t.session = { ...typed, wordsInBox: undefined, processIdentity: { pid: 2, startMarker: 'two' } } as RegisteredSession
+    a.left.keep('a1', 'the first ask', typed)
+    expect([a.left.has('a1'), a.t.session.wordsInBox]).toEqual([false, undefined])
   })
 
   it('is lost with its agent', async () => {
@@ -1565,11 +1577,12 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       const answered = r.input.answerWaiting()
       await pass(1_000)
       await answered
-      expect(app.told()).toEqual([['unknown', NOT_CONFIRMED]])
+      expect(app.told()).toEqual([['in_prompt', messageStillWaitsText(engine)]])
+      // Marked before Harness is gone, for the next daemon to find.
+      expect(r.t.session.wordsInBox).toBeDefined()
       r.t.readable = true
       await pass(10_000)
       expect(r.t).toMatchObject({ box: 'one more thing', queue: [], keys: [] })
-      expect(r.t.session.wordsInBox).toBeDefined()
       r.done()
     })
   })
