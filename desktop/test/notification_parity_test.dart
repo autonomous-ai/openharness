@@ -572,6 +572,16 @@ void main() {
           expect(alerted, hasLength(2));
         });
 
+        // A computer that wakes sets its clock right as its lines come back.
+        test('but not where the clock was set right by seconds', () async {
+          await ask();
+          lineDrops();
+          lineBack();
+          passes(const Duration(seconds: -2));
+          await ask();
+          expect(alerted, hasLength(1));
+        });
+
         test('also where this window\'s own line stayed up', () async {
           await ask();
           await openThere([]);

@@ -475,6 +475,20 @@ void main() {
       expect(w.inbox, _entry);
     });
 
+    test('the limit read while the link was lost reads only that', () async {
+      final w = _Window();
+      await w.question('may it edit');
+      w.app.connectionStatusForTest('m', ConnectionStatus.disconnected);
+      await w.account({..._choice, 'show': 'refused', 'why': 'went_back'});
+      expect(w.alerts, 2);
+      w.app.readAgentNotification('m', 'a1');
+      expect(w.inbox, isEmpty);
+      await w.question('may it edit');
+      expect(w.app.questionNotificationRead('m', 'a1'), isFalse);
+      expect(w.inbox, _entry);
+      expect(w.alerts, 3);
+    });
+
     test('read before the limit is heard of, it does not read that', () async {
       final w = _Window();
       await w.question('may it edit');
