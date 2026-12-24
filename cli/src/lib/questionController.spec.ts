@@ -402,6 +402,38 @@ describe('a hook said a dialog is coming', () => {
     expect(onQuestion).not.toHaveBeenCalled()
     watcher.stopAll()
   })
+  it('a turn that starts between leaves that wait its two reads', async () => {
+    const { watcher, readPane, onClear, id } = watching(view)
+    watcher.noteTurnStart(id)
+    await vi.advanceTimersByTimeAsync(0)
+    readPane.mockResolvedValue({ question: null, dialog: null })
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.noteTurnStart(id)
+    watcher.awaitDialog(id)
+    await vi.advanceTimersByTimeAsync(POLL_MS); expect(onClear).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(POLL_MS); expect(onClear).toHaveBeenCalledExactlyOnceWith(id)
+    watcher.stopAll()
+  })
+  // What each read finds after the turn's start found the dialog; `start`: a turn starts, and its own read finds that.
+  const DRAWN: PaneAsk = { question: view, dialog: null }, NONE: PaneAsk = { question: null, dialog: null }
+  const SCROLLED: PaneAsk = { question: null, dialog: 'scrolled' }, TRUST: PaneAsk = { question: null, dialog: 'trust' }
+  it.each([
+    ['one read that misses it either side of a turn\'s start that finds it are not two in a row', [NONE, 'start', NONE, DRAWN], 0],
+    ['nor either side of a view scrolled up', [NONE, SCROLLED, NONE, DRAWN], 0],
+    ['a view scrolled up over it says nothing of it', [SCROLLED, SCROLLED, DRAWN], 0],
+    ['another dialog in its place says it left', [TRUST, DRAWN], 1],
+  ] as const)('the turn before\'s dialog: %s', async (_what, reads, told) => {
+    const { watcher, readPane, onQuestion, id } = watching(view)
+    watcher.noteTurnStart(id)
+    await vi.advanceTimersByTimeAsync(0)
+    for (const read of reads) {
+      readPane.mockResolvedValue(read === 'start' ? DRAWN : read)
+      if (read === 'start') watcher.noteTurnStart(id)
+      await vi.advanceTimersByTimeAsync(read === 'start' ? 0 : POLL_MS)
+    }
+    expect(onQuestion).toHaveBeenCalledTimes(told)
+    watcher.stopAll()
+  })
   it.each(['a capture that fails', 'a read that fails', 'a paused poll'] as const)('%s is no read', async (kind) => {
     const { watcher, capture, readPane, onClear, state, id } = watching(null)
     watcher.awaitDialog(id)
