@@ -48,24 +48,27 @@ void main() {
       lookApp(
         lookStore(prefs),
         TerminalLook(
-          child: Scaffold(
-            body: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: ChatTranscriptView(
-                    conversation: conversation,
-                    question: questionOf('Do you want to go on?'),
-                    onAnswer: (_, _) {},
+          child: AppLook(
+            applies: true,
+            child: Scaffold(
+              body: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: ChatTranscriptView(
+                      conversation: conversation,
+                      question: questionOf('Do you want to go on?'),
+                      onAnswer: (_, _) {},
+                    ),
                   ),
-                ),
-                ChatComposer(
-                  onSend: (_) async => true,
-                  working: false,
-                  model: 'Claude Opus',
-                  agent: composerAgent(),
-                ),
-              ],
+                  ChatComposer(
+                    onSend: (_) async => true,
+                    working: false,
+                    model: 'Claude Opus',
+                    agent: composerAgent(),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

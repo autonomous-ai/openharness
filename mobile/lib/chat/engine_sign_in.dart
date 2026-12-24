@@ -11,7 +11,6 @@ import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/state/app_state.dart';
-import 'package:harness_mobile/terminal/terminal_look.dart';
 
 /// [agentId]'s engines on [machineId] read again until they say signed in, then the harness waiting on its engine's
 /// first-run screens started again, past them.
@@ -163,56 +162,54 @@ class _EngineSignInPanelState extends State<EngineSignInPanel> {
   Widget build(BuildContext context) {
     AppTheme.watch(context);
     final error = _error;
-    return AppLook(
-      child: ColoredBox(
-        color: AppPalette.windowBg,
-        child: Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  LucideIcons.logIn,
-                  size: 28,
-                  color: AppPalette.textSecondary,
+    return ColoredBox(
+      color: AppPalette.windowBg,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpace.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                LucideIcons.logIn,
+                size: 28,
+                color: AppPalette.textSecondary,
+              ),
+              const SizedBox(height: AppSpace.m),
+              Text(
+                widget.checking && !_busy
+                    ? 'Checking ${widget.engineName} on ${widget.machineName}…'
+                    : widget.setup
+                    ? '${widget.engineName} needs to finish its setup on ${widget.machineName}.'
+                    : '${widget.engineName} isn\'t signed in on ${widget.machineName}.',
+                textAlign: TextAlign.center,
+                style: AppType.body(color: AppPalette.textPrimary),
+              ),
+              if (!widget.checking || _busy) ...[
+                const SizedBox(height: AppSpace.l),
+                FilledButton(
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(
+                          widget.setup ? _finishSetup() : _signIn(),
+                        ),
+                  child: Text(switch ((_busy, widget.setup)) {
+                    (true, true) => 'Starting…',
+                    (true, false) => 'Signing in…',
+                    (false, true) => 'Continue',
+                    (false, false) => 'Sign in',
+                  }),
                 ),
-                const SizedBox(height: AppSpace.m),
-                Text(
-                  widget.checking && !_busy
-                      ? 'Checking ${widget.engineName} on ${widget.machineName}…'
-                      : widget.setup
-                      ? '${widget.engineName} needs to finish its setup on ${widget.machineName}.'
-                      : '${widget.engineName} isn\'t signed in on ${widget.machineName}.',
-                  textAlign: TextAlign.center,
-                  style: AppType.body(color: AppPalette.textPrimary),
-                ),
-                if (!widget.checking || _busy) ...[
-                  const SizedBox(height: AppSpace.l),
-                  FilledButton(
-                    onPressed: _busy
-                        ? null
-                        : () => unawaited(
-                            widget.setup ? _finishSetup() : _signIn(),
-                          ),
-                    child: Text(switch ((_busy, widget.setup)) {
-                      (true, true) => 'Starting…',
-                      (true, false) => 'Signing in…',
-                      (false, true) => 'Continue',
-                      (false, false) => 'Sign in',
-                    }),
+                if (error != null) ...[
+                  const SizedBox(height: AppSpace.m),
+                  Text(
+                    error,
+                    textAlign: TextAlign.center,
+                    style: AppType.caption(color: AppPalette.dangerFill),
                   ),
-                  if (error != null) ...[
-                    const SizedBox(height: AppSpace.m),
-                    Text(
-                      error,
-                      textAlign: TextAlign.center,
-                      style: AppType.caption(color: AppPalette.dangerFill),
-                    ),
-                  ],
                 ],
               ],
-            ),
+            ],
           ),
         ),
       ),

@@ -9,7 +9,6 @@ import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
-import 'package:harness_mobile/terminal/terminal_look.dart';
 
 /// Whose message box a composer is, among the [sent] messages.
 typedef ComposerAgent = ({SentMessages sent, String machineId, String agentId});
@@ -175,29 +174,27 @@ class _ChatComposerState extends State<ChatComposer> {
     final canSend = widget.enabled && !_sending && typed;
     final stops = widget.onStop != null && !typed;
     final shown = _shown;
-    return AppLook(
-      child: ColoredBox(
-        color: AppPalette.windowBg,
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpace.m,
-              AppSpace.s,
-              AppSpace.m,
-              AppSpace.m,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (shown.isNotEmpty) ...[
-                  CommandList(commands: shown, onPick: _pick),
-                  const SizedBox(height: AppSpace.s),
-                ],
-                _card(canSend: canSend, stops: stops),
+    return ColoredBox(
+      color: AppPalette.windowBg,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.m,
+            AppSpace.s,
+            AppSpace.m,
+            AppSpace.m,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (shown.isNotEmpty) ...[
+                CommandList(commands: shown, onPick: _pick),
+                const SizedBox(height: AppSpace.s),
               ],
-            ),
+              _card(canSend: canSend, stops: stops),
+            ],
           ),
         ),
       ),

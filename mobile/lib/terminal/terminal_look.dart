@@ -110,18 +110,19 @@ class TerminalLook extends StatelessWidget {
   }
 }
 
-/// What stands on a terminal's page and is the app's, not the terminal's: the chat. Its colours are
-/// the app's tokens; without this, what it leaves to Material (a field's ground, the keyboard, a
-/// quote, a table's lines) and to [Tty] would be the terminal's, dark in a light app: near-black
-/// words on a near-black box (#6151). Under it all of them are the app's again, and the status bar.
+/// An agent's page on a [TerminalLook], whose chat is the app's, not the terminal's. The chat's
+/// colours are the app's tokens; without this, what it leaves to Material (a field's ground, the
+/// keyboard, a quote, a table's lines) and to [Tty] would be the terminal's, dark in a light app:
+/// near-black words on a near-black box (#6151). Under it all of them are the app's again, and the
+/// status bar.
 ///
 /// The same tree whether or not the palettes differ, as [TerminalLook]'s: a Theme switched while a
 /// message is typed keeps the words, the cursor and the keyboard.
 class AppLook extends StatelessWidget {
-  const AppLook({super.key, this.applies = true, required this.child});
+  const AppLook({super.key, required this.applies, required this.child});
 
-  /// False leaves [child] the look of what is round it, in the same tree: an agent's page goes
-  /// from its chat to its terminal and back, and keeps all it holds.
+  /// Whether the page shows its chat. False leaves it the look of what is round it, in the same
+  /// tree: it goes from its chat to its terminal and back, and keeps all it holds.
   final bool applies;
 
   final Widget child;
@@ -139,18 +140,14 @@ class AppLook extends StatelessWidget {
         data: theme,
         child: AnnotatedRegion<SystemUiOverlayStyle>(
           value: systemBarsFor(theme.brightness),
-          // The page's Scaffold set the terminal's, whose colour a line under or through words takes.
-          child: DefaultTextStyle(
-            style: theme.textTheme.bodyMedium!,
-            child: child,
-          ),
+          child: child,
         ),
       ),
     );
   }
 }
 
-/// Whose look what is under it has, the terminal's or the app's, and the app's theme for an
+/// Whose look what is under it has, the terminal's or the app's, and the app's theme for the
 /// [AppLook] further down.
 class _LookScope extends InheritedWidget {
   const _LookScope({

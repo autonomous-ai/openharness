@@ -4352,8 +4352,7 @@ class _TerminalPageState extends State<TerminalPage>
                                     // Chat's mic is the same take as the terminal's: its line stands
                                     // over the composer (#5723).
                                     if (session != null && !blocked)
-                                      Container(
-                                        color: AppPalette.windowBg,
+                                      Padding(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 14,
                                         ),
