@@ -674,6 +674,12 @@ void main() {
     // A page's texts come as 2,000 characters, the last of them '…' (#6167).
     final bounded = '${'y' * 1999}…';
     String line(String text) => '${text.substring(0, 159)}…';
+    final many = [for (var i = 0; i < 300; i++) 'lib/f$i.dart'];
+    String patchOf(List<String> files) => [
+      '*** Begin Patch',
+      for (final file in files) '*** Delete File: $file',
+      '*** End Patch',
+    ].join('\n');
 
     for (final (what, tool, input, live, says, shown, given, files)
         in <
@@ -759,6 +765,37 @@ void main() {
             '/a/b.dart',
             ['/a/b.dart'],
           ),
+          // OpenCode's and Kilo's keys, then Antigravity's.
+          for (final (tool, key, beside) in [
+            ('Write', 'filePath', {'content': 'main() {}'}),
+            ('Edit', 'filePath', {'oldString': 'x', 'newString': 'y'}),
+            ('Write', 'TargetFile', {'CodeContent': 'x', 'Overwrite': true}),
+            (
+              'Edit',
+              'TargetFile',
+              {
+                'ReplacementChunks': [
+                  {'TargetContent': 'x'},
+                ],
+              },
+            ),
+            ('Edit', 'target_file', {'instructions': 'Fix it'}),
+          ])
+            for (final first in [true, false])
+              (
+                '$tool of a $key that comes ${first ? 'first' : 'last'}',
+                tool,
+                {
+                  if (first) key: '/a/b.dart',
+                  ...beside,
+                  if (!first) key: '/a/b.dart',
+                },
+                true,
+                null,
+                '/a/b.dart',
+                '/a/b.dart',
+                ['/a/b.dart'],
+              ),
           (
             'a file written, that holds a patch',
             'Write',
@@ -836,6 +873,47 @@ void main() {
             null,
             'const later = 1;',
             'const later = 1;',
+            null,
+          ),
+          for (final tool in ['Edit', 'Apply_patch', 'Apply Patch'])
+            (
+              "OpenCode's patch, as $tool",
+              tool,
+              {'patchText': patch},
+              false,
+              null,
+              'a, b',
+              'a\nb',
+              ['a', 'b'],
+            ),
+          (
+            "OpenCode's patch that came cut before its first file",
+            'Edit',
+            {'patchText': '*** Begin Patch\n'},
+            true,
+            null,
+            '*** Begin Patch',
+            '*** Begin Patch',
+            null,
+          ),
+          (
+            "a guest's line of a patch",
+            'Edit',
+            '*** Begin Patch',
+            false,
+            null,
+            '*** Begin Patch',
+            '*** Begin Patch',
+            null,
+          ),
+          (
+            'a patch of more files than are kept',
+            'ApplyPatch',
+            {'patch': patchOf(many)},
+            false,
+            null,
+            line(many.join(', ')),
+            '${many.join('\n').substring(0, 2000)}…',
             null,
           ),
           (
@@ -920,6 +998,33 @@ void main() {
         expect(read.files, files);
       });
     }
+
+    test('what no engine sends under a key is not read, and never throws', () {
+      for (final key in [
+        'filePath',
+        'TargetFile',
+        'target_file',
+        'patchText',
+      ]) {
+        for (final odd in [
+          null,
+          7,
+          ' ',
+          <Object?>[],
+          {
+            'a': [1],
+          },
+        ]) {
+          for (final tool in ['Write', 'Edit', 'Apply_patch', 'Read']) {
+            final read = readToolInput(tool, {
+              key: odd,
+              'path': 'a',
+            }, live: true);
+            expect(read.line, 'a', reason: '$tool {$key: $odd}');
+          }
+        }
+      }
+    });
   });
 
   group('the rows drawn', () {
@@ -937,8 +1042,10 @@ void main() {
     Future<ChatConversation> opened(
       List<Map<String, dynamic>> page, {
       List<Map<String, dynamic>> older = const [],
+      bool streamsText = false,
     }) async {
       final chat = ChatConversation(
+        streamsText: streamsText,
         read: (before) async => before == null
             ? _page(
                 page,
@@ -1135,6 +1242,92 @@ void main() {
       chat.fold(two.last);
       expect(two.first.open, isTrue);
     });
+
+    test('an answer of no words is not drawn, and ends no run', () async {
+      final chat = await opened([
+        said('build'),
+        run('a'),
+        says('\n\n'),
+        run('b'),
+        says(' \n', commentary: true),
+      ]);
+      expect(drawn(chat), [
+        'build',
+        ['a', 'b'],
+      ]);
+      expect(chat.items, hasLength(5));
+      hear(chat, run('c'));
+      expect(drawn(chat), [
+        'build',
+        ['a', 'b', 'c'],
+      ]);
+    });
+
+    test('a streamed answer that begins with a line break is drawn with its '
+        'first word, and the run ends there', () async {
+      final page = [said('build'), run('a')];
+      final chat = await opened(page, streamsText: true);
+      hear(chat, says('\n\n'));
+      expect(drawn(chat), [
+        'build',
+        ['a'],
+      ]);
+      hear(chat, says('Built.'));
+      hear(chat, run('b'));
+      final whole = [
+        'build',
+        ['a'],
+        '\n\nBuilt.',
+        ['b'],
+      ];
+      expect(drawn(chat), whole);
+
+      // The page has the same words, so each row stays the one it was.
+      final was = [...chat.rows];
+      page.addAll([says('\n\nBuilt.'), run('b')]);
+      await chat.readAgain();
+      expect(drawn(chat), whole);
+      for (final (i, row) in chat.rows.indexed) {
+        expect(row, same(was[i]));
+      }
+    });
+
+    for (final (what, first, second, opens, isOpen) in [
+      ('the first open', ['a', 'b'], ['c', 'd'], ['a'], true),
+      ('the second open', ['a', 'b'], ['c', 'd'], ['c'], true),
+      ('the second a line, open', ['a', 'b'], ['c'], ['c'], true),
+      ('the first a line, the second open', ['a'], ['c', 'd'], ['c'], true),
+      ('both folded', ['a', 'b'], ['c', 'd'], <String>[], false),
+    ]) {
+      test('two runs, $what, that become one as a page has no message '
+          'between them', () async {
+        final page = [
+          said('build'),
+          for (final id in first) run(id),
+          says('On to the rest.'),
+          for (final id in second) run(id),
+        ];
+        final chat = await opened(page);
+        final row = runs(chat).first;
+        for (final run in [...runs(chat)]) {
+          if (!opens.contains(run.tools.first.text)) continue;
+          chat.fold(run.tools.length == 1 ? run.tools.single : run);
+        }
+        final lines = {
+          for (final item in chat.items)
+            if (item.role == ChatRole.tool) item: item.open,
+        };
+        page.removeAt(1 + first.length);
+        await chat.readAgain();
+        expect(runs(chat).single, same(row));
+        expect(drawn(chat), [
+          'build',
+          [...first, ...second],
+          if (isOpen) ...[...first, ...second],
+        ]);
+        expect({for (final tool in row.tools) tool: tool.open}, lines);
+      });
+    }
   });
 
   group('the conversations held', () {

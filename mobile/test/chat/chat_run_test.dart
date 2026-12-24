@@ -141,6 +141,48 @@ void main() {
             ],
             'Edited files',
           ),
+          for (final (engine, key, content) in [
+            ('OpenCode', 'filePath', 'content'),
+            ('Antigravity', 'TargetFile', 'CodeContent'),
+          ])
+            (
+              'a file $engine writes twice is one',
+              [
+                ('Write', {key: 'a.dart', content: 'x'}),
+                ('Write', {content: 'y', key: 'a.dart'}),
+              ],
+              'Edited 1 file',
+            ),
+          for (final tool in ['Edit', 'Apply_patch', 'Apply Patch'])
+            (
+              "OpenCode's patch of two files, one of them twice, as $tool",
+              [
+                (
+                  tool,
+                  {
+                    'patchText':
+                        '$patch*** Add File: b.dart\n+z\n'
+                        '*** Update File: a.dart\n@@\n-y\n+z\n*** End Patch',
+                  },
+                ),
+                for (var i = 0; i < 2; i++)
+                  (tool, {'patchText': '$patch*** End Patch'}),
+              ],
+              'Edited 2 files',
+            ),
+          (
+            "a guest's line of a patch: how many is not known",
+            [('Edit', '*** Begin Patch')],
+            'Edited files',
+          ),
+          (
+            "a command by Cursor's name for it",
+            [
+              ('Shell', {'command': 'make'}),
+              ('Bash', 'make'),
+            ],
+            'Ran 2 commands',
+          ),
           (
             'a file read twice is one, and one not named is one',
             [
@@ -327,6 +369,32 @@ void main() {
         expect(find.text('Ran 2 commands'), findsOneWidget);
         expect(chat.commands, isEmpty);
         expect(chat.spinners, findsNothing);
+        await chat.close();
+      });
+
+      testWidgets('an answer of no words yet leaves the row at its step', (
+        tester,
+      ) async {
+        final chat = await open(tester, [_asked]);
+        final done = find.text('Ran 2 commands');
+        chat.hear([
+          chatEvent('turn_started', {}),
+          _start('a'),
+          _start('b'),
+          answer('\n\n'),
+        ]);
+        await frames(tester);
+        expect(find.text('b make'), findsOneWidget);
+        expect(done, findsNothing);
+        // Open, its lines stand after it.
+        await chat.tap(_row);
+        expect(find.text('b make'), findsNWidgets(2));
+        expect(done, findsNothing);
+
+        chat.hear([answer('Built.')]);
+        await frames(tester);
+        expect(find.text('b make'), findsOneWidget);
+        expect(done, findsOneWidget);
         await chat.close();
       });
 
