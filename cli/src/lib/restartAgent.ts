@@ -146,10 +146,11 @@ export interface RestartAgentDeps {
  *  respawn over a target the kill sequence could not confirm. */
 export const KILL_CONFIRMED: ReadonlySet<TerminateOutcome> = new Set(['gone', 'terminated', 'killed'])
 
-/** A restart or a retarget started [row]'s engine and did not see it come up (core/agents/restart.ts `namingNone`): it may
- *  still, in the row's pane, and is this agent's. A row a reboot left with no process is not active. */
-export const awaitsEngine = (row: Pick<RegisteredSession, 'active' | 'processIdentity' | 'launch'>): boolean =>
-  row.active && !row.processIdentity && (row.launch?.state ?? 'ready') === 'ready'
+/** Whether [state], a pane's, says the engine started in it ended: a pane that could not be asked says nothing. */
+export function engineEnded(state: { dead: boolean; engineExit?: number | null } | 'gone' | 'unknown'): boolean {
+  if (state === 'unknown') return false
+  return state === 'gone' || state.dead || state.engineExit != null
+}
 
 /**
  * [session.continueInFork]: the conversation goes on in a fork of it (`codex fork <id>`) instead of being resumed — the

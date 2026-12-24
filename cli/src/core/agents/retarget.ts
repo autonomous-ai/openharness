@@ -12,7 +12,7 @@
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
 import type { BackendSocket } from '../../backendSocket.js'
-import { namingNone } from './restart.js'
+import { namingEnded, namingNone } from './restart.js'
 import * as opencodeLaunch from '../../engines/launchControl.js'
 import { binaryOnPath } from '../../lib/binaryOnPath.js'
 import { builtinSqlite } from '../../lib/sqliteBuiltin.js'
@@ -21,7 +21,7 @@ import { validateLaunchOverrides, type LaunchOverridesDeps, type LaunchSource } 
 import { codeOrLength, sid } from '../../lib/log.js'
 import { matchesLaunchReceipt, type registry, type RegisteredSession } from '../../lib/registry.js'
 import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
-import { awaitsEngine, bypassPermissionFor, restartAgent } from '../../lib/restartAgent.js'
+import { bypassPermissionFor, restartAgent } from '../../lib/restartAgent.js'
 import type { RuntimeProfileManager } from '../../lib/runtimeProfile.js'
 import { parseRuntimeProfile } from '../../lib/runtimeProfileWire.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
@@ -114,7 +114,7 @@ export function createAgentRetargeter({
     // validate, and respawning over a pane whose occupant we cannot identify is how you replace
     // something that was not ours. A row that names none since its own last restart has only that launch in its pane, and
     // the swap looks there first (swap.ts `terminate`).
-    if (!session.processIdentity && !awaitsEngine(session)) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    if (!session.processIdentity && !session.awaitsEngine) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
     // Nor while its pane is one that ended with its server, until the core's second look (core/agents/discovery.ts): a
     // new server numbers its panes from %0 again, so one of its id is someone else's (#5708).
     if (agentReconciler.endedWithServer?.(session)) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
@@ -329,7 +329,7 @@ export function createAgentRetargeter({
       replacementStarted = outcome.ok
       if (!current()) return changed()
       if (!outcome.ok) {
-        if (outcome.held && session.processIdentity) registry.updateProcessIdentity(session.agentId, session.processIdentity)
+        if (outcome.held) namingEnded(registry, session.agentId, session.processIdentity)
         console.warn(`[grid] retarget ${sid(session.agentId)} failed · ${codeOrLength(outcome.error ?? outcome.detail)}`)
         return failed('RESPAWN_FAILED', outcome.detail)
       }

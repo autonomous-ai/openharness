@@ -24,7 +24,7 @@ import { errorKind, sid } from '../../lib/log.js'
 import { matchesLaunchReceipt, type registry, type RegisteredSession, type RegistryAuthority, type LaunchPublication } from '../../lib/registry.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
-import { awaitsEngine } from '../../lib/restartAgent.js'
+import { engineEnded } from '../../lib/restartAgent.js'
 import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import type { SessionInputController } from '../../lib/sessionInput.js'
 import { OPENCLAW_STARTING_MS } from '../../lib/agentFrame.js'
@@ -405,10 +405,7 @@ export function createDiscoveryHandlers({
     const current = () => operationCurrent?.(selected.agentId) !== false
       && terminals.backendFor(runtime) === backend && matchesLaunchReceipt(registry.byAgent(selected.agentId), selected)
     // Until the pane says its engine exited (#6146). A person's Restart or Stop ends the wait for one that never comes.
-    if (awaitsEngine(agent)) {
-      const pane = await backend?.paneState(runtime)
-      if (pane === 'unknown' || (pane && pane !== 'gone' && !pane.dead && pane.engineExit == null)) return
-    }
+    if (agent.awaitsEngine && backend && !engineEnded(await backend.paneState(runtime))) return
     invalidateTerminalControl(agent.agentId)
     input.forget(agent.agentId)
     deviceInput.forget(agent.agentId)

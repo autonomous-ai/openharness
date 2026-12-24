@@ -47,7 +47,7 @@ import { resumesConversation } from './resumeCapability.js'
 import { holdsLaunch } from './resumeStoppedAgent.js'
 import { codeOrLength, errorKind, sid } from './log.js'
 import { publishEngine } from './paneEngineProcess.js'
-import { awaitsEngine } from './restartAgent.js'
+import { engineEnded } from './restartAgent.js'
 import { STARTING_AGAIN, supportsNativeFork } from './engineLaunch.js'
 import { externalResumePending } from './externalResume.js'
 
@@ -159,6 +159,7 @@ export interface RestoreAgentsDeps {
     byAgent(agentId: string): RegisteredSession | undefined
     transaction<T>(apply: () => T | Promise<T>): Promise<T>
     clearProcessIdentity(agentId: string): boolean
+    setActive(agentId: string, active: boolean): boolean
     updateRuntimes(agentId: string, runtimes: readonly TerminalRuntimeRef[], primaryRuntimeKey?: string): boolean
     setLaunch(agentId: string, launch: AgentLaunch): RegisteredSession | null
     beginExternalDispatch?(agentId: string, firstTask?: string, authority?: { current?: () => boolean }): Promise<RegisteredSession | null>
@@ -351,13 +352,6 @@ function defaultSleep(ms: number): Promise<void> {
   })
 }
 
-/** Whether tmux reported the pane's engine gone: the pane dead or forgotten, or its engine exited. A
- *  pane tmux could not read is not. */
-function engineGone(state: Awaited<ReturnType<RestoreAgentsDeps['paneState']>>): boolean {
-  if (state === 'unknown') return false
-  return state === 'gone' || state.dead || state.engineExit != null
-}
-
 /** Watch a pane whose engine just appeared: 'settled' once it has stayed up for `settleMs`, 'gone' the
  *  moment tmux reports it dead or forgotten. A read that could not answer is no news: the relaunch it
  *  used to set off killed a resumed engine that was working, and started its conversation over. */
@@ -366,7 +360,7 @@ async function waitForSettle(deps: RestoreAgentsDeps, runtime: TerminalRuntimeRe
   const until = Date.now() + settleMs
   while (Date.now() < until) {
     await sleep(Math.min(SETTLE_POLL_MS, until - Date.now()))
-    if (engineGone(await deps.paneState(runtime))) return 'gone'
+    if (engineEnded(await deps.paneState(runtime))) return 'gone'
   }
   return 'settled'
 }
@@ -607,8 +601,11 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
             launchedGrid(entry.gridLaunch))
         }
       } else if (!isTerminalEngine(entry.engine)) {
-        // Of a restart the last core did not finish: discovery finds it, or its exit.
-        if (awaitsEngine(entry) && !engineGone(await deps.paneState(runtime))) continue
+        // Of a restart the last core did not finish: discovery finds it, or its exit, as of any active row.
+        if (entry.awaitsEngine && !engineEnded(await deps.paneState(runtime))) {
+          if (current()) deps.registry.setActive(entry.agentId, true)
+          continue
+        }
         if (deps.retainStopped) {
           const retained = await deps.retainStopped(entry, true, { current, refresh: async () => {
             if (await deps.liveProcess(entry, runtime)) throw new IdentityReadUnavailable('the previous engine is not confirmed stopped')
@@ -1148,7 +1145,7 @@ async function watchRestoredPane(
         return
       }
       // A pane tmux could not read is asked again, like one still starting.
-      if (engineGone(state)) {
+      if (engineEnded(state)) {
         if (!await relaunchFresh()) return
         delayMs = 50
         continue

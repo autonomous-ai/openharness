@@ -14,7 +14,7 @@ import { heldFirstLaunch, matchesLaunchReceipt, REGISTRY_HOLDS, type LaunchPubli
   type RegisteredSession } from '../../lib/registry.js'
 import { publishEngine, resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
-import { awaitsEngine, bypassPermissionFor, restartAgent, type RestartAgentDeps } from '../../lib/restartAgent.js'
+import { bypassPermissionFor, restartAgent, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { DID_NOT_START } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { restartTargetOf, type RestartTarget } from '../../lib/terminalBackend.js'
@@ -82,10 +82,16 @@ export interface RelaunchCommitDeps {
 export const namingNone = (rows: Pick<typeof registry, 'byAgent' | 'clearProcessIdentity' | 'updateProcessIdentity'>, agentId: string,
   respawn: RestartAgentDeps['respawn'], owned: () => boolean, moved: () => void): RestartAgentDeps['respawn'] => async (argv) => {
   const stopped = rows.byAgent(agentId)?.processIdentity
-  rows.clearProcessIdentity(agentId); moved()
+  rows.clearProcessIdentity(agentId, true); moved()
   const result = await respawn(argv)
   if (result.untouched && stopped && owned()) { rows.updateProcessIdentity(agentId, stopped); moved() }
   return result
+}
+
+/** After [namingNone], once no engine is on its way: the row names [stopped] again, the one that ended, if it named one. */
+export const namingEnded = (rows: Pick<typeof registry, 'clearProcessIdentity' | 'updateProcessIdentity'>, agentId: string, stopped: ProcessIdentity | null): void => {
+  if (stopped) rows.updateProcessIdentity(agentId, stopped)
+  else rows.clearProcessIdentity(agentId)
 }
 
 /**
@@ -291,7 +297,7 @@ export function createAgentRestarter({
     }
     // With none seen since the last restart, this one looks in the pane itself before it starts another (swap.ts
     // `terminate`). A move to another home needs an engine that reads as idle.
-    if (!session.processIdentity && (ask || !awaitsEngine(session))) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    if (!session.processIdentity && (ask || !session.awaitsEngine)) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
     if (ask) return homeRestart.run(session, place, ask, operation)
     // Launched in the home its conversation is in, which a Claude Code started by hand has no word of in its row (#5751).
     // Nothing is done on it before the inspection below, which asks whether this restart is still current.
@@ -355,8 +361,8 @@ export function createAgentRestarter({
         console.log(`[restart] ${sid(session.agentId)} ${engine} · held by the native guard · starting again`)
         return { ok: true, session: row, resumed: true }
       }
-      // Held and not started again above, no engine is on its way: discovery retires the row by the one that ended.
-      if (!outcome.ok && outcome.held && stopped) registry.updateProcessIdentity(session.agentId, stopped)
+      // Held and not started again above, no engine is on its way: discovery retires the row, by the one that ended.
+      if (!outcome.ok && outcome.held) namingEnded(registry, session.agentId, stopped)
       // A refused relaunch (Windows: a batch-file engine cmd.exe would misread) stopped nothing: its own code.
       if (!outcome.ok) return { ok: false, error: outcome.error ?? 'RESTART_FAILED', detail: outcome.detail }
 

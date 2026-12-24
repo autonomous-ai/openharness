@@ -233,6 +233,7 @@ function harness(rows: RegisteredSession[], opts: { livePanes?: string[]; aliveP
         try { return await apply() } finally { h.transactionDepth-- }
       },
       clearProcessIdentity: (id) => { note(`clearIdentity:${id}`); const r = h.rows.get(id); if (r) r.processIdentity = null; return !!r },
+      setActive: (id, active) => { const r = h.rows.get(id); if (r) r.active = active; return !!r },
       updateRuntimes: (id, runtimes: readonly TerminalRuntimeRef[], key) => {
         note(`updateRuntimes:${id}:${(runtimes[0] as TmuxRuntimeRef).paneId}`)
         const r = h.rows.get(id); if (!r) return false
@@ -1508,7 +1509,7 @@ describe('restoreAgents — terminals', () => {
   })
 
   it('an ordinary agent whose engine exited while the daemon was down, pane alive, becomes a terminal — no second pane', async () => {
-    const h = harness([row({ agentId: 'agent-a', terminalHost: true, processIdentity: identity(7) })], { alivePanes: ['%3'] })
+    const h = harness([row({ agentId: 'agent-a', terminalHost: true })], { alivePanes: ['%3'] })
     // `terminalHost` is what releaseEngine's stub keys on; the real registry sets it for any row.
     const summary = await restoreAgents(h.deps)
     expect(summary).toEqual({ restored: [], skipped: [], failed: [], held: [], unsurveyed: [] })
@@ -1598,7 +1599,7 @@ it('restores a confirmed strict-resume pane by exact resume, and never falls bac
 })
 
 it('archives an engine that exited while the daemon was down without overwriting its shell', async () => {
-  const entry = row({ processIdentity: identity(7) })
+  const entry = row()
   const h = harness([entry], { alivePanes: ['%3'] })
   h.deps.retainStopped = vi.fn(async () => ({ state: 'confirmed' as const, entry: null }))
   await restoreAgents(h.deps)
@@ -1608,7 +1609,7 @@ it('archives an engine that exited while the daemon was down without overwriting
 })
 
 it('awaits an exited engine publication before completing restore', async () => {
-  const h = harness([row({ processIdentity: identity(7) })], { alivePanes: ['%3'] })
+  const h = harness([row()], { alivePanes: ['%3'] })
   let release!: () => void, entered!: () => void
   const held = new Promise<void>(resolve => { release = resolve })
   const called = new Promise<void>(resolve => { entered = resolve })
