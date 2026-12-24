@@ -2605,7 +2605,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind === 'question') {
       const { agentId, requestId } = event
       // A command's card as this computer's are (#6063): its own words on the dial, and its answer back in that machine's.
-      const questions = Array.isArray(event.questions) ? dialCommandCard(agentId, requestId, event.questions, event.permission) : event.questions
+      const questions = dialCommandCard(agentId, requestId, event.questions, event.permission)
       cableHost.harness.noteCard(agentId, 'question')
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
       const row = questionRowId(requestId), queued = event.queued === true

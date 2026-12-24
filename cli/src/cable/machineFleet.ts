@@ -54,7 +54,7 @@ export type FleetEvent =
       failed?: boolean
       /** An error that ends no turn: what the person sent that agent may not have arrived. */
       undelivered?: true }
-  | { machineId: string; kind: 'question'; agentId: string; requestId: string; questions: unknown
+  | { machineId: string; kind: 'question'; agentId: string; requestId: string; questions: unknown[]
       /** Its agent queued it while it works (#5520): the dial rings that agent's next one in place. */
       queued?: true
       /** A command's card as that machine read it (#6063): this computer's dials make their own card from it. */
