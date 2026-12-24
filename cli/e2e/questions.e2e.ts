@@ -109,7 +109,7 @@ describe('an agent asks a question', () => {
       const question = await asked
       const shaped = question.payload?.questions?.[0]
       expect(shaped?.q).toContain('printf hi')
-      expect(payloadOf(question).permission).toEqual({ dialog: expect.stringContaining('printf hi'), resolution: 'desktop' })
+      expect(payloadOf(question).permission).toEqual({ dialog: expect.stringContaining('printf hi'), resolution: 'desktop', command: 'printf hi', whole: true })
       expect(shaped?.options).toHaveLength(3)
       const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
       const result = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: shaped.options[choice] })
@@ -120,7 +120,8 @@ describe('an agent asks a question', () => {
     client.close()
   })
 
-  it.each(engines)('%s: a permission whose command holds a key reaches the window masked, and Yes runs the command as asked', async (engine) => {
+  // What a mask hides is not seen, so such a command is not whole (#6063): its Yes is the computer's, its No is free.
+  it.each(engines)('%s: a permission whose command holds a key reaches the window masked and not whole: Yes is refused, No goes through, nothing runs', async (engine) => {
     const d = await fresh()
     const client = await LocalClient.connect(d)
     const agent = await create(d, client, engine, `permit-key-${engine}`)
@@ -129,13 +130,20 @@ describe('an agent asks a question', () => {
     client.send('message', { agentId: agent.id, content: `!permit ${command}` })
     const question = await asked
     const shaped = question.payload?.questions?.[0]
-    expect(leaks(JSON.stringify(question.payload?.questions), KEY)).toBe(false)
+    expect(leaks(JSON.stringify(question.payload), KEY)).toBe(false)
     expect(shaped?.q).toContain('[secret]')
+    expect(shaped?.q.startsWith('Not the whole command: ')).toBe(true)
+    expect(payloadOf(question).permission).toMatchObject({ whole: false })
+    const yes = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: shaped.options[0] })
+    expect(yes.error, JSON.stringify(yes)).toContain('on the computer')
     const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
-    const result = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: shaped.options[0] })
+    const no = shaped.options.find((label: string) => /^No\b/.test(label))
+    const result = await answer(client, agent.id, payloadOf(question).requestId, { [shaped.q]: no })
     expect(result.error, JSON.stringify(result)).toBeUndefined()
     await ended
-    expect(await d.tmux.run('capture-pane', '-p', '-J', '-t', agent.tmuxPane)).toContain(`ran ${command}`)
+    const pane = await d.tmux.run('capture-pane', '-p', '-J', '-t', agent.tmuxPane)
+    expect(pane).toContain('did not run')
+    expect(pane).not.toContain(`ran ${command}`)
     client.close()
   })
 
