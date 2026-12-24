@@ -287,8 +287,6 @@ const UNATTACHED_READS = 3
 const UNATTACHED_LOOKS = 6
 /** Before what holds the id of a dialog named by its asking (QuestionWatcher.lastWords, heldBy). */
 const ASKING_HELD = 'asking|'
-/** Set before it once a poll found the dialog gone (QuestionWatcher.missed). */
-const ASKING_MISSED = 'missed|'
 
 /**
  * The id a question queued while the turn goes on is announced under (#5520): its session, the call that asked it and
@@ -1035,7 +1033,8 @@ export class QuestionWatcher {
   private readonly pendingBaselines = new Map<string, { cancelled: boolean }>()
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
-  private lastWords = new Map<string, string>() // sessionId → what its id is held by while it is drawn (heldBy)
+  /** sessionId → what its id is held by (heldBy), which asking it was told as, and whether a poll since found it gone (missed). */
+  private lastWords = new Map<string, { by: string; asking: string | null; missed?: boolean }>()
   /** The dialog of the open card, when its command was known whole. */
   private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
@@ -1466,7 +1465,8 @@ export class QuestionWatcher {
         || (dialog === 'scrolled' && scrolledOver(requestId))
       : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
     // Its hook's words went with the turn (endTurn), so from here it is held as the screen alone has it (#6153).
-    if (drawn && view?.kind === 'question' && this.lastWords.get(sessionId)?.startsWith(ASKING_HELD)) this.lastWords.set(sessionId, heldBy(view))
+    const held = this.lastWords.get(sessionId)
+    if (drawn && view?.kind === 'question' && held) held.by = heldBy(view)
     const misses = drawn ? 0 : (this.misses.get(sessionId) ?? 0) + 1
     if (drawn || (misses < GONE_TICKS && this.deps.hasDevice(sessionId))) {
       // Drawn, it ends a run of misses as a poll's read does: one flicker after is one miss, not a close.
@@ -1730,30 +1730,31 @@ export class QuestionWatcher {
   /**
    * The id this session's question was announced under, while it is held, when `view` is that question (heldBy): one
    * named by its words, until a miss is confirmed; one named by its asking, while every poll finds it drawn, and past one
-   * that missed it (missed) only where the records don't say which asking it is. So another call that settles beside it,
-   * its session's bind (#5650) or a device that joins never names it anew. Undefined for anything else.
+   * that missed it (missed) unless the records say another asking. So another call that settles beside it, its session's
+   * bind (#5650) or a device that joins never names it anew, nor a pane resized as a read missed it. Undefined for
+   * anything else.
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
-    const held = this.lastWords.get(sessionId), by = heldBy(view)
-    const inDoubt = (): boolean => (this.deps.asking?.(sessionId) ?? null) === null
-    return held === by || (held === `${ASKING_MISSED}${by}` && inDoubt()) ? this.lastId.get(sessionId) : undefined
+    const held = this.lastWords.get(sessionId)
+    if (!held || held.by !== heldBy(view)) return undefined
+    const asking = held.missed ? this.deps.asking?.(sessionId) ?? null : null
+    return asking === null || asking === held.asking ? this.lastId.get(sessionId) : undefined
   }
 
   /** A dialog named by its asking was answered from here: the same words drawn after that are asked again, and never keep
    *  its id (#6147). One named by its words keeps it. */
   private letGo(sessionId: string): void {
-    const held = this.lastWords.get(sessionId)
-    if (held?.startsWith(ASKING_HELD) || held?.startsWith(ASKING_MISSED)) this.lastWords.delete(sessionId)
+    if (this.lastWords.get(sessionId)?.by.startsWith(ASKING_HELD)) this.lastWords.delete(sessionId)
   }
 
   /**
    * A poll found a dialog named by its asking gone: answered in the terminal, or missed mid-repaint. The same words drawn
-   * before its close is told are named by which asking they are, and keep its id where that is not known (heldRequestId):
-   * its row is still open on every client, where another id would ring for it again and an answer to it be refused.
+   * before its close is told keep its id unless they are known to be another asking (heldRequestId): its row is still
+   * open on every client, where another id would ring for it again and an answer to it be refused.
    */
   private missed(sessionId: string): void {
     const held = this.lastWords.get(sessionId)
-    if (held?.startsWith(ASKING_HELD)) this.lastWords.set(sessionId, `${ASKING_MISSED}${held}`)
+    if (held?.by.startsWith(ASKING_HELD)) held.missed = true
   }
 
   /**
@@ -2006,7 +2007,7 @@ export class QuestionWatcher {
     if (held) {
       const seen = this.last.has(sessionId)
       this.last.set(sessionId, fingerprint)
-      if (!seen) this.announce(sessionId, held, view)
+      if (!seen) this.announce(sessionId, held, view, this.lastWords.get(sessionId)?.asking ?? null)
       return
     }
     const asking = this.askingOf(sessionId, view)
@@ -2029,7 +2030,7 @@ export class QuestionWatcher {
     // (and none the watcher holds for it) means a different dialog, and the answer is refused
     // (STALE_QUESTION) instead of keyed into it.
     if (joined && onScreen?.kind === 'question' && onScreen.partial) console.log(`[question] ${sid(sessionId)} cut dialog announced from its hook question`)
-    this.announce(sessionId, requestId, view)
+    this.announce(sessionId, requestId, view, asking)
   }
 
   /**
@@ -2140,7 +2141,7 @@ export class QuestionWatcher {
     return true
   }
 
-  private announce(sessionId: string, requestId: string, view: QuestionView): void {
+  private announce(sessionId: string, requestId: string, view: QuestionView, asking: string | null): void {
     // A question in a dialog's place (#5479): the dialog is closed first, its id never a question's. A question that
     // replaces a question keeps today's way, its new id said over the old.
     const held = this.lastId.get(sessionId)
@@ -2152,7 +2153,7 @@ export class QuestionWatcher {
     // joined, a question kept past its turn is still the one kept, and still read for the window only.
     this.answered.delete(sessionId)
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
-    this.lastWords.set(sessionId, heldBy(view))
+    this.lastWords.set(sessionId, { by: heldBy(view), asking })
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
     // Counted by engine alone, to see how many approvals lose their yes from afar to a dialog the reader doesn't know.
