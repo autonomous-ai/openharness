@@ -3434,12 +3434,22 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     // The records are read a little behind the screen: the last call may still be open as the next request is drawn.
     const APART = boxed(100, 'touch made.txt && echo do ne')
     const SECOND_OF_TWO = NARROW.replace('\n Bash command\n', `\n Bash command${' '.repeat(40)}2 of 2\n`)
+    /** The lead's Edit at [width] with [row] as the line it adds. */
+    const adding = (width: number, row: string) => stripAnsi(EDIT[width]).replace(' 1 +two', () => ` 1 +${row}`)
+    /** The plan recorded at 100 columns with [step] in it, its rules as a pane of [width] draws them. */
+    const plan = (width: number, step = 'Make a file') => stripAnsi(screen('permission-ready-plan-2.1.358-100x40'))
+      .replace('1. Make a file', () => `1. ${step}`).replace(/([\u2594\u254c\u2500])\1{90,}/g, (rule, one: string) => one.repeat(rule.length - 100 + width))
     const ANOTHER: Array<[string, string, string, Partial<State>]> = [
       ['words a blank apart at one width, the last call still open', WIDE, APART, {}],
       ['words a blank apart at one width, after another width', NARROW, boxed(60, 'touch made.txt &&', 'echo do ne'), {}],
       ['another call at a new width', WIDE, NARROW, { asking: SECOND, call: 'toolu_3' }],
       ['no call named at a new width', WIDE, NARROW, { call: undefined }],
       ['other words at a new width', WIDE, boxed(60, 'touch mode.txt &&', 'echo done'), {}],
+      ['words a blank apart at a new width, on a row that breaks at neither', WIDE, boxed(60, 'touch made.txt &&', 'echo do ne'), {}],
+      ['a row that reads as a status line at a new width', adding(100, 'wait (5s)'), adding(60, 'wait (9s)'), {}],
+      ['an Edit\'s row a blank apart at a new width', adding(100, 'a b'), adding(60, 'ab'), {}],
+      ['a row of dashes at a new width', stripAnsi(MAIN[100]).replace('Make a file\n', '--------\n'), stripAnsi(MAIN[60]).replace('Make a file\n', '---------\n'), {}],
+      ['another plan at a new width', plan(100), plan(60, 'Remove a file'), {}],
       ['the second of two at a new width', WIDE, SECOND_OF_TWO, {}],
       ['a choice a blank apart at a new width', MAIN[60], stripAnsi(MAIN[100]).replace('/project from', '/pro ject from'), {}],
       // At 43 columns its heading stands in two columns, and reads as at 60: its choices break elsewhere.
@@ -3458,6 +3468,19 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
         expect(t.apply).not.toHaveBeenCalled()
         t.watcher.stopAll()
       })
+    })
+
+    // What a pane draws of its own accord moves as it is drawn anew: its rules, its cursor, its clock.
+    it.each([
+      ['a plan', plan(100), plan(60)],
+      ['its cursor on another row', stripAnsi(MAIN[100]).replace(' \u276f 1. Yes', '   1. Yes').replace('   2. Yes', ' \u276f 2. Yes'), MAIN[60]],
+      ['its clock ran on', screen('autoblock-2.1.347-100x30'), screen('autoblock-2.1.347-60x30')],
+    ])('the same request: %s', async (_what, before, after) => {
+      const { t, state } = await told(before)
+      state.pane = after
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
     })
 
     // What the mask hides says nothing of whether it is the same: two that differ there alone would count as one.
