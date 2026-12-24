@@ -21,7 +21,9 @@
 ## Questions and answers
 
 The leader said yes to the recommended answers on 2 and 4, and to one word in the tab's people and Tab Activity for the
-person's own agents (Task 21). 1 and 3 wait for the core reviewer: Task 7 step 5 and Task 14 do not start before that.
+person's own agents (Task 21). The core reviewer said yes to 1 and 3, with a rule each: with no turn held by
+the core the screen alone decides, so each engine's reader gives no count while its screen shows a turn at work (Tasks 2 to
+4, held for each engine in Task 7); and turns only is a choice a watch makes, the default stays (Task 14).
 
 1. **An Antigravity whose turn is closed while a tray row is drawn** (a daemon command after `fullyIdle: true`; any waiting
    one after a Harness restart). `inspect` says `working` there, and the wait watch holds nothing, so by the approved
@@ -63,7 +65,8 @@ person's own agents (Task 21). 1 and 3 wait for the core reviewer: Task 7 step 5
 - `background: { count: 0 }` means none runs; no field means it can't be said.
 - The service is named `background`. On Windows every service runs in the core's process, so it also needs its export in
   `services/inline.ts` and one start line in `core/main.ts`.
-- It follows at most 128 agents, a watch's own limit; the rest read Idle, said once in the log.
+- A watch names at most 128 agents, so the service opens a second one past that (two of the computer's 160 at most). Past
+  256 agents the rest read Idle, said once in the log.
 - In a list the word shows whole where word and age take at most half of the row; else the age alone, and the tooltip and
   the screen reader still say Background.
 - No product counter: a failed look is a code in the log, and Task 24 holds the numbers.
@@ -242,6 +245,7 @@ it('waits, one drawn: the clean-up skips it')  // mode 'idle', background 'refus
 it('its turn closed, a daemon command in its tray')  // sessionTurnState false → { activity: 'working', background: { count: 1 } }
 it('idle with a draft in its box: the count stays')  // codex → { activity: 'draft', background: { count: 1 } }
 it('nobody knows its turn: no field')                // sessionTurnState undefined, activity 'working' or 'unknown'
+it('after a restart, a screen at work with a command row: no field')  // each engine: agy `esc to cancel` or a helper at work, Codex's working line, Claude Code's spinner
 ```
 
   `over` also when `sessionTurnState(s.sessionId) === false`, no question is open and `activity` is not `unknown`.
@@ -274,7 +278,8 @@ make the reader use `background` instead of `backgroundCommands`, see it fail, p
 `Daemon.watch(agentIds, heard, lost?, options?: { turnsOnly?: true })`.
 
 - [ ] **Step 1: Failing tests:** with `turnsOnly`, `follows('a')` is false while `turn_ended` and `agent_activity` of `a` are
-  still told; another watch on `a` without it makes `follows('a')` true; `daemon.watch(…, { turnsOnly: true })` sends the field.
+  still told; another watch on `a` without it makes `follows('a')` true, and
+  `harness wait` and `harness watch` ask without it (held by a test); `daemon.watch(…, { turnsOnly: true })` sends the field.
 - [ ] **Step 2:** FAIL. **Step 3: Implement.** **Step 4:** the two specs and `src/core/questions.spec.ts`: PASS. Commit.
 
 ### Task 15: The turn watch serves a second service
@@ -307,7 +312,7 @@ make the reader use `background` instead of `backgroundCommands`, see it fail, p
   Measured in a Linux container with stand-in engines, three rounds: `inspect` of 50 Codex spread over 25 s takes 460 to
   860 ms of the daemon's CPU for all 50, a look 10 ms at the median and 34 ms at most, and 49 ms at most with 8 at once.
 
-**What it does.** Of the live agents of the three engines it follows the first 128.
+**What it does.** Of the live agents of the three engines it follows the first 256, by one turn watch for each 128.
 - An agent it did not know is looked at if one `agents_list` says it is idle. At work, its old count is cleared.
 - **A look.** Claude Code: `claudeCommandsIn` over one table for all that are due (Windows: `inspect`). Codex, Antigravity:
   `inspect`, all of a pass over one line.
@@ -336,7 +341,7 @@ it('codex and agy: the count and `waits` as inspect gave them')
 it('an agent that ended: no look, no timer')
 it('looks at a working agy each minute, and at no working claude or codex')   // (Q2)
 it('a waiting agy that woke: {} at the next look')                            // (Q2): working, no field
-it('follows 128 of 130, and says so once in the log')
+it('follows 130 by two watches; of 260 the first 256, and says so once in the log')
 it('starts over when the core is back')                               // reconnected: list, then looks
 it('logs a code, never a command, a path or a name')
 ```
@@ -615,6 +620,9 @@ paths. List again on the final head, `--run` from a clean tree, and put the rece
 `core/toolWatches.ts`, `backendSocket.ts` and the two lines in `core/main.ts`.
 
 ## Known and left out
+
+- The accounts service's turn watches turn the core's question reads on too. They could ask for turns only as well; left as
+  they are here.
 
 - Antigravity gets no "Finished" when it starts to wait: its turn isn't over for Harness until the commands end, so it reads
   Background at once and Finished at the real end.
