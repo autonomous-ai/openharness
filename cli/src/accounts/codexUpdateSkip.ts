@@ -2,8 +2,10 @@
  * A Codex Harness launched that stops on "Update available" goes on by Skip (#6109): nobody may watch it, and every
  * agent after it on this computer would stop at the same screen. Skip is the screen's option 2, for this launch only,
  * which Codex's own Esc chooses too (update_prompt.rs, rust-v0.178.0); never "Skip until next version", which writes the
- * person's choice into their Codex settings. Codex then goes on with the launch it was given, its task in its
- * arguments, so the task starts once and nothing is typed. Nothing is kept of it.
+ * person's choice into their Codex settings. Only a launch with no task, or a resume (a restore, a restart, an account
+ * move), stops there: Codex given its task as an argument shows a line and runs it (0.175-0.179, the #6109 real run).
+ * Codex then goes on with the launch it was given, so nothing is typed. Nothing is kept of it. A message Harness sends
+ * it after a restart waits for the screen to be gone (`gone`, accounts/switcher.ts `sayLater`).
  *
  * Only a Codex Harness started (harnessCodex). Its screen is read by the daemon as it is now (`agent_close` `inspect`, accounts/coreDoor.ts `look`): once when
  * this service first hears of it, which finds one that waited from before this version, as its launch starts, and each
@@ -63,6 +65,11 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
   ended(agentId: string): void
   /** The agents followed since the last of these are followed now: one asked before is read. */
   caughtUp(): void
+  /** A question of a followed agent closed, or it rests: whatever it showed is gone. */
+  rests(agentId: string): void
+  /** True once that agent's update screen is gone, as a read here, its question's close or its end tells; false when
+   *  [ms] are over first. Pushed, never polled: a message Harness sends it after a restart waits for this (#6109). */
+  gone(agentId: string, ms: number): Promise<boolean>
 } {
   /** Every Codex of Harness's launch heard of, as last told. */
   const rows = new Map<string, RegisteredSession>()
@@ -73,6 +80,8 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
   /** Keys pressed, and reads failed in a row, in this launch. */
   const keys = new Map<string, number>()
   const failed = new Map<string, number>()
+  /** Who waits for each agent's screen to be gone: one wait each, as each is a switch's. */
+  const waits = new Map<string, (gone: boolean) => void>()
   /** A read due later, after a key or a failed read: no other reads it meanwhile, but a question after a failed read. */
   const due = new Map<string, { timer: NodeJS.Timeout; after: 'key' | 'read' }>()
   /** Left at the screen in this launch: read no more until it launches again, or, left unread, until it asks. */
@@ -164,7 +173,7 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
         return
       }
       failed.delete(agentId)
-      if (screen === 'other') return
+      if (screen === 'other') { cleared(agentId); return }
       const pressed = keys.get(agentId) ?? 0
       if (pressed >= SKIP_TRIES) { leave(agentId, 'keys', pressed); return }
       keys.set(agentId, pressed + 1)
@@ -222,7 +231,12 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
     askedAgain.delete(agentId)
   }
 
+  function cleared(agentId: string): void {
+    waits.get(agentId)?.(true)
+  }
+
   function forget(agentId: string): void {
+    cleared(agentId)
     if (!rows.delete(agentId)) return
     newLaunch(agentId)
     again.delete(agentId)
@@ -253,6 +267,20 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       const ids = [...fresh]
       fresh.clear()
       for (const agentId of ids) look(agentId)
+    },
+    rests: cleared,
+    gone(agentId, ms) {
+      waits.get(agentId)?.(false)
+      return new Promise((resolve) => {
+        const done = (gone: boolean): void => {
+          clearTimeout(timer)
+          waits.delete(agentId)
+          resolve(gone)
+        }
+        const timer = setTimeout(() => { done(false) }, ms)
+        timer.unref?.()
+        waits.set(agentId, done)
+      })
     },
   }
 }
