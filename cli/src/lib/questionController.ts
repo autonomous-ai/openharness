@@ -1847,8 +1847,10 @@ export class QuestionWatcher {
     if (!held || held.by !== heldBy(view)) return undefined
     if (held.missed || held.keyed) {
       const asking = this.deps.asking?.(sessionId) ?? null
+      const inDoubtNow = asking === null || (held.own !== undefined && held.asking === null)
       // In doubt, what is drawn after a read that missed it is still it, and after a key from here another.
-      if (asking === null || (held.own !== undefined && held.asking === null) ? held.keyed : asking !== held.asking) return undefined
+      const another = inDoubtNow ? held.keyed === true : asking !== held.asking
+      if (another) return undefined
     }
     return this.lastId.get(sessionId)
   }
