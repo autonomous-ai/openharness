@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
 import { parsePermissionPane, stripAnsi } from '../engines/kit/questionPane.js'
-import type { PaneAsk, PaneView, QuestionView } from '../engines/facets/screen.js'
+import type { PaneAsk, PaneView, PersonDialog, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
 import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps, type QuestionAnswerPayload } from './questionController.js'
 
@@ -1747,15 +1747,15 @@ describe('an approval is one asking', () => {
   const watching = (first: string | null | undefined = FIRST) => {
     vi.useFakeTimers()
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const state: { asking: string | null | undefined; view: PaneView } = { asking: first, view: approval }
-    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), onClear = vi.fn(), asking = vi.fn(() => state.asking)
+    const state: { asking: string | null | undefined; view: PaneView; dialog: PersonDialog | null } = { asking: first, view: approval, dialog: null }
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), onClear = vi.fn(), onDialog = vi.fn(), asking = vi.fn(() => state.asking)
     const capture = vi.fn(async (): Promise<string | null> => 'pane')
     const watcher = new QuestionWatcher({ getSession: row, capture, hasDevice: () => true, asking,
-      readPane: async () => ({ question: state.view, dialog: null }), onQuestion, onQuestionGone, onClear })
+      readPane: async () => ({ question: state.view, dialog: state.dialog }), onQuestion, onQuestionGone, onClear, onDialog })
     const polls = (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count)
     const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
     watcher.start('session')
-    return { watcher, state, capture, asking, onQuestionGone, onClear, polls, ids }
+    return { watcher, state, capture, asking, onQuestionGone, onClear, onDialog, polls, ids }
   }
 
   describe('its id', () => {
@@ -1958,6 +1958,43 @@ describe('an approval is one asking', () => {
     t.state.asking = FIRST
     await t.polls(3)
     expect(t.ids()).toEqual([questionRequestId('session', approval, FIRST)])
+    t.watcher.stopAll()
+  })
+
+  // Claude Code's view scrolled up over it (#6144): the line there is told by itself only at a watch's first read, which a
+  // read that told nothing yet is not. Else nobody is told until the view is back at the bottom.
+  it.each<[string, (t: ReturnType<typeof watching>) => Promise<void>]>([
+    ['at the watch\'s first read', async () => {}],
+    ['at a later one, its hook\'s wait said', async (t) => { t.state.view = null; await t.polls(); t.watcher.awaitDialog('session'); t.state.view = approval }],
+  ])('scrolled away from while it waited for its transcript just after a start, the scrolled view is told: drawn %s', async (_when, before) => {
+    const t = watching()
+    t.state.asking = undefined
+    await before(t)
+    await t.polls()
+    Object.assign(t.state, { view: null, dialog: 'scrolled' })
+    await t.polls(3)
+    expect(t.onDialog.mock.calls).toEqual([['session', dialogRequestId('session', 'scrolled'), 'scrolled']])
+    Object.assign(t.state, { asking: FIRST, view: approval, dialog: null })
+    await t.polls(2)
+    expect(t.ids()).toEqual([questionRequestId('session', approval, FIRST)])
+    t.watcher.stopAll()
+  })
+
+  it.each([
+    ['another call settled beside it meanwhile', async (_polls: () => Promise<unknown>) => {}, SECOND],
+    ['after a read that missed it, in doubt', async (polls: () => Promise<unknown>) => { await polls() }, null],
+  ])('told, then scrolled up over and back, it keeps its id: %s', async (_how, missed, asking) => {
+    const t = watching()
+    await t.polls()
+    t.state.view = null
+    await missed(t.polls)
+    Object.assign(t.state, { asking, dialog: 'scrolled' })
+    await t.polls(3)
+    Object.assign(t.state, { view: approval, dialog: null })
+    await t.polls(2)
+    expect(new Set(t.ids())).toEqual(new Set([questionRequestId('session', approval, FIRST)]))
+    expect(t.onQuestionGone).not.toHaveBeenCalled()
+    expect(t.onDialog).not.toHaveBeenCalled()
     t.watcher.stopAll()
   })
 
