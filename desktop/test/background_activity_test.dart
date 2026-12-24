@@ -5,6 +5,8 @@
 // It is quiet: no mark, no sound, no notice. In a list the word is whole or
 // not there, and with the time never takes more than half of the row. A tab's
 // people and Tab Activity: tab_people_test.dart, tab_activity_sidebar_test.dart.
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -473,23 +475,40 @@ void main() {
       'word is ${whole ? 'whole' : 'not there'} and the name keeps its room',
       (tester) async {
         final app = _app();
-        await _frame(app, 'a0', background: {'count': 1});
+        await _frame(app, 'a0');
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(width, 900);
         addTearDown(tester.view.reset);
         await tester.pumpWidget(_welcome(app, composer: true, scale: scale));
         await _listed(tester);
+        final name = find.text(_name);
+        final idle = tester.getSize(name).width;
+        await _frame(app, 'a0', background: {'count': 1});
+        await tester.pump();
         expect(tester.takeException(), isNull);
         expect(_word, whole ? findsOneWidget : findsNothing);
         expect(find.text('4m'), whole ? findsNothing : findsOneWidget);
-        expect(tester.getSize(find.text(_name)).width, greaterThan(0));
+        final row = find.byKey(
+          ValueKey('welcome-session-${agentDestinationId('m', 'a0')}'),
+        );
         if (whole) {
-          _expectWhole(
-            tester,
-            find.byKey(
-              ValueKey('welcome-session-${agentDestinationId('m', 'a0')}'),
+          _expectWhole(tester, row);
+          // Half of the row at least, or all it needs.
+          final drawn = tester.renderObject<RenderParagraph>(
+            find.descendant(of: name, matching: find.byType(RichText)),
+          );
+          expect(
+            drawn.size.width,
+            greaterThanOrEqualTo(
+              math.min(
+                tester.getSize(row).width / 2,
+                drawn.getMaxIntrinsicWidth(double.infinity),
+              ),
             ),
           );
+        } else {
+          // At large text the time alone takes more than that, Idle or not.
+          expect(tester.getSize(name).width, idle);
         }
         await _end(tester, app);
       },
