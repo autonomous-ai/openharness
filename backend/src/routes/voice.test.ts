@@ -117,7 +117,9 @@ import { logger } from '../utils/logger.js'
 
 const FREE: PlanRow = { id: 'plan-free', autonomousEnv: 'prod', isDefault: true, dailyVoiceLimitSeconds: 120 * 60 }
 const PRO: PlanRow = { id: 'plan-pro', autonomousEnv: 'prod', isDefault: false, dailyVoiceLimitSeconds: 120 * 60 }
-const MAX: PlanRow = { id: 'plan-max', autonomousEnv: 'prod', isDefault: false, dailyVoiceLimitSeconds: 0 }
+const MAX: PlanRow = { id: 'plan-max', autonomousEnv: 'prod', isDefault: false, dailyVoiceLimitSeconds: 10 * 60 * 60 }
+/** No plan is seeded without a limit; a row that says 0 still means none. */
+const UNLIMITED: PlanRow = { id: 'plan-unlimited', autonomousEnv: 'prod', isDefault: false, dailyVoiceLimitSeconds: 0 }
 
 const BYTES_PER_SECOND = 16_000 * 2 // 16 kHz, mono, 16-bit: what the phone and the dial record
 
@@ -205,7 +207,7 @@ const openRouterKey = env.JEV_OPENROUTER_API_KEY
 beforeEach(async () => {
   vi.clearAllMocks()
   store.machines = []
-  store.plans = [FREE, PRO, MAX]
+  store.plans = [FREE, PRO, MAX, UNLIMITED]
   store.usage.clear()
   store.reservations.clear()
   env.VOICE_INFLIGHT_MAX_BYTES = budget
@@ -302,9 +304,23 @@ describe('POST /api/voice/stt', () => {
       expect((await send(app, wav(61))).statusCode).toBe(429)
     })
 
+    it('gives a Max account 10 hours a day, then refuses it in hours, without calling Deepgram', async () => {
+      store.machines = [{ userId: 'user-1', planId: FREE.id }, { userId: 'user-1', planId: MAX.id }]
+      spent('user-1', 35_940)
+      expect((await send(app, wav(60))).statusCode).toBe(200)
+      expect(usedSeconds('user-1')).toBe(36_000)
+      transcribeWavWithDeepgram.mockClear()
+      const res = await send(app, wav(1))
+      expect(res.statusCode).toBe(429)
+      expect(res.json().error.code).toBe('DAILY_VOICE_LIMIT_REACHED')
+      expect(res.json().error.message).toBe("You've used today's voice limit (10 hours a day). It resets at midnight UTC.")
+      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
+      expect(usedSeconds('user-1')).toBe(36_000)
+    })
+
     it('lifts the cap for an account on an unlimited plan', async () => {
-      store.machines = [{ userId: 'user-1', planId: MAX.id }]
-      spent('user-1', 7200)
+      store.machines = [{ userId: 'user-1', planId: UNLIMITED.id }]
+      spent('user-1', 36_000)
       expect((await send(app, wav(590))).statusCode).toBe(200)
     })
 
