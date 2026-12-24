@@ -2661,7 +2661,7 @@ class _PaneContent extends StatelessWidget {
           verdict: owner?.verdict,
           working:
               owner != null &&
-              harnessActivity(notifier, pane.machineId, owner.id) ==
+              tabMemberActivity(notifier, pane.machineId, owner.id) ==
                   HarnessActivity.working,
           onClose: close,
           compactHeader: swarmMode,

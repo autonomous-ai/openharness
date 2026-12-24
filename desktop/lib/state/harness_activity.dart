@@ -104,9 +104,9 @@ HarnessActivity? harnessActivity(
   return background == null ? HarnessActivity.idle : HarnessActivity.background;
 }
 
-/// [harnessActivity] for a tab's people and Tab Activity, whose one word is
-/// `working`, `background` or `idle`: a turn that waits on the person is still
-/// working there.
+/// [harnessActivity] for a tab's people, Tab Activity and a viewer's header,
+/// which know `working`, `background` and `idle` only: a turn that waits on the
+/// person is still working there.
 HarnessActivity tabMemberActivity(
   AppNotifier app,
   String machineId,
