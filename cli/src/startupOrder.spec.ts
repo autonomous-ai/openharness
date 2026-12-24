@@ -212,6 +212,20 @@ describe('the core\'s start-up order (core/main.ts)', () => {
     expect(shutdown.lastIndexOf('leave()')).toBeGreaterThan(shutdown.indexOf('registry.flush({ exiting: true })'))
   })
 
+  // A Terminal's messages wait outside the agents' controller (core/input.ts): the step is the one that answers both.
+  it('answers every message that waits before it closes anything, at a stop and at an update', () => {
+    const source = code(SOURCE)
+    const update = source.slice(source.indexOf('const updateTeardown ='), source.indexOf('daemonBoot.applyStagedUpdate ='))
+    const shutdown = source.slice(source.indexOf('const shutdown ='), source.indexOf('daemonBoot.stopHere = (why)'))
+    for (const teardown of [update, shutdown]) {
+      const answered = teardown.indexOf('inputs.answerWaiting()')
+      expect(answered).toBeGreaterThan(-1)
+      for (const closed of ['ports.devices?.stop()', 'agentReconciler.stop()', 'localWsServer.close()', 'backend.stop()']) {
+        expect(teardown.indexOf(closed), closed).toBeGreaterThan(answered)
+      }
+    }
+  })
+
   it('on Windows, claims the data folder once no daemon serves it, before reading or listening, and gives it up with the socket', () => {
     const source = code(SOURCE)
     const claimed = source.indexOf("? await claimDataFolder(env.ADAPTER_DATA_DIR, ensureDaemonToken(env.ADAPTER_DATA_DIR), ")

@@ -738,6 +738,65 @@ describe('a Stop of the person\'s before Harness stops', () => {
     await pass(60_000)
     expect([t.keys, t.errors]).toEqual([[], ['Stop did not reach this agent.']])
   })
+
+  /** Codex's screen, which the test changes, each reading taking [slow] ms from when the test says so. */
+  const codexScreen = (over: Partial<SessionInputDeps>) => {
+    const now = { busy: false, background: 0, slow: 0 }
+    const screen = () => ({ busy: now.busy, waiting: false, messageHold: null, pane: { draft: false }, ...(now.background ? { background: now.background } : {}), ...(now.busy ? { commandRunning: true } : {}) })
+    const t = setup('codex', { readScreen: (async () => screen()) as never,
+      capture: () => now.slow ? new Promise((read) => setTimeout(read, now.slow, 'a screen')) : Promise.resolve('a screen'), ...over })
+    return { ...t, now }
+  }
+
+  it('a Stop pressed twice as Harness stops is told once', async () => {
+    const t = codexScreen({})
+    t.controller.setTurnOpen('a1', true)
+    t.controller.cancel('a1')
+    t.controller.cancel('a1')
+    await pass(100)
+    await t.controller.answerWaiting()
+    t.now.busy = true
+    await pass(60_000)
+    expect([t.keys, t.errors]).toEqual([[], ['Stop did not reach this agent.']])
+  })
+
+  // #6069 part 2: the engine's own command ends what its key left running, and is typed as a message is.
+  it('its key in, the command it left running looked at as Harness stops: nothing is typed, and the person is told how to end it', async () => {
+    const injectCommand = vi.fn(async () => ok), t = codexScreen({ injectCommand })
+    t.now.busy = true
+    t.now.background = 1
+    t.sendKey.mockImplementation(async () => { t.now.busy = false; t.now.slow = 200; return true })
+    t.controller.cancel('a1')
+    await pass(300)
+    expect(t.keys).toEqual(['Escape'])
+    await t.controller.answerWaiting()
+    await pass(60_000)
+    expect(injectCommand).not.toHaveBeenCalled()
+    expect(t.errors).toEqual([expect.stringContaining('its command still runs')])
+  })
+
+  it('a command of the engine\'s own that waits for the pane as Harness stops may not be typed after', async () => {
+    let allowed: (() => boolean) | undefined
+    const t = setup('openclaw', { injectCommand: (_id, _line, may) => { allowed = may; return never() } })
+    void t.controller.typeCommand('a1', '/session main')
+    expect(allowed?.()).toBe(true)
+    await t.controller.answerWaiting()
+    expect(allowed?.()).toBe(false)
+  })
+
+  it('a turn that shows late after its Stop, its screen being read as Harness stops, is not stopped again', async () => {
+    const restop = vi.fn(), t = codexScreen({ restop })
+    t.send('go on')
+    await pass(0)
+    t.controller.cancel('a1')
+    await pass(5_000)
+    expect(t.keys).toEqual([])
+    Object.assign(t.now, { busy: true, slow: 200 })
+    t.controller.onTurnStarted('a1', 'go on')
+    await t.controller.answerWaiting()
+    await pass(60_000)
+    expect([restop.mock.calls, t.errors]).toEqual([[], []])
+  })
 })
 
 describe('the step itself', () => {

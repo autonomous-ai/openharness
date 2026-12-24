@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { STOPPED_FIRST, type MessageOutcome, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, STOPPED_FIRST, type MessageOutcome, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { CloudResult } from './api.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld,
   type ProcessIdentity, type SubmitOptions, type TerminalActionResult, type TerminalPaneRead, type TerminalRuntimeRef } from '../lib/terminalTypes.js'
@@ -657,6 +657,19 @@ describe('the session input controller\'s dependencies', () => {
     }
     expect(Object.values(full).flat()).not.toContain('typed')
     expect(short).toEqual(full)
+  })
+
+  // The daemon stops while it waits for the pane or its screen: asked last, right before the paste (#6058).
+  it('types no command of the engine\'s own once it no longer may', async () => {
+    const run = deps(), session = sessionInputDeps(run.deps, () => lock(run.calls))
+    let may = true
+    const read = run.deps.readScreen
+    run.deps.readScreen = async (...asked) => { may = false; return read(...asked) }
+    const late = sessionInputDeps(run.deps, () => lock(run.calls))
+    expect(await late.injectCommand!('a1', '/session', () => may)).toMatchObject({ state: 'failed', dispatch: 'not_started' })
+    expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
+    may = true
+    expect(await session.injectCommand!('a1', '/session', () => true)).toMatchObject({ state: 'succeeded' })
   })
 
   // The same through real captures of Claude Code 2.1.327, 2.1.337 and 2.1.339, each at the height it was taken: a dialog
@@ -1680,6 +1693,105 @@ describe('a person\'s message to a plain Terminal', () => {
     await moveGate.refuse('sh')
     expect(t.told().slice(4)).toEqual([outcome('refused', HELD, 4), error(HELD)])
     expect(t.usage.mock.calls).toEqual([['taken'], ['taken'], ['runtime_gone'], ['held']])
+  })
+
+  // #6058: whoever sent one that still waits hears what became of it, and nothing goes in after that.
+  describe('as Harness stops', () => {
+    const RESTARTED = 'Harness restarted before this message was sent. Send it again.'
+    const refused = (n = 1) => [outcome('refused', RESTARTED, n), error(RESTARTED)]
+    const now = () => vi.advanceTimersByTimeAsync(0)
+
+    it('two waiting for the pane are refused in turn, and never typed', async () => {
+      const t = terminal(), other = gate()
+      const writing = t.inputs.deviceInput.legacyWrite('sh', () => other.shut)
+      t.send('one', 1)
+      t.send('two', 2)
+      await t.inputs.answerWaiting()
+      expect(t.told()).toEqual([...refused(1), ...refused(2)])
+      other.open()
+      await writing
+      await minute()
+      expect(t.writes).toEqual([])
+      expect(t.told()).toHaveLength(4)
+      expect(t.usage.mock.calls).toEqual([['held'], ['held']])
+    })
+
+    it.each<[string, (moveGate: MoveGate) => Promise<void>]>([
+      ['its Terminal let go', (moveGate) => moveGate.release('sh')], ['its Terminal refused', (moveGate) => moveGate.refuse('sh')],
+    ])('one waiting while its Terminal changes host is refused, and nothing comes of it after, %s', async (_what, ends) => {
+      const moveGate = new MoveGate(), t = terminal({ moveGate })
+      moveGate.hold('sh')
+      t.send('ls')
+      await t.inputs.answerWaiting()
+      expect(t.told()).toEqual(refused())
+      await ends(moveGate)
+      await minute()
+      expect(t.writes).toEqual([])
+      expect(t.told()).toHaveLength(2)
+    })
+
+    it('one an app gave no id hears the words alone', async () => {
+      const t = terminal(), other = gate()
+      void t.inputs.deviceInput.legacyWrite('sh', () => other.shut)
+      t.inputs.messageRequest({ agentId: 'sh', content: 'ls', engine: 'terminal' })
+      await t.inputs.answerWaiting()
+      other.open()
+      await minute()
+      expect(t.writes).toEqual([])
+      expect(t.told()).toEqual([error(RESTARTED)])
+    })
+
+    it('one being typed is waited for and told sent, the one behind it refused at once', async () => {
+      const t = terminal(), typing = gate()
+      t.pasted = () => typing.shut
+      t.send('one', 1)
+      await now()
+      t.send('two', 2)
+      const answered = t.inputs.answerWaiting()
+      expect(t.told()).toEqual(refused(2))
+      typing.open()
+      await answered
+      expect(t.told()).toEqual([...refused(2), outcome('sent', undefined, 1)])
+      await minute()
+      expect(t.writes).toEqual(['%1 one', '%1 Enter'])
+      expect(t.told()).toHaveLength(3)
+    })
+
+    it.each([['typed, its Enter not yet', ['%1 ls']], ['not pasted yet', []]])('one still being typed after 1 s (%s) is unknown, once, and nothing more goes in', async (how, writes) => {
+      const t = terminal(), slow = gate()
+      if (writes.length) t.pasted = () => slow.shut
+      else vi.mocked(t.backend.paneState).mockImplementation(async () => { await slow.shut; return t.pane })
+      t.send('ls')
+      await now()
+      const answered = t.inputs.answerWaiting()
+      await vi.advanceTimersByTimeAsync(ANSWER_WITHIN_MS)
+      await answered
+      expect(t.told(), how).toEqual([outcome('unknown', NOT_CONFIRMED), error(NOT_CONFIRMED)])
+      slow.open()
+      await minute()
+      expect(t.writes).toEqual(writes)
+      expect(t.told()).toHaveLength(2)
+      expect(t.usage.mock.calls).toEqual([['ambiguous']])
+    })
+
+    it('one that comes after is refused, and a copy of one already sent is told so', async () => {
+      const t = terminal()
+      t.send('ls', 1)
+      await now()
+      await t.inputs.answerWaiting()
+      t.send('ls', 1)
+      t.send('pwd', 2)
+      await minute()
+      expect(t.told()).toEqual([outcome('sent'), outcome('sent'), ...refused(2)])
+      expect(t.writes).toEqual(['%1 ls', '%1 Enter'])
+    })
+
+    it('the agents\' messages are answered by the same step, and none waiting takes no time', async () => {
+      const t = terminal(), agents = vi.spyOn(t.inputs.input, 'answerWaiting'), timers = vi.spyOn(globalThis, 'setTimeout')
+      await t.inputs.answerWaiting()
+      expect(agents).toHaveBeenCalledOnce()
+      expect(timers).not.toHaveBeenCalled()
+    })
   })
 
   // Only the person's own message goes this way: everything else that writes to an agent finds no engine to write to.
