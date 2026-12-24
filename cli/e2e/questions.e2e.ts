@@ -45,11 +45,12 @@ async function answer(client: LocalClient, agentId: string, requestId: string, a
   client.send('question_response', { requestId, agentId, answers })
   return (await reply).payload as Record<string, any>
 }
-/** Starts the subagent scout, which works on past its lead's answer (fakeEngine.mjs `!spawn`). Harness keeps the lead's turn
+/** Starts the subagent scout, which works on past its lead's answer to the test's end, and asks to run `printf hi` each time
+ *  the test writes `scout.ask` (fakeEngine.mjs `!spawn`). Harness keeps the lead's turn
  *  open while it does, so the wait is for the answer, not the turn's end. */
-async function spawnScout(client: LocalClient, agentId: string, asks = ''): Promise<void> {
+async function spawnScout(client: LocalClient, agentId: string): Promise<void> {
   const answered = client.next((frame) => isTurn('text_delta', agentId)(frame) && String(frame.payload?.content).includes('started scout'), 45_000, 'the lead\'s answer')
-  client.send('message', { agentId, content: `!spawn scout${asks}` })
+  client.send('message', { agentId, content: '!spawn scout asks printf hi' })
   await answered
 }
 
@@ -240,7 +241,7 @@ describe('an agent asks a question', () => {
     const yes = (asked: Record<string, any>) => ({ [asked.questions[0].q]: asked.questions[0].options[0] })
     const keys = () => readFileSync(join(d.root, 'question-keys-claude'), 'utf8')
 
-    await spawnScout(client, agent.id, ' asks printf hi')
+    await spawnScout(client, agent.id)
     // The lead's next turn stays open throughout.
     const started = client.next(isTurn('turn_started', agent.id), 45_000, 'turn_started')
     client.send('message', { agentId: agent.id, content: '!hold' })
