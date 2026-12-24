@@ -733,7 +733,6 @@ class _AgentPreview extends StatelessWidget {
       // that waits says `Needs you` below.
       null ||
       HarnessActivity.needsInput ||
-      HarnessActivity.paused ||
       HarnessActivity.unknown ||
       HarnessActivity.starting => HarnessActivity.idle,
       // Another account's agents are told working or idle only.
@@ -741,13 +740,15 @@ class _AgentPreview extends StatelessWidget {
       _ => status,
     };
     final failed = waiting == null && told == HarnessActivity.failed;
+    // Stopped is said as everywhere (#6169), in the quiet ink: nothing runs.
+    final stopped = waiting == null && told == HarnessActivity.paused;
     final state =
         unavailable ??
         (waiting != null
             ? 'Needs you'
-            // Its first part, as a List row has it: `Finished`.
+            // Its first part, as a List row has it: `Done`.
             : told.label.split(' · ').first);
-    final color = offline
+    final color = offline || stopped
         ? muted.color!
         : desktop
         ? waiting != null
