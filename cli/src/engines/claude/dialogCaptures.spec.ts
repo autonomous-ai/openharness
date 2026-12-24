@@ -239,7 +239,8 @@ describe('whose permission it is', () => {
     .concat(['100x30', '80x24'].map(size => `permission-teammate-2.1.357-${size}.txt`))
     // At 43 columns its heading stands in two columns over two rows; a long name is cut; a workflow's says no `agent`.
     .concat(['permission-subagent-2.1.358-43x24.txt', 'permission-subagent-long-2.1.358-43x24.txt', 'permission-subagent-long-2.1.358-100x40.txt',
-      'permission-subagent-workflow-2.1.358-100x40.txt']))(
+      'permission-subagent-workflow-2.1.358-100x40.txt'])
+    .concat(['in', 'ls', 'read'].map(name => `permission-long-folder-agent-${name}-2.1.358-43x70.txt`)))(
     'one that names who asks says no place: %s', (name) => {
       expect(placeOf(own(name))).toBeNull()
       expect(screenReading(structuredClone(screen.inspect(own(name))))).toBe(true)
@@ -299,7 +300,8 @@ describe('whose permission it is', () => {
       'permission-reason-quoted-2.1.357-100x30', 'permission-reason-variable-2.1.357-100x30', 'permission-redrawn-2.1.358-80x24', 'permission-rows-2.1.357-100x30',
       'permission-rows-2.1.357-80x24', 'scrolled-permission-bottom-2.1.358-100x30', 'scrolled-permission-bottom-2.1.358-80x24', 'stop-permission-2.1.358-80x24',
       ...['alone-2.1.357-43x30', 'alone-2.1.357-80x30', 'cut-2.1.357-43x30', 'cut-2.1.357-60x30', 'cut-2.1.357-80x30', 'edge-2.1.357-60x30',
-        'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`)],
+        'edge-2.1.357-80x30', 'edge-light-2.1.357-80x30', 'near-2.1.357-80x30'].map(name => `permission-access-${name}`),
+      ...['in', 'ls'].map(name => `permission-long-folder-${name}-2.1.358-43x70`)],
     'PowerShell command': ['permission-powershell', 'permission-powershell-described', 'permission-powershell-rows']
       .flatMap(name => ['100x30', '60x20', '80x24'].map(size => `${name}-2.1.357-win-${size}`)),
     'Edit file': ['permission-edit-2.1.357-100x30', 'permission-edit-2.1.357-60x20', 'permission-edit-long-2.1.357-80x24', 'permission-edit-path-cut-2.1.357-80x24',
@@ -309,7 +311,7 @@ describe('whose permission it is', () => {
     // 2.1.209 draws it over a box.
     'Edit notebook': ['permission-notebook-2.1.357-100x30', 'permission-notebook-2.1.209-100x40'],
     'Read file': ['permission-read-2.1.357-100x30', 'permission-read-2.1.357-80x24', 'permission-read-path160-2.1.357-100x30', 'permission-read-path160-2.1.357-80x24',
-      'permission-read-path60-2.1.357-80x24'],
+      'permission-read-path60-2.1.357-80x24', 'permission-long-folder-read-2.1.358-43x70'],
     Fetch: ['permission-fetch-2.1.357-100x30', 'permission-fetch-2.1.357-60x20', 'permission-fetch-long-2.1.357-80x24'],
     'Tool use': ['permission-mcp-2.1.357-100x30', 'permission-mcp-long-2.1.357-60x20', 'permission-search-2.1.357-100x30'],
     'Exit plan mode?': ['permission-exit-plan-2.1.357-100x30'],
@@ -320,7 +322,7 @@ describe('whose permission it is', () => {
 
   it('knows every permission of the lead\'s recorded here with its heading on the pane', () => {
     const names = readdirSync(new URL('./__fixtures__/', import.meta.url))
-      .filter(name => /^(?:permission|autoblock|scrolled-permission-bottom|stop-permission)-(?!teammate-|subagent-|(?:rows|long)-cut-|ready-plan-2\.1\.209-|esc-|sweep-)/.test(name))
+      .filter(name => /^(?:permission|autoblock|scrolled-permission-bottom|stop-permission)-(?!teammate-|subagent-|long-folder-agent-|(?:rows|long)-cut-|ready-plan-2\.1\.209-|esc-|sweep-)/.test(name))
     expect(LEAD.map(([name]) => name).sort()).toEqual(names.sort())
   })
 
