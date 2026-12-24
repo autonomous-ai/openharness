@@ -1763,6 +1763,7 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       terminal: {
         captureTerminal: vi.fn(async () => shown()),
         validateTerminal: vi.fn(async () => true),
+        terminalGone: async () => false,
         submitTerminalAction: vi.fn(async (_id: string, text: string) => { typed.push(text); return done }),
         keyTerminalAction: vi.fn(async (_id: string, key: string) => { keys.push(key); return done }),
         pinTerminalControl: vi.fn(() => () => {}),
@@ -2188,6 +2189,7 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       terminal: {
         captureTerminal: vi.fn(async () => shown),
         validateTerminal: vi.fn(async () => true),
+        terminalGone: async () => false,
         submitTerminalAction: vi.fn(async (_id: string, text: string) => { typed.push(text); return done }),
         keyTerminalAction: vi.fn(async () => done),
         pinTerminalControl: vi.fn(() => () => {}),

@@ -3715,6 +3715,71 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       expect(t.keys).toEqual(['Escape'])
     })
 
+    // Codex may take the key and end before its screen is read again (#6135): its Stop is the person's then, and its end
+    // after it no stop of its own. One whose turn goes on after the key is not stopped, whatever it does later.
+    it('takes a Codex that ends right after its key, before its screen says so, as stopped by the person', async () => {
+      const keys: string[] = [], onError = vi.fn()
+      let alive = true
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, terminalGone: async () => !alive, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); alive = false; return true },
+        capture: async () => alive ? screen('working-command') : null, onError })
+      expect(await controller.cancelConfirmed('s1')).toBe(true)
+      expect(keys).toEqual(['Escape'])
+      expect(onError).not.toHaveBeenCalled()
+    })
+
+    // A probe of the terminal that can't answer, as on a busy computer, says nothing of the engine: its Stop is not known
+    // to have stopped anything, and nothing settles. Nor does a terminal known gone only once the Stop's hold is over.
+    it.each([
+      ['still running', async () => false],
+      ['its terminal not known gone, the probe never answering', () => new Promise<boolean>(() => {})],
+      ['its terminal known gone only after the Stop\'s hold', () => new Promise<boolean>((done) => setTimeout(() => done(true), 6_000))],
+    ])('takes a Codex whose screen can\'t be read after its key, %s, as not known to have stopped', async (_why, terminalGone) => {
+      vi.useFakeTimers()
+      try {
+        const keys: string[] = [], onError = vi.fn()
+        const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+          // Its probe as on a busy computer once the key is in: not alive, which is not gone.
+          getSession: () => session('codex'), validateRuntime: async () => keys.length === 0, terminalGone, inject: async () => true,
+          sendKey: async (_id, key) => { keys.push(key); return true },
+          capture: async () => keys.length === 0 ? screen('working-command') : null, onError })
+        const stopped = controller.cancel('s1')
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(await stopped).toBe(false)
+        expect(keys).toEqual(['Escape'])
+        expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.policy('codex')!.stop!.notStoppedText)
+      } finally { vi.useRealTimers() }
+    })
+
+    it('tells the person a Codex whose screen can\'t be read after its key, still running, didn\'t stop', async () => {
+      const keys: string[] = [], onError = vi.fn()
+      const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+        getSession: () => session('codex'), validateRuntime: async () => true, terminalGone: async () => false, inject: async () => true,
+        sendKey: async (_id, key) => { keys.push(key); return true },
+        capture: async () => keys.length === 0 ? screen('working-command') : null, onError })
+      expect(await controller.cancel('s1')).toBe(false)
+      expect(keys).toEqual(['Escape'])
+      expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.policy('codex')!.stop!.notStoppedText)
+    })
+
+    it('takes a Codex whose turn goes on after its key as not stopped, though it ends later', async () => {
+      vi.useFakeTimers()
+      try {
+        const keys: string[] = [], onError = vi.fn()
+        let alive = true
+        const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+          getSession: () => session('codex'), validateRuntime: async () => alive, inject: async () => true,
+          sendKey: async (_id, key) => { keys.push(key); return true }, capture: async () => screen('working-command'), onError })
+        const stopped = controller.cancel('s1')
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(await stopped).toBe(false)
+        alive = false
+        expect(keys).toEqual(['Escape'])
+        expect(onError).toHaveBeenCalledWith('s1', inlineSubmission.policy('codex')!.stop!.notStoppedText)
+      } finally { vi.useRealTimers() }
+    })
+
     it.each(['idle', 'interrupted-command-left'])('presses nothing on %s: its turn is over, and Ctrl-C would quit Codex', async (name) => {
       const t = stopping([screen(name)])
       expect(await t.controller.cancelConfirmed('s1')).toBe(false)
