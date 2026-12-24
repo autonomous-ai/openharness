@@ -982,13 +982,36 @@ void main() {
       desk.expectLine(_refusal);
       expect(desk.box, _text);
 
-      // It doesn't speak for the next one.
-      await desk.asks('q2');
+      // Said again, it is still that one.
+      await desk.asks();
       desk.expectLine(_refusal);
       await desk.answered();
       await onlyTheLineWent(desk);
       await desk.close();
     });
+
+    testWidgets(
+      "its line doesn't speak for the question that takes its place",
+      (tester) async {
+        final desk = _Desk(tester);
+        await desk.open();
+        await desk.asks();
+        await desk.refusedFor(await desk.send('one'), {'id': 'q1'});
+        // The computer says no close between the two.
+        await desk.asks('q2');
+        desk.expectNoLine();
+        expect(desk.box, 'one');
+
+        await desk.wait(600);
+        await desk.refusedFor(await desk.send('two'), {'id': 'q2'});
+        desk.expectLine(_refusal);
+        await desk.answered('q2');
+        desk.expectNoLine();
+        expect(desk.box, 'two');
+        expect(desk.sent, hasLength(2));
+        await desk.close();
+      },
+    );
 
     testWidgets("its line goes at the turn's end too", (tester) async {
       final desk = _Desk(tester);

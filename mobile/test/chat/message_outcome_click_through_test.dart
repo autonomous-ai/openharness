@@ -843,13 +843,37 @@ void main() {
         expect(phone.said, [_refused]);
         expect(phone.boxText, _text);
 
-        // It doesn't speak for the next one.
-        await phone.asks('q2');
+        // Said again, it is still that one.
+        await phone.asks();
         expect(phone.said, [_refused]);
         await phone.answered();
         await onlyTheLineWent(tester, phone);
         await phone.close();
       });
+
+      testWidgets(
+        "its line doesn't speak for the question that takes its place",
+        (tester) async {
+          final phone = await open(tester);
+          await phone.asks();
+          await phone.send('one');
+          await phone.refusedFor({'id': 'q1'});
+          // The computer says no close between the two.
+          await phone.asks('q2');
+          expect(phone.said, isEmpty);
+          expect(phone.boxText, 'one');
+
+          await tester.pump(const Duration(milliseconds: 600));
+          await phone.send('two');
+          await phone.refusedFor({'id': 'q2'});
+          expect(phone.said, [_refused]);
+          await phone.answered('q2');
+          expect(phone.said, isEmpty);
+          expect(phone.boxText, 'two');
+          expect(phone.messages, hasLength(2));
+          await phone.close();
+        },
+      );
 
       testWidgets("its line goes at the turn's end too", (tester) async {
         final phone = await open(tester);
