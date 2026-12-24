@@ -71,17 +71,20 @@ const BACKGROUND = /\b(\d{1,3}) background terminals? running\b/
  *  drawn so: read as no command, their Stop types no /stop. Read on the capture with its styles, as the Stop takes it. */
 const LIVE_COMMAND = /^(?:\x1b\[[0-9;]*m)*\s*[•◦](?:\x1b\[[0-9;]*m)*\s+\x1b\[1mRunning\x1b\[0m\s|^(?:\x1b\[[0-9;]*m)*\x1b\[2m(?:\x1b\[[0-9;]*m)*\s+▸ Running\s/
 
-/** The row Codex leaves the count on once no turn goes on: two columns in, nothing before the count. */
-const LEFT_RUNNING = /^ {2}\d{1,3} background terminals? running\b/
+/** The row Codex leaves the count on once no turn goes on: two columns in, nothing before the count, and after it only its
+ *  ` · /ps to view`, or the pane's edge. */
+const LEFT_RUNNING = /^ {2}\d{1,3} background terminals? running(?: ·|…|$)/
 
-/** Whether row [at] is that row of Codex's own and not an answer's last one saying the same (#6127): Codex draws it dim, in
- *  a capture with its styles. tmux writes no style again that runs on from the row above, so those above count too. */
+/** Whether row [at] is that row of Codex's own and not an answer's last one saying the same (#6127): Codex draws it dim and
+ *  nothing else, in a capture with its styles, where a comment in an answer's code is grey or italic. tmux writes no style
+ *  again that runs on from the row above, so those above count too. */
 function leftDrawn({ raw, lines, styled }: ReturnType<typeof rows>, at: number): boolean {
   if (!LEFT_RUNNING.test(lines[at])) return false
   if (!styled) return true
   const carry = new SgrCarry()
   for (const row of raw.slice(0, at)) carry.feed(row)
-  return mutedAt(carry.restore + raw[at], 2)
+  carry.feed(/^(?:\x1b\[[0-9;:]*m| )*/.exec(raw[at])![0])
+  return carry.restore === '\x1b[2m'
 }
 
 /** The count on the live working line, or, with no turn going on, on the row Codex leaves it on right above the box and
