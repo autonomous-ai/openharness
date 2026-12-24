@@ -1,0 +1,20 @@
+[38;5;248m[48;5;236m❯ [38;5;231mDO:Edit {"file_path":"/work/notes.txt","old_string":"old [39m 
+  [38;5;231mline","new_string":"new line"}[39m                            
+
+[38;5;248m[49m●[39m [1mUpdate[0m[39m[49m(notes.txt)
+
+[38;5;153m────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mEdit file[0m[39m[49m                                                  
+ [38;5;248mnotes.txt[39m                                                  
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[38;5;174m[48;5;52m 1 -[38;5;231mold line                                                
+[38;5;114m[48;5;22m 1 +[38;5;231m[48;5;28mnew[48;5;22m line                                                
+[38;5;239m[49m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to make this edit to [1mnotes.txt[0m[39m[49m?           
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m                                                 
+   [38;5;248m2. [39mYes, and switch to [1maccept edits (auto-approve file 
+[0m[39m[49m      [1medits and common file commands)[0m[39m[49m for this session      
+      [1m(shift+tab)[0m[39m[49m                                           
+   [38;5;248m3. [39mNo                         
+
+ [38;5;248mtab to amend · esc to cancel[39m                       

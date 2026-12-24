@@ -202,8 +202,11 @@ describe('a teammate\'s permission prompt in its lead\'s pane', () => {
     expect({ messageHold: read.messageHold, teamHold: read.teamHold, permission: view?.permission,
       question: view?.question, numbers: rows.map(row => row.number), labels: rows.map(row => row.label) })
       .toEqual({ messageHold: 'permission_open', teamHold: 'team_waiting_user', permission: true,
-        question: expect.stringMatching(/^Approve Bash command · from the worker agent/), numbers: ['1', '2', '3', '4'],
+        question: expect.stringMatching(/^Not the whole command: Approve Bash command · from the worker agent/), numbers: ['1', '2', '3', '4'],
         labels: ['Yes', expect.stringMatching(/^Yes, and always allow access to/), expect.any(String), 'No'] })
+    // Its scope hangs under row 2, not read as its own (the capture's `<home>` is shorter than the folder drawn): a row
+    // cut short, so its yes is the computer's (#6063).
+    expect(rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
   })
 })
 
@@ -1140,7 +1143,9 @@ describe('Claude Code 2.1.351\'s screens mid-session', () => {
     const read = screen.inspect(own(name))
     const view = read.question?.kind === 'question' ? read.question : null
     expect({ messageHold: read.messageHold, question: view?.question, rows: view?.rows.map(row => row.label) })
-      .toEqual({ messageHold: 'permission_open', question: 'Approve Bash command: Run the scripted command', rows: ['Yes', 'No'] })
+      .toEqual({ messageHold: 'permission_open', question: 'Not the whole command: Approve Bash command: rm -rf "$X"/*', rows: ['Yes', 'No'] })
+    // Claude Code warns under its box (`Dangerous rm operation …`): its yes is the computer's (#6063).
+    expect(view?.rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
   })
 
   // At 60 columns the question wraps and only its last line is read (`│ tool. Sign in now?`): Found, not done. Only

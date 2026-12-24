@@ -475,7 +475,7 @@ class AgentAnnouncer {
       agent,
       notice,
       NoticeKind.question,
-      () => noticeBody(prompt),
+      () => noticeBody(prompt, fromStart: true),
       requestId: requestId,
     );
     return notice;
@@ -688,13 +688,15 @@ class _AwayWatch extends WidgetsBindingObserver {
 }
 
 /// The text, cut to what a lock screen shows: its last paragraph — where an
-/// agent says what it did — on one line, at most [limit] characters.
-String noticeBody(String text, {int limit = 180}) {
+/// agent says what it did — on one line, at most [limit] characters. A
+/// question is read [fromStart]: a command's card says first what it approves
+/// and whether it is all of it, and its command may hold a blank line (#6063).
+String noticeBody(String text, {int limit = 180, bool fromStart = false}) {
   final paragraphs = text
       .trim()
       .split(RegExp(r'\n\s*\n'))
       .where((p) => p.trim().isNotEmpty);
-  final last = paragraphs.isEmpty ? text : paragraphs.last;
+  final last = fromStart || paragraphs.isEmpty ? text : paragraphs.last;
   final line = last.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (line.length <= limit) return line;
   // Back off one unit rather than cut an emoji — or any character past the

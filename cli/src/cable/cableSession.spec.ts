@@ -19,6 +19,7 @@ import { CableSession, echoesCodeMoves, fitDrawer, SHOWN_ONLY_PREFIX, SWIPE_REST
 import { DeviceLine } from './deviceLine.js'
 import { DialLog } from './dialLog.js'
 import { noticeSummary } from './dialText.js'
+import { dialCommandCard } from './dialCommand.js'
 import { quotaLine } from './quotaStop.js'
 import type { Transcription } from './voiceSegments.js'
 import type { MenuOpt } from './limitMenu.js'
@@ -683,6 +684,101 @@ describe('cable session', () => {
         expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({
           answers: { 'Ship \ud83d it?': '\ud83dyes' }, selections: { 'Ship \ud83d it?': ['\ud83dyes'] } }))
       } finally { await session.stop() }
+    })
+    // #6063: a command too long for the dial reads `(in the app)` on its yes rows (cableHost.ts cableQuestionFor).
+    describe('a command card too long for the dial', () => {
+      const card = [{ key: 'Approve Bash command: x', q: 'Allow: x…', options: ['Yes (in the app)', 'No'], multi: false }]
+
+      it('refuses its yes, picked, and takes its No', async () => {
+        const { session, port, host } = await asked(card)
+        try {
+          port.say({ t: 'answer', agentId: 'a1', requestId: 'q1', answers: { [card[0].key]: 'Yes (in the app)' } })
+          await vi.waitFor(() => expect(port.types()).toContain('toast'))
+          expect(host.answer).not.toHaveBeenCalled()
+          port.say({ t: 'answer', agentId: 'a1', requestId: 'q1', answers: { [card[0].key]: 'No' } })
+          await vi.waitFor(() => expect(host.answer).toHaveBeenCalledWith('a1', 'q1', { [card[0].key]: 'No' }))
+        } finally { await session.stop() }
+      })
+
+      it('reviewed: refuses its yes before anything is sent, and takes its No', async () => {
+        const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true }))
+        const { session, port } = await asked(card, { answerReviewed })
+        try {
+          port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+          await vi.waitFor(() => expect(port.types()).toContain('question.state'))
+          const { token } = port.sent.find((m) => m.t === 'question.state')!
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token, choices: [1] })
+          await vi.waitFor(() => expect(port.types()).toContain('answer.receipt'))
+          expect(port.sent.find((m) => m.t === 'answer.receipt')).toMatchObject({ ok: false })
+          expect(answerReviewed).not.toHaveBeenCalled()
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-2', token, choices: [2] })
+          await vi.waitFor(() => expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({ selections: { [card[0].key]: ['No'] } })))
+        } finally { await session.stop() }
+      })
+
+      // The drawer row of the same question is in the core's words (the Desktop's line): the ring's are too, or a question
+      // read on the dial would come back unread.
+      it('rings in the core\'s words, not the dial\'s card', async () => {
+        const command = `echo ${'x'.repeat(300)}`, line = `Approve Bash command: ${command}`
+        const dial = dialCommandCard('a1', 'q1', [{ key: line, q: line, options: ['Yes', 'No'], multi: false }],
+          { dialog: 'Bash command', resolution: 'desktop', command, whole: true })
+        const { session, port } = await asked(dial)
+        try {
+          await vi.waitFor(() => expect(port.types()).toContain('question'))
+          expect(port.sent.find((m) => m.t === 'question')!.questions).toEqual([{ key: '', q: noticeSummary(line), options: [] }])
+        } finally { await session.stop() }
+      })
+    })
+
+    // #6066: a round dial that says `questionLong` keeps 1,000 bytes of a question's words and scrolls them, the answers
+    // after their end. It reads a command of up to there whole and says yes to it; a dial that does not say it reads the
+    // card #6063 cut, whose yes is the app's.
+    describe('a command of up to 1,000 bytes', () => {
+      const command = `git commit -m '${'é世🙂x'.repeat(88)}'`, line = `Approve Bash command: ${command}`
+      const core = [{ key: line, q: line, options: ['Yes', 'No'], multi: false }]
+      async function read(hello: Record<string, unknown>) {
+        const answerReviewed = vi.fn<NonNullable<CableHost['answerReviewed']>>(async () => ({ ok: true }))
+        const c = await connect(makeHost({ answerReviewed }))
+        c.port.say({ t: 'hello', product: 'harness', mac: 'aa:bb', ...hello })
+        await vi.waitFor(() => expect(c.port.types()).toContain('agents.end'))
+        await c.session.question('a1', 'q1', dialCommandCard('a1', 'q1', core, { dialog: 'Bash command', resolution: 'desktop', command, whole: true }))
+        c.port.say({ t: 'question.read', agentId: 'a1', requestId: 'read-1' })
+        await vi.waitFor(() => expect(c.port.types()).toContain('question.state'))
+        const state = c.port.sent.find((m) => m.t === 'question.state')!
+        return { ...c, answerReviewed, state, asked: (state.questions as Array<{ key: string; q: string; options: string[] }>)[0] }
+      }
+
+      it('is read whole by a dial that says questionLong, and its yes is taken', async () => {
+        const { session, port, answerReviewed, state, asked } = await read({ questionLong: 'v1' })
+        try {
+          expect(asked.q).toBe(`Allow: ${command}`)
+          expect(asked.options).toEqual(['Yes', 'No'])
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token: state.token, choices: [1] })
+          await vi.waitFor(() => expect(answerReviewed).toHaveBeenCalledWith(expect.objectContaining({ selections: { [asked.key]: ['Yes'] } })))
+          expect(port.sent.find((m) => m.t === 'answer.receipt')).toMatchObject({ ok: true })
+        } finally { await session.stop() }
+      })
+
+      it('is cut for a dial that does not say it, and its yes stays the app\'s', async () => {
+        const { session, port, answerReviewed, state, asked } = await read({})
+        try {
+          expect(Buffer.byteLength(asked.q)).toBeLessThanOrEqual(255)
+          expect(asked.options).toEqual(['Yes (in the app)', 'No'])
+          port.say({ t: 'answer.reviewed', agentId: 'a1', requestId: 'send-1', token: state.token, choices: [1] })
+          await vi.waitFor(() => expect(port.types()).toContain('answer.receipt'))
+          expect(port.sent.find((m) => m.t === 'answer.receipt')).toMatchObject({ ok: false })
+          expect(answerReviewed).not.toHaveBeenCalled()
+        } finally { await session.stop() }
+      })
+
+      it('rings in the core\'s words on both', async () => {
+        for (const hello of [{ questionLong: 'v1' }, {}]) {
+          const { session, port } = await read(hello)
+          try {
+            expect(port.sent.find((m) => m.t === 'question')!.questions).toEqual([{ key: '', q: noticeSummary(line), options: [] }])
+          } finally { await session.stop() }
+        }
+      })
     })
   })
 

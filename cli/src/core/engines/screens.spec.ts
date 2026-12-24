@@ -50,6 +50,25 @@ describe('core screen evidence', () => {
     expect(plain).toEqual({ question: null, dialog: null })
     expect('queued' in plain).toBe(false)
   })
+  // A command on a screen is one source: the engine's own record of what waits is the other (#6072).
+  it('asks which commands wait only for a command not known whole, and has the reader read again with them', async () => {
+    const t = setup(), waiting = vi.fn(async (): Promise<string[] | null> => ['git status'])
+    const permission = (whole: boolean) => ({ ...t.answer, question: { kind: 'question', permission: true, question: 'git status', command: 'git status', whole, rows: [], multi: false, typeRow: null } })
+    const inline = vi.fn((_engine: unknown, _capture: string | null, waits?: readonly string[] | null) => permission(!!waits)) as never
+    const screen = createScreens({ resolve: () => t.row, transport: { read: t.remote }, inline, handles: () => false, waiting })
+    expect((await screen.question(t.row, capture)).question).toMatchObject({ whole: true })
+    expect(waiting).toHaveBeenCalledExactlyOnceWith(t.row)
+    expect(vi.mocked(inline as () => void).mock.calls).toEqual([['claude', capture], ['claude', capture, ['git status']]])
+    for (const nothing of [async () => null, async () => { throw new Error('away') }]) {
+      waiting.mockImplementationOnce(nothing)
+      expect((await screen.question(t.row, capture)).question).toMatchObject({ whole: false })
+    }
+    waiting.mockClear()
+    vi.mocked(inline as () => unknown).mockReturnValueOnce(permission(true)).mockReturnValueOnce(t.answer)
+    await screen.question(t.row, capture)
+    await screen.question(t.row, capture)
+    expect(waiting).not.toHaveBeenCalled()
+  })
   it('refuses missing, oversized or foreign captures before consulting an adapter', async () => {
     const t = setup()
     expect(await t.screen.read(t.row, null)).toBeNull()

@@ -115,6 +115,20 @@ function refusedPath(value, platform = process.platform) {
   return /^[\\/][\\/]/.test(path) || /^[\\/]\?\?[\\/]/.test(path) || /^[^\\/]:(?![\\/])/.test(path)
 }
 
+/**
+ * A `\\?\X:\…` path in its plain form, `X:\…`, when every part is a name Windows keeps as written; any other value as
+ * it came. src/config/localPath.ts plainPath, which the daemon applies too: real Codex 0.177.4 names a resumed rollout
+ * `\\?\C:\…`, and the admission refused it (#6111). The hook is a file of its own, so it carries a copy;
+ * localPath.hook.spec.ts holds it equal on __fixtures__/plain-path-vectors.json.
+ */
+function plainPath(value, platform = process.platform) {
+  if (platform !== 'win32' || typeof value !== 'string' || !/^\\\\\?\\[A-Za-z]:\\/.test(value)) return value
+  // With the prefix Windows does not clean a path: a part the cleaning would touch names another file, or a device.
+  const same = (part) => part !== '' && !/[. ]$/.test(part) && !/[\u0000-\u001f/:*?"<>|]/.test(part)
+    && !/^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\$|CONOUT\$) *(?:\.|$)/i.test(part)
+  return value.slice(7).split('\\').every(same) ? value.slice(4) : value
+}
+
 /** The flags and settings the hook reads as folders or programs. One off this computer and the hook does nothing, as
  *  for a payload it cannot read: it never opens it. A program named bare is looked up on PATH, below. */
 const PATH_FLAGS = ['--data-dir', '--claude-projects-dir', '--codex-home', '--grok-home', '--cursor-home', '--hermes-home',
@@ -2895,6 +2909,8 @@ async function main() {
     return
   }
 
+  // Codex on Windows names a resumed rollout \\?\C:\… (#6111): every check below, and what is stored, reads it plain.
+  if (input && typeof input === 'object') for (const key of ['transcript_path', 'transcriptPath']) if (typeof input[key] === 'string') input[key] = plainPath(input[key])
   if (engine === 'codex' && input && typeof input === 'object') input.transcript_path = ownCodexRollout(input.transcript_path)
   const event = input.hook_event_name || input.hookEventName
   const tmuxPane = process.env.TMUX_PANE

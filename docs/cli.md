@@ -581,7 +581,9 @@ Codex?`, `Switch model?`, `Allow bypass mode?`, `Use this API key?`, `Approve or
 message?`, `Answer an MCP server`, `Resume this conversation?`, `Use usage credits?`, `Stay in auto mode?`, `Try
 fullscreen?`, `Fix Codex's server?`, `Set up the sandbox?`, `Verify it's you?`, `Review the safety stop?`, `Open in another app`,
 `Another account's conversation`), never the
-dialog's words; JSON adds `needsYou: <line>`. `ps` reads the screens of at most 16 live harnesses, an agent's own
+dialog's words; JSON adds `needsYou: <line>`. Codex's update prompt in a Codex Harness started, restored, restarted or
+moved is answered by Harness: Skip, for that launch only, never `Skip until next version`; one the person started
+themselves, in a terminal of their own or a Harness terminal, waits for them. `ps` reads the screens of at most 16 live harnesses, an agent's own
 first, and lists each in `show`'s state; the rest keep their list's state.
 An agent Harness cannot follow until the person acts is shown as `held`, with what to do
 (`namedState`; JSON adds `needsPerson: true`): `wait` ends on it with exit 3. A harness is `starting` until it has

@@ -382,9 +382,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   ///
   /// With [pretend], and while it has something to say, the take opens no microphone and asks for no
   /// permission: it shows as listening, its meter moving as if somebody spoke, and when it ends it is
-  /// heard as what [pretend] says then. The first session's mic (owner, 2026-10-23): speaking there
-  /// sends the task in the prompt, whatever was said — a microphone permission prompt in the middle
-  /// of the onboarding costs it more than the words are worth. [pretend] saying null — the first
+  /// heard as what [pretend] says then. The mic of the first session's terminal (owner, 2026-10-23), not
+  /// of its chat: speaking there sends the task in the prompt, whatever was said — a microphone
+  /// permission prompt in the middle of the onboarding costs it more than the words are worth. [pretend] saying null — the first
   /// send has gone, or a question is open — makes it an ordinary recording.
   Future<void> startListening({String? Function()? pretend}) async {
     if (_isSending || _disposed) return;

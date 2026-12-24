@@ -496,6 +496,7 @@ import { withSelectedPassage, type SelectionCommand, type SelectionResult } from
 import type { VisitCommand, VisitResult } from './windowVisit.js'
 import type { FormCommand, FormResult } from './windowForm.js'
 import { deriveLongRecap, extendShortRecap } from '../lib/deviceRecap.js'
+import { answersYesInApp, coreWords, dialForm, saysYesInApp } from './dialCommand.js'
 import { maskFullText, maskRecapText } from '../lib/recapMask.js'
 import type { TurnStatsFields } from './turnStats.js'
 import type { Tier } from '../lib/notifyTier.js'
@@ -1028,6 +1029,10 @@ export class CableSession {
    *  was told and no longer holds goes back on it that way, since a ring at every change of the window's list was a beep
    *  for nothing new (2026-11-18); a round dial that does not say it would beep, so it is sent nothing (giveQuestion). */
   private questionTier = false
+  /** `questionLong: 'v1'` (the round dial, #6066): it keeps 1,000 bytes of a question's words and scrolls them, its
+   *  answers after their end, so a command's card reaches it whole up to there (dialForm). Any other dial's is cut at
+   *  the 255 bytes its screen keeps, and says yes in the app past them (#6063). */
+  private questionLong = false
   /** `appCards: 'v1'` (the Harness Pro, docs/plans/2026-11-20-pro-app-data-daemon-design.md): `working` on each `apps`
    *  row, and a change of it alone pushes `apps`. Any other device gets today's `apps` frame byte for byte. */
   private appCards = false
@@ -1132,14 +1137,14 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.questionLong && 'questionLong', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
 
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
-    this.questionTier = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
+    this.questionTier = this.questionLong = this.appCards = this.needs = this.picks = this.ages = this.rows20 = this.clockOn = this.wakeOn = this.glassOn = false
     this.asksOn = false
     this.clockAt = -Infinity
     this.seqOn = false
@@ -1955,6 +1960,7 @@ export class CableSession {
         this.playerCapable = str('player') === 'library-v1'
         this.appFilter = str('appFilter') === 'v1'
         this.questionTier = str('questionTier') === 'v1'
+        this.questionLong = str('questionLong') === 'v1'
         this.appCards = str('appCards') === 'v1'
         this.needs = str('needs') === NEEDS_V1 && this.host.needRows !== undefined
         this.picks = this.needs && str('needsPick') === 'v1' && this.host.needsPick !== undefined
@@ -2540,6 +2546,10 @@ export class CableSession {
             // Unsent, so the person may still pick its first or second row.
             answer => picksPastLimitMenu(answer.questions, answer.answers)
               ? Promise.resolve({ ok: false, error: MENU_LINES.upgrade, unsent: true })
+              // A command too long for this dial: its yes, picked or spoken, is the app's, which shows it whole (#6063).
+              : saysYesInApp(answer)
+              ? (this.log('cable: answer refused · command past the dial'),
+                Promise.resolve({ ok: false, error: `Allow it in ${this.hostName(agentId)}.`, unsent: true }))
               : this.host.answerReviewed?.(answer) ?? Promise.resolve({ ok: false,
                 error: 'Update Harness to answer this question.' }), msg.drafts)
         if (this.link === link) await this.send({ t: 'answer.receipt', agentId, token, requestId, ...receipt })
@@ -2567,6 +2577,11 @@ export class CableSession {
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const questions = this.questionInbox.asked(agentId, requestId), asked = asAsked(questions, flat)
           if (!asked || picksPastLimitMenu(questions, asked)) { await this.toast({ kind: 'answer_here' }); return }
+          // A command too long for this dial is said yes to in the app, which shows it whole (#6063).
+          if (answersYesInApp(questions, asked)) {
+            this.log('cable: answer refused · command past the dial')
+            await this.toast({ kind: 'answer_in_app', app: this.hostId(agentId) }); return
+          }
           if (!await this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
         }
         return
@@ -4245,7 +4260,7 @@ export class CableSession {
   private async resendQuestions(): Promise<void> {
     this.greeting = false
     for (const { agentId, id, questions } of this.questionInbox.open()) {
-      if (this.owed(agentId, id)) await this.giveQuestion(agentId, id, questions[0].q)
+      if (this.owed(agentId, id)) await this.giveQuestion(agentId, id, coreWords(agentId, id, questions[0].q))
     }
   }
 
@@ -5001,14 +5016,14 @@ export class CableSession {
   async question(agentId: string, id: string, questions: unknown): Promise<void> {
     // Nobody could close it: it would stay on the dial for good.
     if (!agentId || !id) return
-    this.questionInbox.set(agentId, id, questions)
+    this.questionInbox.set(agentId, id, dialForm(agentId, id, questions, this.questionLong))
     this.liveTurns.set(agentId, 'question')
     // The dial beeps at each ask, and the devices and the core ask again what a dial should hold as it arrives or they
     // reconnect: it goes by giveQuestion's rule, rung once and never again after the dial was told it, and during a
     // greeting it waits for the walk. One the inbox cannot hold whole is kept as its summary, and rung in its words.
     const open = this.questionInbox.read(agentId)
     if (!open.ok || this.greeting) return
-    await this.giveQuestion(agentId, id, open.questions[0].q)
+    await this.giveQuestion(agentId, id, coreWords(agentId, id, open.questions[0].q))
   }
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process
    *  restarted rang before it (cable/notices.ts), or the next of an agent's queued questions in the same turn (#5520).
@@ -5019,7 +5034,7 @@ export class CableSession {
     // card's close is dropped from here on: an older round dial kept its screen up. A pane question's only when the next
     // replaces it, as every dial kept the first's frame and words: a card held over a stale one closes nothing.
     const closed = open.ok && open.id !== id && (replaces || open.id.startsWith(SHOWN_ONLY_PREFIX)) && this.shows(agentId, open.id)
-    this.questionInbox.set(agentId, id, questions, true)
+    this.questionInbox.set(agentId, id, dialForm(agentId, id, questions, this.questionLong), true)
     if (closed) await this.sendClose(agentId, open.id)
   }
   /** Whether the dial has that open question as a frame or a drawer row. `refile` says whether one it was told is off it,

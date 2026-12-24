@@ -295,7 +295,12 @@ e2e/harnessLocal.spec.ts
 engines/agy/contract.spec.ts
 engines/agy/messages.spec.ts
 engines/agy/pane.spec.ts
+engines/agy/subagentPermission.spec.ts
 engines/agy/submission.spec.ts
+engines/agy/waitingCommands.spec.ts
+engines/agy/wrappedRows.spec.ts
+engines/approvalKnown.spec.ts
+engines/approvalRules.spec.ts
 engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
 engines/claude/dialogCaptures.spec.ts
@@ -622,6 +627,7 @@ lib/engineSignIn.real.spec.ts
 lib/engineSignIn.windows.real.spec.ts
 lib/engineSignIn.windows.spec.ts
 lib/engineStop.real.spec.ts
+lib/exactCommand.spec.ts
 lib/externalOwnerControl.spec.ts
 lib/externalProcessGeneration.spec.ts
 lib/externalResume.spec.ts

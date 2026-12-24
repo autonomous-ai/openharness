@@ -24,6 +24,9 @@ const screens = {
 const codexAtWork = (waiting: string[]) => ['• Working \u001b[2m(2s • \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m · 1 background terminal running · /ps to view…', '', ...waiting.length
   ? ['• Messages to be submitted after next tool call (press esc to interrupt and send', '  immediately)', ...waiting.map((text) => `  ↳ ${text.replaceAll('\n', '\n    ')}`), ''] : [], ''].join('\n')
 const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n')
+/** The permission an engine itself draws: agy's own, as its reader reads no other engine's dialog as one (#6060). */
+const permissionOf = (engine: string): string => engine === 'agy'
+  ? readFileSync(new URL('../engines/agy/__fixtures__/permission-1.6.3-80x30.txt', import.meta.url), 'utf8') : permission
 
 /** An agent whose box is what is typed into it: an Enter sends it, as an engine's does, or queues it behind the turn it works on. */
 function agent(engine: 'claude' | 'codex' | 'agy') {
@@ -1458,7 +1461,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     })
 
     it('a dialog open since then: the next message is refused with its reason, as with nothing left there, and closed they go first', async () => {
-      const r = atWork(engine, ({ t }) => { t.dialog = permission })
+      const r = atWork(engine, ({ t }) => { t.dialog = permissionOf(engine) })
       await r.send('review 3f2a9c1')
       await r.stop()
       await r.send('go on', 'app')
@@ -2030,11 +2033,11 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       expect(first.told()).toEqual([['sent']])
       expect(first.counted).toEqual(['cancelled'])
       expect(r.t).toMatchObject({ box: 'from the app', sent: [], keys: ['C-c'] })
-      // The next is typed into the box as it stands, and goes with it. Codex's turn is of other words, so the app looks for its
-      // own; agy's begins while the message is still being written.
+      // The next is typed into the box as it stands, and goes with it: its turn is what the box was read to hold, then the
+      // message (#6124); agy's begins while the message is still being written.
       const next = await r.ask('what is wrong with this row?')
       expect(r.t.sent).toEqual(['from the appwhat is wrong with this row?'])
-      expect(next.told()).toEqual([[engine === 'agy' ? 'sent' : 'unknown']])
+      expect(next.told()).toEqual([['sent']])
       expect(r.said).toEqual(engine === 'codex' ? [messageStillWaitsText('codex')] : [])
       r.done()
     })
@@ -2073,7 +2076,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
     it.each([['a dialog open over them, at once', 'permission_open', 1_000], ['a pane that cannot be read, after 15 s', 'screen_unreadable', 16_000]] as const)(
       'behind them with %s: it is refused with that reason', async (_what, hold, ms) => {
         const r = await stopped()
-        if (hold === 'permission_open') r.t.dialog = permission
+        if (hold === 'permission_open') r.t.dialog = permissionOf(engine)
         else r.t.readable = false
         const next = await r.ask('go on')
         if (ms > 1_000) expect(next.told()).toEqual([])

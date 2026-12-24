@@ -8,8 +8,9 @@ import { readOpenclawPane } from '../engines/openclaw/runtimeProfile.js'
 /**
  * A pane of one of the engines besides Claude Code and Codex. The core loads this file, and the dialog and pane
  * readers it imports, only when one of their sessions needs them (engines/inProcess.ts `screens`).
+ * [waiting]: the commands the engine's own record says wait for the person, once it was asked (core/engines/screens.ts).
  */
-export function legacyScreen(engine: AgentEngine, capture: string | null) {
+export function legacyScreen(engine: AgentEngine, capture: string | null, waiting?: readonly string[] | null) {
   // A pane that was not read may show agy's permission prompt, where a message's Enter runs the command: it holds the message,
   // as Claude Code's and Codex's do.
   if (capture === null) return engine === 'agy' ? { ...uncapturedScreen(), messageHold: 'screen_unreadable' as const } : uncapturedScreen()
@@ -22,11 +23,12 @@ export function legacyScreen(engine: AgentEngine, capture: string | null) {
   // Masked as Claude Code's and Codex's are (lib/paneQuestionMask.ts). A question gains its place from a `Question n/m`
   // counter, as Codex's does (agy heads each question so). Other tabbed dialogs are not read for one (Command Code's
   // `● … | ◯ …` bar), so two of their questions alike once masked still read as one.
+  // agy's reader drops a key broken over two rows itself: it knows how agy wraps, and a choice is not cut for ending at the edge.
   // A boxed dialog is masked off the text it was read from, its border peeled, as its rows' lines are there.
-  const view = parseEngineQuestionPane(engine, capture)
+  const view = parseEngineQuestionPane(engine, capture, waiting)
   const reading = {
     ...assembleScreen(engine, capture, (openclaw ?? agy)?.pane ?? inspectPane(engine, capture),
-      maskPaneView(view, questionText(engine, capture), questionCounter(capture, view)), null, agy?.composer, (openclaw ?? agy)?.activity ?? null),
+      maskPaneView(view, agy ? '' : questionText(engine, capture), questionCounter(capture, view)), null, agy?.composer, (openclaw ?? agy)?.activity ?? null),
     ...(agy?.background && { background: agy.background, waits: true as const }),
   }
   // agy takes typing whenever its box is there: at work, or where its idle hint can't be read. A dialog, a question and a

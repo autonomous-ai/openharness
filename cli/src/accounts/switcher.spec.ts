@@ -20,6 +20,7 @@ import { moveStoppedToDefault } from './stoppedToDefault.js'
 import { createSavedHomeRequest } from '../core/agents/lifecycle.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createSwitcher, LANDS_MS, type SwitchDeps } from './switcher.js'
+import { LAUNCH_READ_MS } from '../lib/questionController.js'
 import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, UsageWindow } from './types.js'
 
 /** All that was done, in its order; and what happens before each of these, which can fail it. */
@@ -110,6 +111,10 @@ let saying: ((agentId: string) => Promise<'taken' | 'rejected' | 'unsure'>)[]
  *  stops, and the agent rests. */
 let pressed: string[]
 let escaping: ((agentId: string) => Promise<'taken' | 'rejected' | 'possibly'>)[]
+/** The waits for an update screen to be gone (#6109), by how long each may wait; and what each comes to. By default: once
+ *  the agent's screen shows it no more, as Skip tells it. */
+let screenWaits: number[]
+let screenGone: SwitchDeps['screenGone']
 /** The background commands each agent runs, and how many of them still run once it was restarted. Null: they can't be counted
  *  there, as on Windows. */
 let commands: Map<string, number | null>
@@ -338,6 +343,7 @@ async function open(): Promise<void> {
   await store.look().catch(() => {})
   const real = store
   const deps: SwitchDeps = {
+    screenGone: (agentId, ms, signal) => { screenWaits.push(ms); return screenGone(agentId, ms, signal) },
     store: { ...real, list: (engine) => real.list(engine).map((each) => adding.has(each.id) ? { ...each, adding: true } : each), saveSwitch: async (record) => {
       did.calls.push(`saved ${record.step}${record.said ? ' said' : ''}`)
       const fails = unsaved.get(record.said ? 'said' : record.step)
@@ -452,6 +458,14 @@ beforeEach(() => {
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, listing: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); adding = new Set(); told = []; changed = []; stands = []; ends = []; whys = []; automaticOn = false; remade = 0; wentBack = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
+  screenWaits = []
+  screenGone = (agentId, _, signal) => new Promise((resolve) => {
+    const stop = (gone: boolean | null): void => { heard.delete(wake); resolve(gone) }
+    const wake = (): void => { if (agents.get(agentId)?.doing.dialog !== 'update') stop(true) }
+    signal?.addEventListener('abort', () => { stop(null) }, { once: true })
+    heard.add(wake)
+    wake()
+  })
   pressed = []; escaping = []; menus = 0; commands = new Map(); surviving = 0; namedLines = new Map(); screens = new Map()
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
@@ -1545,6 +1559,161 @@ describe('the copy and the restart', () => {
         expect(logged).toContain(`[accounts] codex switch · tap · went back · ${reason}`)
         expect([ends, wentBack]).toEqual([[['codex', 'tap', 'went_back']], [reason]])
       })
+
+    describe('at Codex\'s update screen after the resume (#6109)', () => {
+      const UPDATE: Look = { state: 'asks', dialog: 'update', commands: 0 }
+      const told = async (n: number): Promise<void> => { await vi.waitFor(() => { expect(said).toHaveLength(n) }) }
+      /** Until nothing is left under way: a read of the transcript holds its own timer meanwhile. */
+      const settledDown = async (): Promise<void> => {
+        for (let i = 0; i < 20 || vi.getTimerCount() && i < 2_000; i++) await new Promise((resolve) => { setImmediate(resolve) })
+      }
+      beforeEach(async () => {
+        await codex()
+        // As the core does: a message is refused while Codex shows its update screen.
+        saying = [async () => agents.get('agent-1')!.doing.dialog === 'update' ? 'rejected' : 'taken']
+      })
+
+      it('the move ends as moved at once, and its message goes once Skip has taken the screen away, within the launch window', async () => {
+        instead = [shows(UPDATE)]
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        expect([said, switcher.state('agent-1')]).toEqual([[], expect.objectContaining({ show: 'moved' })])
+        await vi.waitFor(() => { expect(screenWaits).toEqual([LAUNCH_READ_MS]) })
+        does(IDLE)
+        await told(1)
+        expect(said.map(({ text }) => text)).toEqual([MESSAGE])
+        expect(switcher.state('agent-1')).not.toMatchObject({ why: 'unsure' })
+      })
+
+      it('one whose screen is gone by the look after its move is told at once, and its wait ends', async () => {
+        instead = [shows(UPDATE)]
+        // Skip pressed between the move's last look and the wait.
+        let looks = 0
+        vi.spyOn(door, 'look').mockImplementation(async () => looks++ < 2 ? UPDATE : IDLE)
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await told(1)
+        expect(screenWaits).toEqual([LAUNCH_READ_MS])
+      })
+
+      it('one whose screen goes while the look before its wait answers is told: the wait began before that look', async () => {
+        instead = [shows(UPDATE)]
+        // As Skip tells it: only a change from now on, never what was before.
+        screenGone = (agentId, _, signal) => new Promise((resolve) => {
+          const stop = (gone: boolean | null): void => { heard.delete(wake); resolve(gone) }
+          const wake = (): void => { if (agents.get(agentId)?.doing.dialog !== 'update') stop(true) }
+          signal?.addEventListener('abort', () => { stop(null) }, { once: true })
+          heard.add(wake)
+        })
+        let looks = 0
+        vi.spyOn(door, 'look').mockImplementation(async ({ agentId }) => {
+          // The move's two looks, then the one before the wait: Skip takes the screen away while it answers.
+          if (++looks === 3) { does(IDLE); return UPDATE }
+          return agents.get(agentId)!.doing
+        })
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await told(1)
+      })
+
+      it('a wait whose time runs out after another switch of it ended leaves that one\'s row, and says nothing to it', async () => {
+        instead = [shows(UPDATE)]
+        let first!: (gone: boolean | null) => void
+        screenGone = () => new Promise((resolve) => { first = resolve })
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(screenWaits).toHaveLength(1) })
+        // Another switch of it, which lands where no screen is, and is over.
+        does(IDLE)
+        writeFileSync(rowOf().transcriptPath!, codexTurn(now, 'usage_limit_exceeded'))
+        const second = stopIn('codex', 'agent-1', codexTurn(now, 'usage_limit_exceeded').split('\n'), null)!.stop!
+        expect(await switched({ stop: second, to: account('default', 'codex') })).toBe('done')
+        const theirs = switcher.state('agent-1'), told = said.length
+        first(false)
+        await settledDown()
+        expect([switcher.state('agent-1'), said.length]).toEqual([theirs, told])
+      })
+
+      it('a wait another switch took over ends silently: no line, and its row is not touched', async () => {
+        instead = [shows(UPDATE)]
+        screenGone = async () => null
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await settledDown()
+        expect([said, switcher.state('agent-1')]).toEqual([[], expect.objectContaining({ show: 'moved' })])
+        expect(switcher.state('agent-1')).not.toMatchObject({ why: 'unsure' })
+        expect(logged).not.toContain('[accounts] codex agent not told · update screen')
+      })
+
+      it('the message is dropped when the person wrote first', async () => {
+        instead = [shows(UPDATE)]
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(screenWaits).toHaveLength(1) })
+        // Their message, as Codex writes it once it has taken it.
+        write(codexTurn(now).split('\n').slice(0, 3).join('\n') + '\n')
+        does(IDLE)
+        await settledDown()
+        expect(said).toEqual([])
+        expect(switcher.state('agent-1')).not.toMatchObject({ why: 'unsure' })
+      })
+
+      it('a turn that began first drops it too', async () => {
+        instead = [shows(UPDATE)]
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(screenWaits).toHaveLength(1) })
+        does(WORKING)
+        await settledDown()
+        expect(said).toEqual([])
+      })
+
+      it('when the time runs out it is not sent, its row says to check that it went on, and a line says why', async () => {
+        instead = [shows(UPDATE)]
+        screenGone = async () => false
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', why: 'unsure' }) })
+        expect(said).toEqual([])
+        expect(logged).toContain('[accounts] codex agent not told · update screen')
+      })
+
+      it('one the core does not take it from says to check that it went on', async () => {
+        instead = [shows(UPDATE)]
+        saying = [async () => 'rejected']
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        does(IDLE)
+        await told(1)
+        await vi.waitFor(() => { expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', why: 'unsure' }) })
+      })
+
+      it('one that can\'t be looked at after its move is told nothing, and a line says why', async () => {
+        instead = [shows(UPDATE)]
+        let looks = 0
+        vi.spyOn(door, 'look').mockImplementation(async ({ agentId }) => {
+          if (looks++ === 2) throw failure('DAEMON_GONE')
+          return agents.get(agentId)!.doing
+        })
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        await vi.waitFor(() => { expect(logged).toContain('[accounts] codex agent not told · DAEMON_GONE') })
+        expect(said).toEqual([])
+      })
+
+      it('one moved again meanwhile is told nothing of the first move', async () => {
+        instead = [shows(UPDATE)]
+        expect(await switched({ stop: codexStop() })).toBe('done')
+        agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }
+        does(IDLE)
+        await settledDown()
+        expect(said).toEqual([])
+      })
+
+      it('one that asked for itself and is back where it was is told that it stays once the screen is gone', async () => {
+        writeFileSync(rowOf().transcriptPath!, codexTurn(NOW - MINUTE))
+        const refuses: Look = { state: 'asks', dialog: 'other_account', commands: 0 }
+        instead = [shows(refuses), async (_, as) => { does(IDLE); const ran = await as(); does(UPDATE); return ran }]
+        const asking = ask({ to: account('b', 'codex'), named: true, stop: null, by: 'agent', self: true })
+        if ('error' in asking) throw new Error(asking.error)
+        switcher.turnEnded(rowOf(), false)
+        expect(await asking.ended).toBe('went_back')
+        expect(said).toEqual([])
+        does(IDLE)
+        await told(1)
+        expect(said.map(({ text }) => text)).toEqual(['Still on default: b lab_refused'])
+      })
+    })
 
     it('the other app holds it on the way back too, as Windows names no holder: it waits there, on its own account', async () => {
       await codex()

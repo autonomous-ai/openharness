@@ -34,6 +34,7 @@ import { createEye } from '../cable/eye/eye.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
 import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
+import { coreWords, dialCommandCard } from '../cable/dialCommand.js'
 import { CableSession, NOTICE_KEY, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause, type SendOutcome } from '../cable/cableSession.js'
 import { createDialUsage, waitingAgent, waitingOutcome, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
 import { dialogLine } from '../cable/dialogLines.js'
@@ -2602,7 +2603,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     if (event.kind === 'question') {
-      const { agentId, requestId, questions } = event
+      const { agentId, requestId } = event
+      // A command's card as this computer's are (#6063): its own words on the dial, and its answer back in that machine's.
+      const questions = dialCommandCard(agentId, requestId, event.questions, event.permission)
       cableHost.harness.noteCard(agentId, 'question')
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
       const row = questionRowId(requestId), queued = event.queued === true
@@ -5268,8 +5271,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       needsChanged()
       return 'menu'
     }
+    // In the core's words, as its ring and its drawer row: only a command's card on the dial reads `Allow: …` (#6063).
     const q = (questions as Array<{ q?: unknown } | null>)[0]?.q
-    const said = needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(q).text : '') || 'Needs your answer', 'question', { follows })
+    const said = needs.pane(agentId, requestId, noticeSummary(typeof q === 'string' ? maskSecrets(coreWords(agentId, requestId, q)).text : '') || 'Needs your answer', 'question', { follows })
     needsChanged()
     return said
   }

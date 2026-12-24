@@ -12634,6 +12634,27 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       })
     })
 
+    // A command's card reads `Allow: <command>` on the dial's card alone (#6063): its row, its Needs item and its ring
+    // read the core's words alike.
+    it('a command card: its row, its Needs item and its ring read the core\'s words alike', async () => {
+      const { port } = devices({ core: bound() })
+      port.swarms(null)
+      await plugged([ROUND, NEEDS], async (dials) => {
+        const [, needs] = dials
+        await vi.advanceTimersByTimeAsync(PANE_SETTLE_MS)
+        const line = 'Approve Bash command: printf hi'
+        port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId: 'r1', questions: [{ key: line, q: line, options: ['Yes', 'No'] }],
+          permission: { dialog: 'Bash command', resolution: 'desktop', command: 'printf hi', whole: true } } })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(rows().map(({ text }) => text)).toEqual([line])
+        for (const dial of dials) {
+          expect(framed(dial, 'question').map(({ questions }) => (questions as Array<{ q: string }>).map(({ q }) => q)))
+            .toEqual([[line]])
+        }
+        expect(items(framed(needs, 'needs').at(-1))).toEqual([expect.objectContaining({ agentId: 'h1', kind: 'pane', text: line })])
+      })
+    })
+
     it.each<[string, (port: DevicesPort) => void | Promise<void>, string[]]>([
       ['goes as it closes', (port) => port.card(closed()), []],
       ['goes as another takes its place', (port) => port.card(question('r2', [{ key: 'db', q: 'Which database?', options: ['A', 'B'] }])), ['Which database?']],
@@ -12737,6 +12758,23 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       seen.fleet!.events!({ kind: 'question', agentId: 'far', requestId: 'r1', questions: QUESTIONS } as FleetEvent)
       expect(calls('question')).toEqual([['far', 'r1', QUESTIONS]])
       expect(rows()).toEqual([])
+    })
+
+    // A command's card from another machine (#6063) reaches this computer's dial as this computer's would: `Allow: `, cut
+    // to the dial's field, its yes the app's. One from an older machine, with no permission, goes as it came.
+    it('another machine\'s command card reaches the dial as this computer\'s does', () => {
+      start()
+      cable().needs = true
+      const command = `echo ${'x'.repeat(400)}`, line = `Approve Bash command: ${command}`
+      const asked = [{ key: line, q: line, options: ['Yes', 'No'], multi: false }]
+      seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'far', requestId: 'r1', questions: asked,
+        permission: { dialog: 'Bash command', resolution: 'desktop', command, whole: true } } as FleetEvent)
+      const [[, , [given]]] = calls('question') as [[string, string, [{ key: string; q: string; options: string[] }]]]
+      expect(given.q.startsWith('Allow: echo xxx')).toBe(true)
+      expect(Buffer.byteLength(given.key)).toBeLessThanOrEqual(255)
+      expect(given.options).toEqual(['Yes (in the app)', 'No'])
+      seen.fleet!.events!({ machineId: 'm2', kind: 'question', agentId: 'far', requestId: 'r2', questions: asked } as FleetEvent)
+      expect(calls('question').at(-1)).toEqual(['far', 'r2', asked])
     })
 
     // It runs on its maker's servers, with no pane here (P22). The core in a process of its own lists it beside this

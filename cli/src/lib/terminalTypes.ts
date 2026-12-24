@@ -78,8 +78,8 @@ export interface TerminalPaneState {
 /** A pane's state, `'gone'` when the backend says it has no such pane, `'unknown'` when it could not be asked. */
 export type TerminalPaneRead = TerminalPaneState | 'gone' | 'unknown'
 
-/** What a pane is running and where (terminal clients' #{pane_current_*}). */
-export interface TerminalPaneInfo { command: string; path: string; pid: number | null; tty: string }
+/** What a pane is running and where (terminal clients' #{pane_current_*}), and its height, null when it isn't known. */
+export interface TerminalPaneInfo { command: string; path: string; pid: number | null; tty: string; rows: number | null }
 
 export interface TerminalBackendCapabilities {
   /** Per-session environment for new panes (tmux >= TMUX_SESSION_ENV_MIN; always on ptyhost). */
@@ -91,7 +91,9 @@ export interface TerminalBackendCapabilities {
  * retried on another runtime. `possibly_executed` must be observed before any further side effect.
  */
 export type TerminalActionResult =
-  | { state: 'succeeded'; dispatch: 'executed' }
+  /** `over`: the pane as read right before a message's paste, when its box held a draft (core/input.ts `messageWriter`).
+   *  It holds the person's words: never logged, and let go with the message. */
+  | { state: 'succeeded'; dispatch: 'executed'; over?: string }
   | { state: 'failed'; dispatch: 'not_started' | 'rejected'; reason: string }
   | { state: 'unknown'; dispatch: 'possibly_executed'; reason: string }
 
