@@ -164,6 +164,16 @@ describe('a machine the machine list shows offline', () => {
     expect(b.rechecks()).toBe(1)
   })
 
+  it('asks at 30 s though a redial just before was answered from the same list', async () => {
+    const b = await behindTheCache([machineId])
+    b.until(29)
+    await expect(b.redial()).rejects.toMatchObject(offline)
+    expect(b.reads()).toBe(0)
+    b.until(30)
+    await expect(b.window()).rejects.toMatchObject(offline)
+    expect(b.reads()).toBe(1)
+  })
+
   it('answers every other ask at once while one waits for the list, and joins them on one dial once it is back', async () => {
     let read = () => {}
     const b = await offlineBackend(() => new Promise<void>(resolve => { read = resolve }))
