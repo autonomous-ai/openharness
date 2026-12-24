@@ -998,7 +998,8 @@ describe('the preflight', () => {
     }
     await flight()
     expect(parse(config)).toMatchObject({
-      model: 'gpt-6.2-sol', model_reasoning_effort: 'low', allow_login_shell: false, approval_policy: 'never',
+      // The kit's own model and effort (AGENT_CONFIG): the preflight is staged as the pass is.
+      model: 'gpt-6.3-astra', model_reasoning_effort: 'low', allow_login_shell: false, approval_policy: 'never',
       model_providers: { stub: { requires_openai_auth: true } }, permissions: { work: { network: { enabled: false } } },
     })
     expect(JSON.parse(login)).toMatchObject({ tokens: { refresh_token: expect.stringMatching(/^stub-refresh-0-[0-9a-f-]{36}$/) } })

@@ -1845,7 +1845,7 @@ describe('the end of a run', () => {
       b.runner.begin()
       expect(await failure(b.exec())).toMatchObject({ message: 'Codex ended in an error that is not known' })
       fake.plan({ turns: { '*': { reroute: 'gpt-6.2-lite' } } })
-      expect(await failure(b.exec({ run: another(b, 'second') }))).toMatchObject({ message: 'served model gpt-6.2-lite != requested gpt-6.2-sol' })
+      expect(await failure(b.exec({ run: another(b, 'second') }))).toMatchObject({ message: `served model gpt-6.2-lite != requested ${MODEL}` })
     })
 
     it('reads the rollout of its own thread, through no link', async () => {
