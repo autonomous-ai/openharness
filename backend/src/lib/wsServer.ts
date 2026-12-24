@@ -14,9 +14,8 @@ import { WebSocket, WebSocketServer } from 'ws'
 import type { IncomingMessage } from 'http'
 import type { Socket } from 'net'
 
-// A raw upgrade socket carries its pre-auth-slot release fn under this symbol (set in server.ts). createWss
-// calls it on a successful upgrade so a completed handshake frees its slot immediately, rather than being
-// held for the connection's lifetime or a fixed timeout.
+// A raw upgrade socket carries its pre-auth-slot release fn under this symbol (set in server.ts). Every server made by
+// createWss calls it as a handshake completes, before the socket's own handler.
 export const RELEASE_UPGRADE_SLOT = Symbol('releaseUpgradeSlot')
 export type SlotSocket = Socket & { [RELEASE_UPGRADE_SLOT]?: () => void }
 
@@ -70,11 +69,12 @@ export function createWss(maxPayload: number, opts: CreateWssOptions = {}): WebS
       ? { handleProtocols: (protocols: Set<string>) => [...protocols][0] ?? false }
       : {}),
   })
-  // A successful upgrade means the pre-auth phase is over (the 101 was sent) → free its slot now. Sockets
-  // not created through server.ts's upgrade cap (e.g. the app-proxy) simply carry no release fn.
-  wss.on('connection', (ws) => {
-    const raw = (ws as unknown as { _socket?: SlotSocket })._socket
-    raw?.[RELEASE_UPGRADE_SLOT]?.()
+  // The callback means the pre-auth phase is over (the 101 was sent) → free its slot now. Sockets not taken
+  // through server.ts's upgrade cap (the app proxy's) carry no release fn.
+  const handleUpgrade = wss.handleUpgrade.bind(wss)
+  wss.handleUpgrade = (req, socket, head, accepted) => handleUpgrade(req, socket, head, (ws, request) => {
+    (socket as SlotSocket)[RELEASE_UPGRADE_SLOT]?.()
+    accepted(ws, request)
   })
   servers.add(wss)
   return wss
