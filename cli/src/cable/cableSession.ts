@@ -4280,6 +4280,9 @@ export class CableSession {
    * are the same at each send, so a Pro's mute by id and words holds. The dial reads the whole of it by question.read.
    */
   private async giveQuestion(agentId: string, id: string, words: string): Promise<void> {
+    // Not before the link's first greeting: the dial is known only by its hello.mac, so nothing says yet whether it was
+    // told this one before a restart, and the greeting's walk gives every open question (#6157).
+    if (this.greetedMac === null) return
     // The dial drops a frame of an id it cannot keep: a question never on it is neither asked nor told.
     if (!this.dialKeeps(agentId, id)) return
     const inbox = this.questionInbox
@@ -5023,6 +5026,7 @@ export class CableSession {
     // greeting it waits for the walk. One the inbox cannot hold whole is kept as its summary, and rung in its words.
     const open = this.questionInbox.read(agentId)
     if (!open.ok || this.greeting) return
+    if (this.greetedMac === null) this.log('cable: question · held for the greeting')
     await this.giveQuestion(agentId, id, coreWords(agentId, id, open.questions[0].q))
   }
   /** A question the dial reads when its row is opened and is never asked: a notice restored after the devices process

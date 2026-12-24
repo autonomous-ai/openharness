@@ -10509,8 +10509,12 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       await settled()
       await ports[0].close()
       for (let i = 0; i < 3; i++) await tick()
-      // Nothing has greeted on the new port: what it is, is not known.
+      // Nothing has greeted on the new port: what it is, is not known, so the card waits for its greeting (#6157). A dial
+      // there without needs gets it as a question, not as a row the last port's dial would have held.
       await session.question('a1', CARD, notice)
+      expect(ofType(ports[1], 'question')).toEqual([])
+      ports[1].say(ROUND)
+      await settled()
       expect(ofType(ports[1], 'question')).toMatchObject([{ agentId: 'a1', id: CARD }])
     })
 
