@@ -1214,10 +1214,10 @@ tabs and panes. Search receives initial focus. Tab reaches Close, and Enter on
 Close dismisses the dialog without accepting a result. Results scroll and
 reveal the active row without moving the search field. History keeps its
 existing controller and does not add a preview. A Claude Code or Codex
-harness row ends with its account as the accounts list names it, where its
-computer has 2 or more accounts of that engine: `System default` once its own
-is gone, never an email, none on a grid model. A Recently closed harness row
-names it before `Recently closed` while its computer still lists the agent.
+harness row ends with its account as the accounts list names it, never an
+email, only when it isn't System default: none for one whose account was
+removed, none on a grid model. A Recently closed harness row names it before
+`Recently closed` while its computer still lists the agent.
 
 **Cmd-P** — a prominent search field, separate compact scope pills, recognizable
 agent marks and clean results. Harnesses is the default scope; a harness row
