@@ -1699,7 +1699,8 @@ export class QuestionWatcher {
       const requestId = this.lastId.get(launch.key)
       if (shown?.startsWith(DIALOG_SHOWN) && requestId) held.push([launch.key, requestId, shown])
     }
-    this.last.clear()
+    // One that waits for its transcript was told to nobody, so its reads count on (askingOf).
+    for (const [sessionId, seen] of this.last) if (!seen.startsWith(UNATTACHED)) this.last.delete(sessionId)
     this.unjoined.clear()
     this.misses.clear()
     for (const sessionId of this.kept.keys()) {
