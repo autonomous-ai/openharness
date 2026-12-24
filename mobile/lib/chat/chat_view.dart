@@ -17,6 +17,7 @@ import 'package:harness_mobile/shared/theme/app_type.dart';
 import 'package:harness_mobile/shared/widgets/touch_target.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
+import 'chat_guard.dart';
 import 'chat_place.dart';
 import 'chat_transcript.dart';
 
@@ -486,7 +487,9 @@ class _AssistantText extends StatelessWidget {
           : AppPalette.textPrimary,
       height: 1.45,
     );
-    return Padding(
+    return ChatGuard(
+      item: item,
+      style: body,
       padding: const EdgeInsets.symmetric(vertical: AppSpace.xs + 2),
       child: MarkdownBody(
         data: item.text,
