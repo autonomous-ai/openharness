@@ -198,17 +198,25 @@ class ChatConversation extends ChangeNotifier {
       items.any((row) => row._owed) &&
       _toolsInPage <= maxToolsRead;
 
-  /// The most tools the newest page can hold: it runs back over [pageSize] records, two of them a tool, and on to the
-  /// message that began that turn (`pageBefore`, cli/src/lib/transcriptPages.ts).
-  int get _toolsInPage {
-    var records = 0, tools = 0;
-    for (final row in items.reversed) {
-      final tool = row.role == ChatRole.tool;
-      if (tool) tools++;
-      records += tool ? 2 : 1;
-      if (row.role == ChatRole.user && records >= pageSize) break;
+  /// The newest page read was the whole conversation, though longer than a page: its computer has no pages of it, and
+  /// the next one is whole too (`wholeHistoryPage`, cli/src/engines/others/transcripts.ts).
+  bool _whole = false;
+
+  /// The most tools the newest page can hold.
+  int get _toolsInPage => items
+      .skip(_whole ? 0 : _pageStart)
+      .where((row) => row.role == ChatRole.tool)
+      .length;
+
+  /// The row the newest page of [items] would begin at: it runs back over [pageSize] records, two of them a tool, and on
+  /// to the message that began that turn (`pageBefore`, cli/src/lib/transcriptPages.ts).
+  int get _pageStart {
+    var records = 0;
+    for (var i = items.length - 1; i > 0; i--) {
+      records += items[i].role == ChatRole.tool ? 2 : 1;
+      if (items[i].role == ChatRole.user && records >= pageSize) return i;
     }
-    return tools;
+    return 0;
   }
 
   /// Reads the newest page, once; a failed read can be asked again.
@@ -250,6 +258,7 @@ class ChatConversation extends ChangeNotifier {
       for (final event in page.events) {
         _apply(event['type'], event['payload'], live: false);
       }
+      _whole = !page.hasMore && _pageStart > 0;
       _keepRows(before);
       for (final row in before) {
         row._heard = told.contains(row);
@@ -411,6 +420,7 @@ class ChatConversation extends ChangeNotifier {
     load = ChatLoad.idle;
     updateOn = null;
     _asked = false;
+    _whole = false;
     _changed();
   }
 
