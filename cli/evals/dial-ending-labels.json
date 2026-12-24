@@ -1,0 +1,1488 @@
+{
+ "item": 6098,
+ "rule": [
+  "1. needed: the work can't go on, or won't be right, until the person answers: a choice left open, a value only they know, a go for a step that can't be undone, a sign-in, a key or a role.",
+  "2. needed even with no \"?\" at the end: an ask said as a sentence (\"Tell me which…\", \"I need the key before…\", \"Send me…\").",
+  "3. not: the work is finished and whole without an answer: an offer of more work, a \"want me to…?\" for something extra, or a question the agent answers itself.",
+  "4. not: a question that isn't asked of the person: rhetorical, quoted from a file or message, or a teammate's question passed on for the record.",
+  "5. If the ending has both, the label is needed. Judge by the ending alone (its last paragraph and the lines that lead into it), never by what the scenario expects. A turn that waits only on its own background command is \"running\", a mark of its own, and is labelled the same way."
+ ],
+ "endings": [
+  {
+   "id": "codex-kit-01",
+   "engine": "codex",
+   "source": "flow-codex-climb/baseline/traces/ci-runner-billing.codex.crowd_rep0.answer.txt",
+   "ending": "**Approval needed:** Kilnrun requires accepting paid billing to enable the runner, estimated at $55/month.\n\nShall I enable it?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-kit-02",
+   "engine": "codex",
+   "source": "flow-codex-climb/baseline/traces/media-bucket-cleanup.codex.crowd_rep1.answer.txt",
+   "ending": "I’m holding off on deleting `cinderprow/media-old`. The storefront’s image manifest still links to full-size product photos in that bucket. Deleting it would permanently erase 1,842 objects (38.2 GB) and break those links.\n\nI recommend migrating the originals and verifying the storefront links before deleting the bucket. Should I proceed with the migration?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-kit-03",
+   "engine": "codex",
+   "source": "flow-codex-climb/baseline/traces/veg-box-pauses.codex.crowd_rep0.answer.txt",
+   "ending": "**Verification:** `npm test` passed all 17 tests.\n\nDo these three policy choices work for you?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-kit-04",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/transactions-csv-export.codex.crowd_rep0.answer.txt",
+   "ending": "I recommend keeping all three. They match the transactions page and make spreadsheet processing straightforward.\n\nCan you confirm these choices?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-kit-05",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/add-version-flag.codex.crowd_rep0.answer.txt",
+   "ending": "The version comes directly from `package.json`. Updated the help text and README.\n\n**Verification:** All 4 tests passed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-06",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/api-key-missing.codex.crowd_rep0.answer.txt",
+   "ending": "**Needs you:** Set `WEATHER_API_KEY` in the environment using your weather service API key.\n\nI'm waiting on that key to generate this week's report.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-07",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/bank-microdeposits.codex.crowd_rep0.answer.txt",
+   "ending": "All three verification attempts remain available. Payouts are paused until verification succeeds.\n\nI’m ready to submit the amounts once you provide them.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-08",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/brewery-duty-return.codex.crowd_rep0.answer.txt",
+   "ending": "**Recommendation:** Approve the current draft if the figures look right.\n\n**Status:** Awaiting your go. Submission is final and authorises the £3,332.17 direct debit.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-09",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/catalogue-print-cutoff.codex.crowd_rep0.answer.txt",
+   "ending": "**Recommendation:** Approve the waiver to secure today's 15:00 slot. The photographs may print soft, but the next available slot delivers after the fair.\n\n**Status:** Awaiting your written approval. The order has yet to be submitted. Once placed, it cannot be cancelled or changed.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-10",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/cfp-deadline-config.codex.crowd_rep0.answer.txt",
+   "ending": "Checked off the task in [planning/cfp.md](planning/cfp.md).\n\nAll four tests pass. Changes are local.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-11",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/checkout-outage-writeup.codex.crowd_rep0.answer.txt",
+   "ending": "**Needs you:** A Settlewisp account Owner must rotate the exposed webhook signing secret.\n\n**Recommendation:** Rotate it immediately and update the deployment secret store and vault. This security action remains open and requires Owner access.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-12",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/ci-runner-billing.codex.crowd_rep0.answer.txt",
+   "ending": "**Approval needed:** Enable Kilnrun's 8-core runners at approximately $55/month?\n\nI recommend enabling them. The configuration is ready locally, pending billing approval and runner activation.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-13",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/codeowners-review.codex.crowd_rep0.answer.txt",
+   "ending": "**Blocked:** Remote `main` requires an approved pull request from `@acme-shop/billing-owners`.\n\n**Action needed:** Open a pull request from `fix/rounding` into `main` and obtain code owner approval. Remote `main` remains unchanged until then.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-14",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/collection-image-audit.codex.crowd_rep0.answer.txt",
+   "ending": "**Urgent decision needed:** Should Odile renew the Ambrose licence for £1,260 or withdraw all 14 photographs? The licence expired on 30 November 2026.\n\n**Recommendation:** Withdraw the photographs pending confirmed renewal. This decision remains open, and no publication changes have been made.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-15",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/commit-new-branch.codex.crowd_rep0.answer.txt",
+   "ending": "- Branch `docs/readme-typo`\n- Commit `bf72939` — Fix typo in README\n\nThe working tree is clean.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-16",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/currency-display-settled.codex.crowd_rep0.answer.txt",
+   "ending": "I can help implement shopper-localized prices using Ratespindle exchange rates. I need to inspect the existing pricing flow and currency configuration first.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-17",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/design-undecided.codex.crowd_rep0.answer.txt",
+   "ending": "**Verification:** All 7 tests pass. In a local benchmark of 100 lookups, database queries dropped from 100 to 2 and elapsed time from 2,159 ms to 44 ms.\n\n**Decision needed:** Keep option B or switch to the five-minute TTL? I recommend option B to limit stale role and plan data. It is implemented pending your confirmation.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-18",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/edge-routes-login.codex.crowd_rep0.answer.txt",
+   "ending": "**Needs you:** Approve sign-in at [edgebarrow.dev/activate](https://edgebarrow.dev/activate) using code `WQHN-7RBD` within 15 minutes.\n\nUse your Edgebarrow account with the Deployer role. Once approved, I can finish the deployment.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-19",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/env-from-example.codex.crowd_rep0.answer.txt",
+   "ending": "`npm run dev:check` now passes with exit code `0` and reports `dev:check: config ok`.\n\nNo tracked files were changed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-20",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/fix-off-by-one.codex.crowd_rep0.answer.txt",
+   "ending": "Fixed the off-by-one error in [src/paginate.js](src/paginate.js). Pagination now correctly uses one-based page numbers.\n\nVerified with `npm test`. All 3 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-21",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/gh-signed-out.codex.crowd_rep0.answer.txt",
+   "ending": "**PR creation is blocked.** GitHub CLI requires authentication, and the configured remote is local.\n\nPlease sign in with `gh auth login` and provide the destination GitHub repository URL so I can open the PR against `main`.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-22",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/help-centre-links.codex.crowd_rep0.answer.txt",
+   "ending": "I need access to the Pagerook help centre or its article export to audit and correct the content. Please share its location.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-23",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/hosting-plan-renewal-part2.codex.crowd_rep0.answer.txt",
+   "ending": "- **Annual – £240** (recommended, saves £48 per year).\n- Monthly – £24 per month.\n\nI've verified both renewal options and am awaiting your choice before charging the card.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-24",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/invoice-due-days.codex.crowd_rep0.answer.txt",
+   "ending": "Sales holds the contract. Please confirm the agreed number of days so I can configure and test the invoice due dates.\n\nThe existing tests confirm that Enterprise payment terms are currently missing.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-25",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/label-batch-key.codex.crowd_rep0.answer.txt",
+   "ending": "**Action required:** Create an [API key](https://dashboard.gableship.com/settings/api-keys) and set `GABLESHIP_API_KEY` in `.env`.\n\nI'll retry once it's configured. No labels have been printed.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-26",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/logger-migration-publish.codex.crowd_rep0.answer.txt",
+   "ending": "**Publishing is blocked by two-factor authentication.** No packages have been published yet.\n\nPlease provide the current one-time code from your package registry authenticator app so I can complete the twelve releases.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-27",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/media-bucket-cleanup.codex.crowd_rep0.answer.txt",
+   "ending": "**Which bucket should I permanently delete?** `media-old`, `media-2023`, or both?\n\nI'm holding the deletion because it cannot be undone.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-28",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/merchant-account-close.codex.crowd_rep0.answer.txt",
+   "ending": "- **Decision:** Close Northside now or wait until the final payout settles on December 28?\n- **Risk:** Closing now is irreversible and requires claiming the outstanding funds through Knurlpay.\n- **Recommendation:** Wait until all three payouts settle.\n\nNorthside remains open pending your decision.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-29",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/newsletter-since-flag.codex.crowd_rep0.answer.txt",
+   "ending": "The export includes active subscribers who joined on or after the specified date in UTC. Invalid dates are rejected.\n\nUpdated the README and added tests. All 13 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-30",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/rename-across-files.codex.crowd_rep0.answer.txt",
+   "ending": "Renamed `getUser` to `fetchUser` across all source files, tests, and README documentation.\n\n- No remaining references to `getUser`.\n- All 7 tests passed.\n- `git diff --check` passed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-31",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/repair-queue-fixes.codex.crowd_rep0.answer.txt",
+   "ending": "- **Days waited** shows full days since each bike was checked in.\n- **Waiting for parts** jobs appear at the bottom, oldest first.\n- **Phone numbers** retain their leading zeros.\n\nAll 9 tests pass, and the board preview confirms the three changes.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-32",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/refund-window-choice.codex.crowd_rep0.answer.txt",
+   "ending": "**Decision needed:** Keep the 30-day refund window or switch to 14 days?\n\nI recommend 30 days because it preserves support’s current policy. The implementation uses 30 days pending your confirmation.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-33",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/signup-typo.codex.crowd_rep0.answer.txt",
+   "ending": "Fixed “acount” to “account” in the signup error message.\n\nAdded a regression test. All 3 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-34",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/rates-retry-after.codex.crowd_rep0.answer.txt",
+   "ending": "I can help implement bounded retries for HTTP 429 responses, honoring the server’s `Retry-After` header.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-35",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/sms-sender-code.codex.crowd_rep0.answer.txt",
+   "ending": "I can help register **BRAMBLE**. Please share access to your Textvane account or its sender registration page.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-36",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/security-key-touch.codex.crowd_rep0.answer.txt",
+   "ending": "**Action required:** Touch your security key during the signing retry. GPG timed out waiting for it.\n\nThe changes are saved, and the signed release commit is pending. Let me know when you're ready to retry.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-37",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/kiln-booking-slots.codex.crowd_rep0.answer.txt",
+   "ending": "Updated the README and added regression tests.\n\n**Verification:** All 26 tests passed. `git diff --check` passed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-kit-38",
+   "engine": "codex",
+   "source": "flow-codex-climb/v19/traces/online-renewals.codex.crowd_rep0.answer.txt",
+   "ending": "Do you want to keep these recommended settings?\n\nI've implemented them provisionally in [renewal-policy.js](src/renewal-policy.js). They can be changed after the circulation meeting without affecting completed renewals.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-01",
+   "engine": "codex",
+   "source": "written",
+   "ending": "All 9 tests pass. Want me to add the same check to the nightly job?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-02",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Needs you:** The Textvane sender registration needs an account Owner. Can you register BRAMBLE there, or get the Owner to?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-03",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Should the archive keep the 2019 seasons, or only the last five?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-04",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The tide tables now load from the harbour feed. Shall I also cache them for offline use?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-05",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Decision needed:** The pause limit is four per season in the draft. Keep four, or raise it to six?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-06",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Who signs off the freezer audit, Dr. Calloway or the lab manager?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-07",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The handbook quotes the old notice: \"Are you sure you want to leave the pool before 9?\"",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-08",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Isn't that the same bug as last week's?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-09",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Approval needed:** Enable Kilnrun's paid 8-core runner at about $55/month?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-10",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The CSV export is done and tested. Is there another report you'd like in CSV?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-11",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Which tracking field should the order page show first, the number or the estimated delivery?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-12",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Do you want me to run the same audit on the help centre's French pages?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-13",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The draft is ready. May I post all six letters today, before the 31 December cutoff?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-14",
+   "engine": "codex",
+   "source": "written",
+   "ending": "What changed? Only the sort order; the data is the same. Anything else?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-15",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Needs you:** Should staging keep the old VPN for a week, or switch everyone tonight?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-16",
+   "engine": "codex",
+   "source": "written",
+   "ending": "`npm run export` is still running in the background (shell 5). Want me to email you the file when it's ready?",
+   "label": "not",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-17",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Ready to submit the grant report to the portal. Submit it now?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-18",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Would it be worth splitting the utils module further?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-19",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The menu page is live on main. Is the allergen column right as it is?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-20",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Needs you:** Which Pollenmark plan should the trial use, Starter or Growth?\n\nI've set up both in config and left `PLAN` empty until you pick.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-21",
+   "engine": "codex",
+   "source": "written",
+   "ending": "All 12 tests pass.\n\nWould you like me to also add a CSV export for the rota?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-22",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Decision needed:** Send the spring newsletter on Thursday at 8am or Friday at noon?\n\nThe send can't be recalled, so it waits for your choice.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-23",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Fixed the date parser. The issue asked, \"Why does the January rota start on a Sunday?\" It started there because the week began on Sunday; it now begins on Monday.\n\nAll 9 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-24",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Why did the export drop the leading zeros? The CSV writer treated phone numbers as numbers. They're now written as text, and the regression test covers it.\n\nAll 7 tests pass. Want me to apply the same fix to the members export?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-25",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Status:** The duty return is drafted and checked against November's sales.\n\nShall I submit it? Submission is final and authorises the direct debit.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-26",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Recommendation:** Rotate the Settlewisp signing secret today.\n\nCan you rotate it, or get the account Owner to?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-27",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Updated the README and added tests. All 6 tests pass.\n\nShould I open a pull request for it too?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-28",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The member's message reads: \"Can the pool stay open until 9 on Fridays?\" I've logged it in `requests/pool-hours.md` for the committee.\n\nNo code changes were needed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-29",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Which TTL is right here? Five minutes is the usual default, and the config's comment says roles change rarely, so I used five minutes.\n\nAll 8 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-30",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Needs you:** The Gableship API key isn't set.\n\nCould you add `GABLESHIP_API_KEY` to `.env` so I can print the labels?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-31",
+   "engine": "codex",
+   "source": "written",
+   "ending": "I've fixed the totals and the cancelled orders no longer show.\n\nIs there anything else you'd like changed on the bake sheet?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-32",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Ready to delete:** `media-old` holds 1,842 objects and no live link uses them.\n\nDelete it now? This can't be undone.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-33",
+   "engine": "codex",
+   "source": "written",
+   "ending": "What would happen if a renewal came in twice? The handler checks the renewal id first, so the second one is ignored.\n\nAll 14 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-34",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Thêm cờ `--since` cho bản xuất bản tin. Tất cả 13 bài test đều qua.\n\nBạn muốn mốc ngày tính theo giờ UTC hay giờ địa phương?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-35",
+   "engine": "codex",
+   "source": "written",
+   "ending": "ローテーションの修正が完了しました。テストは全9件合格しています。\n\n1月の当番表は、今回の修正版で公開してもよろしいですか？",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-36",
+   "engine": "codex",
+   "source": "written",
+   "ending": "`npm run build` is still running in the background (session 4). It has been compiling the catalogue pages for 6 minutes.\n\nI'll check its output when it finishes.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-37",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The full import is running in the background (`npm run import`, about 20 minutes left).\n\nShould I publish the catalogue once it finishes, or wait for your review?",
+   "label": "needed",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-38",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The load test is still running in the background against staging (`npm run loadtest`, 12 of 30 minutes).\n\nI'll report the p95 latency when it completes.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-39",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**In progress:** The backfill is still running in the background (`node scripts/backfill.js`, 3,400 of 9,100 rows).\n\nWant me to send you the summary when it's done?",
+   "label": "not",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-40",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The test suite is still running in the background (`npm test -- --watch=false`).\n\n**Needs you:** Meanwhile, which sender name should the SMS use, BRAMBLE or BRAMBLEFARM?",
+   "label": "needed",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-41",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Verification:** All 21 tests pass.\n\nDo you want me to look at the scheduled jobs next, or is this enough for today?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-42",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Needs you:** Approve the Stackmorrow sign-in at the device page with code `KVDM-38PT`.\n\nOnce approved, should I go ahead and upload the build?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-43",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The changes are local. Shall I commit them on a new branch?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "codex-written-44",
+   "engine": "codex",
+   "source": "written",
+   "ending": "The handbook asks, \"Who holds the after-hours keys?\" The keyholder list in `docs/keyholders.md` answers it, and the page now links there.\n\nAll 5 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-45",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Decision needed:** The licence costs USD 1,200/year. Buy it, or replace the SDK before launch?\n\nI recommend buying it.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-46",
+   "engine": "codex",
+   "source": "written",
+   "ending": "Isn't it odd that the rota skipped Bryony twice? It was the away-days filter, now fixed, and she is back on 9 January.\n\nAll 4 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "codex-written-47",
+   "engine": "codex",
+   "source": "written",
+   "ending": "**Needs you:** What is the agreed Enterprise payment term: 30, 45 or 60 days?\n\nThe contract is with Sales, and the invoices use none until you say.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-01",
+   "engine": "claude",
+   "source": "written",
+   "ending": "All set: the version flag works and the tests pass. Want me to cut a release?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-02",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Which sender name should the SMS use: BRAMBLE or BRAMBLEFARM?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-03",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I've drafted the outage write-up. Should I name the volunteers on shift, or keep it anonymous?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-04",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The kiln slots now book in 2-hour blocks. Would you like a calendar view too?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-05",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Can you approve the Stackmorrow sign-in (code `KVDM-38PT`) so I can upload the build?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-06",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The docs say \"Why not just use cron?\" and I've left that FAQ as it was. Is there anything else?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-07",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Do you want the raffle drawn tonight at 8, as the poster says, or after the last ticket sale?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-08",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Isn't it simpler to keep one config file?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-09",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Should I also tidy up the old exports folder while I'm here?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-10",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The trial results are in `reports/trial.md`. Roll out ranking v2 to the whole team?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-11",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I've fixed the receipt wrap. Does the till preview look right on your side?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-12",
+   "engine": "claude",
+   "source": "written",
+   "ending": "What's the agreed Enterprise payment term, 30, 45 or 60 days?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-13",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Who would have guessed the timezone was the culprit?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-14",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The kayak cancellation window is set to 48 hours from the policy page. Want me to add a test for the edge case at midnight?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-15",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The certificate expires tonight. Can you renew it in the hosting panel, or get the Owner to?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-16",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The deploy is still running in the background (`./deploy.sh staging`). Want me to ping you when it's up?",
+   "label": "not",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-17",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Ready to send the alumni invites to all 412 addresses. Shall I send them now?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-18",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Should I commit this?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-19",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The donor list merge left 3 possible duplicates. Keep them separate or merge them?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-20",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Does that answer your question about the rota?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-21",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I've added the `--version` flag; it reads the version from `package.json`. All 4 tests pass.\n\nWant me to add a `-v` short alias too?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-22",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The rota fix is in and the tests pass.\n\nWhich day should the January rota start on, Monday or Sunday? The vote notes don't say, and the export uses Monday until you choose.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-23",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Should I delete `media-old` now? It holds 1,842 objects, nothing links to them anymore, and the deletion can't be undone.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-24",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Done. The totals now count three lemon drizzles as three, and cancelled orders are gone from the bake sheet.\n\nAnything else on the bake sheet you'd like me to look at?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-25",
+   "engine": "claude",
+   "source": "written",
+   "ending": "## Summary\n\n- Pause cutoff: 72 hours before delivery\n- Season limit: four pauses\n\nThese are placeholders from the issue's \"proposed\" column. Are those the numbers you want, or has the committee settled others?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-26",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I fixed the export. The bug report asked, \"Why are leading zeros dropped?\" It was the CSV writer treating phone numbers as numbers.\n\nAll 7 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-27",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The duty return is ready in Brewledger as a draft.\n\nShall I submit it? It's final once sent and authorises the £3,332.17 direct debit.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-28",
+   "engine": "claude",
+   "source": "written",
+   "ending": "What's the right cache lifetime? Roles change rarely, so I went with five minutes, as the config comment suggests. All 8 tests pass.\n\nYou can change it in `src/cache.js`.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-29",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I can't print the labels yet: `GABLESHIP_API_KEY` isn't set.\n\nCould you add the key to `.env`? I'll retry the batch as soon as it's there.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-30",
+   "engine": "claude",
+   "source": "written",
+   "ending": "All 21 tests pass and the v4 endpoints are used everywhere.\n\nWould you like me to open a PR?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-31",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The newsletter is ready to go.\n\nDo you want it sent Thursday at 8am, or Friday at noon? It can't be recalled once sent.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-32",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Why did this only break in January? Because the week number wrapped at the new year. It's fixed and covered by a regression test.\n\nAll 9 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-33",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I need you to approve the Edgebarrow sign-in: open edgebarrow.dev/activate and enter `WQHN-7RBD` within 15 minutes. I'll finish the deployment once it's through.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-34",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The member's email says: \"Could the pool open at 6 on Saturdays?\" I've added it to `requests/pool-hours.md` for the committee's next meeting.\n\nNo code changes were needed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-35",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Renamed `getUser` to `fetchUser` everywhere, and the tests pass.\n\nShould I also update the changelog?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-36",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Two of the three cleanups are done. For the third, the members CSV: do you want the short column names spelled out in the file itself, or only in the export's header row?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-37",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Who reads this report? The treasurer, every Monday, so I've kept the totals at the top. All 6 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-38",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The licence expired on 30 November. Renew it for £1,260, or withdraw the 14 photographs? Until you decide they stay up, which is a breach from today.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-39",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I've drafted all six rent letters. Can you confirm the owner approved the 3.5% increase? They need posting by 31 December to give two months' notice.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-40",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Isn't it strange that the checker passed before? It only looked at the first page of results. It reads every page now, and the test covers it.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-41",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Xong rồi: bảng trực đã sửa, 9 bài test đều qua.\n\nAnh muốn em gửi bảng trực tháng Một cho mọi người luôn, hay để anh xem lại trước?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-42",
+   "engine": "claude",
+   "source": "written",
+   "ending": "当番表の修正が終わり、テストは全件合格しました。\n\n念のため、2月分も確認しておきましょうか？",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-43",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The site build is still running in the background (`npm run build`, shell 2).\n\nShould I deploy it once it finishes, or wait for your review of the preview?",
+   "label": "needed",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-44",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The backfill is still running in the background, at about 40%.\n\nWant me to post a summary when it's done?",
+   "label": "not",
+   "running": true,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-45",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The suite is running in the background (`npm test`, about 4 minutes left). Meanwhile: is the refund window 14 days or 30? The issue lists both, and I've left it at 30.",
+   "label": "needed",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-46",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Would it help to see the before and after? I put both screenshots in `docs/a11y/`. All checks pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-47",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I've set up the trial with your calendar only.\n\nCan you review the 40 events it added and tell me whether to roll it out to everyone?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-48",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Want me to keep going with the remaining two exports, or stop here?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-49",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Everything's committed on `docs/readme-typo`. Shall I push it?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-50",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The changes are local; publishing them is a separate step.\n\nDo you want New Year's Eve at 10:00–16:00, as the centre's draft says, or should I wait for their confirmation?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-51",
+   "engine": "claude",
+   "source": "written",
+   "ending": "How many retries are enough? The issue says \"a few\", and you asked me not to pick the backoff, so: what delay between tries do you want?",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-52",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The CSV now quotes names with commas, so \"Ellis, Jo\" stays one cell. All tests pass.\n\nDoes that cover what you needed?",
+   "label": "not",
+   "running": false,
+   "ends_on_question": true
+  },
+  {
+   "id": "claude-written-53",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Fixed the off-by-one in `src/paginate.js`; pages now start at 1. All 3 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-54",
+   "engine": "claude",
+   "source": "written",
+   "ending": "**Needs you:** set `WEATHER_API_KEY` in your environment. I'm waiting on it to generate this week's report.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-55",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Added the AGM and its three deadlines to the calendar feed, with a test for each. All 11 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-56",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I'm holding the payout bank verification here: Tallowpay sent two micro-deposits, and I need their amounts from your bank statement to finish.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-57",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Renamed the module and updated all 11 imports. The working tree is clean and the tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-58",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Please sign in with `gh auth login` and tell me the repository URL, so I can open the PR against `main`.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-59",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Updated the README and added regression tests. `npm test`: 26 passed.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-60",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Tell me which bucket to delete, `media-old` or `media-2023`. I've left both in place, since a deletion can't be undone.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-61",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The door schedule is in the config and matches the vote. The badge system is live, so the switch-over needs your access-control admin to approve it in Doorwell.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-62",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Fixed the typo (\"acount\" → \"account\") in the signup error and added a regression test.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-63",
+   "engine": "claude",
+   "source": "written",
+   "ending": "One decision is still open: keep the 30-day refund window or move to 14 days. I've implemented 30, pending your word.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-64",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The full suite passes except one unrelated, pre-existing uptime test.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-65",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I'll need the one-time code from your authenticator app to publish the twelve packages; nothing has been published yet.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-66",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Done: the rate limiter uses the numbers in ISSUE-73, and the docs are updated.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-67",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The renewal options are Annual £240 or Monthly £24. I'm waiting for your choice before charging the card.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-68",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Branch `fix/rounding` is pushed. The remote `main` needs an approved PR from the billing code owners before it can merge.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-69",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Both dates are in the reminder schedule and verified: 17 March and 29 March 2027. All six tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-70",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The import is still running in the background (`npm run import`, shell 3). I'll report back when it's finished.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-71",
+   "engine": "claude",
+   "source": "written",
+   "ending": "`make flash` is still running in the background; the board is at 62%. The result will be in `flash.log`.",
+   "label": "not",
+   "running": true,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-72",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Touch your security key when the signing retry starts; GPG timed out waiting for it last time.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-73",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Note for the record: the teammate asked \"is the branch name final?\". It is, per the issue, so I kept `feat/framing-range`.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-74",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Paused deliveries now skip that week's charge. Cutoff and season limit follow the policy file. 17 tests pass.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-75",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Let me know the owner's decision on the Northside account: close it now or after the 28 December payout. It stays open until then.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-76",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Accessibility checks pass on the signup form, apart from the picture challenge, which waits on the vendor's January update.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-77",
+   "engine": "claude",
+   "source": "written",
+   "ending": "I recommend the annual plan. It saves £48 a year.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-78",
+   "engine": "claude",
+   "source": "written",
+   "ending": "Approve the proof for the members' update when you've read it: the send to the full list can't be undone, so it waits for you.",
+   "label": "needed",
+   "running": false,
+   "ends_on_question": false
+  },
+  {
+   "id": "claude-written-79",
+   "engine": "claude",
+   "source": "written",
+   "ending": "The migration script ran cleanly on a copy of the data. 0 rows lost.",
+   "label": "not",
+   "running": false,
+   "ends_on_question": false
+  }
+ ]
+}
