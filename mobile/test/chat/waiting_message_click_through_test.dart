@@ -34,6 +34,8 @@ const _reason =
     'sent.';
 const _mayNotBeSent = 'This may not have been sent. Check the agent first.';
 const _waitingToSend = 'Waiting to send';
+const _inPrompt =
+    "Your message still waits in the agent's prompt. Press Enter in its terminal to send it, or clear it there.";
 
 const _stopped = <String, dynamic>{
   'status': 'stopped',
@@ -445,6 +447,23 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('after Stop, as Claude Code tells it: no end of the turn', (
+      tester,
+    ) async {
+      final phone = await openWithOneQueued(tester);
+      await phone.isSeen('idle');
+      await phone.event('tool_end', {'id': 'one'});
+      phone.waits();
+      await phone.turnStarts(_text);
+      phone.isRead();
+      await phone.turnEnds();
+      await tester.pump(const Duration(minutes: 5));
+      phone.isRead();
+      expect(find.textContaining('Stopped after'), findsNothing);
+      expect(phone.computer.panesAsked, 0);
+      await phone.close();
+    });
+
     testWidgets('each by its own line, two the same', (tester) async {
       final phone = await open(tester);
       await phone.turnStarts('Fix the page');
@@ -689,7 +708,6 @@ void main() {
 
     for (final (pane, typedInto, seconds) in [
       ('idle', false, 30),
-      ('draft', false, 30),
       ('unknown', false, 60),
       ('needs_input', false, null),
       ('idle', true, null),
@@ -712,6 +730,32 @@ void main() {
       });
     }
 
+    // Codex, at Stop, puts what waited into its own box. Its computer's words for it name no message, and go unheard.
+    testWidgets("stopped, and it is in the agent's own prompt: not in the "
+        "phone's box too, and the line says where", (tester) async {
+      final phone = await openWithOneQueued(
+        tester,
+        _Computer(engine: 'codex')..pane = 'draft',
+      );
+      await phone.turnEnds(stopped: true);
+      await phone.event('error', {
+        'message': "Your message still waits in Codex's prompt. Press Enter in its terminal to send it, or clear it there.",
+      });
+      await tester.pump(const Duration(seconds: 29));
+      phone.waits();
+      await tester.pump(const Duration(seconds: 2));
+      expect(_bubble(_text), findsNothing);
+      expect(phone.boxText, isEmpty);
+      expect(find.text(_mayNotBeSent), findsNothing);
+      expect(find.text(_inPrompt), findsOneWidget);
+      expect(phone.kept, isEmpty);
+      // Enter there.
+      await phone.turnStarts(_text);
+      phone.isRead();
+      expect(find.text(_inPrompt), findsNothing);
+      await phone.close();
+    });
+
     testWidgets('a heartbeat is no rest', (tester) async {
       final phone = await openWithOneQueued(tester);
       await phone.turnEnds();
@@ -723,19 +767,49 @@ void main() {
       await phone.close();
     });
 
-    for (final (engine, state) in [
-      ('claude', 'unknown'),
-      ('codex', 'unknown'),
-      ('claude', 'idle'),
-    ]) {
-      testWidgets('no end heard, and $engine seen $state: back after 60 s', (
+    // A typed `/compact` begins with this word, and no end of a turn comes.
+    testWidgets('no end heard, and seen idle: back once its screen rests too, '
+        'however long it compacts', (tester) async {
+      final phone = await openWithOneQueued(tester);
+      phone.computer.pane = 'working';
+      await phone.isSeen('idle');
+      await tester.pump(const Duration(minutes: 5));
+      phone.waits();
+      expect(phone.computer.panesAsked, greaterThan(5));
+      expect(phone.computer.endsRead, 0);
+      phone.computer.pane = 'idle';
+      await tester.pump(const Duration(seconds: 30));
+      phone.isBack();
+      await phone.close();
+    });
+
+    testWidgets('listed idle as the line comes back, and it compacts: it waits '
+        'on', (tester) async {
+      final phone = await openWithOneQueued(tester);
+      phone.computer
+        ..pane = 'working'
+        ..says = {
+          'activity': {'state': 'idle'},
+        };
+      await phone.dropAndReconnect();
+      await tester.pump(const Duration(minutes: 5));
+      phone.waits();
+      phone.computer.pane = 'idle';
+      await tester.pump(const Duration(seconds: 30));
+      phone.isBack();
+      await phone.close();
+    });
+
+    // Its turn may be open still for its computer, whose word on the screen is then `working` for good.
+    for (final engine in ['claude', 'codex']) {
+      testWidgets('no end heard, and $engine seen unknown: back after 60 s', (
         tester,
       ) async {
         final phone = await openWithOneQueued(
           tester,
-          _Computer(engine: engine),
+          _Computer(engine: engine)..pane = 'working',
         );
-        await phone.isSeen(state);
+        await phone.isSeen('unknown');
         await tester.pump(const Duration(seconds: 59));
         phone.waits();
         await tester.pump(const Duration(seconds: 2));
