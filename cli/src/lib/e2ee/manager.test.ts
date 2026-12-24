@@ -899,6 +899,37 @@ describe('terminal bytes sealed for a session this process never had', () => {
 // (docs/plans/2026-10-19-guest-machine-sharing-plan.md).
 describe('E2eeManager guests', () => {
   type Wrapped = import('./core.js').WrappedPayload
+  /** An owner and a guest, both connected, as 'o' and 'g'. */
+  const connected = () => {
+    const h = machine()
+    const adapterPub = (h.mgr as unknown as { store: { getIdentity(): { pub: Uint8Array } } }).store.getIdentity().pub
+    const owner = new WebPeer(); const guest = new WebPeer()
+    h.mgr.trustPeer({ pub: C.b64e(owner.identity.pub), label: 'own' })
+    h.mgr.trustPeer({ pub: C.b64e(guest.identity.pub), label: 'Mac · kim', kind: 'machine', machineId: 'a'.repeat(32), shared: true, sharedWith: 'kim@acme.io' })
+    for (const [conn, peer] of [['o', owner], ['g', guest]] as const) {
+      h.mgr.handleFrame(conn, peer.hello())
+      peer.onWelcome(h.lastFor(conn, 'e2e_welcome')!, adapterPub)
+    }
+    return { mgr: h.mgr, owner: owner.session!, guest: guest.session! }
+  }
+
+  // Its words can name what is in the agent's prompt, and its id is the app's own (#6057).
+  it('a message\'s outcome is sealed for the owner\'s apps and for a guest\'s own session', () => {
+    const { mgr, owner, guest } = connected()
+    const outcome = { messageId: '0f0e0d0c-0b0a-4908-8706-050403020100', state: 'refused', message: 'Answer it first.' }
+    const frame = { type: 'message_outcome', agentId: 'a1', dbSessionId: 's', payload: outcome }
+    const told = mgr.wrapUp(frame), toldGuest = mgr.wrapFor('g', frame)!
+    expect(told.agentId).toBe('a1')
+    for (const wire of [told, toldGuest].map((sent) => JSON.stringify(sent))) {
+      expect(wire).not.toContain(outcome.message)
+      expect(wire).not.toContain(outcome.messageId)
+    }
+    const opened = (key: Uint8Array, sent: Frame) => C.unwrapPayload(key, (sent.payload as Wrapped).__e2e, 'message_outcome', 's')
+    expect(opened(owner.groupKey, told)).toEqual(outcome)
+    expect(opened(guest.groupKey, told)).toBeNull()
+    expect(opened(guest.s2c, toldGuest)).toEqual(outcome)
+  })
+
   it('welcomes a guest without the machine\'s group key, seals its events for its session alone, and keeps it out of a rekey', () => {
     const h = machine()
     const adapterPub = (h.mgr as unknown as { store: { getIdentity(): { pub: Uint8Array } } }).store.getIdentity().pub

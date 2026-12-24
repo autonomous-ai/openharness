@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { submissionFor } from '../../engines/submissions.js'
 import { submissionPolicy } from '../../engines/submissionPolicies.js'
-import type { PromptSpan, SubmissionReading } from '../../engines/facets/submission.js'
+import type { NextKey, PromptSpan, SubmissionReading } from '../../engines/facets/submission.js'
 import type { RegisteredSession } from '../../lib/registry.js'
 import { createSubmissions } from './submissions.js'
 
@@ -70,5 +70,60 @@ describe('core submission evidence', () => {
     Object.assign(t.row, { [field]: field === 'active' ? false : field === 'processIdentity' ? { pid: 20 } : field === 'runtimes' ? [{ paneId: 'new' }] : 'changed' })
     finish(t.reading)
     expect(await read).toBeNull()
+  })
+
+  describe('the key after a message\'s Enter', () => {
+    /** An engine read inline whose code names a key. */
+    function naming() {
+      const t = setup(), { policy, read, echo } = submissionFor('claude')!
+      const nextKey = vi.fn((_capture: string, _text: string): NextKey | null => 'alt-m')
+      t.handles.mockReturnValue(false)
+      t.inline.mockReturnValue({ policy, read, echo, nextKey })
+      return { ...t, nextKey }
+    }
+
+    it('is the one the engine\'s own code names from the capture and the text, or none', async () => {
+      const t = naming()
+      expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBe('alt-m')
+      expect(t.nextKey).toHaveBeenCalledExactlyOnceWith(capture, 'hi')
+      expect(t.inline).toHaveBeenCalledWith('claude')
+      t.nextKey.mockReturnValue(null)
+      expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBeNull()
+    })
+
+    it('is none, and nobody is asked, past a bound or under another binding', async () => {
+      const t = naming()
+      expect(await t.submissions.nextKey(t.row, 'é'.repeat(256 * 1024), 'hi')).toBeNull()
+      expect(await t.submissions.nextKey(t.row, capture, 'x'.repeat(1024 * 1024 + 1))).toBeNull()
+      expect(await t.submissions.nextKey({ ...t.row, sessionId: 'old' }, capture, 'hi')).toBeNull()
+      expect(t.inline).not.toHaveBeenCalled()
+      expect(t.nextKey).not.toHaveBeenCalled()
+    })
+
+    it('is none for an engine read in its worker, which is not asked', async () => {
+      const t = naming()
+      t.handles.mockReturnValue(true)
+      expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBeNull()
+      expect(t.transport.read).not.toHaveBeenCalled()
+      expect(t.transport.echo).not.toHaveBeenCalled()
+      expect(t.nextKey).not.toHaveBeenCalled()
+    })
+
+    it('is none with no reader, with a reader that names no key, and when the engine\'s code throws', async () => {
+      const t = naming()
+      t.nextKey.mockImplementation(() => { throw new Error('unreadable') })
+      expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBeNull()
+      t.inline.mockReturnValue(submissionFor('claude')!)
+      expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBeNull()
+      t.inline.mockReturnValue(undefined as never)
+      expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBeNull()
+    })
+
+    it('is none when the session was bound again while the engine answered', async () => {
+      const t = naming()
+      t.nextKey.mockImplementation(() => { t.replace({ ...t.row, sessionId: 'new' }); return 'alt-m' })
+      expect(await t.submissions.nextKey(t.row, capture, 'hi')).toBeNull()
+      expect(t.nextKey).toHaveBeenCalledOnce()
+    })
   })
 })

@@ -852,6 +852,8 @@ export class RemoteRelayPool {
         // agent browser's stream: those are sealed to this session alone.
         if (typeof frame.type === 'string' && (VIEWER_UP_TYPES.has(frame.type) || AGENT_BROWSER_UP_TYPES.has(frame.type) || AGENT_BROWSER_DOWN_TYPES.has(frame.type))
           && (!isWrapped(frame.payload) || frame.payload.__e2e?.k !== 'p')) return
+        // Nor what became of a message: the app is handed relayed frames opened, and could not tell one made up here.
+        if (frame.type === 'message_outcome' && !isWrapped(frame.payload)) return
         // Nor a question, a recap or an answer's result for the pair brain (applicationFrames.ts).
         if (typeof frame.type === 'string' && isPairFrameType(frame.type) && !admitRelayedPairFrame(frame)) return
         const plain = crypto.unwrapIncoming(frame)

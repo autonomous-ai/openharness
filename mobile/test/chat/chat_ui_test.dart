@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
@@ -7,16 +11,184 @@ import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/settings_page.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/voice_mic_button.dart';
+import 'package:harness_mobile/phone/voice_mic_face.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
+import 'package:harness_mobile/shared/theme/color_palette.dart';
+import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/widgets/terminal_panel.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
+import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
 
 Map<String, dynamic> _event(String type, Map<String, dynamic> payload) => {
   'type': type,
   'payload': payload,
 };
+
+const _refused =
+    'Claude Code is asking for permission. Answer it first, in the app or in its terminal, then send '
+    'the message again.';
+
+/// The longest line over the mic: a refusal's words (`messageHoldText`, cli/src/lib/messageHolds.ts), then the picture's.
+const _longest =
+    'Claude Code is searching its prompt history (ctrl+r), where Enter would send an earlier prompt. '
+    'Close it with ctrl+c in its terminal, then send the message again. '
+    "The picture may still be in the agent's prompt. Check before adding it again.";
+
+/// A computer whose line stays up while its Harness stops and starts.
+class _Conn extends EdgeConn {
+  _Conn()
+    : super({
+        'agents_list': {
+          'agents': [agentJson('a', sessionId: 'session-a')],
+        },
+        'session_get': {'events': <Object>[], 'hasMore': false},
+      }) {
+    (capabilities['features']! as Map)['messageOutcome'] = true;
+  }
+
+  @override
+  bool get isReady => true;
+
+  /// Set, the agent list is answered once it completes.
+  Completer<void>? listHeld;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type == 'agents_list') await listHeld?.future;
+    return super.request(type, payload: payload, timeout: timeout);
+  }
+}
+
+/// The page of agent `a`, whose computer says what became of each message sent from it. The clicks through each ending
+/// are in message_outcome_click_through_test.dart.
+class _Sending {
+  _Sending(this.tester);
+
+  final WidgetTester tester;
+  final conn = _Conn();
+  final _voice = edgeVoice().voice;
+  late final TerminalSession session;
+
+  /// A message can't even be handed to the computer's line.
+  bool sendThrows = false;
+  late final AppNotifier app = edgeApp(agents: [edgeAgent('a')], conn: conn)
+    ..stateOf('m')!.messageOutcomeAvailable = true
+    ..syncClock = tester.binding.clock.now;
+
+  final _box = find.descendant(
+    of: find.byType(ChatComposer),
+    matching: find.byType(TextField),
+  );
+  final mic = find.byType(VoiceMicButton);
+
+  String get boxText => tester.widget<TextField>(_box).controller!.text;
+  VoiceMicFace get micFace => tester.widget<VoiceMicButton>(mic).face;
+  List<Map<String, dynamic>> get messages => [
+    for (final (type, payload) in conn.frames)
+      if (type == 'message') payload,
+  ];
+
+  Future<void> open() async {
+    setPhone(tester, largePhone);
+    await chatViewStore.setChatByDefault(true);
+    session = TerminalSession(
+      machineId: 'm',
+      agentId: 'a',
+      agentName: 'a',
+      engineId: 'claude',
+      send: (type, payload) async {
+        if (type == 'message' && sendThrows) throw StateError('fixture');
+        conn.frames.add((type, payload));
+        return true;
+      },
+      sendBinary: (_) async => true,
+    );
+    app.adoptSessionForTest(session);
+    await goLive(session);
+    session.status = TerminalSessionStatus.controlling;
+    await show();
+  }
+
+  Future<void> show() async {
+    await tester.pumpWidget(
+      phoneApp(
+        TerminalPage(
+          notifier: app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: _voice,
+        ),
+        brightness: AppTheme.brightness.value,
+      ),
+    );
+    await frames(tester);
+  }
+
+  Future<void> leave() => tester.pumpWidget(const SizedBox());
+
+  Future<void> showsChat(bool chat) async {
+    await chatViewStore.setShowsChat('m', 'a', chat);
+    await frames(tester);
+  }
+
+  Future<void> type(String text) async {
+    await tester.enterText(_box, text);
+    await tester.pump();
+  }
+
+  Future<void> send(String text) async {
+    await type(text);
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    await tester.pump();
+  }
+
+  /// `a`'s last message is refused.
+  Future<void> refuse([String words = _refused]) => event('message_outcome', {
+    'messageId': messages.last['messageId'],
+    'state': 'refused',
+    'message': words,
+  });
+
+  Future<void> event(String type, Map<String, dynamic> payload) async {
+    await app.handleMachineEventForTest('m', {
+      'type': type,
+      'agentId': 'a',
+      'payload': payload,
+    });
+    await frames(tester);
+  }
+
+  /// The computer says [engine] runs in `a`'s pane now.
+  Future<void> runs(String engine) =>
+      event('agent_synced', {'agent': agentJson('a', engine: engine)});
+
+  Future<void> line(ConnectionStatus status) async {
+    app.connectionStatusForTest('m', status);
+    await frames(tester);
+  }
+
+  Future<void> close() async {
+    await leave();
+    await tester.pump(const Duration(seconds: 3));
+    app.dispose();
+    await tester.pump(const Duration(seconds: 30));
+  }
+}
+
+typedef _Step = Future<void> Function(_Sending sending);
 
 /// Chat UI as somebody uses it: turned on in Settings, read, answered and written to.
 void main() {
@@ -337,5 +509,522 @@ void main() {
     await frames(tester);
     expect(picked, ['files']);
     expect(find.text('Photos'), findsNothing, reason: 'the sheet went first');
+  });
+
+  group('what became of a message', () {
+    for (final palette in [HarnessPalette.graphite, HarnessPalette.paper]) {
+      testWidgets('why it did not go is easy to read on ${palette.name}', (
+        tester,
+      ) async {
+        final paletteWas = AppTheme.palette.value;
+        AppTheme.palette.value = palette;
+        addTearDown(() => AppTheme.palette.value = paletteWas);
+        setBrightness(palette.isDark ? Brightness.dark : Brightness.light);
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await sending.refuse();
+
+        final ink = tester
+            .widget<Text>(find.text(_refused))
+            .style!
+            .color!
+            .computeLuminance();
+        final ground = AppPalette.windowBg.computeLuminance();
+        final contrast =
+            (math.max(ink, ground) + .05) / (math.min(ink, ground) + .05);
+        expect(contrast, greaterThanOrEqualTo(4.5));
+        await sending.close();
+      });
+    }
+
+    testWidgets(
+      'one that waits says so over the mic, and the longest words are whole',
+      (tester) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await sending.showsChat(false);
+        await tester.pump(const Duration(seconds: 2));
+        expect(find.text('Waiting to send'), findsOneWidget);
+        expect(sending.micFace, VoiceMicFace.talk);
+
+        const words = _longest;
+        await sending.refuse(words);
+        expect(find.text('Waiting to send'), findsNothing);
+        final said = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(words),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(said.didExceedMaxLines, isFalse);
+        expect(
+          tester.getRect(find.text(words)).bottom,
+          lessThanOrEqualTo(tester.getRect(sending.mic).top),
+        );
+        await sending.close();
+      },
+    );
+
+    testWidgets('its words over the mic leave the open question in sight', (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.send('one');
+      await sending.showsChat(false);
+      sending.session.terminal.write(permissionDialog);
+      await frames(tester);
+      double terminal() => tester.getRect(find.byType(TerminalPanel)).top;
+      double line(String words) => tester.getRect(find.text(words)).top;
+      final terminalWas = terminal();
+      final lineWas = line('tap an answer · or say it');
+
+      const words = _longest;
+      await sending.refuse(words);
+      expect(line(words), lessThan(lineWas - 40));
+      expect(
+        terminal() - terminalWas,
+        lessThanOrEqualTo(line(words) - lineWas + 1),
+        reason: 'the terminal goes up as far as the words do',
+      );
+      await sending.close();
+    });
+
+    testWidgets("a swipe down on the mic leaves the person's draft", (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.send('one');
+      await sending.refuse();
+      expect(sending.boxText, 'one');
+      await sending.type('one\n\nnext');
+
+      await sending.showsChat(false);
+      expect(sending.micFace, VoiceMicFace.retry);
+      await tester.drag(sending.mic, const Offset(0, 60));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sending.micFace, VoiceMicFace.talk);
+      expect(find.text(_refused), findsNothing);
+
+      await sending.showsChat(true);
+      expect(sending.boxText, 'next');
+      expect(find.text(_refused), findsNothing);
+      await sending.close();
+    });
+
+    testWidgets('nor what they typed between two that came back', (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.send('one');
+      await sending.send('two');
+      for (final message in sending.messages.toList()) {
+        await sending.event('message_outcome', {
+          'messageId': message['messageId'],
+          'state': 'refused',
+          'message': _refused,
+        });
+      }
+      expect(sending.boxText, 'one\n\ntwo');
+      await sending.type('one\n\nnext\n\ntwo');
+
+      await sending.showsChat(false);
+      await tester.drag(sending.mic, const Offset(0, 60));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sending.micFace, VoiceMicFace.talk);
+      await sending.showsChat(true);
+      expect(sending.boxText, 'next');
+      await sending.close();
+    });
+
+    testWidgets(
+      'the mic sends nothing into a terminal that takes no input, then or later',
+      (tester) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await sending.refuse();
+        await sending.showsChat(false);
+        expect(sending.micFace, VoiceMicFace.retry);
+        // Another app has just taken it; the mic has not heard yet.
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await tester.tap(sending.mic);
+        await frames(tester);
+
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect(sending.messages, hasLength(1));
+        expect(sending.micFace, VoiceMicFace.retry);
+        expect(find.text(_refused), findsOneWidget);
+
+        // Tapped twice, it goes once.
+        await tester.tap(sending.mic);
+        await tester.tap(sending.mic);
+        await frames(tester);
+        expect(sending.messages, hasLength(2));
+        await sending.showsChat(true);
+        expect(sending.boxText, '');
+        await sending.close();
+      },
+    );
+
+    testWidgets(
+      'a send that throws leaves the text in its box, to send again',
+      (tester) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        sending.sendThrows = true;
+        Object? thrown;
+        await runZonedGuarded(
+          () => sending.send('one'),
+          (error, _) => thrown = error,
+        );
+        expect(thrown, isStateError);
+        expect(sending.messages, isEmpty);
+        expect(sending.boxText, 'one');
+
+        sending.sendThrows = false;
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.tap(find.byTooltip('Send'));
+        await frames(tester);
+        expect(sending.messages.single['content'], 'one');
+        await sending.event('message_outcome', {
+          'messageId': sending.messages.single['messageId'],
+          'state': 'sent',
+        });
+        await tester.pump(const Duration(seconds: 3));
+        expect(find.text('Waiting to send'), findsNothing);
+        expect(sending.boxText, '');
+        await sending.close();
+      },
+    );
+
+    testWidgets(
+      'Send takes the terminal back first; what came back meanwhile and starts with the same words stays whole',
+      (tester) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('yes please');
+        await sending.type('yes');
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        await sending.refuse();
+        expect(sending.boxText, 'yes please\n\nyes');
+
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect(sending.messages.last['content'], 'yes');
+        expect(sending.boxText, 'yes please');
+        expect(find.text(_refused), findsOneWidget);
+        await sending.close();
+      },
+    );
+
+    for (final (meanwhile, box, act, sends, left)
+        in <(String, String, _Step, List<String>, String)>[
+          (
+            'the next typed under it stays',
+            'one',
+            (sending) => sending.type('one\n\nnext'),
+            ['one'],
+            'next',
+          ),
+          (
+            'in the terminal view by then: all of the box goes',
+            'one\n\nnext',
+            (sending) => sending.showsChat(false),
+            ['one\n\nnext'],
+            '',
+          ),
+          (
+            'its first copy had gone: it is not sent again',
+            'one',
+            (sending) => sending.event('message_outcome', {
+              'messageId': sending.messages.single['messageId'],
+              'state': 'sent',
+            }),
+            [],
+            '',
+          ),
+          (
+            'what it was changed from had gone: it goes',
+            'one more',
+            (sending) => sending.event('message_outcome', {
+              'messageId': sending.messages.single['messageId'],
+              'state': 'sent',
+            }),
+            ['one more'],
+            '',
+          ),
+          (
+            'its first copy waits: it is not sent again',
+            'one\n\nnext',
+            (sending) => sending.event('message_outcome', {
+              'messageId': sending.messages.single['messageId'],
+              'state': 'waiting',
+              'message': _refused,
+            }),
+            [],
+            'next',
+          ),
+        ]) {
+      testWidgets('Send takes the terminal back first; $meanwhile', (
+        tester,
+      ) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await sending.event('node_status', {'online': false});
+        await sending.event('node_status', {'online': true});
+        expect(sending.boxText, 'one');
+        await sending.type(box);
+
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await tester.tap(find.byTooltip('Send'));
+        await tester.pump();
+        expect(sending.boxText, box, reason: 'it has not gone yet');
+        await act(sending);
+        expect(sending.messages, hasLength(1));
+
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect([
+          for (final message in sending.messages.skip(1)) message['content'],
+        ], sends);
+        expect(find.text('✗ not sent'), findsNothing);
+        await sending.showsChat(true);
+        expect(sending.boxText, left);
+        await sending.close();
+      });
+    }
+
+    testWidgets(
+      'a terminal that does not come back leaves the text in its box, out of sight or not',
+      (tester) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await sending.send('one');
+        await sending.showsChat(false);
+        await tester.pump(const Duration(seconds: 3));
+        // Back in Chat, a second tap in that wait sends nothing more.
+        await sending.showsChat(true);
+        expect(sending.boxText, 'one');
+        await tester.tap(find.byTooltip('Send'));
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(sending.messages, isEmpty);
+        expect(sending.boxText, 'one');
+
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect(sending.messages, isEmpty);
+        await sending.close();
+      },
+    );
+
+    // What waits before it goes is still meant for the agent: its pane is a terminal once that ends, which would run it
+    // (#6067).
+    for (final (what, send) in <(String, _Step)>[
+      ('a message', (sending) => sending.send('fix it')),
+      (
+        'a take',
+        (sending) async => unawaited(sending.session.voiceDeliver!('fix it')),
+      ),
+    ]) {
+      testWidgets('$what whose agent ends as the terminal comes back', (
+        tester,
+      ) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await send(sending);
+        await sending.runs('terminal');
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect(sending.messages.single['content'], 'fix it');
+        expect(sending.messages.single['engine'], 'claude');
+        await sending.close();
+      });
+    }
+
+    testWidgets('the rest of a spoken answer whose agent ends before it goes', (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.showsChat(false);
+      sending.session.terminal.write(permissionDialog);
+      await frames(tester);
+      unawaited(sending.session.voiceDeliver!('No, use dist instead'));
+      await tester.pump();
+      sending.session.terminal.write('\x1b[2J\x1b[H');
+      await sending.runs('terminal');
+      await tester.pump(const Duration(seconds: 1));
+      expect(sending.messages.single['content'], 'use dist instead');
+      expect(sending.messages.single['engine'], 'claude');
+      await sending.close();
+    });
+
+    testWidgets('what came back and answers the open question goes with it', (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.send('yes');
+      await sending.refuse();
+      await sending.showsChat(false);
+      sending.session.terminal.write(permissionDialog);
+      await frames(tester);
+      expect(sending.micFace, VoiceMicFace.retry);
+
+      await tester.tap(sending.mic);
+      await frames(tester);
+      expect(sending.messages, hasLength(1));
+      expect(sending.micFace, VoiceMicFace.talk);
+      expect(find.text(_refused), findsNothing);
+      await sending.close();
+    });
+
+    testWidgets(
+      'a message its page was left before it could send is back in its box',
+      (tester) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        // Another app holds the terminal: the send takes it back first.
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await sending.send('one');
+        expect(sending.messages, isEmpty);
+        await sending.leave();
+        await frames(tester);
+
+        await sending.show();
+        expect(sending.boxText, 'one');
+        await sending.close();
+      },
+    );
+
+    testWidgets('a stopped agent keeps its text, a deleted one takes it', (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.send('one');
+      await sending.refuse();
+      await sending.leave();
+      await sending.event('agent_deleted', {'retained': true});
+      await sending.show();
+      expect(sending.boxText, 'one');
+
+      await sending.leave();
+      await sending.event('agent_deleted', {});
+      await sending.app.reloadMachineData('m');
+      await sending.show();
+      expect(sending.boxText, isEmpty);
+      await sending.close();
+    });
+
+    testWidgets("an agent off its computer's list takes its text", (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.send('one');
+      await sending.refuse();
+      expect(sending.boxText, 'one');
+      await sending.leave();
+      final listed = sending.conn.answers['agents_list']!['agents'] as List;
+      final agent = listed.removeLast();
+      await sending.app.reloadMachineData('m');
+      listed.add(agent);
+      await sending.app.reloadMachineData('m');
+      await sending.show();
+      expect(sending.boxText, isEmpty);
+      await sending.close();
+    });
+
+    testWidgets(
+      'its Harness stopped and started again, the line still up: read once',
+      (tester) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await sending.event('node_status', {'online': false});
+        expect(sending.conn.requests, isNot(contains('session_tail')));
+        await sending.event('node_status', {'online': true});
+        expect(sending.conn.payloads['session_tail'], [
+          {'sessionId': 'session-a', 'maxChars': 64000},
+        ]);
+        expect(sending.boxText, 'one');
+        expect(
+          find.text('This may not have been sent. Check the agent first.'),
+          findsOneWidget,
+        );
+        await sending.close();
+      },
+    );
+
+    for (final (way, away, back) in <(String, _Step, _Step)>[
+      (
+        'its Harness started again',
+        (sending) => sending.event('node_status', {'online': false}),
+        (sending) => sending.event('node_status', {'online': true}),
+      ),
+      (
+        'a new line',
+        (sending) => sending.line(ConnectionStatus.reconnecting),
+        (sending) => sending.line(ConnectionStatus.connected),
+      ),
+    ]) {
+      testWidgets('$way: it is looked for once the agent list is in', (
+        tester,
+      ) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        await sending.send('one');
+        await away(sending);
+        final held = sending.conn.listHeld = Completer<void>();
+        sending.conn.answers['agents_list']!['agents'] = [
+          agentJson('a', sessionId: 'session-b'),
+        ];
+        await back(sending);
+        expect(sending.conn.requests, isNot(contains('session_tail')));
+        expect(sending.boxText, isEmpty);
+
+        held.complete();
+        await frames(tester);
+        expect(sending.conn.payloads['session_tail'], [
+          {'sessionId': 'session-b', 'maxChars': 64000},
+        ]);
+        expect(sending.boxText, 'one');
+        await sending.close();
+      });
+    }
+
+    testWidgets('signed out, nothing of it is left', (tester) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.send('one');
+      await sending.refuse();
+      expect(sending.boxText, 'one');
+      await sending.leave();
+      final machine = sending.app.stateOf('m')!;
+      sending.app.authFailureForTest('Signed out');
+      sending.app.machineStates['m'] = machine;
+      await sending.show();
+      expect(sending.boxText, isEmpty);
+      await sending.close();
+    });
   });
 }

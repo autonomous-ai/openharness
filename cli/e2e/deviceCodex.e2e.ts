@@ -4,13 +4,16 @@
  * desk speaks to it while it works, and the suite's fake `codex` (harness/fakeEngine.mjs), the one the daemon launches,
  * notes the queue call the devices process runs. The words never reach a terminal. A session in the ChatGPT app takes them
  * through the app's own Codex CLI, a fake under the daemon's root (harness/codexAppCli.ts), and never the developer's app.
- * A session in a Codex profile the person linked takes them under that profile; one in a home Harness never listed, none.
+ * A session in an account Harness made takes them under that account, and one in a folder the person linked by hand, which a
+ * start took off the list, under that folder; one in a folder they removed, or in a home Harness never listed, none.
  */
 import type { ChildProcess } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
+import { profileId } from '../src/lib/claudeHomes.js'
+import { LocalClient } from './harness/client.js'
 import { appQueued, pathQueueRuns, writeAppCodex, writePathCodexWhoseQueueFails } from './harness/codexAppCli.js'
 import { CodexOutside } from './harness/codexOutside.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
@@ -36,9 +39,9 @@ describe('the dial talks to Codex outside Harness through codex queue', () => {
     backend = undefined
   })
 
-  /** A daemon signed in as ME, its fakes written by [before] ahead of its start, and a dial on the desk shown its first
-   *  list. */
-  const fresh = async (before: (d: IsolatedDaemon) => void = () => {}) => {
+  /** A daemon signed in as ME, its fakes written by [before] ahead of its start, and a dial on the desk, plugged once
+   *  [started] is done, shown its first list. */
+  const fresh = async (before: (d: IsolatedDaemon) => void = () => {}, started: (d: IsolatedDaemon) => Promise<void> = async () => {}) => {
     const relay = await FakeBackend.start()
     backend = relay
     relay.addMachine(ME)
@@ -58,6 +61,7 @@ describe('the dial talks to Codex outside Harness through codex queue', () => {
     before(d)
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-200).join('\n')}`) })
     await d.start()
+    await started(d)
     const dial = await desk.plug('E2E-A', 'e2:e0:00:00:00:0a')
     await dial.next((m) => m.t === 'agents.end', 45_000, 'the first list')
     return { d, dial, relay }
@@ -121,18 +125,60 @@ describe('the dial talks to Codex outside Harness through codex queue', () => {
     expect(log.split('\n').filter((line) => line.includes('[device]') && line.includes('run the spoken tests'))).toEqual([])
   })
 
-  // `codex queue` loads the home's config.toml: a profile the person linked is one of Harness's own records
-  // (lib/codexProfiles.ts), so its Codex takes the words under that profile.
-  it("a working Codex in a Codex profile the person linked takes the dial's spoken words: one codex queue call under that profile", async () => {
-    let linked = ''
-    const { d, dial, relay } = await fresh((d) => {
-      const folder = join(d.root, 'codex-linked')
-      mkdirSync(folder)
-      // As the linker keeps it: the profile by its real path, in the daemon's data folder, this account's alone.
-      linked = realpathSync(folder)
-      writeFileSync(join(d.dataDir, 'codex-profiles.json'), JSON.stringify([linked]), { mode: 0o600 })
+  // An account's folder stays on the list of homes the dial's words go to. A folder the person linked by hand leaves that
+  // list at a start (#5896).
+  it("a working Codex in an account Harness made takes the dial's spoken words: one codex queue call under that account", async () => {
+    let home = ''
+    const { d, dial, relay } = await fresh(undefined, async (d) => {
+      const window = await LocalClient.connect(d, { machineId: ME.machineId })
+      // The accounts service connects a moment after the core is up.
+      const { account } = await until('an account added', async () => {
+        const answer = await window.request('accounts_add', { engine: 'codex', creationId: 'dial' }, 60_000)
+        return answer.account ? answer : null
+      }, 60_000, 250)
+      home = account.home
+      window.close()
     })
-    await hooksIn(d, linked)
+    await hooksIn(d, home)
+
+    const codex = new CodexOutside(d, 'api', children, { TERM_PROGRAM: 'ghostty' }, { home })
+    await codex.hook('SessionStart', { source: 'startup' })
+    const row = await dial.next((m) => m.t === 'agent' && m.id === codex.id, 45_000, 'the agent listed')
+    expect(row.caps).toContain('v')
+
+    await spoken(dial, relay, codex, 'run the spoken tests')
+    await queuedSaid(d)
+    expect(queueCalls(d)).toEqual([{ args: ['queue', '--thread', codex.sessionId, '--message=run the spoken tests'], codexHome: home }])
+
+    const log = d.log()
+    for (const secret of [codex.sessionId, codex.transcriptPath, home]) expect(log).not.toContain(secret)
+  })
+
+  // The two files as 0.7.85 left them for a folder linked by hand: marked removed, its path on the list still. And the record of
+  // one the person removed themselves, as this release writes it.
+  it("a working Codex in a folder the person linked by hand takes the dial's spoken words once a start took it off the list, and one in a folder they removed has no voice", async () => {
+    let linked = '', removed = ''
+    const { d, dial, relay } = await fresh((d) => {
+      [linked, removed] = ['codex-linked', 'codex-removed'].map((name) => {
+        mkdirSync(join(d.root, name))
+        return realpathSync(join(d.root, name))
+      }) as [string, string]
+      const off = (path: string, over: object) => ({ id: profileId('codex', path), engine: 'codex', home: path, real: path, made: false, key: null,
+        keySince: Math.ceil(statSync(path).birthtimeMs), account: 'a'.repeat(16), there: true, removed: true, ...over })
+      const { ino, birthtimeNs } = statSync(removed, { bigint: true })
+      writeFileSync(join(d.dataDir, 'codex-profiles.json'), JSON.stringify([linked]), { mode: 0o600 })
+      writeFileSync(join(d.dataDir, 'accounts.json'), JSON.stringify({ folders: [
+        off(linked, { linked: true }), off(removed, { linked: false, removedFolder: `${ino}:${birthtimeNs}`, removedByPerson: true }),
+      ], accounts: [], aside: [], heard: [] }), { mode: 0o600 })
+    }, async (d) => {
+      await until('the folder off the list', () => (JSON.parse(readFileSync(join(d.dataDir, 'codex-profiles.json'), 'utf8')) as string[]).length === 0, 60_000, 100)
+    })
+    for (const home of [linked, removed]) await hooksIn(d, home)
+
+    const other = new CodexOutside(d, 'other', children, { TERM_PROGRAM: 'ghostty' }, { home: removed })
+    await other.hook('SessionStart', { source: 'startup' })
+    const without = await dial.next((m) => m.t === 'agent' && m.id === other.id, 45_000, 'the agent in the removed folder listed')
+    expect(without.caps).not.toContain('v')
 
     const codex = new CodexOutside(d, 'api', children, { TERM_PROGRAM: 'ghostty' }, { home: linked })
     await codex.hook('SessionStart', { source: 'startup' })
@@ -144,7 +190,7 @@ describe('the dial talks to Codex outside Harness through codex queue', () => {
     expect(queueCalls(d)).toEqual([{ args: ['queue', '--thread', codex.sessionId, '--message=run the spoken tests'], codexHome: linked }])
 
     const log = d.log()
-    for (const secret of [codex.sessionId, codex.transcriptPath, linked]) expect(log).not.toContain(secret)
+    for (const secret of [codex.sessionId, codex.transcriptPath, linked, removed]) expect(log).not.toContain(secret)
   })
 
   // A hook's path never chooses the home: one no list of Harness's names would have its config.toml loaded.

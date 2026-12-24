@@ -8,6 +8,10 @@ import { buildLaunchOverrides, type LaunchOverrides, type LaunchOverridesDeps } 
 import { loadEngine } from '../../engines/inProcess.js'
 import { prepareInstructionWrites } from '../../scm/launch.js'
 import type { RegisteredSession } from '../../lib/registry.js'
+import { EngineReadError } from '../../engines/worker/protocol.js'
+import { restartAnswer, RESTART_CAPABILITIES, RESTART_IN_FLIGHT, RESTART_QUEUED, RESTART_READ, RESTART_REPLY_BYTES,
+  RESTART_VERSION, RESTART_WAIT_MS, type RestartAsk } from '../../engines/worker/restartProtocol.js'
+import { createSnapshotTransport } from '../engines/snapshotTransport.js'
 import { createLaunchHelpers, gridLaunchThrough, type LaunchHelperDeps } from './launch.js'
 
 vi.mock('../../engines/resumePreparation.js', async (real) => ({ ...await real<object>(), prepareResume: vi.fn(async () => ({ repairedItems: 0 })) }))
@@ -36,9 +40,27 @@ function setup() {
     launchOverridesDeps: { marker: 'deps' } as unknown as LaunchOverridesDeps,
     setGridLaunch: vi.fn(() => true),
     prepareResume,
+    readRunning: vi.fn(async () => null),
+    runningHosted: () => true,
   }
   return { deps, helpers: createLaunchHelpers(deps) }
 }
+
+/** A row whose engine runs a conversation of its own, as a restart finds it. */
+const running = (over: Partial<RegisteredSession> = {}): RegisteredSession =>
+  session({ transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', ...over })
+/** The restart read as main.ts wires it: the real transport, and [worker] for the engine worker's link. */
+function restartReads(worker: (method: string) => Promise<Record<string, unknown>>) {
+  const call = vi.fn((_service: string, method: string, _payload: Record<string, unknown>, _waitMs: number) => worker(method))
+  const transport = createSnapshotTransport({ call }, { version: RESTART_VERSION, capabilities: RESTART_CAPABILITIES, capability: 'restart',
+    inFlight: RESTART_IN_FLIGHT, queued: RESTART_QUEUED, waitMs: RESTART_WAIT_MS, replyBytes: RESTART_REPLY_BYTES })
+  transport.connected('engine-claude')
+  const readRunning = (engine: string, ask: RestartAsk) => transport.read(engine, RESTART_READ, waitMs => ({ ...ask, waitMs }), answer => restartAnswer(engine, answer))
+  return { call, readRunning }
+}
+const capable = async (method: string): Promise<Record<string, unknown> | null> =>
+  method === RESTART_CAPABILITIES ? { version: RESTART_VERSION, restart: RESTART_VERSION, engine: 'claude' } : null
+const lines = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map(([line]) => String(line).replace(/ \d+ ms$/, ' N ms'))
 
 describe('relaunch helpers', () => {
   afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks() })
@@ -295,5 +317,180 @@ describe('a grid launch, as the core asks the models service for it', () => {
     expect(await down(request(api))).toMatchObject({ ok: false, error: 'API_UNAVAILABLE', detail: expect.stringContaining('on OpenRouter') })
     // A port that is not there at all (models off) is the same refusal, not a throw out of the launch.
     expect(await gridLaunchThrough(() => { throw new Error('no port') })(request())).toMatchObject({ error: 'GRID_UNAVAILABLE' })
+  })
+})
+
+describe('a restart asks the engine what the agent runs now (#6038)', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks() })
+
+  it('asks nothing for another engine, one its worker doesn\'t host, a grid row, assignment or launch, or a row with no conversation', async () => {
+    const { deps } = setup()
+    const helpers = createLaunchHelpers({ ...deps, runningHosted: engine => engine !== 'codex' })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const grid = { networkId: 'grid-1', networkName: 'Home grid' } as RegisteredSession['gridLaunch']
+    // A row on grid with no launch record yet is on grid too, as retarget counts it.
+    const assigned = { baseUrl: 'http://127.0.0.1:8080/v1', model: 'qwen3' }
+    for (const row of [running({ engine: 'opencode' }), running({ engine: 'codex' }), running({ gridLaunch: grid }),
+      running({ grid: assigned }), running({ sessionId: '' }), running({ transcriptPath: undefined })]) {
+      expect(await helpers.askRunning(row)).toBeNull()
+    }
+    expect(await helpers.askRunning(running(), { gridLaunchRecord: { override: grid, webSearch: 'on' } } as never)).toBeNull()
+    expect(deps.readRunning).not.toHaveBeenCalled()
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it('asks the row\'s session, file and version, and passes a checked answer', async () => {
+    const { deps, helpers } = setup()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const max = { args: ['--effort', 'max', '--model', 'claude-opus-4-7'], rule: 'command' as const }
+    vi.mocked(deps.readRunning).mockResolvedValueOnce(max)
+    expect(await helpers.askRunning(running(), { extraArgs: [] } as unknown as LaunchOverrides)).toEqual(max)
+    expect(deps.readRunning).toHaveBeenLastCalledWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false })
+    // A launch on a model setting no reply records: the reader is told, and looks for the pick that ends it.
+    vi.mocked(deps.readRunning).mockResolvedValueOnce(max)
+    await helpers.askRunning(running(), { extraArgs: ['--model', 'opusplan'] } as unknown as LaunchOverrides)
+    expect(deps.readRunning).toHaveBeenLastCalledWith('claude', expect.objectContaining({ launchMode: true }))
+    // No version on the row: the worker gates ultracode as for an unknown one.
+    vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6', '-c', 'model_reasoning_effort="xhigh"'], rule: 'thread' })
+    await helpers.askRunning(running({ engine: 'codex', cliVersion: null }))
+    expect(deps.readRunning).toHaveBeenLastCalledWith('codex', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: null, launchMode: false })
+    vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6'], rule: 'thread' })
+    await helpers.askRunning(running({ engine: 'codex', cliVersion: undefined as never }))
+    expect(deps.readRunning).toHaveBeenLastCalledWith('codex', expect.objectContaining({ cliVersion: null }))
+    // A version with a suffix asks with its leading x.y.z, which the worker's check takes; one with none asks with null.
+    vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6'], rule: 'thread' })
+    await helpers.askRunning(running({ engine: 'codex', cliVersion: '0.181.0-alpha.2' }))
+    expect(deps.readRunning).toHaveBeenLastCalledWith('codex', expect.objectContaining({ cliVersion: '0.181.0' }))
+    for (const cliVersion of ['codex-cli 0.181.0', '0.181.0123456', '0.181']) {
+      vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['-m', 'gpt-5.6'], rule: 'thread' })
+      await helpers.askRunning(running({ engine: 'codex', cliVersion }))
+      expect(deps.readRunning).toHaveBeenLastCalledWith('codex', expect.objectContaining({ cliVersion: null }))
+    }
+    vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: [], rule: 'auto' })
+    expect(await helpers.askRunning(running())).toEqual({ args: [], rule: 'auto' })
+    expect(await helpers.askRunning(running())).toBeNull()
+    // The rule and the effort word, never the model, the path or the session.
+    expect(lines(log)).toEqual([
+      '[restart] a1 keeps command · max · N ms',
+      '[restart] a1 keeps command · max · N ms',
+      '[restart] a1 keeps thread · xhigh · N ms',
+      '[restart] a1 keeps thread · - · N ms',
+      '[restart] a1 keeps thread · - · N ms',
+      '[restart] a1 keeps thread · - · N ms',
+      '[restart] a1 keeps thread · - · N ms',
+      '[restart] a1 keeps thread · - · N ms',
+      '[restart] a1 keeps auto · - · N ms',
+      '[restart] a1 keeps nothing · N ms',
+    ])
+  })
+
+  it('a worker that never answers: nothing, after RESTART_WAIT_MS, one line', async () => {
+    vi.useFakeTimers()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { call, readRunning } = restartReads(async method => await capable(method) ?? new Promise(() => {}))
+    const { deps } = setup()
+    let answer: unknown = 'pending'
+    void createLaunchHelpers({ ...deps, readRunning }).askRunning(running()).then(value => { answer = value })
+    await vi.advanceTimersByTimeAsync(RESTART_WAIT_MS - 1)
+    expect(answer).toBe('pending')
+    expect(call.mock.calls.map(([, method]) => method)).toEqual([RESTART_CAPABILITIES, RESTART_READ])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answer).toBeNull()
+    expect(log.mock.calls.map(([line]) => String(line))).toEqual([`[restart] a1 keeps nothing · ENGINE_UNAVAILABLE · ${RESTART_WAIT_MS} ms`])
+  })
+
+  it('the read tells the worker the time the core has left as it sends it, the worker\'s start spent', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    // The worker's cold start is its capability's answer, 300 ms in.
+    const { call, readRunning } = restartReads(async method => method === RESTART_CAPABILITIES
+      ? new Promise(resolve => { setTimeout(async () => resolve((await capable(method))!), 300) })
+      : { version: RESTART_VERSION, answer: null })
+    const { deps } = setup()
+    const asked = createLaunchHelpers({ ...deps, readRunning }).askRunning(running())
+    await vi.advanceTimersByTimeAsync(300)
+    expect(await asked).toBeNull()
+    expect(call.mock.calls.map(([, method, payload]) => [method, payload])).toEqual([
+      [RESTART_CAPABILITIES, { version: RESTART_VERSION }],
+      [RESTART_READ, { version: RESTART_VERSION, sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false, waitMs: RESTART_WAIT_MS - 300 }],
+    ])
+  })
+
+  it('an older worker that doesn\'t know the read: nothing', async () => {
+    vi.useFakeTimers()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    // A worker has no answer for a request it doesn't know, so its link answers at its wait as for one that is gone.
+    const { call, readRunning } = restartReads(() => new Promise(resolve => { setTimeout(() => resolve({ error: 'SERVICE_UNAVAILABLE' }), RESTART_WAIT_MS - 10) }))
+    const { deps } = setup()
+    const asked = createLaunchHelpers({ ...deps, readRunning }).askRunning(running())
+    await vi.advanceTimersByTimeAsync(RESTART_WAIT_MS)
+    expect(await asked).toBeNull()
+    expect(call.mock.calls.map(([, method]) => method)).toEqual([RESTART_CAPABILITIES])
+    expect(lines(log)).toEqual(['[restart] a1 keeps nothing · ENGINE_UNAVAILABLE · N ms'])
+  })
+
+  it('a refused answer is nothing, and the line names it', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const refused = { args: ['--dangerously-skip-permissions', 'x'], rule: 'command' }
+    const { readRunning } = restartReads(async method => await capable(method) ?? { version: RESTART_VERSION, answer: refused })
+    const { deps } = setup()
+    expect(await createLaunchHelpers({ ...deps, readRunning }).askRunning(running())).toBeNull()
+    // The core's own check holds whatever reads for it, as does a read that fails in any other way.
+    const helpers = createLaunchHelpers(deps)
+    vi.mocked(deps.readRunning).mockResolvedValueOnce(refused)
+    expect(await helpers.askRunning(running())).toBeNull()
+    vi.mocked(deps.readRunning).mockRejectedValueOnce(new EngineReadError('ENGINE_BUSY'))
+    expect(await helpers.askRunning(running())).toBeNull()
+    vi.mocked(deps.readRunning).mockRejectedValueOnce(new TypeError('odd'))
+    expect(await helpers.askRunning(running())).toBeNull()
+    expect(lines(log)).toEqual([
+      '[restart] a1 keeps nothing · ENGINE_INVALID_REPLY · N ms',
+      '[restart] a1 keeps nothing · ENGINE_INVALID_REPLY · N ms',
+      '[restart] a1 keeps nothing · ENGINE_BUSY · N ms',
+      '[restart] a1 keeps nothing · TypeError · N ms',
+    ])
+  })
+
+  const built = (): LaunchOverrides => ({ env: { A: '1' }, clearEnv: [], extraArgs: ['--model', 'opus', '--effort', 'high', '--chrome'], ownerArgs: ['--model', 'haiku'] })
+
+  it('relaunchStopped puts the answer\'s words in place of the launch model\'s, and the owner\'s words stay apart', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { deps, helpers } = setup()
+    const row = running()
+    vi.mocked(buildLaunchOverrides).mockResolvedValueOnce({ ok: true, overrides: built() }).mockResolvedValueOnce({ ok: true, overrides: built() })
+    vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: ['--effort', 'max'], rule: 'command' })
+    expect(await helpers.relaunchStopped(row, row, held)).toEqual({ ok: true, overrides: { ...built(), extraArgs: ['--chrome', '--effort', 'max'] } })
+    expect(deps.readRunning).toHaveBeenCalledWith('claude', { sessionId: 's1', transcriptPath: '/projects/-work/s1.jsonl', cliVersion: '2.1.357', launchMode: false })
+    // The file decided, with no level to pass: the launch model's words go all the same.
+    vi.mocked(deps.readRunning).mockResolvedValueOnce({ args: [], rule: 'auto' })
+    expect(await helpers.relaunchStopped(row, row, held)).toMatchObject({ ok: true, overrides: { extraArgs: ['--chrome'], ownerArgs: ['--model', 'haiku'] } })
+  })
+
+  it('relaunchStopped with no answer gives the overrides as built', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { deps, helpers } = setup()
+    const row = running()
+    vi.mocked(buildLaunchOverrides).mockResolvedValueOnce({ ok: true, overrides: built() })
+    expect(await helpers.relaunchStopped(row, row, held)).toEqual({ ok: true, overrides: built() })
+    expect(deps.readRunning).toHaveBeenCalledTimes(1)
+    // A launch that could not be built is answered as it is, and asks nothing.
+    const refused = { ok: false as const, error: 'API_UNAVAILABLE', detail: 'gone' }
+    vi.mocked(buildLaunchOverrides).mockResolvedValueOnce(refused)
+    expect(await helpers.relaunchStopped(row, row, held)).toEqual(refused)
+    expect(deps.readRunning).toHaveBeenCalledTimes(1)
+  })
+
+  it('relaunchStopped asks nothing once the resume stops being current', async () => {
+    const { deps, helpers } = setup()
+    const row = running()
+    let current = true
+    vi.mocked(buildLaunchOverrides).mockImplementationOnce(async () => { current = false; return { ok: true, overrides: built() } })
+    expect(await helpers.relaunchStopped(row, row, () => current)).toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
+    // Or as the last of its preparation runs, once the build itself has looked.
+    current = true
+    vi.mocked(buildLaunchOverrides).mockResolvedValueOnce({ ok: true, overrides: built() })
+    vi.mocked(deps.prepareApiTools).mockImplementationOnce(() => { current = false })
+    expect(await helpers.relaunchStopped(row, row, () => current)).toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
+    expect(deps.readRunning).not.toHaveBeenCalled()
   })
 })

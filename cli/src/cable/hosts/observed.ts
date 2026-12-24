@@ -287,7 +287,8 @@ export interface ObservedActions {
   /** Codex's own queue (codexQueue.ts): a thread runs its words as its next turn, and no terminal is typed into. */
   codexQueue: Pick<CodexQueue, 'can' | 'send'>
   /** The Codex homes Harness trusts, asked at each look, deepest first (lib/codexProfiles.ts trustedCodexHomes): its own
-   *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked. `codex queue` loads a home's config, so a
+   *  (env.CODEX_HOME), the ones it adopted and the profiles the person linked, those a start took off their list too
+   *  (accounts/store.ts readFormerCodexHomes). `codex queue` loads a home's config, so a
    *  hook's path never names one: it only picks among these. `orca` marks an Orca account's home, which Orca's own
    *  `orca account list` names (devices/orcaHomes.ts): queued under only where no pane types the session (queueHome). */
   codexHomes(): readonly (TrustedCodexHome & { orca?: boolean })[]

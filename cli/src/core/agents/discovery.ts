@@ -190,6 +190,8 @@ export function createDiscoveryHandlers({
   const hermesHomeToLearn = (observed: DiscoveredTerminalAgent, row: RegisteredSession): boolean => !!observed.hermesHome && !row.hermesHome
   /** No conversation bound, or a hold on it: a woken one is announced rather than attached. */
   const unbound = (row: RegisteredSession): boolean => !row.sessionId || !!row.identityHold
+  /** What a registration writes: not the process or the routes, which discovery's own updates rewrite. */
+  const bindingOf = (row: RegisteredSession): string => JSON.stringify([row.sessionId, row.boundAt, row.transcriptPath])
   const unsettled = (observed: DiscoveredTerminalAgent, row: RegisteredSession): boolean => resumeWaits(row) || unready(row)
     || holds(observed, row) || placeMoved(observed, row) || bypassMoved(observed, row) || modeToLearn(observed, row) !== null
     || codexHomeToLearn(observed, row) || hermesHomeToLearn(observed, row) || unbound(row)
@@ -251,6 +253,7 @@ export function createDiscoveryHandlers({
     const gridMoved = observed.grid !== undefined
       && !sameGridAssignment(current.grid ?? null, observed.grid)
     const wasLaunching = unready(current)
+    const boundAs = bindingOf(current)
     // Not typed in: the engine of the harness this pane belonged to never stopped. It comes back under its own id
     // and name, and the terminal tile moves to it; nothing is restarted.
     const owner = holds(observed, current) && firstLook(current, observed) ? archivedOwner(current, observed) : undefined
@@ -343,7 +346,13 @@ export function createDiscoveryHandlers({
     if (wasDormant || wasLaunching || adopted) {
       const active = registry.byAgent(current.agentId)
       if (!active) return soon
-      if (unbound(active)) {
+      // A binding made while this pass looked was made by a registration, and that registration's follow attaches it
+      // (agents/bind.ts `handleRegistered`), with the first-turn rule only it knows. A plain attach here could read first
+      // and fold a new agent's first turn as history, which no window was then told (#6073). Known limit: a hook that ran
+      // while the daemon was down writes its binding into the registry file, and a save that merges it during this pass
+      // leaves it unattached until the agent's next hook. The attach below is for the binding the row already had: the
+      // daemon's start, a resume still launching, a wake.
+      if (unbound(active) || bindingOf(active) !== boundAs) {
         syncRecapPool()
         announceSession(active)
         return soon

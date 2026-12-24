@@ -157,13 +157,13 @@ describe('the accounts beside the other services of the edge host', () => {
     expect([starts(d), d.coresStarted()]).toEqual([1, 1])
   })
 
-  // Claude Code's folders come to an account as links: nothing of them is copied to cut short (#5844).
-  it.each(['codex'] as const)('%s: the host killed in a copy: the same request again finishes the same account in its one folder, with no half file', async (engine) => {
+  // An account's folders are links (#5844, #5900). Codex's instructions still come as a copy, which can be cut short.
+  it('codex: the host killed in a copy: the same request again finishes the same account in its one folder, with no half file', async () => {
+    const engine = 'codex'
     const d = await fresh({ HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '200' })
-    const skills = join(systemDefault(d, engine), 'skills')
-    const large = 100 * MIB
-    // Some come before the large one and some after it.
-    for (const [name, bytes] of [['a/1.md', 2_000], ['a/2.md', 2_000], ['large/one.bin', large], ['z/1.md', 2_000], ['z/2.md', 2_000]] as const) writeFile(join(skills, name), bytes, name)
+    const theirs = systemDefault(d, engine), large = 100 * MIB
+    writeFile(join(theirs, 'AGENTS.md'), large, 'instructions')
+    for (const name of ['a/1.md', 'z/1.md']) writeFile(join(theirs, 'skills', name), 2_000, name)
     await d.start()
     const c = client = await LocalClient.connect(d)
     await accountsUp(c)
@@ -171,9 +171,9 @@ describe('the accounts beside the other services of the edge host', () => {
     expect(others).toEqual([])
 
     const folder = join(profiles(d, engine), '1')
-    const part = join(folder, 'skills', 'large', `one.bin${PART}`)
+    const part = join(folder, `AGENTS.md${PART}`)
     const cut = c.request('accounts_add', { engine, creationId: 'cut-short' }, 60_000)
-    await until('the large file half copied', () => {
+    await until('the instructions half copied', () => {
       const bytes = statSync(part, { throwIfNoEntry: false })?.size ?? 0
       if (bytes === 0 || bytes >= large) return false
       process.kill(pid, 'SIGKILL')
@@ -187,7 +187,8 @@ describe('the accounts beside the other services of the edge host', () => {
     expect((await accountsUp(c)).find((each) => each.engine === engine)!.accounts).toHaveLength(1)
     const account = await added(c, engine, 'cut-short')
     expect(account).toMatchObject({ engine, made: true, home: folder })
-    expect(hashes(join(folder, 'skills'))).toEqual(hashes(skills))
+    expect(readFileSync(join(folder, 'AGENTS.md')).equals(readFileSync(join(theirs, 'AGENTS.md')))).toBe(true)
+    expect(hashes(join(folder, 'skills'))).toEqual(hashes(join(theirs, 'skills')))
     expect(filesUnder(folder).filter((path) => /\.(?:harness-part|tmp)$/.test(path))).toEqual([])
     expect(readdirSync(profiles(d, engine))).toEqual(['1'])
     expect([starts(d), d.coresStarted()]).toEqual([2, 1])

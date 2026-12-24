@@ -23,7 +23,7 @@ import { savedDaemonPort } from '../lib/daemonRecord.js'
 import { localCredentialHeaders } from '../lib/localCredential.js'
 import { daemonFetch } from '../lib/localTransport.js'
 import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
-import { accountOf, createChoices, type Choice } from '../accounts/choices.js'
+import { accountOf, createChoices, homeHeard, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
 import { createCoreDoor, type CoreDoor, type UsageAsked } from '../accounts/coreDoor.js'
 import { createEvents } from '../accounts/events.js'
@@ -62,6 +62,9 @@ const ASKED_MS = 60_000
 const ASK_WAIT_MS = 1_000
 /** An agent's stop asks them when they were asked longer ago than this: a limit they told of since is here already. */
 const ASKED_FOR_STOP_MS = 10 * 60_000
+/** How long a stop waits for its agent's home (choices.ts `homeHeard`). Measured on a busy Mac, it came 6-7 s after the
+ *  stop (#6093). Under the minute for which a message heard meanwhile ends that stop (choices.ts LATE_MS). */
+const HOME_WAIT_MS = 30_000
 /** How long a list waits for the engines: the core gives up on an answer after 30 s (core/serviceLinks.ts). */
 const READ_WAIT_MS = 20_000
 /** How long a new account's login waits, in all, for whose the others are that may have it: the person's sheet waits for it. An
@@ -503,7 +506,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   /** A stop at a limit, or what its transcript says in place of one. What follows from it is asked for before this is over
    *  (accounts/events.ts). */
-  async function stopped(found: FoundStop, row: AgentView): Promise<void> {
+  async function stopped(found: FoundStop, was: AgentView): Promise<void> {
+    const row = await atHome(was)
+    if (!row) return
     // One whose limit is over offers nothing, so nothing is read for it.
     if (found.stop && untilOf(found.stop) > now()) {
       await connected
@@ -518,6 +523,32 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     // The old account's, in the copy that its switch made, or here again: that switch says which.
     if (found.stop && switchOver(row.agentId, found.stop.id)) copied.set(row.agentId, found)
     else await choices.stopped(found, row)
+  }
+
+  /** Who waits for an agent's home, by agent. */
+  const homes = new Map<string, Set<() => void>>()
+  /** That agent's home is heard, or it is in another conversation or gone. */
+  const homeOver = (agentId: string): void => { for (const over of homes.get(agentId) ?? []) over() }
+  /** [was]'s row once its home is heard, or HOME_WAIT_MS later as it is. Null: it is no more in that conversation. */
+  async function atHome(was: AgentView): Promise<AgentView | null> {
+    if (homeHeard(was)) return was
+    const { agentId, sessionId } = was
+    // The core tells a row again only at its next look at every pane, seconds later. One that its first hook left on System
+    // default reads the same by then. One in a folder is waited for, as a switch goes by the row.
+    const known = await rows().catch((error: unknown) => { log(`agent's folder not asked for · ${errorKind(error)}`); return [] })
+    if (known.some((row) => row.agentId === agentId && row.active && row.sessionId === sessionId && !row.codexHome && homeHeard(row))) return was
+    if (!homeHeard(running.get(agentId) ?? was)) {
+      const waiting = homes.get(agentId) ?? new Set()
+      homes.set(agentId, waiting)
+      let over!: () => void
+      await within(HOME_WAIT_MS, new Promise<void>((resolve) => { waiting.add(over = resolve) }))
+      waiting.delete(over)
+      if (!waiting.size) homes.delete(agentId)
+    }
+    const row = running.get(agentId)
+    if (row?.sessionId !== sessionId) return null
+    if (!homeHeard(row)) log("a Codex agent's folder not heard · its limit is taken for System default's")
+    return row
   }
 
   /** The stops that wait for the end of a switch that an earlier process left. */
@@ -622,6 +653,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** That agent runs no more, or another engine's does in its place. */
   function left(agentId: string): void {
     running.delete(agentId)
+    homeOver(agentId)
     offeredStop.delete(agentId)
     watch.ended(agentId)
     copied.delete(agentId)
@@ -634,7 +666,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (event.kind === 'running') events.row(event.session)
     if (event.kind === 'running' && isEngine(event.session.engine)) {
       if (!running.has(event.session.agentId)) choices.back(event.session.agentId)
+      const was = running.get(event.session.agentId)
       running.set(event.session.agentId, event.session)
+      if (homeHeard(event.session) || was?.sessionId !== event.session.sessionId) homeOver(event.session.agentId)
       used()
       inConversation(event.session.agentId)
       watch.row(event.session)
@@ -901,7 +935,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     for (const row of running) {
       if (kept.length === HELD_MOST) break
       const { state, commands } = await door.look(row)
-      if (state === 'working' || state === 'asks') { kept.push(held(row, state)); continue }
+      if (state === 'working' || state === 'asks') { kept.push(held(row, state === 'asks' ? 'asks' : 'busy')); continue }
       going.push([row, commands])
       const may = await mayPick(row, standard.id, commands)
       if ('error' in may && may.error === 'UNSUPPORTED') return { error: 'UNSUPPORTED' }
@@ -934,9 +968,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** What the agent of [row], whose switch waited, does now: it may have begun to ask the person since (#6023). */
-  const waitsOn = (row: AgentView): Promise<'asks' | 'working'> => door.look(row).then(({ state }) => state === 'asks' ? 'asks' : 'working', (error: unknown) => {
+  const waitsOn = (row: AgentView): Promise<'asks' | 'busy'> => door.look(row).then(({ state }) => state === 'asks' ? 'asks' : 'busy', (error: unknown) => {
     log(`agent not looked at · ${errorKind(error)}`)
-    return 'working'
+    return 'busy'
   })
 
   /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
@@ -1115,9 +1149,9 @@ const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || sho
  *  the agent is told to go on and which commands stopped (#5926), and a command that outlived the stop is said there (#5869). */
 const isDone = ({ show, why, stoppedTurn }: AccountState): boolean => show === 'moved' && why === undefined && !stoppedTurn
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
-/** An agent that stays on the account, by a switch's reason or `working`, as its turn runs. With a switch's `resetsAt` and
- *  `commands` where it says them. */
-type Held = { agentId: string; why: SwitchWhy | 'working'; resetsAt?: unknown; commands?: unknown }
+/** An agent that stays on the account, by a switch's reason: `busy` as its turn runs, as its switch says (#6005). With a
+ *  switch's `resetsAt` and `commands` where it says them. */
+type Held = { agentId: string; why: SwitchWhy; resetsAt?: unknown; commands?: unknown }
 const held = ({ agentId }: AgentView, why: Held['why'], { resetsAt, commands }: Record<string, unknown> = {}): Held =>
   ({ agentId, why, ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}) })
 /** Why a removal stopped: the running agents [kept] stay on the account. */

@@ -9,7 +9,9 @@ import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/new_agent_page.dart';
 import 'package:harness_mobile/phone/tty_controls.dart' show TtyFieldMic;
 import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_mic_action.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'voice_fakes.dart';
@@ -212,6 +214,49 @@ void main() {
     await settle(tester);
     expect(task(tester), [before, 'Thêm chế độ tối'].join(' ').trim());
     expect(recorder.starts, 1);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('a take kept on this page, sent from a terminal page: for what '
+      'runs there at the tap', (tester) async {
+    final sent = <Object?>[];
+    final session = TerminalSession(
+      machineId: 'ready',
+      agentId: 'a',
+      agentName: 'a',
+      engineId: 'claude',
+      send: (type, payload) async {
+        sent.add((payload['content'], payload['engine']));
+        return true;
+      },
+      sendBinary: (_) async => true,
+    );
+    session
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 's';
+    addTearDown(session.dispose);
+    // An earlier take there, which never went.
+    voiceMicAction(voice, session).onPressed!();
+    await tester.pump();
+    voice.clear();
+    session.setEngineId('terminal');
+
+    await open(tester);
+    await tester.tap(fieldMic);
+    await tester.pump();
+    recorder.speak(600);
+    backend.socket.say({'type': 'error', 'code': 'UPSTREAM_FAILED'});
+    batch.fails = true;
+    await tester.tap(fieldMic);
+    await settle(tester);
+    expect(voice.kept, isNotNull);
+
+    batch
+      ..fails = false
+      ..replies.add('ls');
+    voiceMicAction(voice, session).onPressed!();
+    await settle(tester);
+    expect(sent, [('ls', 'terminal')]);
     await tester.pump(const Duration(seconds: 2));
   });
 

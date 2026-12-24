@@ -42,12 +42,13 @@ export function searchRequests(index: Pick<SessionSearchIndex, 'search' | 'tail'
       }) }
     },
     // A session's latest rows, newest last; `beforeTurn` pages up from the first row the client has.
-    // The same index as `session_search`, so it reads no transcript for a preview.
+    // The same index as `session_search`, so it reads no transcript for a preview. `now`: this computer's clock, for the app
+    // to tell a row asked before it sent a message from one asked after, whatever its own clock says (#6057).
     session_tail: async (payload) => {
       const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId.slice(0, 200) : ''
       if (!sessionId) return { error: 'BAD_SESSION' }
       const tail = await index.tail(sessionId, { beforeTurn: integer(payload.beforeTurn), maxChars: integer(payload.maxChars) })
-      return tail ? { ...tail } : { error: 'NOT_INDEXED', sessionId }
+      return tail ? { ...tail, now: Date.now() } : { error: 'NOT_INDEXED', sessionId }
     },
   }
 }

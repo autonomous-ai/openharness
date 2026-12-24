@@ -502,6 +502,12 @@ describe('PtyHostBackend input', () => {
     expect(calls).toEqual([{ op: 'key', pane: '%1', key: 'BTab' }, { op: 'key', pane: '%1', key: 'C-c' }])
   })
 
+  it('sendKey sends Alt+M as one key in one request (#6050)', async () => {
+    const { backend, calls } = await ready()
+    await backend.sendKey(PANE, 'alt-m')
+    expect(calls).toEqual([{ op: 'key', pane: '%1', key: 'M-m' }])
+  })
+
   it('submitText withholds Enter when beforeEnter objects', async () => {
     const { backend, calls } = backendWith({})
     await backend.prepare({ ownedPanes: new Map() })

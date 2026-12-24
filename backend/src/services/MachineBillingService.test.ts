@@ -106,7 +106,7 @@ const proPlan = {
   externalPlanName: 'Pro', campaignCode: 'ai-harness-device', externalMetadata: null,
   catalogSource: 'autonomous-bff', catalogSyncedAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
 }
-const maxPlan = { ...proPlan, id: 'plan-max', name: 'Max', priceUsd: 100, dailyVoiceLimitSeconds: 0, externalPlanId: 39 }
+const maxPlan = { ...proPlan, id: 'plan-max', name: 'Max', priceUsd: 100, dailyVoiceLimitSeconds: 36_000, externalPlanId: 39 }
 const freePlan = { ...proPlan, id: 'plan-free', name: 'Free', priceUsd: 0, dailyVoiceLimitSeconds: 7200, externalPlanId: 37 }
 const remotePlan = {
   ...proPlan,
@@ -583,7 +583,7 @@ describe('machine billing lifecycle', () => {
       ['Free', 10_000_000], ['Pro', 50_000_000], ['Max', 0],
     ])
     expect(result.plans.map((plan) => [plan.name, plan.dailyVoiceLimitSeconds])).toEqual([
-      ['Free', 7200], ['Pro', 7200], ['Max', 0],
+      ['Free', 7200], ['Pro', 7200], ['Max', 36_000],
     ])
   })
 

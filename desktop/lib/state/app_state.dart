@@ -154,6 +154,7 @@ import 'pane_list.dart';
 import 'pane_list_widths.dart';
 import 'pending_question.dart';
 import 'search_when.dart';
+import 'sent_messages.dart';
 import 'session_content_search.dart';
 import 'session_preview.dart';
 import 'session_tail.dart';
@@ -595,6 +596,9 @@ class MachineState {
   /// agent started opens beside its starter only when it appears after
   /// (`AppNotifier._openStartedChild`), never on a restore.
   bool agentsListedOnce = false;
+
+  /// When it came back; null once its list of agents was read since ([AppNotifier._lookForSentMessages]).
+  DateTime? _backAt;
   AgentLoadStatus agentLoadStatus = AgentLoadStatus.idle;
   bool agentsRefreshing = false;
   String? agentsLoadError;
@@ -627,6 +631,9 @@ class MachineState {
   // Only consulted for a REMOTE pane; a local one pastes its own path directly and never needs this.
   bool terminalPasteFileAvailable = false;
   bool mediaPreviewAvailable = false;
+  // Whether this machine's CLI daemon answers a `messageId` with a `message_outcome` (#6057). False
+  // for any CLI published before this existed; its messages carry no id and say nothing here.
+  bool messageOutcomeAvailable = false;
   // Which engines this machine actually has, as this machine answered it. Kept
   // on MachineState rather than globally because that is the whole point: two
   // machines on one account hold different engines, and the Docker rig holds
@@ -5116,11 +5123,69 @@ class AppNotifier extends ChangeNotifier {
   void toggleComposer(int paneId) {
     for (final pane in panes) {
       if (pane.id != paneId) continue;
-      pane.composerVisible = !pane.composerVisible;
+      pane
+        ..composerVisible = !pane.composerVisible
+        ..composerOpenedItself = false;
       _persistLayout();
       notifyListeners();
       return;
     }
+  }
+
+  /// What the person sent from here and what became of it, per agent (#6057).
+  late final sentMessages = SentMessages(
+    answers: (machineId) =>
+        machineStates[machineId]?.messageOutcomeAvailable == true,
+    asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
+    readEnd: _readConversationEnd,
+    onNeedsBox: _openMessageBoxes,
+    now: () => clock.now(),
+  );
+
+  Future<ConversationEnd?> _readConversationEnd(
+    String machineId,
+    String agentId,
+  ) async {
+    final sessionId = machineStates[machineId]?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull
+        ?.sessionId;
+    if (sessionId == null) return null;
+    final reply = await readSessionTailReply(
+      machineId,
+      sessionId,
+      // A long turn would leave no room for the line looked for.
+      maxChars: 64000,
+    );
+    return conversationEnd(reply, clock.now());
+  }
+
+  /// [machine]'s agents were just listed. Before that a new agent has no conversation here, and what it was sent would
+  /// read as never sent.
+  void _lookForSentMessages(MachineState machine) {
+    final backAt = machine._backAt;
+    if (backAt == null || machine.nodeOnline != true) return;
+    machine._backAt = null;
+    sentMessages.reconnected(machine.machine.machineId, backAt);
+  }
+
+  void _openMessageBoxes(String machineId, String agentId) {
+    final hidden = allPanes
+        .where(
+          (pane) =>
+              pane.machineId == machineId &&
+              pane.agentId == agentId &&
+              !pane.composerVisible,
+        )
+        .toList();
+    if (hidden.isEmpty) return;
+    for (final pane in hidden) {
+      pane
+        ..composerVisible = true
+        ..composerOpenedItself = true;
+    }
+    _persistLayout();
+    notifyListeners();
   }
 
   void focusPane(int paneId, {bool reveal = false}) {
@@ -5299,6 +5364,7 @@ class AppNotifier extends ChangeNotifier {
         readUsage: false,
       ),
     );
+    machine._backAt = clock.now();
     unawaited(_loadMachineData(machine, force: true));
     // An install this socket was carrying when it dropped went on without it
     // (the daemon never heard the socket go); its outcome is in the list, so
@@ -7685,6 +7751,7 @@ class AppNotifier extends ChangeNotifier {
     machines = [];
     machinesAreStale = false;
     machineStates.clear();
+    sentMessages.clear();
     sessionPreviews.clear();
     sessionTails.clear();
     shareStatus.clear();
@@ -10676,6 +10743,7 @@ class AppNotifier extends ChangeNotifier {
         for (final agent in agents) {
           _agentAccountRead(machine, agent);
         }
+        _lookForSentMessages(machine);
         return;
       }
       _replaceAgents(machine, agents);
@@ -13090,6 +13158,7 @@ class AppNotifier extends ChangeNotifier {
     machine.terminalImagePasteAvailable = false;
     machine.terminalPasteFileAvailable = false;
     machine.mediaPreviewAvailable = false;
+    machine.messageOutcomeAvailable = false;
   }
 
   /// Whether the app has already opened a terminal on its own.
@@ -13449,6 +13518,8 @@ class AppNotifier extends ChangeNotifier {
           features is Map && features['pasteFile'] == true;
       machine.mediaPreviewAvailable =
           features is Map && features['mediaPreview'] == true;
+      machine.messageOutcomeAvailable =
+          features is Map && features['messageOutcome'] == true;
       machine.terminalNoTakeoverAvailable =
           features is Map && features['noTakeover'] == true;
     } catch (_) {
@@ -13462,6 +13533,7 @@ class AppNotifier extends ChangeNotifier {
       machine.terminalImagePasteAvailable = false;
       machine.terminalPasteFileAvailable = false;
       machine.mediaPreviewAvailable = false;
+      machine.messageOutcomeAvailable = false;
     }
     if (!_machineDiscoveryCurrent(machine, revision, discoveryRevision)) return;
     if (machine.agentLoadStatus != AgentLoadStatus.loading &&
@@ -13521,6 +13593,12 @@ class AppNotifier extends ChangeNotifier {
     );
   }
 
+  void _syncAgentEngine(MachineState machine, Agent agent) {
+    for (final pane in panesFor(machine.machine.machineId)) {
+      if (pane.agentId == agent.id) pane.session?.setEngineId(agent.engine);
+    }
+  }
+
   void _syncAgentName(MachineState machine, Agent agent) {
     for (final pane in panesFor(machine.machine.machineId)) {
       if (pane.agentId == agent.id) {
@@ -13565,6 +13643,7 @@ class AppNotifier extends ChangeNotifier {
     )) {
       _agentRenames.remove((machine.machine.machineId, old.id));
       sessionPreviews.removeAgent(machine.machine.machineId, old.id);
+      sentMessages.agentGone(machine.machine.machineId, old.id);
       _agentAccountGone(machine, old.id);
     }
     for (final agent in agents) {
@@ -13578,6 +13657,7 @@ class AppNotifier extends ChangeNotifier {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
     machine.agents = agents;
+    _lookForSentMessages(machine);
     _watchHeldLaunches(machine);
     for (final agent in agents) {
       _agentAccountRead(machine, agent);
@@ -13586,6 +13666,7 @@ class AppNotifier extends ChangeNotifier {
         _recordAgentName(machine, agent);
       }
       _syncAgentName(machine, agent);
+      _syncAgentEngine(machine, agent);
     }
     final pending = machine.pendingOfflineAgentId;
     if (pending != null && !nextIds.contains(pending)) {
@@ -13706,9 +13787,7 @@ class AppNotifier extends ChangeNotifier {
     // attached to it keep their stream and change their face. The dial's
     // tile list changes with it — a terminal is not on it, its engine is.
     if (previous != null && previous.engine != agent.engine) {
-      for (final pane in panesFor(machine.machine.machineId)) {
-        if (pane.agentId == agent.id) pane.session?.setEngineId(agent.engine);
-      }
+      _syncAgentEngine(machine, agent);
       _announceOpenPanesToDial();
     }
     if (agent.launchState == 'failed' && previous?.launchState != 'failed') {
@@ -19059,6 +19138,8 @@ class AppNotifier extends ChangeNotifier {
       _stopOfflineRetry(machineId);
       if (!machine.isLocalMachine) _connectionOf(machineId)?.wake('online');
       if (wasOnline == false) {
+        // A connection stays up through its computer's restart, and the list can say it is back before `node_status`.
+        machine._backAt = clock.now();
         _markSessionsUnreachable(
           machine,
           'Harness reconnected; restoring terminal…',
@@ -20209,7 +20290,12 @@ class AppNotifier extends ChangeNotifier {
     // follows what they type. Keyed on the taker alone, so the owner's app
     // never asks who the harness is shared with (#5035).
     terminal.keepWatchingAfterTakeover = (by) => by?.kind == 'guest';
+    terminal.sent = sentMessages;
     pane.session = terminal;
+    // What came back while no pane showed this agent.
+    if (sentMessages.needsBox(pane.machineId, agent.id)) {
+      pane.composerVisible = true;
+    }
     terminal.addListener(_onSessionChanged);
     notifyListeners();
     // Only a person at this window may take the terminal from whoever holds
@@ -23030,6 +23116,10 @@ class AppNotifier extends ChangeNotifier {
       }
       return;
     }
+    if (type == 'message_outcome') {
+      sentMessages.outcome(machineId, payload);
+      return;
+    }
     if (type == 'messages_changed') {
       // Before the activity check below: this payload is traffic between
       // harnesses, never a turn of the pane's own.
@@ -23565,6 +23655,10 @@ class AppNotifier extends ChangeNotifier {
           await _handOverViews(machine, agentId, successor);
         }
         if (agentId != null) {
+          // A paused one keeps what came back: its row stays, and it can be resumed.
+          if (payload['retained'] != true) {
+            sentMessages.agentGone(machineId, agentId);
+          }
           await _removeAgent(machine, agentId);
         }
         // Only a daemon that retained this stop asks us to refresh history.
@@ -23658,6 +23752,7 @@ class AppNotifier extends ChangeNotifier {
           if (type == 'turn_started' && event['replay'] != true) {
             machine.liveTurnAgents.add(agentId);
             machine._accountStops[agentId]?.turnStarted();
+            sentMessages.turnStarted(machineId, agentId);
             productMeasurement.milestone(ProductHealthMeasure.funnelFirstWork);
             productMeasurement.firstRunWork(machineId, agentId);
             _measurementResumes
@@ -23739,6 +23834,7 @@ class AppNotifier extends ChangeNotifier {
         _modelsMenu?.turnEnded(machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
+          sentMessages.turnEnded(machineId, agentId);
           final live = machine.liveTurnAgents.remove(agentId);
           // A SUB-AGENT'S turn end is not news — an Orchestrator specialist, or
           // its Director while specialists are still out. The dial has always
@@ -23858,6 +23954,7 @@ class AppNotifier extends ChangeNotifier {
       machineId: session.machineId,
       agentId: session.agentId,
     )..session = session;
+    session.sent = sentMessages;
     panes.add(pane);
     focusedPaneId = pane.id;
     session.addListener(_onSessionChanged);
@@ -23959,6 +24056,7 @@ class AppNotifier extends ChangeNotifier {
     windowNames.dispose();
     _localGitProjects.dispose();
     sessionPreviews.dispose();
+    sentMessages.dispose();
     agentPulse.dispose();
     sessionTails.dispose();
     gridPictures.dispose();

@@ -9,7 +9,7 @@ import { HANDOFF_DEADLINE_MS, HandoffError, forkHolders, handoffExcludeText, han
 import { handoffGitRoute } from '../lib/handoffGit.js'
 import { verifyHandoffVersion } from '../lib/handoffFiles.js'
 import { isSubagentTranscript } from '../lib/subagentTranscript.js'
-import { SQLITE_BACKED_ENGINES } from '../lib/sqliteRead.js'
+import { STORE_ENGINES } from '../engines/otherEngines.js'
 import { publishHandoff } from '../lib/handoffPublication.js'
 import { runGuestCommand } from '../lib/guestRunner.js'
 import { privateFolders } from '../lib/windows/privateFolder.js'
@@ -123,7 +123,7 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
           if (!reads.length) {
             // A known file must be observed even when its body is empty. An unbound root needs an
             // actual core discovery result; a worker cannot manufacture an empty conversation.
-            if (id && (!(SQLITE_BACKED_ENGINES as readonly string[]).includes(owner.engine) || index > 0)
+            if (id && (!(STORE_ENGINES as readonly string[]).includes(owner.engine) || index > 0)
               || index === 0 && !id && !root.forkedFrom && (!discovered || discovered.until < now() || discovered.found)) return hold()
             continue
           }

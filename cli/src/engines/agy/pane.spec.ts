@@ -2,11 +2,14 @@
  * agy's pane, read off real screens of 1.6.3 (`__fixtures__/`, cleaned): its composer draws `>`, as its dialogs' rows, its
  * lists and the person's sent messages do. A screen made from a capture rather than captured says so where it is made.
  */
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { messageWriter, type InputDeps } from '../../core/input.js'
 import { legacyScreen } from '../../lib/legacyScreen.js'
 import type { RegisteredSession } from '../../lib/registry.js'
+import { inlineSubmission } from '../../testing/inlineSubmission.js'
+import { agyPaneIdle } from './contract.js'
+import { agyBox, readAgyPane } from './pane.js'
 
 const fixture = (name: string): string => {
   const [, what, size] = /^(.*)-(\d+x\d+)$/.exec(name)!
@@ -21,6 +24,15 @@ const read = (capture: string) => {
   const { pane, teamHold, messageHold } = legacyScreen('agy', capture)
   return { pane, teamHold, messageHold }
 }
+/** For a message that must be refused: an engine asked for the key after an Enter, which names one whatever its pane shows. */
+const namesKey = () => ({ ...inlineSubmission, nextKey: vi.fn(async () => 'alt-m' as const),
+  policy: () => ({ typesWhileBusy: true, verifyMs: 8_000, busyInput: { mode: 'native_input' as const }, keyAfterEnter: true as const }) })
+/** A turn runs, the box empty: with nothing queued, with messages queued, with one just sent. */
+const WORKING = [
+  'working-tool-110x32', 'working-42x21', 'working-queued-110x32', 'working-two-queued-110x40', 'working-queued-42x21',
+  'working-queued-long-42x21', 'working-queued-30x18', 'working-queued-two-110x34', 'working-queued-lines-110x34',
+  'working-queued-lines-42x24', 'working-queued-wide-110x34', 'working-sent-now-42x21', 'working-sent-now-110x40',
+]
 const plain = (line: string) => line.replace(/\u001b\[[0-9;:]*m/g, '').trimEnd()
 /** [capture] with [change] made to its rows. */
 const redrawn = (capture: string, change: (rows: string[], at: (row: RegExp) => number) => void): string => {
@@ -83,14 +95,132 @@ describe('an agy that is not idle', () => {
     expect(read(fixture(name))).toEqual({ pane: DIALOG, teamHold: 'team_waiting_user', messageHold })
   })
 
+  it.each(WORKING)('%s takes a message at work, and is busy, not idle', (name) => {
+    expect(read(fixture(name))).toEqual({ pane: UNTOLD, teamHold: null, messageHold: null })
+    expect(legacyScreen('agy', fixture(name)).busy).toBe(true)
+  })
+
+  // The hint that tells an idle agy replaced: by the person's own status line, and for a second. Whether it works can't be told.
+  it.each(['idle-custom-statusline-90x20', 'idle-two-row-statusline-110x30', 'idle-exit-hint-110x32'])('%s takes a message, read as neither idle nor busy', (name) => {
+    expect(read(fixture(name))).toEqual({ pane: UNTOLD, teamHold: null, messageHold: null })
+    expect(legacyScreen('agy', fixture(name)).busy).toBe(false)
+  })
+
+  it.each(['working-draft-60x24', 'working-draft-long-110x40'])('%s: the draft holds, and is not read as busy', (name) => {
+    expect(legacyScreen('agy', fixture(name))).toMatchObject({ teamHold: 'team_waiting_draft', busy: false })
+  })
+
+  // Made from the capture: a draft typed under a queued row.
+  it('a draft over a queue holds a teammate\'s message', () => {
+    expect(read(redrawn(fixture('working-queued-110x32'), (rows, at) => { rows[at(/^>$/)] = '\u001b[94m>\u001b[39m half a thought' })))
+      .toEqual({ pane: DRAFT, teamHold: 'team_waiting_draft', messageHold: null })
+  })
+
+  // Made from two captures: the queued row stays above what takes the box's place.
   it.each([
-    'working-tool-110x32', 'working-42x21',
-    // Its box empty, with no `esc to cancel` under it.
-    'working-queued-110x32', 'working-two-queued-110x40',
-    // The hint that tells an idle agy replaced: by the person's own status line, and for a second.
-    'idle-custom-statusline-90x20', 'idle-two-row-statusline-110x30', 'idle-exit-hint-110x32',
-  ])('%s waits, and the person can still type', (name) => {
-    expect(read(fixture(name))).toEqual({ pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold: null })
+    ['question-110x32', 'question_open'], ['permission-110x32', 'permission_open'], ['trust-110x32', 'prompt_hidden'], ['sign-in-110x32', 'prompt_hidden'],
+  ])('%s under a queue is the person\'s to answer', (name, messageHold) => {
+    const queued = redrawn(fixture('working-queued-110x32'), (rows, at) => { rows.length = at(/^▸ /) + 1 })
+    expect(read([queued, fixture(name)].join('\n'))).toEqual({ pane: DIALOG, teamHold: 'team_waiting_user', messageHold })
+  })
+
+  it('no screen at work reads as idle to the turns, which read agy\'s own row alone', () => {
+    const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter((name) => name.startsWith('working-'))
+    expect(names).toHaveLength(WORKING.length + 2)
+    for (const name of names) expect(agyPaneIdle(readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')), name).toBe(false)
+  })
+})
+
+describe('what waits in agy\'s queue', () => {
+  const NOTE = 'one small note about the work at hand and....'
+  it.each([
+    ['working-queued-110x32', [{ text: 'Note typed what is this?', key: 'alt+m' }]],
+    ['working-queued-42x21', [{ text: 'wait for ...', key: 'alt+m' }]],
+    ['working-queued-long-42x21', [{ text: 'then run ...', key: 'alt+m' }]],
+    // Too narrow for the hint, and for agy's own row under the box.
+    ['working-queued-30x18', [{ text: 'wait for the deploy', key: null }]],
+    // Only the last row names the key.
+    ['working-two-queued-110x40', [{ text: NOTE, key: null }, { text: NOTE, key: 'alt+m' }]],
+    // Of a message with more, its first line and `...`, however long it is: 2 rows, 31 rows, one row of over 1,000 letters.
+    ['working-queued-two-110x34', [{ text: '[m1abc from Teammate-ab12 · Claude Code]...', key: 'alt+m' }]],
+    ['working-queued-lines-110x34', [{ text: 'line 1 of a long message with words to fill it...', key: 'alt+m' }]],
+    ['working-queued-lines-42x24', [{ text: 'line 1 of...', key: 'alt+m' }]],
+    ['working-queued-wide-110x34', [{ text: 'one long row word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word...', key: 'alt+m' }]],
+    // Sent already: still drawn, or read.
+    ['working-sent-now-42x21', []], ['working-sent-now-110x40', []],
+    ['working-tool-110x32', []], ['working-42x21', []], ['idle-first-110x32', []],
+    // Its placeholder is not text.
+    ['idle-plan-110x32', []],
+  ])('%s', (name, queue) => {
+    expect(agyBox(fixture(name))).toEqual({ text: '', queue })
+  })
+
+  it('reads the box\'s own text, a draft\'s further rows and a folded paste as drawn', () => {
+    expect(agyBox(fixture('working-draft-60x24'))).toEqual({ text: 'typed while it works', queue: [] })
+    expect(agyBox(fixture('working-draft-long-110x40'))).toEqual({ text: '[Pasted text #1 +31 lines]', queue: [] })
+  })
+
+  it.each(['question-110x32', 'permission-110x32', 'trust-110x32', 'shell-draft-110x52', 'ended-killed-90x26'])('%s shows no box', (name) => {
+    expect(agyBox(fixture(name))).toBeNull()
+  })
+
+  const queueOf = (name: string, change: Parameters<typeof redrawn>[1]) => agyBox(redrawn(fixture(name), change))!.queue
+  const OURS = { text: 'Note typed what is this?', key: 'alt+m' }
+
+  it('the key the person gave it, as its row names it', () => {
+    expect(queueOf('working-queued-110x32', (rows, at) => { const row = at(/^▸ /); rows[row] = rows[row].replace('alt+m', 'ctrl+alt+shift+f12') }))
+      .toEqual([{ ...OURS, key: 'ctrl+alt+shift+f12' }])
+  })
+
+  // Whose they are can't be told, and a queue taken for ours alone would send the person's own words early.
+  it.each([
+    ['an indented row under it', '  its second row', 'its second row'],
+    ['a row at the edge under it', 'and 2 more', 'and 2 more'],
+    ['a row with a hint but no mark', 'something (alt+m to send immediately)', 'something (alt+m to send immediately)'],
+    ['a mark with nothing after it', '▸', ''],
+    ['a mark of another shape', '▹ something', '▹ something'],
+  ])('a row it can\'t read counts as one more, with no key: %s', (_what, row, text) => {
+    expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^▸ /) + 1, 0, row) })).toEqual([OURS, { text, key: null }])
+  })
+
+  // The person's own came first, so theirs is the row over ours.
+  it.each([
+    ['a mark with nothing after it', '▸', ''],
+    ['a mark of another shape', '▹ something', '▹ something'],
+    ['no mark', '  something', 'something'],
+  ])('nor is a row over it missed: %s', (_what, row, text) => {
+    expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^▸ /), 0, row) })).toEqual([{ text, key: null }, OURS])
+  })
+
+  // agy's spinner or tip is right over every queue captured. Where neither is, the queue's first rows may be off the screen: a
+  // pane too short for all agy draws shows the end of it (`idle-short`), under a blank row or what scrolled off before.
+  it.each<[string, string[]]>([['nothing', []], ['a blank row', ['']], ['an answer\'s last row', ['', '  All done.']]])(
+    'what waits can\'t be told with no spinner and no tip over it, but %s', (_what, over) => {
+      const cut = (name: string) => agyBox(redrawn(fixture(name), (rows) => {
+        rows.splice(0, rows.findLastIndex((row) => plain(row).startsWith('▸ ')), ...over)
+      }))
+      expect(cut('working-queued-110x32')).toEqual({ text: '', queue: null })
+      expect(cut('working-two-queued-110x40')).toEqual({ text: '', queue: null })
+      expect(cut('working-sent-now-42x21')).toEqual({ text: '', queue: null })
+    })
+
+  it('a message sent already is left out beside one that waits', () => {
+    const sent = ['▸ the first of two', '  ⎿  Sending to agent...']
+    expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^▸ /), 0, ...sent) })).toEqual([OURS])
+    // Cut, or not right under its row, it is a row like any other.
+    expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^▸ /), 0, sent[0], '  ⎿  Sending to') })).toHaveLength(3)
+    expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^▸ /), 0, sent[0], '  its second row', sent[1]) })).toHaveLength(4)
+  })
+
+  it('an answer\'s own `▸`, over a blank row, is not in it', () => {
+    expect(queueOf('working-queued-110x32', (rows, at) => { rows.splice(at(/^> Do all please/) + 1, 0, '▸ a point') })).toEqual([OURS])
+    expect(queueOf('working-tool-110x32', (rows, at) => { rows.splice(at(/^> Do all please/) + 1, 0, '▸ a point') })).toEqual([])
+  })
+
+  it('a turn is read from agy\'s row under an empty box, and only there', () => {
+    const working = (name: string) => readAgyPane(fixture(name)).working
+    expect(WORKING.filter((name) => !working(name))).toEqual([])
+    expect(['idle-first-110x32', 'idle-exit-hint-110x32', 'working-draft-60x24', 'question-110x32', 'permission-110x32', 'ended-ctrl-c-90x26'].filter(working)).toEqual([])
   })
 })
 
@@ -112,15 +242,16 @@ describe('an agy whose prompt is not on screen', () => {
   })
 
   it.each(screens)('types no digit into %s', async (_what, screen) => {
-    const typed = vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const }))
+    const typed = vi.fn(async () => ({ state: 'succeeded' as const, dispatch: 'executed' as const })), pressed = vi.fn(), submission = namesKey()
     const write = messageWriter({
+      submission,
       resolve: () => ({ agentId: 'a', sessionId: 's', engine: 'agy' }) as RegisteredSession,
       readScreen: async (session, capture) => legacyScreen(session.engine, capture),
-      terminal: { validateTerminal: async () => true, captureTerminal: async () => screen, submitTerminalAction: typed } as unknown as InputDeps['terminal'],
+      terminal: { validateTerminal: async () => true, captureTerminal: async () => screen, submitTerminalAction: typed, keyTerminalAction: pressed } as unknown as InputDeps['terminal'],
     })
     expect(await write('a', '1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'prompt_hidden' })
     expect(await write('a', '1', (_session, reading) => reading!.teamHold)).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
-    expect(typed).not.toHaveBeenCalled()
+    for (const never of [typed, submission.nextKey, pressed]) expect(never).not.toHaveBeenCalled()
   })
 })
 
@@ -196,10 +327,19 @@ describe('what only looks like agy\'s box', () => {
   it.each([['indented, as an answer is', '  '], ['at the edge', '']])('an idle box quoted in an answer, %s, over the live one', (_how, edge) => {
     const over = (name: string, live: RegExp) => read(redrawn(fixture(name), (rows, at) => { rows.splice(at(live) - 1, 0, ...quoted(edge)) }))
     expect(over('draft-two-lines-110x32', /^> first line/)).toMatchObject({ pane: DRAFT, teamHold: 'team_waiting_draft' })
-    expect(over('working-queued-110x32', /^>$/)).toMatchObject({ pane: UNTOLD, teamHold: 'team_waiting_idle' })
+    expect(over('working-queued-110x32', /^>$/)).toMatchObject({ pane: UNTOLD, teamHold: null })
     expect(over('permission-110x32', /^Command$/)).toMatchObject({ pane: DIALOG, teamHold: 'team_waiting_user' })
     expect(over('model-picker-110x32', /^>$/)).toMatchObject({ pane: DIALOG, teamHold: 'team_waiting_user', messageHold: 'prompt_hidden' })
     expect(over('idle-after-turn-110x32', /^>$/)).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
+  })
+
+  it('agy\'s row for a turn quoted in an answer over an idle box: neither held nor busy', () => {
+    const screen = redrawn(fixture('idle-after-turn-110x32'), (rows, at) => {
+      rows.length = at(/^\? for shortcuts/) + 1
+      rows.splice(at(/All done\.$/) + 1, 0, '  Press esc to cancel it.')
+    })
+    expect(read(screen)).toEqual({ pane: IDLE, teamHold: null, messageHold: null })
+    expect(legacyScreen('agy', screen).busy).toBe(false)
   })
 
   it('a dialog\'s key row quoted in an answer over an idle box', () => {
@@ -243,23 +383,24 @@ describe('what only looks like agy\'s box', () => {
   })
 
   // The box stays, but never agy's own row under it. What tells the second from an agy with a status line of the person's own
-  // is its process, which core/input.ts asks for before it reads the screen: the person's own message is refused there.
+  // is its process, which core/input.ts asks for before it reads the screen: every message is refused there.
   it.each([
-    ['ended-quit-90x26', 'prompt_hidden'], ['ended-ctrl-c-90x26', null], ['ended-killed-90x26', 'prompt_hidden'],
-  ])('%s: a box an agy left above a shell prompt is never idle', (name, messageHold) => {
-    expect(read(fixture(name))).toEqual({ pane: UNTOLD, teamHold: 'team_waiting_idle', messageHold })
+    ['ended-quit-90x26', 'team_waiting_idle', 'prompt_hidden'], ['ended-ctrl-c-90x26', null, null], ['ended-killed-90x26', 'team_waiting_idle', 'prompt_hidden'],
+  ])('%s: a box an agy left above a shell prompt is never idle', (name, teamHold, messageHold) => {
+    expect(read(fixture(name))).toEqual({ pane: UNTOLD, teamHold, messageHold })
+    expect(legacyScreen('agy', fixture(name)).busy).toBe(false)
   })
 
   it('types nothing at a box an agy left, its process gone', async () => {
-    const typed = vi.fn(), captured = vi.fn(async () => fixture('ended-ctrl-c-90x26'))
+    const typed = vi.fn(), pressed = vi.fn(), captured = vi.fn(async () => fixture('ended-ctrl-c-90x26')), submission = namesKey()
     const write = messageWriter({
+      submission,
       resolve: () => ({ agentId: 'a', sessionId: 's', engine: 'agy' }) as RegisteredSession,
       readScreen: async (session, capture) => legacyScreen(session.engine, capture),
-      terminal: { validateTerminal: async () => false, captureTerminal: captured, submitTerminalAction: typed } as unknown as InputDeps['terminal'],
+      terminal: { validateTerminal: async () => false, captureTerminal: captured, submitTerminalAction: typed, keyTerminalAction: pressed } as unknown as InputDeps['terminal'],
     })
     expect(await write('a', 'hello')).toMatchObject({ state: 'failed', dispatch: 'not_started' })
-    expect(captured).not.toHaveBeenCalled()
-    expect(typed).not.toHaveBeenCalled()
+    for (const never of [captured, typed, submission.nextKey, pressed]) expect(never).not.toHaveBeenCalled()
   })
 
   it('a dialog left by an agy that ended, a shell prompt under it', () => {

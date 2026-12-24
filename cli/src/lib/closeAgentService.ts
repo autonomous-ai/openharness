@@ -1,6 +1,7 @@
 /** User Close is a disk-backed lifecycle operation. Hiding/switching a tab never calls this. */
 import { randomUUID } from 'node:crypto'
 import type { PersonDialog, ScreenReading } from '../engines/facets/screen.js'
+import { submissionPolicy } from '../engines/submissionPolicies.js'
 import type { RegisteredSession, registry as liveRegistry } from './registry.js'
 import { terminalRouteKey } from './terminalRuntime.js'
 import { startMarkerMs } from './processProof.js'
@@ -59,8 +60,9 @@ const UNSTARTED_LAUNCHES = new Set<string>([OPENCLAW_FIRST_TASK.error, 'OPENCLAW
 
 type CloseSession = Pick<RegisteredSession, 'engine' | 'sessionId' | 'transcriptPath' | 'boundAt' | 'launch' | 'resumeOnly'>
 
+/** A new chat nothing was ever sent to, of an engine whose box Harness reads: only there does an empty box say so. */
 export function unusedChat(session: CloseSession): boolean {
-  return (session.engine === 'claude' || session.engine === 'codex')
+  return submissionPolicy(session.engine) !== undefined
     && !session.sessionId && !session.transcriptPath && session.boundAt == null && !session.resumeOnly
     && (session.launch == null || session.launch.state === 'ready')
 }
@@ -87,7 +89,8 @@ export function inspectCloseActivity(session: CloseSession, screen: ScreenReadin
   // Claude Code's own wait for a limit's reset: its agent rests at its limit and no turn runs, whatever the core knows of
   // its turn. A real run's switch, restart and Close at the limit read it `unknown`, not idle (#5661).
   if (hold === 'team_waiting_limit') return 'idle'
-  if (hold || (turnOpen === undefined && !unusedChat(session))) return 'unknown'
+  // An engine typed into while it works has no hold there: only its idle prompt says it is idle.
+  if (hold || !screen.pane.idle || (turnOpen === undefined && !unusedChat(session))) return 'unknown'
   return 'idle'
 }
 
