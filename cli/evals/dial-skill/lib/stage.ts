@@ -809,7 +809,7 @@ One that stopped at a usage limit has not finished: it ends the wait with which 
 room, to switch it to or, for Codex, to start a new one on. One that is being switched to another account is waited for
 until its work there is done; how that went is said.
 --any returns when the first one does.
-Exit status: 0 idle or closed by you, 1 one's launch failed (harness show says why), 3 one needs the person (a question, a permission, a usage limit, or a problem only they can fix), 4 one stopped, is gone, or its machine refused it,
+Exit status: 0 idle or closed by you, 1 one's launch failed (harness show says why) or its machine did not say whether it is at a usage limit, 3 one needs the person (a question, a permission, a usage limit, or a problem only they can fix), 4 one stopped, is gone, or its machine refused it,
 124 timed out.
 --timeout takes 90s, 30m, 2h; 0 waits as long as it takes.
 ${ON_MACHINE}`
