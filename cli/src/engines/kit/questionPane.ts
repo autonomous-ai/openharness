@@ -43,7 +43,7 @@ export function parseRow(line: string): QuestionRow | null {
 }
 
 /** The columns `text` takes on screen. */
-function cells(text: string): number {
+export function cells(text: string): number {
   let width = 0
   for (const char of text) width += cellAdvance(char.codePointAt(0)!)
   return width

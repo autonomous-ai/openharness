@@ -407,6 +407,7 @@ describe('the count of the requests that wait', () => {
   it.each([
     ['at the edge of the row under the heading', 2, '1 of 2', 1],
     ['two cells short of the frame', 1, '1 of 2', 2],
+    ['one blank after the heading', 1, `${'x'.repeat(22)} 1 of 2`, 1],
     ['a first number past the total', 1, '3 of 2', 1],
     ['one alone', 1, '1 of 1', 1],
   ])('the same words as no recording draws the count stay: %s', (_where, below, words, short) => {

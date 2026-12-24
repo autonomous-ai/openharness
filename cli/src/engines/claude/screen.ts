@@ -1,7 +1,8 @@
 import { activity, backgroundCommands } from './activity.js'
 import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
-import { askBar, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
+import { askBar, cells, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
+import { requestMark } from '../kit/requestMark.js'
 import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { earlierDialogEnd } from '../../lib/dialogEnd.js'
 import { maskPaneView } from '../../lib/paneQuestionMask.js'
@@ -18,21 +19,47 @@ const LEAD_HEADINGS: ReadonlySet<string> = new Set(['Bash command', 'PowerShell 
 /** A name after the heading, should a pane wrap it onto the next row. */
 const NAMES_AGENT_RE = /^\s*(?:· |from the )/
 
+/** [capture]'s rows as they read: no colour, a no-break space as a plain one. */
+const plainRows = (capture: string): string[] => stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+
+/** The frame of the dialog whose first row is at [start], its heading on the next row, or -1. One cut by its pane, a scroll
+ *  mark under its rows, shows neither: the frame over it is an earlier dialog's. */
+const ownTop = (lines: string[], start: number): number =>
+  lines.slice(start).some((line) => SCROLLED_RE.test(line)) ? -1 : claudeTop(lines, start)
+
 /** Whether the permission whose first row is at [start] is known for the lead's own. Claude Code writes a subagent's name into
- *  its heading (`Bash command · from the worker agent`), so the row under its frame is, whole, a heading of the lead's. One
- *  cut by its pane, a scroll mark under its rows, shows none: the frame over it is an earlier dialog's. */
+ *  its heading (`Bash command · from the worker agent`), so the row under its frame is, whole, a heading of the lead's. */
 function leadAsks(capture: string, start: number): boolean {
-  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
-  if (lines.slice(start).some((line) => SCROLLED_RE.test(line))) return false
-  const top = claudeTop(lines, start)
+  const lines = plainRows(capture), top = ownTop(lines, start)
   return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
 }
 
-export function questionPane(capture: string): PaneView {
+/** A heading with the count of the requests that wait at its end: `Bash command`, blanks, `1 of 2` (2.1.358,
+ *  __fixtures__/permission-count-*). */
+const COUNTED_RE = /^( \S.*?) {2,}([1-9]\d?) of ([1-9]\d?)$/
+
+/**
+ * The count Claude Code writes at the end of the heading over the row at [start], a cell short of its frame, while more than
+ * one request waits, and [drawn] without it; null where it draws none. It comes to a dialog already open, so it is no word
+ * of what is asked (#6172).
+ */
+function requestCount(drawn: string, start: number): { capture: string; nth: number } | null {
+  const lines = plainRows(drawn), top = ownTop(lines, start)
+  const heading = top < 0 ? '' : lines[top + 1].trimEnd()
+  const count = COUNTED_RE.exec(heading)
+  if (!count || cells(heading) !== cells(lines[top].trimEnd()) - 1) return null
+  const nth = Number(count[2]), total = Number(count[3])
+  return total < 2 || nth > total ? null : { capture: drawn.split('\n').with(top + 1, count[1]).join('\n'), nth }
+}
+
+export function questionPane(drawn: string): PaneView {
   // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
   // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
-  const walked = walkedChoice(capture)
-  const found = walked ?? goalProposal(capture, locateQuestionPane(capture, 'claude'))
+  const walked = walkedChoice(drawn)
+  const first = walked ?? locateQuestionPane(drawn, 'claude')
+  const count = first?.start === undefined ? null : requestCount(drawn, first.start)
+  const capture = count?.capture ?? drawn
+  const found = walked ?? goalProposal(capture, count ? locateQuestionPane(capture, 'claude') : first)
   if (!found) return null
   // Claude Code draws a live dialog in its prompt box's place, nothing ruled under it. A footer over a box is an answered
   // dialog's, left in the scrollback; one inside the box, between its `❯` row and its bottom rule, is a draft quoting a
@@ -47,9 +74,12 @@ export function questionPane(capture: string): PaneView {
   // whose widest line was a row, its title and rule pushed out by computer use's apps, cut that row as a broken key
   // (`Deny, and tell Claude what to do…`, 2.1.351, #5640).
   if (walked) return view
-  const masked = maskPaneView(view, capture, questionTab(capture, found.at), found.spaced)
-  if (masked?.kind === 'review') return unansweredTab(capture, found.at) ? { ...masked, unanswered: true } : masked
-  if (masked?.kind !== 'question') return masked
+  const read = maskPaneView(view, capture, questionTab(capture, found.at), found.spaced)
+  if (read?.kind === 'review') return unansweredTab(capture, found.at) ? { ...read, unanswered: true } : read
+  if (read?.kind !== 'question') return read
+  // Two that read alike, one after the other, differ in the count's first number alone, so from the second on the mark
+  // holds it; the first is drawn with no count until another waits.
+  const masked = count && count.nth > 1 ? { ...read, mark: requestMark(JSON.stringify([read.mark, count.nth])) } : read
   // The model's own question has a place, or null, by now.
   if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))
     && !(found.start !== undefined && leadAsks(capture, found.start))) return { ...masked, place: null }
