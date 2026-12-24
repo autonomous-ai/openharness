@@ -267,6 +267,100 @@ describe('an answer goes in whatever message was typed before it', () => {
     r.controller.forget('s1')
   })
 
+  describe('the check right before its key', () => {
+    it.each(['claude', 'codex', 'commandcode', 'opencode', 'pi', 'openclaw'] as const)('%s: presses no Enter on a question that opens while it looks for the agent', async (engine) => {
+      vi.useFakeTimers()
+      let open = false, reads = 0, intoQuestion = 0
+      const r = rig(engine, {
+        capture: async () => claudeBox('look at the logs'),
+        readScreen: async (...asked) => { reads++; return open ? { ...uncapturedScreen(), messageHold: 'permission_open' } : readInlineScreen(...asked) },
+        validateRuntime: async () => { if (reads > 0) open = true; return true },
+        sendKey: vi.fn(async (_target: string, key: string) => { if (key === 'Enter' && open) intoQuestion++; return true }),
+      })
+      r.send('look at the logs')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(intoQuestion).toBe(0)
+      r.controller.forget('s1')
+    })
+
+    it('presses no Enter while the next message is being written', async () => {
+      vi.useFakeTimers()
+      const read = deferred<string>(), paste = deferred<boolean>()
+      let captures = 0, pastes = 0, writing = false, during = 0
+      const r = rig('claude', {
+        capture: async () => ++captures === 1 ? read.promise : claudeBox('look at the logs'),
+        inject: vi.fn(async () => { if (++pastes !== 2) return true; writing = true; const done = await paste.promise; writing = false; return done }),
+        sendKey: vi.fn(async (_target: string, key: string, allowed?: () => boolean) => { if (key === 'Enter' && writing && allowed?.() !== false) during++; return true }),
+      })
+      r.send('look at the logs')
+      await vi.advanceTimersByTimeAsync(5_000)
+      r.send('and the tests')
+      await vi.advanceTimersByTimeAsync(1)
+      read.resolve(claudeBox('look at the logs'))
+      await vi.advanceTimersByTimeAsync(1)
+      expect(during).toBe(0)
+      paste.resolve(true)
+      await vi.advanceTimersByTimeAsync(1)
+      r.controller.forget('s1')
+    })
+
+    it('starts no second check while one reads, so an answer waits for both', async () => {
+      vi.useFakeTimers()
+      const first = deferred<string>(), second = deferred<string>()
+      let captures = 0
+      const r = rig('claude', { capture: async () => { captures++; return captures === 1 ? first.promise : captures === 2 ? second.promise : claudeBox('and the tests') } })
+      r.send('look at the logs')
+      await vi.advanceTimersByTimeAsync(5_000)
+      r.send('and the tests')
+      await vi.advanceTimersByTimeAsync(5_000)
+      first.resolve(claudeBox(''))
+      await vi.advanceTimersByTimeAsync(1)
+      const release = r.answer()
+      second.resolve(claudeBox('and the tests'))
+      await vi.advanceTimersByTimeAsync(1)
+      expect(release !== null && r.enters() > 0).toBe(false)
+      release?.()
+      r.controller.forget('s1')
+    })
+
+    it.each(['opencode', 'pi'] as const)('%s: looks again when its reader answers nothing once, and is not given up for it', async (engine) => {
+      vi.useFakeTimers()
+      let reads = 0
+      const r = rig(engine, { readScreen: async () => ++reads === 1 ? null : { ...uncapturedScreen(), messageHold: null } })
+      r.send('look at the logs')
+      await vi.advanceTimersByTimeAsync(7_000)
+      expect(r.onError).not.toHaveBeenCalled()
+      expect(r.enters()).toBe(1)
+      r.controller.forget('s1')
+    })
+  })
+
+  it.each(['claude', 'codex', 'agy', 'commandcode'] as const)('%s: a write behind an answer types nothing while a Stop\'s key goes in', async (engine) => {
+    vi.useFakeTimers()
+    const checked = deferred<boolean>(), key = deferred<boolean>()
+    let checks = 0, pressing = false, typedUnderKey = 0
+    const r = rig(engine, {
+      validateRuntime: async () => ++checks === 2 ? checked.promise : true,
+      inject: vi.fn(async () => { if (pressing) typedUnderKey++; return true }),
+      sendKey: vi.fn(async (_target: string, k: string) => { if (k === 'C-c' || k === 'Escape') { pressing = true; const done = await key.promise; pressing = false; return done } return true }),
+    })
+    r.controller.setTurnOpen('s1', true)
+    r.send('first')
+    r.send('second')
+    await vi.advanceTimersByTimeAsync(1)
+    const release = r.answer()
+    checked.resolve(true)
+    await vi.advanceTimersByTimeAsync(1)
+    void r.controller.cancel('s1')
+    await vi.advanceTimersByTimeAsync(200)
+    release?.()
+    await vi.advanceTimersByTimeAsync(5)
+    expect(typedUnderKey).toBe(0)
+    key.resolve(true)
+    await vi.advanceTimersByTimeAsync(5_000)
+    r.controller.forget('s1')
+  })
+
   it('keeps the answer out while the check reads the screen, and presses its Enter on what it read', async () => {
     vi.useFakeTimers()
     const read = deferred<string>()

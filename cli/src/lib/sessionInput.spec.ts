@@ -2729,7 +2729,8 @@ describe('SessionInputController', () => {
 
   it('requires fresh draft evidence before retrying an ambiguously completed Enter', async () => {
     vi.useFakeTimers()
-    const captures = [codexComposer('hello'), null]
+    // Read after the paste and again right before its Enter, then nothing.
+    const captures = [codexComposer('hello'), codexComposer('hello'), null]
     const sendKey = vi.fn(async (_target: string, _key: string): Promise<TerminalActionResult> => ({
       state: 'unknown', dispatch: 'possibly_executed', reason: 'Enter response was lost',
     }))
@@ -2777,7 +2778,8 @@ describe('SessionInputController', () => {
 
   it('requires fresh Cursor draft evidence after an ambiguously completed Enter', async () => {
     vi.useFakeTimers()
-    const captures = ['→ hello\nAuto', null]
+    // Read after the paste and again right before its Enter, then nothing.
+    const captures = ['→ hello\nAuto', '→ hello\nAuto', null]
     const sendKey = vi.fn(async (_target: string, _key: string): Promise<TerminalActionResult> => ({
       state: 'unknown', dispatch: 'possibly_executed', reason: 'key response was lost',
     }))
