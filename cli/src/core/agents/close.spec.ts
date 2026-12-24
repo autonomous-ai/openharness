@@ -345,6 +345,43 @@ describe('closing agents no window shows', () => {
         expect(await ask({ mode: 'idle', background: 'refuse' })).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'working' })
         expect(deps.stopAgent).not.toHaveBeenCalled()
       })
+
+      it('its turn closed, a daemon command in its tray: the count, waiting on nothing', async () => {
+        const { deps, ask } = await waiting({ sessionTurnState: vi.fn(() => false), waits: vi.fn(() => false) })
+        expect(await ask()).toEqual({ activity: 'working', background: { count: 1 } })
+        expect(deps.backgroundCommands).not.toHaveBeenCalled()
+      })
+
+      it('nobody knows its turn: no field', async () => {
+        const unknown = { sessionTurnState: vi.fn(() => undefined), waits: vi.fn(() => false) }
+        expect(await (await waiting(unknown)).ask()).toEqual({ activity: 'working' })
+        expect(await (await inspecting('codex', ONE_LEFT, unknown)).ask()).toEqual({ activity: 'unknown' })
+      })
+    })
+
+    it('idle with a draft in its box: the count stays', async () => {
+      const draft = ONE_LEFT.replace('\x1b[2mAsk Codex to do anything\x1b[0m', 'fix the login bug')
+      expect(draft).not.toBe(ONE_LEFT)
+      expect(await (await inspecting('codex', draft)).ask()).toEqual({ activity: 'draft', background: { count: 1 } })
+    })
+
+    it('its turn closed, on a screen it does not know: no field', async () => {
+      expect(await (await inspecting('codex', 'no box here')).ask()).toEqual({ activity: 'unknown' })
+    })
+
+    it('its turn closed, and it asks the person: no field', async () => {
+      expect(await (await inspecting('codex', ONE_LEFT, { openQuestions: { has: vi.fn(() => true) } })).ask()).toEqual({ activity: 'needs_input' })
+    })
+
+    // The core knows no turn after its restart, so the screen alone says that one is at work.
+    it.each<[string, RegisteredSession['engine'], string]>([
+      ['agy, its footer at `esc to cancel`', 'agy', capture('agy', 'idle-background-1.6.3-110x32').replace('? for shortcuts', 'esc to cancel')],
+      ['agy, a helper at work', 'agy', capture('agy', 'idle-subagent-1.6.3-110x30')],
+      ['codex, its working line', 'codex', capture('codex', 'stop-working-command-0.180.0-80x24')],
+      ['claude, its spinner', 'claude', `✻ Pondering… (12s · esc to interrupt)\n\n${CLAUDE_BOX} · 1 shell`],
+    ])('after a restart, a screen at work with a command row: no field (%s)', async (_name, engine, screen) => {
+      const { ask } = await inspecting(engine, screen, { backgroundCommands: vi.fn(async () => 1) })
+      expect(await ask()).toEqual({ activity: 'working' })
     })
   })
 
