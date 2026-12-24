@@ -649,7 +649,10 @@ class _TurnStatusState extends State<_TurnStatus> {
     if (line == null) return const SizedBox(height: AppSpace.s);
     return Padding(
       padding: const EdgeInsets.only(top: AppSpace.m),
-      child: Text(line, style: AppType.caption(color: AppPalette.textFaint)),
+      child: Text(
+        line,
+        style: AppType.caption(color: AppPalette.textSecondary),
+      ),
     );
   }
 }
