@@ -13,7 +13,7 @@ import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { MoveGate } from './hostMove/gate.js'
 import { messageStillWaitsText } from './messageHolds.js'
 import type { RegisteredSession } from './registry.js'
-import { ANSWER_WITHIN_MS, BOX_NOT_EMPTY, LEFT_IN_BOX, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, TYPED_MID_TURN, type LeftEnd, type SessionInputDeps } from './sessionInput.js'
+import { ANSWER_WITHIN_MS, BOX_NOT_EMPTY, LEFT_IN_BOX, NOT_CONFIRMED, OPENCLAW_NOT_READY, SessionInputController, STOPPED_FIRST, TYPED_MID_TURN, type LeftEnd, type SessionInputDeps } from './sessionInput.js'
 import { TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalActionRejected, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
 
 type Paste = boolean | TerminalActionResult
@@ -272,6 +272,24 @@ describe('a teammate\'s message over a restart, with its real mailbox', () => {
     await t.old.controller.answerWaiting()
     expect(await t.restarted()).toEqual([])
     expect(t.delivery).toMatchObject({ state: 'failed', reason: deliveryLine('ENTER_WITHHELD') })
+  })
+
+  it.each([
+    ['not typed yet', terminalActionNotStarted(STOPPED_FIRST), [], ['from a teammate']],
+    ['typed, and sent', ok, ['from a teammate'], []],
+    ['typed, its Enter held back', withheld, ['from a teammate'], []],
+  ] as const)('stopped by the person as Harness stops, %s: typed once', async (_how, result, before, then) => {
+    let paste!: ReturnType<typeof pasting>
+    const t = posted((old) => { paste = pasting(old) })
+    await pass(0)
+    t.old.controller.cancel('a1')
+    await pass(0)
+    const answered = t.old.controller.answerWaiting()
+    paste.end(result)
+    await answered
+    await pass(60_000)
+    expect(t.old.typed).toEqual(before)
+    expect(await t.restarted()).toEqual(then)
   })
 
   it.each([
@@ -619,6 +637,104 @@ describe('what is being pasted when Harness stops', () => {
     await answered
     expect(t.ends()).toEqual([{ deliveryId: 'dial:1', state: 'rejected', reason: 'restarting' }])
     await after(t)
+  })
+})
+
+/** What a Stop found not typed is over with it, whatever comes next: its sender hears of the Stop, not of the restart (#6050). */
+describe('a Stop of the person\'s before Harness stops', () => {
+  const STOPPED = 'Not sent: you pressed Stop while it waited.'
+  const refusing = (t: Rig) => { t.paste.mockImplementation(async () => terminalActionNotStarted(TERMINAL_LEASE_REFUSED)) }
+  /** Where the Stop finds the message, typed nowhere. */
+  const places: Array<[string, () => Partial<SessionInputDeps>, (t: Rig) => void]> = [
+    ['behind another write', none, (t) => { t.paste.mockImplementation(() => never()); t.controller.submit('a1', 'the write ahead of it', 'team:9') }],
+    ['for the pane\'s lease', none, refusing],
+    ['for its engine to be checked', () => ({ validateRuntime: () => new Promise((valid) => setTimeout(valid, 5_000, true)) }), () => {}],
+    ['for its engine\'s reader', () => ({ engineStarting: () => never<boolean>() }), () => {}],
+  ]
+
+  it.each(places)('a message waiting %s: told once, that it was stopped', async (_how, over, before) => {
+    const t = setup('claude', over()), app = appMessage()
+    before(t)
+    t.controller.submit('a1', 'waiting', undefined, app.receipt)
+    await pass(0)
+    t.controller.cancel('a1')
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    expect(app).toMatchObject({ told: [['refused', STOPPED]], counted: ['cancelled'] })
+    expect(t.errors.filter((words) => words !== 'Stop did not reach this agent.')).toEqual([STOPPED])
+    t.errors.length = 0
+    await pass(10 * 60_000)
+    expect([app.told.length, t.typed, t.errors.filter((words) => words !== 'Stop did not reach this agent.')]).toEqual([1, [], []])
+  })
+
+  it.each(places)('the dial\'s words waiting %s: one end, and never typed', async (_how, over, before) => {
+    const t = setup('claude', over())
+    before(t)
+    t.controller.submit('a1', 'waiting', 'dial:1')
+    await pass(0)
+    t.controller.cancel('a1')
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    await pass(ANSWER_WITHIN_MS)
+    await answered
+    await pass(10 * 60_000)
+    expect(t.ends().filter((event) => (event as { deliveryId: string }).deliveryId === 'dial:1')).toHaveLength(1)
+    expect(t.typed).toEqual([])
+  })
+
+  it.each([
+    ['its paste refused for the Stop', terminalActionNotStarted(STOPPED_FIRST), ['refused', STOPPED], [STOPPED]],
+    ['typed and sent', ok, ['cancelled'], []],
+    ['typed, its Enter held back', withheld, ['cancelled'], []],
+  ] as const)('a message being pasted, then %s: told once, as with no restart', async (_how, result, told, errors) => {
+    const t = setup('claude'), paste = pasting(t), app = appMessage()
+    t.controller.submit('a1', 'go on', undefined, app.receipt)
+    await pass(0)
+    t.controller.cancel('a1')
+    await pass(0)
+    const answered = t.controller.answerWaiting()
+    paste.end(result)
+    await answered
+    await pass(60_000)
+    expect(app).toMatchObject({ told: [told], counted: ['cancelled'] })
+    expect(t.errors).toEqual(errors)
+  })
+
+  // Its words are in the engine's queue, which the key puts back in the box: that comes after the daemon that knew of them.
+  it('its key on its way: a teammate\'s words it may put back are kept as left in the box, the one typed last too', async () => {
+    const t = setup('claude')
+    t.controller.setTurnOpen('a1', true)
+    t.controller.submit('a1', 'from a teammate', 'team:1')
+    await pass(0)
+    const paste = pasting(t)
+    t.controller.submit('a1', 'and another', 'team:2')
+    await pass(0)
+    t.sendKey.mockImplementation(() => never())
+    t.controller.cancel('a1')
+    await pass(0)
+    t.leftCalls.length = 0
+    const answered = t.controller.answerWaiting()
+    paste.end(ok)
+    await answered
+    expect(t.leftCalls).toEqual(['back a1 from a teammate', 'keep a1 and another'])
+  })
+
+  it.each([
+    ['reading its screen for a turn to stop', 'codex', (up: () => boolean) => ({
+      capture: async () => 'a screen', readScreen: (async () => ({ busy: up(), waiting: false, messageHold: null, pane: { draft: false } })) as never }), 100],
+    ['its engine being checked', 'claude', () => ({ validateRuntime: () => new Promise<boolean>((valid) => setTimeout(valid, 5_000, true)) }), 0],
+  ] as const)('%s as Harness stops: no key goes in after the answer, and the person is told once', async (_how, engine, over, before) => {
+    let busy = false
+    const t = setup(engine, over(() => busy))
+    t.controller.setTurnOpen('a1', true)
+    t.controller.cancel('a1')
+    await pass(before)
+    await t.controller.answerWaiting()
+    busy = true
+    await pass(60_000)
+    expect([t.keys, t.errors]).toEqual([[], ['Stop did not reach this agent.']])
   })
 })
 

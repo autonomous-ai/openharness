@@ -40,8 +40,7 @@ interface Left {
   /** Nobody waits for it any more: given up after its Enter ([LeftInBox.keep]). Not so of words put [back]: the same text sent
    *  again is another message. */
   givenUp: boolean
-  /** A turn began with these words: they left the box, which only matters while it cannot be read ([LeftInBox.unread]), or
-   *  for words a Stop put back there. */
+  /** A turn began with these words: they left the box, which only matters while it cannot be read ([LeftInBox.unread]). */
   taken?: boolean
   /** A teammate's words that a Stop left there ([LeftInBox.back]). */
   back: boolean
@@ -113,10 +112,10 @@ export class LeftInBox {
    *  of a person's kept there stay the ones kept. [unsent]: the one typed last, its Enter never in, which gives way to [texts], or to
    *  none, where the box let it go ([holds]). */
   back(session: RegisteredSession, texts: readonly string[], unsent = texts.at(-1)): void {
-    const entry = this.left.get(session.agentId)
+    const entry = this.entry(session.agentId)
     if (entry && !entry.back && entry.text !== unsent) return
     if (texts.length) this.typed(session, texts.join('\n'), { entered: true, back: true })
-    else this.left.delete(session.agentId)
+    else if (entry) this.ended(session.agentId, entry, { end: 'gone' }, 'gone')
   }
 
   /** Which of [texts] [agentId]'s box holds, the last of them typed there and not entered: that one alone, all of them joined, or none.
@@ -151,7 +150,8 @@ export class LeftInBox {
   }
 
   /** A turn began with [prompt]: when that is the text left in [agentId]'s box, as it is or inside the engine's own envelope,
-   *  it was taken. Another's says nothing: it may have been queued before. */
+   *  it was taken. Another's says nothing: it may have been queued before. Words put [back] are over with that, unread: an engine
+   *  that runs its queue itself has them in a turn, whose own Stop may put them in the box again, the person's by then. */
   async turnStarted(agentId: string, prompt: string): Promise<void> {
     const entry = this.left.get(agentId)
     if (!entry || entry.text === null) return
@@ -161,7 +161,8 @@ export class LeftInBox {
       const span = await this.deps.submission.echo(entry.session, prompt).catch(() => null)
       if (!span || !is(prompt.slice(span.start, span.end))) return
     }
-    entry.taken = true
+    if (entry.back) this.ended(agentId, entry, { end: 'gone' }, 'its turn began')
+    else entry.taken = true
   }
 
   stopped(agentId: string): boolean { return this.left.get(agentId)?.stopped === true }
@@ -221,8 +222,6 @@ export class LeftInBox {
     }
     // Typed before its first conversation: known by that one from now on ([unread]).
     if (!entry.session.sessionId) entry.session = structuredClone(now)
-    // An engine that runs its queue itself has these words in a turn, whose own Stop may put them in the box again: the person's.
-    if (entry.back && entry.taken) return this.ended(agentId, entry, { end: 'gone' }, 'its turn began')
     if (entry.back && entry.session.sessionId !== now.sessionId) return this.ended(agentId, entry, { end: 'gone' }, 'another conversation')
     // Asked before the box is read: one captured before the words were drawn says nothing, however late its answer comes.
     const undrawn = !entry.entered && !entry.drawn && (entry.text === null || entry.session.sessionId !== now.sessionId)
