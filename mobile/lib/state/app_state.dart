@@ -12659,6 +12659,13 @@ class AppNotifier extends ChangeNotifier {
           );
         }
         return;
+      // Idle is said of a turn that is over, never of one that waits on the person, which reads as unknown
+      // (cli/src/lib/turnActivity.ts). The lists go by the heartbeats alone.
+      case 'agent_activity':
+        if (payload case {'activity': {'state': 'idle'}}) {
+          _ingestPreview(machine, event, type, payload);
+        }
+        return;
       // ⚠️ Everything else changed nothing here, so it must not redraw. The machine streams every
       // agent's live chat — `text_delta`, `tool_start`, … — down this socket, several per second
       // per agent, and each one used to rebuild every screen listening to this notifier.

@@ -102,7 +102,7 @@ class ChatConversation extends ChangeNotifier {
   /// The agent is at work: "Working…", the typing dots and Stop all go by it.
   bool get working => isWorking?.call(_heardWorking) ?? _heardWorking;
 
-  /// A turn heard begin has not been heard to end, with the computer in hearing since.
+  /// A turn heard begin has not been heard to end, with the conversation in hearing since.
   bool _heardWorking = false;
 
   /// [working] as it was last told, or as the chat opened.
@@ -279,9 +279,16 @@ class ChatConversation extends ChangeNotifier {
   }
 
   /// One live event from the machine (`turn_started`, `user_message`, `text_delta`, `tool_start`,
-  /// `tool_end`, `turn_ended`).
+  /// `tool_end`, `turn_ended`), or that it is idle (`agent_activity`).
   void ingest(String type, Map<String, dynamic> payload) {
     if (_disposed) return;
+    if (type == 'agent_activity') {
+      // Cancelled through Harness, a turn ends with this word alone (cli/src/core/turns/cancel.ts). Its time is kept for
+      // a `turn_ended` that comes right after it.
+      _heardWorking = false;
+      workingChanged();
+      return;
+    }
     // Now, whatever the page being read brings: the turn's state is not in the transcript.
     _turnState(type, payload);
     if (_held case final held?) {
@@ -317,7 +324,7 @@ class ChatConversation extends ChangeNotifier {
     _changed();
   }
 
-  /// The computer was out of hearing: the turn under way may have ended, and another begun, unheard.
+  /// The conversation was out of hearing: the turn under way may have ended, and another begun, unheard.
   void outOfHearing() {
     _heardWorking = false;
     workingSince = null;
@@ -569,6 +576,8 @@ class ChatConversations {
       final parts = entry.key.split('\u0000');
       if (parts[0] != machineId || parts[1] != agentId) continue;
       if (sessionId != null && parts[2] != sessionId && parts[2] != '') {
+        // The agent is in another conversation now: how a turn ends in this one is not told.
+        entry.value.outOfHearing();
         continue;
       }
       entry.value.ingest(type, payload);
