@@ -5,7 +5,7 @@
  * first (`legacyWrite`), so a person answering on a device and the core never interleave in one pane. The keys
  * a client presses (`agent_keys`, `createKeyRequest`) take the pane alone under that lock (`exclusiveWrite`), but
  * never the controller's queue: a message held there with its Enter unpressed is what they are often sent to press.
- * A person's message to a plain Terminal (`createTerminalMessage`) takes the pane the same way, past that queue too.
+ * A person's message to a plain Terminal (`createTerminalMessages`) takes the pane the same way, past that queue too.
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 5: docs/design/2026-10-03-harnessd.md);
  * what it reaches in the registry, the terminal, the deliveries and device features and the clients is passed
@@ -22,7 +22,7 @@ import { ENGINES, isTerminalEngine, type AgentEngine } from '../engines/types.js
 import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
-import { behindLeft, BOX_NOT_EMPTY, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps } from '../lib/sessionInput.js'
 import { isMessageHold, messageHoldText, messageWithheldText, passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -354,7 +354,8 @@ export function sessionInputDeps(
       const going = left.going(id)
       return deviceInput().legacyWrite(id, () => writeMessage(id, text, delivery ? holdDelivery : openclawHold, going))
     },
-    injectCommand: (id, line) => deviceInput().legacyWrite(id, () => writeMessage(id, line, commandHold)),
+    injectCommand: (id, line, allowed) => deviceInput().legacyWrite(id, () => writeMessage(id, line,
+      (session, screen, capture) => allowed?.() === false ? STOPPED_FIRST : commandHold(session, screen, capture))),
     // An Agent Messages turn waits for a ready composer, and for its mailbox to still want it written.
     injectTeam: (id, text, deliveryId) => {
       const going = left.going(id)
@@ -489,7 +490,7 @@ export function createInput(deps: InputDeps) {
     }
     return true
   }
-  const terminalMessage = createTerminalMessage(deps, { take: (id, receipt) => input.take(id, receipt), error: inputDeps.onError,
+  const terminalMessages = createTerminalMessages(deps, { take: (id, receipt) => input.take(id, receipt), error: inputDeps.onError,
     alone: (id, until, write) => deviceInput.exclusiveWrite(id, until, write) })
   /** [seen]: the engine a person's `message` frame says its sender saw there. No other words are typed into a plain Terminal. */
   const submitAgent = (id: string, content: string, deliveryId?: string, receipt?: MessageReceipt, seen?: AgentEngine): void => {
@@ -507,7 +508,7 @@ export function createInput(deps: InputDeps) {
     }
     if (log) console.log(`[msg] ${sid(sessionId)} recv · engine=${engine} · bytes=${Buffer.byteLength(adapted, 'utf8')}`)
     const target = record?.agentId ?? sessionId
-    if (seen && isTerminalEngine(engine)) terminalMessage(target, adapted, seen, receipt)
+    if (seen && isTerminalEngine(engine)) terminalMessages.send(target, adapted, seen, receipt)
     else input.submit(target, adapted, deliveryId, receipt)
   }
   /** Tells the apps what became of the message [messageId] sent to [target], where `onError` tells them why it did not go. */
@@ -518,7 +519,10 @@ export function createInput(deps: InputDeps) {
     }
   }
   const messageRequest = createMessageRequest((id, content, receipt, seen) => submitAgent(id, content, undefined, receipt, seen), deps.typed, told)
-  return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest, told }
+  /** What the daemon does first as it stops or restarts for an update: every message that waits is answered, an agent's and a
+   *  Terminal's, and none is typed after (#6058). */
+  const answerWaiting = async (): Promise<void> => { await Promise.all([input.answerWaiting(), terminalMessages.answerWaiting()]) }
+  return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest, told, answerWaiting }
 }
 
 /** What an app is told of its message (#6057): `refused`, nothing of it was typed; `in_prompt`, typed, and still in the agent's
@@ -576,6 +580,9 @@ export function createCloudMessage({ owns, deliver, take, told }: {
   }
 }
 
+/** One not answered yet. [writing]: the pane is its own, and it is being typed. [end] answers it, once. */
+interface TerminalMessage { writing?: true; done?: Promise<void>; end(outcome: MessageOutcome, words?: string): void }
+
 /**
  * A person's message to a plain Terminal: typed as a paste by hand is, then one Enter, and nothing after it (#6067). No engine
  * there says it took a message, so the controller, which presses Enter again for one it sees nothing take, answered a running
@@ -583,20 +590,24 @@ export function createCloudMessage({ owns, deliver, take, told }: {
  *
  * It has the pane alone, in its place from the moment it comes, so one sent right behind it is typed after it, and it waits as
  * long as a client's keys do ([KEYS_WAIT_MS]), or for the pane its Terminal ends on while that changes host.
+ *
+ * As the daemon stops, each not answered yet is answered once, as an agent's is (lib/sessionInput.ts `answerWaiting`).
  */
-function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
+function createTerminalMessages(deps: InputDeps, { take, alone, error }: {
   take: SessionInputController['take']
   alone: KeyRequestDeps['alone']
   error(agentId: string, words: string): void
 }) {
   const line = paneLine()
+  const waiting = new Set<TerminalMessage>()
+  let stopping = false, answered = false
   const write = async (agentId: string, text: string): Promise<[MessageOutcome, string?]> => {
     const type = await deps.terminal.terminalShell(agentId)
     const result = typeof type === 'string' ? terminalActionNotStarted(type) : await messageWriter({ ...deps,
       // A shell's screen reads as no dialog when it was not read at all: nothing says the Enter would not answer one.
       readScreen: async (session, capture) => capture === null ? null : deps.readScreen(session, capture),
       terminal: { ...deps.terminal, validateTerminal: async () => true, submitTerminalAction: (_id, words, options) => type(words, options) },
-    })(agentId, text)
+    })(agentId, text, undefined, () => !answered)
     if (result.state === 'succeeded') return ['taken']
     const typed = result.dispatch === 'possibly_executed', engine = deps.resolve(agentId)?.engine
     if (!engine) return [typed ? 'ambiguous' : 'agent_gone', GONE]
@@ -605,19 +616,29 @@ function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
     if (isMessageHold(hold)) return typed ? ['withheld', messageWithheldText(engine, hold)] : ['held', messageHoldText(engine, hold)]
     return typed ? ['ambiguous', NOT_CONFIRMED] : ['paste_failed', NOT_DELIVERED]
   }
-  return (agentId: string, text: string, seen: AgentEngine, receipt?: MessageReceipt): void => {
+  const send = (agentId: string, text: string, seen: AgentEngine, receipt?: MessageReceipt): void => {
     const said = take(agentId, receipt)
     if (said === null) return
     const end = (outcome: MessageOutcome, words?: string): void => {
+      // Once: what still comes of one the stop answered is nobody's.
+      if (!waiting.delete(message)) return
       console.log(`[inject] ${sid(agentId)} to its shell · ${outcome}`)
       said?.(outcome, words)
       if (words) error(agentId, words)
     }
+    const message: TerminalMessage = { end }
+    waiting.add(message)
     // Its row becomes a Terminal's as an agent ends: words meant for it would run in the shell.
     if (!isTerminalEngine(seen)) { end('runtime_gone', agentEnded(seen)); return }
+    if (stopping) { end('held', HOLD_REFUSAL_TEXT.restarting); return }
     if (!line.join(agentId)) { end('queue_full', QUEUE_FULL); return }
-    const deliver = async (): Promise<void> => {
-      const done = await alone(agentId, Date.now() + KEYS_WAIT_MS, () => write(agentId, text))
+    const type = async (): Promise<[MessageOutcome, string?] | null> => {
+      if (!waiting.has(message)) return null
+      message.writing = true
+      return write(agentId, text)
+    }
+    const deliver = (): Promise<void> => message.done = (async () => {
+      const done = await alone(agentId, Date.now() + KEYS_WAIT_MS, type)
         // Thrown on its way, it may have been typed before.
         .catch((thrown: unknown): [MessageOutcome, string] => {
           console.error(`[inject] ${sid(agentId)} to its shell · ${errorKind(thrown)}`)
@@ -625,13 +646,25 @@ function createTerminalMessage(deps: InputDeps, { take, alone, error }: {
         })
       line.leave(agentId)
       end(...done ?? ['paste_failed', NOT_DELIVERED])
-    }
+    })()
     if (!deps.moveGate) { void deliver(); return }
     deps.moveGate.enqueue(agentId, deliver, (why) => {
       line.leave(agentId)
       end(why === 'stopped' ? 'runtime_gone' : 'held', HOLD_REFUSAL_TEXT[why])
     })
   }
+  const answerWaiting = async (): Promise<void> => {
+    stopping = true
+    for (const message of [...waiting]) if (!message.writing) message.end('held', HOLD_REFUSAL_TEXT.restarting)
+    if (!waiting.size) return
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([Promise.all([...waiting].map((message) => message.done)), new Promise((late) => { timer = setTimeout(late, ANSWER_WITHIN_MS) })])
+    clearTimeout(timer)
+    // Still being typed when its answer is due, it goes no further.
+    answered = true
+    for (const message of [...waiting]) message.end('ambiguous', NOT_CONFIRMED)
+  }
+  return { send, answerWaiting }
 }
 
 /**

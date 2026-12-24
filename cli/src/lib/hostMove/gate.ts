@@ -21,7 +21,7 @@ interface Hold {
 }
 
 /** Why held input was not delivered: its agent stays refused until the daemon restarts, no engine runs to read it, or the
- *  daemon stops, or restarts for an update, while it waits (lib/sessionInput.ts `answerWaiting`). */
+ *  daemon stops, or restarts for an update, while it waits (core/input.ts `answerWaiting`). */
 export type HoldRefusal = 'held' | 'stopped' | 'restarting'
 
 /** What the sender of refused input is told. */

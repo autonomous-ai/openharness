@@ -385,8 +385,9 @@ export interface SessionInputDeps {
   /** Host serializes the preflight and paste with other terminal writers. */
   injectTeam?: (terminalTarget: string, content: string, deliveryId: string) => Promise<boolean | TerminalActionResult>
   /** A command of the engine's own and its Enter, typed as `inject` types a message but into an empty box, whether or not
-   *  the pane can send a message yet: the command is what makes it able to ([typeCommand]). */
-  injectCommand?: (terminalTarget: string, line: string) => Promise<boolean | TerminalActionResult>
+   *  the pane can send a message yet: the command is what makes it able to ([typeCommand]). [allowed]: asked last, once the
+   *  pane is this write's and right before the paste. */
+  injectCommand?: (terminalTarget: string, line: string, allowed?: () => boolean) => Promise<boolean | TerminalActionResult>
   /** The app's own Stop of [sessionId], as the person's goes (core/turns/cancel.ts): for a turn that showed after a Stop
    *  pressed nothing ([InputState.lateStop]). Absent: none is pressed. */
   restop?: (sessionId: string) => void
@@ -1306,7 +1307,7 @@ export class SessionInputController {
     const release = this.acquireControl(id)
     if (!release) return 'refused'
     try {
-      const delivery = await injectCommand(session.agentId, line)
+      const delivery = await injectCommand(session.agentId, line, () => !this.stopping)
       if (typeof delivery === 'boolean') return delivery ? 'typed' : 'unsure'
       return delivery.state === 'succeeded' ? 'typed' : delivery.dispatch === 'not_started' ? 'refused' : 'unsure'
     } catch {
@@ -1752,8 +1753,8 @@ export class SessionInputController {
     let seen = after, unsent = false
     if (own(after) && clear(after) && this.deps.injectCommand) {
       const again = await this.stopRead(session, holdEnd - STOP_COMMAND_MS)
-      if (again && own(again) && clear(again)) {
-        const typed = await this.deps.injectCommand(session.agentId, stop.endsBackground).catch(() => false)
+      if (again && own(again) && clear(again) && !this.stopping) {
+        const typed = await this.deps.injectCommand(session.agentId, stop.endsBackground, () => !this.stopping).catch(() => false)
         // Maybe typed: told nothing, as it may have ended them all.
         if (typed === true || (typeof typed !== 'boolean' && typed.dispatch !== 'not_started' && typed.dispatch !== 'rejected')) return
         unsent = typeof typed !== 'boolean' && typed.reason === BOX_NOT_EMPTY

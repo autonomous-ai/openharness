@@ -1121,7 +1121,7 @@ describe('SessionInputController', () => {
       controller.onTurnEnded('s1')
       expect(await controller.typeCommand('s1', command)).toBe('typed')
       expect(inject.mock.calls).toEqual([['h1', 'Say hello']])
-      expect(injectCommand.mock.calls).toEqual([['h1', command]])
+      expect(injectCommand).toHaveBeenCalledExactlyOnceWith('h1', command, expect.any(Function))
       controller.forget('s1')
     })
 
