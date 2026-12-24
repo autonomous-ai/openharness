@@ -171,15 +171,16 @@ class ChatConversation extends ChangeNotifier {
     await (_reads = readNewest());
   }
 
-  /// Reads the newest page of a loaded chat once more, after any read under way. Failed, the chat stays as it was.
+  /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
+  /// reading further up: the older pages stay where the page joins onto them, and all of the chat does when it fails.
   Future<void> readAgain() => _reads = _reads.then((_) async {
-    if (load == ChatLoad.loaded) await readNewest(keepOnFailure: true);
+    if (load == ChatLoad.loaded) await readNewest(again: true);
   });
 
   /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
   /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
   /// and knows only the cursors it handed out. A row that is the same message stays the row it was ([_keepRows]).
-  Future<void> readNewest({bool keepOnFailure = false}) async {
+  Future<void> readNewest({bool again = false}) async {
     final generation = ++_generation;
     // A page before an older cursor lands nowhere: this one brings its own.
     loadingOlder = false;
@@ -199,8 +200,13 @@ class ChatConversation extends ChangeNotifier {
       _keepRows(before);
       // Its turn's end was heard live only: the page does not say it.
       if (over && identical(items.lastOrNull, newest)) _endTools();
-      hasMore = page.hasMore;
-      _oldestCursor = page.oldestCursor;
+      final joins = again ? _joinsAt(before) : 0;
+      if (joins > 0) {
+        items.insertAll(0, before.take(joins));
+      } else {
+        hasMore = page.hasMore;
+        _oldestCursor = page.oldestCursor;
+      }
       load = ChatLoad.loaded;
       final held = _held ?? const [];
       _held = null;
@@ -219,7 +225,7 @@ class ChatConversation extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       final held = _held ?? const [];
       _held = null;
-      if (keepOnFailure) {
+      if (again) {
         for (final (type, payload) in held) {
           _apply(type, payload, live: true);
         }
@@ -277,6 +283,19 @@ class ChatConversation extends ChangeNotifier {
         ..toolError = items[i].toolError
         ..toolOver = items[i].toolOver;
     }
+  }
+
+  /// How many rows of [before] stand over the page just read, whose rows went through [_keepRows]: 0 when it does not
+  /// join onto them. Its first two rows have to follow each other there: one alone may be the same words said anew,
+  /// after messages this chat did not hear.
+  int _joinsAt(List<ChatItem> before) {
+    if (items.length < 2) return 0;
+    final at = before.indexWhere((row) => identical(row, items.first));
+    return at >= 0 &&
+            at + 1 < before.length &&
+            identical(before[at + 1], items[1])
+        ? at
+        : 0;
   }
 
   /// Reads the page before the oldest one held, for a reader scrolled to the top.
