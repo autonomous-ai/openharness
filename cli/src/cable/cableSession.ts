@@ -4358,7 +4358,10 @@ export class CableSession {
     const heard = this.ringsHeard
     this.ringsHeard = []
     if (greets || this.greetedMac === null) return
-    for (const id of heard) this.host.rang?.rang(this.greetedMac, id)
+    // Only a request still open: the file was told of a close (or of a new id in its place) at once, and an entry written
+    // after it would outlive its request.
+    const open = new Set(this.questionInbox.open().map(({ id }) => id))
+    for (const id of heard) if (open.has(id)) this.host.rang?.rang(this.greetedMac, id)
   }
 
   /** Whether a question is a Needs you row of this dial, in place of its frame and its drawer row: a card or a wait, on one
