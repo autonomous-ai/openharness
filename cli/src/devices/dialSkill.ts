@@ -231,13 +231,16 @@ export function skillsFolderOf(home: string, make: boolean, uid = ownUid(), wind
   return ownDirectory(real, uid, windowsRoots) === 'ok' ? real : null
 }
 
+/** Harness's file under the other engine's [name] stayed: the error's [code] (EACCES, EBUSY...), never a path. */
+export type DropFailed = (name: string, code: string) => void
+
 /** [engine]'s text into [skills], under its name: an older text of Harness's there is written over, and Harness's file
  *  under the other engine's name taken out (dropOther). */
-export function writeSkill(skills: string, engine: DialEngine): 'written' | 'same' | 'theirs' | 'failed' {
+export function writeSkill(skills: string, engine: DialEngine, dropFailed: DropFailed = () => {}): 'written' | 'same' | 'theirs' | 'failed' {
   const now = held(skills, engine)
   if (now === 'theirs') return now
   if (now === 'same') {
-    dropOther(skills, engine)
+    dropOther(skills, engine, dropFailed)
     return now
   }
   const folder = join(skills, DIAL_SKILL_NAMES[engine])
@@ -250,7 +253,7 @@ export function writeSkill(skills: string, engine: DialEngine): 'written' | 'sam
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return 'failed'
   }
   if (put(folder, engine)) {
-    dropOther(skills, engine)
+    dropOther(skills, engine, dropFailed)
     return 'written'
   }
   // Left empty, the folder this call made would be nobody's.
@@ -260,16 +263,16 @@ export function writeSkill(skills: string, engine: DialEngine): 'written' | 'sam
 
 /** A recorded home: Harness's own file with other bytes than [engine]'s text is written again, and one under the other
  *  engine's name moves to this one's; with neither, the person removed it. */
-export function refreshSkill(skills: string, engine: DialEngine): 'updated' | 'same' | 'gone' | 'theirs' | 'failed' {
+export function refreshSkill(skills: string, engine: DialEngine, dropFailed: DropFailed = () => {}): 'updated' | 'same' | 'gone' | 'theirs' | 'failed' {
   const now = held(skills, engine)
   if (now === 'none') {
     if (!ownUnder(skills, OTHER[engine])) return 'gone'
-    const result = writeSkill(skills, engine)
+    const result = writeSkill(skills, engine, dropFailed)
     return result === 'written' ? 'updated' : result
   }
   if (now === 'theirs') return now
   if (now === 'ours' && !put(join(skills, DIAL_SKILL_NAMES[engine]), engine)) return 'failed'
-  dropOther(skills, engine)
+  dropOther(skills, engine, dropFailed)
   return now === 'same' ? 'same' : 'updated'
 }
 
@@ -277,10 +280,11 @@ export function refreshSkill(skills: string, engine: DialEngine): 'updated' | 's
  * One Harness skill in a skills folder, as when both engines' texts were named dial, so an engine never lists two:
  * Harness's file under the other engine's name goes once [engine]'s is in. That is Codex's text of a release before
  * #6075, named dial, or the other engine's in a folder whose text changed hands (cable/dialHomeSetup.ts textOf). The
- * person's stays. Not removed now, it goes at the next write or refresh.
+ * person's stays. Not removed now, it goes at the next write or refresh, and [dropFailed] hears why.
  */
-function dropOther(skills: string, engine: DialEngine): void {
-  if (ownUnder(skills, OTHER[engine])) takeSkill(skills, OTHER[engine])
+function dropOther(skills: string, engine: DialEngine, dropFailed: DropFailed): void {
+  const other = OTHER[engine]
+  if (ownUnder(skills, other)) takeSkill(skills, other, (code) => dropFailed(DIAL_SKILL_NAMES[other], code))
 }
 
 /** [engine]'s text into [folder] through a temp file, on disk before it is renamed into place: an engine, or a crash,
@@ -320,13 +324,17 @@ export function removeWrittenSkill(skills: string, engine: DialEngine): 'removed
   return now === 'same' ? takeSkill(skills, engine) : now
 }
 
-function takeSkill(skills: string, engine: DialEngine): 'removed' | 'none' | 'failed' {
+function takeSkill(skills: string, engine: DialEngine, failed: (code: string) => void = () => {}): 'removed' | 'none' | 'failed' {
   const folder = join(skills, DIAL_SKILL_NAMES[engine])
   try {
     unlinkSync(join(folder, 'SKILL.md'))
   } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
     // Another remover took it first: the command and the devices service both remove once `disable` marks the removal.
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'none' : 'failed'
+    if (code === 'ENOENT') return 'none'
+    // The code alone: the error's message holds the path.
+    failed(code ?? 'unknown')
+    return 'failed'
   }
   // `skills` is the person's agent folder and stays.
   removeEmpty(folder)
