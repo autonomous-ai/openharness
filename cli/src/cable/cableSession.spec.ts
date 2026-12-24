@@ -17875,6 +17875,32 @@ describe('a request kept as told goes back with no ring (#6157)', () => {
     } finally { await session.stop() }
   })
 
+  // The dial forgets a row as it goes, and one that came back with a take would open by itself over what is on its
+  // screen: a kept row is one the person had, so it comes back as one that left.
+  it('a Max that rebooted and lost its rows: the kept row comes back neither rung nor opening', async () => {
+    let newAt: number | undefined
+    // Its time fixed at the first read, which is the greeting's: past the greeting, so it would ring and open.
+    const needRows = (): NeedRow[] => [{
+      id: questionRowId('req-1'), agentId: 'h1', engine: 'claude', text: 'Run printf hi?', at: Date.now(), kind: 'pane', act: '',
+      where: 'Harness', takes: true, newAt: newAt ??= performance.now(),
+    }]
+    const { session, port } = await connect(makeHost({ rang: kept(), needRows }))
+    try {
+      await session.question('h1', 'req-1', RANG_ASK)
+      port.say({ ...PRO_TIER, board: 'max', needs: 'v1' })
+      await vi.waitFor(() => expect(port.types()).toContain('needs'))
+      expect(await given(port)).toEqual([expect.objectContaining({ tier: 'list' })])
+      const rows = port.sent.filter((m) => m.t === 'needs')
+        .flatMap((m) => m.items as Array<{ id: string; ring?: true; take?: true }>)
+        .filter(({ id }) => id === questionRowId('req-1'))
+      expect(rows).not.toEqual([])
+      for (const row of rows) {
+        expect(row).not.toHaveProperty('ring')
+        expect(row).not.toHaveProperty('take')
+      }
+    } finally { await session.stop() }
+  })
+
   it('another dial rings for it', async () => {
     const { session, port } = await connect(makeHost({ rang: kept() }))
     try {
