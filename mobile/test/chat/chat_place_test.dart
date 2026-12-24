@@ -228,6 +228,30 @@ void main() {
       await chat.close();
     });
 
+    testWidgets('read again for a message that waited, in an older page', (
+      tester,
+    ) async {
+      final events = chatRows(30);
+      final chat = await openChat(
+        tester,
+        events: events,
+        older: chatRows(60, 'old'),
+      );
+      await chat.conversation.loadOlder();
+      await tester.pump();
+      await chat.up(9000);
+      final was = chat.lines;
+      expect(was.keys, everyElement(startsWith('old')));
+      events.add(chatEvent('user_message', {'content': _first.text}));
+      await chat.conversation.readAgain();
+      await tester.pump();
+      expect(chat.conversation.items.last.text, _first.text);
+      chat.still(was);
+      await frames(tester);
+      chat.still(was);
+      await chat.close();
+    });
+
     testWidgets('the oldest rows let go of as new ones come', (tester) async {
       final chat = await openChat(tester, rows: ChatConversation.maxItems);
       await chat.up(3000);
