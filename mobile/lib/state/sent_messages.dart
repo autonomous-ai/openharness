@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals, mergeSort;
 import 'package:flutter/widgets.dart';
 
+import '../logging/app_log.dart';
 import '../measurement/product_measurement.dart' show newProductReceipt;
 import 'sent_message_words.dart';
+import 'waiting_messages_store.dart';
 
 // Kept in step with the Desktop's (desktop/lib/state/sent_messages.dart), which opens a hidden message box.
-// The phone also keeps what was typed once no box shows it, with its caret: the Desktop does not.
+// The phone also keeps what was typed once no box shows it, with its caret, and what waits: a message `sent` into a
+// running turn is only in the agent's own queue, so here it is done with once its line is in the conversation (#6149).
+// The Desktop, which shows the terminal and that queue in it, is done with it at `sent`.
 
 export 'sent_message_words.dart' show Attached;
 
@@ -41,6 +46,16 @@ ConversationEnd? conversationEnd(
 
 typedef SentLine = ({String text, bool error});
 
+/// A message that waits, as the chat shows it. [says] is false while the line over the box gives its reason.
+typedef WaitingRow = ({String id, String text, bool says});
+
+/// The engine's own marks in a line: around a paste, and for a picture before the words.
+final _marks = RegExp(r'</?pasted_content\b[^>]*>|\[Image #\d+\]');
+
+/// [text] as two of the same are compared: its words, whatever the space between them.
+String _folded(String text) =>
+    text.replaceAll(_marks, ' ').trim().replaceAll(RegExp(r'\s+'), ' ');
+
 /// Where the words [sent] stand in a box that may have been typed on since: they begin it, from [from] on, and the space
 /// after them goes too. Null for a box that begins with anything else, "ship items" for "ship it" too: it is not what
 /// was sent.
@@ -57,7 +72,8 @@ typedef _Key = ({String machineId, String agentId});
 /// What a message was refused for: the question the app heard under this id. With no id, only the turn's end closes it.
 typedef _Question = ({String? id});
 
-/// Where a message is: no ending heard and not found, in the agent's hands or the person's, or in the message box again.
+/// Where a message is: neither read, as far as is known, nor ended; done with, or the person's; or in the message box
+/// again.
 enum _Place { waiting, gone, back }
 
 /// Whether the conversation is to be read for it: no, by the next read, or by the one under way.
@@ -74,7 +90,8 @@ class _Message {
     required this.failed,
     required this.question,
     required this.heard,
-  }) : settled = heard;
+  }) : settled = heard,
+       open = !heard;
 
   final String id, text;
 
@@ -99,8 +116,23 @@ class _Message {
   /// Its ending was heard, or an older computer says none.
   bool heard;
 
+  /// The computer's last word on it: Harness has it still, or the agent's own queue does.
+  bool held = false, sent = false;
+
+  /// Its own line in the conversation may still come, wherever its text is by now.
+  bool open;
+
+  /// When a turn began that may be its own, though the start's words don't tell ([SentMessages.turnStarted]).
+  DateTime? begunAt;
+
   /// It has waited [SentMessages.waitShownAfter].
   bool late = false;
+
+  /// It shows as waiting in the chat, once it does: it was sent while the agent worked, or is [late].
+  bool row = false;
+
+  /// From the phone's disk, and not looked for since: it may have been read, so it doesn't show yet.
+  bool unseen = false;
 
   /// Its text came back: the person has it, or changed or deleted it.
   bool given = false;
@@ -111,26 +143,37 @@ class _Message {
   /// Harness's words: why it waits, why it didn't go, or why that isn't known. Empty: only what was [attached] is said.
   String? words;
 
-  bool get waiting => place == _Place.waiting && !heard;
+  /// Harness has not said yet that it went.
+  bool get waiting => place == _Place.waiting && !heard && !sent && !unseen;
   bool get gone => place == _Place.gone;
-  bool get unanswered => !gone && (!heard || look != _Look.no);
+
+  /// It may be in the agent's own queue: an agent at rest that has not read it never took it.
+  bool get queued => place == _Place.waiting && open && row && !held;
+
+  /// Some leave no line that could end them, so none has a row.
+  bool get command => text.startsWith('/');
+
+  late final folded = _folded(text);
 
   /// Whether [ask], from the conversation, is this message.
   bool isLine(String ask) {
-    String folded(String text) => text.trim().replaceAll(RegExp(r'\s+'), ' ');
-    final sent = folded(text);
-    var said = folded(ask);
+    var said = _folded(ask);
+    if (said.isEmpty) return false;
     if (attached != null) {
-      // What was attached stands before the text: `[Image #1] this row`.
-      final start = RegExp.escape(sent.substring(0, math.min(99, sent.length)));
+      // What was attached stands before the text: `/tmp/notes.md this row`.
+      final start = RegExp.escape(
+        folded.substring(0, math.min(99, folded.length)),
+      );
       final at = said.lastIndexOf(
         RegExp('(?<![\\p{L}\\p{N}_])$start', unicode: true),
       );
       if (at > 0) said = said.substring(at);
     }
-    return ask.length < SentMessages._askKept
-        ? said == sent
-        : sent.startsWith(said);
+    return said == folded ||
+        (ask.length >= SentMessages._askKept && folded.startsWith(said)) ||
+        // Behind a draft in the agent's own box, by the computer's rule for it (`sentBehind`,
+        // cli/src/engines/kit/submission.ts): fewer letters may end another's.
+        (folded.length >= 12 && said.endsWith(' $folded'));
   }
 }
 
@@ -166,12 +209,43 @@ class _Agent {
   Iterable<_Message> get left =>
       errors.where((message) => message.gone && !message.given);
 
-  /// The last one known to have gone: an ask with no time of its own that reads the same is its. And the one before
-  /// it, when it was only left in the agent's prompt.
+  /// The last one known to have gone: an ask with no time of its own that reads the same is its. And the one before it,
+  /// when it was only left in the agent's prompt.
   _Message? last, beforeLeft;
 
   bool reading = false;
   Timer? timer;
+
+  /// The last turn's start: some engines say its words once more, as a line of its own.
+  ({String text, DateTime at})? start;
+
+  /// Counts to the look for what waits, since the agent was last heard to rest: at its turn's end ([ended]), or only seen
+  /// at no work.
+  Timer? count;
+  bool ended = false;
+
+  /// It rested to the end of [count], or its engine is gone, and no work was heard since: what is not in the conversation
+  /// was not taken.
+  bool rests = false;
+
+  /// Those whose own line may still come.
+  Iterable<_Message> get open => messages.where((message) => message.open);
+
+  /// The messages of [among] that [line] is: the earliest it can be, or several sent one after another that it has one
+  /// under the other, as Codex sends what an Esc gave back.
+  List<_Message> linesOf(String line, Iterable<_Message> among) {
+    final open = among.toList(), said = _folded(line);
+    if (open.isEmpty || said.isEmpty) return const [];
+    for (var first = 0; first < open.length; first++) {
+      var words = open[first].folded;
+      for (var last = first; said.startsWith(words);) {
+        if (words == said) return open.sublist(first, last + 1);
+        if (++last == open.length) break;
+        words = '$words ${open[last].folded}';
+      }
+    }
+    return open.where((message) => message.isLine(line)).take(1).toList();
+  }
 
   List<_Message> get back => [
     for (final message in messages)
@@ -204,7 +278,11 @@ class SentMessages extends ChangeNotifier {
   SentMessages({
     required this.answers,
     required this.asking,
+    required this.atWork,
     required this.readEnd,
+    required this.lineRead,
+    required this.paneRests,
+    this.store,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
@@ -214,9 +292,21 @@ class SentMessages extends ChangeNotifier {
   /// Whether the agent has a question open.
   final bool Function(String machineId, String agentId) asking;
 
+  /// Whether the chat shows the agent at work.
+  final bool Function(String machineId, String agentId) atWork;
+
   /// Reads the end of the agent's conversation; null when it can't.
   final Future<ConversationEnd?> Function(String machineId, String agentId)
   readEnd;
+
+  /// Reads the agent's chat again: done when it has what the conversation has, or can't be read.
+  final Future<void> Function(String machineId, String agentId) lineRead;
+
+  /// Asks the computer whether the agent's screen is at rest; null when it can't tell.
+  final Future<bool?> Function(String machineId, String agentId) paneRests;
+
+  /// Where what waits is kept while the app is closed.
+  final WaitingMessagesStore? store;
 
   final DateTime Function() _now;
 
@@ -226,6 +316,14 @@ class SentMessages extends ChangeNotifier {
   static const maxDrafts = 20, maxDraftCharacters = 200000;
   static const waitShownAfter = Duration(seconds: 2);
 
+  /// How long an agent rests before what waits is looked for: after its turn's end, once its screen rests too; and with
+  /// no end heard, or a screen that can't be told.
+  static const restsAfter = Duration(seconds: 30),
+      unseenAfter = Duration(seconds: 60);
+
+  /// A turn's start and the same words said again as its line come together.
+  static const _sameLine = Duration(milliseconds: 500);
+
   /// Longer than the two halves of a double tap or a double press are apart, shorter than it takes to read why.
   static const _samePress = Duration(milliseconds: 500);
 
@@ -234,6 +332,12 @@ class SentMessages extends ChangeNotifier {
 
   final _agents = <_Key, _Agent>{};
   final _boxes = <SentBox>{};
+
+  /// What [store] was last given.
+  List<WaitingMessage> _kept = const [];
+
+  /// How often everything was let go: a [restore] begun before keeps nothing.
+  int _cleared = 0;
 
   /// [text] is being sent: the id it goes under. What the message box has of it leaves the box, until [notSent].
   String begin(
@@ -252,6 +356,8 @@ class SentMessages extends ChangeNotifier {
     if (!sending && (same != null || content == agent.returned)) {
       for (final message in same == null ? back : [same]) {
         _gone(agent, message);
+        // The person has it still: refused after all, it is not back a second time.
+        message.given = true;
       }
     } else if (content == held.trimRight()) {
       _setBox(agent, '');
@@ -268,7 +374,7 @@ class SentMessages extends ChangeNotifier {
     // What came back and goes again, alone or with more, is this message from here on.
     final again = back.where((message) => message.place != _Place.back);
     final failed = again.where(errors.contains).lastOrNull;
-    final first = same?.heard == false ? same : null;
+    final first = same?.heard == false && same?.sent == false ? same : null;
     final now = _now();
     final message = _Message(
       id: first?.id ?? newProductReceipt(),
@@ -282,15 +388,23 @@ class SentMessages extends ChangeNotifier {
       question: failed?.question,
       heard: !answers(machineId),
     );
+    message.row = atWork(machineId, agentId) && _mayWait(agent, message);
     agent.errors.removeWhere((message) => message.place != _Place.back);
     agent.messages
-      ..removeWhere(again.contains)
+      // A first copy that may still be read stays, for its own line to end: not under the same id, which goes once.
+      ..removeWhere(
+        (one) => again.contains(one) && (!one.open || identical(one, first)),
+      )
       ..add(message);
     if (agent.messages.length > maxPerAgent) {
       // One that went before one with a text to lose.
-      final went = agent.messages.indexWhere((message) => message.gone);
+      final went = agent.messages.indexWhere(
+        (message) => message.gone || message.sent,
+      );
       agent.messages.removeAt(math.max(0, went));
     }
+    // The agent has not rested since this one.
+    if (agent.count != null) _count(agent, ended: agent.ended);
     _changed(agent);
     return message.id;
   }
@@ -298,8 +412,12 @@ class SentMessages extends ChangeNotifier {
   /// The frame did not leave.
   void notSent(String id) {
     final (agent, message) = _find(id) ?? (null, null);
-    if (agent == null || message?.place != _Place.waiting) return;
-    if (message!.boxed) _putBack(agent, message);
+    if (agent == null || message?.place != _Place.waiting || message!.sent) {
+      return;
+    }
+    // Under this id nothing ever went: the same words in the conversation are another's.
+    if (message.since == message.at) message.open = false;
+    if (message.boxed) _putBack(agent, message);
     if (message.failed case final words?) {
       _fail(agent, message, words, message.question);
     } else if (!message.boxed || message.heard) {
@@ -315,27 +433,34 @@ class SentMessages extends ChangeNotifier {
         _find(payload['messageId'], machineId) ?? (null, null);
     final said = payload['message'], state = payload['state'];
     if (agent == null || message == null) return;
-    // That it went counts whatever was heard before.
-    if (message.heard && state != 'sent') return;
+    // That it went counts whatever was heard before, and no word after it.
+    if (message.sent || message.heard && state != 'sent') return;
     final words = said is String && said.trim().isNotEmpty ? said : null;
     switch (state) {
       case 'waiting':
-        // Harness has it: nothing to look for, and from here it would go twice. What the person changed is theirs.
-        final theirs = message.given && message.place != _Place.back;
-        _gone(agent, message);
+        // Harness has it: nothing to look for, and from here it would go twice.
+        _waitOn(agent, message);
         message
-          ..place = _Place.waiting
-          ..given = theirs
+          ..open = true
+          ..held = true
           ..words = words;
+      case 'sent' when _onlyQueued(message):
+        _waitOn(agent, message);
+        message
+          ..held = false
+          ..sent = true
+          ..words = null;
       case 'sent' || 'cancelled' || 'in_prompt':
         message.heard = true;
-        _gone(agent, message);
+        _read(agent, message);
         if (state == 'in_prompt') agent.beforeLeft = agent.last;
         agent.last = message;
         if (state != 'sent') agent.messages.remove(message);
         if (state == 'in_prompt') _fail(agent, message, words);
       case 'refused':
-        message.heard = true;
+        message
+          ..heard = true
+          ..open = false;
         final _Question? question = switch (payload['question']) {
           {'id': final String id} when id.isNotEmpty => (id: id),
           final Map said when !said.containsKey('id') => (id: null),
@@ -345,34 +470,121 @@ class SentMessages extends ChangeNotifier {
       case 'unknown':
         message
           ..heard = true
+          ..held = false
           ..words = words;
         if (!message.gone) message.look = _Look.next;
-        unawaited(_read(agent));
+        unawaited(_look(agent));
       default:
         return;
     }
     _changed(agent);
   }
 
-  /// The computer came back at [backAt]: what was sent before and nobody answered for is looked for once. One sent since
-  /// may still wait for a turn to end, with no line yet.
-  void reconnected(String machineId, DateTime backAt) {
+  /// The computer came back at [backAt], and has listed its agents, those [resting] at no work: what was sent before and
+  /// not read, as far as is known, is looked for once. One sent since may still wait for a turn to end, with no line yet.
+  void reconnected(
+    String machineId,
+    DateTime backAt, {
+    Set<String> resting = const {},
+  }) {
     for (final agent in _agents.values.toList()) {
-      if (agent.key.machineId != machineId) continue;
+      final (machineId: machine, :agentId) = agent.key;
+      if (machine != machineId) continue;
+      // What was heard before may be over.
+      if (resting.contains(agentId)) {
+        agent.rests = false;
+        rested(machineId, agentId, ended: false);
+      } else {
+        _works(agent);
+      }
       for (final message in agent.messages) {
-        if (!message.heard && !message.gone && !message.at.isAfter(backAt)) {
+        // The phone may have slept through its wait.
+        if (message.place == _Place.waiting &&
+            !message.heard &&
+            !message.late &&
+            _now().difference(message.at) >= waitShownAfter) {
+          _late(agent, message);
+        }
+        if (message.open &&
+            !message.gone &&
+            (message.row || !message.heard && !message.sent) &&
+            !message.at.isAfter(backAt)) {
           message.look = _Look.next;
         }
       }
-      unawaited(_read(agent));
+      unawaited(_look(agent));
     }
   }
 
-  void turnStarted(String machineId, String agentId) {
+  /// A turn begins with [text], live: never one said again.
+  void turnStarted(String machineId, String agentId, String text) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
-    if (agent == null || agent.errors.isEmpty) return;
+    if (agent == null) return;
+    _works(agent);
+    agent.start = (text: text, at: _now());
+    final read = agent.linesOf(text, agent.open);
+    // At rest the computer says `sent` right behind the start of a message's own turn, by words it may have joined to a
+    // draft in the agent's box. So this may be the turn of one it has no such word on, unless another that waited is read
+    // by it. Not of one typed into a running turn: that one's `sent` is no more than its place in the agent's queue.
+    if (!read.any((message) => message.place == _Place.waiting)) {
+      for (final message in agent.messages) {
+        if (message.place == _Place.waiting &&
+            (message.held || !message.row) &&
+            (read.isEmpty || message.isLine(text))) {
+          message.begunAt = _now();
+        }
+      }
+    }
+    for (final message in read) {
+      agent.last = message;
+      _read(agent, message);
+    }
     agent.errors.removeWhere((message) => message.place != _Place.back);
     _changed(agent);
+  }
+
+  /// [text], a line of the person's, came into the conversation, live.
+  void lineHeard(String machineId, String agentId, String text) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null) return;
+    final start = agent.start;
+    agent.start = null;
+    if (start != null &&
+        start.text == text &&
+        _now().difference(start.at) < _sameLine) {
+      return;
+    }
+    final read = agent.linesOf(text, agent.open);
+    if (read.isEmpty) return;
+    for (final message in read) {
+      agent.last = message;
+      _read(agent, message);
+    }
+    _changed(agent);
+  }
+
+  /// The agent works on: a heartbeat of its turn.
+  void worked(String machineId, String agentId) {
+    if (_agents[(machineId: machineId, agentId: agentId)] case final agent?) {
+      _works(agent);
+    }
+  }
+
+  /// The agent rests, as far as is heard: its turn [ended], live, or it is only seen at no work. An end counts from now,
+  /// any other word only when nothing counts yet.
+  void rested(String machineId, String agentId, {required bool ended}) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null || !ended && agent.count != null) return;
+    if (agent.open.any((message) => message.place == _Place.waiting)) {
+      _count(agent, ended: ended);
+    }
+  }
+
+  /// The agent's engine ended, or is a new one, which has nothing of what the old one had not read.
+  void engineGone(String machineId, String agentId) {
+    if (_agents[(machineId: machineId, agentId: agentId)] case final agent?) {
+      _lookAtRest(agent);
+    }
   }
 
   /// The person pressed Enter in the agent's terminal: it takes what was left in the prompt, unless it answers a question.
@@ -420,11 +632,12 @@ class SentMessages extends ChangeNotifier {
     for (final message in agent.left) {
       message.look = _Look.next;
     }
-    unawaited(_read(agent));
+    unawaited(_look(agent));
   }
 
   void agentGone(String machineId, String agentId) {
     _forget((machineId: machineId, agentId: agentId));
+    _keep();
     notifyListeners();
   }
 
@@ -434,16 +647,69 @@ class SentMessages extends ChangeNotifier {
         .where((key) => key.machineId == machineId)
         .toList()
         .forEach(_forget);
+    _keep();
     notifyListeners();
   }
 
   /// Signed out.
   void clear() {
+    _cleared++;
     _agents.keys.toList().forEach(_forget);
+    _kept = const [];
+    unawaited(store?.clear());
     notifyListeners();
   }
 
-  SentLine? line(String machineId, String agentId) {
+  /// Once this account is signed in, and before its agents are first listed: what waited as the app closed. It shows once
+  /// it was looked for ([reconnected]).
+  Future<void> restore() async {
+    final cleared = _cleared, kept = await store?.read();
+    if (kept == null || kept.isEmpty || cleared != _cleared) return;
+    _kept = kept;
+    for (final one in kept.reversed) {
+      _agent((machineId: one.machineId, agentId: one.agentId)).messages.insert(
+        0,
+        _Message(
+            id: one.id,
+            text: one.text,
+            since: one.at,
+            at: one.at,
+            boxed: false,
+            attached: one.attached,
+            failed: null,
+            question: null,
+            heard: false,
+          )
+          ..held = one.held
+          ..sent = one.sent
+          ..late = true
+          ..row = true
+          ..unseen = true,
+      );
+    }
+    appLog.info('sent', '${kept.length} waiting from before');
+    _keep();
+  }
+
+  /// The messages that wait, in the order they were sent.
+  List<WaitingRow> rows(String machineId, String agentId) {
+    final agent = _agents[(machineId: machineId, agentId: agentId)];
+    if (agent == null) return const [];
+    final said = line(machineId, agentId, inChat: true);
+    final reason = said == null || said.error ? null : said.text;
+    return [
+      for (final message in agent.messages)
+        if (message.row && message.place == _Place.waiting && !message.unseen)
+          (
+            id: message.id,
+            text: message.text,
+            says: message.words == null || message.words != reason,
+          ),
+    ];
+  }
+
+  /// The line over the message box, or over the mic. [inChat] it leaves the plain wait of a message with a row to that.
+  SentLine? line(String machineId, String agentId, {bool inChat = false}) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return null;
     if (agent.errors.lastOrNull case final failed?) {
@@ -458,10 +724,13 @@ class SentMessages extends ChangeNotifier {
     final waiting = [
       for (final message in agent.messages)
         if (message.waiting &&
-            message.late &&
-            (message.words != null || !message.text.startsWith('/')))
+            (message.late || inChat && message.row) &&
+            (message.words != null ||
+                !message.command && !(inChat && message.row)))
           message,
     ];
+    final reason = waiting.map((message) => message.words).nonNulls.firstOrNull;
+    if (inChat && reason != null) return (text: reason, error: false);
     return switch (waiting) {
       [] => null,
       [final one] => (text: one.words ?? kWaitingToSend, error: false),
@@ -559,8 +828,10 @@ class SentMessages extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cleared++;
     for (final agent in _agents.values) {
       agent.timer?.cancel();
+      _works(agent);
     }
     _agents.clear();
     super.dispose();
@@ -580,7 +851,10 @@ class SentMessages extends ChangeNotifier {
   }
 
   void _forget(_Key key) {
-    _agents.remove(key)?.timer?.cancel();
+    if (_agents.remove(key) case final agent?) {
+      agent.timer?.cancel();
+      _works(agent);
+    }
     for (final box in _boxes) {
       if (box._key == key) box._show('', (_) => 0);
     }
@@ -588,60 +862,219 @@ class SentMessages extends ChangeNotifier {
 
   void _changed(_Agent agent) {
     // One that went is kept while its line could be taken for another's, or a refusal could still come.
-    final open = agent.messages
-        .where((message) => message.unanswered)
-        .followedBy(agent.left);
-    for (final message in agent.messages.where((message) => message.gone)) {
-      if (!open.any((other) => other.isLine(message.text))) {
+    final open = agent.open.followedBy(agent.left);
+    for (final message in agent.messages) {
+      if (message.gone && !open.any((other) => other.isLine(message.text))) {
         message.settled = true;
       }
     }
     agent.messages.removeWhere(
       (message) =>
           message.gone &&
-          message.heard &&
+          !message.open &&
+          (message.heard || message.sent) &&
           message.settled &&
           message.look == _Look.no,
     );
     final next = agent.messages
-        .where((message) => message.waiting && !message.late)
+        .where(
+          (message) =>
+              message.place == _Place.waiting &&
+              !message.heard &&
+              !message.late,
+        )
         .firstOrNull;
     agent.timer?.cancel();
     agent.timer = next == null
         ? null
         : Timer(waitShownAfter - _now().difference(next.at), () {
-            next.late = true;
+            _late(agent, next);
             _changed(agent);
           });
+    _keep();
     notifyListeners();
   }
 
+  /// [store] holds every message that waits, from its send on: the app may close before it has a row.
+  void _keep() {
+    final waiting = [
+      for (final agent in _agents.values)
+        for (final message in agent.open)
+          if (message.place == _Place.waiting && !message.command)
+            (
+              id: message.id,
+              machineId: agent.key.machineId,
+              agentId: agent.key.agentId,
+              text: message.text,
+              at: message.since,
+              attached: message.attached,
+              held: message.held,
+              sent: message.sent,
+            ),
+    ];
+    // Two of one moment stay in the order they were sent.
+    mergeSort(waiting, compare: (a, b) => a.at.compareTo(b.at));
+    if (listEquals(waiting, _kept)) return;
+    _kept = waiting;
+    unawaited(store?.write(waiting));
+  }
+
+  /// Whether [message] may have a row now.
+  bool _mayWait(_Agent agent, _Message message) =>
+      message.open &&
+      !message.command &&
+      !asking(agent.key.machineId, agent.key.agentId);
+
+  /// [message] has waited [waitShownAfter], and its turn did not start.
+  void _late(_Agent agent, _Message message) {
+    message.late = true;
+    if (_mayWait(agent, message)) {
+      message.row = true;
+    } else if (message.sent) {
+      _read(agent, message);
+    }
+  }
+
+  /// Whether `sent` says of [message] only that it is in the agent's own queue: at rest it comes right behind its turn's
+  /// start.
+  bool _onlyQueued(_Message message) {
+    final begunAt = message.begunAt;
+    return message.open &&
+        !message.heard &&
+        !message.command &&
+        (message.row || !message.late) &&
+        (begunAt == null || _now().difference(begunAt) >= waitShownAfter);
+  }
+
+  void _works(_Agent agent) {
+    agent.count?.cancel();
+    agent
+      ..count = null
+      ..rests = false;
+  }
+
+  void _count(_Agent agent, {required bool ended, Duration? left}) {
+    agent.count?.cancel();
+    agent
+      ..ended = ended
+      ..count = Timer(
+        left ?? (ended ? restsAfter : unseenAfter),
+        () => unawaited(_counted(agent)),
+      );
+  }
+
+  /// The agent was heard at no work since the count began.
+  Future<void> _counted(_Agent agent) async {
+    final (:machineId, :agentId) = agent.key;
+    final count = agent.count, at = _now();
+    // Nothing of it is in the agent's hands.
+    if (!agent.messages.any((message) => message.queued)) {
+      agent.count = null;
+      return;
+    }
+    bool? rests = !asking(machineId, agentId);
+    if (rests && agent.ended) {
+      try {
+        rests = await paneRests(machineId, agentId);
+      } catch (_) {
+        rests = null;
+      }
+      // Work was heard, another word, or one more was sent.
+      if (!identical(agent.count, count)) return;
+    }
+    switch (rests) {
+      case true:
+        _lookAtRest(agent);
+      case false:
+        _count(agent, ended: agent.ended);
+      case null:
+        _count(
+          agent,
+          ended: false,
+          left: unseenAfter - restsAfter - _now().difference(at),
+        );
+    }
+  }
+
+  void _lookAtRest(_Agent agent) {
+    _works(agent);
+    agent.rests = true;
+    for (final message in agent.messages) {
+      if (message.queued) message.look = _Look.next;
+    }
+    unawaited(_look(agent));
+  }
+
   /// One read at a time. What asks while one is under way may be younger than its answer, so it gets the next.
-  Future<void> _read(_Agent agent) async {
+  Future<void> _look(_Agent agent) async {
     if (agent.reading) return;
     agent.reading = true;
+    final (:machineId, :agentId) = agent.key;
     Iterable<_Message> asked() => agent.messages.followedBy(agent.left);
     while (asked().any((message) => message.look == _Look.next)) {
+      final rows = <_Message>[];
       for (final message in asked()) {
-        if (message.look == _Look.next) message.look = _Look.now;
+        if (message.look != _Look.next) continue;
+        message.look = _Look.now;
+        if (message.row && !message.gone) rows.add(message);
       }
       ConversationEnd? end;
       try {
-        end = await readEnd(agent.key.machineId, agent.key.agentId);
+        end = await readEnd(machineId, agentId);
       } catch (_) {
-        // As no answer: it isn't there.
+        // As no answer.
       }
       if (!identical(_agents[agent.key], agent)) return;
-      _compare(agent, [...?end]);
+      final read = _compare(agent, end);
+      if (rows.isNotEmpty) {
+        final back = rows.where((message) => message.place == _Place.back);
+        final said = end == null
+            ? 'no answer'
+            : '${read.length} read · ${back.length} back';
+        appLog.info('sent', 'looked for ${rows.length} waiting · $said');
+      }
+      _changed(agent);
+      if (read.isEmpty) continue;
+      try {
+        await lineRead(machineId, agentId);
+      } catch (_) {
+        // The chat has it at its next read.
+      }
+      if (!identical(_agents[agent.key], agent)) return;
+      for (final message in read) {
+        // Not one refused meanwhile.
+        if (message.open) _read(agent, message);
+      }
       _changed(agent);
     }
     agent.reading = false;
   }
 
-  /// Each line answers one message: first those that went, which have one for sure, then in the order they were sent.
-  void _compare(_Agent agent, ConversationEnd end) {
-    final went = agent.messages.where((message) => message.gone);
-    final others = agent.messages.where((message) => !message.gone);
+  /// What the conversation's [end] says of each message; null when it can't be read. Each line answers one message, or
+  /// several it has one under the other: first those that went, which have one for sure, then in the order they were sent.
+  /// Gives those with a row that are read: it goes once the chat has their line, so it is never there twice nor missing.
+  List<_Message> _compare(_Agent agent, ConversationEnd? end) {
+    final lines = [...?end], joined = <_Message>{}, read = <_Message>[];
+    for (final line in [...lines]) {
+      final several = agent.linesOf(
+        line.ask,
+        agent.open.where(
+          (message) =>
+              message.place == _Place.waiting &&
+              !joined.contains(message) &&
+              !line.at.isBefore(message.since),
+        ),
+      );
+      if (several.length < 2) continue;
+      lines.remove(line);
+      joined.addAll(several);
+    }
+    final went = agent.messages.where(
+      (message) => message.gone || message.sent,
+    );
+    final others = agent.messages.where(
+      (message) => !message.gone && !message.sent,
+    );
     for (final message in [...went, ...agent.left, ...others]) {
       final asked = message.look == _Look.now;
       if (!asked && (message.given || message.settled)) continue;
@@ -651,23 +1084,60 @@ class SentMessages extends ChangeNotifier {
           : left
           ? agent.beforeLeft
           : null;
-      final line = end.indexWhere(
-        (row) =>
-            !row.at.isBefore(message.since) &&
-            message.isLine(row.ask) &&
-            (row.dated || last?.isLine(row.ask) != true),
-      );
-      if (line >= 0) end.removeAt(line);
-      if (!asked) continue;
+      final line = joined.contains(message)
+          ? -1
+          : lines.indexWhere(
+              (row) =>
+                  !row.at.isBefore(message.since) &&
+                  message.isLine(row.ask) &&
+                  (row.dated || last?.isLine(row.ask) != true),
+            );
+      if (line >= 0) lines.removeAt(line);
+      final found = line >= 0 || joined.contains(message);
+      if (!asked && !(found && message.open)) continue;
       message.look = _Look.no;
-      if (line >= 0) {
-        _gone(agent, message);
+      if (found) {
         agent.last = message;
-      } else if (!left && (message.place != _Place.back || message.heard)) {
+        if (message.row && !left) {
+          read.add(message);
+        } else {
+          _read(agent, message);
+        }
+        continue;
+      }
+      message.unseen = false;
+      if (!left && _notTaken(agent, message, answered: end != null)) {
         // Why it waited is not why it may not have gone.
         _giveBack(agent, message, message.heard ? message.words : null);
       }
     }
+    return read;
+  }
+
+  /// Whether [message], looked for and not found, goes back to the person. One with a row waits on until the agent rests,
+  /// or the computer can't say what became of it and the agent doesn't work. No answer is no proof, nor is one at work.
+  bool _notTaken(_Agent agent, _Message message, {required bool answered}) {
+    if (message.place == _Place.back && !message.heard) return false;
+    if (!message.row) return true;
+    final (:machineId, :agentId) = agent.key;
+    return answered &&
+        !message.held &&
+        (agent.rests || message.heard && !atWork(machineId, agentId));
+  }
+
+  /// The agent has [message], or no line of it is to come.
+  void _read(_Agent agent, _Message message) {
+    _gone(agent, message);
+    message.open = false;
+  }
+
+  /// [message] is still to be read: out of the box, but what the person changed is theirs.
+  void _waitOn(_Agent agent, _Message message) {
+    final theirs = message.given && message.place != _Place.back;
+    _gone(agent, message);
+    message
+      ..place = _Place.waiting
+      ..given = theirs;
   }
 
   /// It is in the agent's hands: neither its text nor an error line has a place here.

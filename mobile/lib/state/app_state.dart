@@ -636,7 +636,10 @@ class AppNotifier extends ChangeNotifier {
     answers: (machineId) =>
         stateOf(machineId)?.messageOutcomeAvailable ?? false,
     asking: (machineId, agentId) => questionFor(machineId, agentId) != null,
+    atWork: (_, _) => false,
     readEnd: _readConversationEnd,
+    lineRead: (_, _) async {},
+    paneRests: (_, _) async => null,
     now: () => syncClock(),
   );
 
@@ -12659,7 +12662,12 @@ class AppNotifier extends ChangeNotifier {
             );
             // Live work, not a reconnect's replay: a harness resumed from here is back.
             if (event['replay'] != true) {
-              sentMessages.turnStarted(machineId, agentId);
+              final asked = payload['userMessage'];
+              sentMessages.turnStarted(
+                machineId,
+                agentId,
+                asked is String ? asked : '',
+              );
               agentNotices.turnStarted((
                 machineId: machine.machine.machineId,
                 agentId: agentId,

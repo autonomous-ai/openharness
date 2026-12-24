@@ -18,7 +18,10 @@ ComposerAgent composerAgent() => (
   sent: SentMessages(
     answers: (_) => false,
     asking: (_, _) => false,
+    atWork: (_, _) => false,
     readEnd: (_, _) async => null,
+    lineRead: (_, _) async {},
+    paneRests: (_, _) async => null,
   ),
   machineId: 'm',
   agentId: 'a',
