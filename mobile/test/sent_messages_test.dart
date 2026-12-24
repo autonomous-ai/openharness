@@ -2298,6 +2298,20 @@ void main() {
       expect(app._time.pendingTimers, isEmpty);
     });
 
+    _run('there, sent before the app closed, and the chat cannot be read: it '
+        'has a row until it can', (app) {
+      queued(app);
+      final its = app.asked('fix the footer');
+      final again = app.reopened();
+      again.sent.reconnected('m', app.now);
+      again.chat = Completer();
+      again.read([its]);
+      expect(again.rows, isEmpty);
+      again.chat!.complete(false);
+      again._time.flushMicrotasks();
+      waitsOn(again);
+    });
+
     _run('there while the agent works on, and the chat cannot be read: its row '
         'stays, and that is no rest', (app) {
       queued(app);
