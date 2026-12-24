@@ -608,8 +608,8 @@ class AppNotifier extends ChangeNotifier {
     isWorking: (machineId, agentId, heard) =>
         heard || agentIsProcessing(machineId, agentId),
     isBackground: _turnWaitsForCommands,
-    lookFirst: (machineId, agentId) =>
-        sentMessages.lookFirst(machineId, agentId),
+    lookFirst: (machineId, agentId, {required anew}) =>
+        sentMessages.lookFirst(machineId, agentId, anew: anew),
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',

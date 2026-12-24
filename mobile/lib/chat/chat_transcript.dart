@@ -184,7 +184,7 @@ class ChatConversation extends ChangeNotifier {
   final bool Function()? isBackground;
 
   /// Looks for the messages that wait, before the newest page is read ([ChatConversations.lookFirst]).
-  final Future<void>? Function()? lookFirst;
+  final Future<void>? Function({required bool anew})? lookFirst;
 
   final List<ChatItem> items = [];
 
@@ -277,22 +277,26 @@ class ChatConversation extends ChangeNotifier {
     if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
     load = ChatLoad.loading;
     _changed();
-    await (_reads = _readLooked());
+    await (_reads = _readLooked(again: false, anew: true));
   }
 
   /// Reads the newest page of a loaded chat once more, after any read under way. It runs by itself, so somebody may be
   /// reading further up: the older pages stay where the page joins onto them, and all of the chat does when it fails,
   /// which is all that gives false.
-  Future<bool> readAgain() => _again ??= _reads = _reads.then<bool>((_) {
-    if (load == ChatLoad.loaded) return _readLooked(again: true);
-    _again = null;
-    return true;
-  });
+  Future<bool> readAgain() {
+    // What was looked for by now is old once that read is over: the agent may have taken more.
+    final anew = loadingOlder || _held != null;
+    return _again ??= _reads = _reads.then<bool>((_) {
+      if (load == ChatLoad.loaded) return _readLooked(again: true, anew: anew);
+      _again = null;
+      return true;
+    });
+  }
 
   /// [readNewest], once what waits was looked for ([lookFirst]). Whoever asks for the page until then gets this read,
   /// that look among them: the row of what it found goes as the page brings the line.
-  Future<bool> _readLooked({bool again = false}) {
-    final looked = lookFirst?.call();
+  Future<bool> _readLooked({required bool again, required bool anew}) {
+    final looked = lookFirst?.call(anew: anew);
     if (looked == null) {
       _again = null;
       return readNewest(again: again);
@@ -814,8 +818,13 @@ class ChatConversations {
   final bool Function(String machineId, String agentId)? isBackground;
 
   /// Looks for the messages one's own agent has not read, as far as is known: the newest page of its chat may have their
-  /// lines. Done once that page may be read; null when none waits.
-  final Future<void>? Function(String machineId, String agentId)? lookFirst;
+  /// lines. Done once that page may be read; null when none waits. `anew`: a look that is done by now is too old.
+  final Future<void>? Function(
+    String machineId,
+    String agentId, {
+    required bool anew,
+  })?
+  lookFirst;
 
   final Map<String, ChatConversation> _open = {};
 
@@ -861,7 +870,8 @@ class ChatConversations {
           saysStartTwice: saysStartTwice,
           isWorking: (heard) => isWorking(machineId, agentId, heard),
           isBackground: () => isBackground?.call(machineId, agentId) ?? false,
-          lookFirst: () => lookFirst?.call(machineId, agentId),
+          lookFirst: ({required anew}) =>
+              lookFirst?.call(machineId, agentId, anew: anew),
         );
     _open[key] = conversation;
     if (held != null) return conversation;
