@@ -8,8 +8,8 @@
  *   rings.
  * - A request closed while Harness was down leaves nothing on the dial, and goes from dial-rang.json.
  * - A dial plugged in after the restart rings for what it never had, beside one that had it.
- * - What rings again, in doubt: a ring lost to a pulled cable, a damaged dial-rang.json, a ring while the dial said Do not
- *   disturb or quiet hours.
+ * - What rings again, in doubt: a ring lost to a pulled cable, a damaged dial-rang.json.
+ * - A ring while the dial says muted (its Sound setting, which still pins the card and wakes the glass) is kept.
  * - A request that rang, held in the dial's drawer and answered in the window while the dial was unplugged, leaves no
  *   card, drawer row or Needs you row after the restart.
  * A ring is a `question` frame of the request with no `tier: 'list'`, or a `needs` row of it (`questionRowId`) with `ring`.
@@ -355,33 +355,26 @@ describe('one request rings once on each dial, over a restart (#6157)', () => {
     await ringsOnce(dial, requestId, since)
   }, 240_000)
 
-  // The Pro's firmware, which the Max runs, always reports `quiet: false`: the Max is checked muted alone.
-  it.each<[string, 'muted' | 'quiet', Capabilities]>([['round', 'muted', ROUND], ['round', 'quiet', ROUND], ['Max', 'muted', MAX]])(
-    '%s while the dial says %s: the request rings after a restart once it no longer does', async (_kind, flag, capabilities) => {
+  // `muted` is the dial's Sound setting: its card still pins and its glass wakes, so what rang while it said so was had.
+  // Harness holds no ring back for it, and has no Do not disturb or quiet hours of its own.
+  it.each<[string, Capabilities]>([['round', ROUND], ['Max', MAX]])(
+    '%s while the dial says muted: the ring is kept, and after a restart it does not ring again', async (_kind, capabilities) => {
       const { d, bench: desk } = await fresh()
-      const { agentId, window } = await agentIn(d)
+      const { agentId, window: before } = await agentIn(d)
       const { dial, welcome } = await plugged(desk, capabilities)
-      await settled(dial, welcome)
       // As after a change on its glass: the dial says its settings unprompted, and Desktop is told them.
-      const on = window.frames.length
-      dial.send({ t: 'settings.state', ok: true, settings: { ...SETTINGS, [flag]: true } })
-      await window.waitFor((f) => f.type === 'dial_status' && f.payload?.settings?.[flag] === true, SEEN_MS, `the dial ${flag}`, on)
-      const { requestId, since } = await ask(window, agentId, dial)
-      const ring = await dial.next(isPlainQuestion(requestId), SEEN_MS, 'the ring', since)
-      // Heard and answered: the stand-in's pong to the next ping.
-      await pings(dial, dial.messages.indexOf(ring) + 1, 1)
-      const off = window.frames.length
-      dial.send({ t: 'settings.state', ok: true, settings: { ...SETTINGS, [flag]: false } })
-      await window.waitFor((f) => f.type === 'dial_status' && f.payload?.settings?.[flag] === false, SEEN_MS, `the dial no longer ${flag}`, off)
-      window.close()
-      const stopped = dial.messages.length
-      await d.stop()
-      // It held its sound back: nothing rang, so nothing is kept.
-      expect(kept(d, A, requestId)).toBe(false)
-      await d.start()
+      const on = before.frames.length
+      dial.send({ t: 'settings.state', ok: true, settings: { ...SETTINGS, muted: true } })
+      await before.waitFor((f) => f.type === 'dial_status' && f.payload?.settings?.muted === true, SEEN_MS, 'the dial muted', on)
+      const { requestId } = await firstRing(d, before, agentId, dial, welcome)
+      before.close()
+      const since = dial.messages.length
+      await d.restart()
       await windowOn(d, agentId)
-      await dial.greet(SEEN_MS, stopped)
-      await ringsOnce(dial, requestId, stopped)
+      const back = await dial.greet(SEEN_MS, since)
+      await pushIn(dial, back, capabilities, requestId)
+      expect(rang(dial, requestId, since)).toEqual([])
+      await dial.next(isSilentQuestion(requestId), SEEN_MS, 'the card back as a silent row', dial.messages.indexOf(back) + 1)
     }, 240_000)
 
   it('round: a request that rang, held in the drawer, answered on another device while the dial was unplugged, leaves no card after the restart', async () => {

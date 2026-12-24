@@ -17565,7 +17565,9 @@ describe('a ring is kept once the dial answers after it (#6157)', () => {
     await settle()
   }
 
-  it.each(['muted', 'quiet'] as const)('a ring while the dial says %s is not kept; unmuted, the next is', async (flag) => {
+  // `muted` is the dial's Sound setting (its card still pins and its glass wakes) and `quiet` stills its companion's
+  // artwork alone: neither holds a ring back, and Harness has no Do not disturb or quiet hours of its own.
+  it.each(['muted', 'quiet'] as const)('a ring while the dial says %s is kept all the same', async (flag) => {
     const rang = rangFile()
     const { session, port } = await connect(makeHost({ rang }))
     try {
@@ -17573,13 +17575,13 @@ describe('a ring is kept once the dial answers after it (#6157)', () => {
       await session.question('h1', 'req-1', RANG_ASK)
       await rung(port, 'req-1')
       port.say(PONG)
-      expect(rang.rang).not.toHaveBeenCalled()
-      // As after a change on its glass.
-      port.say({ t: 'settings.state', ok: true, settings: RANG_SETTINGS })
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-1']])
+      // Said again after a change on its glass: the same.
+      port.say({ t: 'settings.state', ok: true, settings: { ...RANG_SETTINGS, [flag]: true } })
       await session.question('h2', 'req-2', RANG_ASK)
       await rung(port, 'req-2')
       port.say(PONG)
-      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-2']])
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-1'], [MAC_A, 'req-2']])
     } finally { await session.stop() }
   })
 
