@@ -219,6 +219,9 @@ interface Entry {
    *  cannot arrive on the next, whose clients must not read it. */
   replies: ReplyRoutes<AttachedClient>
   sink: LocalClientSink | null
+  /** What the machine sent right behind its welcome, read before the client that dialled is attached (`acquire`): the
+   *  rest of that one read of the socket. Null once it is attached. */
+  early: Frame[] | null
   onClosed: ((code: number, reason: string) => void) | null
   lingerTimer: ReturnType<typeof setTimeout> | null
   heartbeat: LivenessWatch | null
@@ -588,6 +591,8 @@ export class RemoteRelayPool {
     // internally by dial()'s handshake logic, not forwarded — this local client (whether it triggered
     // the dial or joined one already in flight) still needs its own ack to know the select succeeded.
     sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false } })
+    for (const frame of entry.early ?? []) entry.sink?.sendFrame(frame)
+    entry.early = null
     return this.sessionFor(machineId, entry, client)
   }
 
@@ -679,6 +684,7 @@ export class RemoteRelayPool {
       crypto,
       attached: new Set(),
       sink: null,
+      early: [],
       onClosed: null,
       lingerTimer: null,
       heartbeat: null,
@@ -894,6 +900,7 @@ export class RemoteRelayPool {
           }
           return
         }
+        if (entry.early) { entry.early.push(plain); return }
         // Forward the real frame FIRST: for `terminal_ready`, the Desktop app's TerminalSession learns
         // its streamId from THIS frame — noteTerminalResponse's own terminal_link_mode frame (sent
         // synchronously inside it) must arrive after, or the app-side stream-id match silently drops it
