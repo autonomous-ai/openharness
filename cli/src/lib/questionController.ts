@@ -2190,11 +2190,12 @@ export class QuestionWatcher {
     const reads = watch.cut && fingerprintOf(watch.cut.view) === fingerprintOf(view) ? watch.cut.reads + 1 : 1
     watch.cut = { view, reads }
     if (reads < CUT_READS) return
-    // Named as the question it is (#6153): by its words, the same again after a restart while it stays cut, or an approval
-    // by its asking.
-    const asked = this.cutAsking(sessionId, view), id = askedId(sessionId, view, asked)
+    // An id of its own each time it is told, never of its rows: a cut card's rows don't say which request it is. Its words,
+    // read whole, keep it (cutWords); a daemon started again over it tells it anew.
+    const asked = this.cutAsking(sessionId, view), id = `q_${randomBytes(4).toString('hex')}`
     this.dialogShown(sessionId, 'cut', false, id)
-    this.toldRows.set(sessionId, { id, rows: view.rows, cut: true, typeRow: view.rows.find((row) => TYPE_ROW.test(row.label))?.number, asked })
+    this.toldRows.set(sessionId, { id, rows: view.rows, cut: true, typeRow: view.rows.find((row) => TYPE_ROW.test(row.label))?.number, asked,
+      askingThen: this.deps.asking?.(sessionId) ?? null })
   }
 
   /** Whether [view], whole, is the cut question told (cutShown), its rows then the same now: announced on its id.
@@ -2204,6 +2205,16 @@ export class QuestionWatcher {
     // One row at least in common: a cut one told with none in view (Claude Code 2.1.339 can draw none) is no question's.
     if (!told?.cut || !told.rows.some((row) => own.some((mine) => mine.number === row.number))
       || !couldBe(told.rows, own, true, told.typeRow ?? view.typeRow?.number)) return false
+    // The one told only while the engine's records say the asking they said then: under another it is the next one, and the
+    // card told closes for it. A permission's, where either asking is not known, too.
+    const asking = this.deps.asking?.(sessionId) ?? null, then = told.askingThen ?? null
+    if (keepsIdByWords(view) ? asking !== null && then !== null && asking !== then : asking === null || asking !== then) {
+      this.lastId.delete(sessionId)
+      this.lastWords.delete(sessionId)
+      this.toldRows.delete(sessionId)
+      this.deps.onQuestionGone?.(sessionId, told.id)
+      return false
+    }
     this.last.set(sessionId, fingerprintOf(view))
     this.announce(sessionId, told.id, view, told.asked)
     return true
@@ -2379,8 +2390,10 @@ interface Told {
   rows: readonly QuestionRow[]
   cut: boolean
   typeRow?: string
-  /** What its id was made of: its words, read whole after, are announced with it. */
+  /** What its words, read whole after, are announced with. */
   asked: Asked
+  /** A cut one's: the asking the engine's records said as it was told, null where they said none. */
+  askingThen?: string | null
 }
 
 /** Which asking a dialog's id and words are held by, and in doubt a word of this daemon's own beside it, so a daemon
