@@ -962,11 +962,14 @@ const CUT_BELOW_RE = /^\s*↓\s*\d+\.\s/
 const ANSWER_KEYS_RE = /Enter to select|Space to toggle/
 
 /** The model's own question by its words, its boxes ticked or not, or null for any other dialog: Claude Code's has a row to
- *  type an answer in, on the pane or under its edge. It is named by which asking it is (lib/questionController.ts `namedByWords`). */
+ *  type an answer in, on the pane or under its edge, and Codex's an Enter to submit. It is named by which asking it is
+ *  (lib/questionController.ts `namedByWords`). */
 function ownQuestion({ view, at }: FoundDialog, lines: string[], engine: PlacedEngine): string | null {
-  if (view.kind !== 'question' || engine !== 'claude') return null
+  if (view.kind !== 'question') return null
   const cutBelow = () => ANSWER_KEYS_RE.test(lines[at]) && CUT_BELOW_RE.test(lines.slice(0, at).findLast((line) => parseRow(line)) ?? '')
-  return view.typeRow || cutBelow() ? JSON.stringify([view.question, view.rows.map((row) => row.label), view.multi]) : null
+  if (!(engine === 'codex' ? view.enterSubmits : view.typeRow || cutBelow())) return null
+  // Codex draws what an option does beside its label, two spaces on, and how much of it was read hangs on the lines above.
+  return JSON.stringify([view.question, view.rows.map((row) => engine === 'codex' ? row.label.split(/\s{2,}/)[0] : row.label), view.multi])
 }
 
 const CURSOR_RE = /^\s*[❯›>↑↓]?\s*(?=\d+\. )/

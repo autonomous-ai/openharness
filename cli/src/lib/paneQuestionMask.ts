@@ -133,7 +133,7 @@ function maskBroken(text: string, head: boolean, tail: boolean): string {
 
 /**
  * The place, from 1, of [view]'s question among its call's questions, from the `Question n/m` counter on the question's
- * own line or the lines right above it: null with no counter there, or a counter of fewer than two questions.
+ * own line or the lines right above it: 0 for its call's only one, null with no counter there.
  */
 export function questionCounter(capture: string, view: PaneView): number | null {
   if (view?.kind !== 'question' || !view.question) return null
@@ -141,7 +141,7 @@ export function questionCounter(capture: string, view: PaneView): number | null 
   const at = lines.findLastIndex((line) => line.endsWith(view.question))
   for (let i = at; i >= 0 && at - i <= COUNTER_REACH && lines[i]; i--) {
     const counter = COUNTER.exec(lines[i])
-    if (counter) return Number(counter[2]) >= 2 ? Number(counter[1]) : null
+    if (counter) return Number(counter[2]) >= 2 ? Number(counter[1]) : 0
   }
   return null
 }
