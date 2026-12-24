@@ -5,12 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_mic_button.dart';
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
+import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 
+import '../account_fixture.dart' show choiceState, limitMenuRows;
 import '../agent_pager_fixture.dart' show goLive;
 import '../phone_edge/edge_fixture.dart';
 import '../voice_fakes.dart';
@@ -79,10 +81,9 @@ class _Phone {
       if (type == 'message') payload['content'],
   ];
 
-  Future<void> show() async {
+  Future<void> show({bool live = true}) async {
     app.adoptSessionForTest(session);
-    await goLive(session);
-    session.status = TerminalSessionStatus.controlling;
+    if (live) await comesLive();
     await tester.pumpWidget(
       phoneApp(
         TerminalPage(
@@ -94,6 +95,47 @@ class _Phone {
       ),
     );
     await frames(tester);
+  }
+
+  /// Its terminal's first screen.
+  Future<void> comesLive() async {
+    await goLive(session);
+    session.status = TerminalSessionStatus.controlling;
+  }
+
+  Future<void> _event(String type, Map<String, dynamic> payload) async {
+    await app.handleMachineEventForTest('m', {
+      'type': type,
+      'agentId': 'a',
+      'dbSessionId': 'session-a',
+      'payload': payload,
+    });
+    await tester.pump();
+  }
+
+  /// The computer says the agent asks [id], with [answers].
+  Future<void> asks(
+    String id,
+    List<String> answers, {
+    String words = 'Do you want to proceed?',
+  }) => _event('commander_question', {
+    'requestId': id,
+    'questions': [
+      {'q': words, 'options': answers},
+    ],
+  });
+
+  /// The computer says [id] is gone.
+  Future<void> gone(String id) =>
+      _event('commander_question_close', {'requestId': id});
+
+  /// "Needs you" at no moment of the next [length].
+  Future<void> neverNeedsYou(Duration length) async {
+    const step = Duration(milliseconds: 100);
+    for (var at = Duration.zero; at <= length; at += step) {
+      expect(_needsYou, findsNothing, reason: 'after $at');
+      await tester.pump(step);
+    }
   }
 
   Future<void> draws(String screen) async {
@@ -117,6 +159,10 @@ class _Phone {
   }
 }
 
+final _needsYou = find.descendant(
+  of: find.byType(ChatTranscriptView),
+  matching: find.text('Needs you'),
+);
 final _inTerminal = find.text('Answer in terminal');
 
 void main() {
@@ -211,6 +257,131 @@ void main() {
       semantics.dispose();
       await phone.speak('no', find.byType(VoiceMicCore));
       expect(phone.keys.toString(), '12');
+      await phone.close();
+    });
+  });
+
+  group('"Needs you"', () {
+    /// Claude Code's permission prompt of today, which the phone doesn't read.
+    final permission =
+        '\x1b[H\x1b[2J${'─' * 40}\r\n Bash command\r\n\r\n   make deploy\r\n\r\n'
+        ' Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n\r\n'
+        ' Esc to cancel · Tab to amend';
+    const answers = ['Yes', 'No'];
+
+    /// A question of its own, which the phone reads.
+    final cache =
+        '\x1b[H\x1b[2J${'─' * 40}\r\n ☐ Cache\r\n\r\n Use the cache?\r\n\r\n'
+        ' ❯ 1. Yes\r\n   2. No\r\n\r\n Enter to select · Esc to cancel';
+    const working = '\x1b[H\x1b[2J✻ Working… (esc to interrupt)';
+
+    testWidgets('stands where the phone has no card for what is asked, until '
+        'the computer says it is gone', (tester) async {
+      final phone = await open(tester, engine: 'claude');
+      await phone.draws(working);
+      await phone.neverNeedsYou(const Duration(seconds: 2));
+
+      await phone.draws(permission);
+      await phone.asks('q1', answers);
+      await tester.pump(const Duration(seconds: 2));
+      expect(_needsYou, findsOneWidget);
+      expect(_inTerminal, findsOneWidget);
+      expect(find.text('1. Yes'), findsNothing);
+
+      await phone.gone('q1');
+      expect(_needsYou, findsNothing);
+
+      await phone.asks('q2', answers);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.tap(_inTerminal);
+      await frames(tester);
+      expect(find.byType(ChatTranscriptView), findsNothing);
+      expect(phone.keys.toString(), isEmpty);
+      await phone.close();
+    });
+
+    testWidgets('comes at once for an engine the phone reads no dialog of', (
+      tester,
+    ) async {
+      final phone = await open(tester, engine: 'opencode');
+      await phone.asks('q1', answers);
+      expect(_needsYou, findsOneWidget);
+      await phone.gone('q1');
+      expect(_needsYou, findsNothing);
+      await phone.close();
+    });
+
+    testWidgets('never comes before the card of a question it reads', (
+      tester,
+    ) async {
+      final phone = await open(tester, engine: 'claude');
+      await phone.asks('q1', answers, words: 'Use the cache?');
+      await phone.neverNeedsYou(const Duration(milliseconds: 500));
+      phone.session.terminal.write(cache);
+      await phone.neverNeedsYou(const Duration(seconds: 2));
+      expect(find.text('1. Yes'), findsOneWidget);
+      await phone.close();
+    });
+
+    testWidgets('nor on a page opened onto one, its screen still on its way', (
+      tester,
+    ) async {
+      setPhone(tester, largePhone);
+      final phone = _Phone(tester, 'claude');
+      await phone.show(live: false);
+      await phone.asks('q1', answers, words: 'Use the cache?');
+      await phone.neverNeedsYou(const Duration(seconds: 3));
+      await phone.comesLive();
+      phone.session.terminal.write(cache);
+      await phone.neverNeedsYou(const Duration(seconds: 2));
+      expect(find.text('1. Yes'), findsOneWidget);
+      await phone.close();
+    });
+
+    for (final (told, before, after) in [
+      ('told before it', true, false),
+      ('told after it', false, true),
+    ]) {
+      testWidgets('nor after an answer, the question $told and gone late', (
+        tester,
+      ) async {
+        final phone = await open(tester, engine: 'claude');
+        await phone.draws(cache);
+        if (before) await phone.asks('q1', answers, words: 'Use the cache?');
+        await tester.tap(find.text('1. Yes'));
+        phone.session.terminal.write(working);
+        await phone.neverNeedsYou(const Duration(milliseconds: 1500));
+        expect(find.text('1. Yes'), findsNothing);
+        if (after) await phone.asks('q1', answers, words: 'Use the cache?');
+        await phone.neverNeedsYou(const Duration(seconds: 6));
+        await phone.gone('q1');
+
+        // The next one, right after, is one of its own.
+        phone.session.terminal.write(permission);
+        await phone.asks('q2', answers);
+        await tester.pump(const Duration(seconds: 2));
+        expect(_needsYou, findsOneWidget);
+        await phone.close();
+      });
+    }
+
+    testWidgets('not for a limit, which has a card of its own', (tester) async {
+      final phone = await open(tester, engine: 'claude');
+      await phone.draws(permission);
+      await phone.asks('q1', limitMenuRows, words: 'What do you want to do?');
+      await phone.neverNeedsYou(const Duration(seconds: 2));
+
+      phone.app.stateOf('m')!.agents = [
+        Agent.fromJson(
+          agentJson(
+            'a',
+            sessionId: 'session-a',
+            extra: {'accountState': choiceState},
+          ),
+        ),
+      ];
+      await phone.asks('q2', answers);
+      await phone.neverNeedsYou(const Duration(seconds: 2));
       await phone.close();
     });
   });
