@@ -57,8 +57,9 @@ export class AccountsDaemon {
   }
 
   /** Nobody is signed in to either System default. [signedIn]: the daemon is signed in to Harness, the fake backend, as that
-   *  machine, where its account's experiments are (the automatic switch's `switch_accounts`). */
-  static async start(signedIn?: { backend: FakeBackend; machine: FakeMachine }): Promise<AccountsDaemon> {
+   *  machine, where its account's experiments are (the automatic switch's `switch_accounts`). [before]: what is put in before
+   *  it starts. */
+  static async start(signedIn?: { backend: FakeBackend; machine: FakeMachine }, before?: (d: IsolatedDaemon) => void): Promise<AccountsDaemon> {
     const env = signedIn ? { BACKEND_WS_URL: signedIn.backend.wsUrl, WEB_URL: signedIn.backend.httpUrl, ADAPTER_COMPUTER_ID: signedIn.machine.computerId } : {}
     const d = await IsolatedDaemon.create({ submissionGate: true, env })
     // Where System default really keeps Claude Code's conversations: an account's folder has them in it.
@@ -72,6 +73,7 @@ export class AccountsDaemon {
           machineId: machine.machineId, expiresAt: Date.now() + 30 * 24 * 3600_000, updatedAt: Date.now(), signInEpoch: 'e2e',
         }), { mode: 0o600 })
       }
+      before?.(d)
       await d.start()
       if (signedIn) await until('signed in to the fake backend', () => signedIn.backend.nodeUp(signedIn.machine.machineId) || null, 60_000, 250)
       return await AccountsDaemon.over(d, signedIn?.machine.machineId)
