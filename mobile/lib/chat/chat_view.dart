@@ -176,7 +176,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                 ),
                 child: _QuestionCard(
                   // The next one is a card of its own, from its top.
-                  key: ValueKey(question?.fingerprint),
+                  key: ValueKey((question?.fingerprint, question?.message)),
                   view: question,
                   onPressed: widget.onTouched,
                   onAnswer: widget.onAnswer,
@@ -677,6 +677,13 @@ String _duration(Duration d) {
   return '${d.inHours}h ${d.inMinutes % 60}m';
 }
 
+/// What is said first of a question that isn't whole ([QuestionPaneView.whole]); null of one that is.
+String? notWholeWords(QuestionPaneView view) => switch (view) {
+  QuestionPaneView(whole: true) => null,
+  QuestionPaneView(command: true) => 'Not the whole command',
+  _ => 'Not the whole question',
+};
+
 /// The dialog the agent is waiting on, under the conversation, with one button per answer: its words, then its answers,
 /// in one scroll. What goes on below its edge is said there, untouched: a command cut short must not read as the whole
 /// of it.
@@ -794,18 +801,23 @@ class _QuestionCardState extends State<_QuestionCard> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (view != null && !view.whole)
-                        Text(
-                          view.command
-                              ? 'Not the whole command'
-                              : 'Not the whole question',
-                          style: AppType.body(color: AppPalette.textSecondary),
-                        ),
-                      Text(
-                        view?.question ?? 'Needs you',
-                        style: AppType.body(
-                          color: AppPalette.textPrimary,
-                          fontWeight: FontWeight.w600,
+                      if (view != null)
+                        if (notWholeWords(view) case final words?)
+                          Text(
+                            words,
+                            style: AppType.body(
+                              color: AppPalette.textSecondary,
+                            ),
+                          ),
+                      Semantics(
+                        // A question is told as it is read off the screen, wherever it shows. This is told here alone.
+                        liveRegion: view == null,
+                        child: Text(
+                          view?.asked ?? 'Needs you',
+                          style: AppType.body(
+                            color: AppPalette.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       const SizedBox(height: AppSpace.s),

@@ -685,22 +685,25 @@ class _TerminalPageState extends State<TerminalPage>
         : asked;
   }
 
-  /// The question last read off this page's terminal, and forgotten [_wordOfCard] after it left.
+  /// The question last read off this page's terminal, and the computer's that it was ([PendingQuestion.requestId]).
+  /// When its card went it was answered, whatever the computer still says.
+  ///
+  /// ⚠️ **Forgotten [_wordOfCard] after it left:** a card goes too when its dialog is redrawn in a way the phone doesn't
+  /// read, with the agent still waiting.
   QuestionPaneView? _card;
+  String? _carded;
   Timer? _cardLeft;
 
   /// How late the computer may still say of a question already answered here that it is open: it looks every 1.5 s, and
-  /// this leaves its word time to come.
-  static const _wordOfCard = Duration(seconds: 4);
+  /// this leaves its word time to come over a slow connection.
+  static const _wordOfCard = Duration(seconds: 10);
 
-  /// The computer's question that [_card] was. It has had its card: when that went, it was answered, whatever the
-  /// computer still says.
-  String? _carded;
-
-  /// What the last question the computer told was read against, and the time the phone's own reader has to find it there.
+  /// The last question the computer told and whether the terminal had a screen, and the time the phone's own reader has
+  /// to find the one on the other: more where the screen is still to come.
   (String, bool)? _askedOver;
   Timer? _reading;
   static const _readingTakes = Duration(seconds: 1);
+  static const _screenTakes = Duration(seconds: 10);
 
   /// Whether the chat says "Needs you": the agent asks, and what it asks has and had no card here.
   ///
@@ -713,19 +716,32 @@ class _TerminalPageState extends State<TerminalPage>
       _cardLeft?.cancel();
       _cardLeft = null;
     } else if (_card != null) {
-      _cardLeft ??= Timer(_wordOfCard, () => _card = _cardLeft = null);
+      _cardLeft ??= Timer(
+        _wordOfCard,
+        () => setState(() => _card = _carded = _cardLeft = null),
+      );
     }
-    if (asked == null) return false;
+    if (asked == null) {
+      // The same question asked again has the same id, and is a new one.
+      _askedOver = _carded = null;
+      _reading?.cancel();
+      return false;
+    }
     if (_questionEngine == null) return true;
     final over = (asked.requestId, session?.hasScreen ?? false);
     if (over != _askedOver) {
+      // A screen that lands after the wait for it takes nothing back: what it shows has its card in a moment.
+      final waited = over.$1 == _askedOver?.$1 && !_reading!.isActive;
       _askedOver = over;
-      _reading?.cancel();
-      _reading = Timer(_readingTakes, () {
-        if (mounted) setState(() {});
-      });
+      if (!waited) {
+        _reading?.cancel();
+        _reading = Timer(
+          over.$2 ? _readingTakes : _screenTakes,
+          () => setState(() {}),
+        );
+      }
     }
-    final read = over.$2 && !_reading!.isActive;
+    final read = !_reading!.isActive;
     // A card that still stands once there was time to read the question is that question's.
     if (read && card != null || _card != null && _sameQuestion(asked, _card!)) {
       _carded = asked.requestId;
@@ -793,18 +809,21 @@ class _TerminalPageState extends State<TerminalPage>
     _tellDaemon(open ? view : null);
     // VoiceOver hears it too, once per question: the answers lighting up in the terminal say
     // nothing to someone who cannot see them.
-    if (open && view.question != _questionAnnounced) {
-      _questionAnnounced = view.question;
+    final told = !open
+        ? null
+        : _showsChat
+        ? [?notWholeWords(view), view.asked].join('. ')
+        : view.question;
+    if (told != null && told != _questionAnnounced) {
       unawaited(
         SemanticsService.sendAnnouncement(
           View.of(context),
-          'Asking: ${view.question}',
+          'Asking: $told',
           Directionality.of(context),
         ),
       );
-    } else if (!open) {
-      _questionAnnounced = null;
     }
+    _questionAnnounced = told;
     setState(() {
       // Cleared as the dialog goes, so the NEXT question raises the keyboard
       // again even if it words itself identically.
@@ -1808,7 +1827,30 @@ class _TerminalPageState extends State<TerminalPage>
 
   static final _optionLine = RegExp(r'^\s*(?:[❯›>]\s*)?(\d{1,2})[.)]\s');
 
+  /// The dialog [view] as [session]'s screen has it now, or null where an answer to [view] is no answer to it: it went,
+  /// another came, or less of it is there.
+  ///
+  /// ⚠️ **Read off the screen, not the watcher's view,** which is a moment behind it: a digit pressed on that one goes to
+  /// whatever the agent asks by now.
+  QuestionPaneView? _stillAsked(
+    TerminalSession session,
+    QuestionPaneView view,
+  ) {
+    final engine = _questionEngine;
+    final now = engine == null
+        ? null
+        : readQuestionPane(session.terminal, engine);
+    return now != null &&
+            now.isSameAs(view) &&
+            _answersTappable(now) &&
+            (!_showsChat || now.whole)
+        ? now
+        : null;
+  }
+
   /// A tapped answer: pressed at once on a terminal this phone holds, else once it is taken back.
+  ///
+  /// In the chat only while the screen under it still asks what the card says; over the terminal the person sees that.
   ///
   /// ⚠️ **A tap on an answer is a claim on the terminal, as speaking one is ([_sessionForInput]).**
   /// The bands are drawn on a terminal only being watched too — after the computer took it, or
@@ -1820,7 +1862,7 @@ class _TerminalPageState extends State<TerminalPage>
         .paneOfAgent(widget.machineId, widget.agentId)
         ?.session;
     if (session != null && session.acceptsInput) {
-      _answer(view, key);
+      if (!_showsChat || _stillAsked(session, view) != null) _answer(view, key);
       return;
     }
     unawaited(_answerOnceTaken(view, key));
@@ -1833,10 +1875,9 @@ class _TerminalPageState extends State<TerminalPage>
   /// Takes the terminal back, then presses [key] — only on the same question still open: one
   /// answered on the computer meanwhile has closed, and a digit then would land in the prompt.
   ///
-  /// ⚠️ **Read off the screen the stream came back with, not the watcher's view.** Taking the
-  /// terminal back answers with a keyframe of the screen as it is now, and the watcher keeps a
+  /// Taking the terminal back answers with a keyframe of the screen as it is now, and the watcher keeps a
   /// dialog it no longer finds for one more read (its close debounce) — so a question the computer
-  /// answered in the meantime would still be the watcher's at the moment the press goes out.
+  /// answered in the meantime would still be the watcher's at the moment the press goes out: [_stillAsked].
   Future<void> _answerOnceTaken(QuestionPaneView view, QuestionKey key) async {
     if (_answerWaiting) return;
     _answerWaiting = true;
@@ -1847,16 +1888,8 @@ class _TerminalPageState extends State<TerminalPage>
         _flash('✗ not sent', error: true);
         return;
       }
-      final engine = _questionEngine;
-      final now = engine == null
-          ? null
-          : readQuestionPane(session.terminal, engine);
-      if (now == null ||
-          now.fingerprint != view.fingerprint ||
-          !_answersTappable(now) ||
-          (_showsChat && !now.whole)) {
-        return;
-      }
+      final now = _stillAsked(session, view);
+      if (now == null) return;
       for (final pressed in questionKeys(now)) {
         if (pressed.number == key.number) {
           _answer(now, pressed);
@@ -2325,8 +2358,8 @@ class _TerminalPageState extends State<TerminalPage>
   ) async {
     final view = _questionWatcher?.view;
     if (view == null) return session.sendComposerText(text, engine: engine);
-    // Nor one the chat doesn't show whole: "yes" there is to what was not seen.
-    if (!view.tappable || (_showsChat && !view.whole)) {
+    // Nor one the chat doesn't show whole, or that went under its card: "yes" there is to what was not seen.
+    if (!view.tappable || (_showsChat && _stillAsked(session, view) == null)) {
       _flash('✗ answer on screen', error: true);
       return false;
     }

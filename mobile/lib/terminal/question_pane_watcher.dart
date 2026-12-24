@@ -191,10 +191,11 @@ class QuestionPaneWatcher extends ChangeNotifier {
     // answers have just become tappable, and the page has to hear that.
     //
     // And unless it came whole onto the screen, or left it: the same words may stand for all of it, or for a part.
-    if (_view?.fingerprint == found.fingerprint &&
-        _view?.tappable == found.tappable &&
-        _view?.whole == found.whole) {
-      return (view: _view, again: false);
+    if (_view case final view?
+        when view.isSameAs(found) &&
+            view.tappable == found.tappable &&
+            view.whole == found.whole) {
+      return (view: view, again: false);
     }
     return (view: found, again: false);
   }

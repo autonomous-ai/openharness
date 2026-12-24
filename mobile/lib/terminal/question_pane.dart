@@ -82,6 +82,7 @@ class QuestionPaneView {
     required this.partial,
     this.kind = QuestionPaneKind.choice,
     this.focused,
+    this.message = '',
     this.whole = true,
     this.command = false,
   });
@@ -109,6 +110,19 @@ class QuestionPaneView {
   /// out of the buffer.
   final String question;
 
+  /// [QuestionPaneKind.elicitation] only: what the server says under its title,
+  /// and the form's fields as they are filled in, as drawn. Not in [question],
+  /// nor in [fingerprint]: the form stays the same one while it is typed into.
+  final String message;
+
+  /// All it asks, for whoever shows it in place of the pane.
+  String get asked => message.isEmpty ? question : '$question\n$message';
+
+  /// Whether [other] asks and says the same, so that an answer to it is one to
+  /// this too.
+  bool isSameAs(QuestionPaneView other) =>
+      fingerprint == other.fingerprint && message == other.message;
+
   final List<QuestionPaneRow> rows;
 
   /// Rows render as `[ ]` / `[✔]`: a digit toggles rather than answers.
@@ -128,10 +142,10 @@ class QuestionPaneView {
   /// showing", never as "no dialog".
   final bool partial;
 
-  /// All of what it asks is in [question]: its own title was found, with every row from there to its answers on the
+  /// All of what it asks is in [asked]: its own title was found, with every row from there to its answers on the
   /// screen, and nothing else there could be that title. In doubt it is not whole.
   ///
-  /// ⚠️ **For whoever shows [question] in place of the pane.** Over the pane itself the dialog is in sight, and is
+  /// ⚠️ **For whoever shows [asked] in place of the pane.** Over the pane itself the dialog is in sight, and is
   /// answered as ever.
   final bool whole;
 
@@ -451,7 +465,7 @@ QuestionPaneView? parseQuestionLines(
   // An MCP server's own question has no digits and no `Enter to …`, so nothing below would ever
   // see it — and with nothing seeing it, the phone had no way to answer it (openharness#1272).
   if (engine == QuestionEngine.claude) {
-    final elicitation = _parseElicitation(lines, top);
+    final elicitation = _parseElicitation(lines, drawn, top);
     if (elicitation != null) return elicitation;
     final review = _parseReview(lines);
     if (review != null) return review;
@@ -930,7 +944,11 @@ const int _maxTitleLines = 3;
 /// Anchored like every other dialog here: to the LOWEST button row, live only
 /// while nothing but its footer is drawn under it, and with its title above it
 /// inside the same frame.
-QuestionPaneView? _parseElicitation(List<String> lines, int top) {
+QuestionPaneView? _parseElicitation(
+  List<String> lines,
+  List<String> drawn,
+  int top,
+) {
   final at = lines.lastIndexWhere((l) => _elicitationButtons.hasMatch(l));
   if (at < 0) return null;
   var footer = false;
@@ -949,6 +967,7 @@ QuestionPaneView? _parseElicitation(List<String> lines, int top) {
   final title = _elicitationTitleAbove(lines, at);
   if (title == null) return null;
   final caret = _elicitationButtons.firstMatch(lines[at])!;
+  final shown = drawn.sublist(title.at, at);
   return QuestionPaneView(
     question: title.text,
     rows: const [
@@ -964,14 +983,23 @@ QuestionPaneView? _parseElicitation(List<String> lines, int top) {
         : caret.group(2) != null
         ? '2'
         : null,
-    whole: title.at > top && _claudeFrame.hasMatch(lines[title.at - 1]),
+    message: _drawn(lines.sublist(title.end, at)),
+    whole:
+        title.at > top &&
+        _claudeFrame.hasMatch(lines[title.at - 1]) &&
+        !shown.any(
+          (line) =>
+              _leftOut.hasMatch(line) ||
+              _unseen.hasMatch(line) ||
+              line.contains('…'),
+        ),
   );
 }
 
-/// The elicitation's title, its wrapped lines stitched, found walking up from
-/// the button row at [buttons] — but never past the rule over the dialog, where
+/// The elicitation's title, its wrapped lines stitched, from line `at` up to
+/// `end`, found walking up from the button row at [buttons] — but never past the rule over the dialog, where
 /// an answered one in the scrollback would be.
-({String text, int at})? _elicitationTitleAbove(
+({String text, int at, int end})? _elicitationTitleAbove(
   List<String> lines,
   int buttons,
 ) {
@@ -980,14 +1008,15 @@ QuestionPaneView? _parseElicitation(List<String> lines, int top) {
     if (_ruleTop.hasMatch(line)) return null;
     if (!line.startsWith('MCP server')) continue;
     var title = line;
-    for (var j = i + 1; j < buttons && j - i < _maxTitleLines; j++) {
+    var end = i + 1;
+    for (; end < buttons && end - i < _maxTitleLines; end++) {
       if (_elicitationTitle.hasMatch(title)) break;
-      final next = lines[j].trim();
+      final next = lines[end].trim();
       if (next.isEmpty) break;
       title = '$title $next';
     }
     final match = _elicitationTitle.firstMatch(title);
-    return match == null ? null : (text: match.group(0)!, at: i);
+    return match == null ? null : (text: match.group(0)!, at: i, end: end);
   }
   return null;
 }
