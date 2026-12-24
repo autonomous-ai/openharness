@@ -39,7 +39,8 @@
  *
  * WHILE DEEPGRAM IS DOWN (#6077, lib/deepgramSkip.ts). After a timeout, or three other faults in a row, a clip the
  * fallback takes goes there first, and to Deepgram only when the fallback fails, so nobody waits out the same fault
- * again. A minute later one clip at a time tries Deepgram first, until it answers. Every Deepgram call here counts.
+ * again. A minute later one clip at a time tries Deepgram first, until it answers. Every Deepgram call here counts,
+ * each for the model it is sent to alone. A client gone by the time the fallback fails is not sent on to Deepgram.
  *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
@@ -48,8 +49,10 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import multipart from '@fastify/multipart'
 
-import { DeepgramError, pickVoiceLang, transcribeWavWithDeepgram } from '../lib/deepgramWav.js'
-import { createDeepgramSkip } from '../lib/deepgramSkip.js'
+import {
+  DeepgramError, deepgramWavModel, pickVoiceLang, transcribeWavWithDeepgram, type DeepgramWavModel,
+} from '../lib/deepgramWav.js'
+import { createDeepgramSkip, type DeepgramSkip } from '../lib/deepgramSkip.js'
 import { voiceRateLimiter } from '../lib/rateLimit.js'
 import { wavDurationMs } from '../lib/wav.js'
 import { FALLBACK_MODEL, sttFallback, transcribeFallback } from '../lib/fallbackStt.js'
@@ -113,8 +116,11 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
   // Per plugin instance, so each app (and each test) counts from zero in this process when Redis is absent.
   const perMinute = voiceRateLimiter()
-  // The app is made once a process.
-  const deepgramSkip = createDeepgramSkip()
+  // One per model an upload can go to, which the type holds to deepgramWavModel's. The app is made once a process.
+  const deepgramSkips: Record<DeepgramWavModel, DeepgramSkip> = {
+    'nova-2': createDeepgramSkip('nova-2'),
+    'nova-3': createDeepgramSkip('nova-3'),
+  }
 
   if (!sttFallback()) logger.info('stt fallback off: no JEV_OPENROUTER_API_KEY')
 
@@ -238,13 +244,23 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
       })
       return answered ? result.transcript : undefined
     }
+    /** Whether nobody is left to read the words, so the second provider, `next`, does not get the clip: said in the log.
+     *  The response's side is asked, as req.raw.destroyed is true once an upload has been read, its client there or not. */
+    const clientGone = (next: 'fallback' | 'deepgram', cause: string): boolean => {
+      if (reply.raw.destroyed) logger.info(`voice-stt ${next} skipped: client gone`, { user: userId, cause })
+      return reply.raw.destroyed
+    }
+    const deepgramSkip = deepgramSkips[deepgramWavModel(lang)]
     try {
       const place = offered && !viaFallback ? deepgramSkip.place() : 'open'
       // An answer in another script is none, and stands: Deepgram is not asked after it.
       let transcript: string | undefined
       if (viaFallback) transcript = await askFallback()
-      // Deepgram's time is kept back, should the fallback fail.
-      else if (place === 'skip') transcript = await askFallback({ cause: 'skip', capMs: DEEPGRAM_FIRST_BUDGET_MS - DEEPGRAM_FIRST_MS })
+      else if (place === 'skip') {
+        // Deepgram's time is kept back, should the fallback fail.
+        transcript = await askFallback({ cause: 'skip', capMs: DEEPGRAM_FIRST_BUDGET_MS - DEEPGRAM_FIRST_MS })
+        if (transcript === undefined && clientGone('deepgram', 'skip')) throw new Error('client gone')
+      }
       let viaDeepgram = false
       let afterFault = false
       // The fallback down, out of credit, past its deadline or with no memory for it: the upload goes to Deepgram as any
@@ -264,12 +280,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
           // copies fit.
           if (!offered || asked) throw err
           const cause = err instanceof DeepgramError ? err.code : 'error'
-          // Nobody is left to read the words, so no second provider gets the clip. The response's side is asked, as
-          // req.raw.destroyed is true once an upload has been read, its client there or not.
-          if (reply.raw.destroyed) {
-            logger.info('voice-stt fallback skipped: client gone', { user: userId, cause })
-            throw err
-          }
+          if (clientGone('fallback', cause)) throw err
           transcript = await askFallback({
             cause,
             capMs: Math.max(0, DEEPGRAM_FIRST_BUDGET_MS - since(started)),

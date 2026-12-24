@@ -2,9 +2,10 @@
 // wait out its fault, up to 20 s, before the fallback is asked. So a timeout, or three other faults in a row, sends
 // clips to the fallback first for 60 s; then one clip at a time tries Deepgram, and its answer ends the skip.
 //
-// Kept per process, as Deepgram is judged by this process's own calls: a restart starts with it up. No user and no text
-// is kept or logged.
-import { DeepgramError } from './deepgramWav.js'
+// Kept per process, as Deepgram is judged by this process's own calls: a restart starts with it up. And one per model,
+// as one can be down while the other answers: vi's uploads go to a model of their own. No user and no text is kept or
+// logged.
+import { DeepgramError, type DeepgramWavModel } from './deepgramWav.js'
 import { logger } from '../utils/logger.js'
 
 /** How long clips skip Deepgram before one tries it again. */
@@ -32,7 +33,8 @@ export interface DeepgramSkip {
   watch<T>(place: DeepgramPlace, call: () => Promise<T>): Promise<T>
 }
 
-export function createDeepgramSkip(now: () => number = () => performance.now()): DeepgramSkip {
+/** One model's skip: only that model's calls go through it. */
+export function createDeepgramSkip(model: DeepgramWavModel, now: () => number = () => performance.now()): DeepgramSkip {
   /** When the last counted faults with no answer between them came, FAULTS of them at most. */
   let faults: number[] = []
   let lastAnswerAt = -Infinity
@@ -42,7 +44,9 @@ export function createDeepgramSkip(now: () => number = () => performance.now()):
     faults = []
     lastAnswerAt = now()
     if (!skipping) return
-    logger.info('voice-stt deepgram skip ended', { ms: Math.round(now() - skipping.since), skipped: skipping.skipped })
+    logger.info('voice-stt deepgram skip ended', {
+      model, ms: Math.round(now() - skipping.since), skipped: skipping.skipped,
+    })
     skipping = undefined
   }
 
@@ -56,7 +60,7 @@ export function createDeepgramSkip(now: () => number = () => performance.now()):
     faults = [...faults.filter((earlier) => at - earlier <= FAULTS_WITHIN_MS), at]
     if (code !== 'timeout' && faults.length < FAULTS) return
     skipping = { since: at, until: at + SKIP_MS, skipped: 0, trialOut: false }
-    logger.warn('voice-stt deepgram skip started', { cause: code })
+    logger.warn('voice-stt deepgram skip started', { model, cause: code })
   }
 
   return {
