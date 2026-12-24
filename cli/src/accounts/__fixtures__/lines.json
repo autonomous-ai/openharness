@@ -39,5 +39,15 @@
     {"name": "not known where it runs", "parts": {"engine": "claude", "show": "refused", "from": "Personal", "to": "Work", "computer": "Mac Studio", "resetsAt": 1797263100000, "why": "unsure"}, "line": "Couldn't switch to Work · Check the agent", "opts": [{"key": "wait", "label": "Not now"}]},
     {"name": "the lab refused it there", "parts": {"engine": "claude", "show": "refused", "from": "Personal", "to": "Work", "computer": "Mac Studio", "resetsAt": 1797263100000, "why": "lab_refused"}, "line": "Claude Code can't continue this conversation on Work", "opts": [{"key": "stop", "label": "Go back to Personal"}]},
     {"name": "the lab refused it there, in Codex", "parts": {"engine": "codex", "show": "refused", "from": "Personal", "to": "Work", "computer": "Mac Studio", "resetsAt": 1797263100000, "why": "lab_refused"}, "line": "Codex can't continue this conversation on Work", "opts": [{"key": "stop", "label": "Go back to Personal"}]}
+  ],
+  "rows": [
+    {"name": "one account on the computer", "engine": "claude", "accounts": [{"default": true}], "home": null, "label": null},
+    {"name": "System default, an account beside it", "engine": "claude", "accounts": [{"default": true}, {"home": "/home/me/.claude-work", "number": 2, "name": "Work"}], "home": null, "label": null},
+    {"name": "an added account", "engine": "claude", "accounts": [{"default": true}, {"home": "/home/me/.claude-work", "number": 2, "name": "Work"}], "home": "/home/me/.claude-work", "label": "Work"},
+    {"name": "an added account with no name of its own", "engine": "claude", "accounts": [{"default": true}, {"home": "/home/me/.claude-mail", "number": 3, "name": "me@example.com"}], "home": "/home/me/.claude-mail", "label": "Account 3"},
+    {"name": "an account that was removed", "engine": "claude", "accounts": [{"default": true}, {"home": "/home/me/.claude-work", "number": 2, "name": "Work"}], "home": "/home/me/.claude-gone", "label": null},
+    {"name": "a list not read yet", "engine": "claude", "accounts": [], "home": "/home/me/.claude-work", "label": null},
+    {"name": "Codex on System default", "engine": "codex", "accounts": [{"default": true}, {"home": "/home/me/.codex-work", "number": 2, "name": "Work"}], "home": null, "label": null},
+    {"name": "Codex on an added account", "engine": "codex", "accounts": [{"default": true}, {"home": "/home/me/.codex-work", "number": 2, "name": "Work"}], "home": "/home/me/.codex-work", "label": "Work"}
   ]
 }
