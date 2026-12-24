@@ -168,10 +168,11 @@ final RegExp _chatRow = RegExp(
 );
 
 /// The free-text row. It opens an editor instead of choosing, so it must never
-/// be offered as a selectable label. Claude writes "Type something.", Codex
-/// "Type something..." — one trailing dot or three.
+/// be offered as a selectable label. Claude Code writes "Type something.", and
+/// since 2.1.339 "Type something else". The other words are other engines',
+/// kept the same as the computer's `TYPE_ROW` (`engines/kit/questionPane.ts`).
 final RegExp _typeRow = RegExp(
-  r'^(type something\.{0,3}|type your own( answer)?|other \(type your (own|answer)\))$',
+  r'^(type something( else)?\.{0,3}|type your own( answer)?|other \(type your (own|answer)\))$',
   caseSensitive: false,
 );
 
