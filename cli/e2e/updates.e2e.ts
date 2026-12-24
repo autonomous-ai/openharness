@@ -319,29 +319,36 @@ describe('engines updated in place', () => {
     client.close()
   })
 
-  it('codex: a message sent while Codex asks whether to update does not update it: refused with the reason, it goes through once the question is answered', async () => {
+  it('codex: a message sent while Codex asks whether to update does not update it: refused with the reason, it goes through once the question is skipped', async () => {
     // Codex asks at startup when a newer release is out, before its conversation starts; the prompt drops
-    // a paste and takes the Enter behind it as `Update now`, the highlighted row.
+    // a paste and takes the Enter behind it as `Update now`, the highlighted row. Harness skips it at once (#6109), so
+    // its accounts service is held while the message is sent: drawn 3 s after it starts, past the service's looks.
     const d = await fresh()
     const client = await LocalClient.connect(d)
-    install(d, 'codex', { version: OLD.codex, updateAvailable: NEW.codex })
+    install(d, 'codex', { version: OLD.codex, updateAvailable: NEW.codex, startDelayMs: 3_000 })
     const cwd = join(d.projectsDir, 'update-prompt')
     mkdirSync(cwd, { recursive: true })
     const created = await client.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
     expect(created.error, JSON.stringify(created)).toBeUndefined()
     const id: string = created.agent.id
-    const pane = String((await until('the engine process', async () => {
-      const now = await row(client, id)
-      return now?.tmuxPane && now.launch?.state === 'ready' ? now : null
-    }, 30_000, 100)).tmuxPane)
-    await until('the update prompt to be drawn', async () => (await d.capture(pane)).includes('Update available') || null, 30_000, 250)
-    const from = client.frames.length
-    const refused = client.next((frame) => frame.type === 'error' && frame.agentId === id, 15_000, 'the refusal')
-    client.send('message', { agentId: id, content: 'what changed?' })
-    expect(String((await refused).payload?.message)).toBe('Codex is asking whether to update. Answer it in its terminal, then send the message again.')
-    expect(await d.capture(pane)).not.toContain('Update ran successfully')
-    // Skipped in its terminal, Codex starts, and the same message goes through.
-    await d.tmux.run('send-keys', '-t', pane, 'Escape')
+    const [edge] = d.servicePids('edge')
+    process.kill(edge, 'SIGSTOP')
+    let from = client.frames.length
+    try {
+      const pane = String((await until('the engine process', async () => {
+        const now = await row(client, id)
+        return now?.tmuxPane && now.launch?.state === 'ready' ? now : null
+      }, 30_000, 100)).tmuxPane)
+      await until('the update prompt to be drawn', async () => (await d.capture(pane)).includes('Update available') || null, 30_000, 250)
+      from = client.frames.length
+      const refused = client.next((frame) => frame.type === 'error' && frame.agentId === id, 15_000, 'the refusal')
+      client.send('message', { agentId: id, content: 'what changed?' })
+      expect(String((await refused).payload?.message)).toBe('Codex is asking whether to update. Answer it in its terminal, then send the message again.')
+      expect(await d.capture(pane)).not.toContain('Update ran successfully')
+    } finally {
+      // The service back, as its master starts it again, Harness skips it: Codex starts, and the same message goes through.
+      process.kill(edge, 'SIGKILL')
+    }
     await bound(client, id)
     await turn(client, id, 'what changed?')
     expect(errorsFor(client, id, from)).toHaveLength(1)
