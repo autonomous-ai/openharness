@@ -17601,6 +17601,34 @@ describe('a ring is kept once the dial answers after it (#6157)', () => {
     } finally { await session.stop() }
   })
 
+  // The file is told of a close at once (CableFleet.questionClose): an entry written after it would outlive its request.
+  it('a request closed before the dial answers is not kept', async () => {
+    const rang = rangFile()
+    const { session, port } = await connect(makeHost({ rang }))
+    try {
+      port.say(RANG_ROUND)
+      await session.question('h1', 'req-1', RANG_ASK)
+      await rung(port, 'req-1')
+      await session.questionClose('h1', 'req-1')
+      port.say(PONG)
+      expect(rang.rang).not.toHaveBeenCalled()
+    } finally { await session.stop() }
+  })
+
+  it('a request another took the place of before the dial answers is not kept; the new one is', async () => {
+    const rang = rangFile()
+    const { session, port } = await connect(makeHost({ rang }))
+    try {
+      port.say(RANG_ROUND)
+      await session.question('h1', 'req-1', RANG_ASK)
+      await rung(port, 'req-1')
+      await session.question('h1', 'req-2', RANG_ASK)
+      await rung(port, 'req-2')
+      port.say(PONG)
+      expect(rang.rang.mock.calls).toEqual([[MAC_A, 'req-2']])
+    } finally { await session.stop() }
+  })
+
   it('a ring followed by a hello is not kept, keepalive or not', async () => {
     const rang = rangFile()
     const { session, port } = await connect(makeHost({ rang }))
