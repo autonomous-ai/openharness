@@ -1593,6 +1593,9 @@ export class SessionInputController {
         }
         return terminalActionNotStarted('nothing goes on')
       }
+      // Whose words the key may put back, taken before it: Codex's own hook tells its turn ended once the key is in, often
+      // before the first read after it, and that end forgets what was typed ([onTurnEnded]).
+      const personsAhead = tells && this.personsAhead(state)
       // Nothing waits between the last read and the key: what it read is what the key meets.
       const result = await this.deps.sendKey(session.agentId, key)
       if (!keyWentIn(result)) return result
@@ -1603,7 +1606,7 @@ export class SessionInputController {
       // told it waits there (#6057), once its words show ([wordsBack]), as the Stop's result is not held for them. One a tool
       // call took may have left a teammate's alone there: not known whose, nothing is said here, and the person's next
       // message is told what holds it.
-      else if (tells && this.personsAhead(state)) {
+      else if (personsAhead) {
         void this.wordsBack(id, session, state, after, sends, holdEnd)
           .then((back) => { if (back) this.deps.onError(id, messageStillWaitsText(session.engine)) })
       }

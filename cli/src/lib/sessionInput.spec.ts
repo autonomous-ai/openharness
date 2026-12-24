@@ -3891,6 +3891,31 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
+    // Codex's own hook tells its turn ended once Ctrl-C goes in, often before the Stop's first read after the key: that end
+    // forgets what was typed, so whose words were put back is taken before the key (a real Codex on a Mac, batch D).
+    it.each([['at once', 0], ['a moment later', 300]] as const)(
+      'says the person\'s message waits in the box when its turn\'s end is told before the first read and its words show %s', async (_when, after) => {
+        let pressedAt: number | null = null
+        const t = reading((ms, keys) => {
+          if (!keys.includes('C-c')) return screen('message-waiting')
+          pressedAt ??= ms
+          return ms - pressedAt >= after ? screen('words-in-box-interrupted') : screen('idle')
+        }, {
+          sendKey: async (_id, key) => {
+            t.keys.push(key)
+            t.typed.push(key)
+            if (key === 'C-c') t.controller.onTurnEnded('s1')
+            return true
+          },
+        })
+        t.controller.submit('s1', 'later 1')
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(await settle(t.controller.cancel('s1'))).toBe(true)
+        expect(t.keys).toEqual(['C-c'])
+        expect(t.onError.mock.calls.filter(([, text]) => text === messageStillWaitsText('codex'))).toHaveLength(1)
+        t.controller.forget('s1')
+      })
+
     // Found in review: the watch outlasts the Stop, whose held and new messages go on 250 ms after it ends. A teammate's
     // typed while the box is read is not the person's: once Harness writes there, nothing more is read or said.
     it('says nothing of the box once a teammate\'s message is typed there as it is read, the person\'s words never shown', async () => {
