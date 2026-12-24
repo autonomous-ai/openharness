@@ -128,6 +128,12 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     const session = resolve(id)
     if (!session) return terminalActionNotStarted('terminal agent is unavailable')
     const stopped = (): boolean => going?.() === false
+    // The record the text went in under, or its Enter where it was there already: a row changes in place, another process included.
+    let into: RegisteredSession | undefined
+    const at: Typing['at'] = (step) => {
+      if (step === 'pasting' || (step === 'entering' && !into)) into = structuredClone(resolve(id))
+      typing?.at(step, into?.processIdentity)
+    }
     // The engine first, then its screen. A check of the engine can wait, seconds, for an answer: a probe
     // a held event loop timed out, a restart still recording its new engine (TerminalBackendCoordinator
     // validateRuntime). Read before that wait, the screen was judged as it was then, and a permission
@@ -140,7 +146,7 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     // is read empty before it is typed into; the same text sent again was sent by that Enter: until then nothing of it went in.
     if (left?.has(session.agentId)) {
       const again = left.again(session.agentId, text)
-      const before = await left.look(session.agentId, again && typing ? entersOf(typing) : undefined)
+      const before = await left.look(session.agentId, again && typing ? entersOf({ goes: typing.goes, at }) : undefined)
       // Not read at this look, the screen holds it as one not read below does: a delivery and the Device's wait for it.
       if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && hold?.(session, null, null)) || before.reason)
       if (before.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
@@ -225,9 +231,9 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
       }
     }
     // A Stop is asked about last before the paste, and before the Enter: either would begin a turn behind it.
-    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (stopped() ? 'stopped' : null), allowed: () => !stopped() && typing?.goes() !== false, at: typing?.at })
+    const result = await submitTerminalAction(id, listShut(text, policy?.opensList), { beforeEnter: async () => await settled() ?? (stopped() ? 'stopped' : null), allowed: () => !stopped() && typing?.goes() !== false, at })
     if (stopped() && result.dispatch === 'not_started') return terminalActionNotStarted(STOPPED_FIRST)
-    if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: stopped() })
+    if (enterWithheldReason(result)) left?.typed(launchBound(into ?? session, resolve(id)), text, { stopped: stopped() })
     if (asked && result.dispatch === 'executed') await pressNext(asked)
     return result
   }
@@ -435,9 +441,9 @@ export function deviceInputDeps(
     getSession: id => resolve(id),
     validateRuntime: validateTerminal,
     // The Device holds the pane's write lock itself while it writes, and types only into an empty box, as a delivery does.
-    inject: (id, text) => writeMessage(id, text, deliveryHold(deps.submission)),
+    inject: (id, text, at) => writeMessage(id, text, deliveryHold(deps.submission), undefined, { goes: () => true, at }),
     sendKey: keyTerminalAction,
-    left: { look: (agentId) => left.look(agentId), keep: (agentId, text) => left.keep(agentId, text), has: (agentId) => left.has(agentId), stopped: (agentId) => left.stopped(agentId), going: (agentId) => left.going(agentId) },
+    left: { look: (agentId) => left.look(agentId), keep: (agentId, text, typedInto) => left.keep(agentId, text, typedInto), has: (agentId) => left.has(agentId), stopped: (agentId) => left.stopped(agentId), going: (agentId) => left.going(agentId) },
     capture: captureTerminal,
     submission: deps.submission,
     // Whatever a message is not typed into, the Device's waits for it to close, rather than be refused.

@@ -260,7 +260,7 @@ interface UnderWay {
   going: () => boolean
   /** How far its last try at the pane got. */
   step: SubmitStep
-  /** The agent's process as its paste began, or its Enter where words already there needed none: the registry changes a row in place. */
+  /** The process it was typed into ([Typing]). */
   typedInto?: ProcessIdentity | null
   /** A stop answered it by that step: it goes no further. */
   over?: true
@@ -271,8 +271,9 @@ interface UnderWay {
 }
 
 /** A message on its way into a pane, for whoever asked for it: [goes], asked before its paste and before its Enter, whether it may
- *  go on; [at], told each step as it is taken. */
-export interface Typing { goes: () => boolean; at: (step: SubmitStep) => void }
+ *  go on; [at], told each step as it is taken, and the agent's process its words went [into], or its Enter where they were there
+ *  already: the registry changes a row in place, so the row can't say it afterwards (core/input.ts `messageWriter` notes it). */
+export interface Typing { goes: () => boolean; at: (step: SubmitStep, into?: ProcessIdentity | null) => void }
 
 /** Burst profiling found discarded splice results on every consumed ticket. Preserve order without that allocation. */
 function removeHeld(held: HeldInput[], item: HeldInput): void {
@@ -307,7 +308,7 @@ interface InputState {
   turnOpen: boolean
   awaitingFingerprint: string | null
   awaitingContent: string | null
-  /** The process it was typed into, once a stop answers it: its agent may be closed since, the id a new process's. */
+  /** The process it was typed into ([Typing]): the agent may be in a new one since. */
   awaitingIn?: ProcessIdentity | null
   /** The messages typed since a turn last started or ended, each once another was typed behind it or it was taken with its
    *  turn not seen: a turn that starts with the text of one took the later ones as follow-ups ([onTurnStarted]). Let go when a
@@ -796,6 +797,7 @@ export class SessionInputController {
     state.firstTaskFingerprint = turnKey(typed)
     state.awaitingFingerprint = fingerprint(typed)
     state.awaitingContent = typed
+    state.awaitingIn = undefined
     state.retries = 0
     state.observes = 0
     state.ambiguousDispatch = false
@@ -2132,9 +2134,9 @@ export class SessionInputController {
 
   /** What the pane asks of the message being [writing], and tells it. */
   private typingOf(writing: UnderWay): Typing {
-    return { goes: () => !writing.over, at: (step) => {
+    return { goes: () => !writing.over, at: (step, into) => {
       writing.step = step
-      if (step === 'pasting' || (step === 'entering' && writing.typedInto === undefined)) writing.typedInto = this.controlSession(writing.session.agentId)?.processIdentity
+      if (into) writing.typedInto = into
     } }
   }
 
@@ -2245,6 +2247,7 @@ export class SessionInputController {
     if ((typeof delivery === 'boolean' || delivery.state === 'succeeded') && this.sentAtOnce(session, state)) receipt?.became?.('sent')
     state.awaitingFingerprint = fingerprint(content)
     state.awaitingContent = content
+    state.awaitingIn = writing.typedInto
     state.retries = 0
     state.observes = 0
     state.ambiguousDispatch = typeof delivery !== 'boolean' && delivery.dispatch === 'possibly_executed'
@@ -2347,7 +2350,7 @@ export class SessionInputController {
         if (!intoRunningTurn && !state.turnOpen) state.teamUnread = []
         if (fromTeammate(deliveryId) && this.typesWhileBusy(session.engine)) {
           state.teamUnread = [...state.teamUnread, content].slice(-MAX_QUEUE_ITEMS)
-          state.teamSession = structuredClone(session)
+          state.teamSession = { ...structuredClone(session), processIdentity: writing.typedInto ?? session.processIdentity }
           // Its key went in first, with this one not among those told of then.
           if (state.attempt?.keyIn) this.teamBack(state)
         }
@@ -2443,6 +2446,7 @@ export class SessionInputController {
       state.awaitingFingerprint = fingerprint(content)
       state.deliveryFingerprint = state.awaitingFingerprint
       state.awaitingContent = content
+      state.awaitingIn = writing.typedInto
       state.retries = 0
       state.observes = 0
       state.ambiguousDispatch = typeof delivery !== 'boolean' && delivery.dispatch === 'possibly_executed'

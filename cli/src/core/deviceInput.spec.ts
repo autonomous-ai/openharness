@@ -146,7 +146,7 @@ describe('in-flight input through the Autonomous Device contract', () => {
     f.start('existing task')
     await f.send('B', 'Note typed what is this?')
     await vi.advanceTimersByTimeAsync(0)
-    expect(f.inject).toHaveBeenCalledExactlyOnceWith('agent', 'Note typed what is this?')
+    expect(f.inject).toHaveBeenCalledExactlyOnceWith('agent', 'Note typed what is this?', expect.any(Function))
     expect(f.receipt('B')).toMatchObject({ state: 'delivered', input: { mode: 'native_input', phase: 'accepted' } })
     if (ended) f.end()
     f.start('Note typed what is this?')
@@ -269,7 +269,7 @@ describe('native input write evidence', () => {
     expect(statuses).toContainEqual({ sessionId: 'agent', deliveryId: 'B', mode: 'daemon_queue', phase: 'waiting_for_user' })
     blocked = false
     await vi.advanceTimersByTimeAsync(1500)
-    expect(inject).toHaveBeenCalledExactlyOnceWith('agent', 'B')
+    expect(inject).toHaveBeenCalledExactlyOnceWith('agent', 'B', expect.any(Function))
     controller.forget('agent')
   })
 
@@ -337,7 +337,7 @@ it('lets the next message through once a write could not be checked after its pa
   device.submit('agent', 'B', 'delivery-B')
   await vi.advanceTimersByTimeAsync(5_000)
   expect(onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'delivery-A', state: 'unknown', reason: 'runtime_gone_post_paste' }))
-  expect(inject).toHaveBeenLastCalledWith('agent', 'B')
+  expect(inject).toHaveBeenLastCalledWith('agent', 'B', expect.any(Function))
   device.forget('agent')
 })
 
@@ -528,7 +528,7 @@ describe('a person\'s draft in the box', () => {
     d.clear()
     await vi.advanceTimersByTimeAsync(1500)
     expect(d.onDelivery).toHaveBeenCalledWith(expect.objectContaining({ deliveryId: 'A', state: 'delivered' }))
-    expect(d.inject).toHaveBeenLastCalledWith('agent', 'A')
+    expect(d.inject).toHaveBeenLastCalledWith('agent', 'A', expect.any(Function))
     d.device.forget('agent')
   })
 
@@ -541,7 +541,7 @@ describe('a person\'s draft in the box', () => {
     expect(d.onDelivery).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'rejected' }))
     await vi.advanceTimersByTimeAsync(3_000)
     expect(d.onDelivery).toHaveBeenCalledWith({ sessionId: 'agent', deliveryId: 'A', state: 'rejected', reason: 'draft_open' })
-    expect(d.inject).toHaveBeenLastCalledWith('agent', 'B')
+    expect(d.inject).toHaveBeenLastCalledWith('agent', 'B', expect.any(Function))
     expect(d.sendKey).not.toHaveBeenCalled()
     d.clear()
     await vi.advanceTimersByTimeAsync(1500)

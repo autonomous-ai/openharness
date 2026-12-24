@@ -936,7 +936,7 @@ describe('what is being pasted when Harness stops', () => {
     const process = (pid: number) => ({ pid, executable: 'codex', startMarker: `${pid}` }), keep = vi.fn()
     const row = { agentId: 'a1', sessionId: 'a1', engine: 'codex', runtimes: [], processIdentity: process(1) } as unknown as RegisteredSession
     let begins!: () => void
-    const t = setup('codex', { getSession: () => row, inject: (_id, _text, _delivery, typing) => { begins = () => typing!.at('pasting'); return never() } })
+    const t = setup('codex', { getSession: () => row, inject: (_id, _text, _delivery, typing) => { begins = () => typing!.at('pasting', row.processIdentity); return never() } })
     Object.assign((t.controller as unknown as { deps: SessionInputDeps }).deps.left!, { keep })
     t.send('go on')
     await pass(0)
@@ -952,7 +952,7 @@ describe('what is being pasted when Harness stops', () => {
     const row = { agentId: 'a1', sessionId: 'a1', engine: 'codex', runtimes: [], processIdentity: process(1) } as unknown as RegisteredSession
     let tries = 0
     const t = setup('codex', { getSession: () => row, inject: async (_id, _text, _delivery, typing) => {
-      typing!.at('entering')
+      typing!.at('entering', row.processIdentity)
       return ++tries === 1 ? terminalActionNotStarted(TERMINAL_LEASE_REFUSED) : never()
     } })
     Object.assign((t.controller as unknown as { deps: SessionInputDeps }).deps.left!, { keep })
@@ -969,7 +969,7 @@ describe('what is being pasted when Harness stops', () => {
   it('held back, then its Enter going in at a look: still the process of its paste', async () => {
     const process = (pid: number) => ({ pid, executable: 'codex', startMarker: `${pid}` }), keep = vi.fn()
     const row = { agentId: 'a1', sessionId: 'a1', engine: 'codex', runtimes: [], processIdentity: process(1) } as unknown as RegisteredSession
-    const t = setup('codex', { getSession: () => row, inject: async (_id, _text, _delivery, typing) => { typing!.at('pasting'); typing!.at('pasted'); return withheld } })
+    const t = setup('codex', { getSession: () => row, inject: async (_id, _text, _delivery, typing) => { typing!.at('pasting', process(1)); typing!.at('pasted', process(1)); return withheld } })
     Object.assign((t.controller as unknown as { deps: SessionInputDeps }).deps.left!, { keep })
     t.left.add('a1')
     t.look.mockImplementationOnce((_id, enters) => { row.processIdentity = process(2); enters!(); return never() })

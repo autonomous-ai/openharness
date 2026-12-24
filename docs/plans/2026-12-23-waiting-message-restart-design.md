@@ -53,7 +53,8 @@ One step, first in both teardowns, while the connections are open. From then on 
 - A message the person's Stop came before (#6050) is told of that Stop, as with no restart, and never of the restart as well.
 - After its answer nothing goes in, on any engine: a message still being typed after 1 s stops where it is, its Enter
   unpressed, and one whose paste has not begun is never pasted. A message still being typed for an agent closed
-  meanwhile is answered too, and marked only in the process it was typed into. A look at the box that may press an Enter
+  meanwhile is answered too. Whatever is marked, at a stop or before, whoever sent it (the dial's own route included), is
+  marked only in the process it was typed into, noted as its paste begins. A look at the box that may press an Enter
   held back is waited for as a message being typed is, and answered by whether that Enter began. A Stop whose key isn't
   in yet, one that waits for the pane included, presses none, and the person reads "Stop did not reach this agent." Nor
   is any other key of Harness's pressed: the clear of an engine's echo, or an Enter pressed again. Nor is a command of

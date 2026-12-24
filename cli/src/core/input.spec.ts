@@ -570,7 +570,7 @@ describe('the session input controller\'s dependencies', () => {
       .toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_limit' })
     const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
     expect(await wired.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
-    expect(await device.inject('a1', 'from the lamp')).toEqual(draftHold)
+    expect(await device.inject('a1', 'from the lamp', () => {})).toEqual(draftHold)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual([])
   })
 
@@ -622,7 +622,7 @@ describe('the session input controller\'s dependencies', () => {
     for (const [id, pane] of drafts) {
       run.setPane(pane)
       expect(await session.inject(id, 'from the orchestrator', true)).toEqual(draftHold)
-      expect(await device.inject(id, 'from the lamp')).toEqual(draftHold)
+      expect(await device.inject(id, 'from the lamp', () => {})).toEqual(draftHold)
     }
     // A dialog's rows read as text in the box: it says so itself, never a draft.
     run.setPane(CLAUDE_PERMISSION)
@@ -643,7 +643,7 @@ describe('the session input controller\'s dependencies', () => {
     const routes = async (id: string, pane: string) => {
       run.setPane(pane)
       return [outcome(await session.inject(id, 'from the app')), outcome(await session.inject(id, 'from the orchestrator', true)),
-        outcome(await device.inject(id, 'from the lamp')), outcome(await session.injectTeam!(id, 'from a teammate', 'd1')),
+        outcome(await device.inject(id, 'from the lamp', () => {})), outcome(await session.injectTeam!(id, 'from a teammate', 'd1')),
         // A command is held by text in the box before a dialog: at full height the person's last message, echoed `❯` over
         // the dialog, reads as such text. Held either way.
         outcome(await session.injectCommand!(id, '/session')) === 'typed' ? 'typed' : 'held']
@@ -695,7 +695,7 @@ describe('the session input controller\'s dependencies', () => {
     const routes = async (pane: string) => {
       run.setPane(pane)
       return [outcome(await session.inject('a1', 'from the app')), outcome(await session.inject('a1', 'from the orchestrator', true)),
-        outcome(await device.inject('a1', 'from the lamp')), outcome(await session.injectTeam!('a1', 'from a teammate', 'd1')),
+        outcome(await device.inject('a1', 'from the lamp', () => {})), outcome(await session.injectTeam!('a1', 'from a teammate', 'd1')),
         outcome(await session.injectCommand!('a1', '/session'))]
     }
     const held = ['question_open', 'question_open', 'question_open', 'team_waiting_user', 'question_open']
@@ -721,7 +721,7 @@ describe('the session input controller\'s dependencies', () => {
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
     const draftHold = { state: 'failed', dispatch: 'not_started', reason: 'box_not_empty' }
     expect(await session.inject('a1', 'from the orchestrator', true)).toEqual(draftHold)
-    expect(await device.inject('a1', 'from the lamp')).toEqual(draftHold)
+    expect(await device.inject('a1', 'from the lamp', () => {})).toEqual(draftHold)
     expect(await session.injectTeam!('a1', 'from a teammate', 'd1')).toEqual({ state: 'failed', dispatch: 'not_started', reason: 'team_waiting_idle' })
     expect(await session.inject('a1', 'from the app')).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the app'])
@@ -735,7 +735,7 @@ describe('the session input controller\'s dependencies', () => {
     run.setPane(['', rule, '❯ ', rule, '  ? for shortcuts', '  Starting MCP servers (1/3)…', ''].join('\n'))
     expect(await sessionInputDeps(run.deps, () => lock(run.calls)).inject('a1', 'from the orchestrator', true)).toBe(ok)
     const device = deviceInputDeps(run.deps, () => ({ acquireControl: () => null, submit: () => {}, cancelDelivery: () => false }))
-    expect(await device.inject('a1', 'from the lamp')).toBe(ok)
+    expect(await device.inject('a1', 'from the lamp', () => {})).toBe(ok)
     expect(run.calls.filter((call) => call.startsWith('submit'))).toEqual(['submit a1 from the orchestrator', 'submit a1 from the lamp'])
   })
 
@@ -815,7 +815,7 @@ describe('the device input\'s dependencies', () => {
     expect(wired.sendKey).toBe(given.terminal.keyTerminalAction)
     expect(wired.capture).toBe(given.terminal.captureTerminal)
     // Its writes are read first, as every message's is.
-    expect(await wired.inject('a1', 'hello')).toBe(ok)
+    expect(await wired.inject('a1', 'hello', () => {})).toBe(ok)
     expect(given.terminal.captureTerminal).toHaveBeenCalledWith('a1')
   })
 

@@ -366,6 +366,35 @@ describe('a message typed whose Enter waits (#5716)', () => {
     expect(t.forget).toHaveBeenCalledWith('s1')
   })
 
+  // The registry changes a row's process in place, and what is awaited stays.
+  it.each([['a person\'s', undefined], ['a delivery', 'd1']])('given up by the process it was typed into, not the one there by then: %s', async (_whose, id) => {
+    const process = (pid: number) => ({ pid, executable: 'codex', startMarker: `${pid}` })
+    const row = { agentId: 's1', sessionId: 's1', engine: 'codex', runtimes: [], processIdentity: process(1) } as unknown as RegisteredSession
+    const t = setup({ capture: async () => null, getSession: () => row })
+    t.inject.mockReset().mockImplementation(async (_id, _text, _delivery, typing) => { typing!.at('pasting', process(1)); return ok })
+    t.controller.submit('s1', 'first', id)
+    await pass(100)
+    row.processIdentity = process(2)
+    await pass(60_000)
+    expect(t.keep).toHaveBeenCalledExactlyOnceWith('s1', 'first', process(1))
+    t.controller.forget('s1')
+  })
+
+  it('a teammate\'s words that a Stop put back are of the process they were typed into', async () => {
+    const process = (pid: number) => ({ pid, executable: 'codex', startMarker: `${pid}` }), back = vi.fn()
+    const row = { agentId: 's1', sessionId: 's1', engine: 'codex', runtimes: [], processIdentity: process(1) } as unknown as RegisteredSession
+    const t = setup({ ...codexStops(), getSession: () => row })
+    Object.assign((t.controller as unknown as { deps: SessionInputDeps }).deps.left!, { back })
+    t.inject.mockReset().mockImplementation(async (_id, _text, _delivery, typing) => { typing!.at('pasting', process(1)); row.processIdentity = process(2); return ok })
+    t.controller.setTurnOpen('s1', true)
+    t.controller.submit('s1', 'first', 'team:1')
+    await pass(100)
+    void t.controller.cancel('s1')
+    await pass(10_000)
+    expect(back.mock.calls.map(([session, texts]) => [session.processIdentity.pid, texts])).toEqual([[1, ['first']]])
+    t.controller.forget('s1')
+  })
+
   it('ends with its agent, however long it has waited', async () => {
     const t = setup(), receipt = vi.fn()
     t.controller.submit('s1', 'first', undefined, receipt)

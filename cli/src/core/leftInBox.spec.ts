@@ -66,6 +66,7 @@ function agent(engine: 'claude' | 'codex' | 'agy') {
         if (!t.lease) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
         t.at?.('pasted')
         if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
+        options?.at?.('pasting')
         t.box += text
         options?.at?.('pasted')
         during?.()
@@ -230,6 +231,20 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     a.t.session = { ...typed, wordsInBox: undefined, processIdentity: { pid: 2, startMarker: 'two' } } as RegisteredSession
     a.left.keep('a1', 'the first ask', typed.processIdentity)
     expect([a.left.has('a1'), a.t.session.wordsInBox]).toEqual([false, undefined])
+  })
+
+  // The registry changes a row's process in place (`updateProcessIdentity`): the row alone can't say which was typed into.
+  it.each([['as its Enter is held back', 1, false], ['as it is about to be pasted', 2, true]])('kept by the process it was typed into, the agent in a new one %s', async (when, into, kept) => {
+    const a = agent(engine), told: unknown[] = []
+    const renew = () => { a.t.session.processIdentity = { pid: 2, startMarker: 'two' } as never }
+    a.t.at = (step) => { if (step === 'pasted' && into === 2) renew() }
+    a.whileTyping(() => { if (into === 1) renew(); a.t.dialog = permission })
+    const typing = { goes: () => true, at: (step: string, process?: { pid: number } | null) => { told.push([step, process?.pid]) } }
+    expect(await a.write('a1', 'the first ask', undefined, undefined, typing), when).toMatchObject({ reason: 'enter_withheld:permission_open' })
+    expect(a.t.session.wordsInBox?.process.pid).toBe(kept ? 2 : undefined)
+    expect(told).toEqual([['pasting', into], ['pasted', into]])
+    a.t.dialog = null
+    expect(await a.left.look('a1')).toEqual(kept ? { end: 'sent', result: ok } : { end: 'lost' })
   })
 
   it('is lost with its agent', async () => {

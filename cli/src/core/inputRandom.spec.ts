@@ -74,7 +74,8 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
     // Asked once more after the pane is checked, as terminals/control.ts and its coordinator do.
     if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
     await later(checks)
-    if (process() !== its) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
+    // A Terminal's row may name no process: closed, it is known by the row alone (terminals/control.ts `terminalShell`).
+    if (!row || process() !== its) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
     if (options?.allowed?.() === false) return terminalActionNotStarted('terminal control revoked')
     options?.at?.('pasting')
     touched(`paste ${text}`)
@@ -137,7 +138,7 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
         return ok
       },
       pinTerminalControl: () => () => {},
-      terminalShell: async () => (text: string, options?: SubmitOptions) => submitTerminalAction('a1', text, options),
+      terminalShell: async () => !row ? 'unknown' : (text: string, options?: SubmitOptions) => submitTerminalAction('a1', text, options),
     },
     deliveries: { settled: ({ deliveryId, state, reason }: { deliveryId: string; state: string; reason?: string }) => { if (state !== 'queued' || reason === 'enter_withheld') add(ends, deliveryId, reason === 'restarting' || reason === 'dispatch_ambiguous' ? reason : state) }, canWrite: () => true },
     device: () => ({ delivery: () => {}, inputDispatched: () => {}, inputStatus: () => {}, agentGone: () => {} }),

@@ -10,10 +10,10 @@
  */
 import { createHash } from 'node:crypto'
 import type { RegisteredSession } from '../lib/registry.js'
-import { behindLeft, BOX_NOT_EMPTY, LEFT_UNREAD, LEFT_UNREADABLE, leftUnreadable, PANE_WAIT_MAX_MS, STOPPED_FIRST, type LeftEnd, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { behindLeft, BOX_NOT_EMPTY, LEFT_UNREAD, LEFT_UNREADABLE, leftUnreadable, PANE_WAIT_MAX_MS, STOPPED_FIRST, type LeftEnd, type SessionInputDelivery, type Typing } from '../lib/sessionInput.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import { isMessageHold } from '../lib/messageHolds.js'
-import { enterWithheldReason, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalEnterWithheld, type TerminalActionResult } from '../lib/terminalTypes.js'
+import { enterWithheldReason, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalEnterWithheld, type ProcessIdentity, type TerminalActionResult } from '../lib/terminalTypes.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import type { SubmissionPolicy } from '../engines/facets/submission.js'
 const VERIFY_MS = 1500
@@ -41,6 +41,8 @@ interface Input {
   /** Typed, its Enter waiting (core/leftInBox.ts): finished where it stands, never typed again, and never expired. */
   typed?: boolean
   typedAt?: number
+  /** The process it was typed into (lib/sessionInput.ts `Typing`). */
+  typedInto?: ProcessIdentity | null
   /** Whether no Stop came since it was sent: asked before it is typed, and before its Enter is pressed again. */
   going?: () => boolean
 }
@@ -66,11 +68,11 @@ export interface DeviceInputDeps {
   validateRuntime: (session: RegisteredSession) => Promise<boolean>
   /** Typed only into an empty box: a person's draft holds it, nothing written ([BOX_NOT_EMPTY]). Its Enter retry
    *  (`sendKey`) is not held, as its own text in the box reads as a draft. */
-  inject: (id: string, text: string) => Promise<boolean | TerminalActionResult>
+  inject: (id: string, text: string, at: Typing['at']) => Promise<boolean | TerminalActionResult>
   sendKey: (id: string, key: string, allowed?: () => boolean) => Promise<boolean | TerminalActionResult>
   capture: (id: string) => Promise<string | null>
   /** The words Harness left in an agent's box (core/leftInBox.ts). */
-  left?: { look: (agentId: string) => Promise<LeftEnd>; keep: (agentId: string, text: string) => void; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
+  left?: { look: (agentId: string) => Promise<LeftEnd>; keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null) => void; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
     going: (agentId: string) => () => boolean }
   /** The engine's reading of its composer after a paste, from its own code; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
@@ -263,7 +265,7 @@ export class AutonomousDeviceInput {
       this.deps.onDispatch?.(id, item.deliveryId, item.content)
       item.dispatched = true
       state.pending.push(item)
-      const result = item.typed ? await this.finishTyped(session.agentId) : await this.deps.inject(session.agentId, item.content)
+      const result = item.typed ? await this.finishTyped(session.agentId) : await this.deps.inject(session.agentId, item.content, (_step, into) => { item.typedInto = into })
       if (this.states.get(id) !== state) return
       if (item.started) { this.finishWrite(id, state, item); return }
       // A person's draft was in the box, nothing written (#4843): it waits for the box to empty as for a dialog to close,
@@ -395,7 +397,7 @@ export class AutonomousDeviceInput {
   private giveUp(id: string, state: State, item: Input): void {
     this.status(id, item, 'unconfirmed')
     const { left } = this.deps
-    left?.keep(id, item.content)
+    left?.keep(id, item.content, item.typedInto)
     if (left?.has(id)) this.finishWrite(id, state, item)
   }
   /** Whether the prompt is still in the engine's composer, as its own code reads it; no reading is unreadable. */
@@ -456,7 +458,7 @@ export class AutonomousDeviceInput {
     // Told that the old conversation is gone, the device hears that these are not.
     for (const item of [...(writing ? [writing] : []), ...state.queue]) this.delivery(id, item, 'queued')
     if (active && !writing) {
-      this.deps.left?.keep(id, active.content)
+      this.deps.left?.keep(id, active.content, active.typedInto)
       this.finishWrite(id, state, active)
     } else this.pump(id, state)
   }
