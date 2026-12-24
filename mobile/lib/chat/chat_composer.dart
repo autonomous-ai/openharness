@@ -157,6 +157,19 @@ class _ChatComposerState extends State<ChatComposer> {
     super.dispose();
   }
 
+  /// [sent] leaves the box. Answered late, the box may hold what was typed since: what follows [sent] stays, the caret at
+  /// its place in it, and a text that begins with anything else is left as it is.
+  void _take(String sent) {
+    final typed = _text.text;
+    if (!typed.startsWith(sent)) return;
+    final rest = typed.substring(sent.length).trimLeft();
+    final caret = _text.selection.extentOffset - (typed.length - rest.length);
+    _text.value = TextEditingValue(
+      text: rest,
+      selection: TextSelection.collapsed(offset: caret.clamp(0, rest.length)),
+    );
+  }
+
   Future<void> _send() async {
     final text = _text.text;
     if (text.trim().isEmpty || _sending) return;
@@ -170,8 +183,7 @@ class _ChatComposerState extends State<ChatComposer> {
     setState(() => _sending = true);
     try {
       final sent = await (box?.send(widget.onSend) ?? widget.onSend(text));
-      // Only what went: answered late, the box may hold what was typed since.
-      if (mounted && sent && box == null && _text.text == text) _text.clear();
+      if (mounted && sent && box == null) _take(text);
     } finally {
       if (mounted) setState(() => _sending = false);
     }
