@@ -436,7 +436,8 @@ export function ownSkill(skills: string): boolean {
   return ENGINES.some((engine) => ownUnder(skills, engine))
 }
 
-function ownUnder(skills: string, engine: DialEngine): boolean {
+/** Whether [skills] holds Harness's own skill, of any release's text, under [engine]'s name. */
+export function ownUnder(skills: string, engine: DialEngine): boolean {
   const now = held(skills, engine)
   return now === 'same' || now === 'ours'
 }

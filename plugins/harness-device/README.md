@@ -95,6 +95,9 @@ Codex's, as its eval measured it with its skill, `ring-the-dial-when-you-need-th
 > you go on with your pick). Finished work, progress and what the task already settles ring nothing. Anyone near the
 > dial can read the line, so it never holds a secret, a token or file content.
 
+Each line names its skill: a Codex home that holds Harness's skill as `dial` alone, such as one whose skills folder is
+Claude Code's too, gets Claude Code's line, which names that skill.
+
 In Claude Code it comes from the `SessionStart` hook in `hooks/hooks.json` (`hooks/start`), in Codex from the one in
 `hooks/codex.json` (`hooks/codex-start`), which Harness trusts as the plugin's other hooks. Each runs
 `harness device claude start` or `harness device codex start`, which prints the line only while Harness's own dial
