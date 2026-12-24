@@ -316,8 +316,9 @@ export class CodexNormalizer implements EngineNormalizer {
 
   get turnOpen(): boolean { return this.open }
 
-  /** See `LiveTurn.asking`. */
+  /** See `LiveTurn.asking` and `LiveTurn.call`. */
   get asking(): string | undefined { return this.turnAsking.value }
+  get openCall(): string | undefined { return this.turnAsking.call }
 
   closeTurn(): void { this.open = false; this.pendingTask = false }
 

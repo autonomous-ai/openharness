@@ -44,6 +44,11 @@ export class TurnAsking {
     return !this.told || this.open.size > 1 || [...this.open.values()].includes(false) ? undefined : `${this.openedAt}|${this.settled}`
   }
 
+  /** The call open now, by its id: what is drawn now asks for it. Absent where `value` is, and with none open. */
+  get call(): string | undefined {
+    return this.value === undefined ? undefined : [...this.open.keys()][0]
+  }
+
   private named(id: string): boolean {
     if (id && id.length <= CALL_ID_MAX) return true
     this.doubt()

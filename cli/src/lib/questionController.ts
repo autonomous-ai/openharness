@@ -894,6 +894,8 @@ export interface QuestionWatcherDeps {
   /** Which asking a dialog on this session's pane is now, by its engine's own records (kit/turnAsking.ts, #6147).
    *  Null: not known, as with no reader given. Undefined: its transcript is not attached yet. */
   asking?: (sessionId: string) => string | null | undefined
+  /** The call open in that asking, by its id, where one is known (facets/live.ts `call`). */
+  openCall?: (sessionId: string) => string | undefined
   /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). `queued`: one asked while
    *  the turn goes on, which holds no message behind it (#5520). */
   onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true; command?: string; whole?: boolean }) => void
@@ -2010,8 +2012,10 @@ export class QuestionWatcher {
     const fingerprint = fingerprintOf(view)
     // Already on the pane before this turn started → it belongs to whatever came
     // before, and has been answered. Say nothing until it changes or leaves. Read
-    // as the screen has it, as the turn's start read it.
-    if (onScreen?.kind === 'question' && this.preTurn.get(sessionId) === fingerprintOf(onScreen)) return
+    // as the screen has it, as the turn's start read it. But what this turn's own call asks for was never before it: a
+    // message that waited in the queue can start a turn and have its first call ask before that start is read (#6153).
+    if (onScreen?.kind === 'question' && this.preTurn.get(sessionId) === fingerprintOf(onScreen)
+      && (namedByWords(onScreen) || !this.deps.openCall?.(sessionId))) return
     this.preTurn.delete(sessionId)
     // As the screen has it, as preTurn is read: a hook's words joined to it are gone with its turn (endTurn).
     if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))

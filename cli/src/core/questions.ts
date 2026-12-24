@@ -61,6 +61,11 @@ export function createQuestions({
     const turn = live.snapshot()
     return turn.turnOpen && !subagentsRun(session.sessionId) ? turn.asking ?? null : null
   }
+  // The call it asks for, where that is told: open in the turn's own records.
+  const openCallOf = (id: string): string | undefined => {
+    const session = resolve(id)
+    return session && askingOf(id) ? liveTurn(session.sessionId)?.snapshot().call : undefined
+  }
   // AskUserQuestion bridge: mirrors the question to the device's question screen, and keys the device's
   // answer back into the CLI's own terminal dialog.
   const questions = new AskQuestionController({
@@ -142,6 +147,7 @@ export function createQuestions({
     hasDevice: (sessionId) => someoneCanAnswer() || followedByTool(agentIdFor(sessionId)),
     isDriving: (sessionId) => questions.isDriving(sessionId),
     asking: askingOf,
+    openCall: openCallOf,
     onQuestion: (sessionId, requestId, shaped, detail) => {
       deviceInput.setUserAction(agentIdFor(sessionId), true)
       questions.remember(requestId, sessionId)
