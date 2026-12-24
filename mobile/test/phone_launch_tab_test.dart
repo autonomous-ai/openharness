@@ -380,6 +380,45 @@ void main() {
         await leave(tester);
       });
 
+      testWidgets("a starter Desktop typed into OpenCode's box waits for no "
+          'answer, and stands after it', (tester) async {
+        final answer = Completer<Map<String, dynamic>>();
+        final app = await tour(
+          tester,
+          freshIn(setupFolder, 'opencode'),
+          conn: _FolderConn(() => answer.future),
+        );
+        final session = app.paneOfAgent('m', 'a')!.session!;
+        Future<void> drawBox(String words) async {
+          session.outputTicks.value++;
+          session.terminal.write(
+            '\x1b[H\x1b[2J       ┃\r\n       ┃  $words\r\n       ┃'
+            '\x1b[2;${11 + words.length}H',
+          );
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        const starter = 'make a clock';
+        final keyBar = find.byKey(const ValueKey('terminal-key-esc'));
+        expect(keyBar, findsNothing);
+        await drawBox(starter);
+        expect(find.text(starter), findsOneWidget);
+        expect(send, findsOneWidget);
+        expect(keyBar, findsOneWidget);
+
+        // Changed there meanwhile, it is still the starter that an emptied box offers.
+        await drawBox('make a');
+        answer.complete({'files': <String>[]});
+        await tester.pump();
+        await drawBox('');
+        expect(find.text(starter), findsOneWidget);
+        expect(find.text(starterTask), findsNothing);
+        expect(typed.toString(), isEmpty);
+        await leave(tester);
+      });
+
       testWidgets('a conversation begun before the answer gets no task', (
         tester,
       ) async {
