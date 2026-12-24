@@ -10,7 +10,7 @@ import { transcriptWaits } from '../lib/transcriptWaits.js'
 import { inChild } from '../testing/inChild.js'
 import { inoHandle, LARGE_INO } from '../testing/largeFileId.js'
 import { notAFile } from '../testing/notAFile.js'
-import { sameTranscript, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
+import { SAME_TRANSCRIPT_MS, sameTranscript, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
 
 /** Each path chokidar is given to watch, its own walk up to a missing file's folder too. */
 const added = vi.hoisted(() => [] as string[])
@@ -739,14 +739,14 @@ describe('Watcher, a file named another way (#6088)', () => {
     } finally { await watcher.stop() }
   })
 
-  it('a look that does not answer within 2 s is no match', async (ctx) => {
+  it('a look that does not answer within its bound is no match', async (ctx) => {
     const { named, watcher } = await spelled(linked, ctx)
     looks.mockImplementation(async (path) => path === named ? new Promise<string>(() => {}) : realpathSync.native(path))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       let settled: TailHold | null | undefined
       void watcher.hold('s1', named).then((hold) => { settled = hold })
-      await vi.advanceTimersByTimeAsync(1_999)
+      await vi.advanceTimersByTimeAsync(SAME_TRANSCRIPT_MS - 1)
       expect(settled).toBeUndefined()
       await vi.advanceTimersByTimeAsync(1)
       expect(settled).toBeNull()
