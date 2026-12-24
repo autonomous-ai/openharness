@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
@@ -19,7 +19,7 @@ import { hashOf } from '../../lib/log.js'
 import { HARNESS_AGENT_TOOLS, HARNESS_SHELL_VERBS } from '../facets/hooks.js'
 
 // How the watched path is changed: opened for writing in place, or a file renamed onto it.
-const disk = vi.hoisted(() => ({ watch: '', changes: [] as string[] }))
+const disk = vi.hoisted(() => ({ watch: '', changes: [] as string[], flushing: undefined as undefined | (() => void) }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   const writes = (flags: unknown) => typeof flags === 'number' ? (flags & 3) !== 0 : typeof flags === 'string' && flags !== 'r'
@@ -36,9 +36,11 @@ vi.mock('node:fs', async original => {
       if (args[1] === disk.watch) disk.changes.push('rename')
       return actual.renameSync(...args)
     },
+    // Another program's write while Harness waits on the disk.
+    fsync: (...args: Parameters<typeof actual.fsync>) => { disk.flushing?.(); actual.fsync(...args) },
   }
 })
-afterEach(() => { disk.watch = ''; disk.changes = [] })
+afterEach(() => { disk.watch = ''; disk.changes = []; disk.flushing = undefined })
 
 /** Harness as install.sh lays it down, at the folders this worker's daemon reads (vitest.setup.ts): the launcher, the
  *  managed Node with current-node naming it, and the CLI's bundle. An allow rule names only these (installedFiles). */
@@ -907,4 +909,43 @@ it('on Windows, prunes the forms Harness writes there', async () => {
   expect(execForm.args).toEqual(expect.arrayContaining(['--port', '19473']))
   expect(await installHookSettings('claude', declaring([{ event: 'SessionStart' }]), 19473, home, {}, 'win32')).toBe(true)
   expect(Object.keys(JSON.parse(readFileSync(file, 'utf8')).hooks)).toEqual(['SessionStart'])
+})
+
+// Codex writes its own notes into config.toml as it starts, a new file renamed onto the old one, while Harness prepares
+// the next Codex (#6146).
+const codexWrites = (file: string, note: string): void => {
+  const before = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  writeFileSync(`${file}.codex`, `${before}\n${note}\n`)
+  renameSync(`${file}.codex`, file)
+}
+
+it('prepares again when a Codex that starts writes config.toml meanwhile, and keeps what it wrote', async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const config = join(root, 'config.toml')
+  writeFileSync(config, 'model = "one"\n')
+  expect(await installHookSettings('codex', codex.settings, 4100, root)).toBe(true)
+  const installed = parseToml(readFileSync(config, 'utf8')) as Record<string, any>
+  let written = false
+  disk.flushing = () => { if (!written) { written = true; codexWrites(config, '[tui.model_availability_nux]\n"gpt" = 1') } }
+  expect(await installHookSettings('codex', codex.settings, 4100, root)).toBe(true)
+  expect(written).toBe(true)
+  expect(parseToml(readFileSync(config, 'utf8'))).toEqual({ ...installed, tui: { model_availability_nux: { gpt: 1 } } })
+  expect(error).not.toHaveBeenCalled()
+})
+
+it.each(['config.toml', 'hooks.json'])('gives up after three tries when %s changes in each, and names that file', async (name) => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  expect(await installHookSettings('codex', codex.settings, 4100, root)).toBe(true)
+  const tries = vi.spyOn(preparations, 'runHookPreparation')
+  let writes = 0
+  disk.flushing = () => { codexWrites(join(root, name), name === 'config.toml' ? `# note ${++writes}` : ' ') }
+  expect(await installHookSettings('codex', codex.settings, 4100, root)).toBe(false)
+  disk.flushing = undefined
+  expect(tries).toHaveBeenCalledTimes(3)
+  expect(error).toHaveBeenCalledTimes(1)
+  expect(String(error.mock.calls[0][0])).toContain(name)
+  expect(String(error.mock.calls[0][0])).not.toContain(name === 'config.toml' ? 'hooks.json' : 'config.toml')
 })

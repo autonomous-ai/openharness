@@ -353,6 +353,13 @@ describe('restarting an agent', () => {
       expect(await setup(row, { restartHeld: vi.fn(() => Promise.resolve(failed)) }).restart('a1')).toBe(failed)
     })
 
+    it('a first launch that failed for good answers a restart with the words on its row (#6146)', async () => {
+      const failed = { error: 'ENGINE_DID_NOT_START', detail: 'This harness did not start. Close it and open a new one.' }
+      const run = setup(agent({ sessionId: '', processIdentity: undefined, launch: { state: 'failed', ...failed } }))
+      expect(await run.restart('a1')).toEqual({ ok: false, ...failed })
+      expect(restartAgent).not.toHaveBeenCalled()
+    })
+
     it('a first launch still starting is refused: "This harness is still starting."', async () => {
       const run = setup(agent({ sessionId: '', launch: { state: 'starting', nativeToken: 'original' } }))
       expect(await run.restart('a1')).toEqual({ ok: false, error: 'NATIVE_LAUNCH_HELD', detail: 'This harness is still starting.' })
