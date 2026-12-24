@@ -2477,6 +2477,30 @@ void main() {
       expect(app.sent.box('m', 'a'), 'fix the footer\n\nthen the header');
     });
 
+    _run(
+      'sent since the agent was last known to rest, and an older line in its '
+      'words said again: it may still be taken, so it waits on',
+      (app) {
+        queued(app);
+        app.sent.engineGone('m', 'a');
+        app.read([]);
+        app.working = false;
+        app.after(1000);
+        app.hear(app.send('go on'), 'sent');
+        app.after(2100);
+        app.sent.lineHeard('m', 'a', 'go on', replay: true);
+        app.read([app.asked('go on', const Duration(minutes: 5))]);
+        expect(app.rows, ['go on']);
+        expect(app.sent.box('m', 'a'), 'fix the footer');
+        app.rest();
+        app.after(30000);
+        app.pane(true);
+        app.read([]);
+        expect(app.rows, isEmpty);
+        expect(app.sent.box('m', 'a'), 'fix the footer\n\ngo on');
+      },
+    );
+
     _run('held by Harness: never looked for', (app) {
       app.working = true;
       app.hear(app.send('fix the footer'), 'waiting');
