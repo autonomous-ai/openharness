@@ -162,6 +162,9 @@ class ChatGlass {
       )
       .position;
   double get offset => position.pixels;
+
+  /// On its way by a flick or a scroll. A frame asked for says nothing of it: a tool that runs spins in every one.
+  bool get moves => position.isScrollingNotifier.value;
   double get end => tester.getRect(list).bottom;
 
   /// Each line's top on the glass, by its words: those a reader sees. One only kept alive has no place.

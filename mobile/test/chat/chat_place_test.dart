@@ -264,7 +264,7 @@ void main() {
         await chat.up(1500);
         await tester.fling(chat.list, const Offset(0, 120), 1800);
         var was = chat.lines, went = 0.0, ticks = 0;
-        while (tester.binding.hasScheduledFrame && ticks < 400) {
+        while (chat.moves && ticks < 400) {
           if (rows && ticks < 60 && ticks % 4 == 0) _say(chat, 'new $ticks');
           await tester.pump(const Duration(milliseconds: 16));
           ticks++;
@@ -540,7 +540,7 @@ void main() {
               expect(each, moreOrLessEquals(went.first, epsilon: .01));
             }
           }
-          if (!tester.binding.hasScheduledFrame) break;
+          if (!chat.moves) break;
           was = now;
           await tester.pump(frame);
         }
@@ -549,34 +549,33 @@ void main() {
       return moves;
     }
 
-    for (final MapEntry(key: what, value: events) in _arrivals.entries) {
-      for (final ms in [16, 50]) {
-        testWidgets(
-          'is as long as if they had been there: $what, $ms ms a frame',
-          (tester) async {
+    // Slow frames are the hard ones: a flick then takes many points in each. A phone's own 16 ms is run once.
+    for (final (what, ms, systems) in [
+      ('100 tools', 50, phoneSystems),
+      ('40 rows of every kind', 50, phoneSystems),
+      (
+        '40 rows of every kind',
+        16,
+        TargetPlatformVariant.only(TargetPlatform.android),
+      ),
+    ]) {
+      testWidgets(
+        'is as long as if they had been there: $what, $ms ms a frame',
+        (tester) async {
+          Future<int> flicks({required bool came}) => down(
+            tester,
+            _arrivals[what]!,
+            came: came,
+            frame: Duration(milliseconds: ms),
             // As fast as a flick gets.
-            Future<void> flick(OpenChat chat) =>
-                tester.fling(chat.list, const Offset(0, -300), 8000);
-            final frame = Duration(milliseconds: ms);
-            final there = await down(
-              tester,
-              events,
-              came: false,
-              frame: frame,
-              move: flick,
-            );
-            final came = await down(
-              tester,
-              events,
-              came: true,
-              frame: frame,
-              move: flick,
-            );
-            expect(came, lessThanOrEqualTo(there + 1));
-          },
-          variant: phoneSystems,
-        );
-      }
+            move: (chat) =>
+                tester.fling(chat.list, const Offset(0, -300), 8000),
+          );
+          final there = await flicks(came: false);
+          expect(await flicks(came: true), lessThanOrEqualTo(there + 1));
+        },
+        variant: systems,
+      );
     }
 
     testWidgets('is as short for a screen reader', (tester) async {

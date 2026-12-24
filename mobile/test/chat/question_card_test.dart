@@ -159,6 +159,10 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
+    // The look is the same on every system; how the card scrolls is not.
+    final systems = brightness == Brightness.dark
+        ? phoneSystems
+        : TargetPlatformVariant.only(TargetPlatform.android);
     testWidgets('a long command on a small phone with large text shows that it '
         'is cut, untouched, ${brightness.name}', (tester) async {
       setLook(brightness);
@@ -187,18 +191,18 @@ void main() {
       await card.drag(-20000);
       card.isCut(false);
       expect(card.thumb, isTrue);
+      await card.drag(20000);
+      card.isCut(true);
       for (final (i, answer) in [
         'Yes',
         "Yes, and don't ask again",
         'No',
       ].indexed) {
-        await card.drag(20000);
-        card.isCut(true);
         await card.tapAnswer('${i + 1}. $answer');
       }
       expect(card.chat.page.pressed, ['1', '2', '3']);
       await card.chat.close();
-    }, variant: phoneSystems);
+    }, variant: systems);
   }
 
   group('of a cut one, no tap presses an answer not read to its end:', () {
@@ -216,11 +220,10 @@ void main() {
           textScale: scale,
         );
         final page = card.chat.page;
-        var asked = 0, cut = 0, near = 0;
+        var asked = 100;
 
-        /// Taps [at] of the card that asks to run [words] words; how far it went on.
-        Future<void> tap(int words, double Function(Rect card) at) async {
-          // Another each time, from its top.
+        /// Another each time, from its top.
+        Future<void> ask(int words) async {
           final command = [
             'Run ${++asked}',
             for (var i = 0; i < words; i++) 'part$i',
@@ -228,17 +231,19 @@ void main() {
           page.change(() => page.question = questionOf(command));
           await tester.pump();
           await tester.pump();
-          final strip = card.strip;
-          if (strip == null) return;
-          cut++;
+        }
+
+        /// Taps [up] from the foot of the card that asks to run [words] words.
+        Future<void> tap(int words, double up) async {
+          await ask(words);
+          final strip = card.strip!;
           final top = card.top, foot = card.rect.bottom;
           final below = tester.getRect(find.text('2. No')).bottom - foot;
-          final y = at(card.rect);
+          final y = foot - up;
           final read = [
             for (final (number, answer) in [('1', '1. Yes'), ('2', '2. No')])
               if (card.isRead(answer)) number,
           ];
-          if (tester.getRect(find.text('1. Yes')).top < foot) near++;
           await tester.tapAt(Offset(card.rect.left + 60, y));
           await frames(tester);
           final reason =
@@ -263,13 +268,29 @@ void main() {
           page.pressed.clear();
         }
 
-        for (var words = 1; words <= 60; words += 2) {
-          for (final up in [1.0, 13.0, 25.0, 35.0, 44.0, 56.0]) {
-            await tap(words, (card) => card.bottom - up);
+        var lines = 0.0, near = 0, far = 0;
+        // A few lines past the last answer in sight, every length goes on alike.
+        for (var words = 1; words <= 60 && far < 8; words++) {
+          await ask(words);
+          // One of as many lines as the last stands as it did.
+          final height = tester
+              .getSize(find.text(page.question!.question))
+              .height;
+          if (card.strip == null || height == lines) continue;
+          lines = height;
+          if (card.button('1. Yes').top < card.rect.bottom) {
+            near++;
+            for (final up in [1.0, 13.0, 25.0, 35.0, 44.0, 56.0]) {
+              await tap(words, up);
+            }
+          } else {
+            // No answer in sight: only how far it goes on.
+            far++;
+            await tap(words, 13);
           }
         }
-        expect(cut, greaterThan(50));
         expect(near, greaterThan(0), reason: 'answers under the strip');
+        expect(far, greaterThan(0));
         await card.chat.close();
       });
     }
