@@ -3450,12 +3450,25 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     /** The plan recorded at 100 columns with [step] in it, its rules as a pane of [width] draws them. */
     const plan = (width: number, step = 'Make a file') => stripAnsi(screen('permission-ready-plan-2.1.358-100x40'))
       .replace('1. Make a file', () => `1. ${step}`).replace(/([\u2594\u254c\u2500])\1{90,}/g, (rule, one: string) => one.repeat(rule.length - 100 + width))
+    // A folder of 40 letters: on one row at 100 columns, broken inside its name at 43, where its row reads two ways.
+    const FOLDER = `/tmp/${'folder-'.repeat(5)}`
+    const inFolder = (width: number, ...rows: string[]) => {
+      const pane = stripAnsi(MAIN[width]).replace(/ {3}2\. Yes, and always[^]*?(?=\n {3}3\.)/, () => rows.join('\n'))
+      expect(inspect(pane).question).toMatchObject({ whole: true, rows: [{ label: 'Yes' }, { number: '2' }, { number: '3' }, { label: 'No' }] })
+      return pane
+    }
     const ANOTHER: Array<[string, string, string, Partial<State>]> = [
       ['words a blank apart at one width, the last call still open', WIDE, APART, {}],
       ['words a blank apart at one width, after another width', NARROW, boxed(60, 'touch made.txt &&', 'echo do ne'), {}],
+      ['a row that breaks elsewhere at one width', boxed(100, 'touch made.txt', 'echo done'), boxed(100, 'touch made.txt echo done'), {}],
+      ['a row that breaks elsewhere at one width, after another width', NARROW, boxed(60, 'touch made.txt', '&& echo done'), {}],
       ['another call at a new width', WIDE, NARROW, { asking: SECOND, call: 'toolu_3' }],
       ['no call named at a new width', WIDE, NARROW, { call: undefined }],
       ['other words at a new width', WIDE, boxed(60, 'touch mode.txt &&', 'echo done'), {}],
+      ['words gone from the end at a new width', boxed(100, 'touch made.txt && echo done twice'), NARROW, {}],
+      ['a bar before the command at a new width', boxed(100, '\u2502 touch made.txt'), boxed(60, 'touch made.txt'), {}],
+      ['a choice answered on the computer at the new width alone', inFolder(100, `   2. Yes, and always allow access to ${FOLDER} from this project`),
+        inFolder(43, '   2. Yes, and always allow access to', `      ${FOLDER.slice(0, 36)}`, `      ${FOLDER.slice(36)} from this project`), {}],
       ['words a blank apart at a new width, on a row that breaks at neither', WIDE, boxed(60, 'touch made.txt &&', 'echo do ne'), {}],
       ['a row that reads as a status line at a new width', adding(100, 'wait (5s)'), adding(60, 'wait (9s)'), {}],
       ['an Edit\'s row a blank apart at a new width', adding(100, 'a b'), adding(60, 'ab'), {}],
@@ -3485,7 +3498,8 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
     it.each([
       ['a plan', plan(100), plan(60)],
       ['its cursor on another row', stripAnsi(MAIN[100]).replace(' \u276f 1. Yes', '   1. Yes').replace('   2. Yes', ' \u276f 2. Yes'), MAIN[60]],
-      ['its clock ran on', screen('autoblock-2.1.347-100x30'), screen('autoblock-2.1.347-60x30')],
+      ['its clock ran on', ...[['autoblock-2.1.347-100x30', '\n rm -rf "$X"/* && echo done'], ['autoblock-2.1.347-60x30', '\n \u2502 rm -rf "$X"/* &&\n \u2502 echo done']]
+        .map(([name, command]) => stripAnsi(screen(name)).replace('\n rm -rf "$X"/*', () => command)) as [string, string]],
     ])('the same request: %s', async (_what, before, after) => {
       const { t, state } = await told(before)
       state.pane = after
@@ -3538,8 +3552,17 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       t.watcher.stopAll()
     })
 
-    it('an ordinary poll asks the records nothing', async () => {
+    it.each([['its asking known', FIRST], ['nor any asking', null]])('no call named as it was told nor since is another at a new width: %s', async (_what, asking) => {
+      const { t, state } = await told(WIDE, { call: undefined, asking })
+      state.pane = NARROW
+      await t.polls(2)
+      expect(new Set(t.ids()).size).toBe(2)
+      t.watcher.stopAll()
+    })
+
+    it.each([['at the width it was told', []], ['at a new width', [NARROW]]])('an ordinary poll asks the records nothing: %s', async (_when, panes) => {
       const { t, state } = await told(WIDE)
+      for (const pane of panes) { state.pane = pane; await t.polls() }
       const asked = vi.fn(() => 'toolu_2')
       Object.defineProperty(state, 'call', { get: asked })
       await t.polls(5)
