@@ -87,7 +87,8 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     expect(await ran).toBe('timeout')
     expect(pid).toBeGreaterThan(0)
     const sleeper = Number(readFileSync(child, 'utf8'))
-    expect(() => process.kill(sleeper, 0)).toThrow()
+    // Gone once reaped: a killed process is a zombie until then, which kill -0 still finds.
+    await vi.waitFor(() => { expect(() => process.kill(sleeper, 0)).toThrow() }, { timeout: 1_000 })
   })
 
   it('leaves nothing of the group once it says timeout: a child that outlives the ask to end is ended too', async () => {
@@ -109,7 +110,8 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
       throw Object.assign(new Error('full'), { code: 'ENOSPC' })
     })
     await expect(ran).rejects.toMatchObject({ code: 'ENOSPC' })
-    expect(() => process.kill(-leader, 0)).toThrow()
+    // Gone once reaped: a killed process is a zombie until then, which kill -0 still finds.
+    await vi.waitFor(() => { expect(() => process.kill(-leader, 0)).toThrow() }, { timeout: 1_000 })
   })
 
   it('takes an installer that is over before its start is read for done, or for failed by its own code', async () => {
