@@ -56,14 +56,15 @@ describe.skipIf(!real.ok)(`the door, real Codex${real.why && ` (${real.why})`}`,
     expect(readdirSync(dir)).toEqual([])
   })
 
-  it('pins codex-code-mode-host and codex-exec-server beside it', () => {
+  it('pins codex-code-mode-host beside it, and the rg of its package', () => {
     checkPin()
     const shas = codexShas()
-    expect(Object.keys(shas)).toEqual(expect.arrayContaining(['codex', 'codex-code-mode-host', 'codex-exec-server']))
+    expect(Object.keys(shas)).toEqual(['codex-code-mode-host', 'codex-path/rg', 'codex'])
     for (const sha of Object.values(shas)) expect(sha).toMatch(/^[0-9a-f]{64}$/)
     linkPinned(dir)
     const codex = realpathSync(join(dir, 'codex'))
     expect(codexTools()).toBe(dirname(dirname(codex)))
-    expect(readdirSync(dirname(codex)).sort()).toEqual(Object.keys(shas).sort())
+    expect(readdirSync(dirname(codex)).sort()).toEqual(['codex', 'codex-code-mode-host'])
+    expect(readdirSync(codexTools())).toEqual(expect.arrayContaining(['bin', 'codex-package.json', 'codex-path', 'codex-resources']))
   })
 })

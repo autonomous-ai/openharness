@@ -1608,10 +1608,14 @@ describe('the pin', () => {
   })
 
   it('refuses a package that cannot be read whole', async () => {
-    chmodSync(join(cask, '..', 'codex-resources', 'voice'), 0o000)
-    onTestFinished(() => chmodSync(join(cask, '..', 'codex-resources', 'voice'), 0o755))
-    const door = await open()
-    expect(await refusal(() => door.pinCodex())).toEqual({ exit: 2, message: "codex's package cannot be read whole" })
+    const voice = join(cask, '..', 'codex-resources', 'voice')
+    chmodSync(voice, 0o000)
+    try {
+      const door = await open()
+      expect(await refusal(() => door.pinCodex())).toEqual({ exit: 2, message: "codex's package cannot be read whole" })
+    } finally {
+      chmodSync(voice, 0o755)
+    }
   })
 
   it('linkPinned puts a link to the pinned binary, not to the link on PATH', async () => {

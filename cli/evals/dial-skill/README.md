@@ -894,7 +894,8 @@ home, the exec cap and the spend cap.
   `/private/var/tmp/codex-0.180.0-pkg/x/package/vendor/aarch64-apple-darwin/bin/`). A script or another wrapper, one in
   the account's home and one with no `codex-code-mode-host` beside it are refused (exit 2). Each file of its folder is
   pinned by real path and SHA-256, and looked at again before each start and after each run. A folder there has a path
-  and no hash.
+  and no hash. So is what the package keeps beside `bin/`, whole: `codex-package.json`, `codex-path/`, whose `rg` Codex
+  runs, and `codex-resources/`, where it looks for its helpers first. One of them put there later is a change too.
 - The judge is Claude, so `claude` and `CLAUDE_CONFIG_DIR` are as in Run (or `JUDGE_CLAUDE_CONFIG_DIR`, Isolation).
 - A Codex that a spec starts counts as another Codex when its home is one the login is refreshed from (below). A trial
   on a stub is `stubPass.real.spec.ts`.
@@ -928,7 +929,7 @@ refresh the login.
 
 A pass writes in its variant's folder: `execs.jsonl` (a line a run, before it starts), `probes.jsonl`, `results.jsonl`,
 `errors.jsonl`, `summary.json` and, which git ignores, `traces/` and `progress.txt`. A row also has the pids and times
-of `beside`. Of Codex's folder `summary.json` names `codex`, `codex-code-mode-host` and `codex-exec-server` alone, each
+of `beside`. Of Codex's package `summary.json` names `codex`, `codex-code-mode-host` and `codex-path/rg` alone, each
 with its SHA-256. The exec cap counts what is in `execs.jsonl`, so it is committed with the rows.
 
 A flow takes one pass at a time, whatever its variant and its home, and passes of one kind: on a stub, or with a login.
