@@ -1788,6 +1788,30 @@ describe('an approval is one asking', () => {
     t.watcher.stopAll()
   })
 
+  // Its row is open on every client then, so an answer can come before the next read finds it drawn.
+  it.each<[string, string | null, string | null, boolean]>([
+    ['in doubt', null, null, true],
+    ['nothing settled', FIRST, FIRST, true],
+    ['another call settled', FIRST, SECOND, false],
+    ['in doubt, and the records tell now', null, SECOND, false],
+  ])('an answer that comes just after a read missed its dialog, %s', async (_when, told, now, goesIn) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const t = watching(told)
+    await t.polls(2)
+    t.state.view = null
+    await t.polls()
+    Object.assign(t.state, { view: approval, asking: now })
+    const apply = vi.fn(async () => true)
+    const controller = new AskQuestionController({ getSession: row, capture: async () => 'pane', acquireControl: () => () => {}, wait: async () => {},
+      readQuestion: async (): Promise<PaneView> => apply.mock.calls.length ? null : approval, sendKey: vi.fn(async () => true),
+      sendText: vi.fn(async () => true), questionControlFor: () => ({ apply }), asking: t.asking,
+      heldRequestId: (sessionId, view) => t.watcher.heldRequestId(sessionId, view) })
+    const result = await controller.answer({ sessionId: 'session', requestId: t.ids()[0], answers: { [approval.question]: approval.rows[0].label } })
+    expect(result).toMatchObject(goesIn ? { ok: true } : { ok: false, error: 'STALE_QUESTION' })
+    expect(apply).toHaveBeenCalledTimes(goesIn ? 1 : 0)
+    t.watcher.stopAll()
+  })
+
   it('waits at most 3 reads for a transcript not attached yet, then is in doubt', async () => {
     const t = watching(undefined)
     t.state.asking = undefined
