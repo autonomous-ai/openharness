@@ -1,5 +1,6 @@
 // The devices (services/devices.ts): what the core tells them reaches the dial and the window bridges, what
 // they say reaches the core through its API alone, and the fleet failing costs the dial nothing.
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
@@ -188,9 +189,23 @@ vi.mock('../cable/cableFleet.js', async (real) => {
       return Promise.resolve()
     }
     agentSeen = recorder('agentSeen')
-    question = recorder('question')
-    questionClose = recorder('questionClose')
-    hold = recorder('hold')
+    // As the fleet tells dial-rang.json (cableFleet.ts): an ask opens its request there, a close drops it.
+    private rangFile() { return (this.args[1] as DaemonCableHost).rang }
+    question(...args: unknown[]) {
+      this.rangFile()?.open(args[1] as string)
+      this.calls.push(['question', args])
+      return Promise.resolve()
+    }
+    questionClose(...args: unknown[]) {
+      this.rangFile()?.closed(args[1] as string)
+      this.calls.push(['questionClose', args])
+      return Promise.resolve()
+    }
+    hold(...args: unknown[]) {
+      this.rangFile()?.open(args[1] as string)
+      this.calls.push(['hold', args])
+      return Promise.resolve()
+    }
     turnStarted = recorder('turnStarted')
     turnStep = recorder('turnStep')
     turnReply = recorder('turnReply')
@@ -19896,6 +19911,58 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await vi.advanceTimersByTimeAsync(MINUTE)
         expect(keys()).toEqual(['q:h1'])
       })
+  })
+
+  // Which Harness pane request rang on which dial, in dial-rang.json beside dial-needs.json (cable/dialRangFile.ts), so a
+  // dial told before a restart gets the card back with no ring.
+  describe('which request rang on which dial outlives a restart of the devices (#6157)', () => {
+    const FILE = () => join(dataDir, 'dial-rang.json')
+    const T = Date.parse('2026-12-24T03:00:00Z')
+    const MINUTE = 60_000
+    const MAC = 'e2:e0:00:00:00:0a'
+    const digest = (what: string) => createHash('sha256').update(what).digest('hex').slice(0, 16)
+    const entry = (requestId: string) => ({ dial: digest(MAC), request: digest(requestId), at: T - MINUTE })
+    const requests = () => (JSON.parse(readFileSync(FILE(), 'utf8')) as { rows: Array<{ request: string }> }).rows.map(({ request }) => request)
+    const QUESTIONS = [{ key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }]
+    const asked = (port: DevicesPort, requestId: string) =>
+      port.card({ type: 'commander_question', agentId: 'h1', payload: { requestId, questions: QUESTIONS } })
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(T)
+    })
+
+    it("an entry whose request the core asks again stays; one not asked 2 minutes after the first attach's reads goes", async () => {
+      writeFileSync(FILE(), JSON.stringify({ v: 1, rows: [entry('q_5a1c0e22'), entry('q_0d4f8b37')] }))
+      const { port } = devices({ core: bound() })
+      expect(host().rang?.knows(MAC, 'q_0d4f8b37')).toBe(true)
+      asked(port, 'q_5a1c0e22')
+      // However long the start took, nothing goes before the agents are known.
+      await vi.advanceTimersByTimeAsync(10 * MINUTE)
+      expect(requests()).toEqual([digest('q_5a1c0e22'), digest('q_0d4f8b37')])
+      await seen.host.watching!(true)
+      await vi.advanceTimersByTimeAsync(2 * MINUTE + 1_000)
+      expect(requests()).toEqual([digest('q_5a1c0e22')])
+      expect(host().rang?.knows(MAC, 'q_5a1c0e22')).toBe(true)
+      expect(host().rang?.knows(MAC, 'q_0d4f8b37')).toBe(false)
+    })
+
+    it('a request the core closes leaves the file', async () => {
+      writeFileSync(FILE(), JSON.stringify({ v: 1, rows: [entry('q_5a1c0e22')] }))
+      const { port } = devices({ core: bound() })
+      asked(port, 'q_5a1c0e22')
+      port.card({ type: 'commander_question_close', agentId: 'h1', payload: { requestId: 'q_5a1c0e22' } })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(requests()).toEqual([])
+    })
+
+    it('a stop writes what waits at once', async () => {
+      const { port } = devices({ core: bound() })
+      // As a dial's session does once the dial answered after a ring.
+      host().rang?.rang(MAC, 'q_5a1c0e22')
+      expect(existsSync(FILE())).toBe(false)
+      await port.stop()
+      expect(requests()).toEqual([digest('q_5a1c0e22')])
+    })
   })
 })
 
