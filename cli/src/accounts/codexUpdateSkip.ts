@@ -14,7 +14,7 @@
  * Nothing else asks again for one already waiting, its question rung long ago: a read that failed is tried again, and
  * a key is followed by a read a little later, which presses again while both reads still show the screen. Nothing reads
  * it between a key and that read, so no second Esc goes in before Codex has drawn the first away. Both bounded: past
- * them a line says it is left at the screen.
+ * them a line says so: left at the screen once its keys are used up, reads stopped once none could be read.
  */
 import { errorKind } from '../lib/log.js'
 import { LAUNCH_READ_MS } from '../lib/questionController.js'
@@ -32,6 +32,9 @@ export const SKIP_TRIES = 3
 export const SKIP_CHECK_MS = { rejected: 2_000, taken: 5_000, possibly: 5_000 } as const
 /** From a read that failed, or that the daemon could not make, to the next: then it is left. */
 export const SKIP_REREAD_MS: readonly number[] = [2_000, 10_000, 60_000]
+/** The same while its launch read lasts, at the gaps the core's own launch read takes after its first minute (1, 2, 4,
+ *  8, 16, 30 min, lib/questionController.ts BACK_OFF_MIN): a slow start may stay blank past 72 s (#6109, real run). */
+export const LAUNCH_REREAD_MS: readonly number[] = [...SKIP_REREAD_MS, 120_000, 240_000, 480_000, 960_000, 1_800_000]
 
 /**
  * A Codex Harness started. Every row is a pane Harness made: discovery keeps only the panes this daemon tagged
@@ -102,9 +105,10 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
     due.set(agentId, { timer, after })
   }
 
+  /** No more reads this launch: its keys used up while two reads still showed the screen, or none could be read. */
   function leave(agentId: string, why: 'keys' | 'unread', pressed = 0): void {
     left.set(agentId, why)
-    log(`[codex-update] left at the screen · ${why === 'keys' ? `${pressed} keys` : 'unread'}`)
+    log(why === 'keys' ? `[codex-update] left at the screen · ${pressed} keys` : '[codex-update] reads stopped · unread')
   }
 
   async function read(row: RegisteredSession): Promise<Screen> {
@@ -153,9 +157,10 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       if (!rows.has(agentId)) return
       if (screen === 'unread') {
         const n = failed.get(agentId) ?? 0
-        if (n >= SKIP_REREAD_MS.length) { leave(agentId, 'unread'); return }
+        const gaps = launching.has(agentId) ? LAUNCH_REREAD_MS : SKIP_REREAD_MS
+        if (n >= gaps.length) { leave(agentId, 'unread'); return }
         failed.set(agentId, n + 1)
-        later(agentId, SKIP_REREAD_MS[n], 'read')
+        later(agentId, gaps[n], 'read')
         return
       }
       failed.delete(agentId)

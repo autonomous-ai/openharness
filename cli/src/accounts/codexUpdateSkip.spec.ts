@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentLaunch, RegisteredSession } from '../lib/registry.js'
 import type { Look } from './coreDoor.js'
-import { createCodexUpdateSkip, SKIP_AT_ONCE, SKIP_CHECK_MS, SKIP_FOLLOW_MAX, SKIP_REREAD_MS, SKIP_TRIES } from './codexUpdateSkip.js'
+import { createCodexUpdateSkip, LAUNCH_REREAD_MS, SKIP_AT_ONCE, SKIP_CHECK_MS, SKIP_FOLLOW_MAX, SKIP_REREAD_MS, SKIP_TRIES } from './codexUpdateSkip.js'
 
 const STARTING: AgentLaunch = { state: 'starting' }
 const READY: AgentLaunch = { state: 'ready' }
@@ -250,7 +250,7 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     expect(t.pressed()).toEqual(['a1'])
   })
 
-  it(`leaves one whose reads fail ${SKIP_REREAD_MS.length + 1} times in a row, and says so`, async () => {
+  it(`stops reading one outside a launch whose reads fail ${SKIP_REREAD_MS.length + 1} times in a row, never saying it is at the screen`, async () => {
     const t = setup()
     t.door.look.mockRejectedValue(Object.assign(new Error('x'), { code: 'DAEMON_GONE' }))
     t.start('a1', { launch: READY })
@@ -260,7 +260,8 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     }
     await t.settled()
     expect(t.door.look).toHaveBeenCalledTimes(SKIP_REREAD_MS.length + 1)
-    expect(t.lines.at(-1)).toBe('[codex-update] left at the screen · unread')
+    expect(t.lines.at(-1)).toBe('[codex-update] reads stopped · unread')
+    expect(t.lines.join('\n')).not.toContain('left at the screen')
     // Until it asks: then it is read again.
     vi.advanceTimersByTime(3_600_000)
     await t.settled()
@@ -272,7 +273,7 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
 
   const UNKNOWN: Look = { state: 'unknown', dialog: null, commands: 0 }
 
-  it('presses at the question of a launch that read blank for 80 s, past every reread', async () => {
+  it('presses at the question of a launch that read blank for 80 s', async () => {
     const t = setup({ a1: [UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UPDATE] })
     t.start('a1')
     for (const ms of [...SKIP_REREAD_MS, 8_000]) {
@@ -280,11 +281,36 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
       vi.advanceTimersByTime(ms)
     }
     await t.settled()
-    expect(t.lines.at(-1)).toBe('[codex-update] left at the screen · unread')
     expect(t.pressed()).toEqual([])
     t.skip.asked('a1')
     await t.settled()
     expect(t.pressed()).toEqual(['a1'])
+  })
+
+  it('reads a launch blank past 72 s again at growing gaps while its launch read lasts, and presses once it is drawn, with no question', async () => {
+    const t = setup({ a1: [UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UPDATE] })
+    t.start('a1')
+    for (const ms of LAUNCH_REREAD_MS.slice(0, 5)) {
+      await t.settled()
+      vi.advanceTimersByTime(ms)
+    }
+    await t.settled()
+    expect(t.pressed()).toEqual(['a1'])
+    expect(t.lines.join('\n')).not.toContain('stopped')
+  })
+
+  it('stops reading a launch that stays blank when its launch read is over, saying so, never that it is at the screen', async () => {
+    const t = setup({}, 60_000)
+    t.door.look.mockResolvedValue(UNKNOWN)
+    t.start('a1')
+    for (const ms of [...LAUNCH_REREAD_MS, 3_600_000]) {
+      await t.settled()
+      vi.advanceTimersByTime(ms)
+    }
+    await t.settled()
+    // Followed 60 s: read at 0, 2, 12 and 72 s, the last outside its launch read.
+    expect(t.door.look).toHaveBeenCalledTimes(SKIP_REREAD_MS.length + 1)
+    expect(t.lines).toEqual(['[codex-update] reads stopped · unread'])
   })
 
   it('presses at a question 5 s into the 60 s wait after failed reads, not at the wait\'s end', async () => {
