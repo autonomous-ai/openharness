@@ -282,6 +282,9 @@ void main() {
         expect(find.semantics.byValue(words), findsOne);
         await tester.longPressAt(tester.getTopLeft(plain) + const Offset(9, 9));
         await tester.pump();
+        // Built again, as each word of another answer does: they stay selected.
+        look.value = themeLight;
+        await frames(tester);
         expect(
           tester
               .state<EditableTextState>(plain)
@@ -368,6 +371,13 @@ void main() {
     expect(chat.inSight, contains('Some words'));
     expect(chat.inSight, contains('d cell'));
     expect(find.byType(Table), findsOneWidget);
+
+    // It fails the other way too, and the log has said it.
+    chat.hear([answer('\n\nAn unbuildable end')]);
+    await frames(tester);
+    expectTold(tester, 'unbuildable');
+    expect(chat.lines.keys, contains(endsWith('An unbuildable end')));
+    expect(log.lines, hasLength(1));
   });
 
   for (final word in ['unbuildable', 'undrawable', 'unframed']) {
@@ -384,10 +394,19 @@ void main() {
       await tester.pump();
       final before = chat.inSight['before it']!;
 
-      chat.hear([answer(' and $word ones\n\nAnd on')]);
-      await tester.pump();
-      expect(tester.takeException(), isNotNull);
+      final told = await collectErrors(() async {
+        chat.hear([answer(' and $word ones\n\nAnd on')]);
+        await tester.pump();
+      });
       expect(chat.inSight['before it'], before);
+      // Nothing more fails for it in that frame: what failed is not drawn, touched or heard.
+      expect(told, isNotEmpty);
+      expect(told, everyElement(matches('cannot read|was not laid out')));
+      final failed = find.byType(ChatGuard).first;
+      expect(failed, paintsNothing);
+      await tester.tapAt(
+        tester.getRect(failed).bottomLeft + const Offset(20, -20),
+      );
 
       var said = 'First\n\nSome **words** and $word ones\n\nAnd on';
       await tester.pump();
