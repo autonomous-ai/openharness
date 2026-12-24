@@ -843,7 +843,7 @@ function codexKnown(lines: string[], start: number, rows: QuestionRow[]): string
  * whole, a dialog whose subject is read whole (claudeSubject, codexEdits), or one claudeKnown or CODEX_KNOWN knows. Any other is the computer's to approve, and only its No is free: what
  * the reader can't place, it can't say runs (Builder09's review of #6063).
  */
-function placeApproval(found: FoundDialog & { start?: number }, lines: string[], engine: PlacedEngine): FoundDialog {
+function placeApproval(found: FoundDialog, lines: string[], engine: PlacedEngine): FoundDialog {
   const { view, at, start } = found
   if (view.kind !== 'question' || view.command !== undefined || !approves(view)) return { view, at }
   // The model's own question, with the row to type an answer in (Claude Code) or its Enter to submit (Codex): a row of it
@@ -996,9 +996,9 @@ export function locateQuestionPane(capture: string, engine?: PlacedEngine): Foun
   const { view, at } = looseRows(placeApproval(found, lines, engine), lines, found.start, engine)
   const own = ownQuestion(found, lines, engine)
   const rows = exactRows(found, lines, raw, engine) ?? own
-  if (rows === null || view.kind !== 'question') return { view, at }
+  if (rows === null || view.kind !== 'question') return { view, at, start: found.start }
   // Which of its call's questions it is, the engine's own reader reads (`place`).
-  return { view: { ...view, mark: requestMark(rows), ...(own === null ? {} : { place: null }) }, at }
+  return { view: { ...view, mark: requestMark(rows), ...(own === null ? {} : { place: null }) }, at, start: found.start }
 }
 
 
@@ -1087,7 +1087,7 @@ const CLOCK_RE = /(⚠ [^⚠\n]*(?:\n[^⚠\n]*)?\bin)\s+\d+(?::\d\d){1,2}\b/g
  * the width of its rules, where it wraps a choice, and in the engine's notes under Claude Code's last dashed rule, where
  * they wrap and the clock of `⚠ Claude Code will automatically block this request in 1:55, …`.
  */
-function exactRows({ view, at, start }: FoundDialog & { start?: number }, lines: string[], raw: string[], engine: PlacedEngine): string | null {
+function exactRows({ view, at, start }: FoundDialog, lines: string[], raw: string[], engine: PlacedEngine): string | null {
   if (start === undefined || view.kind !== 'question' || view.multi || !approves(view)) return null
   const top = engine === 'codex' ? range(0, start).findLast((i) => codexTitle(lines, i)) ?? -1 : claudeTop(lines, start)
   if (top < 0) return null
@@ -1109,7 +1109,7 @@ function exactRows({ view, at, start }: FoundDialog & { start?: number }, lines:
 
 /** The frame of the Claude Code dialog whose first row is at `start`, or -1: a plan ready to run has its question under a
  *  frame of its own, below the plan's. */
-function claudeTop(lines: string[], start: number): number {
+export function claudeTop(lines: string[], start: number): number {
   const above = (end: number) => lines.slice(0, Math.max(0, end)).findLastIndex((line) => CLAUDE_FRAME_RE.test(line) || CLAUDE_PLAN_FRAME_RE.test(line))
   const top = above(start)
   if (top < 0 || !CLAUDE_READY_RE.test(lines[top + 1])) return top
@@ -1118,7 +1118,7 @@ function claudeTop(lines: string[], start: number): number {
 }
 
 /** The live dialog, with the line of its first row where it has one. */
-function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undefined, capture: string): (FoundDialog & { start?: number }) | null {
+function findDialog(lines: string[], raw: string[], engine: PlacedEngine | undefined, capture: string): FoundDialog | null {
   // Each CLI words its own footer, and OpenCode rewords it PER SCREEN — `enter submit` on a single
   // question, `enter toggle` on a multi-select, `enter confirm` on a step of a multi-question. They all
   // mark the same thing: the bottom of a live dialog.

@@ -59,7 +59,8 @@ export interface QuestionView {
    * A question of an engine whose records say which asking it is carries one of its words, and is named as an approval is (#6153).
    */
   mark?: string
-  /** That question's place among its call's, from 1: 0 for its call's only one, null where the screen doesn't say. */
+  /** That question's place among its call's, from 1: 0 for its call's only one, null where the screen doesn't say. On an
+   *  approval, null where the screen doesn't say it is the lead's own (Claude Code, #6153), and never a number. */
   place?: number | null
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */
@@ -148,7 +149,8 @@ export interface QueuedReading {
    *  the newest as the core takes: what tells an answer that went in at once from one that went nowhere. */
   sent: string[]
 }
-export interface FoundDialog { view: QuestionView | ReviewView; at: number }
+/** `at`: the line it is anchored on, its footer mostly; `start`: its first row's, where the reader has one. */
+export interface FoundDialog { view: QuestionView | ReviewView; at: number; start?: number }
 export interface ScreenReading {
   activity: { label: string; indicator: string } | null
   busy: boolean
