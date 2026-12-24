@@ -268,7 +268,7 @@ function questionTab(capture: string, at: number): number | null {
   for (let i = at; i >= 0 && at - i <= TAB_BAR_REACH; i--) {
     if (TAB_BAR.test(plain(rows[i]).trim())) { bar = i; break }
   }
-  const footer = plain(rows.slice(at).join(' '))
+  const footer = plain(rows.slice(at).join(' ')).replace(/\s+/g, ' ')
   const lone = ROW_KEYS.test(footer) && !QUESTION_KEYS.test(footer) ? 0 : null
   if (bar < 0 || (plain(rows[bar]).match(/[☐☒]/g)?.length ?? 0) < 2) return lone
   // A bar above an earlier dialog's end is that dialog's, left in the scrollback. Looked for only once a bar is found:
