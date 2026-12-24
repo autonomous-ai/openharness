@@ -16,6 +16,19 @@ typedef _Change = FutureOr<void> Function(OpenChat chat);
 void _say(OpenChat chat, String text) =>
     chat.conversation.ingest('text_delta', {'content': text});
 
+const _first = (id: '1', text: 'waits first', says: true);
+const _second = (id: '2', text: 'waits second', says: true);
+
+/// The first of two messages that wait, waiting no more.
+final _waitsOver = <String, _Change>{
+  'given back': (_) {},
+  'taken in while the agent works': (chat) =>
+      chat.conversation.ingest('user_message', {'content': _first.text}),
+  'read as the next turn': (chat) => chat.conversation
+    ..ingest('turn_ended', {})
+    ..ingest('turn_started', {'userMessage': _first.text}),
+};
+
 /// What happens to a chat while somebody reads it. [below]: how much of the foot of the screen it takes.
 final _changes = <(String, {double below, _Change change})>[
   ('a new row', below: 0, change: (chat) => _say(chat, 'new and short')),
@@ -42,6 +55,11 @@ final _changes = <(String, {double below, _Change change})>[
     'the typing dots and the status line',
     below: 0,
     change: (chat) => chat.conversation.ingest('turn_started', {}),
+  ),
+  (
+    'a message that waits',
+    below: 0,
+    change: (chat) => chat.page.change(() => chat.page.waiting = [_first]),
   ),
   (
     'a question',
@@ -156,6 +174,30 @@ void main() {
         chat.still(was, bottom: bottom);
         await chat.close();
       });
+    }
+
+    for (final MapEntry(key: how, value: over) in _waitsOver.entries) {
+      // Far enough that there is something to stand on: with both still in sight, and from afar.
+      for (final points in [200.0, 5000.0]) {
+        testWidgets('from $points, a waiting message $how', (tester) async {
+          final chat = await openChat(tester);
+          chat.conversation.ingest('turn_started', {});
+          chat.page.change(() => chat.page.waiting = [_first, _second]);
+          await tester.pump();
+          await chat.up(points);
+          // The waiting ones are under every other line, and move up as one goes.
+          final was = chat.lines
+            ..remove(_first.text)
+            ..remove(_second.text);
+          await over(chat);
+          chat.page.change(() => chat.page.waiting = [_second]);
+          await tester.pump();
+          chat.still(was);
+          await frames(tester);
+          chat.still(was);
+          await chat.close();
+        });
+      }
     }
 
     testWidgets('inside the answer that grows', (tester) async {
@@ -304,6 +346,22 @@ void main() {
             reason: 'the newest row is on the screen',
           );
         }
+        await chat.close();
+      });
+    }
+
+    for (final MapEntry(key: how, value: over) in _waitsOver.entries) {
+      testWidgets('a waiting message $how', (tester) async {
+        final chat = await openChat(tester);
+        chat.conversation.ingest('turn_started', {});
+        chat.page.change(() => chat.page.waiting = [_first, _second]);
+        await tester.pump();
+        await over(chat);
+        chat.page.change(() => chat.page.waiting = [_second]);
+        await frames(tester);
+        expect(chat.offset, 0);
+        expect(toEnd, findsNothing);
+        expect(chat.inSight, contains(_second.text));
         await chat.close();
       });
     }

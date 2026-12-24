@@ -194,6 +194,7 @@ class ChatPage extends StatefulWidget {
 class ChatPageState extends State<ChatPage> {
   late QuestionPaneView? question = widget.question;
   double box = 80;
+  List<({String id, String text, bool says})> waiting = const [];
   String? line;
   final List<String> pressed = [];
   int inTerminal = 0;
@@ -213,6 +214,7 @@ class ChatPageState extends State<ChatPage> {
               topInset: titleRoom,
               question: question,
               questionReadOnly: widget.readOnly,
+              waiting: waiting,
               onAnswer: (_, number) => pressed.add(number),
               onAnswerInTerminal: () => inTerminal++,
             ),

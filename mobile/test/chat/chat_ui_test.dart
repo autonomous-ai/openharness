@@ -575,6 +575,196 @@ void main() {
     expect(find.text('Photos'), findsNothing, reason: 'the sheet went first');
   });
 
+  group('a message that waits', () {
+    const footer = (id: '1', text: 'Fix the footer', says: true);
+    const header = (id: '2', text: 'Fix the header', says: true);
+    final waiting = find.text('Waiting');
+
+    /// The agent at work on a first message, with [messages] waiting.
+    Future<OpenChat> open(
+      WidgetTester tester,
+      List<({String id, String text, bool says})> messages, {
+      Phone phone = largePhone,
+      double textScale = 1,
+      Brightness brightness = Brightness.dark,
+    }) async {
+      final chat = await openChat(
+        tester,
+        events: [
+          _event('user_message', {'content': 'Fix the page'}),
+        ],
+        phone: phone,
+        textScale: textScale,
+        brightness: brightness,
+      );
+      chat.hear([_event('turn_started', {})]);
+      chat.page.change(() => chat.page.waiting = messages);
+      await frames(tester);
+      return chat;
+    }
+
+    RenderParagraph drawn(WidgetTester tester, Finder words) =>
+        tester.renderObject(
+          find.descendant(of: words, matching: find.byType(RichText)),
+        );
+
+    testWidgets('stands under Working… in the order sent, each with Waiting, '
+        'and over it once read', (tester) async {
+      final chat = await open(tester, [footer, header]);
+      final working = find.textContaining('Working…');
+      double top(Finder of) => tester.getTopLeft(of).dy;
+      expect(waiting, findsNWidgets(2));
+      final tops = [
+        for (final row in [
+          find.text('Fix the page'),
+          working,
+          find.text(footer.text),
+          waiting.at(0),
+          find.text(header.text),
+          waiting.at(1),
+        ])
+          top(row),
+      ];
+      expect(tops, [...tops]..sort());
+      expect(tester.getRect(waiting.at(1)).bottom, lessThan(chat.end));
+
+      // Under the bubble's right edge.
+      final bubble = tester.getRect(
+        find
+            .ancestor(
+              of: find.text(footer.text),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      );
+      final says = drawn(tester, waiting.at(0));
+      final letters = says.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: 7),
+      );
+      expect(
+        says.localToGlobal(Offset(letters.last.right, 0)).dx,
+        closeTo(bubble.right, 1),
+      );
+      expect(says.text.style!.fontSize, 13);
+      expect(says.text.style!.color, AppPalette.textSecondary);
+
+      chat.hear([
+        _event('user_message', {'content': footer.text}),
+      ]);
+      chat.page.change(() => chat.page.waiting = [header]);
+      await frames(tester);
+      expect(find.text(footer.text), findsOneWidget);
+      expect(top(find.text(footer.text)), lessThan(top(working)));
+      expect(waiting, findsOneWidget);
+      expect(top(waiting), greaterThan(top(find.text(header.text))));
+      await chat.close();
+    });
+
+    testWidgets('is one item to a screen reader, told as it comes', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final chat = await open(tester, [footer, header]);
+      for (final (i, message) in [footer, header].indexed) {
+        final item = tester.getSemantics(waiting.at(i));
+        expect(
+          item,
+          isSemantics(
+            label: 'Waiting',
+            value: message.text,
+            isLiveRegion: true,
+          ),
+        );
+        expect(tester.getSemantics(find.text(message.text)).id, item.id);
+      }
+      semantics.dispose();
+      await chat.close();
+    });
+
+    testWidgets('is whole at text size 3 on the smallest phone', (
+      tester,
+    ) async {
+      const long = (
+        id: '1',
+        text: 'Fix the footer on the settings page',
+        says: true,
+      );
+      final chat = await open(
+        tester,
+        [long],
+        phone: smallestPhone,
+        textScale: 3,
+      );
+      expect(tester.takeException(), isNull);
+      final says = drawn(tester, waiting);
+      expect(says.didExceedMaxLines, isFalse);
+      for (final part in [
+        waiting,
+        find
+            .ancestor(
+              of: find.text(long.text),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      ]) {
+        final rect = tester.getRect(part);
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(smallestPhone.size.width));
+        expect(rect.bottom, lessThanOrEqualTo(chat.end));
+      }
+      await chat.close();
+    });
+
+    testWidgets('leaves out how long a stopped turn took, and no other', (
+      tester,
+    ) async {
+      final stopped = find.textContaining('Stopped after');
+      final chat = await open(tester, [footer]);
+      chat.hear([
+        _event('turn_ended', {'aborted': true}),
+      ]);
+      await frames(tester);
+      expect(stopped, findsNothing);
+      expect(waiting, findsOneWidget);
+
+      chat.page.change(() => chat.page.waiting = const []);
+      await frames(tester);
+      expect(stopped, findsOneWidget);
+
+      chat.hear([_event('turn_started', {}), _event('turn_ended', {})]);
+      chat.page.change(() => chat.page.waiting = [footer]);
+      await frames(tester);
+      expect(find.textContaining('Worked for'), findsOneWidget);
+      await chat.close();
+    });
+
+    testWidgets('has no Waiting while its reason is over the box', (
+      tester,
+    ) async {
+      final chat = await open(tester, [
+        (id: footer.id, text: footer.text, says: false),
+        header,
+      ]);
+      expect(find.text(footer.text), findsOneWidget);
+      expect(waiting, findsOneWidget);
+
+      chat.page.change(() => chat.page.waiting = [footer, header]);
+      await frames(tester);
+      expect(waiting, findsNWidgets(2));
+      await chat.close();
+    });
+
+    for (final brightness in Brightness.values) {
+      testWidgets('can be read on ${brightness.name}', (tester) async {
+        setLook(brightness);
+        final chat = await open(tester, [footer], brightness: brightness);
+        await expectReadable(tester, waiting);
+        await expectReadable(tester, find.text(footer.text));
+        await chat.close();
+      });
+    }
+  });
+
   group('what became of a message', () {
     for (final palette in [HarnessPalette.graphite, HarnessPalette.paper]) {
       testWidgets('why it did not go is easy to read on ${palette.name}', (
