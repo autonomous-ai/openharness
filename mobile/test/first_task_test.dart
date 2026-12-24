@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/first_task.dart';
+import 'package:harness_mobile/core/project_folder.dart';
 import 'package:harness_mobile/widgets/engine_identity.dart';
 
 void main() {
@@ -81,6 +82,38 @@ void main() {
       expect(entries.keys, contains(engine.id), reason: engine.id);
       expect(takesFirstTask(engine.id), entries[engine.id], reason: engine.id);
     }
+  });
+
+  // Desktop's setup makes the folder, and the phone knows it by its name alone.
+  test("the setup's task and its folder's name are the desktop's", () {
+    final arrival = File('../desktop/lib/state/first_arrival.dart')
+        .readAsStringSync();
+    expect(arrival, contains('starterTask = "$setupTask";'));
+    expect(arrival, contains('task: starterTask,'));
+
+    // The rule that turns a task into a folder's name, the same on both sides but for its comments.
+    final desktop = File('../desktop/lib/core/project_folder.dart')
+        .readAsStringSync();
+    final phone = File('lib/core/project_folder.dart').readAsStringSync();
+    for (final rule in [
+      RegExp(r'const _taskNameWords = \d+;'),
+      RegExp(r'String\? taskProjectTitle\(.*?\n\}', dotAll: true),
+      RegExp(r'String\? taskProjectSlug\(.*?\n\}', dotAll: true),
+    ]) {
+      final theirs = rule.firstMatch(desktop)?.group(0);
+      expect(theirs, isNotNull, reason: '${rule.pattern} moved');
+      expect(rule.firstMatch(phone)?.group(0), theirs);
+    }
+    // A taken name is numbered from 2, and the folder is made under `harnesses`.
+    expect(desktop, contains(r"'$base-${suffix + 1}'"));
+    expect(desktop, contains(r"'$base-2'"));
+    expect(desktop, contains("p.join(home!, 'harnesses')"));
+
+    final folder = '/home/me/harnesses/${taskProjectSlug(setupTask)}';
+    expect(folder, endsWith('/make-a-small-web-page-that'));
+    expect(isSetupFolder(folder), isTrue);
+    expect(isSetupFolder('$folder-2'), isTrue);
+    expect(isSetupFolder('$folder-1'), isFalse);
   });
 
   test('the longest first task is the CLI\'s', () {

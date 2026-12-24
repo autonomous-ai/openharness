@@ -7066,6 +7066,22 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// Whether the machine says the folder [path] holds nothing, its hidden files aside. False as well
+  /// where that can't be told: an error, a machine that doesn't know the question, or no answer soon.
+  Future<bool> folderIsEmpty(String machineId, String path) async {
+    try {
+      final answer = await _conn(machineId).request(
+        'project_preview',
+        payload: {'path': path},
+        timeout: const Duration(seconds: 2),
+      );
+      final files = answer['files'];
+      return answer['error'] == null && files is List && files.isEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// The Git choices [path] offers, read ON the machine that owns it.
   ///
   /// ⚠️ **The phone never looks at a repository itself, and could not.** The

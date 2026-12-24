@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/phone/agent_home.dart';
 import 'package:harness_mobile/core/first_task.dart';
@@ -316,6 +317,11 @@ void main() {
     group("in the empty folder Desktop's setup makes", () {
       testWidgets("Desktop's own task is offered, typed, back once the prompt "
           'is emptied, and sent once', (tester) async {
+        // Send goes by the page's voice, whose microphone has no plugin here.
+        const microphone = MethodChannel('com.llfbandit.record/messages');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(microphone, (_) async => null);
+        addTearDown(() => messenger.setMockMethodCallHandler(microphone, null));
         final conn = _FolderConn(() async => {'files': <String>[]});
         final app = await tour(tester, freshIn(setupFolder), conn: conn);
         expect(conn.asked, [setupFolder]);
