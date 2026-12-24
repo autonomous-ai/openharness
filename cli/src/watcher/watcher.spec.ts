@@ -1,9 +1,9 @@
-import { chmodSync, realpathSync, statSync, type BigIntStats } from 'fs'
+import { chmodSync, existsSync, realpathSync, statSync, type BigIntStats } from 'fs'
 import { appendFile, mkdir, mkdtemp, open, rename, rm, stat, symlink, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { openTranscript, TranscriptRefused, transcriptStat } from '../engines/kit/transcriptOpen.js'
+import { openTranscript, TranscriptRefused, transcriptRealpath, transcriptStat } from '../engines/kit/transcriptOpen.js'
 import type { AgentEngine } from '../engines/types.js'
 import { stampOf } from '../engines/worker/liveFiles.js'
 import type { PathToWatchDeps } from '../lib/pathToWatch.js'
@@ -11,7 +11,7 @@ import { transcriptWaits } from '../lib/transcriptWaits.js'
 import { inChild } from '../testing/inChild.js'
 import { inoHandle, LARGE_INO } from '../testing/largeFileId.js'
 import { notAFile } from '../testing/notAFile.js'
-import { FOLLOW_BATCH, FOLLOW_HOT_MS, FOLLOW_QUIET_MS, FOLLOW_TICK_MS, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent } from './watcher.js'
+import { FOLLOW_BATCH, FOLLOW_HOT_MS, FOLLOW_QUIET_MS, FOLLOW_TICK_MS, HOLD_TIMEOUT_MS, SAME_TRANSCRIPT_MS, sameTranscript, Watcher, type HistoryEvent, type LineEvent, type RewrittenEvent, type TailHold } from './watcher.js'
 
 /** Each path chokidar is given to watch, its own walk up to a missing file's folder too. */
 const added = vi.hoisted(() => [] as string[])
@@ -39,6 +39,11 @@ vi.mock('chokidar', async (importOriginal) => {
     return watcher
   }) as typeof actual.watch
   return { ...actual, watch, default: { ...actual.default, watch } }
+})
+/** Each real-path look of a transcript: counted, and held back, by the cases of a file named another way (#6088). */
+vi.mock('../engines/kit/transcriptOpen.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../engines/kit/transcriptOpen.js')>()
+  return { ...actual, transcriptRealpath: vi.fn(actual.transcriptRealpath) }
 })
 /** This computer, unless a case says Windows. */
 const toWatch = vi.hoisted(() => ({ deps: undefined as PathToWatchDeps | undefined }))
@@ -552,6 +557,300 @@ describe('Watcher.hold and release', () => {
     await watcher.removeSession('s1')
     expect(() => hold.release(5)).not.toThrow()
     await watcher.stop()
+  })
+})
+
+// After a Codex switch into an account Harness made, the restart follows the rollout through the account's `sessions` link
+// and the SessionStart hook names its real path (Codex 0.177.4, measured 2026-12-24): one file, two spellings (#6088).
+describe('Watcher, a file named another way (#6088)', () => {
+  const win = process.platform === 'win32'
+  /** One transcript by the spelling its tail starts with, and by another of the same file; or why there is none here. */
+  type Spelled = { tailedAs: string; named: string }
+  const ways: Array<[string, (dir: string) => Promise<Spelled | string>]> = [
+    ['through a linked folder', async (dir) => {
+      await mkdir(join(dir, 'real'))
+      await symlink(join(dir, 'real'), join(dir, 'link'), win ? 'junction' : 'dir')
+      return { tailedAs: join(dir, 'link', 'session.jsonl'), named: join(dir, 'real', 'session.jsonl') }
+    }],
+    // macOS: /tmp or /var against /private; the Windows runner: RUNNER~1 against its long name.
+    ["by its temp folder's other name", async (dir) => {
+      const real = realpathSync.native(dir)
+      return real === dir ? 'the temp folder has one name here' : { tailedAs: join(dir, 'session.jsonl'), named: join(real, 'session.jsonl') }
+    }],
+    ['in other letters', async (dir) => {
+      const tailedAs = join(dir, 'session.jsonl'), named = join(dir, 'SESSION.JSONL')
+      await writeFile(tailedAs, '')
+      return existsSync(named) ? { tailedAs, named } : 'this file system tells letters apart'
+    }],
+  ]
+  const linked = ways[0][1]
+  const looks = vi.mocked(transcriptRealpath)
+  afterEach(() => { looks.mockReset() })
+
+  /** A codex session `s1` tailed from the start of an empty transcript, by the first of its two spellings. */
+  const spelled = async (way: (dir: string) => Promise<Spelled | string>, ctx: { skip: (note?: string) => never }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-named-'))
+    cleanup.push(dir)
+    const both = await way(dir)
+    if (typeof both === 'string') ctx.skip(both)
+    const { tailedAs, named } = both as Spelled
+    await writeFile(tailedAs, '')
+    const watcher = new Watcher(), lines: string[] = [], history: string[] = []
+    watcher.on('line', (event: LineEvent) => lines.push(event.text))
+    watcher.on('history', (event: HistoryEvent) => history.push(...event.lines.map((line) => line.text)))
+    await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: tailedAs })
+    return { dir, tailedAs, named, watcher, lines, history }
+  }
+  const quiet = () => vi.spyOn(console, 'log').mockImplementation(() => {})
+  const said = (log: ReturnType<typeof quiet>, start: string) => log.mock.calls.filter(([line]) => String(line).startsWith(start))
+
+  it('takes the same text for one file with no look, even one not there, and two that cannot be resolved for none, said once', async () => {
+    looks.mockClear()
+    const [here, there] = [join(tmpdir(), 'nowhere', 'session.jsonl'), join(tmpdir(), 'nowhere', 'other.jsonl')]
+    const say = vi.fn()
+    expect(await sameTranscript(here, here, say)).toBe(true)
+    expect(looks).not.toHaveBeenCalled()
+    expect(await sameTranscript(here, there, say)).toBe(false)
+    expect(looks.mock.calls.map(([path]) => path)).toEqual([here, there])
+    // Its kind, never its path.
+    expect(say.mock.calls).toEqual([['named another way · could not look it up: ENOENT']])
+  })
+
+  it.for(ways)('holds the tail of a file named %s where delivery stopped, and tails it so', async ([, way], ctx) => {
+    const { tailedAs, named, watcher, lines, history } = await spelled(way, ctx)
+    try {
+      await appendFile(tailedAs, 'one\n')
+      await watcher.pollSession('s1')
+      expect(lines).toEqual(['one'])
+      await appendFile(tailedAs, 'two\n')
+      const hold = await watcher.hold('s1', named, HOLD_TIMEOUT_MS, true)
+      expect(hold?.offset).toBe(4)
+      expect(watcher.tails('s1', named)).toBe(true)
+      hold!.release(hold!.offset)
+      await watcher.pollSession('s1')
+      expect({ lines, history }).toEqual({ lines: ['one', 'two'], history: [] })
+    } finally { await watcher.stop() }
+  })
+
+  it.for(ways)('takes over its own tail when an attach adds the file named %s', async ([, way], ctx) => {
+    const log = quiet()
+    try {
+      const { tailedAs, named, watcher, lines, history } = await spelled(way, ctx)
+      try {
+        await appendFile(tailedAs, 'one\n')
+        await watcher.pollSession('s1')
+        await appendFile(tailedAs, 'two\n')
+        // A re-attach, with no read and no hold before it (core/transcripts/attach.ts): its own look keeps the tail, at its
+        // own position, as for the same text.
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: named })
+        await watcher.pollSession('s1')
+        expect({ lines, history }).toEqual({ lines: ['one', 'two'], history: [] })
+        expect(said(log, '[watcher] tail ')).toHaveLength(1)
+        expect([watcher.tails('s1', named), watcher.tails('s1', tailedAs)]).toEqual([true, true])
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore() }
+  })
+
+  // The attach read to the end after its hold found no tail, and folded what it read: a tail kept at its own position
+  // would deliver that again. Only what its hold proved keeps it, with no second look that could answer otherwise.
+  it("keeps no tail for an attach's read that its hold did not prove: a look that failed, then one that would not, delivers nothing twice", async (ctx) => {
+    const log = quiet(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { tailedAs, named, watcher, lines, history } = await spelled(linked, ctx)
+      try {
+        await appendFile(tailedAs, 'one\n')
+        await watcher.pollSession('s1')
+        await appendFile(tailedAs, 'two\n')
+        looks.mockClear()
+        looks.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
+        expect(await watcher.hold('s1', named, HOLD_TIMEOUT_MS, true)).toBeNull()
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: named }, { fromOffset: 8 })
+        await appendFile(tailedAs, 'three\n')
+        await watcher.pollSession('s1')
+        expect({ lines, history }).toEqual({ lines: ['one', 'three'], history: [] })
+        // One look for the attach: each spelling's real path, once, and its failure said once.
+        expect(looks).toHaveBeenCalledTimes(2)
+        expect(warn.mock.calls).toEqual([['[watcher] codex s1 named another way · could not look it up: EBUSY']])
+        expect([watcher.tails('s1', named), watcher.tails('s1', tailedAs)]).toEqual([true, false])
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore(); warn.mockRestore() }
+  })
+
+  it('looks at the disk only when the spellings differ, once for a spelling an attach proved, and says so once', async (ctx) => {
+    const log = quiet()
+    try {
+      const { tailedAs, named, watcher } = await spelled(linked, ctx)
+      /** An attach's hold: each attach its own look. */
+      const held = async (path: string) => {
+        const hold = await watcher.hold('s1', path, HOLD_TIMEOUT_MS, true)
+        expect(hold).not.toBeNull()
+        hold!.release()
+      }
+      try {
+        looks.mockClear()
+        await held(tailedAs)
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: tailedAs })
+        expect(watcher.tails('s1', tailedAs)).toBe(true)
+        expect(looks).not.toHaveBeenCalled()
+        await held(named)
+        expect(looks.mock.calls.map(([path]) => path)).toEqual([tailedAs, named])
+        await held(named)
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: named })
+        expect(watcher.tails('s1', named)).toBe(true)
+        expect(looks).toHaveBeenCalledTimes(2)
+        expect(said(log, '[watcher] ').map(([line]) => line)).toEqual(['[watcher] tail codex s1 @0', '[watcher] codex s1 named another way · took over its tail'])
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore() }
+  })
+
+  // The Codex resume repair holds the tail while it renames the rollout, by the path it located (core/engines/resumeRepairs.ts):
+  // that spelling is no row's, and what the tail tells keeps naming the file as its session's last attach did.
+  it("holds for a hold that is not an attach's the file named another way, and names nothing for it", async (ctx) => {
+    const log = quiet()
+    try {
+      const { tailedAs, named, watcher } = await spelled(linked, ctx)
+      try {
+        const hold = await watcher.hold('s1', named, HOLD_TIMEOUT_MS)
+        expect(hold?.offset).toBe(0)
+        hold!.release()
+        expect([watcher.tails('s1', named), watcher.tails('s1', tailedAs)]).toEqual([false, true])
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore() }
+  })
+
+  it('tells of the file by the spelling its session was attached by last', async (ctx) => {
+    const log = quiet()
+    let refuse = false
+    try {
+      const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-named-'))
+      cleanup.push(dir)
+      const { tailedAs, named } = await linked(dir) as Spelled
+      await writeFile(tailedAs, '')
+      const watcher = new Watcher({ historyMaxBytes: 4, openFile: async (path) => {
+        if (refuse) throw new TranscriptRefused('not-a-file')
+        return openTranscript(path)
+      } })
+      const told = vi.fn()
+      watcher.on('rewritten', (event: RewrittenEvent) => told('rewritten', event.transcriptPath)).on('refused', (event: { transcriptPath: string }) => told('refused', event.transcriptPath))
+      try {
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: tailedAs })
+        await appendFile(tailedAs, '{"n":1}\n{"n":2}\n')
+        await watcher.pollSession('s1')
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: named })
+        // Rewritten shorter, with more than a batch holds; then not a file that is read.
+        await writeFile(tailedAs, '{"n":3}\n')
+        await watcher.pollSession('s1')
+        refuse = true
+        await appendFile(tailedAs, '{"n":4}\n')
+        await watcher.pollSession('s1')
+        expect(told.mock.calls).toEqual([['rewritten', named], ['refused', named]])
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore() }
+  })
+
+  it('never takes another file for its own: a copy in another home', async () => {
+    const log = quiet()
+    try {
+      const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-named-'))
+      cleanup.push(dir)
+      const [mine, copy] = [join(dir, 'a', 'sessions', 'session.jsonl'), join(dir, 'b', 'sessions', 'session.jsonl')]
+      for (const path of [mine, copy]) {
+        await mkdir(join(path, '..'), { recursive: true })
+        await writeFile(path, '{"n":1}\n')
+      }
+      const watcher = new Watcher()
+      try {
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: mine })
+        expect(await watcher.hold('s1', copy)).toBeNull()
+        expect(watcher.tails('s1', copy)).toBe(false)
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: copy })
+        expect([watcher.tails('s1', copy), watcher.tails('s1', mine)]).toEqual([true, false])
+        expect(said(log, '[watcher] tail ')).toHaveLength(2)
+      } finally { await watcher.stop() }
+    } finally { log.mockRestore() }
+  })
+
+  it('holds nothing for a spelling that cannot be resolved, as today', async (ctx) => {
+    const { dir, watcher } = await spelled(linked, ctx)
+    try {
+      expect(await watcher.hold('s1', join(dir, 'link', 'missing.jsonl'))).toBeNull()
+      // A tail of a file not there yet, through the link: neither spelling resolves.
+      await watcher.addSession({ sessionId: 's2', engine: 'codex', transcriptPath: join(dir, 'link', 'later.jsonl') })
+      expect(await watcher.hold('s2', join(dir, 'real', 'later.jsonl'))).toBeNull()
+      expect(watcher.tails('s2', join(dir, 'real', 'later.jsonl'))).toBe(false)
+    } finally { await watcher.stop() }
+  })
+
+  it.runIf(process.platform === 'linux')('other letters name another file on Linux', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'machine-watcher-named-'))
+    cleanup.push(dir)
+    await writeFile(join(dir, 'session.jsonl'), '')
+    await writeFile(join(dir, 'SESSION.JSONL'), '')
+    const watcher = new Watcher()
+    try {
+      await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: join(dir, 'session.jsonl') })
+      expect(await watcher.hold('s1', join(dir, 'SESSION.JSONL'))).toBeNull()
+    } finally { await watcher.stop() }
+  })
+
+  it('a look that does not answer within its bound is no match, and says so', async (ctx) => {
+    const { named, watcher } = await spelled(linked, ctx)
+    looks.mockImplementation(async (path) => path === named ? new Promise<string>(() => {}) : realpathSync.native(path))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let settled: TailHold | null | undefined
+      void watcher.hold('s1', named).then((hold) => { settled = hold })
+      await vi.advanceTimersByTimeAsync(SAME_TRANSCRIPT_MS - 1)
+      expect(settled).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toBeNull()
+      expect(watcher.tails('s1', named)).toBe(false)
+      expect(warn.mock.calls).toEqual([['[watcher] codex s1 named another way · could not look it up: timeout']])
+    } finally { vi.useRealTimers(); warn.mockRestore(); await watcher.stop() }
+  })
+
+  it.for(['removed', 'replaced'] as const)('a tail %s while it looked holds nothing and learns nothing', async (end, ctx) => {
+    const { dir, tailedAs, named, watcher } = await spelled(linked, ctx)
+    let answer: (() => void) | undefined
+    looks.mockImplementation(async (path) => {
+      if (path === named) await new Promise<void>((resolve) => { answer = resolve })
+      return realpathSync.native(path)
+    })
+    const log = quiet()
+    try {
+      const held = watcher.hold('s1', named)
+      await until('its look', () => answer !== undefined, 1_000)
+      if (end === 'removed') await watcher.removeSession('s1')
+      else {
+        await writeFile(join(dir, 'other.jsonl'), '')
+        await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: join(dir, 'other.jsonl') })
+      }
+      answer!()
+      expect(await held).toBeNull()
+      await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: tailedAs })
+      expect(watcher.tails('s1', named)).toBe(false)
+      expect(said(log, '[watcher] codex s1 named another way')).toHaveLength(0)
+    } finally { log.mockRestore(); await watcher.stop() }
+  })
+
+  it('waits out a read in progress under another spelling, and that read stops at the hold', async (ctx) => {
+    const { tailedAs, named, watcher, lines } = await spelled(linked, ctx)
+    try {
+      await appendFile(tailedAs, '{"n":1}\n')
+      const reading = watcher.pollAll()
+      const held = watcher.hold('s1', named)
+      await appendFile(tailedAs, '{"n":2}\n')
+      await reading
+      const hold = await held
+      expect(hold).not.toBeNull()
+      // As under its own spelling: everything before the hold's offset delivered, nothing after it, nothing twice.
+      expect([8, 16]).toContain(hold!.offset)
+      expect(Buffer.byteLength(lines.map((line) => `${line}\n`).join(''))).toBe(hold!.offset)
+      hold!.release()
+      await watcher.pollSession('s1')
+      expect(lines).toEqual(['{"n":1}', '{"n":2}'])
+    } finally { await watcher.stop() }
   })
 })
 

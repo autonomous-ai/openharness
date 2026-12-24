@@ -13,8 +13,8 @@ about the agent changed.
 
 Claude Code and Codex, whose boxes Harness reads. The other engines keep today's behavior.
 
-**Remember.** `core/input.ts` keeps, per agent, the words it typed without their Enter. One entry per agent, in memory
-only, gone with the agent. Every writer passes there: the person's messages, Agent Messages, the dial.
+**Remember.** `core/input.ts` keeps, per agent, the words it typed without their Enter. One entry per agent, its words in
+memory only. Every writer passes there: the person's messages, Agent Messages, the dial.
 
 **Look.** Under the pane's write lock, the screen is read, then the box:
 
@@ -86,8 +86,9 @@ route as on the app's: its words are in the box already.
 the same way. If the box still holds exactly its words when the next message comes, its Enter is pressed first. If the next
 message is the same text sent again, that one Enter sends it, and it is not typed twice.
 
-**Not covered.** A core that restarts forgets what it left: the text is then the person's draft, as today. Covering it
-would write message text to disk.
+**After a restart** (#6058). The words are forgotten, as keeping them would write message text to disk, but the agent's row
+still says that some may be there, a teammate's put back by a Stop included: nothing is sent on them, and the next message
+waits until the box is empty ([design](2026-12-23-waiting-message-restart-design.md)).
 
 **One way for each box.** This memory is for an Enter Harness did not press, on the engines whose box it can compare with its
 own words. OpenClaw's refused message is another case and keeps its own handling (`clearRefused` in `lib/sessionInput.ts`):

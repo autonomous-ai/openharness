@@ -11,6 +11,10 @@ import { errorKind, sid } from './log.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
 const STEP_MS = 350          // let the TUI repaint between keystrokes
 const TEXT_MS = 250
+/** How long an answer waits for a pane that is busy, a message being typed into it say, and how often it asks. An app
+ *  gives up on its request after 15 s, and the answer's own keys take some of them. */
+const ANSWER_WAIT_MS = 5_000
+const ANSWER_RETRY_MS = 100
 const MAX_STEPS = 14         // hard bound on the drive loop (questions × keys), never spin on a stuck pane
 // The longest answer value a dialog asks for: its longest options joined, with headroom (a reviewed text answer is
 // capped at 1200 bytes). Every sender's answer reaches the core's own loop through answer(), so it is bounded there.
@@ -222,16 +226,18 @@ export function partitionLabels(rows: QuestionRow[], answer: string): QuestionRo
  * `Approve Bash command: rm -rf ~/projects` and pressed Yes on it, and an old full title named a
  * header-only prompt the other way round. A client echoes back the key it was announced, so the whole
  * text is always there to match; one it has cut is answered through its requestId (`positional`).
+ *
+ * `exact`: for an approval with no such proof. Its text to the letter: `rm -r Docs` is not `rm -r docs`, nor `ls .` `ls ..`.
  */
 export function pickAnswer(
   answers: Record<string, string>,
   question: string,
   used: Set<string>,
-  opts: { positional?: boolean } = {},
+  opts: { positional?: boolean; exact?: boolean } = {},
 ): { key: string; value: string } | null {
   const entries = Object.entries(answers)
   const q = norm(question)
-  const byText = q ? entries.find(([k]) => norm(k) === q) : undefined
+  const byText = q ? entries.find(([k]) => opts.exact ? k === question : norm(k) === q) : undefined
   if (byText && !used.has(byText[0])) return { key: byText[0], value: byText[1] }
   if (!opts.positional) return null
   const next = entries.find(([k]) => !used.has(k))
@@ -381,7 +387,7 @@ export class AskQuestionController {
     this.pending.set(requestId, sessionId)
   }
 
-  async answer(payload: QuestionAnswerPayload): Promise<QuestionAnswerResult> {
+  async answer(payload: QuestionAnswerPayload, waited = 0): Promise<QuestionAnswerResult> {
     const requestId = payload.requestId ?? ''
     if (payload.expectedQuestions !== undefined && (!Array.isArray(payload.expectedQuestions) ||
         payload.expectedQuestions.length < 1 || payload.expectedQuestions.length > 4 ||
@@ -450,6 +456,12 @@ export class AskQuestionController {
     // Silence here is the failure mode this whole file exists to prevent: the device sends an answer,
     // nothing keys it in, and the pane sits on the dialog looking like a hung agent.
     if (this.deps.acquireControl && !release) {
+      // From the start again after a wait: the agent and its question may be others by then.
+      if (waited < ANSWER_WAIT_MS) {
+        const kept = structuredClone(payload)
+        await (this.deps.wait ?? sleep)(ANSWER_RETRY_MS)
+        return this.answer(kept, waited + ANSWER_RETRY_MS)
+      }
       console.warn(`[question] ${sessionId.slice(0, 8)} answer dropped · terminal control unavailable`)
       return { ok: false, error: 'ANSWER_BUSY', detail: 'The agent\'s terminal is busy. Try again.' }
     }
@@ -603,7 +615,7 @@ export class AskQuestionController {
       const picked = expected
         ? (!used.has(expected.key) && typeof answers[expected.key] === 'string'
           ? { key: expected.key, value: answers[expected.key] } : null)
-        : pickAnswer(answers, view.question, used, { positional })
+        : pickAnswer(answers, view.question, used, { positional, exact: !positional && (view.permission === true || !keepsIdByWords(view)) })
       if (!picked) {
         if (answered > 0 && reviewedComplete()) return { ok: true }
         console.warn(`[question] ${terminalTarget.slice(0, 8)} no answer names the question of ${view.question.length} chars — nothing typed`)
@@ -824,7 +836,7 @@ export interface QuestionWatcherDeps {
   hasDevice: (sessionId: string) => boolean
   /** A dialog is open on screen. Fires ONCE per distinct question (until it changes or closes). `queued`: one asked while
    *  the turn goes on, which holds no message behind it (#5520). */
-  onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true }) => void
+  onQuestion: (sessionId: string, requestId: string, questions: ShapedQuestion[], detail?: { permission: boolean; dialog: string; queued?: true; command?: string; whole?: boolean }) => void
   /** A dialog only the person can answer, in the terminal, is on screen (#5479): said once while it stays, by its kind,
    *  and closed as a question is (`onQuestionGone`). */
   onDialog?: (sessionId: string, requestId: string, dialog: PersonDialog) => void
@@ -975,6 +987,8 @@ export class QuestionWatcher {
   private last = new Map<string, string>() // sessionId → fingerprint of the question last seen
   private lastId = new Map<string, string>()  // sessionId → requestId of the announced question
   private lastWords = new Map<string, string>() // sessionId → its words, kept only when it is a question (questionWords)
+  /** The dialog of the open card, when its command was known whole. */
+  private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
   /** Watched sessions a hook said wait, with no dialog of this turn read since. */
   private readonly told = new Set<string>()
@@ -1255,7 +1269,7 @@ export class QuestionWatcher {
   private rekey(from: string, to: string): void {
     this.unwatch(from)
     this.unread.delete(from)
-    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered] as Map<string, unknown>[]) {
+    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered, this.wholeDialog] as Map<string, unknown>[]) {
       const value = held.get(from)
       held.delete(from)
       if (value !== undefined) held.set(to, value)
@@ -1601,6 +1615,7 @@ export class QuestionWatcher {
     this.lastId.clear()
     this.idKey.clear()
     this.lastWords.clear()
+    this.wholeDialog.clear()
     this.misses.clear()
   }
 
@@ -1673,6 +1688,7 @@ export class QuestionWatcher {
     this.unjoined.delete(sessionId)
     this.lastId.delete(sessionId)
     this.lastWords.delete(sessionId)
+    this.wholeDialog.delete(sessionId)
     this.misses.delete(sessionId)
     this.shown.delete(sessionId)
     this.answered.delete(sessionId)
@@ -1725,6 +1741,7 @@ export class QuestionWatcher {
       this.lastId.delete(sessionId)
       this.idKey.delete(sessionId)
       this.lastWords.delete(sessionId)
+      this.wholeDialog.delete(sessionId)
       // What was known of that question goes with its id: the same dialog drawn again is a question asked again.
       this.answered.delete(sessionId)
       this.kept.delete(sessionId)
@@ -1876,7 +1893,16 @@ export class QuestionWatcher {
     if (onScreen?.kind === 'question') this.shown.set(sessionId, fingerprintOf(onScreen))
     // This turn's dialog is on screen: its close is told as a question's (onQuestionGone), not as clear.
     this.told.delete(sessionId)
-    if (this.last.get(sessionId) === fingerprint) return
+    if (this.last.get(sessionId) === fingerprint) {
+      if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
+      return
+    }
+    // The same dialog, its command no longer known whole: the engine's record may not have been readable this once, so the
+    // card stays for one read (an answer reads both again before a key is typed). The next one that can't say so is announced.
+    if (view.whole === false && view.dialog && this.last.has(sessionId) && this.wholeDialog.get(sessionId) === view.dialog) {
+      this.wholeDialog.delete(sessionId)
+      return
+    }
     const seen = this.last.has(sessionId)
     this.last.set(sessionId, fingerprint)
     // The question announced, its dialog moved but not its words: the same question, under the same id. Pushed
@@ -1936,6 +1962,7 @@ export class QuestionWatcher {
     if (this.kept.get(sessionId) !== requestId) this.kept.delete(sessionId)
     // Not a question: no answer may keep its id by words.
     this.lastWords.delete(sessionId)
+    this.wholeDialog.delete(sessionId)
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
     this.deps.onDialog?.(sessionId, requestId, dialog)
@@ -1998,6 +2025,8 @@ export class QuestionWatcher {
     const held = this.lastId.get(sessionId)
     if (held?.startsWith('d_')) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)
+    if (view.whole && view.dialog) this.wholeDialog.set(sessionId, view.dialog)
+    else this.wholeDialog.delete(sessionId)
     // Announced now, it waits: an answer that went in before was to an earlier asking. Told again to a client that
     // joined, a question kept past its turn is still the one kept, and still read for the window only.
     this.answered.delete(sessionId)
@@ -2007,13 +2036,17 @@ export class QuestionWatcher {
     else this.lastWords.delete(sessionId)
     const baseline = this.pendingBaselines.get(sessionId)
     if (baseline) baseline.cancelled = true
+    // Counted by engine alone, to see how many approvals lose their yes from afar to a dialog the reader doesn't know.
+    if (view.unplaced) console.log(`[question] approval not known · ${this.deps.getSession(sessionId)?.engine ?? 'unknown'}`)
     this.deps.onQuestion(sessionId, requestId, [{
       key: view.question,
       q: view.question,
       options: view.rows.map(offeredLabel),
       multi: view.multi,
       ...(view.typeRow && !view.multi && !view.permission ? { canText: true } : {}),
-    }], { permission: isApprovalDialog(view), dialog: view.dialog ?? view.question })
+    }], { permission: isApprovalDialog(view), dialog: view.dialog ?? view.question,
+      // A command's card says its command apart, for a client that shows it alone, the dial (#6063).
+      ...(view.command !== undefined ? { command: view.command, whole: view.whole === true } : {}) })
   }
 }
 
@@ -2083,7 +2116,7 @@ function questionCaptureGeneration(session: RegisteredSession | undefined): stri
  * meant for one command must never be typed into another.
  */
 function fingerprintOf(view: QuestionView): string {
-  const base = questionWords(view)
+  const base = view.mark === undefined ? questionWords(view) : `${questionWords(view)}|${view.mark}`
   return view.dialog === undefined ? base : `${base}|${dialogSignature(view.dialog)}`
 }
 

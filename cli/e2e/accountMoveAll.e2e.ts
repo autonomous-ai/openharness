@@ -2,22 +2,24 @@
  * Move all (docs/plans/2026-12-22-use-for-running-design.md, #5820) on the real daemon with the fake engines, asked by a window
  * alone: the agents on the other accounts go to one account one after another, each in its own pane and conversation; a working
  * one once its turn ended, or at once with Now; one the person picked for meanwhile goes where they picked; and a restart of the
- * daemon midway leaves the rest to go on. Every account is made up.
+ * daemon midway leaves the rest to go on. And what ends each test here, `clear` (harness/accounts.ts), while a switch is still
+ * ending. Every account is made up.
  */
 import { randomUUID } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { AccountAgent, AccountsDaemon, type Json, type TestAccount } from './harness/accounts.js'
+import { StepGate } from './harness/accountSwitchEdges.js'
 import { LocalClient } from './harness/client.js'
 import { until } from './harness/daemon.js'
 import { releaseTurn } from './harness/movedHomes.js'
 
-let on: AccountsDaemon | undefined
+let on: AccountsDaemon | undefined, steps: StepGate
 
 /** One daemon for all, and a new one after a test that failed: what it left is nobody else's. */
 beforeEach(async () => {
-  on ??= await AccountsDaemon.start()
+  on ??= await AccountsDaemon.start(undefined, (d) => { steps = StepGate.install(d) })
   const from = on.d.log().length, { d } = on
   onTestFailed(() => { console.log(`---- daemon log\n${d.log().slice(from).split('\n').slice(-160).join('\n')}`) })
 }, 120_000)
@@ -141,4 +143,22 @@ describe('Move all agents here', () => {
     rmSync(join(d.root, 'restart-turn.release'))
     expect(await ended()).toMatchObject({ moved: [agent.id], stayed: [] })
   })
+})
+
+// A switch goes on for a moment after its agent is deleted, and until then its account is rightly not taken off (#6122).
+it('the end of a test: an account that the switch of an agent just deleted still goes to is taken off once that switch has ended', async () => {
+  // Made first, so that `clear` takes it first: the list it reads for System default waits for the write that is held.
+  const b = await on!.account('claude'), a = await on!.systemDefault('claude'), { client } = on!
+  const agent = await AccountAgent.begin(on!, a)
+  steps.arm('before', 'saying')
+  try {
+    const picked = await client.request('accounts_switch', { agentId: agent.id, to: b.id }, 60_000)
+    expect(picked.error).toBeUndefined()
+    await steps.held()
+    const refused = client.next((frame) => frame.type === 'accounts_remove_result', 60_000, 'the answer to Remove')
+    const [answer] = await Promise.all([refused.then(({ payload }) => { steps.release(); return payload }), on!.clear()])
+    expect(answer).toMatchObject({ error: 'IN_USE', agents: [agent.id] })
+  } finally { steps.release() }
+  expect(await on!.agents()).toEqual([])
+  expect((await claude()).accounts.map(({ id }: Json) => id)).toEqual([a.id])
 })

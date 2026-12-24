@@ -55,8 +55,12 @@ function questionView(value: unknown): value is PaneView {
   if (!record(value)) return false
   if (value.kind === 'review') return fields(value, ['kind', 'submitRow'])
     && typeof value.submitRow === 'string' && /^(?:[1-9]\d?|Enter)$/.test(value.submitRow)
-  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog'])
+  // A command card carries its command and whether it is whole together, or neither (#6063).
+  return value.kind === 'question' && fields(value, ['kind', 'permission', 'partial', 'enterSubmits', 'question', 'rows', 'multi', 'typeRow', 'dialog', 'command', 'whole', 'mark', 'unplaced'])
     && flag(value.permission) && flag(value.partial) && flag(value.enterSubmits) && text(value.question)
+    && (value.unplaced === undefined || value.unplaced === true)
+    && (value.mark === undefined || (typeof value.mark === 'string' && /^[0-9a-f]{8}$/.test(value.mark)))
+    && (value.command === undefined ? value.whole === undefined : text(value.command) && typeof value.whole === 'boolean')
     && Array.isArray(value.rows) && value.rows.length <= 99 && value.rows.every(questionRow)
     && typeof value.multi === 'boolean' && (value.typeRow === null || questionRow(value.typeRow))
     && (value.dialog === undefined || text(value.dialog))

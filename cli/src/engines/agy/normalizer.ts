@@ -137,7 +137,7 @@ export function agyStep(line: string): AgyStep | null {
  * CONVERSATION_HISTORY is agy's own context-priming record (always empty content). SYSTEM_MESSAGE is
  * how a sub-agent reports back to its parent and is handled separately.
  */
-const NON_RESULT_TYPES = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'CHECKPOINT', 'CONVERSATION_HISTORY', 'SYSTEM_MESSAGE'])
+export const NON_RESULT_TYPES = new Set(['USER_INPUT', 'PLANNER_RESPONSE', 'CHECKPOINT', 'CONVERSATION_HISTORY', 'SYSTEM_MESSAGE'])
 
 /** `<USER_REQUEST>…</USER_REQUEST>` plus the metadata block agy appends to every prompt. */
 export function agyUserText(content: string): string {

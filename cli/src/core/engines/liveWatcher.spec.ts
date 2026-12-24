@@ -109,7 +109,8 @@ describe('live file signals', () => {
     expect(p.local.addSession).toHaveBeenCalledWith(legacy, options)
     await p.watcher.addSession({ ...p.session, transcriptPath: '/private/transcript' }, options)
     expect(p.local.removeSession).toHaveBeenCalledWith('s')
-    expect(p.remote.follow).toHaveBeenCalledExactlyOnceWith(p.session)
+    // What the attach read to goes with it: only what its hold proved keeps a tail (#6088).
+    expect(p.remote.follow).toHaveBeenCalledExactlyOnceWith(p.session, options)
     p.bySession.mockReturnValue({ ...p.session, transcriptPath: '/another' })
     await p.watcher.addSession({ ...p.session, transcriptPath: '/private/transcript' })
     p.bySession.mockReturnValue(undefined)
@@ -122,12 +123,20 @@ describe('live file signals', () => {
   it('routes holds by ownership and drains, resets and polls both mechanisms', async () => {
     const p = setup()
     expect(p.watcher.tails('s', '/path')).toBe(false)
-    await p.watcher.hold('s', '/path', 100)
-    expect(p.local.hold).toHaveBeenCalledWith('s', '/path', 100)
+    // An attach's hold goes to both: the one with the session's tail names it so (#6088).
+    await p.watcher.hold('s', '/path', 100, true)
+    expect(p.remote.hold).toHaveBeenCalledWith('s', '/path', 100, true)
+    expect(p.local.hold).toHaveBeenCalledWith('s', '/path', 100, true)
     p.remote.tails.mockReturnValue(true)
     expect(p.watcher.tails('s', '/path')).toBe(true)
-    await p.watcher.hold('s', '/path', 200)
-    expect(p.remote.hold).toHaveBeenCalledWith('s', '/path', 200)
+    // The engine worker's tail is asked first, by any spelling: it alone knows whether that one names its file (#6088).
+    p.remote.tails.mockReturnValue(false)
+    p.local.hold.mockClear()
+    const hold = { offset: 4, expired: false, release: vi.fn() }
+    vi.mocked(p.remote.hold).mockResolvedValueOnce(hold as never)
+    expect(await p.watcher.hold('s', '/path', 200)).toBe(hold)
+    expect(p.remote.hold).toHaveBeenCalledWith('s', '/path', 200, undefined)
+    expect(p.local.hold).not.toHaveBeenCalled()
     p.watcher.setTail('s', 10)
     expect(p.local.setTail).toHaveBeenCalledWith('s', 10)
     expect(p.remote.setTail).toHaveBeenCalledWith('s', 10)

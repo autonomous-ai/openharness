@@ -261,6 +261,27 @@ class _Phone {
     await tester.pump();
   }
 
+  /// The keyboard's caret.
+  Future<void> caretAt(int offset) async {
+    tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: boxText,
+        selection: TextSelection.collapsed(offset: offset),
+      ),
+    );
+    await tester.pump();
+  }
+
+  int get caret => _field.selection.extentOffset;
+
+  /// [label] tapped in the agent's menu.
+  Future<void> inMenu(String label) async {
+    await tester.tap(find.byKey(const ValueKey('terminal-title')));
+    await frames(tester);
+    await tester.tap(find.text(label));
+    await frames(tester);
+  }
+
   Future<void> tapSend() async {
     final before = messages.length;
     await tester.tap(find.byTooltip('Send'));
@@ -979,11 +1000,20 @@ void main() {
         await phone.send(_text);
         await phone.refusedFor({'id': 'q1'});
 
-        Future<void> cannotGo({required bool answered}) async {
+        // Its terminal shows no question, so once the phone had time to read it the chat says that one is asked
+        // (#6101), beside what became of the words in the box, and until it is answered.
+        const asked = 'Needs you';
+        await tester.pump(const Duration(seconds: 1));
+        expect(phone.said, [asked, _refused]);
+
+        Future<void> cannotGo({
+          required List<String> beside,
+          bool answered = false,
+        }) async {
           await tester.pump(const Duration(milliseconds: 600));
           final leaving = phone.leaving = Completer();
           await phone.tapSend();
-          expect(phone.said, isEmpty);
+          expect(phone.said, beside);
           if (answered) await phone.answered();
           phone.leaving = null;
           leaving.complete(false);
@@ -991,11 +1021,11 @@ void main() {
           expect(phone.boxText, _text);
         }
 
-        await cannotGo(answered: false);
-        expect(phone.said, [_refused]);
-        await cannotGo(answered: true);
+        await cannotGo(beside: [asked]);
+        expect(phone.said, [asked, _refused]);
+        await cannotGo(beside: [asked], answered: true);
         expect(phone.said, isEmpty);
-        await cannotGo(answered: false);
+        await cannotGo(beside: []);
         await onlyTheLineWent(tester, phone, sent: 4);
         await phone.close();
       });
@@ -1142,6 +1172,33 @@ void main() {
         await phone.close();
       },
     );
+
+    testWidgets('typed words and their caret stay through Show terminal, and '
+        'through the list', (tester) async {
+      addTearDown(() => chatViewStore.setShowsChat('m', 'a', true));
+      final phone = await open(tester);
+      await phone.type('half a thought');
+      await phone.caretAt(6);
+      await phone.inMenu('Show terminal');
+      expect(_box, findsNothing);
+      await phone.inMenu('Show chat');
+      expect(phone.boxText, 'half a thought');
+      expect(phone.caret, 6);
+
+      await tester.pumpWidget(const SizedBox());
+      await phone.show('b');
+      expect(phone.boxText, isEmpty);
+      await phone.show('a');
+      expect(phone.boxText, 'half a thought');
+      expect(phone.caret, 6);
+
+      // Sent, nothing of it is left to come back to.
+      await phone.tapSend();
+      await phone.inMenu('Show terminal');
+      await phone.inMenu('Show chat');
+      expect(phone.boxText, isEmpty);
+      await phone.close();
+    });
 
     testWidgets('a person who looked at another agent finds it', (
       tester,

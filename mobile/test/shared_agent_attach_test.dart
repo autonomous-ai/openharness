@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:flutter/widgets.dart' show TextEditingController;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/kept_screens.dart';
+import 'package:harness_mobile/state/sent_messages.dart';
 import 'package:harness_mobile/state/swarm.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -184,6 +186,17 @@ void main() {
       ),
     );
     async.flushMicrotasks();
+  }
+
+  /// Words typed in [agentId]'s chat, which is left.
+  void typeAndLeave(ViewerRig rig, String machineId, String agentId) {
+    final field = TextEditingController();
+    final box = SentBox(rig.app.sentMessages, field)
+      ..follow(machineId, agentId);
+    field.text = 'half a thought';
+    box.dispose();
+    field.dispose();
+    expect(rig.app.sentMessages.box(machineId, agentId), 'half a thought');
   }
 
   const studio = <String, dynamic>{'kind': 'desktop', 'name': 'Studio'};
@@ -739,6 +752,77 @@ void main() {
       rig.app.dispose();
     });
   });
+
+  test('typed words go with the grant, its window open or not; not with a '
+      'window let go to make room, nor with write taken back', () {
+    fakeAsync((async) {
+      final ids = ['x1', 'x2', 'x3', 'x4', 'x5'];
+      final rig = phone(async, grants: [for (final id in ids) grant(id)]);
+      String box(String agentId) => rig.app.sentMessages.box('om', agentId);
+      for (final id in ids) {
+        openShared(rig, async, agentId: id);
+        typeAndLeave(rig, 'om', id);
+      }
+      expect(
+        rig.app.sharedWindowStatus(rig.app.paneOfAgent('om', 'x1')!),
+        null,
+      );
+      expect(box('x1'), isNotEmpty);
+
+      rig.api.onShares = () async => [
+        annMac([
+          grant('x1'),
+          grant('x2', permission: 'read'),
+          grant('x3', permission: 'read'),
+          grant('x4'),
+          grant('x5'),
+        ]),
+      ];
+      unawaited(rig.app.refreshMachines());
+      async.flushMicrotasks();
+      for (final id in ids) {
+        expect(box(id), isNotEmpty, reason: id);
+      }
+
+      // `x1` has no window, `x5` has.
+      rig.api.onShares = () async => [
+        annMac([grant('x2'), grant('x3'), grant('x4')]),
+      ];
+      unawaited(rig.app.refreshMachines());
+      async.flushMicrotasks();
+      expect([box('x1'), box('x5')], ['', '']);
+      expect(box('x4'), isNotEmpty);
+
+      // Her last grant, and her computer with it.
+      rig.api.onShares = () async => const [];
+      unawaited(rig.app.refreshMachines());
+      async.flushMicrotasks();
+      expect([for (final id in ids) box(id)], everyElement(''));
+      rig.app.dispose();
+    });
+  });
+
+  for (final here in [true, false]) {
+    test('typed words go with a computer removed '
+        '${here ? 'on this phone' : 'elsewhere'}', () {
+      fakeAsync((async) {
+        final rig = phone(async);
+        typeAndLeave(rig, 'm', 'a');
+        typeAndLeave(rig, 'om', 'x');
+        if (here) {
+          unawaited(rig.app.deleteMachine('m'));
+        } else {
+          rig.api.onMachines = () async => [remoteMachine('m2')];
+          unawaited(rig.app.refreshMachines());
+        }
+        async.elapse(const Duration(seconds: 30));
+        expect(rig.app.stateOf('m'), isNull);
+        expect(rig.app.sentMessages.box('m', 'a'), isEmpty);
+        expect(rig.app.sentMessages.box('om', 'x'), 'half a thought');
+        rig.app.dispose();
+      });
+    });
+  }
 
   test('a shared agent is never warmed', () {
     fakeAsync((async) {

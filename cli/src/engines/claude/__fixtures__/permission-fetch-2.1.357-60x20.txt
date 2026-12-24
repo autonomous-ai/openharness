@@ -1,0 +1,20 @@
+
+[38;5;248m[48;5;236m❯ [38;5;231mDO:WebFetch [39m                                              
+  [38;5;231m{"url":"https://example.invalid/page","prompt":"Summarise[39m 
+  [38;5;231mit"}[39m                                                      
+
+[38;5;248m[49m●[39m [1mFetch[0m[39m[49m(https://example.invalid/page)
+
+[38;5;153m────────────────────────────────────────────────────────────
+[39m [1m[38;5;153mFetch[0m[39m[49m                                                      
+ [38;5;248mClaude wants to fetch content from example.invalid
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m url: https://example.invalid/page               
+ prompt: Summarise it                                  
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m Do you want to allow Claude to fetch this content?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m                                                   
+   [38;5;248m2. [39mYes, and don't ask again for [1mexample.invalid[0m[39m[49m          
+   [38;5;248m3. [39mNo, and tell Claude what to do differently
+
+ [38;5;248menter to confirm · esc to cancel[39m                   

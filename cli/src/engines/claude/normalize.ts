@@ -821,10 +821,13 @@ export interface TurnState {
   opened?: number
   /** When Claude Code wrote the last record read (its own `timestamp`), epoch ms; absent when it says none. */
   at?: number
-  /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), which no Stop follows. */
+  /** The last record read was Claude Code's own end of a continued pass (`turn_duration`), or an interrupt with no turn
+   *  open: no Stop follows either. */
   over?: boolean
   /** A task's notice read while no turn was open, by its summary: Claude Code's answer to it starts a turn. */
   notice?: string
+  /** The last turn an interrupt or a failure stopped, or its hook closed, by its count in `opened`. */
+  stopped?: number
 }
 
 /**
@@ -903,10 +906,11 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
   // Claude Code answers with a turn of its own (real 2.1.353), prompt and Stop hooks too: that turn starts with the answer,
   // below. One it never answers (an older Claude Code, or one stopped first) is no turn, or the agent would be at work until
   // its next one. A sub-agent's is its lead's: the lead's turn stays open while its sub-agents run, to the Stop after its
-  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn.
+  // wrap-up (engines/kit/stopHook.ts), so the answer is that wrap-up, not a turn. But an interrupt or a failure ended that
+  // turn: the answer to one that ran on past it is a turn (#6121).
   const finished = taskNotificationEvent(raw)
   if (finished) {
-    const subagent = SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
+    const subagent = state.stopped !== (state.opened ?? 0) && SUBAGENT_TOOLS.has(state.toolIdToName.get(finished.payload.id) ?? '')
     if (!state.turnOpen && raw.type === 'user' && !subagent) state.notice = finished.payload.summary ?? ''
     return [finished]
   }
@@ -940,7 +944,10 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     // Interrupt: close the open turn and start NOTHING. This is also the only signal for an ESC pressed
     // straight in the terminal — no cancel frame reaches the adapter there — so the turn has to end here.
     if (isInterruptLine(msg)) {
-      if (!state.turnOpen) return []
+      state.stopped = state.opened ?? 0
+      // With none open here the lead may have worked on after its end, woken by a sub-agent's: that turn is the core's to
+      // end (core/turns/turnHooks.ts).
+      if (!state.turnOpen) { state.over = true; return [] }
       state.turnOpen = false
       state.pendingTools.clear()
       return [{ type: 'turn_ended', payload: { aborted: true } }]
@@ -975,6 +982,8 @@ export function lineToEvents(rawLine: string, state: TurnState): LiveEvent[] {
     events.push({ type: 'turn_started', payload: { userMessage: state.notice } })
   }
   state.notice = undefined
+  // The API refused the turn's request: Claude Code's own words end it.
+  if (raw.isApiErrorMessage === true) state.stopped = state.opened ?? 0
   const before = events.length
   events.push(...assistantEvents(msg, state.toolIdToName, state.thinkingPrefix ?? 'thinking-live-', state.thinkingCounter))
   state.thinkingCounter += events.slice(before).filter((e) => e.type === 'thinking_delta').length

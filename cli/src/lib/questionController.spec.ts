@@ -1607,3 +1607,17 @@ describe('a permission prompt whose row wraps (#5622)', () => {
     expect(labels([' ❯ 1. Yes', '   2. Yes, and allow', '      a', '      b', '      c', '      d', '   3. No', '', FOOTER])).toBeNull()
   })
 })
+
+// #6063: a command's card says its command apart, for the dial, which shows it alone.
+describe('a command card\'s detail', () => {
+  it('carries its command and whether it is whole', async () => {
+    const pane = readFileSync(new URL('../engines/claude/__fixtures__/permission-rows-cut-2.1.357-100x12.txt', import.meta.url), 'utf8')
+    const card = screenFor('claude').inspect(pane).question as QuestionView
+    const onQuestion = vi.fn()
+    const w = new QuestionWatcher({ getSession: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', active: true }) as RegisteredSession,
+      capture: async () => 'pane', hasDevice: () => true, readPane: async (): Promise<PaneAsk> => ({ question: card, dialog: null }), onQuestion })
+    await (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
+    expect(onQuestion.mock.calls[0][3]).toMatchObject({ permission: true, command: 'done\nls out', whole: false })
+    expect(onQuestion.mock.calls[0][2][0].q).toBe('Not the whole command: Approve Bash command: done\nls out')
+  })
+})

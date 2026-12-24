@@ -793,7 +793,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
   const screens = createScreens({ handles: isolatedScreen, transport: screenTransport, resolve: id => registry.resolve(id),
-    inline: (engine, capture) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture) })
+    inline: (engine, capture, waiting) => readerEngine(engine) ? capture === null ? undefined : inline?.screenFor(engine).inspect(capture) : inProcessScreen(engine, capture, waiting),
+    waiting: async (session) => {
+      const runtime = primaryRuntime(session)
+      return otherStreams.waiting(session.sessionId, (await terminals.backendFor(runtime)?.paneInfo(runtime))?.rows ?? null)
+    } })
   const submissionTransport = createSubmissionTransport({
     call: (service, type, payload, waitMs) => serviceLinksRef?.call(service, type, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   })
@@ -1367,7 +1371,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // The wait watch, made below: a Stop that said the engine still waits is work going on (core/turns/waitBackstop.ts).
   let waitBackstopRef: { waits: (sessionId: string) => boolean } | undefined
   // Each session's engine state, in one table (core/transcripts/normalizers.ts).
-  const normalizers = createSessionNormalizers(otherStreams, { held: id => turnHooksRef?.held(id) ?? false,
+  const normalizers = createSessionNormalizers(otherStreams, { open: id => turnHooksRef?.open(id) ?? false,
     closed: id => turnHooksRef?.closed(id), forget: id => turnHooksRef?.forget(id) })
   const sessionTurnState = normalizers.sessionTurnState
   const sessionTurnOpen = normalizers.sessionTurnOpen
@@ -1546,6 +1550,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       retype: (agentId) => registry.afterTransaction(() => registry.takeFirstTask(agentId)),
       taken: (agentId) => registry.firstTaskTaken(agentId),
     },
+    markWordsInBox: (agentId, mark) => registry.setWordsInBox(agentId, mark),
     // Claude Code's and Codex's readers start on demand in a process of their own: a message waits for its engine's (26 s at load 40).
     engineStarting: (engine) => isolatedScreen(engine) ? serviceLinksRef?.whenStarting(READER_SERVICES[engine as ReaderEngine]) ?? null : null,
   })
@@ -2344,6 +2349,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     turnActivity,
     tell: turnBeats.tell,
     awaitDialog: (sessionId) => questionWatcher.awaitDialog(sessionId),
+    startHeartbeat,
   })
   turnHooksRef = turnHooks
   // Which agent a hook belongs to, and what a SessionEnd means (core/engines/hooks.ts).
@@ -3344,6 +3350,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // A straight-line assignment, never a wait: if the body never reaches this line the handler stays
   // `bootHandoff`, and the fix still lands.
   const updateTeardown = (): TeardownStep[] => { heldLaunches.close(); installedHooks?.close(); externalResumes?.stop(); launches.stop(); return [
+    // First, while every connection is open: whoever sent a message that still waits hears what became of it (#6058).
+    ['the messages waiting', () => inputs.answerWaiting()],
     ['the updater', () => daemonBoot.updaterBeside?.()],
     ['the reconciler', () => agentReconciler.stop()],
     // The connection alone: the host and its panes stay up for the successor to reattach.
@@ -3403,7 +3411,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       try { if (readPid() === process.pid) rmSync(PID_FILE, { force: true }) } catch { /* ignore */ }
       process.exit(0)
     }
-    // Release the serial port first. It is exclusive, and a daemon that exits still holding it makes
+    // As in the update's teardown: before anything the answers go through is closed.
+    deadline.at('the messages waiting')
+    try { await inputs.answerWaiting() }
+    catch (error) { console.error(`[inject] the messages waiting were not all answered · ${errorKind(error)}`) }
+    // Then the serial port, before the rest. It is exclusive, and a daemon that exits still holding it makes
     // esptool fail in a way that reads exactly like dead hardware.
     void ports.devices?.stop()
     daemonBoot.updaterBeside?.()

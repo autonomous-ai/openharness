@@ -276,6 +276,24 @@ version written 0.175.0), plain text with no escapes. **The layout is assumed, n
 | `account-check-0.175.0-from-source.txt` | `app-server/src/request_processors/thread_resume_account.rs`, with `cli_resume_account_check` on (off by default) | the error's message, wrapped at 100 columns under Codex's error mark; how the TUI draws it is assumed | the same |
 | `resuming-0.175.0-from-source.txt` | `tui/src/startup_draft.rs`, Codex's startup draft while its server resumes a conversation | snapshot `startup_draft__tests__startup_draft_full_frames` (`resuming`, 48 columns), its message and placeholder dim as the source draws them: the one file here with escapes | none: the whole screen |
 
+## Codex 0.180.0 command approvals (#6063)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| approval-command-ordinary-0.180.0-{100x30,80x24}.txt | 100 × 30, 80 × 24 | `touch ordinary.txt`: the title, `Environment:`, `Reason:` and `$ <command>`, each after a blank row |
+| approval-command-rows-0.180.0-{100x30,80x24}.txt | the same | a command of six rows, from its `$ ` on |
+| approval-command-rows-cut-0.180.0-{100x12,80x10}.txt | 100 × 12, 80 × 10 | the same in a short pane: `[… 12 lines] ^a view all` in the command's place |
+| approval-command-breaks-0.180.0-100x30.txt | 100 × 30 | a reason with line breaks and a `$ `: Codex draws it on one row |
+| approval-patch-0.180.0-80x24.txt | 80 × 24 | edits adding `/work/release.txt`: `Destination:` and the file on one row |
+| approval-patch-long-0.180.0-60x20.txt | 60 × 20 | the same for a file in two long folders: the destination over three rows under `Destination:` |
+| approval-patch-path100-0.180.0-80x24.txt | 80 × 24 | the same for a path of 100 letters: its destination over two rows |
+| approval-patch-path160-0.180.0-80x24.txt | 80 × 24 | the same with 160 letters, over three rows |
+| approval-patch-path160-0.180.0-100x30.txt | 100 × 30 | the same at 100 columns |
+| mcp-tool-approval-0.180.0-60x20.txt | 60 × 20 | the stand-in MCP server `fake`'s tool `publish`, its title on one row under `Field 1/1` |
+| mcp-tool-approval-long-0.180.0-60x20.txt | 60 × 20 | the same with a long server and tool name: the title over three rows |
+
+Real captures of Codex 0.180.0 in a throwaway home, in a container with no network, against a stand-in model that asks
+for the command; each closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
 ## A narrow pane (#6110)
 
 Real captures of codex-cli 0.180.0 (Homebrew) and 0.177.4 (npm, in a scratch folder) on macOS (arm64), in a private tmux

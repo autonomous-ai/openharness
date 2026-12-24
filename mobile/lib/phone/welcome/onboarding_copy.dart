@@ -31,7 +31,8 @@
 /// no other additions were approved.
 /// Owner, 2026-10-23: that session (OpenCode, Claude Code, Codex) opens with the keyboard up over the
 /// task typed into the prompt — Claude Code's and Codex's typed by the phone — and its mic pretends:
-/// no microphone and no permission prompt, a second tap sends the prompt as it stands.
+/// no microphone and no permission prompt, a second tap sends the prompt as it stands. In the terminal
+/// only: in that session's chat the mic records, and what is said or typed replaces the task.
 abstract final class OnboardingCopy {
   /// ① The welcome's headline: everything lit, the promise.
   static const welcome =

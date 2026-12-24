@@ -78,8 +78,8 @@ export interface TerminalPaneState {
 /** A pane's state, `'gone'` when the backend says it has no such pane, `'unknown'` when it could not be asked. */
 export type TerminalPaneRead = TerminalPaneState | 'gone' | 'unknown'
 
-/** What a pane is running and where (terminal clients' #{pane_current_*}). */
-export interface TerminalPaneInfo { command: string; path: string; pid: number | null; tty: string }
+/** What a pane is running and where (terminal clients' #{pane_current_*}), and its height, null when it isn't known. */
+export interface TerminalPaneInfo { command: string; path: string; pid: number | null; tty: string; rows: number | null }
 
 export interface TerminalBackendCapabilities {
   /** Per-session environment for new panes (tmux >= TMUX_SESSION_ENV_MIN; always on ptyhost). */
@@ -326,7 +326,12 @@ export interface SubmitOptions {
   beforeEnter?: () => Promise<string | null>
   /** Synchronous authority fence, checked immediately before paste/Enter dispatch, including queues. */
   allowed?: () => boolean
+  /** Told each step as it is taken, so that who waits no longer knows how far the text got. */
+  at?: (step: SubmitStep) => void
 }
+/** `waiting`: nothing of the text is typed. `pasting`: some of it may be. `pasted`: it is typed, its Enter not pressed.
+ *  `entering`: its Enter may be. */
+export type SubmitStep = 'waiting' | 'pasting' | 'pasted' | 'entering'
 
 /** The text was typed and its Enter not pressed, for `reason`: it waits in the composer, unsent. */
 export function terminalEnterWithheld(reason: string): { state: 'unknown'; dispatch: 'possibly_executed'; reason: string } {

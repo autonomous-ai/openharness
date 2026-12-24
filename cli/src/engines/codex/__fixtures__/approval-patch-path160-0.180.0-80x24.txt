@@ -1,0 +1,24 @@
+[38;5;255m[48;5;238m  notes.txt\n+Release notes\n*** End Patch\nEOF"}                               
+                                                                                
+[39m[49m            
+[2m• [0;1m[39m[49mAdded[0m[39m[49m module-part-01/module-part-02/module-part-03/module-part-04/module-part-
+05/module-part-06/module-part-07/module-part-08/module-part-09/module-pa/       
+notes.txt ([38;5;2m+1[39m [38;5;1m-0[39m)                                                               
+[48;5;22m    [2m1 [0m[38;5;2m[48;5;22m+[38;5;189mRelease notes[39m                                                            
+[2m[49m    + Show details                                                              
+[0m[39m[49m                                                                                
+                                                                                
+  [1mWould you like to make the following edits?[0m[39m[49m                                   
+                                                                         
+  Description: [3mApply proposed file edits
+[0m[39m[49m  Destination:                                                                  
+  [1m/work/module-part-01/module-part-02/module-part-03/module-part-04/module-par[0m[39m[49m  
+  [1mt-05/module-part-06/module-part-07/module-part-08/module-part-09/module-pa/n
+[0m[39m[49m  [1motes.txt[0m[39m[49m                                                                      
+                                                                                
+                                                                                
+[1;7m› 1. Yes, proceed (y)                                                           
+[0m[39m[49m  2. Yes, and don't ask again for these files ([1ma[0m[39m[49m)                               
+  3. No, and tell Codex what to do differently ([1mesc[0m[39m[49m)                            
+                                                                                
+  [2mPress [0;1m[39m[49menter[0;2m[39m[49m to confirm or [0;1m[39m[49mesc[0;2m[39m[49m to cancel                                       

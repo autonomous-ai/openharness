@@ -15,3 +15,7 @@ sent, at 110 the agent has read it.
 
 Paths, ids and the conversation's words were written over with neutral ones of the same length. Every escape sequence, rule,
 blank row and agy's own words are as captured.
+
+`subagent-*` is agy's main screen while a sub-agent waits for a permission (`permission*`), opened with Alt+J
+(`permission-opened`), with the main agent asking too (`main-question`), and after it was approved, denied or the sub-agent was killed. `subagent-quoted` is an answer that quotes
+that screen. Its key is made up.

@@ -142,7 +142,7 @@ export interface BindDeps {
   announceSession: (session: RegisteredSession) => void
   stoppedAgents: Pick<StoppedAgentStore, 'save' | 'finishResume' | 'get'>
   syncRecapPool: () => void
-  input: Pick<SessionInputController, 'forget' | 'awaitingConfirmation' | 'waitsForPane' | 'firstTaskWaiting' | 'typeCommand' | 'expectFirstTask' | 'ownsBox' | 'adoptTypedFirstTask' | 'firstTaskConfirmed'>
+  input: Pick<SessionInputController, 'forget' | 'awaitingConfirmation' | 'waitsForPane' | 'firstTaskWaiting' | 'typeCommand' | 'expectFirstTask' | 'isStopping' | 'ownsBox' | 'adoptTypedFirstTask' | 'firstTaskConfirmed'>
   /** Types an agent's first task into its pane as the person's own message (core/input.ts `submitAgent`), which the input
    *  keeps from its hand-over until a turn takes it (`expectFirstTask`). */
   submitFirstTask: (agentId: string, task: string) => void
@@ -549,10 +549,10 @@ export function createBinding({
    * The agent's first task, taken off its row. This pass runs inside the reconcile pass's registry transaction
    * (core/main.ts), which holds saves back: taken after it commits, the removal is saved before the task is typed, so a
    * daemon that stops in between never types it twice. A pass that reads the pane again before then takes nothing. Null
-   * when there is none, or when the removal could not be saved, which is said.
+   * when there is none, when it is not [wanted] any more by then, or when the removal could not be saved, which is said.
    */
-  const takeFirstTask = (agentId: string): Promise<string | null> =>
-    registry.afterTransaction(() => registry.takeFirstTask(agentId)).catch((error) => {
+  const takeFirstTask = (agentId: string, wanted = (): boolean => true): Promise<string | null> =>
+    registry.afterTransaction(() => wanted() ? registry.takeFirstTask(agentId) : null).catch((error) => {
       console.error(`[agent] ${sid(agentId)} first task kept · ${errorKind(error)}`)
       return null
     })
@@ -614,12 +614,13 @@ export function createBinding({
   /**
    * Types the agent's first task as the person's own message, under the agent: its turn is confirmed there
    * (core/turns/funnel.ts), and under the session key it was failed as not accepted. A submit that throws has the task
-   * off the row already: it is said, not put back.
+   * off the row already: it is said, not put back. Once the daemon's stop began its row keeps it, for the next daemon to
+   * type: off it, it is given back only after that save, which the registry may have closed by (#6058).
    */
   const handOverFirstTask = (agentId: string): void => {
     // Expected before its row lets it go: the frame reads starting from the one or the other all the way to its turn.
-    input.expectFirstTask(agentId)
-    void takeFirstTask(agentId).then((task) => {
+    if (!input.expectFirstTask(agentId)) return
+    void takeFirstTask(agentId, () => !input.isStopping()).then((task) => {
       if (!task) return
       console.log(`[agent] ${sid(agentId)} first task handed over`)
       try { submitFirstTask(agentId, task) }

@@ -71,6 +71,19 @@ it('tells product reporting whether a window, and a Desktop window, is connected
   await socket.stop()
 })
 
+it('stops only once its link has, so what the link still sends is waited for', async () => {
+  const gateway = gatewayOf(relaySocket(MACHINE))
+  let linkStopped!: () => void
+  vi.spyOn((gateway as unknown as { link: { stop(): Promise<void> } }).link, 'stop')
+    .mockReturnValue(new Promise<void>((resolve) => { linkStopped = resolve }))
+  let done = false
+  const stopping = gateway.stop().then(() => { done = true })
+  await new Promise((resolve) => setImmediate(resolve))
+  expect(done).toBe(false)
+  linkStopped()
+  await stopping
+})
+
 type Frame = Record<string, unknown>
 
 /** What the gateway queued for the relay, addressed to one connection. */

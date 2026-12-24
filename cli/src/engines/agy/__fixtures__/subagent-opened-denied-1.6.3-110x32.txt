@@ -1,0 +1,32 @@
+  [94mmain › self: Reader
+[39m  [38;5;34m●[39m done · Gemini 4 Neon (High) · worked 6s · 3 steps
+  [90mID: 00000000-0000-4000-8000-000000000000
+[39m  [90m────────────────────────────────────────────────────────────
+
+[39m  [1mPrompt
+[0m[39m[49m  [37mCALL run_command {"CommandLine":"echo hi","toolSummary":"Say hi","WaitMsBeforeAsync":5000}
+[39m  [90m────────────────────────────────────────────────────────────
+
+[39m  [1mTools
+[0m[39m[49m    [37mBash
+[39m  [90m────────────────────────────────────────────────────────────
+
+[39m  [1mTrajectory — self: Reader (3 steps)
+
+[0m[39m[49m  [31m●[39m [1m[33mBash[0m[37m[49m(echo hi)[39m [37m(ctrl+o to expand)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[39m  [1m[94m↑/↓[0m[90m[49m scroll · [1m[94mpgup/pgdown[0m[90m[49m page · [1m[94mctrl+end[0m[90m[49m bottom · [1m[94mctrl+home[0m[90m[49m top · [1m[94mctrl+o[0m[90m[49m expand · [1m[94mshift+k[0m[90m[49m kill · [1m[94mesc[0m[90m[49m back
+[39m                                                                                          [2mGemini 4 Neon · high
