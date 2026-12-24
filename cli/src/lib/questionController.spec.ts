@@ -1636,14 +1636,14 @@ describe('an approval is one asking', () => {
     vi.useFakeTimers()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     const state: { asking: string | null | undefined; view: PaneView } = { asking: first, view: approval }
-    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), asking = vi.fn(() => state.asking)
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), onClear = vi.fn(), asking = vi.fn(() => state.asking)
     const capture = vi.fn(async (): Promise<string | null> => 'pane')
     const watcher = new QuestionWatcher({ getSession: row, capture, hasDevice: () => true, asking,
-      readPane: async () => ({ question: state.view, dialog: null }), onQuestion, onQuestionGone })
+      readPane: async () => ({ question: state.view, dialog: null }), onQuestion, onQuestionGone, onClear })
     const polls = (count = 1) => vi.advanceTimersByTimeAsync(POLL_MS * count)
     const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
     watcher.start('session')
-    return { watcher, state, capture, asking, onQuestionGone, polls, ids }
+    return { watcher, state, capture, asking, onQuestionGone, onClear, polls, ids }
   }
 
   describe('its id', () => {
@@ -1799,6 +1799,18 @@ describe('an approval is one asking', () => {
     t.state.asking = FIRST
     await t.polls(3)
     expect(t.ids()).toHaveLength(1)
+    t.watcher.stopAll()
+  })
+
+  it('answered in the terminal while it waited for its transcript, the wait its hook said still ends', async () => {
+    const t = watching()
+    t.state.asking = undefined
+    t.watcher.awaitDialog('session')
+    await t.polls(2)
+    t.state.view = null
+    await t.polls(3)
+    expect(t.ids()).toEqual([])
+    expect(t.onClear).toHaveBeenCalledExactlyOnceWith('session')
     t.watcher.stopAll()
   })
 
