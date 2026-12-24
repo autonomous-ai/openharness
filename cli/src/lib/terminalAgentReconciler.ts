@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
+import { paneServers } from './paneServers.js'
 import type { RegisteredSession } from './registry.js'
 import { RegistryPersistenceUnavailable } from './registryPersistence.js'
 import { AtomicWriteUnconfirmed } from './secureState.js'
@@ -273,6 +274,7 @@ export class TerminalAgentReconciler {
     this.backstop = setTimeout(() => this.nudge(), backstopMs)
     this.backstop.unref?.()
     await this.trigger().catch(passFailed)
+    this.opened()
   }
 
   /** No timer is left, and none is armed after: a pass in flight still ends. */
@@ -297,6 +299,12 @@ export class TerminalAgentReconciler {
     this.activityTimer = null
     this.nudge()
   }
+
+  private opened!: () => void
+  private readonly opening = new Promise<void>((resolve) => { this.opened = resolve })
+  /** A pass, and its end, for a window that needs what it sees: before `start()`, the opening pass, which [trigger] does
+   *  not wait for. */
+  look(): Promise<unknown> { return this.waitingForStart ? this.opening : this.trigger() }
 
   /** Asks for a pass that knows `engine` is starting in `runtime`'s pane. As [trigger]. */
   triggerHint(runtime: TerminalRuntimeRef, engine: AgentEngine): Promise<boolean> {
@@ -545,6 +553,26 @@ export class TerminalAgentReconciler {
         : probe.targets.length > 0 && availableTargets.length === 0
           ? probe.targets.map((target) => `${target.instanceId}: ${target.result.state === 'available' ? 'available' : target.result.reason}`).join('; ')
           : null
+    /** Whether the row had the pane when the probe began: a listing says nothing of one it got since. */
+    const hadPane = (row: RegisteredSession, placement: string): boolean => !!probedAs.get(row.agentId)?.placements.has(placement)
+    /** Whose each listed pane is, on the server this pass read (paneServers.ts): the one row's that names it; of several,
+     *  the one's whose own process runs there, by the pass's own look, and nobody's while that cannot be seen. */
+    const recordServers = (): void => {
+      const rows = this.deps.current()
+      paneServers.keep(rows)
+      const named = new Map<string, number>()
+      for (const row of rows) for (const runtime of row.runtimes) {
+        const placement = terminalPlacementKey(runtime)
+        named.set(placement, (named.get(placement) ?? 0) + 1)
+      }
+      for (const row of rows) for (const runtime of row.runtimes) {
+        const placement = terminalPlacementKey(runtime), result = targetForRuntime(probe, runtime)?.result
+        if (!livePlacements.has(placement) || result?.state !== 'available' || !result.server) continue
+        const own = processAmong(row.processIdentity, probe.paneProcesses?.get(placement))
+        if (own || (named.get(placement) === 1 && hadPane(row, placement))) paneServers.seen(row.agentId, runtime, result.server, own)
+      }
+    }
+    recordServers()
     // Terminal placement liveness does not depend on finding an engine process. This is what keeps a
     // retained trust/setup/shell pane visible after restart, including when `ps` itself is unavailable.
     const markVerifiedPlacements = async (): Promise<void> => {
@@ -667,13 +695,18 @@ export class TerminalAgentReconciler {
             if (validation.state === 'alive') {
               this.misses.delete(missKey)
               terminalVerified = true
+              // Not listed as this daemon's: the number alone may be another agent's, so its own process must run there.
+              const { server } = target.result
+              if (server && hadPane(current, placement) && !paneServers.of(current.agentId, runtime)
+                && (await backend.validate(runtime, { engine: current.engine, processIdentity: current.processIdentity })
+                  .catch(() => null))?.state === 'alive') paneServers.seen(current.agentId, runtime, server, true)
               continue
             }
             // A timeout/unreadable backend is not evidence that the process exited. Preserve both the
             // route and its active UI entry, just as a failed whole-process-table read does above.
             if (validation.state === 'unknown') continue
           }
-          if (!probedAs.get(current.agentId)?.placements.has(placement)) continue
+          if (!hadPane(current, placement)) continue
           const prior = this.misses.get(missKey)
           const miss = { count: (prior?.count ?? 0) + 1, kept: !!prior?.kept,
             serverGone: prior?.count ? prior.serverGone : ended || serverEnded.has(target.instanceId) }
@@ -786,6 +819,8 @@ export class TerminalAgentReconciler {
     if (!this.refused) {
       for (const [agentId, { key, runtimes }] of seen) if (!this.routeHeld(runtimes, probeSeq)) this.applied.set(agentId, key)
     }
+    // An agent the pass found is in its pane already: its window waits for no other pass.
+    recordServers()
     // After the apply, so an agent this pass found or bound is the owner its pane is told with.
     await this.tellTitles(liveRoots)
     // Readiness is published last: clients must never observe ready=true between the inventory read and
