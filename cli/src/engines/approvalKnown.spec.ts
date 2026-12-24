@@ -59,6 +59,13 @@ describe('a row a label wraps onto is the label, never a row', () => {
       '2. Yes, and always allow access to /work/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2. No, stop from this project', '3. No'])
   })
 
+  it('Claude Code: a folder whose wrap reads as a row, then as a footer, is still row 2 (#6172)', () => {
+    const view = read('claude', claude({ command: ['touch REAL'], w: 43, rows: ['Yes',
+      ['Yes, and always allow access to', '/work/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', '2. bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'enter to confirm/ccccccccccccccccccc', 'from this project'], 'No'] }))
+    expect(view?.rows.map((row) => row.number)).toEqual(['1', '2', '3'])
+    expect(free(view)).toContain('3. No')
+  })
+
   it('Claude Code: a folder named `enter to confirm` is no footer', () => {
     const view = read('claude', claude({ command: ['touch REAL'], w: 100,
       rows: ['Yes', 'Yes, and always allow access to /work/enter to confirm from this project', 'No'] }))

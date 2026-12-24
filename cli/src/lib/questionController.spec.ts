@@ -1722,6 +1722,13 @@ describe('a permission prompt whose row wraps (#5622)', () => {
     expect(under(12)).toEqual(['Yes', expect.stringMatching(/^Yes, and allow/), 'No'])
     expect(under(13)).toBeNull()
   })
+
+  // An answer's items run long too, and its next words may name a key: under a long row only a line of key hints counts.
+  it('reads no prompt from a list of long items with a sentence that names a key under it', () => {
+    const list = (last: string) => labels(['Two ways:', '', '  1. Yes, keep the cache', ...Array<string>(4).fill('     as it is warm'), '  2. No, drop it', '', last])
+    expect(list('  Press Esc to stop me, or say which.')).toBeNull()
+    expect(list(FOOTER)?.length).toBe(2)
+  })
 })
 
 // #6063: a command's card says its command apart, for the dial, which shows it alone.
