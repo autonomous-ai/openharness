@@ -1059,6 +1059,30 @@ void main() {
       },
     );
 
+    // Near the end the message is still one a page may begin at; the page read then goes on past it.
+    testWidgets(
+      'a message in the middle of a long turn that the page read again went on past: no read for the next short turn',
+      (tester) async {
+        final all = tools(100), more = [for (var i = 0; i < 10; i++) 'u$i'];
+        final phone = _Phone(tester)
+          ..page = [
+            ..._turn(all.take(70)),
+            chatEvent('user_message', {'content': 'And the footer'}),
+            ..._turn(all.skip(70)).skip(1),
+          ]
+          ..hasMore = true;
+        await phone.open();
+        phone.page = [...phone.page, ..._turn(more)];
+        await phone.turn(more);
+        expect(phone.pagesRead, 2);
+
+        await phone.turn(['t']);
+        expect(phone.pagesRead, 2);
+        expect(_dot, findsOneWidget);
+        await phone.close();
+      },
+    );
+
     // A turn, and more after it than a page holds.
     List<Map<String, dynamic>> farBack(Iterable<String> tools) => [
       ..._turn(tools),
