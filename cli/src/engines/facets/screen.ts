@@ -67,7 +67,7 @@ export interface QuestionView {
   waiting?: number
   /** How many cells wide the frame of a permission known for the lead's own is drawn (Claude Code): the same request breaks
    *  its words elsewhere at another width (#6172). Absent on the second of several that wait, which only its count tells
-   *  from the first. */
+   *  from the first, and on one the mask hides a word of. */
   width?: number
   /** The footer says a digit only highlights and Enter commits (`enter to submit answer` — Codex's
    *  request_user_input). Absent where one digit selects and submits, which is every other dialog. */

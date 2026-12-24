@@ -1,5 +1,5 @@
 import { activity, backgroundCommands } from './activity.js'
-import type { EngineScreen, FoundDialog, PaneTakeover, PaneView } from '../facets/screen.js'
+import type { EngineScreen, FoundDialog, PaneTakeover, PaneView, QuestionView } from '../facets/screen.js'
 import { claudeBoxBottom, inspectPane, paneModal as readModal, ruled, stripAnsi } from '../kit/pane.js'
 import { askBar, cells, claudeTop, isApprovalDialog, locateQuestionPane, offersApproval, parseRow, SCROLLED_RE } from '../kit/questionPane.js'
 import { requestMark } from '../kit/requestMark.js'
@@ -74,6 +74,9 @@ function requestCount(drawn: string, start: number): { capture: string; nth: num
   return waiting < 2 || nth > waiting ? null : { capture: drawn.split('\n').with(top + 1, count[1]).join('\n'), nth, waiting }
 }
 
+/** The words of [view] a mask may hide one of. */
+const shownWords = (view: QuestionView): string => JSON.stringify([view.question, view.command, view.rows.map((row) => row.label)])
+
 export function questionPane(drawn: string): PaneView {
   // Claude Code's walked screens first, by their own rows: the shared parser reads numbered rows only, and read auto
   // mode's setup review, cut at its top, as a question with no rows (2.1.351, #5640).
@@ -108,7 +111,9 @@ export function questionPane(drawn: string): PaneView {
   if (masked.place === undefined && (isApprovalDialog(masked) || offersApproval(masked.rows))) {
     const width = found.start === undefined ? 0 : leadsWidth(capture, found.start)
     if (!width) return { ...masked, place: null }
-    return count && count.nth > 1 ? masked : { ...masked, width }
+    // Nor one the mask changed: two that differ in what it hides alone would read as one at another width.
+    const hidden = view?.kind !== 'question' || shownWords(view) !== shownWords(read)
+    return hidden || (count && count.nth > 1) ? masked : { ...masked, width }
   }
   return masked.multi && onSubmitRow(capture, found.at) ? { ...masked, atSubmit: true } : masked
 }
