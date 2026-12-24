@@ -1610,13 +1610,23 @@ describe('harness device codex', () => {
   function codexHomeOn(): string {
     const codexHome = folder()
     writeFileSync(join(codexHome, 'config.toml'), CODEX_PLUGIN_ON)
-    skillIn(codexHome)
+    skillIn(codexHome, DIAL_SKILLS.codex, 'codex')
     return codexHome
   }
 
   it('codex start prints the line with Harness\'s skill in the Codex home and the plugin on there, and exits 0', async () => {
     expect(await device(['codex', 'start'], { codexHome: codexHomeOn(), stdin: chunks(JSON.stringify(CODEX_START_INPUT)), codex: noCodex }))
       .toEqual({ code: 0, out: [startOutput('codex')], err: [] })
+  })
+
+  // Each line names its engine's skill: Codex's skills linked to Claude Code's, as a person may link them, hold Harness's
+  // skill as dial, with Claude Code's text.
+  it('codex start in a Codex home whose skills are Claude Code\'s prints Claude Code\'s line, which names the skill there', async () => {
+    const codexHome = folder()
+    writeFileSync(join(codexHome, 'config.toml'), CODEX_PLUGIN_ON)
+    symlinkSync(skillIn(claudeHome), join(codexHome, 'skills'))
+    expect(await device(['codex', 'start'], { codexHome, stdin: chunks(JSON.stringify(CODEX_START_INPUT)), codex: noCodex }))
+      .toEqual({ code: 0, out: [startOutput('claude')], err: [] })
   })
 
   it.each<[string, (dataDir: string, codexHome: string) => AsyncIterable<string> | void]>([
@@ -1626,7 +1636,10 @@ describe('harness device codex', () => {
     ['no config.toml', (_dataDir, codexHome) => { rmSync(join(codexHome, 'config.toml')) }],
     ['a config.toml that does not parse', (_dataDir, codexHome) => { writeFileSync(join(codexHome, 'config.toml'), `${CODEX_PLUGIN_ON}[[[\n`) }],
     ['no skill', (_dataDir, codexHome) => { rmSync(join(codexHome, 'skills'), { recursive: true }) }],
-    ['the person\'s own dial skill', (_dataDir, codexHome) => { skillIn(codexHome, PERSONS) }],
+    ['the person\'s own skills under both names', (_dataDir, codexHome) => {
+      skillIn(codexHome, PERSONS, 'codex')
+      skillIn(codexHome, PERSONS)
+    }],
     ['Harness\'s skill in the Claude Code home only', (_dataDir, codexHome) => {
       rmSync(join(codexHome, 'skills'), { recursive: true })
       skillIn(claudeHome)

@@ -141,10 +141,10 @@ describe('runStart', () => {
   const project = () => folder()
   const START_INPUT = (cwd: string) => ({ session_id: 's-1', hook_event_name: 'SessionStart', source: 'startup', cwd })
 
-  async function start(stdin: AsyncIterable<string>, options: { engine?: 'claude' | 'codex'; dataDir?: string; acts?: () => boolean; out?: (line: string) => void } = {}) {
+  async function start(stdin: AsyncIterable<string>, options: { engine?: 'claude' | 'codex'; dataDir?: string; home?: string; acts?: () => boolean; out?: (line: string) => void } = {}) {
     const out: string[] = []
     const code = await runStart({
-      stdin, engine: options.engine ?? 'claude', dataDir: options.dataDir ?? folder(), acts: options.acts ?? (() => true),
+      stdin, engine: options.engine ?? 'claude', dataDir: options.dataDir ?? folder(), home: options.home ?? folder(), acts: options.acts ?? (() => true),
       out: options.out ?? ((line) => { out.push(line) }),
     })
     return { code, out }
@@ -154,10 +154,28 @@ describe('runStart', () => {
     expect(await start(chunks(JSON.stringify(START_INPUT(project()))))).toEqual({ code: 0, out: [startOutput('claude')] })
   })
 
-  it('prints Codex\'s own line for Codex', async () => {
-    const { code, out } = await start(chunks(JSON.stringify(START_INPUT(project()))), { engine: 'codex' })
+  it('prints Codex\'s own line for a Codex home that holds Codex\'s skill', async () => {
+    const home = folder()
+    expect(writeSkill(skillsFolderOf(home, true)!, 'codex')).toBe('written')
+    const { code, out } = await start(chunks(JSON.stringify(START_INPUT(project()))), { engine: 'codex', home })
     expect([code, out.map((line) => JSON.parse(line).hookSpecificOutput.additionalContext)]).toEqual([0, [CODEX_LINE]])
   })
+
+  // Each line names its engine's skill. A Codex home holds Harness's skill as dial alone where its skills folder is Claude
+  // Code's too, which keeps Claude Code's text, or where an older release wrote Codex's, until the devices move it.
+  it.each([['Claude Code\'s text', DIAL_SKILLS.claude], ['an older release\'s text', OLD_SKILL]])(
+    'prints Claude Code\'s line, which names dial, for a Codex home that holds Harness\'s skill as dial alone: %s', async (_name, text) => {
+      const home = folder()
+      skillIn(home, text)
+      const input = () => chunks(JSON.stringify(START_INPUT(project())))
+      expect(await start(input(), { engine: 'codex', home })).toEqual({ code: 0, out: [startOutput('claude')] })
+      // Codex's own beside it, as when its removal failed: Codex's line.
+      mkdirSync(join(home, 'skills', DIAL_SKILL_NAMES.codex))
+      writeFileSync(join(home, 'skills', DIAL_SKILL_NAMES.codex, 'SKILL.md'), DIAL_SKILLS.codex)
+      expect(await start(input(), { engine: 'codex', home })).toEqual({ code: 0, out: [startOutput('codex')] })
+      // Claude Code's line stays its own.
+      expect(await start(input(), { engine: 'claude', home })).toEqual({ code: 0, out: [startOutput('claude')] })
+    })
 
   it('prints nothing when the plugin does not act', async () => {
     expect(await start(chunks(JSON.stringify(START_INPUT(project()))), { acts: () => false })).toEqual({ code: 0, out: [] })
