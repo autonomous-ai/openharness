@@ -150,8 +150,8 @@ class _Message {
   /// It may be in the agent's own queue: an agent at rest that has not read it never took it.
   bool get queued => place == _Place.waiting && open && row && !held;
 
-  /// Some leave no line that could end them, so none has a row.
-  bool get command => text.startsWith('/');
+  /// For the agent's program or its shell. Some leave no line that could end them, so none has a row.
+  bool get command => text.startsWith('/') || text.startsWith('!');
 
   late final folded = _folded(text);
 
@@ -732,7 +732,7 @@ class SentMessages extends ChangeNotifier {
         error: true,
       );
     }
-    // A slash command starts no turn, so Harness is sure of it late: only its own words say that one waits.
+    // A command starts no turn, so Harness is sure of it late: only its own words say that one waits.
     final waiting = [
       for (final message in agent.messages)
         if (message.waiting &&
