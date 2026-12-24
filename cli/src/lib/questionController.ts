@@ -11,6 +11,10 @@ import { errorKind, sid } from './log.js'
 function multiSubmitKey(engine: AgentEngine): string { return engine === 'devin' ? 'Enter' : 'Tab' }
 const STEP_MS = 350          // let the TUI repaint between keystrokes
 const TEXT_MS = 250
+/** How long an answer waits for a pane that is busy, a message being typed into it say, and how often it asks. An app
+ *  gives up on its request after 15 s, and the answer's own keys take some of them. */
+const ANSWER_WAIT_MS = 5_000
+const ANSWER_RETRY_MS = 100
 const MAX_STEPS = 14         // hard bound on the drive loop (questions × keys), never spin on a stuck pane
 // The longest answer value a dialog asks for: its longest options joined, with headroom (a reviewed text answer is
 // capped at 1200 bytes). Every sender's answer reaches the core's own loop through answer(), so it is bounded there.
@@ -381,7 +385,7 @@ export class AskQuestionController {
     this.pending.set(requestId, sessionId)
   }
 
-  async answer(payload: QuestionAnswerPayload): Promise<QuestionAnswerResult> {
+  async answer(payload: QuestionAnswerPayload, waited = 0): Promise<QuestionAnswerResult> {
     const requestId = payload.requestId ?? ''
     if (payload.expectedQuestions !== undefined && (!Array.isArray(payload.expectedQuestions) ||
         payload.expectedQuestions.length < 1 || payload.expectedQuestions.length > 4 ||
@@ -450,6 +454,12 @@ export class AskQuestionController {
     // Silence here is the failure mode this whole file exists to prevent: the device sends an answer,
     // nothing keys it in, and the pane sits on the dialog looking like a hung agent.
     if (this.deps.acquireControl && !release) {
+      // From the start again after a wait: the agent and its question may be others by then.
+      if (waited < ANSWER_WAIT_MS) {
+        const kept = structuredClone(payload)
+        await (this.deps.wait ?? sleep)(ANSWER_RETRY_MS)
+        return this.answer(kept, waited + ANSWER_RETRY_MS)
+      }
       console.warn(`[question] ${sessionId.slice(0, 8)} answer dropped · terminal control unavailable`)
       return { ok: false, error: 'ANSWER_BUSY', detail: 'The agent\'s terminal is busy. Try again.' }
     }
