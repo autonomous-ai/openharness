@@ -409,18 +409,36 @@ class ChatConversation extends ChangeNotifier {
         : 0;
   }
 
+  /// Not while the newest page is read again ([_held]): it brings a cursor of its own.
+  bool get _readsOlder =>
+      hasMore &&
+      _oldestCursor != null &&
+      !loadingOlder &&
+      load == ChatLoad.loaded &&
+      _held == null;
+
   /// Reads the page before the oldest one held, for a reader scrolled to the top.
   Future<void> loadOlder() {
-    final cursor = _oldestCursor;
-    // Not while the newest page is read again ([_held]): it brings a cursor of its own.
-    if (!hasMore ||
-        cursor == null ||
-        loadingOlder ||
-        load != ChatLoad.loaded ||
-        _held != null) {
-      return Future.value();
+    _filled = 0;
+    return _readsOlder ? _reads = _readBefore(_oldestCursor!) : Future.value();
+  }
+
+  /// The most pages read in a row that nobody scrolled for ([fill]): each costs the computer and the line something.
+  static const maxFilled = 5;
+  int _filled = 0;
+
+  /// The page before this cursor could not be read.
+  String? _failed;
+
+  /// The room over the oldest row is [inSight], or not, with nobody scrolling there: tools fold, so a page can be shorter
+  /// than the screen. While it is, the page before is read. One that failed is asked for again by a finger alone.
+  void fill({required bool inSight}) {
+    if (!inSight) {
+      _filled = 0;
+    } else if (_readsOlder && _filled < maxFilled && _oldestCursor != _failed) {
+      _filled++;
+      unawaited(_reads = _readBefore(_oldestCursor!));
     }
-    return _reads = _readBefore(cursor);
   }
 
   Future<void> _readBefore(String cursor) async {
@@ -442,6 +460,7 @@ class ChatConversation extends ChangeNotifier {
       _oldestCursor = page.oldestCursor;
     } catch (_) {
       // The top stays where it is; scrolling there again asks again.
+      if (generation == _generation) _failed = cursor;
     } finally {
       if (generation == _generation) {
         loadingOlder = false;
