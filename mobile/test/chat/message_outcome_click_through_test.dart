@@ -302,10 +302,12 @@ class _Phone {
   Future<void> _event(
     String agentId,
     String type,
-    Map<String, dynamic> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    bool replay = false,
+  }) async {
     await app.handleMachineEventForTest('m', {
       'type': type,
+      if (replay) 'replay': true,
       'agentId': agentId,
       'dbSessionId': 'session-$agentId',
       'payload': payload,
@@ -320,7 +322,9 @@ class _Phone {
   Future<void> turnStarts() =>
       _event('a', 'turn_started', {'userMessage': _text});
 
-  Future<void> turnEnds() => _event('a', 'turn_ended', const {});
+  /// [replay]: read again from the agent's history.
+  Future<void> turnEnds({bool replay = false}) =>
+      _event('a', 'turn_ended', const {}, replay: replay);
 
   /// The agent asks the person something, in the middle of its turn.
   Future<void> asks([String id = 'q1']) => _event('a', 'commander_question', {
@@ -894,6 +898,8 @@ void main() {
         await phone.refusedFor(const {});
         await phone.answered();
         await phone.stillOpen([]);
+        // An earlier turn's, read again.
+        await phone.turnEnds(replay: true);
         expect(phone.said, [_refused]);
         await phone.turnEnds();
         await onlyTheLineWent(tester, phone);

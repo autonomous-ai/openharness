@@ -440,9 +440,16 @@ class _Desk {
     return sent.last;
   }
 
-  Future<void> event(String type, String agentId, _Json payload) async {
+  /// [replay]: read again from the agent's history.
+  Future<void> event(
+    String type,
+    String agentId,
+    _Json payload, {
+    bool replay = false,
+  }) async {
     await app.handleMachineEventForTest('m1', {
       'type': type,
+      if (replay) 'replay': true,
       'agentId': agentId,
       'dbSessionId': 's-$agentId',
       'payload': payload,
@@ -1032,6 +1039,8 @@ void main() {
       await desk.refusedFor(await desk.send(_text), const {});
       await desk.answered();
       await desk.stillOpen([]);
+      // An earlier turn's, read again.
+      await desk.event('turn_ended', 'a1', const {}, replay: true);
       desk.expectLine(_refusal);
       await desk.event('turn_ended', 'a1', const {});
       await onlyTheLineWent(desk);
