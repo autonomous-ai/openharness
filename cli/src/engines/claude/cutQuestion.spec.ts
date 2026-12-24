@@ -97,7 +97,7 @@ describe('what names a question of Claude Code', () => {
     expect(viewOf(screen.inspect(pane.replace(footer, 'Enter to select · ↑/↓ to \nnavigate · Esc to cancel')))?.place).toBe(0)
   })
 
-  // 2.1.357 says it in its `Ask` line, at every width: at 43 columns its footer names neither key.
+  // Since 2.1.339 its `Ask` line says it, at every width: at 43 columns its footer names neither key.
   it.each([
     ['ask-one-2.1.357-80x24.txt', 0], ['ask-one-2.1.357-43x24.txt', 0],
     ['ask-many-2.1.357-80x24.txt', 0], ['ask-many-on-submit-2.1.357-80x24.txt', 0],
