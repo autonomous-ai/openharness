@@ -94,6 +94,9 @@ HarnessActivity? harnessActivity(
       background?.waits != true) {
     return HarnessActivity.working;
   }
+  // Stopped at its account's limit, it waits for its person's answer: a turn
+  // the limit refused is not a failed one.
+  if (app.asksAtLimit(machineId, agentId)) return HarnessActivity.needsInput;
   if (machine.failedTurnAgents.contains(agentId)) return HarnessActivity.failed;
   if (app.agentUnread.kindFor(machineId, agentId) == AlertKind.done) {
     return HarnessActivity.done;

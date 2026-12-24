@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/harness_activity.dart';
 import 'package:harness/state/swarm_search.dart';
@@ -284,6 +285,46 @@ void main() {
     await tester.pump();
     expect(inPreview(find.text('2 harnesses')), findsOneWidget);
     expect(emptyBody, findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  });
+
+  testWidgets('an agent stopped at its limit reads Needs you, as in the List '
+      '(#6170)', (tester) async {
+    final app = createApp();
+    await seedPreviews(app);
+    await app.handleEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': 'a0',
+          'sessionId': 'session-a0',
+          'name': 'Checkout retries',
+          'engine': 'codex',
+          'terminal': {'available': true},
+          'accountState': {'show': 'choice', 'stop': 'stop-1'},
+        },
+      },
+    });
+    expect(harnessActivity(app, 'm', 'a0'), HarnessActivity.needsInput);
+    app.adoptSessionForTest(terminal('a69', []));
+    await mount(tester, app);
+    await openHarnessPicker(tester);
+    await tester.enterText(
+      find.byKey(const ValueKey('swarm-search-input')),
+      'Checkout retries',
+    );
+    await tester.pump();
+    final state = find.descendant(
+      of: find.byKey(const ValueKey('swarm-search-preview')),
+      matching: find.textContaining('Needs you'),
+    );
+    expect(state, findsOneWidget);
+    // The state's own part of the line, in the ink of a question that waits.
+    final word = (tester.widget<Text>(state).textSpan! as TextSpan).children!
+        .whereType<TextSpan>()
+        .firstWhere((span) => span.text!.startsWith('Needs you'));
+    expect(word.style?.color, grid.AppPalette.warn);
     await tester.pumpWidget(const SizedBox());
     app.dispose();
   });

@@ -742,23 +742,28 @@ class _AgentPreview extends StatelessWidget {
     final failed = waiting == null && told == HarnessActivity.failed;
     // Stopped is said as everywhere (#6169), in the quiet ink: nothing runs.
     final stopped = waiting == null && told == HarnessActivity.paused;
+    // A question that waits, or a stop at its account's limit (#6170).
+    final needsYou =
+        waiting != null ||
+        status == HarnessActivity.needsInput &&
+            app.asksAtLimit(machine.machine.machineId, agent.id);
     final state =
         unavailable ??
-        (waiting != null
-            ? 'Needs you'
+        (needsYou
+            ? HarnessActivity.needsInput.label
             // Its first part, as a List row has it: `Done`.
             : told.label.split(' · ').first);
     final color = offline || stopped
         ? muted.color!
         : desktop
-        ? waiting != null
+        ? needsYou
               ? grid.AppPalette.warn
               : working
               ? DesktopChrome.accent
               : failed
               ? Theme.of(context).colorScheme.error
               : grid.AppPalette.online
-        : waiting != null
+        : needsYou
         ? terminal
               ? theme.yellow
               : _waitingInk

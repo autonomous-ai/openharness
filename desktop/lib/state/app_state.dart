@@ -12575,6 +12575,10 @@ class AppNotifier extends ChangeNotifier {
         _ => null,
       };
 
+  /// Whether this agent stopped at a limit and its person has still to say what it does, looked at or not.
+  bool asksAtLimit(String machineId, String agentId) =>
+      machineStates[machineId]?._accountStops[agentId]?.isOpen ?? false;
+
   /// The open question that says what this agent needs. Null where it has none, or where its unread stop at a limit says
   /// it: the question is about that limit, or was read already.
   PendingQuestion? questionToSay(String machineId, String agentId) {
