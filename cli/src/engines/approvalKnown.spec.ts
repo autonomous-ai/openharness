@@ -891,6 +891,17 @@ describe('Claude Code: a permission at a phone\'s width', () => {
       expect(wholeCard(view)).toBe(true)
     })
 
+    // Claude Code pads some rows with blanks on a dialog's first draw (2.1.358): a row of blanks holds nothing of a heading.
+    it.each<[string, string[], string]>([
+      ['a command\'s', COLUMNS, 'Bash command'],
+      ['a name\'s alone', [' Bash command \u00b7 from the general-purpose', '              agent'], 'Bash command'],
+      ['a kind of three words', [' Exit plan   \u00b7 from the general-purpose', ' mode?       agent'], 'Exit plan mode?'],
+    ])('over a row of blanks reads as over an empty one: %s', (_, rows, kind) => {
+      const view = read('claude', headed(...rows, ' '.repeat(10)))
+      expect(view).toEqual(read('claude', headed(...rows, '')))
+      expect(view).toMatchObject({ question: expect.stringContaining(`Approve ${kind} \u00b7 from the general-purpose agent: touch made.txt`), place: null })
+    })
+
     it.each<[string, string[]]>([
       ['a name broken inside a word', [' Bash        \u00b7 from the reviews-of-every-s', ' command     ort agent']],
       ['a name broken inside a word, the rest on a third row', [' Bash        \u00b7 from the review', ' command     agent', '             agent']],
@@ -977,19 +988,15 @@ describe('Claude Code: a permission at a phone\'s width', () => {
       expect(edited([' Edit file \u00b7 from the', '           general-purpose agent'])).toMatchObject({ question: `${TITLE}notes.txt`, whole: true, place: null })
     })
 
+    // An agent's name and a kind not known are held as in two columns, above.
     it.each<[string, string[]]>([
       ['a second row one column before', [HEADING[0], '          agent']],
       ['a second row one column after', [HEADING[0], '            agent']],
       ['a second row at the dialog\'s edge', [HEADING[0], ' agent']],
       ['more after the name', [HEADING[0], '           agent now']],
       ['more before the name', [HEADING[0], ' now       agent']],
-      ['a kind of dialog the lead is not known by', [' Edit rows \u00b7 from the general-purpose', '           agent']],
       ['a third row', [...HEADING, '           agent']],
-      ['a name broken inside a word', [' Edit file \u00b7 from the reviews-of-every-s', '           ort agent']],
-      ['a name of two words', [' Edit file \u00b7 from the second', '           look agent']],
-      ['its last word off the pane', [' Edit file \u00b7 from the', '           general-purpose']],
       ['two blanks after its kind', [' Edit file  \u00b7 from the general-purpose', '            agent']],
-      ['a count beside it', [' Edit file \u00b7 from the reviewer   1 of 2', '           agent']],
     ])('stays as drawn, and the computer\'s: %s', (_, heading) => {
       const view = edited(heading)
       expect(view?.dialog).toContain(heading.join('\n').trim())
