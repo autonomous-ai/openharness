@@ -123,6 +123,9 @@ The words are one list, `cli/src/lib/__fixtures__/state-words.json`, which the D
 word changes there first. Values in the CLI's JSON, events and measures keep their names, and so does Android's
 channel id.
 
+`harness watch` keeps its own printed words, `needs person` among them: its reader is often another agent, which
+would read `needs you` as meaning itself.
+
 The dials keep their own words until a firmware says otherwise: `Done` on Harness Max and Pro, `Needs you` and
 `Resting` on the Max, `Needs your answer` on the round dial.
 
