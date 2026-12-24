@@ -4345,9 +4345,9 @@ export class CableSession {
 
   /** A ringing frame for request [id] was written whole: kept once the dial answers after it (heard). */
   private ringWritten(id: string): void {
-    // Do not disturb or quiet hours, as the dial last reported them (its hello, or settings.state, which it also sends
-    // after a change on its glass): it held its sound back, so nothing rang.
-    if (this.greetedSettings?.muted || this.greetedSettings?.quiet || this.ringsHeard.includes(id)) return
+    // Not by the dial's `muted` or `quiet`: the first is its Sound setting (the card still pins and the glass wakes), the
+    // second stills its companion's artwork alone, so either way the person had it.
+    if (this.ringsHeard.includes(id)) return
     this.ringsHeard.push(id)
     if (this.ringsHeard.length > RINGS_HEARD) this.ringsHeard.shift()
   }
