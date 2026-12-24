@@ -1701,6 +1701,9 @@ class TerminalSession extends ChangeNotifier {
       // ⌥⏎ has to become a Meta-prefixed Return before it reaches the pty, or the engine's prompt
       // reads it as the submit it is byte-identical to. See [MetaEnterInputHandler].
       inputHandler: harnessInputHandler,
+      // The no-break space Claude Code draws after its prompt's glyph ends a word too: a selected
+      // word would hold the glyph (#6137).
+      wordSeparators: {...Buffer.defaultWordSeparators, 0xA0},
       // The remote pane owns its grid and redraws after resize. Reflowing TUI
       // rows locally both changes their geometry and exercises an xterm.dart
       // circular-buffer bug when a remote/local switch changes viewport size.
@@ -1756,18 +1759,15 @@ class TerminalSession extends ChangeNotifier {
   /// blind. Set and cleared by the page; null the rest of the time.
   Future<bool> Function(String text, {String? engine})? voiceDeliver;
 
-  /// While this pane is the onboarding's first session, shown as its terminal and not as chat, its mic's
-  /// takes pretend: no microphone, no permission prompt, each heard as what this says when it ends — the
-  /// task in the prompt (`VoiceInputController.startListening`). Null from it means an ordinary recording: the first send
-  /// has gone, or a question is open that a spoken answer is for. Set and cleared by the page; read
-  /// only by this pane's own mic (`voice_mic_action.dart`), never by Find's or New's.
-  String? Function()? voicePretend;
-
   /// Called each time this pane sends a line on the person's behalf: a Return typed or pressed —
   /// it crosses [_onTerminalOutput] — or a composed message that went ([sendComposerText]). Set by
   /// the page showing the pane, which asks for notifications after the phone's first send
   /// (`phone/terminal_page.dart`); null the rest of the time.
   VoidCallback? onLineSent;
+
+  /// The task the phone typed into this new session's prompt, until a line goes from here. Kept here, as it outlives
+  /// the page that typed it (`phone/terminal_page.dart`).
+  String? typedTask;
 
   /// Hears of each message this pane sends, to tell what became of it. Set by the app as it makes the session; null for
   /// a harness somebody shared, whose agent isn't this app's.
@@ -1803,6 +1803,7 @@ class TerminalSession extends ChangeNotifier {
       });
     } finally {
       if (left) {
+        typedTask = null;
         onLineSent?.call();
       } else {
         _attached ??= attached;
@@ -2110,6 +2111,7 @@ class TerminalSession extends ChangeNotifier {
     if (!acceptsInput || data.isEmpty) return;
     if (data.contains('\r')) {
       _attached = null;
+      typedTask = null;
       // Enter alone: ⌥⏎ breaks the line, and a paste has its own.
       if (data == '\r') sent?.entered(machineId, agentId);
       onLineSent?.call();

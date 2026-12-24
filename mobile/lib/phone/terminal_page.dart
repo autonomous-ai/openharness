@@ -240,10 +240,25 @@ class _MessageBoxFocus extends FocusNode {}
 /// a wrapping pager mounts for that agent: each would otherwise raise it again when swiped to.
 ({String machineId, String agentId, String text})? _firstSessionRaisedFor;
 
-/// Desktop's starter as the first session's OpenCode box was first read, and the hand-over it was
-/// read under — see `_TerminalPageState._firstTask`.
-({String machineId, String agentId, String text})? _starterFor;
-String? _starter;
+/// The first session's ready task: what is typed into its prompt, offered over its mic, and offered
+/// again once that prompt is emptied. Chosen once per hand-over ([line]), for every page a wrapping
+/// pager mounts for that agent.
+class _ReadyTask {
+  _ReadyTask(this.line);
+
+  final ({String machineId, String agentId, String text}) line;
+
+  /// Null while its computer is still asked what the folder holds ([asked]): nothing is offered or
+  /// typed before the answer, so the words never change under the person. A starter found in
+  /// OpenCode's box is the task whatever the answer.
+  String? task;
+  Future<void>? asked;
+
+  /// Whether OpenCode's box has been read once: what stood in it then is Desktop's starter.
+  bool boxRead = false;
+}
+
+_ReadyTask? _ready;
 
 /// A keyboard asked for again: whatever was putting one away is over, and the inset's ticks are the
 /// truth again. Asked for while the last one still slid down, the inset turns back before reaching
@@ -319,6 +334,7 @@ typedef _PageFacts = ({
   String? agentName,
   String? agentEngine,
   AgentProject? agentProject,
+  String? agentConversation,
   bool agentPresent,
   bool accountSaid,
   String? asked,
@@ -985,6 +1001,7 @@ class _TerminalPageState extends State<TerminalPage>
       agentName: agent?.displayName,
       agentEngine: agent?.engine,
       agentProject: agent?.displayProject,
+      agentConversation: agent?.sessionId,
       agentPresent: agent != null,
       // Its account's line takes room over the mic or the input ([_accountCard]).
       accountSaid:
@@ -1050,6 +1067,10 @@ class _TerminalPageState extends State<TerminalPage>
       }
     }
     if (facts == _facts) return;
+    // A conversation begun meanwhile, on the computer say, is no new session: no task is offered in it.
+    if (facts.agentConversation != null && _offersFirstTask) {
+      _spendFirstSessionLine();
+    }
     if (kTypingTrace) typingCount('page.rebuild(facts)');
     setState(() => _facts = facts);
   }
@@ -1136,11 +1157,6 @@ class _TerminalPageState extends State<TerminalPage>
       if (_keyboardSettling) setState(() => _keyboardSettling = false);
       // Find belongs to the terminal being read: swiped away, it goes, keyboard and all.
       if (_find != null) _closeFind(giveKeyboardBack: false, rebuild: false);
-      // A pretend take is this session's task: carried across the swipe, the next page's mic would
-      // send it there.
-      if (widget.voice.pretending && _firstSessionLine() != null) {
-        widget.voice.clear();
-      }
     }
     if (!oldWidget.isActive && widget.isActive) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1159,17 +1175,18 @@ class _TerminalPageState extends State<TerminalPage>
         ?.session;
     if (session?.voiceDeliver == _deliverVoice) session?.voiceDeliver = null;
     if (session?.onLineSent == _onLineSent) session?.onLineSent = null;
-    if (session?.voicePretend == _heardInFirstSession) {
-      session?.voicePretend = null;
-    }
     _stopPromptWait();
     _stopSentWait();
+    _stopOfferWatch();
     // Said once: leaving the session spends the onboarding's line too. Not the onboarding's first
     // message: a line sent in any other session still answers it ([_onLineSent]), and a sign-out
     // ends it cancelled.
     _spendFirstSessionLine();
+    // A sign-out took the line first: the next hand-over asks what the folder holds by then.
+    if (identical(_ready, _chosenHere)) _ready = null;
     _barMessageTimer?.cancel();
     _barMessage.dispose();
+    _offered.dispose();
     HardwareKeyboard.instance.removeHandler(_onSharedKey);
     _keysIgnored.dispose();
     _messageBox.dispose();
@@ -1406,7 +1423,8 @@ class _TerminalPageState extends State<TerminalPage>
     // Another account's agent says only what the Desktop's shared pane says: no voice, no answers,
     // no onboarding.
     if (_shared) return _sharedStatusLine(tty);
-    if (voiceStatus(widget.voice, tty) case final said?) {
+    final said = voiceStatus(widget.voice, tty);
+    if (said != null && !_firstTaskStands) {
       return _StatusLine(text: said.text, color: said.color);
     }
     if (_sentLine case final said?) {
@@ -1454,25 +1472,37 @@ class _TerminalPageState extends State<TerminalPage>
     if (_firstSessionLine() case final line?) {
       final session = _facts?.session;
       final task = session == null ? null : _firstTask(session);
+      // It hands over a task that is still being chosen.
+      if (_offersFirstTask && _readyTask == null) return null;
       if (session != null && task != null) {
         // A take is on: the mic's own face speaks, and the suggestion waits with its line — a line
         // left over an empty row would point at nothing. Both are back if the take is dropped.
-        if (VoiceLine.shows(widget.voice)) return null;
+        if (!widget.voice.isIdle) return null;
         return _FirstSessionSuggestion(
-          line: line,
+          line: said?.text ?? line,
+          color: said?.color,
           suggestion: task,
           onSend: session.acceptsInput
               ? () {
                   // Read at the tap, not at the last frame: a send that landed since has spent the
-                  // line, and the button is still on screen until the next frame draws that. The
-                  // task too: the prompt as it stands, with whatever was changed in it since.
-                  if (_firstSessionLine() == null) return;
-                  final now = _firstTask(session);
-                  if (now == null) return;
+                  // line, and the button is still on screen until the next frame draws that.
+                  // Nor over a question drawn since, which the clearing keys would reach. The task
+                  // is the one drawn here: what goes is what was read.
+                  if (!_offersFirstTask || !_replacesFirstTask(session)) return;
+                  // A paste goes by Return ([_sendFirstTask]), which would answer a menu drawn
+                  // over its prompt, or send what the prompt was changed to.
+                  if (holdsPasteMarker(task) &&
+                      typedPromptText(
+                            session.terminal.buffer,
+                            session.engineId,
+                          ) !=
+                          task) {
+                    return;
+                  }
                   beginWords(widget.voice, session);
                   unawaited(
                     widget.voice.submitText(
-                      now,
+                      task,
                       (text) => _sendFirstTask(session, text),
                     ),
                   );
@@ -1485,36 +1515,132 @@ class _TerminalPageState extends State<TerminalPage>
     return null;
   }
 
-  /// Whether [session] is the first session handing its task over, on the page the onboarding
-  /// opened: a fresh Claude Code or Codex ("Say what to build, or send this:"), or OpenCode with
-  /// Desktop's starter ("Send it, or say anything."). The engines whose prompt the phone can clear
-  /// before it sends ([TerminalSession.sendFirstTask]).
-  bool _firstTaskSession(TerminalSession session) {
+  /// Whether this page's line is one that hands a new session its task: a fresh Claude Code or Codex
+  /// ("Say what to build, or send this:"), or OpenCode ("Send it, or say anything.").
+  bool get _offersFirstTask {
     final line = _firstSessionLine();
-    return (line == OnboardingCopy.micSayWhat ||
-            line == OnboardingCopy.micSendIt) &&
-        const ['claude', 'codex', 'opencode'].contains(session.engineId);
+    return line == OnboardingCopy.micSayWhat ||
+        line == OnboardingCopy.micSendIt;
   }
 
-  /// The first session's task as it stands — what its Send sends, and what the terminal's mic is heard as
-  /// ([_heardInFirstSession]): what the prompt holds now — Desktop's starter in OpenCode's box, the
-  /// task [_raiseForFirstSession] typed into Claude Code or Codex, or whatever it was changed to —
-  /// and with an empty prompt the task it opened on. Null outside the first session, and for an
-  /// OpenCode box that has shown no starter.
-  String? _firstTask(TerminalSession session) {
-    if (!_firstTaskSession(session)) return null;
+  /// Whether [session] is the first session handing its task over, on the page the onboarding
+  /// opened. The engines whose prompt the phone can clear before it sends
+  /// ([TerminalSession.sendFirstTask]).
+  bool _firstTaskSession(TerminalSession session) =>
+      _offersFirstTask && _firstTaskEngines.contains(session.engineId);
+
+  static const _firstTaskEngines = ['claude', 'codex', 'opencode'];
+
+  /// This hand-over's [_ready], which another's is not.
+  _ReadyTask? get _readyHere =>
+      _ready?.line == widget.notifier.firstSessionLine ? _ready : null;
+
+  /// The task chosen for this hand-over; null until it is ([_chooseTask]).
+  String? get _readyTask => _readyHere?.task;
+
+  /// The hand-over whose task this page has asked for.
+  _ReadyTask? _chosenHere;
+
+  /// Chooses the first session's ready task, once: Desktop's own in the folder its setup makes, while
+  /// the computer says that is empty, and otherwise the first idea. Only a folder of that name is
+  /// asked about.
+  void _chooseTask(Agent? agent) {
     final line = widget.notifier.firstSessionLine;
-    final typed = typedPromptText(session.terminal.buffer, session.engineId);
-    if (_firstSessionLine() == OnboardingCopy.micSayWhat) {
-      return typed ?? firstTaskIdeas.first;
+    if (line == null || !_offersFirstTask) return;
+    var ready = _ready;
+    if (ready == null || ready.line != line) {
+      final chosen = ready = _ready = _ReadyTask(line);
+      final folder = agent?.project?.cwd;
+      if (folder != null &&
+          _firstTaskEngines.contains(agent!.engine) &&
+          isSetupFolder(folder)) {
+        chosen.asked = widget.notifier
+            .folderIsEmpty(widget.machineId, folder)
+            .then((empty) {
+              chosen.task ??= empty ? setupTask : firstTaskIdeas.first;
+            });
+      } else {
+        chosen.task = firstTaskIdeas.first;
+      }
     }
-    // OpenCode's box as first read is Desktop's starter: kept, so a box emptied on the keyboard
-    // still offers it, never a task the screen did not show.
-    if (typed != null && line != _starterFor) {
-      _starterFor = line;
-      _starter = typed;
+    if (identical(ready, _chosenHere)) return;
+    _chosenHere = ready;
+    ready.asked?.then((_) {
+      if (!mounted || _readyTask == null) return;
+      setState(() {});
+      _readOfferSoon();
+      _raiseForFirstSession();
+    });
+  }
+
+  /// The first session's task as it stands, which its Send sends: what the prompt holds now — Desktop's
+  /// starter in OpenCode's box, the task [_raiseForFirstSession] typed into Claude Code or Codex, or
+  /// whatever it was changed to — and with an empty prompt the ready one ([_readyTask]). A screen with
+  /// no prompt on it, or half drawn ([Terminal.synchronizedOutputHeld]), leaves it as last read
+  /// ([_offered]). Null outside the first session, and until its task is chosen.
+  String? _firstTask(TerminalSession session) {
+    final ready = _readyHere;
+    if (ready == null || !_firstTaskSession(session)) return null;
+    final buffer = session.terminal.buffer;
+    final whole = !session.terminal.synchronizedOutputHeld;
+    final typed = whole ? typedPromptText(buffer, session.engineId) : null;
+    final read =
+        typed != null || (whole && cursorInPrompt(buffer, session.engineId));
+    if (!read) {
+      if (_offered.value case final offered?) return offered;
     }
-    return typed ?? (line == _starterFor ? _starter : null);
+    // OpenCode's box as first read holds Desktop's starter, or nothing in a new session, which is
+    // offered the same task as the others. Kept, so a box emptied on the keyboard still offers it,
+    // never what was half typed there.
+    if (read && _firstSessionLine() == OnboardingCopy.micSendIt) {
+      if (!ready.boxRead && typed != null) ready.task = typed;
+      ready.boxRead = true;
+    }
+    return ready.task == null ? null : typed ?? ready.task;
+  }
+
+  /// The task on offer as last read off the terminal, and the pane it is read from. The words change
+  /// there by its output alone when they are typed at the computer, and nothing else draws the offer
+  /// again: only a changed text does, and only its row.
+  final _offered = ValueNotifier<String?>(null);
+  TerminalSession? _offerWatchOn;
+
+  /// Follows [session]'s output while its task is on offer on the page on screen.
+  void _syncOfferWatch(TerminalSession? session) {
+    final watched =
+        session != null &&
+            widget.isActive &&
+            !_showsChat &&
+            _firstTaskSession(session)
+        ? session
+        : null;
+    if (identical(watched, _offerWatchOn)) return;
+    _stopOfferWatch();
+    if (watched == null) return;
+    _offered.value = _firstTask(watched);
+    _offerWatchOn = watched;
+    watched.outputTicks.addListener(_readOfferSoon);
+    watched.addListener(_readOfferSoon);
+  }
+
+  bool _offerReadPending = false;
+
+  /// As the next frame begins, which draws what is read: once, however many chunks came before it.
+  void _readOfferSoon() {
+    if (_offerReadPending) return;
+    _offerReadPending = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _offerReadPending = false;
+      final session = _offerWatchOn;
+      if (mounted && session != null) _offered.value = _firstTask(session);
+    });
+  }
+
+  void _stopOfferWatch() {
+    _offerWatchOn?.outputTicks.removeListener(_readOfferSoon);
+    _offerWatchOn?.removeListener(_readOfferSoon);
+    _offerWatchOn = null;
+    _offered.value = null;
   }
 
   /// Sends the first session's task, replacing what its prompt holds — never joined to it
@@ -1528,19 +1654,6 @@ class _TerminalPageState extends State<TerminalPage>
     return true;
   }
 
-  /// What a take begun in the first session's terminal is heard as, read as it starts and as it ends,
-  /// even in its chat: the task in the prompt ([_firstTask]; empty when there is none to send, which is
-  /// heard as nothing). Null — an ordinary recording — once the first send has gone, or while a question
-  /// is on screen that a spoken answer is for ([_deliverVoice] answers it).
-  String? _heardInFirstSession() {
-    final session = widget.notifier
-        .paneOfAgent(widget.machineId, widget.agentId)
-        ?.session;
-    if (session == null || !_firstTaskSession(session)) return null;
-    if (_questionOnScreen(session)) return null;
-    return _firstTask(session) ?? '';
-  }
-
   /// Whether [session]'s screen shows a question its engine asks — read off its terminal now, not
   /// through [_questionWatcher], which follows a new terminal only on the next build and settles a
   /// beat after it.
@@ -1549,22 +1662,39 @@ class _TerminalPageState extends State<TerminalPage>
     return engine != null && readQuestionPane(session.terminal, engine) != null;
   }
 
-  /// Whether what goes to [session] takes the place of the first session's task, ready in its prompt. Not over a question,
-  /// which the clearing keys would reach.
+  /// Whether what goes to [session] takes the place of the first session's task, ready in its prompt, or left there
+  /// ([_typedTaskLeft]). Not over a question, which the clearing keys would reach.
   bool _replacesFirstTask(TerminalSession session) =>
-      _firstTaskSession(session) && !_questionOnScreen(session);
+      (_firstTaskSession(session) || _typedTaskLeft(session)) &&
+      !_questionOnScreen(session);
 
-  /// The first session's mic pretends in the terminal, its task in sight there (owner, 2026-10-23) —
-  /// see [TerminalSession.voicePretend]. In its chat the task is not in sight, and the mic records. Set
-  /// while this page shows that terminal; [_heardInFirstSession] itself says when a take records after
-  /// all.
-  void _syncPretendVoice(TerminalSession? session) {
-    if (session == null) return;
-    if (_firstTaskSession(session) && !_showsChat) {
-      session.voicePretend = _heardInFirstSession;
-    } else if (session.voicePretend == _heardInFirstSession) {
-      session.voicePretend = null;
-    }
+  /// Whether the task [_raiseForFirstSession] typed still stands in [session]'s prompt, unsent and as it was typed.
+  /// Leaving the page spends the line, not the task: words sent after that would join it.
+  static bool _typedTaskLeft(TerminalSession session) =>
+      session.typedTask != null &&
+      session.typedTask ==
+          typedPromptText(session.terminal.buffer, session.engineId);
+
+  /// Sends what was said to [session]'s prompt, in place of the first session's task where that stands ready: never
+  /// joined to it.
+  Future<bool> _sendSaid(TerminalSession session, String text, String engine) =>
+      _replacesFirstTask(session)
+      ? _sendFirstTask(session, text)
+      : session.sendComposerText(text, engine: engine);
+
+  /// Whether the first session's task is there to send while the voice has something to say: the microphone
+  /// refused, or a take with no words, leaves it with its Send, and is said in place of its line. Not over
+  /// words still to be sent, a take kept, a question, or the history being read.
+  bool get _firstTaskStands {
+    final session = _facts?.session;
+    return session != null &&
+        _offersFirstTask &&
+        _readyTask != null &&
+        _replacesFirstTask(session) &&
+        widget.voice.isIdle &&
+        widget.voice.kept == null &&
+        _questionWatcher?.view == null &&
+        _scrollback.value == null;
   }
 
   /// The pane [_raiseForFirstSession] waits on for its prompt, and the listener it waits with.
@@ -1572,10 +1702,10 @@ class _TerminalPageState extends State<TerminalPage>
   VoidCallback? _promptWait;
 
   /// The first session opens with the keyboard up over its task (owner, 2026-10-23): Return sends it
-  /// as it stands, and the words are there to change. A fresh Claude Code or Codex gets the first
-  /// New Harness idea typed into its empty prompt, unsent; OpenCode's starter is Desktop's. Once per
-  /// hand-over ([_firstSessionRaisedFor]): put away, the keyboard stays away, and the terminal's Send
-  /// and mic send the same task.
+  /// as it stands, and the words are there to change. A fresh Claude Code or Codex gets its ready task
+  /// ([_readyTask]) typed into its empty prompt, unsent; nothing is typed into OpenCode's box. Once per
+  /// hand-over ([_firstSessionRaisedFor]): put away, the keyboard stays away, the terminal's Send
+  /// sends the same task, and what is said to its mic replaces it.
   ///
   /// ⚠️ **Not before the cursor is in the prompt** ([cursorInPrompt]). A pane still starting has no
   /// prompt to type into, and a dialog drawn first — Claude Code's trust prompt, its cursor on an
@@ -1585,8 +1715,8 @@ class _TerminalPageState extends State<TerminalPage>
   ///
   /// Asked as the page first draws, when its session starts taking input ([_onNotifier]), when it
   /// becomes the page on screen ([didUpdateWidget]), when a question goes ([_onQuestionPane]), when
-  /// the keyboard stops moving ([_endSettle]), when its chat gives way to it ([_onChatView]) and when a
-  /// take is over.
+  /// the keyboard stops moving ([_endSettle]), when its chat gives way to it ([_onChatView]), when a
+  /// take is over and once its task is chosen ([_chooseTask]).
   void _raiseForFirstSession() {
     if (_firstSessionLine() == null || !widget.isActive) return;
     if (widget.notifier.firstSessionLine == _firstSessionRaisedFor) return;
@@ -1616,9 +1746,12 @@ class _TerminalPageState extends State<TerminalPage>
       _stopPromptWait();
       return;
     }
-    // Parked, a chat, reconnecting, the keyboard still moving, or a take the keyboard would end: wait on — the next
-    // change asks again.
-    if (!widget.isActive ||
+    // Parked, a chat, reconnecting, the keyboard still moving, a take the keyboard would end, or its task not chosen
+    // yet: wait on — the next change asks again. What stands in OpenCode's box is read first: it may be the task.
+    _firstTask(session);
+    final task = _readyTask;
+    if (task == null ||
+        !widget.isActive ||
         _showsChat ||
         !widget.voice.isIdle ||
         !session.acceptsInput ||
@@ -1632,7 +1765,8 @@ class _TerminalPageState extends State<TerminalPage>
     if (_firstSessionLine() == OnboardingCopy.micSayWhat &&
         const ['claude', 'codex'].contains(session.engineId) &&
         emptyPromptAtCursor(buffer)) {
-      session.terminal.textInput(firstTaskIdeas.first);
+      session.terminal.textInput(task);
+      session.typedTask = task;
       session.resetInputBuffer();
     }
     _raiseKeyboardForQuestion();
@@ -1710,14 +1844,8 @@ class _TerminalPageState extends State<TerminalPage>
     widget.notifier.firstSessionLine = null;
     // Kept for this hand-over only: a later one for the same agent reads the same.
     _firstSessionRaisedFor = null;
-    _starterFor = null;
-    _starter = null;
-    // From here a take is a recording again — see [_syncPretendVoice].
-    widget.notifier
-            .paneOfAgent(widget.machineId, widget.agentId)
-            ?.session
-            ?.voicePretend =
-        null;
+    _ready = null;
+    _stopOfferWatch();
     return true;
   }
 
@@ -1996,10 +2124,7 @@ class _TerminalPageState extends State<TerminalPage>
         acts,
       );
     }
-    // The first session's task replaces what its prompt holds, as Send does: never joined to it.
-    final sent = _replacesFirstTask(session)
-        ? await _sendFirstTask(session, text)
-        : await session.sendComposerText(text, engine: engine);
+    final sent = await _sendSaid(session, text, engine);
     // After the send is acknowledged, never before: a tap felt first would be a promise.
     if (sent && mounted) HapticFeedback.lightImpact();
     return _followSent(sent, acts);
@@ -2024,7 +2149,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (!open) return false;
     final session = notifier.paneOfAgent(machineId, agentId)?.session;
     if (session == null || !session.acceptsInput) return false;
-    return session.sendComposerText(text, engine: engine);
+    return _sendSaid(session, text, engine);
   }
 
   /// The mic's tap on what came back to this agent: sent again as a take is, into a terminal that takes input now. A send
@@ -2434,7 +2559,7 @@ class _TerminalPageState extends State<TerminalPage>
     if (match.rest case final rest?) {
       Timer(const Duration(milliseconds: 900), () {
         if (!mounted || _questionWatcher?.view != null) return;
-        unawaited(session.sendComposerText(rest, engine: engine));
+        unawaited(_sendSaid(session, rest, engine));
       });
     }
     return true;
@@ -3156,7 +3281,7 @@ class _TerminalPageState extends State<TerminalPage>
     final heard = await widget.voice.takeTranscript();
     if (!mounted) return;
     if (heard.isNotEmpty && session.acceptsInput) {
-      // Said in the first session's chat ([_syncPretendVoice]), where they replace its task: here too, and the one that
+      // Said in the first session, where they replace its task: here too, and the one that
       // waits for the take to be over ([_tryRaiseForFirstSession]) stays away.
       if (_replacesFirstTask(session)) {
         session.clearPrompt();
@@ -3543,13 +3668,14 @@ class _TerminalPageState extends State<TerminalPage>
     // Not another account's: its question is answered by typing, as on the Desktop, with no band,
     // no ring and no word to the daemon ([_tellDaemon]).
     _syncQuestionWatcher(shared ? null : agent?.engine, session);
+    _chooseTask(agent);
+    _syncOfferWatch(session);
     final needsYou = !shared && _needsYou(_askedBy(machine, agent), session);
     // While the agent's question is open, a voice take answers it — never a paste and a blind
     // Return into the dialog. See [_answerByVoice].
     //
     // On the page on screen: with two agents the pager holds a second page of this one, whose chat nobody sees.
     if (widget.isActive) session?.voiceDeliver = _deliverVoice;
-    _syncPretendVoice(session);
     // What this page sends: the first send on the phone asks for notifications, and answers the
     // onboarding's line by the mic. See [_onLineSent].
     session?.onLineSent = _onLineSent;
@@ -4386,6 +4512,7 @@ class _TerminalPageState extends State<TerminalPage>
                             _barMessage,
                             _scrollback,
                             _keysIgnored,
+                            _offered,
                             widget.notifier.sentMessages,
                             ?session,
                           ]),
@@ -6390,9 +6517,11 @@ class _FirstSessionSuggestion extends StatelessWidget {
     required this.line,
     required this.suggestion,
     required this.onSend,
+    this.color,
   });
 
   final String line;
+  final Color? color;
   final String suggestion;
 
   /// Null while the terminal is not taking input: Send shows disabled, and waits.
@@ -6408,7 +6537,11 @@ class _FirstSessionSuggestion extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _StatusLine(key: const ValueKey('first-session-line'), text: line),
+            _StatusLine(
+              key: const ValueKey('first-session-line'),
+              text: line,
+              color: color,
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: Tty.origin),
               child: FirstSessionSuggestion(text: suggestion, onSend: onSend),
