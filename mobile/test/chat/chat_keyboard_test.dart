@@ -15,6 +15,7 @@ import 'package:harness_mobile/phone/agent_swipe_list.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/terminal_search.dart';
 import 'package:harness_mobile/phone/tty_controls.dart' show TtyFieldMic;
+import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
@@ -181,6 +182,10 @@ class _Phone extends _Glass {
   late VoiceInputController voice = mic.voice;
   final keys = StringBuffer();
 
+  /// The keys typed before each message, one that did not go too, since the one before it.
+  final keysBefore = <String>[];
+  int _keysSeen = 0;
+
   /// While false, a message can't leave the phone; while [leaving] is open, one is on its way out.
   bool goes = true;
   Completer<bool>? leaving;
@@ -199,7 +204,11 @@ class _Phone extends _Glass {
       agentName: id,
       engineId: engine,
       send: (type, payload) async {
-        if (type == 'message' && !goes) return false;
+        if (type == 'message') {
+          keysBefore.add(keys.toString().substring(_keysSeen));
+          _keysSeen = keys.length;
+          if (!goes) return false;
+        }
         conn.frames.add((type, payload));
         return type != 'message' || (await leaving?.future ?? true);
       },
@@ -241,8 +250,17 @@ class _Phone extends _Glass {
     ),
   );
 
-  /// Claude Code's prompt between its rules, with [typed] in it and the cursor after it, as the session writes output.
+  /// The agent's prompt with [typed] in it and the cursor after it, as the session writes output: OpenCode's box, or
+  /// between the rules of Claude Code and Codex.
   void drawPrompt(String typed) {
+    if (engine == 'opencode') {
+      session('a').outputTicks.value++;
+      session('a').terminal.write(
+        '\x1b[H\x1b[2J  ┃\r\n  ┃  $typed\r\n  ┃\r\n  ┃  Build · Claude'
+        '\x1b[2;${6 + typed.length}H',
+      );
+      return;
+    }
     final rule = '─' * 40;
     session('a').outputTicks.value++;
     session('a').terminal.write(
@@ -331,7 +349,9 @@ void main() {
       phone.app.firstSessionLine = (
         machineId: 'm',
         agentId: 'a',
-        text: OnboardingCopy.micSayWhat,
+        text: engine == 'opencode'
+            ? OnboardingCopy.micSendIt
+            : OnboardingCopy.micSayWhat,
       );
     }
     await phone.show(phone.page);
@@ -1327,6 +1347,180 @@ void main() {
       expect(phone.holder, _Holder.nobody);
       await phone.close();
     }, variant: phoneSystems);
+  });
+
+  group("a first session's chat:", () {
+    const ready = 'Explain this project to me';
+
+    /// The keys that empty a prompt (`TerminalSession.clearPrompt`), and nothing else.
+    final cleared = matches(RegExp('^\x0b+\x15+\$'));
+
+    for (final engine in ['claude', 'codex', 'opencode']) {
+      testWidgets('what is typed replaces the task ready in the prompt of '
+          '$engine, and only the first time', (tester) async {
+        final phone = await open(tester, firstTask: true, engine: engine);
+        phone.drawPrompt(ready);
+        await phone.write('make a page');
+        await phone.tapSend();
+        await frames(tester);
+        expect(phone.sent, ['make a page']);
+        expect(phone.keysBefore, [cleared]);
+        expect(phone.typed, isEmpty);
+
+        phone.drawPrompt('');
+        await phone.write('and a test');
+        await phone.tapSend();
+        await frames(tester);
+        expect(phone.sent, ['make a page', 'and a test']);
+        expect(phone.keysBefore, [cleared, isEmpty]);
+        await phone.close();
+      });
+
+      testWidgets('what is said is recorded, and replaces the task ready in '
+          'the prompt of $engine', (tester) async {
+        final phone = await open(tester, firstTask: true, engine: engine);
+        phone.drawPrompt(ready);
+        await phone.speak('add a login page');
+        await frames(tester);
+        expect(phone.mic.recorder.starts, 1);
+        expect(phone.sent, ['add a login page']);
+        expect(phone.keysBefore, [cleared]);
+        await phone.close();
+      });
+    }
+
+    testWidgets('words that look like something pasted are words', (
+      tester,
+    ) async {
+      final phone = await open(tester, firstTask: true);
+      phone.drawPrompt(ready);
+      await phone.write('[Image #1] is too dark');
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.sent, ['[Image #1] is too dark']);
+      expect(phone.keysBefore, [cleared]);
+      await phone.close();
+    });
+
+    testWidgets('a message that did not go, then one refused, stays in the '
+        'message box', (tester) async {
+      final phone = await open(tester, firstTask: true);
+      phone.drawPrompt(ready);
+      await phone.write('make a page');
+      phone.goes = false;
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.sent, isEmpty);
+      expect(phone.typed, 'make a page');
+
+      phone.goes = true;
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.keysBefore, [cleared, cleared]);
+      await phone.event('message_outcome', {
+        'messageId': phone.conn.frames
+            .lastWhere((frame) => frame.$1 == 'message')
+            .$2['messageId'],
+        'state': 'refused',
+        'message': 'Answer it first, then send the message again.',
+      });
+      await tester.pump(const Duration(seconds: 1));
+      expect(phone.typed, 'make a page');
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.sent, ['make a page', 'make a page']);
+      expect(phone.keysBefore, [cleared, cleared, isEmpty]);
+      await phone.close();
+    });
+
+    testWidgets('no key reaches a question open there', (tester) async {
+      final phone = await open(tester, firstTask: true);
+      await phone.write('make a page');
+      await phone.asks(_askYesNo);
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.sent, ['make a page']);
+      expect(phone.keysBefore, ['']);
+      await phone.close();
+    });
+
+    testWidgets('an engine whose prompt the phone cannot clear is sent to as '
+        'ever', (tester) async {
+      final phone = await open(tester, firstTask: true, engine: 'cursor');
+      await phone.write('make a page');
+      await phone.tapSend();
+      await frames(tester);
+      expect(phone.sent, ['make a page']);
+      expect(phone.keysBefore, ['']);
+      await phone.close();
+    });
+
+    testWidgets('the microphone refused: nothing goes, and the task stays', (
+      tester,
+    ) async {
+      final phone = await open(tester, firstTask: true);
+      phone.drawPrompt(ready);
+      phone.mic.recorder.permitted = false;
+      await tester.tap(find.byType(ChatMicButton));
+      await frames(tester);
+      expect(phone.voice.status, VoiceInputStatus.unavailable);
+      expect(phone.sent, isEmpty);
+      expect(phone.keys.toString(), isEmpty);
+      expect(phone.app.firstSessionLine, isNotNull);
+      await phone.close();
+    });
+
+    testWidgets('a take begun in the terminal is still the ready task as it '
+        'ends here', (tester) async {
+      final phone = await open(tester, firstTask: true);
+      await phone.showsChat(false);
+      await tester.tap(find.byType(VoiceMicButton));
+      await tester.pump();
+      expect(phone.voice.pretending, isTrue);
+      phone.drawPrompt(ready);
+      await frames(tester);
+      await phone.showsChat(true);
+      await tester.tap(find.byType(ChatMicButton));
+      await frames(tester);
+      expect(phone.mic.recorder.starts, 0);
+      expect(phone.sent, [ready]);
+      expect(phone.keysBefore, [cleared]);
+      await phone.close();
+    });
+
+    for (final ended in [true, false]) {
+      testWidgets('a take begun here is still what was said as it '
+          '${ended ? 'ends' : 'is thrown away'} in the terminal, whose '
+          'keyboard waits for it', (tester) async {
+        final phone = await open(tester, firstTask: true);
+        phone.drawPrompt('');
+        phone.mic.stt.replies.add('add a login page');
+        await tester.tap(find.byType(ChatMicButton));
+        await tester.pump();
+        expect(phone.mic.recorder.starts, 1);
+        await phone.showsChat(false);
+        phone.drawPrompt('');
+        await frames(tester);
+        expect(phone.holder, _Holder.nobody);
+        expect(phone.keys.toString(), isEmpty);
+        expect(phone.voice.status, VoiceInputStatus.listening);
+
+        if (ended) {
+          await tester.tap(find.byType(VoiceMicButton));
+          await frames(tester);
+          expect(phone.sent, ['add a login page']);
+          expect(phone.keysBefore, [cleared]);
+          expect(phone.holder, _Holder.nobody);
+        } else {
+          await tester.drag(find.byType(VoiceMicButton), const Offset(0, 60));
+          await frames(tester);
+          expect(phone.sent, isEmpty);
+          expect(phone.keys.toString(), ready);
+          expect(phone.holder, _Holder.terminal);
+        }
+        await phone.close();
+      });
+    }
   });
 
   group("another account's agent:", () {
