@@ -406,7 +406,9 @@ Captured by Builder04 with `tmux capture-pane -e -p -J -S -100`, made-up content
 draws ` Waiting for your answer (click) ↓ ` in white on grey (`38;5;231` on `48;5;236`) over the middle of the pane's last
 row, whatever that row holds: a blank, a rule, or the dialog's own first row. Before it has seen a mouse report it says
 ` Waiting for your answer · fn+↓ to scroll ` instead. Enter there only brings the view back to the bottom; the next takes the
-dialog's focused row.
+dialog's focused row; Esc there closes the dialog, and the turn ends `Interrupted`. A light theme draws it `38;5;16` on
+`48;5;255`; with true colour (only with Claude Code's own `CLAUDE_CODE_TMUX_TRUECOLOR=1` inside tmux), `38;2;255;255;255`
+on `48;2;50;50;50` dark and `38;2;0;0;0` on `48;2;240;240;240` light.
 
 | File | Shows |
 |---|---|
@@ -415,3 +417,4 @@ dialog's focused row.
 | scrolled-permission-pageup-first-2.1.358-80x24.txt | scrolled by Page Up before any mouse report: the `fn+↓ to scroll` wording over the dialog's first row |
 | scrolled-question-up-2.1.358-{80x24,100x30}.txt | an AskUserQuestion below the edge |
 | scrolled-{permission,question}-bottom-2.1.358-{80x24,100x30}.txt | the same two, the view back at the bottom |
+| scrolled-permission-up-{light,truecolor,light-truecolor}-2.1.358-80x24.txt | a permission below the edge in a light theme, in true colour, and both |

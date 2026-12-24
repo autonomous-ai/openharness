@@ -58,7 +58,8 @@ const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold)
 describe('Claude Code\'s view scrolled up over its dialog', () => {
   const SCROLLED = ['permission-up-2.1.358-80x24', 'permission-up-2.1.358-100x30', 'permission-up-2.1.358-43x40',
     'permission-pageup-2.1.358-100x30', 'permission-pageup-2.1.358-43x40', 'permission-pageup-first-2.1.358-80x24',
-    'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24']
+    'question-up-2.1.358-80x24', 'question-up-2.1.358-100x30', 'question-pageup-2.1.358-80x24',
+    'permission-up-light-2.1.358-80x24', 'permission-up-truecolor-2.1.358-80x24', 'permission-up-light-truecolor-2.1.358-80x24']
   const scrolled = (name: string) => own(`scrolled-${name}.txt`)
 
   it.each(SCROLLED)('reads scrolled-%s as the scrolled dialog, held, and no question', (name) => {

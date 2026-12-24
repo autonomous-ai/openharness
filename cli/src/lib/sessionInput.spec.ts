@@ -3710,6 +3710,9 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       ['a permission', 'stop-permission-2.1.358-80x24.txt'],
       ['a described permission', 'permission-described-2.1.357-80x24.txt'],
       ['a question', 'question-2opt-2.1.339-60x13.txt'],
+      // Its view scrolled up over the permission (#6144): Esc closes it there too, and the turn ends (2.1.358, Builder04).
+      ['a permission under its scrolled view', 'scrolled-permission-up-2.1.358-80x24.txt'],
+      ['a permission under its scrolled view, in a light theme', 'scrolled-permission-up-light-2.1.358-80x24.txt'],
     ])('presses Esc, once, on Claude Code asking %s', async (_what, name) => {
       const t = stopping('claude', async () => claude(name))
       expect(await t.controller.cancelConfirmed('s1')).toBe(true)
