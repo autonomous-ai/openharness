@@ -3160,7 +3160,7 @@ describe('a delivery sent while the agent works', () => {
       expect(t.inject).not.toHaveBeenCalled()
       t.controller.onTurnEnded('s1')
       await vi.advanceTimersByTimeAsync(1)
-      expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'first')
+      expect(t.inject).toHaveBeenCalledExactlyOnceWith('h1', 'first', undefined, expect.any(Object))
       t.controller.forget('s1')
     })
 
