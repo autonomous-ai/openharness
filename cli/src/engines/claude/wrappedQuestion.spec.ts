@@ -23,6 +23,19 @@ describe('Claude Code: a question that wraps behind its gutter', () => {
       expect(joinHookQuestion(view as QuestionView, [hook])).toMatchObject({ question: asked })
     })
 
+  // A made-up run longer than a row, as a key would be: Claude Code breaks it inside at its gutter's wrap, two cells
+  // short of its frame (78 of 80, 41 of 43). No letter past the first such row is told.
+  it.each([
+    ['ask-run-2.1.357-80x30.txt', 'Which of these fruits go with\u2026'],
+    ['ask-run-2.1.357-43x30.txt', 'Which of these fruits go with\u2026'],
+    ['ask-run-alone-2.1.357-80x30.txt', '\u2026'],
+    ['ask-run-alone-2.1.357-43x30.txt', '\u2026'],
+  ])('%s: a run broken inside is cut before it', (name, question) => {
+    const view = viewOf(own(name))
+    expect(view?.question).toBe(question)
+    expect(view?.question).not.toMatch(/Kx7|Lr9|end/)
+  })
+
   // Built from the 80-column capture, its colours aside: its question's two lines swapped for others.
   const lines = own('ask-wrapped-2.1.357-80x30.txt').replace(/\u001b\[[0-9;]*m/g, '').split('\n')
   const at = lines.findIndex((line) => line.includes('\u2502 Which of these fruits'))
@@ -38,8 +51,8 @@ describe('Claude Code: a question that wraps behind its gutter', () => {
   })
 
   it('cuts a line full to the wrap before its last run: it may have broken a word', () => {
-    const full = `  \u2502 Which of these ${'x'.repeat(79 - 19)}`
-    expect(full.length).toBe(79)
+    const full = `  \u2502 Which of these ${'x'.repeat(78 - 19)}`
+    expect(full.length).toBe(78)
     expect(viewOf(swapped([full, '  \u2502 yz fruits?']))?.question).toBe('Which of these\u2026')
   })
 

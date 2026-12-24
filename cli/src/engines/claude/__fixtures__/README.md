@@ -450,6 +450,8 @@ its lines, under the blank row under its `Ask · Fruits` line. A question of one
 | File | Columns × rows | Shows |
 |---|---|---|
 | ask-wrapped-2.1.357-{80x30,60x30,43x30}.txt, ask-wrapped-light-2.1.357-60x30.txt | 80, 60, 43 × 30 | the question over two or three gutter rows, its three options and `Type something else` |
+| ask-run-2.1.357-{80x30,43x30}.txt | 80, 43 × 30 | a made-up run of 133 letters after `Which of these fruits go with`: broken inside at the gutter's wrap, two cells short of the frame |
+| ask-run-alone-2.1.357-{80x30,43x30}.txt | the same | the run first, alone at its row's start |
 
 Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
 that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.
