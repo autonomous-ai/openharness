@@ -2215,9 +2215,12 @@ export class QuestionWatcher {
     return told && told.id === this.lastId.get(sessionId) ? told : undefined
   }
 
-  /** The asking a cut question's id and words are held by: none for one named by its words, else as the engine says. */
+  /** What a cut question's id and words are held by, as a whole one's (#6153) by [view] as the screen has it: no asking for
+   *  one named by its words, or one the lead's records can't speak of (notTheLeads); in doubt, a word of this daemon's own
+   *  beside it. A cut question waits for no transcript: it is told after its second read. */
   private cutAsking(sessionId: string, view: QuestionView): Asked {
-    return { asking: namedByWords(view) ? null : this.deps.asking?.(sessionId) ?? null }
+    const asking = namedByWords(view) || notTheLeads(view, this.deps.questionOpen?.(sessionId)) ? null : this.deps.asking?.(sessionId) ?? null
+    return { asking, own: inDoubt(view) ? this.lastWords.get(sessionId)?.own ?? randomBytes(4).toString('hex') : undefined }
   }
 
   /**
