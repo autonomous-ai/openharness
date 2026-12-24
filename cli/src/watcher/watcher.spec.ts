@@ -48,6 +48,8 @@ vi.mock('../lib/pathToWatch.js', async (importOriginal) => {
 })
 
 const cleanup: string[] = []
+/** The real one, for a wait on fake timers that must not move their clock. */
+const realTimeout = setTimeout
 
 /** Waits for what a timer delivers — a released hold's read, an expired hold — however slow the machine. */
 const until = async (what: string, test: () => boolean, ms = 10_000): Promise<void> => {
@@ -1809,11 +1811,16 @@ describe('Watcher, following by size (Windows)', () => {
     const { paths: [path], looks, watcher, add } = await quiet(1, { openFile })
     const lines: string[] = []
     watcher.on('line', (event: LineEvent) => lines.push(event.text))
-    // Tick by tick, each read's own look (on disk) done before the next tick.
+    // Tick by tick, each read's own look (on disk) done before the next tick. Waited for in real time: vi.waitFor moves
+    // the fake clock as it waits, which on a loaded machine brought the next look while that read was still out, and the
+    // look left the change to it (39 tries of 40, 2 runs of 6).
     const ticks = async (ms: number) => {
       for (let at = 0; at < ms; at += FOLLOW_TICK_MS) {
         await vi.advanceTimersByTimeAsync(FOLLOW_TICK_MS)
-        await vi.waitFor(() => expect(internals(watcher).files.get(path)?.reading).toBe(false), { interval: 5 })
+        for (let waited = 0; internals(watcher).files.get(path)?.reading; waited += 5) {
+          if (waited > 10_000) throw new Error('timed out waiting for the read')
+          await new Promise((resolve) => realTimeout(resolve, 5))
+        }
       }
     }
     const change = async (line: string) => {
