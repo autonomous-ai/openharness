@@ -31,7 +31,11 @@ class _WhoseMenuState extends State<WhoseMenu> {
 
   /// How tall the bar and the line are drawn, measured after a frame: both grow with the text's size. Until then
   /// nothing shows.
-  Size? _barSize, _lineSize;
+  double? _barHeight;
+  Size? _lineSize;
+
+  /// iOS's arrow, 7 points. Its first button's box holds the room for it over and under the bar's drawn ground.
+  double _arrow = 0;
 
   /// Where the bar was asked to stand, over the words or under them, and how far from that the system drew it, by
   /// where: the line goes by what is drawn, not by the system's insides.
@@ -61,16 +65,17 @@ class _WhoseMenuState extends State<WhoseMenu> {
     final line = _line.currentContext?.size;
     if (menu is! RenderBox || button is! RenderBox || !button.hasSize) return;
     final asked = _asked!;
+    final height = button.size.height - 2 * _arrow;
     final off =
-        button.localToGlobal(Offset.zero, ancestor: menu).dy -
+        button.localToGlobal(Offset(0, _arrow), ancestor: menu).dy -
         (asked.top - (_drawnOff[asked.over] ?? 0));
-    if (button.size == _barSize &&
+    if (height == _barHeight &&
         line == _lineSize &&
         (off - (_drawnOff[asked.over] ?? 0)).abs() < 0.5) {
       return;
     }
     setState(() {
-      _barSize = button.size;
+      _barHeight = height;
       _lineSize = line;
       _drawnOff[asked.over] = off;
     });
@@ -86,13 +91,13 @@ class _WhoseMenuState extends State<WhoseMenu> {
       context,
       widget.editable.contextMenuButtonItems,
     ).toList();
-    // Its first button stands as tall as the bar.
+    // Its first button stands as tall as the bar, with the arrow's room ([_arrow]).
     if (buttons.isNotEmpty) {
       buttons[0] = KeyedSubtree(key: _bar, child: buttons[0]);
     }
 
     // The bar's arrow on iOS, and how far each bar keeps from the words above and under them.
-    final arrow = ios ? 7.0 : 0.0;
+    final arrow = _arrow = ios ? 7.0 : 0.0;
     const over = 8.0;
     final under = ios ? 8.0 : TextSelectionToolbar.kToolbarContentDistanceBelow;
 
@@ -103,7 +108,7 @@ class _WhoseMenuState extends State<WhoseMenu> {
         _edge;
     final left = media.padding.left + _edge;
     final right = media.size.width - media.padding.right - _edge;
-    final bar = _barSize?.height ?? 0, line = _lineSize ?? Size.zero;
+    final bar = _barHeight ?? 0, line = _lineSize ?? Size.zero;
     final group = line.height + _apart + arrow + bar;
 
     // Over the words where the line and the bar fit there, else under them; never past the screen's top or foot.
@@ -117,7 +122,8 @@ class _WhoseMenuState extends State<WhoseMenu> {
       math.max(top, bottom - group),
     );
     final atOver = isOver && lineTop == overTop;
-    final barTop = lineTop + line.height + _apart;
+    // The bar's ground: over the words its arrow is under it; under them, between it and the line.
+    final barTop = lineTop + line.height + _apart + (atOver ? 0 : arrow);
     _asked = (over: atOver, top: barTop);
     final asked = barTop - (_drawnOff[atOver] ?? 0);
     final x = isOver ? selected.dx : end.dx;
@@ -160,7 +166,7 @@ class _WhoseMenuState extends State<WhoseMenu> {
           );
 
     return Opacity(
-      opacity: _barSize == null || _lineSize == null ? 0 : 1,
+      opacity: _barHeight == null || _lineSize == null ? 0 : 1,
       child: Stack(
         key: _menu,
         children: [
