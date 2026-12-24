@@ -767,18 +767,37 @@ void main() {
   }
 
   for (final chatOpen in [true, false]) {
-    testWidgets('write: access removed lets the typed words go, the '
-        '${chatOpen ? 'chat' : 'terminal'} showing', (tester) async {
+    testWidgets('write: typed words outlast a window that ended, and go with '
+        'the grant, the ${chatOpen ? 'chat' : 'terminal'} showing', (
+      tester,
+    ) async {
       await openShared(tester);
       await showChat(tester);
       await tester.enterText(box(), 'half a thought');
       await tester.pump();
       if (!chatOpen) await inMenu(tester, 'Show terminal');
-      expect(rig.app.sentMessages.box('om', 'x'), 'half a thought');
+      // Her agent stopped: the grant is still in the shares.
       unawaited(
-        windows.single.event(sharedWindowClosed, {'code': 'ACCESS_REMOVED'}),
+        windows.single.event(sharedWindowClosed, {'code': 'SHARING_ENDED'}),
       );
       await tester.pump();
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      windows.last.up();
+      await tester.pump();
+      windows.last.answer(readOnly: false);
+      await tester.pump(const Duration(milliseconds: 100));
+      await ready(tester);
+      if (!chatOpen) await inMenu(tester, 'Show chat');
+      expect(composerField(tester).controller!.text, 'half a thought');
+      if (!chatOpen) await inMenu(tester, 'Show terminal');
+
+      rig.api.onShares = () async => const [];
+      rig.api.sharesChanged();
+      unawaited(rig.app.refreshMachines());
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Sharing ended'), findsOneWidget);
       expect(rig.app.sentMessages.box('om', 'x'), isEmpty);
       await leave(tester);
     });
