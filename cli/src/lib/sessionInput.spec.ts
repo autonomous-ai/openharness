@@ -316,7 +316,7 @@ describe('SessionInputController', () => {
         inject: async () => held('permission_open'), sendKey: async () => true, onError, onDelivery })
       controller.submit('s1', 'a message from the device', 'd1')
       await vi.waitFor(() => expect(onDelivery).toHaveBeenCalledWith({ sessionId: 's1', deliveryId: 'd1', state: 'rejected', reason: 'permission_open' }))
-      expect(onError).toHaveBeenCalledWith('s1', 'Codex is asking for approval. Answer it first, in the app or in its terminal, then send the message again.')
+      expect(onError).toHaveBeenCalledWith('s1', 'Codex is asking for permission. Answer it first, in the app or in its terminal, then send the message again.')
       controller.forget('s1')
     })
 
