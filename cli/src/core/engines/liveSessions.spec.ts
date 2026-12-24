@@ -1,6 +1,6 @@
-import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession } from '../../lib/registry.js'
 import type { LiveFrame } from '../../engines/worker/liveProtocol.js'
@@ -8,6 +8,13 @@ import { LIVE_PREPARE, LIVE_READ } from '../../engines/worker/liveProtocol.js'
 import { engineLiveRequests } from '../../engines/worker/liveRequests.js'
 import { createLiveTransport } from './liveTransport.js'
 import { createLiveSessions, type LiveSessionDeps, type LiveSessions } from './liveSessions.js'
+import { sameTranscript } from '../../watcher/watcher.js'
+
+/** Each look at whether two spellings name one transcript: counted, and held back, below (#6088). */
+vi.mock('../../watcher/watcher.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../watcher/watcher.js')>()
+  return { ...actual, sameTranscript: vi.fn(actual.sameTranscript) }
+})
 
 const dirs: string[] = [], sessions: LiveSessions[] = []
 const prompt = (message: string) => JSON.stringify({ type: 'user', message: { role: 'user', content: message } }) + '\n'
@@ -327,4 +334,101 @@ it('leaves newly followed worker bytes unread until interpretation recovery comm
   delete t.session.interpretationHold
   await t.live.pollSession(t.session.sessionId)
   expect(t.events().filter(event => event.type === 'turn_started')).toHaveLength(1)
+})
+
+// Under harnessd's master, Claude Code and Codex are tailed here, in the engine worker's live tails: the restart follows the
+// rollout through an account's `sessions` link and the SessionStart hook names its real path (Codex 0.177.4, #6088).
+describe('a transcript named another way (#6088)', () => {
+  /** The transcript through a link to its own folder. */
+  const linked = async (file: string): Promise<string> => {
+    await symlink(dirname(file), join(dirname(file), 'link'), process.platform === 'win32' ? 'junction' : 'dir')
+    return join(dirname(file), 'link', basename(file))
+  }
+  const looks = vi.mocked(sameTranscript)
+  afterEach(() => { looks.mockReset() })
+  const turnsStarted = (t: { events: () => Array<{ type: string; payload?: unknown }> }) =>
+    t.events().filter(event => event.type === 'turn_started').map(event => (event.payload as { userMessage: string }).userMessage)
+
+  it('holds a tail for its file named another way, and tails it so', async () => {
+    const t = await setup(prompt('one') + done)
+    await t.attach()
+    const named = await linked(t.file)
+    looks.mockClear()
+    const hold = await t.live.hold(t.session.sessionId, named)
+    expect(hold?.offset).toBe(Buffer.byteLength(prompt('one') + done))
+    expect(t.live.tails(t.session.sessionId, named)).toBe(true)
+    await appendFile(t.file, prompt('two') + done)
+    hold!.release()
+    await t.live.pollSession(t.session.sessionId)
+    expect(turnsStarted(t)).toEqual(['two'])
+    // Proved once: a hold and a follow by that spelling look no more.
+    ;(await t.live.hold(t.session.sessionId, named))!.release()
+    await t.live.follow({ ...t.session, transcriptPath: named })
+    expect(looks).toHaveBeenCalledOnce()
+    expect(t.log.mock.calls.filter(([line]) => String(line).includes('named another way'))).toEqual([['[engine] session named another way · took over its tail']])
+  })
+
+  it('keeps the tail and its holds when it is followed under another spelling', async () => {
+    const t = await setup(prompt('one'))
+    await t.attach()
+    const named = await linked(t.file)
+    const hold = await t.live.hold(t.session.sessionId, t.file)
+    await appendFile(t.file, prompt('two'))
+    await t.live.follow({ ...t.session, transcriptPath: named })
+    let drained = false
+    const drain = t.live.pollSession(t.session.sessionId).then(() => { drained = true })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect({ drained, expired: hold!.expired, turns: turnsStarted(t) }).toEqual({ drained: false, expired: false, turns: [] })
+    expect(t.watch).not.toHaveBeenCalledWith(named)
+    expect([t.live.tails(t.session.sessionId, named), t.live.tails(t.session.sessionId, t.file)]).toEqual([true, true])
+    hold!.release()
+    await drain
+    expect(turnsStarted(t)).toEqual(['two'])
+  })
+
+  it('never takes another file for its own, nor a spelling that cannot be resolved, and follows another file as today', async () => {
+    const t = await setup(prompt('one'))
+    await t.attach()
+    // A copy in another home: the same name, its own file.
+    const copy = join(dirname(t.file), 'other', basename(t.file))
+    await mkdir(dirname(copy))
+    await writeFile(copy, prompt('one'))
+    for (const path of [copy, join(dirname(t.file), 'missing', basename(t.file))]) {
+      expect(await t.live.hold(t.session.sessionId, path)).toBeNull()
+      expect(t.live.tails(t.session.sessionId, path)).toBe(false)
+    }
+    await t.live.follow({ ...t.session, transcriptPath: copy })
+    expect([t.live.tails(t.session.sessionId, copy), t.live.tails(t.session.sessionId, t.file)]).toEqual([true, false])
+    expect(t.unwatch).toHaveBeenCalledWith(t.file)
+    expect(t.watch).toHaveBeenCalledWith(copy)
+  })
+
+  it.for(['removed', 'replaced'] as const)('a hold whose tail was %s while it looked holds nothing and learns nothing', async (end) => {
+    const t = await setup(prompt('one'))
+    await t.attach()
+    const named = await linked(t.file), look = deferred<void>()
+    looks.mockImplementationOnce(async () => { await look.promise; return true })
+    const held = t.live.hold(t.session.sessionId, named)
+    if (end === 'removed') await t.live.removeSession(t.session.sessionId)
+    else {
+      await writeFile(join(dirname(t.file), 'next.jsonl'), '')
+      await t.live.follow({ ...t.session, transcriptPath: join(dirname(t.file), 'next.jsonl') })
+    }
+    look.resolve()
+    expect(await held).toBeNull()
+    expect(t.live.tails(t.session.sessionId, named)).toBe(false)
+  })
+
+  it('a follow whose tail went while it looked starts none', async () => {
+    const t = await setup(prompt('one'))
+    await t.attach()
+    const named = await linked(t.file), look = deferred<void>()
+    looks.mockImplementationOnce(async () => { await look.promise; return true })
+    const followed = t.live.follow({ ...t.session, transcriptPath: named })
+    await t.live.removeSession(t.session.sessionId)
+    look.resolve()
+    await followed
+    expect(t.live.tails(t.session.sessionId, named)).toBe(false)
+    expect(t.watch).not.toHaveBeenCalledWith(named)
+  })
 })

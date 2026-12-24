@@ -126,8 +126,14 @@ describe('live file signals', () => {
     expect(p.local.hold).toHaveBeenCalledWith('s', '/path', 100)
     p.remote.tails.mockReturnValue(true)
     expect(p.watcher.tails('s', '/path')).toBe(true)
-    await p.watcher.hold('s', '/path', 200)
+    // The engine worker's tail is asked first, by any spelling: it alone knows whether that one names its file (#6088).
+    p.remote.tails.mockReturnValue(false)
+    p.local.hold.mockClear()
+    const hold = { offset: 4, expired: false, release: vi.fn() }
+    vi.mocked(p.remote.hold).mockResolvedValueOnce(hold as never)
+    expect(await p.watcher.hold('s', '/path', 200)).toBe(hold)
     expect(p.remote.hold).toHaveBeenCalledWith('s', '/path', 200)
+    expect(p.local.hold).not.toHaveBeenCalled()
     p.watcher.setTail('s', 10)
     expect(p.local.setTail).toHaveBeenCalledWith('s', 10)
     expect(p.remote.setTail).toHaveBeenCalledWith('s', 10)
