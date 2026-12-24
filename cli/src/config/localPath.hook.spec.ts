@@ -6,17 +6,18 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { HARNESS_PATH_SETTINGS, refusedPath } from './localPath.js'
+import { HARNESS_PATH_SETTINGS, plainPath, refusedPath } from './localPath.js'
 
 const CLI_ROOT = join(import.meta.dirname, '..', '..')
 const vectors = JSON.parse(readFileSync(join(import.meta.dirname, '__fixtures__', 'local-path-vectors.json'), 'utf8')) as { refused: string[]; taken: string[] }
+const plainVectors = JSON.parse(readFileSync(join(import.meta.dirname, '__fixtures__', 'plain-path-vectors.json'), 'utf8')) as { plain: [string, string][]; kept: string[] }
 
 /** The function [name] of [file], as its text, made callable. */
-function copyIn(file: string, name: string): (value: unknown, platform: NodeJS.Platform) => boolean {
+function copyIn(file: string, name: string): (value: unknown, platform: NodeJS.Platform) => unknown {
   const text = readFileSync(join(CLI_ROOT, 'hook', file), 'utf8')
   const source = new RegExp(`^function ${name}\\(.*?^}`, 'ms').exec(text)?.[0]
   if (!source) throw new Error(`${file} has no function ${name}`)
-  return new Function(`${source}; return ${name}`)() as (value: unknown, platform: NodeJS.Platform) => boolean
+  return new Function(`${source}; return ${name}`)() as (value: unknown, platform: NodeJS.Platform) => unknown
 }
 
 describe.each(['notify.mjs', 'statusline.mjs'])('the hook\'s copy of the rule in %s', (file) => {
@@ -27,6 +28,32 @@ describe.each(['notify.mjs', 'statusline.mjs'])('the hook\'s copy of the rule in
       expect(copy(value, 'linux'), value).toBe(false)
     }
     expect(copy(undefined, 'win32')).toBe(false)
+  })
+})
+
+describe("the hook's copy of plainPath", () => {
+  const copy = copyIn('notify.mjs', 'plainPath')
+  it('gives what config/localPath.ts gives on Windows, and every value as written elsewhere', () => {
+    for (const value of [...plainVectors.plain.map(([written]) => written), ...plainVectors.kept]) {
+      expect(copy(value, 'win32'), value).toBe(plainPath(value, 'win32'))
+      expect(copy(value, 'linux'), value).toBe(value)
+    }
+    expect(copy(undefined, 'win32')).toBe(undefined)
+    expect(copy(7, 'win32')).toBe(7)
+  })
+
+  it('makes the transcript path plain once, right after the parse and before anything reads it', () => {
+    const main = /^async function main\(\) \{.*?^}/ms.exec(readFileSync(join(CLI_ROOT, 'hook', 'notify.mjs'), 'utf8'))?.[0] ?? ''
+    const lines = main.split('\n')
+    const parse = lines.findIndex((line) => line.includes('input = JSON.parse(raw)'))
+    const plain = lines.findIndex((line) => line.includes('plainPath('))
+    expect(parse).toBeGreaterThan(0)
+    expect(plain).toBeGreaterThan(parse)
+    expect(lines.filter((line) => line.includes('plainPath('))).toHaveLength(1)
+    expect(lines[plain]).toContain("'transcript_path'")
+    expect(lines[plain]).toContain("'transcriptPath'")
+    expect(plain).toBeLessThan(lines.findIndex((line) => line.includes('ownCodexRollout(')))
+    expect(lines.findIndex((line, i) => i !== plain && /transcript_?[pP]ath/.test(line))).toBeGreaterThan(plain)
   })
 })
 
