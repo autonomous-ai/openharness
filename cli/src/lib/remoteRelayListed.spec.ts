@@ -174,6 +174,20 @@ describe('a machine the machine list shows offline', () => {
     expect(b.reads()).toBe(1)
   })
 
+  it('asks again once the clock was set back, and no more often after it', async () => {
+    const b = await behindTheCache([machineId])
+    b.until(30)
+    await expect(b.window()).rejects.toMatchObject(offline)
+    expect(b.reads()).toBe(1)
+    b.advance(-600_000)
+    for (let second = 0; second < 20; second += 2) {
+      await expect(b.window()).rejects.toMatchObject(offline)
+      b.advance(2_000)
+    }
+    expect(b.reads()).toBe(2)
+    expect(b.dials()).toBe(0)
+  })
+
   it('answers every other ask at once while one waits for the list, and joins them on one dial once it is back', async () => {
     let read = () => {}
     const b = await offlineBackend(() => new Promise<void>(resolve => { read = resolve }))

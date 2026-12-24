@@ -213,7 +213,7 @@ describe('MachineListCache.refresh', () => {
   })
 
   // Final review: a read that began before a rename answers with the old name; asked for after it, read again.
-  it('a read that must be fresh does not take one that began before it was asked for', async () => {
+  it.each([['', 10], [', nor when the clock was set back meanwhile', -10_000]])('a read that must be fresh does not take one that began before it was asked for%s', async (_, clock) => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {
       let release!: () => void
@@ -222,7 +222,7 @@ describe('MachineListCache.refresh', () => {
       const fetch = vi.fn(() => answers.shift()!())
       const cache = new MachineListCache(fetch, () => 'z', () => {}, DIR(), () => OWNER)
       const earlier = cache.refresh()
-      vi.advanceTimersByTime(10)
+      vi.setSystemTime(1_000_000 + clock)
       const fresh = cache.refresh({ maxAgeMs: 0 })
       release()
       await earlier
