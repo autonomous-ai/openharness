@@ -446,10 +446,10 @@ A close of a harness already closed, the same conversation, is answered closed (
 a window closing a tab closes its panes one at a time, and the starter's close had already taken the next pane's
 harness with it; that pane's close was answered `AGENT_CHANGED` and shown as "Could not confirm that it stopped".
 
-Agents are told too: `harness show` on an idle harness of theirs ends with `Next: harness close <name>  (once you
-have what you need)`, and an agent's `harness ps` ends with `Next: harness show <name>  (read its answer, then close
-it: harness close <name>)`; the MCP tools name `harness_close` instead (2026-10-15-agent-experience.md). `wait` on one Harness closed says where
-its answer still is: `kid: stopped · it was stopped; its answer is kept: harness show kid`.
+Agents are told too: `harness show` on an idle harness of theirs that runs no background commands ends with `Next:
+harness close <name>  (once you have what you need)`, and an agent's `harness ps` ends with `Next: harness show <name>
+(read its answer, then close it: harness close <name>)`; the MCP tools name `harness_close` instead
+(2026-10-15-agent-experience.md). `wait` on one Harness closed says where its answer still is: `kid: stopped · it was stopped; its answer is kept: harness show kid`.
 
 Not covered: harnesses an agent started on another machine when that machine misses the stop: its relay was away and
 came back without a restart, or the starter was deleted while it was off (the idle close catches Claude Code and Codex
