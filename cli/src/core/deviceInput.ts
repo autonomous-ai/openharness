@@ -393,12 +393,14 @@ export class AutonomousDeviceInput {
     }
   }
   /** Never confirmed after its last look. Its words may still be in the box, so they are kept there for the next write to finish
-   *  or let go, as on the app's route, and what waits goes on; with nothing to keep them, it holds its place. */
+   *  or let go, as on the app's route, and what waits goes on; where no box is read at all, it holds its place. */
   private giveUp(id: string, state: State, item: Input): void {
     this.status(id, item, 'unconfirmed')
     const { left } = this.deps
-    left?.keep(id, item.content, item.typedInto)
-    if (left?.has(id)) this.finishWrite(id, state, item)
+    if (!left) return
+    // Not kept where the agent is in a new process, whose box holds none of them: what waits goes on all the same.
+    left.keep(id, item.content, item.typedInto)
+    this.finishWrite(id, state, item)
   }
   /** Whether the prompt is still in the engine's composer, as its own code reads it; no reading is unreadable. */
   private async draft(id: string, pane: string, content: string): Promise<'pending' | 'clear' | 'unreadable'> {

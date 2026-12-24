@@ -234,6 +234,20 @@ describe('the pane writer lock, at its edges', () => {
     f.device.forget('agent')
   })
 
+  it('goes on after one given up whose words are not kept, its agent in a new process', async () => {
+    vi.useFakeTimers()
+    const inject = vi.fn<DeviceInputDeps['inject']>(async () => executed)
+    const f = lock({ capture: async () => null, inject, left: { look: async () => ({ end: 'gone' }), keep: () => {}, has: () => false, stopped: () => false, going: () => () => true } })
+    f.device.submit('agent', 'hello', 'd1')
+    f.device.submit('agent', 'and then', 'd2')
+    const app = vi.fn(async () => true)
+    void f.device.legacyWrite('agent', app)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(inject.mock.calls.map((call) => call[1])).toEqual(['hello', 'and then'])
+    expect(app).toHaveBeenCalledOnce()
+    f.device.forget('agent')
+  })
+
   it('keeps reading a pane that cannot be read, and gives up saying so', async () => {
     vi.useFakeTimers()
     const f = lock({ capture: async () => { throw new Error('capture failed') } })

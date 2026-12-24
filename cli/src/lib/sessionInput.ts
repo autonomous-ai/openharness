@@ -2081,8 +2081,6 @@ export class SessionInputController {
           state.awaitingPersons = personsOwn(underWay)
           state.ambiguousDispatch = result === null || (typeof result !== 'boolean' && result.state !== 'succeeded')
           if (this.answerTyped(sessionId, state)) unknown++
-          // Told: a Stop's key that lands after this has nothing more to say of it.
-          state.deliveryId = undefined
         }
       })
     }
@@ -2096,8 +2094,8 @@ export class SessionInputController {
   }
 
   /** A stop's answer to the message typed last, if its turn was not seen: whether it is unknown what became of it. One sent
-   *  at once ([sentAtOnce]) was said so, and is counted; one nobody here is told of is only kept, sent at once too where a
-   *  Stop's key on its way may put it back in the box. */
+   *  at once ([sentAtOnce]) was said so, and is counted; one nobody here is told of is only kept. One sent at once is kept too
+   *  where a Stop's key on its way may put it back in the box. */
   private answerTyped(sessionId: string, state: InputState): boolean {
     const session = this.controlSession(sessionId)
     const tell = state.deliveryId !== undefined ? stopAnswers(state.deliveryId)
@@ -2105,11 +2103,13 @@ export class SessionInputController {
     const sent = !!session && !state.ambiguousDispatch && this.sentAtOnce(session, state)
     if (tell && !sent) this.failAmbiguousSubmission(sessionId, state)
     else if (tell) {
+      if (state.cancelling) this.keepGivenUp(sessionId, state)
       this.finishDelivery(sessionId, state, 'unknown', TYPED_MID_TURN)
       this.settle(state, 'taken')
     } else if (!sent || state.cancelling) this.keepGivenUp(sessionId, state)
-    // The check armed for it ends there ([armSubmitCheck]).
+    // The check armed for it ends there ([armSubmitCheck]), and a Stop's key that lands after this has nothing more to say of it.
     state.awaitingFingerprint = null
+    state.deliveryId = undefined
     return tell && !sent
   }
 

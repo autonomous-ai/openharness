@@ -1234,6 +1234,22 @@ describe('a Stop of the person\'s before Harness stops', () => {
       expect(app.told.at(-1)).toEqual(['unknown', NOT_CONFIRMED])
     })
 
+    it('its key on its way, the message said to be sent into the open turn: told no more, and kept as left in the box', async () => {
+      const t = codexScreen({}), app = appMessage()
+      t.controller.setTurnOpen('a1', true)
+      Object.assign(t.now, { busy: true, waiting: true })
+      t.sendKey.mockImplementation(async () => { await new Promise((done) => setTimeout(done, 100)); Object.assign(t.now, { busy: false, waiting: false }); return true })
+      t.controller.submit('a1', 'go on', undefined, app.receipt)
+      await pass(0)
+      expect(app.told.at(-1)).toEqual(['sent'])
+      t.controller.cancel('a1')
+      await pass(50)
+      await t.controller.answerWaiting()
+      await pass(60_000)
+      expect([app.told.length, t.errors]).toEqual([1, []])
+      expect(t.leftCalls.filter((call) => call.startsWith('keep'))).toEqual(['keep a1 go on'])
+    })
+
     it('its key in, the first read after it under way: in doubt, and told no more once that read shows the words', async () => {
       const { t, app } = await stopped({ slow: 200, draft: true })
       await pass(100)

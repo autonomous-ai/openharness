@@ -70,7 +70,9 @@ Harness reads: Claude Code, Codex and, since #6050, Antigravity.
 **Set**
 - when a message's Enter is held back, or was never seen taken;
 - at a stop, for a message in the box or sent with its turn not seen yet (A);
-- when a Stop put a teammate's words back in the box (#6050), or may have: its key was on its way as Harness stopped.
+- when a Stop put a teammate's words back in the box (#6050), or may have: its key was on its way as Harness stopped. The
+  person's own message sent into the turn it ends is marked too then. Put back by a Stop that has settled, it's their draft,
+  as with no restart.
 
 A plain Terminal has no mark: its line is the shell's, which Harness doesn't read, and words left there with their Enter held
 back are joined to the next message with or without a restart, as their sender was told when it happened.
