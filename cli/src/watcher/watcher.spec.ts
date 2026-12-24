@@ -1580,6 +1580,37 @@ describe('Watcher, following by size (Windows)', () => {
       expect(wakes).toEqual([1, 2, 3, 4, 5].map((n) => n * FOLLOW_QUIET_MS))
     })
 
+    it('quiet transcripts added a moment apart share one wakeup a quiet interval', async () => {
+      // A tick looks at what would be due before the next could come: one followed 100 ms after another is not left to a
+      // tick of its own (20 quiet files: 146 wakeups a minute, not 60, macOS bench, 2026-12-24).
+      const { paths, asked, watcher } = await quiet(2)
+      watcher.start()
+      const from = Date.now()
+      await watcher.addSession({ sessionId: 's0', engine: 'codex', transcriptPath: paths[0] })
+      await vi.advanceTimersByTimeAsync(100)
+      await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: paths[1] })
+      const looked = asked.length
+      const wakes: number[] = []
+      while (Date.now() - from < 5 * FOLLOW_QUIET_MS) {
+        await vi.advanceTimersToNextTimerAsync()
+        wakes.push(Date.now() - from)
+      }
+      expect(wakes).toEqual([1, 2, 3, 4, 5].map((n) => n * FOLLOW_QUIET_MS))
+      expect(asked.length - looked, 'each looked at once a wakeup').toBe(10)
+    })
+
+    it('a tick its timer brings a moment early looks at what is due then', async () => {
+      // Node counts a timer in whole milliseconds from a start it truncates, so a tick may come up to one early (1 of 6 did,
+      // macOS bench, 2026-12-24). The fake clock truncates a delay as well: armed half a millisecond into one, it comes so.
+      const { asked, watcher, add } = await quiet(1)
+      await add()
+      const looked = asked.length
+      vi.advanceTimersByTime(0.5)
+      watcher.start()
+      await vi.advanceTimersByTimeAsync(FOLLOW_QUIET_MS - 0.5)
+      expect(asked.length - looked, 'looked at when due').toBe(1)
+    })
+
     it('a wall clock moved back holds up no look', async () => {
       // A virtual machine resumed, or an NTP correction, moves it back (e2e/clockjump.e2e.ts): its turns are still heard.
       const { asked, watcher, add } = await quiet(1)
