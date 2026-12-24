@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url'
 import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets/screen.js'
 import { cellAdvance } from '../../lib/cellAdvance.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
@@ -551,7 +552,9 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
       const rows = bare.map((at, k) => ({ line: at.row, text: shownBare[k].row.trimEnd().replace(/^ /, '') }))
       const call = rows.length > 0 && rows.every((at) => /^ \S/.test(at.line)) && /^ Read\(/.test(rows[0].line) ? wrappedPath(rows, wrap) : null
       const path = call === null ? null : /^Read\((.+)\)$/.exec(call)?.[1] ?? null
-      const linked = [...bare, ...shownBare].every((at) => at.targets.every((target) => target === `file://${path}`))
+      // Its address is the path as drawn or the path's own file address (`%20` for a space, #6177's captures).
+      const address = path === null ? null : pathToFileURL(path).href
+      const linked = [...bare, ...shownBare].every((at) => at.targets.every((target) => target === `file://${path}` || target === address))
       return card(path !== null && linked ? call : null, head.length === 0 && PROCEED_RE.test(asked))
     }
     case 'Tool use': {

@@ -452,6 +452,7 @@ and 2.1.357 drew it the same in such a pane. The 2.1.357 read captures above hol
 | File | Columns × rows | Shows |
 |---|---|---|
 | permission-read-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | `Read(/tmp/outside/notes.txt)`, its path a link |
+| permission-read-{space,accent}-2.1.358-80x30.txt | 80 × 30 | `/tmp/outside/green tea/notes.txt` and `/tmp/outside/thé/notes.txt`: the link's address is the path's file address, `green%20tea` and `th%C3%A9` |
 | permission-read-far-2.1.358-{43x30,80x30,120x30}.txt | 43, 80 and 120 × 30 | the long path: over two rows at 43 and 80, a link on each; at 43 its "allow reading from" row over four rows |
 
 ## Claude Code 2.1.358: a permission an ask rule raises (#6177)

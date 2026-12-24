@@ -158,6 +158,9 @@ describe('the dialogs it knows keep their yes from afar', () => {
     ...['43x30', '80x30', '120x30'].map((size): [string, string] => [`permission-read-2.1.358-${size}.txt`, 'Read(/tmp/outside/notes.txt)']),
     ...['43x30', '80x30', '120x30'].map((size): [string, string] => [`permission-read-far-2.1.358-${size}.txt`,
       'Read(/tmp/outside/garden/tools/and/seeds/for/the/spring/and/summer/beds/list.txt)']),
+    // Its link's address is the path's own file address, a space or a letter past ASCII written with `%`.
+    ['permission-read-space-2.1.358-80x30.txt', 'Read(/tmp/outside/green tea/notes.txt)'],
+    ['permission-read-accent-2.1.358-80x30.txt', 'Read(/tmp/outside/th\u00e9/notes.txt)'],
   ])('Claude Code: a read whose path is a link keeps its yes: %s', (name, call) => {
     const view = read('claude', own('claude', name))
     expect(view).toMatchObject({ question: `Approve Read file: ${call}`, whole: true })
