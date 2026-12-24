@@ -34,6 +34,7 @@ import '../shortcuts/app_shortcuts.dart' hide TerminalKey;
 import '../state/account_devices.dart' show registerRefusalSentence;
 import '../state/app_state.dart';
 import '../state/desk_sync.dart' show deskMaxArrangedTiles;
+import '../state/harness_activity.dart';
 import '../state/harness_placement.dart';
 import '../state/harness_sessions.dart' show heldLaunchDetail;
 import '../state/pane_preset.dart';
@@ -2660,7 +2661,8 @@ class _PaneContent extends StatelessWidget {
           verdict: owner?.verdict,
           working:
               owner != null &&
-              notifier.agentIsProcessing(pane.machineId, owner.id),
+              harnessActivity(notifier, pane.machineId, owner.id) ==
+                  HarnessActivity.working,
           onClose: close,
           compactHeader: swarmMode,
           zoomed: notifier.zoomedPaneId == pane.id,
