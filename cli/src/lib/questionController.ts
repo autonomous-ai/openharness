@@ -1229,11 +1229,14 @@ export class QuestionWatcher {
         if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) return
         const view = (await this.deps.readPane(session!, capture ?? '')).question
         if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) return
+        // Cut by its pane (#6154), it may be the turn before's still, and is known for it once read whole.
+        if (view?.kind === 'question' && view.partial && before !== undefined) { this.preTurn.set(sessionId, before); return }
         if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) return
+        const drawn = fingerprintOf(view)
         // Only if nothing has been announced for this turn yet: the capture takes
         // a moment, and a dialog that opened inside that window is this turn's.
-        if (this.lastId.has(sessionId)) return
-        const drawn = fingerprintOf(view)
+        // The turn before's is not, though it was told cut since (#6154).
+        if (this.lastId.has(sessionId) && drawn !== before) return
         // A permission not known for the lead's own is no earlier turn's of it: it waits, unless answered from here (#6172).
         if (notTheLeads(view, true) && drawn !== before) return
         this.preTurn.set(sessionId, drawn)
