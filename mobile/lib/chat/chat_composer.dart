@@ -35,6 +35,7 @@ class ChatComposer extends StatefulWidget {
     this.sheetCommands = const {},
     this.agent,
     this.focusNode,
+    this.onTyped,
   });
 
   /// Sends the text; false when it did not go, and the text is kept.
@@ -76,6 +77,9 @@ class ChatComposer extends StatefulWidget {
 
   /// The text field's, for the page that puts the keyboard away.
   final FocusNode? focusNode;
+
+  /// The person changed the text: not a send that took it, nor words that came back.
+  final VoidCallback? onTyped;
 
   @override
   State<ChatComposer> createState() => _ChatComposerState();
@@ -166,7 +170,8 @@ class _ChatComposerState extends State<ChatComposer> {
     setState(() => _sending = true);
     try {
       final sent = await (box?.send(widget.onSend) ?? widget.onSend(text));
-      if (mounted && sent && box == null) _text.clear();
+      // Only what went: answered late, the box may hold what was typed since.
+      if (mounted && sent && box == null && _text.text == text) _text.clear();
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -229,6 +234,7 @@ class _ChatComposerState extends State<ChatComposer> {
             enabled: widget.enabled,
             minLines: 1,
             maxLines: widget.maxLines,
+            onChanged: (_) => widget.onTyped?.call(),
             textCapitalization: TextCapitalization.sentences,
             style: AppType.body(color: AppPalette.textPrimary),
             decoration: InputDecoration(

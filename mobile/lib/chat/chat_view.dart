@@ -72,6 +72,13 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   /// Goes to the end, and follows from there.
   void toEnd() => _place.toEnd();
 
+  /// The conversation's own focus. Selected words hold it: were it the message box's scope, a row leaving with them
+  /// would hand it back there, and the keyboard would open by itself. Tab goes through it and on.
+  final focus = FocusScopeNode(
+    skipTraversal: true,
+    traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
+  );
+
   /// Where a finger came down, while it may still be a tap.
   Offset? _touch;
   Timer? _longPress;
@@ -84,6 +91,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
   @override
   void dispose() {
     _noTap();
+    focus.dispose();
     _place.dispose();
     _away.dispose();
     super.dispose();
@@ -106,7 +114,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     return false;
   }
 
-  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press.
+  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓ and an answer say it too:
+  /// a screen reader's tap has no finger, and one pressed slowly is no tap here.
   @override
   Widget build(BuildContext context) => NotificationListener(
     onNotification: (ScrollStartNotification start) {
@@ -133,9 +142,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
         _noTap();
       },
       onPointerCancel: (_) => _noTap(),
-      // Selected words hold the focus. Were it the message box's scope, a row leaving with them would hand it back there,
-      // and the keyboard would open by itself.
-      child: FocusScope(child: _view(context)),
+      child: FocusScope(node: focus, child: _view(context)),
     ),
   );
 
@@ -166,7 +173,10 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                   // The next one is a card of its own, from its top.
                   key: ValueKey(question.fingerprint),
                   view: question,
-                  onAnswer: widget.onAnswer,
+                  onAnswer: (view, number) {
+                    widget.onTouched?.call();
+                    widget.onAnswer?.call(view, number);
+                  },
                   onAnswerInTerminal: widget.onAnswerInTerminal,
                   readOnly: widget.questionReadOnly,
                 ),
@@ -287,7 +297,14 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
               duration: MediaQuery.disableAnimationsOf(context)
                   ? Duration.zero
                   : AppMotion.swap,
-              child: away ? _ToEnd(onTap: toEnd) : null,
+              child: away
+                  ? _ToEnd(
+                      onTap: () {
+                        widget.onTouched?.call();
+                        toEnd();
+                      },
+                    )
+                  : null,
             ),
           ),
         ),
