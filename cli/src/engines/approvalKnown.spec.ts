@@ -845,7 +845,7 @@ describe('Claude Code: a Bash card at every width from 40 to 120', () => {
 // #6172: at a phone's width Claude Code draws a subagent's heading in two columns over two rows, and breaks an Edit's
 // question before the file it names. Neither hides a word.
 describe('Claude Code: a permission at a phone\'s width', () => {
-  const AGENTS = 'permission-subagent-2.1.358-43x24.txt', LONG_NAME = 'permission-subagent-long-2.1.358-43x24.txt', EDIT = 'permission-edit-2.1.358-43x40.txt'
+  const AGENTS = 'permission-subagent-2.1.358-43x24.txt', LONG_NAME = 'permission-subagent-long-2.1.358-43x24.txt', EDIT = 'permission-width-edit-2.1.358-43x40.txt'
   const plain = (name: string) => own('claude', name).replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((line) => line.trimEnd())
   /** [name]'s capture with the rows [from] of its dialog, [to] put for them. */
   const redrawn = (name: string, from: string[], to: string[]) => {

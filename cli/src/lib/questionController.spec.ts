@@ -3210,13 +3210,14 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
   // (2.1.358). The records name the one call open, and what a call asks for does not change.
   describe('drawn again at another width (#6172)', () => {
     const MAIN = Object.fromEntries([100, 60, 43].map((width) => [width, screen(`permission-width-2.1.358-${width}x40`)]))
-    const EDIT = Object.fromEntries([100, 60].map((width) => [width, screen(`permission-width-edit-2.1.358-${width}x40`)]))
+    const EDIT = Object.fromEntries([100, 60, 43].map((width) => [width, screen(`permission-width-edit-2.1.358-${width}x40`)]))
     /** The lead's command at [width] with [rows] in its box, drawn as Claude Code draws one row or more. */
     const boxed = (width: number, ...rows: string[]) => {
       const pane = stripAnsi(MAIN[width]).replace('\n touch made.txt\n', () => `\n${rows.map((line) => rows.length > 1 ? ` │ ${line}` : ` ${line}`).join('\n')}\n`)
       expect(inspect(pane).question).toMatchObject({ command: rows.join('\n'), whole: true })
       return pane
     }
+    const AGENTS = Object.fromEntries([100, 60, 43].map((width) => [width, screen(`permission-subagent-width-2.1.358-${width}x40`)]))
     const WIDE = boxed(100, 'touch made.txt && echo done'), NARROW = boxed(60, 'touch made.txt &&', 'echo done')
     /** An answer to the card first told, by its choice alone or with all it showed, as a client that reviews it sends. */
     const first = (t: ReturnType<typeof daemon>, how: string, choice = 'Yes') => {
@@ -3236,6 +3237,7 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       it.each([
         ['a command, 100 to 60', [MAIN[100], MAIN[60]]], ['a command, 60 to 43', [MAIN[60], MAIN[43]]], ['a command, 43 to 100', [MAIN[43], MAIN[100]]],
         ['a command at 100, 60, 43 and 100', [MAIN[100], MAIN[60], MAIN[43], MAIN[100]]], ['an Edit, 100 to 60', [EDIT[100], EDIT[60]]],
+        ['an Edit at 100, 60, 43 and 100', [EDIT[100], EDIT[60], EDIT[43], EDIT[100]]], ['an Edit, 43 to 60', [EDIT[43], EDIT[60]]],
         ['a command that breaks elsewhere', [WIDE, NARROW]], ['the same and back', [WIDE, NARROW, WIDE]],
       ])('%s', async (_what, panes) => {
         const { t, state } = await told(panes[0])
@@ -3338,7 +3340,9 @@ describe('a dialog not known for the lead\'s (#6153)', () => {
       ['other words at a new width', WIDE, boxed(60, 'touch mode.txt &&', 'echo done'), {}],
       ['the second of two at a new width', WIDE, SECOND_OF_TWO, {}],
       ['a choice a blank apart at a new width', MAIN[60], stripAnsi(MAIN[100]).replace('/project from', '/pro ject from'), {}],
-      ['a subagent\'s at a new width', screen('permission-subagent-width-2.1.358-100x40'), screen('permission-subagent-width-2.1.358-60x40'), {}],
+      // At 43 columns its heading stands in two columns, and reads as at 60: its choices break elsewhere.
+      ...[[100, 60], [60, 43], [43, 60], [100, 43], [43, 100]].map(([from, to]): [string, string, string, Partial<State>] =>
+        [`a subagent's, ${from} to ${to}`, AGENTS[from], AGENTS[to], {}]),
     ]
     describe.each(HOW)('another request, and an answer to the first card types nothing: %s', (how) => {
       it.each(ANOTHER)('%s', async (_what, before, after, records) => {
