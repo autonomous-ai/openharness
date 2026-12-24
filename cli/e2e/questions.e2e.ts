@@ -120,6 +120,60 @@ describe('an agent asks a question', () => {
     client.close()
   })
 
+  // Harness updates itself while an agent waits (#6147): a client told twice under two ids alerted twice.
+  it.each(engines)('%s: a permission still open after a restart is the same request, and the same command asked again while it was down is another', async (engine) => {
+    const d = await fresh()
+    let client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `permit-restart-${engine}`)
+    const isAsked = (frame: Frame) => frame.type === 'commander_question' && frame.agentId === agent.id
+    const back = async () => {
+      client = await LocalClient.connect(d)
+      return payloadOf(await client.waitFor(isAsked, 60_000, 'the permission after the restart'))
+    }
+    const ask = async () => {
+      const asked = client.next(isAsked, 30_000, 'commander_question')
+      client.send('message', { agentId: agent.id, content: '!permit printf hi' })
+      return payloadOf(await asked)
+    }
+    const yes = (asked: Record<string, any>) => ({ [asked.questions[0].q]: asked.questions[0].options[0] })
+
+    const first = await ask()
+    client.close()
+    await d.restart()
+    const again = await back()
+    expect(again.requestId).toBe(first.requestId)
+    // The answer to what was told before the restart goes into it.
+    const ended = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
+    expect((await answer(client, agent.id, first.requestId, yes(first))).error).toBeUndefined()
+    await ended
+    expect(client.frames.filter(isAsked).map((frame) => frame.payload?.requestId).filter((id) => id !== first.requestId)).toEqual([])
+
+    const second = await ask()
+    expect(second.requestId).not.toBe(first.requestId)
+    client.close()
+    await d.stop()
+    // Answered in the terminal while nobody watches, and asked again in the same words.
+    const ran = async () => (await d.tmux.run('capture-pane', '-p', '-J', '-S', '-200', '-t', agent.tmuxPane)).split('ran printf hi').length - 1
+    const before = await ran()
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter')
+    await until('the command to run', async () => (await ran()) > before || null, 15_000, 100)
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', '!permit printf hi')
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter')
+    await until('the command to be asked again', async () => /esc to cancel/i.test(await d.capture(agent.tmuxPane)) || null, 15_000, 100)
+    await d.start()
+    const third = await back()
+    expect(third.questions[0].q).toBe(second.questions[0].q)
+    expect([first.requestId, second.requestId]).not.toContain(third.requestId)
+    // An answer to the one before types nothing into it, and its own goes in.
+    const done = await ran()
+    expect((await answer(client, agent.id, second.requestId, yes(second))).error).toBe('STALE_QUESTION')
+    expect(await ran()).toBe(done)
+    const over = client.next(isTurn('turn_ended', agent.id), 45_000, 'turn_ended')
+    expect((await answer(client, agent.id, third.requestId, yes(third))).error).toBeUndefined()
+    await over
+    client.close()
+  })
+
   // What a mask hides is not seen, so such a command is not whole (#6063): its Yes is the computer's, its No is free.
   it.each(engines)('%s: a permission whose command holds a key reaches the window masked and not whole: Yes is refused, No goes through, nothing runs', async (engine) => {
     const d = await fresh()
