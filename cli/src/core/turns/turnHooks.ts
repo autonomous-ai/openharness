@@ -101,7 +101,7 @@ export interface TurnHookDeps {
   clearWaitWatch: (sessionId: string) => void
   mirror: Pick<TurnRecaps, 'noteEngineStopped'>
   /** A wait withdraws the Working claim, and every window is told, as a cancel tells it (core/turns/heartbeats.ts). */
-  turnActivity: Pick<TurnActivity, 'withdraw'>
+  turnActivity: Pick<TurnActivity, 'withdraw' | 'snapshot'>
   tell: (sessionId: string) => void
   /** QuestionWatcher.awaitDialog: no pane is read at the hook. */
   awaitDialog: (sessionId: string) => void
@@ -184,6 +184,10 @@ export function createTurnHooks({
   /** Every transcript read of a session, on its way to the funnel (R1): a turn's end waits for its Stop. */
   const transcript = (sessionId: string, events: LiveEvent[], read: TranscriptRead = {}): void => {
     const turn = turns.get(sessionId)
+    // Which of its subagents outlive an Esc (R5).
+    if (turn) for (const { type, payload } of events) {
+      if (type === 'tool_end' && payload.subagent?.agentId) turn.subagents.launched(payload.subagent.agentId)
+    }
     // An Esc with no turn open in the parser (engines/claude/normalize.ts): the lead worked on after its end was read, so
     // its turn ends here, aborted, and that end goes untold.
     const stopped = read.over && !events.length
@@ -201,7 +205,7 @@ export function createTurnHooks({
     // A turn an attach picks back up: the end held before it goes on first (R1.4).
     if (read.resumed) { deliver(sessionId); return emit(sessionId, events, { resumed: true }) }
     if (turn?.subagents.size && events.some(event => isProgressEvent(event.type))) turn.progressAt = performance.now()
-    if (stopped || events.some(event => event.type === 'turn_ended' && event.payload.aborted)) turn?.subagents.clear()
+    if (stopped || events.some(event => event.type === 'turn_ended' && event.payload.aborted)) turn?.subagents.interrupted()
     if (!turn?.endsByHook || (!turn.held && !events.some(event => event.type === 'turn_ended'))) return emit(sessionId, events)
     // An aborted end, one no Stop follows (a paused /goal pass), and one its Stop came for already go on at once.
     const { awaited } = turn, ofTurn = read.turn
@@ -310,7 +314,7 @@ export function createTurnHooks({
       if (running) counting(sessionId, () => turn.subagents.list(running, ran))
       // The lead is done, whatever call of it was left unanswered, unless this Stop is the one of its end before.
       if (turn.held && !(firedAt !== undefined && (turn.held.openedAt ?? 0) > firedAt)) turn.held.on = undefined
-      // The person must see a failure, though its subagents run on. The next Stop names them.
+      // The person must see a failure, and a switch act on it, though its subagents may run on. The next Stop names them.
       if (status === 'error' && !(firedAt !== undefined && (turn.promptAt ?? 0) > firedAt)) turn.subagents.clear()
       if (status === 'interrupted') {
         // Codex's Interrupt (R3): Codex waits for it before it writes turn_aborted, so the open turn ends here, before
@@ -395,7 +399,9 @@ export function createTurnHooks({
    * The open turn's heartbeat. While subagents run, none is counted after SUBAGENT_TIMEOUT_MS with no hook, no progress
    * and no write of their own, and the held end goes on (R5); else an end held with no hook since, and nothing the lead
    * wrote on, for HOOK_SILENCE_MS lost its Stop, and goes on (R6), or for FIRST_STOP_MS when its session has sent no Stop
-   * yet. Neither while a call the lead made since has no result: its command runs.
+   * yet. Neither while a call the lead made since has no result: its command runs. Nor, once it has sent one, is a Stop
+   * lost while the session reads working: the lead thinks, or writes a long answer, and its pane's sign moves. That claim
+   * lapses WORK_EVIDENCE_MS after the sign last moved (lib/turnActivity.ts).
    */
   const beat = (sessionId: string): void => {
     const turn = turns.get(sessionId)
@@ -414,7 +420,8 @@ export function createTurnHooks({
       return
     }
     if (!turn?.held || calling(sessionId, turn.held)
-      || performance.now() - Math.max(turn.hookAt, turn.held.at, turn.held.on?.at ?? 0) < (turn.stopSent ? HOOK_SILENCE_MS : FIRST_STOP_MS)) return
+      || performance.now() - Math.max(turn.hookAt, turn.held.at, turn.held.on?.at ?? 0) < (turn.stopSent ? HOOK_SILENCE_MS : FIRST_STOP_MS)
+      || (turn.stopSent && turnActivity.snapshot(sessionId)?.state === 'working')) return
     log(`[turn] ${sid(sessionId)} ended by its transcript · no Stop in ${turn.stopSent ? '2 min' : `${FIRST_STOP_MS / 1_000} s`}`)
     deliver(sessionId)
   }
@@ -424,7 +431,7 @@ export function createTurnHooks({
      *  own (lib/retainExitedSession.ts). One whose call or result came last, its words yet to come, was in its turn. */
     held: (sessionId: string): boolean => { const held = turns.get(sessionId)?.held; return !!held && held.on?.said !== false },
     /** The turn was closed without its end (a cancel): what is held goes, unsent, its wait ends, and its subagents hold
-     *  nothing open. */
+     *  nothing open, though those in the background may run on: a switch of its model waits on this Stop. */
     closed: (sessionId: string): void => {
       const turn = turns.get(sessionId)
       if (turn) { turn.held = turn.waitAt = undefined; turn.subagents.clear() }

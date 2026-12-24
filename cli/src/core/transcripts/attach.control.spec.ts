@@ -116,7 +116,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
   const hooks = createTurnHooks({ resolve: () => row, normalizers, others: others.streams, holdStop: attach.holdStop, afterStop: attach.afterStop,
     emit, drain: async () => watcher.pollSession(row.sessionId), announceTurnAborted: vi.fn(),
     armWaitWatch: vi.fn(), clearWaitWatch: vi.fn(), mirror: { noteEngineStopped: vi.fn() },
-    turnActivity: { withdraw: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), startHeartbeat: vi.fn(), log: stopLog })
+    turnActivity: { withdraw: vi.fn(), snapshot: vi.fn() }, tell: vi.fn(), awaitDialog: vi.fn(), startHeartbeat: vi.fn(), log: stopLog })
   const hold = () => { row.identityHold = 'native evidence unavailable'; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1 }
   const recover = (words = 'recovering') => { delete row.identityHold; row.evidenceRevision = (row.evidenceRevision ?? 0) + 1; row.interpretationHold = words }
   cleanups.push(async () => { attach.forget(row.sessionId); await watcher.stop(); await others.stop(); rmSync(root, { recursive: true, force: true }) })

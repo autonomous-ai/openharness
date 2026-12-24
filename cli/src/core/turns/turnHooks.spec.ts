@@ -56,7 +56,7 @@ function setup(engine: string, over: Partial<TurnHookDeps> = {}) {
     armWaitWatch: vi.fn(),
     clearWaitWatch: vi.fn(),
     mirror: { noteEngineStopped: vi.fn() },
-    turnActivity: { withdraw: vi.fn() },
+    turnActivity: { withdraw: vi.fn(), snapshot: vi.fn() },
     tell: vi.fn(),
     awaitDialog: vi.fn(),
     startHeartbeat: vi.fn(),
@@ -1787,8 +1787,8 @@ describe('a lead that works on after a subagent ends', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-12-24T12:22:00Z')) })
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
-  const record = (type: 'user' | 'assistant', content: unknown, stop?: string) =>
-    JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content, ...(stop ? { stop_reason: stop } : {}) } })
+  const record = (type: 'user' | 'assistant', content: unknown, stop?: string, more = {}) =>
+    JSON.stringify({ type, timestamp: new Date().toISOString(), message: { role: type, content, ...(stop ? { stop_reason: stop } : {}) }, ...more })
   const ESC = '[Request interrupted by user]'
 
   /** A lead as the daemon follows it: the real parser, turn table, turn hooks, heartbeats and work lease. [history] is what
@@ -1799,14 +1799,15 @@ describe('a lead that works on after a subagent ends', () => {
       processIdentity: { pid: 1, startMarker: 'a', executable: 'claude' } } as RegisteredSession
     const resolve = (id: string) => id === 's1' ? row : undefined
     const told: LiveEvent[] = [], rests: string[] = []
+    /** Its pane's sign of work, which moves whenever it is read, or stands still. */
+    const pane = { moves: true }
     const parser = claudeLive.create(row)
     for (const line of history) parser.ingest(line)
     let hooks!: TurnHooks, beats!: ReturnType<typeof createHeartbeats>, spinner = 0
     const normalizers = createSessionNormalizers(noOtherStreams(), { open: id => hooks.open(id), closed: id => hooks.closed(id), forget: id => hooks.forget(id) })
     normalizers.liveParsers.set('s1', parser)
     const { turnActivity, runtimeActivity } = createTurnActivity({
-      // Its pane shows it at work, whenever it is read.
-      readScreen: async () => ({ activity: { indicator: `${++spinner}` }, stoppedGoal: false }) as unknown as ScreenReading,
+      readScreen: async () => ({ activity: { indicator: `${pane.moves ? ++spinner : spinner}` }, stoppedGoal: false }) as unknown as ScreenReading,
       terminals: { capture: async () => ({ state: 'succeeded', value: 'pane' }) },
       bySession: resolve, sessionTurnOpen: normalizers.sessionTurnOpen, drain: async () => {}, nativeActivity: async () => 'unknown',
       withheld: id => hooks.withheld(id), atWork: id => hooks.atWork(id), claimed: id => beats.watchClaim(id),
@@ -1846,19 +1847,22 @@ describe('a lead that works on after a subagent ends', () => {
       }
     }
     const run = {
-      row, hooks, normalizers, told, rests, read, look, state, after,
+      row, hooks, normalizers, told, rests, pane, read, look, state, after,
       until: (time: string) => after((Date.parse(`2026-12-24T${time}Z`) - Date.now()) / 1_000),
       ends: () => told.filter(event => event.type === 'turn_ended'),
       prompt: (text = 'go') => { hooks.onPromptHook('s1', Date.now()); read(record('user', text)) },
       call: (id: string, tool = 'Bash') => read(record('assistant', [{ type: 'tool_use', id, name: tool, input: {} }], 'tool_use')),
-      result: (id: string) => read(record('user', [{ type: 'tool_result', tool_use_id: id, content: 'ok' }])),
+      result: (id: string, of = {}) => read(record('user', [{ type: 'tool_result', tool_use_id: id, content: 'ok' }], undefined, of)),
       says: (text = 'done') => read(record('assistant', [{ type: 'text', text }], 'end_turn')),
       /** Its Stop, naming the subagents that run. */
       stop: (ids: string[], firedAt = Date.now()) => hooks.onTurnStop({ sessionId: 's1', firedAt, running: { ids } }),
       starts: (id: string) => hooks.onSubagent({ sessionId: 's1', started: true, subagentId: id, firedAt: Date.now() }),
       stops: (id: string) => hooks.onSubagent({ sessionId: 's1', started: false, subagentId: id, firedAt: Date.now() }),
       /** It runs a background subagent: its call is answered as it starts. */
-      agent: (id: string) => { run.call(`call-${id}`, 'Agent'); run.starts(id); run.result(`call-${id}`) },
+      agent: (id: string) => {
+        run.call(`call-${id}`, 'Agent'); run.starts(id)
+        run.result(`call-${id}`, { toolUseResult: { isAsync: true, status: 'async_launched', agentId: id } })
+      },
       /** That subagent ends, and its notice wakes the lead. */
       wakes: (id: string) => {
         run.stops(id)
@@ -1913,24 +1917,49 @@ describe('a lead that works on after a subagent ends', () => {
     ['a compaction', [{ type: 'context_compact', payload: { message: 'compacted' } }]],
     ['a record with no event (a token count, a title)', []],
   ])('%s is not the lead at work: its lost Stop is counted as before', async (_, events) => {
-    const run = await woken()
+    const run = await woken(); run.pane.moves = false
     await run.after(60); run.hooks.transcript('s1', events, { at: Date.now() })
     await run.after(55); expect(run.ends()).toEqual([])
     await run.after(10); expect(run.ends()).toEqual(END)
   })
 
   it('a lost Stop: 2 minutes from the last hook with nothing of its own written, else from the last it wrote', async () => {
-    const still = await woken()
+    const lost = async () => { const run = await woken(); run.pane.moves = false; return run }
+    const still = await lost()
     await still.after(115); expect(still.ends()).toEqual([])
     await still.after(10); expect(still.ends()).toEqual(END)
-    const words = await woken()
+    const words = await lost()
     await words.after(60); words.says()
     await words.after(115); expect(words.ends()).toEqual([])
     await words.after(10); expect(words.ends()).toEqual(END)
-    const result = await woken()
+    const result = await lost()
     result.call('b1'); await result.after(60); result.result('b1')
     await result.after(115); expect(result.ends()).toEqual([])
     await result.after(10); expect(result.ends()).toEqual(END)
+  })
+
+  it('minutes of thought, or of an answer being written: at work while its pane\'s sign moves, and its Stop ends it once', async () => {
+    const run = await woken()
+    await run.after(180)
+    expect({ rests: run.rests, ends: run.ends() }).toEqual({ rests: [], ends: [] })
+    run.says(); run.stop([]); await run.after(2)
+    expect(run.ends()).toEqual(END)
+  })
+
+  it('its pane\'s sign stands still: its Stop is lost, at the limit or as the last claim of work lapses', async () => {
+    const still = await woken(); still.pane.moves = false
+    await still.after(115); expect(still.ends()).toEqual([])
+    await still.after(10); expect(still.ends()).toEqual(END)
+    const later = await woken()
+    await later.after(180); later.pane.moves = false
+    await later.after(WORK_EVIDENCE_MS / 1_000 - 10); expect(later.ends()).toEqual([])
+    await later.after(20); expect(later.ends()).toEqual(END)
+  })
+
+  it('no Stop sent yet: its end goes on after 5 seconds, though its words just claimed work', async () => {
+    const run = follow()
+    run.prompt(); run.says(); await run.after(FIRST_STOP_MS / 1_000 + 5)
+    expect(run.ends()).toEqual(END)
   })
 
   it('a command longer than the limit: at work until its Stop, which ends it once', async () => {
@@ -2000,8 +2029,8 @@ describe('a lead that works on after a subagent ends', () => {
       const run = await stuck()
       // The core names the shell of an engine that died now (lib/retainExitedSession.ts).
       expect(run.hooks.held('s1')).toBe(false)
-      run.row.processIdentity = { pid: 2, startMarker: 'b', executable: 'claude' }
-      await run.after(6); await over(run, END)
+      run.row.processIdentity = { pid: 2, startMarker: 'b', executable: 'claude' }; run.pane.moves = false
+      await run.after(WORK_EVIDENCE_MS / 1_000 + 5); await over(run, END)
     })
   })
 
@@ -2033,9 +2062,10 @@ describe('a lead that works on after a subagent ends', () => {
     const answered = await woken()
     answered.call('b1'); await answered.after(180)
     answered.hooks.transcript('s1', [{ type: 'tool_end', payload: { id: 'b1', tool: 'Bash', output: '', isError: false, summary: '' } }], again)
+    answered.pane.moves = false
     await answered.after(115); expect(answered.ends()).toEqual([])
     await answered.after(10); expect(answered.ends()).toEqual(END)
-    const words = await woken()
+    const words = await woken(); words.pane.moves = false
     await words.after(60); words.hooks.transcript('s1', TEXT, again)
     await words.after(65); expect(words.ends()).toEqual(END)
     const esc = await woken()
@@ -2076,18 +2106,38 @@ describe('a lead that works on after a subagent ends', () => {
       expect(run.ends()).toEqual(END)
     })
 
-    it('an Esc with nothing of the lead\'s open or held ends their hold too, told nothing', async () => {
-      const run = await rested()
-      run.starts('b'); await works(run)
-      run.read(record('user', ESC))
-      expect(run.look()).not.toBe('working'); expect(run.ends()).toEqual(END)
+    // Claude Code 2.1.358: an Esc kills a subagent its lead waits on, which sends no stop. One in the background runs on, and
+    // sends its own when it ends.
+    it.each<[string, (run: Lead) => void]>([
+      ['in its lead\'s turn', () => {}],
+      ['after its end, held for them', run => { run.says(); run.stop(['b']) }],
+    ])('an Esc %s: those in the background are work until their own end, and the one it waited on is gone', async (_, before) => {
+      const run = follow()
+      run.prompt(); run.agent('b'); before(run); run.call('call-c', 'Agent'); run.starts('c'); await run.after(5)
+      run.read(record('user', ESC)); expect(run.ends()).toEqual(ABORT)
+      await works(run)
+      run.stops('b'); expect(run.look()).not.toBe('working')
+      await run.after(600)
+      expect([run.state(), run.ends()]).toEqual(['idle', ABORT])
     })
 
-    // An Esc kills a foreground subagent, which sends no stop, and what a person stopped, or a failure did, is no work.
-    it('hold nothing open once their lead was stopped: by an Esc in its turn or after it, by a cancel, or by a failure', async () => {
+    it('an Esc with nothing of the lead\'s open or held: the same, told nothing', async () => {
+      const run = await rested()
+      run.stop(['b']); run.starts('c'); await run.after(5)
+      run.read(record('user', ESC)); await works(run)
+      run.stops('b'); expect(run.look()).not.toBe('working'); expect(run.ends()).toEqual(END)
+    })
+
+    it('a background one whose hook lands after its lead\'s call was answered is one still', async () => {
+      const run = follow()
+      run.prompt(); run.call('call-b', 'Agent')
+      run.result('call-b', { toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'b' } }); run.starts('b'); await run.after(5)
+      run.read(record('user', ESC)); await works(run)
+    })
+
+    // What the person stopped, or a failure did, is no work: a switch of its model or its account goes on.
+    it('hold nothing open once their lead was cancelled or failed', async () => {
       for (const [stopped, ends] of [
-        [(run: Lead) => run.read(record('user', ESC)), ABORT],
-        [(run: Lead) => { run.says(); run.stop(['b']); run.read(record('user', ESC)) }, ABORT],
         [(run: Lead) => run.normalizers.closeTurns('s1'), []],
         [(run: Lead) => { run.says(); run.hooks.onTurnStop({ sessionId: 's1', status: 'error', reason: 'rate_limit', firedAt: Date.now() }) }, END],
       ] as const) {

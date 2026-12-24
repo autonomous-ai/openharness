@@ -50,6 +50,8 @@ export class RunningSubagents {
   /** When the latest list ran, and the latest that named all there was. */
   private listedAt?: number
   private wholeAt?: number
+  /** Those their lead launched in the background, the last SUBAGENTS_MAX: they outlive its turn. */
+  private readonly background = new Set<string>()
   /** Those of an older hook script, which says no id: a number, up at a start and down at a stop. */
   private count = 0
   /** When a stop taken with none counted ran: a start its engine ran before, taken after, is its. */
@@ -123,6 +125,19 @@ export class RunningSubagents {
     if (this.listedAt !== undefined) return
     this.count = 0
     for (const [id, said] of this.running) if (!this.after(said.at, at)) this.running.delete(id)
+  }
+
+  /** The lead's call of it was answered. While it runs that is a launch in the background; its hook can land after. */
+  launched(id: string): void {
+    this.background.add(id)
+    if (this.background.size > SUBAGENTS_MAX) this.background.delete(this.background.keys().next().value!)
+  }
+
+  /** An Esc stopped the lead. Claude Code (2.1.358) ends the subagents it waited on with it, and sends no stop for them;
+   *  those in the background, launched so or named by a Stop, run on and send their own. A number tells none apart. */
+  interrupted(): void {
+    this.count = 0
+    for (const [id, { listed }] of this.running) if (!listed && !this.background.has(id)) this.running.delete(id)
   }
 
   clear(): void { this.running.clear(); this.count = 0 }
