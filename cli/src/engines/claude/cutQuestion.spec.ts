@@ -121,6 +121,20 @@ describe('what names a question of Claude Code', () => {
     expect(place(`←  ☒ Cache \u001b[48;5;153m ☐ Queue \u001b[49m ✔ Submit  →\n${unsplit}`)).toEqual([expect.stringMatching(MARK), null])
   })
 
+  // The older bar in one of the person's own message rows, which stand on a background as an open tab does.
+  it('takes no bar a message quotes for the question\'s own', () => {
+    const quote = '\u001b[48;5;237m❯ \u001b[38;5;231mIt stops here:\u001b[39m \n  \u001b[38;5;231m←  ☐ Cache  ☐ Queue  ✔ Submit  →\u001b[39m \n\u001b[49m\n'
+    const drawn = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
+    const place = (capture: string) => named(viewOf(screen.inspect(`${quote}${capture}`)))
+    // 2.1.339 draws the `Ask` line over a footer that still writes `Esc`: one of several, its line not to be split.
+    const second = drawn('ask-second-2.1.357-80x24.txt').replace('enter to select · esc to cancel', 'Enter to select · Esc to cancel')
+    expect(second).toContain('←/→ to switch · Enter to select · Esc to cancel')
+    expect(place(second)).toEqual([expect.stringMatching(MARK), 2])
+    expect(place(second.replace('Drink', 'Side    dish'))).toEqual([expect.stringMatching(MARK), null])
+    // An older call's only question.
+    expect(place(drawn('question-2opt-2.1.337-60x17.txt'))).toEqual([expect.stringMatching(MARK), 0])
+  })
+
   it('names nothing for a menu of its own or a screen it walks', () => {
     for (const name of ['usage-limit-menu-2.1.346-60x20.txt', 'cloud-launch-question-2.1.351-from-source.txt']) {
       const view = viewOf(own(name))
