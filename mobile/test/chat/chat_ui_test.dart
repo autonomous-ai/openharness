@@ -762,6 +762,36 @@ void main() {
         await expectReadable(tester, find.text(footer.text));
         await chat.close();
       });
+
+      testWidgets('and the line on the turn over it has its color on '
+          '${brightness.name}', (tester) async {
+        setLook(brightness);
+        final chat = await open(tester, [footer], brightness: brightness);
+        Future<void> says(String words) async {
+          await frames(tester);
+          final line = find.textContaining(words);
+          expect(
+            tester.widget<Text>(line).style!.color,
+            AppPalette.textSecondary,
+          );
+          await expectReadable(tester, line);
+        }
+
+        await says('Working…');
+        expect(
+          tester.widget<Text>(waiting).style!.color,
+          AppPalette.textSecondary,
+        );
+        chat.hear([_event('turn_ended', {})]);
+        await says('Worked for');
+        chat.page.change(() => chat.page.waiting = const []);
+        chat.hear([
+          _event('turn_started', {}),
+          _event('turn_ended', {'aborted': true}),
+        ]);
+        await says('Stopped after');
+        await chat.close();
+      });
     }
   });
 
