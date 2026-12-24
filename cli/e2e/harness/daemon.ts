@@ -17,6 +17,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { request } from 'node:http'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -804,6 +805,21 @@ export class IsolatedDaemon {
 
   hookCredential(): string {
     return readFileSync(join(this.dataDir, 'hook-credential'), 'utf8').trim()
+  }
+
+  /** A hook's POST over the daemon's own socket, the way the hooks send it (hook/notify.mjs hookRoute): its status, or
+   *  0 when it got no answer. The socket is trusted as this account's, so the daemon asks no lsof who is calling. */
+  hookOverSocket(path: string, body: unknown): Promise<number> {
+    return new Promise((resolve) => {
+      const req = request({ socketPath: this.socketPath, path, method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-harness-hook-token': this.hookCredential() } }, (res) => {
+        res.resume()
+        res.on('end', () => resolve(res.statusCode ?? 0))
+        res.on('error', () => resolve(0))
+      })
+      req.on('error', () => resolve(0))
+      req.end(JSON.stringify(body))
+    })
   }
 
   /** Credentials for this daemon's loopback TCP API; its Unix socket needs none. */
