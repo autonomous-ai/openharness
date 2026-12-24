@@ -189,8 +189,8 @@
 #define MIC_GAP 14
 
 // The Needs you card (spec Part (b); #5921, Diego's round 3): < at the strip's top, the pet under it, the agent's app
-// and name with k/N at the row's end, the question over the full height, and the 300 px column: Reply and Clarify at
-// the top, Dismiss alone at the foot.
+// and name with k/N at the row's end, the question over the full height, and the 300 px column: Dismiss at the
+// top, Clarify under it, Reply at the foot (#6095).
 #define CARD_PET_X 120     // the strip's centre
 #define CARD_FEET 316
 #define CARD_PET_ROOM 176  // the pet, its "?" too, rises no higher than y 140, under <'s touch box
@@ -209,13 +209,12 @@
 #define BUTTON_DRAWN_H 84
 #define BUTTON_R 20
 #define BUTTON_FACE mx_sb_28
-#define REPLY_Y 32         // its touch box y 0..128; Reply alone and a menu's Send keep it
-#define REPLY_HIT_H 128
-#define CLARIFY_Y 140      // y 128..248
-#define CLARIFY_HIT_Y 128
-#define CLARIFY_HIT_H 120
-#define DISMISS_Y 364      // y 344..480: nothing between 248 and 344, so a slip off Clarify never dismisses
-#define DISMISS_HIT_Y 344
+#define DISMISS_Y 32       // its touch box y 0..116, to its drawn foot
+#define DISMISS_HIT_H 116
+#define CLARIFY_Y 140      // y 140..248; with buttons y 116..140 takes no tap: a slip off Clarify does not dismiss
+#define CLARIFY_HIT_H 108
+#define REPLY_Y 364        // y 344..480; Reply alone and a menu's Send keep it
+#define REPLY_HIT_Y 344
 #define DIM_PCT 40         // a button that takes no tap: every colour 40 % over the ground (ph_need.c)
 #define ANSWER_Y 210
 #define TAP_Y 264
@@ -1535,13 +1534,15 @@ static void menu(ht_scene_t *s, const pod_model_t *m, const ht_need_t *row, max_
     }
     const bool sending = n->sending_kind == HT_NEED_PICK && !strcmp(n->sending, row->id), send = on && row->pick;
     button_at(s, COLUMN_X, REPLY_Y, COLUMN_W, &REPLY_BUTTON, sending ? SENDING : SEND, false, send);
-    if (send) add_hit(hits, MAX_HIT_NEED_SEND, COLUMN_HIT_X, 0, HT_WIDTH - COLUMN_HIT_X, REPLY_HIT_H, row->id);
+    if (send)
+        add_hit(hits, MAX_HIT_NEED_SEND, COLUMN_HIT_X, REPLY_HIT_Y, HT_WIDTH - COLUMN_HIT_X, HT_HEIGHT - REPLY_HIT_Y,
+                row->id);
 }
 
 // The card on its page's row, as ph_need.c decides it, in Diego's round 3 (#5921): < back to Apps; the pet; the app's
 // logo, the name and k/N; the card's line (max_feed_card_line: the daemon's, or its Reply's Talk notice for 3 s,
 // decision 10); the letter; the row's buttons, a menu's choices and Send (#5326), or where to answer it; Dismiss. Its
-// hits: <, the choices and the buttons that take a tap, Dismiss, then the text, and with no buttons the column above
+// hits: <, the choices and the buttons that take a tap, Dismiss, then the text, and with no buttons the column under
 // Dismiss too. Returns the ms until the pet's next beat or the notice's end.
 static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms, max_hits_t *hits)
 {
@@ -1609,14 +1610,14 @@ static uint32_t card(ht_scene_t *s, const max_screen_t *screen, uint32_t now_ms,
 
     if (picks) menu(s, m, row, hits);
     const int column_w = HT_WIDTH - COLUMN_HIT_X;
-    if (voice && on) add_hit(hits, MAX_HIT_NEED_REPLY, COLUMN_HIT_X, 0, column_w, REPLY_HIT_H, row->id);
-    if (clarify && on)
-        add_hit(hits, MAX_HIT_NEED_CLARIFY, COLUMN_HIT_X, CLARIFY_HIT_Y, column_w, CLARIFY_HIT_H, row->id);
-    if (on)
-        add_hit(hits, MAX_HIT_NEED_IGNORE, COLUMN_HIT_X, DISMISS_HIT_Y, column_w, HT_HEIGHT - DISMISS_HIT_Y, row->id);
+    if (voice && on)
+        add_hit(hits, MAX_HIT_NEED_REPLY, COLUMN_HIT_X, REPLY_HIT_Y, column_w, HT_HEIGHT - REPLY_HIT_Y, row->id);
+    if (clarify && on) add_hit(hits, MAX_HIT_NEED_CLARIFY, COLUMN_HIT_X, CLARIFY_Y, column_w, CLARIFY_HIT_H, row->id);
+    if (on) add_hit(hits, MAX_HIT_NEED_IGNORE, COLUMN_HIT_X, 0, column_w, DISMISS_HIT_H, row->id);
     add_hit(hits, MAX_HIT_NEED_OPEN, LETTER_X, LETTER_TOP, LETTER_W, picks ? CHOICE_Y - LETTER_TOP : OPEN_H, row->id);
-    // With no buttons the whole card opens the app: the column above Dismiss too, where Answer in and Tap to open sit.
-    if (!row->act) add_hit(hits, MAX_HIT_NEED_OPEN, COLUMN_HIT_X, 0, column_w, DISMISS_HIT_Y, row->id);
+    // With no buttons the whole card opens the app: the column under Dismiss too, where Answer in and Tap to open sit.
+    if (!row->act)
+        add_hit(hits, MAX_HIT_NEED_OPEN, COLUMN_HIT_X, DISMISS_HIT_H, column_w, HT_HEIGHT - DISMISS_HIT_H, row->id);
     return next ? next : 1;
 }
 
