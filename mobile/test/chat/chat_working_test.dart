@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -10,11 +11,14 @@ import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../agent_pager_fixture.dart' show goLive;
+import '../app_lifecycle_fixture.dart' show lifecycleTo;
 import '../phone_edge/edge_fixture.dart';
 import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
+import 'chat_fixture.dart' show ChatGlass, answer, chatEvent, chatRows;
 
 /// How often a computer says an agent works (`TURN_HEARTBEAT_MS`, cli/src/core/turns/heartbeats.ts).
 const _beat = Duration(seconds: 5);
@@ -31,23 +35,42 @@ final _toolRuns = find.descendant(
 );
 final _worked = find.textContaining(RegExp('^(Worked for|Stopped after) '));
 
+Finder _mark(IconData icon) => find.descendant(
+  of: find.byType(ChatTranscriptView),
+  matching: find.byIcon(icon),
+);
+final _check = _mark(LucideIcons.check), _dot = _mark(LucideIcons.dot);
+
+final _asked = chatEvent('user_message', {'content': 'Fix the header'});
+Map<String, dynamic> _toolStart(String id) => chatEvent('tool_start', {
+  'id': id,
+  'tool': 'Bash',
+  'input': {'command': '$id make'},
+});
+Map<String, dynamic> _toolEnd(String id) => chatEvent('tool_end', {'id': id});
+
+/// A turn as its page has it, with each tool's end.
+List<Map<String, dynamic>> _turn(Iterable<String> tools) => [
+  _asked,
+  for (final id in tools) ...[_toolStart(id), _toolEnd(id)],
+  answer('Done.'),
+];
+
 /// Agent `a`'s chat on its own page, and the frames its computer sends as cli/src/core/turns sends them.
 class _Phone {
   _Phone(this.tester, {this.sessionId = 'session-a'}) {
-    conn = EdgeConn({
-      'agents_list': {
-        'agents': [agentJson('a', sessionId: sessionId)],
+    conn = EdgeConn(
+      {
+        'agents_list': {
+          'agents': [agentJson('a', sessionId: sessionId)],
+        },
       },
-      'session_get': {
-        'events': [
-          {
-            'type': 'user_message',
-            'payload': {'content': 'Fix the header'},
-          },
-        ],
-        'hasMore': false,
-      },
-    })..handshaken = true;
+      (type, _) => type != 'session_get'
+          ? null
+          : readable
+          ? {'events': page, 'hasMore': false}
+          : {'error': 'timeout'},
+    )..handshaken = true;
     app = edgeApp(
       agents: [
         Agent(
@@ -69,6 +92,13 @@ class _Phone {
   late final EdgeConn conn;
   late final AppNotifier app;
   late final TerminalSession _session;
+  late final _voice = edgeVoice().voice;
+
+  /// The chat's newest page as `session_get` answers it next, and whether it can.
+  List<Map<String, dynamic>> page = [_asked];
+  bool readable = true;
+  int get pagesRead =>
+      conn.requests.where((type) => type == 'session_get').length;
 
   /// What went to the agent's terminal as keys.
   final List<String> keys = [];
@@ -92,28 +122,58 @@ class _Phone {
     app.adoptSessionForTest(_session);
     await goLive(_session);
     _session.status = TerminalSessionStatus.controlling;
-    final voice = edgeVoice().voice;
+    await show();
+  }
+
+  /// The agent's page, on the screen or beside the one that is.
+  Future<void> show({bool isActive = true}) async {
     await tester.pumpWidget(
       phoneApp(
-        TerminalPage(notifier: app, machineId: 'm', agentId: 'a', voice: voice),
+        TerminalPage(
+          notifier: app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: _voice,
+          isActive: isActive,
+        ),
       ),
     );
     await frames(tester);
   }
 
+  Future<void> _told(String type, Map<String, dynamic> payload) =>
+      app.handleMachineEventForTest('m', {
+        'type': type,
+        'agentId': 'a',
+        'dbSessionId': ?sessionId,
+        if (payload['replay'] == true) 'replay': true,
+        'payload': {...payload, 'agentId': 'a', 'sessionId': ?sessionId},
+      });
+
   Future<void> hear(
     String type, [
     Map<String, dynamic> payload = const {},
   ]) async {
-    await app.handleMachineEventForTest('m', {
-      'type': type,
-      'agentId': 'a',
-      'dbSessionId': ?sessionId,
-      if (payload['replay'] == true) 'replay': true,
-      'payload': {...payload, 'agentId': 'a', 'sessionId': ?sessionId},
-    });
+    await _told(type, payload);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+  }
+
+  /// Commands the agent runs, one after another. The computer keeps their ends to itself while no terminal app is open
+  /// (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
+  Future<void> runsTools(Iterable<String> ids) async {
+    for (final id in ids) {
+      final start = _toolStart(id);
+      await _told('tool_start', start['payload'] as Map<String, dynamic>);
+    }
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+
+  /// A turn that runs [tools], from its start to its end.
+  Future<void> turn(Iterable<String> tools) async {
+    await starts();
+    await runsTools(tools);
+    await ends();
   }
 
   Future<void> starts({bool replay = false}) => hear('turn_started', {
@@ -687,5 +747,288 @@ void main() {
       ChatLoad.loaded,
     );
     await phone.close();
+  });
+
+  // #6163: the end the computer kept back is in the page of the conversation.
+  group('a command seen live has its mark once the turn is over:', () {
+    // The chat's first page is one read of every count here.
+    void marked(_Phone phone, {int marks = 1, required int reads}) {
+      expect(_check, findsNWidgets(marks));
+      expect(_dot, findsNothing);
+      expect(phone.pagesRead, reads);
+    }
+
+    testWidgets('its check mark', (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      await phone.runsTools(['t']);
+      phone.page = _turn(['t']);
+      await phone.beats();
+      expect(_check, findsNothing);
+      expect(phone.pagesRead, 1, reason: 'not while the turn runs');
+
+      await phone.ends();
+      marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    testWidgets('after a cancel, told by the word idle alone', (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      await phone.runsTools(['t']);
+      phone.page = _turn(['t']);
+      await phone.reads('idle');
+      marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    testWidgets('after a turn that ended out of reach', (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      await phone.runsTools(['t']);
+      phone.page = _turn(['t']);
+      await phone.drops();
+      expect(phone.pagesRead, 1);
+
+      await phone.returns();
+      marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    testWidgets(
+      'back in reach in the middle of a turn: one read at once, and one at its end',
+      (tester) async {
+        final phone = _Phone(tester);
+        await phone.open();
+        await phone.starts();
+        await phone.runsTools(['t']);
+        phone.page = [_asked, _toolStart('t')];
+        await phone.drops();
+        await phone.returns();
+        expect(phone.pagesRead, 2);
+
+        await phone.beats(2);
+        expect(phone.pagesRead, 2);
+        phone.page = _turn(['t']);
+        await phone.ends();
+        marked(phone, reads: 3);
+        await phone.close();
+      },
+    );
+
+    testWidgets('an end told twice, and idle after it: one read', (
+      tester,
+    ) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      await phone.runsTools(['t']);
+      phone.page = _turn(['t']);
+      // Both before the page is there.
+      await phone._told('turn_ended', {});
+      await phone._told('turn_ended', {});
+      await phone.ends();
+      await phone.reads('idle');
+      marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    testWidgets(
+      'two turns while the chat was not shown: none, then one as it is',
+      (tester) async {
+        final phone = _Phone(tester);
+        await phone.open();
+        await chatViewStore.setShowsChat('m', 'a', false);
+        await frames(tester);
+        await phone.turn(['t']);
+        await phone.turn(['u']);
+        phone.page = [
+          ..._turn(['t']),
+          ..._turn(['u']),
+        ];
+        expect(phone.pagesRead, 1);
+
+        await chatViewStore.setShowsChat('m', 'a', true);
+        await frames(tester);
+        marked(phone, marks: 2, reads: 2);
+        await phone.close();
+      },
+    );
+
+    testWidgets('beside the page on the screen: none, then one', (
+      tester,
+    ) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.show(isActive: false);
+      await phone.turn(['t']);
+      phone.page = _turn(['t']);
+      expect(phone.pagesRead, 1);
+
+      await phone.show();
+      marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    testWidgets('under another page: none, then one as that one closes', (
+      tester,
+    ) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+        ),
+      );
+      await frames(tester);
+      await phone.turn(['t']);
+      phone.page = _turn(['t']);
+      expect(phone.pagesRead, 1);
+
+      navigator.pop();
+      await frames(tester);
+      marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    testWidgets('in the background: none, then one', (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      await phone.runsTools(['t']);
+      phone.page = _turn(['t']);
+      lifecycleTo(AppLifecycleState.paused);
+      await phone.ends();
+      expect(phone.pagesRead, 1);
+
+      lifecycleTo(AppLifecycleState.resumed);
+      await frames(tester);
+      marked(phone, reads: 2);
+      await phone.close();
+    });
+
+    testWidgets(
+      "a read that fails changes nothing, and the next turn's end asks again",
+      (tester) async {
+        final phone = _Phone(tester);
+        await phone.open();
+        phone.readable = false;
+        await phone.turn(['t']);
+        await phone.reads('idle');
+        expect(find.text('t make'), findsOneWidget);
+        expect(_dot, findsOneWidget);
+        expect(find.text('Retry'), findsNothing);
+        expect(phone.pagesRead, 2);
+
+        phone
+          ..readable = true
+          ..page = [
+            ..._turn(['t']),
+            ..._turn([]),
+          ];
+        await phone.turn([]);
+        marked(phone, reads: 3);
+        await phone.close();
+      },
+    );
+
+    testWidgets(
+      "a tool the page ends on is asked for once more, at the next turn's end",
+      (tester) async {
+        final phone = _Phone(tester);
+        await phone.open();
+        phone.page = [_asked, _toolStart('t'), _toolStart('u')];
+        await phone.turn(['t', 'u']);
+        await phone.reads('idle');
+        expect(_dot, findsNWidgets(2));
+        expect(phone.pagesRead, 2);
+
+        // The end of `t` never comes: the conversation went on past it.
+        phone.page = [...phone.page, _toolEnd('u'), ..._turn([])];
+        for (var turn = 0; turn < 2; turn++) {
+          await phone.turn([]);
+          expect(_dot, findsOneWidget);
+          expect(_check, findsOneWidget);
+          expect(phone.pagesRead, 3);
+        }
+        await phone.close();
+      },
+    );
+
+    // A sub-agent's: it is told live, and is in no page of the conversation.
+    testWidgets(
+      'a tool no page holds goes with the read, and asks for no other; whoever reads further up stays there',
+      (tester) async {
+        final phone = _Phone(tester)..page = chatRows(40);
+        await phone.open();
+        await phone.starts();
+        await phone.runsTools(['t', 'sub']);
+        final glass = ChatGlass(tester);
+        await glass.up(400);
+        final was = glass.lines;
+        phone.page = [
+          ...chatRows(40),
+          ..._turn(['t']),
+        ];
+        await phone.ends();
+        glass.still(was);
+        await frames(tester);
+        glass.still(was);
+        expect(phone.pagesRead, 2);
+
+        await glass.down();
+        expect(find.text('sub make'), findsNothing);
+        expect(_check, findsOneWidget);
+        await phone.turn([]);
+        expect(phone.pagesRead, 2);
+        await phone.close();
+      },
+    );
+
+    List<String> tools(int count) => [for (var i = 0; i < count; i++) 't$i'];
+
+    testWidgets('a turn of 100 tools: one read', (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      phone.page = _turn(tools(100));
+      await phone.turn(tools(100));
+      expect(_check, findsWidgets);
+      expect(_dot, findsNothing);
+      expect(phone.pagesRead, 2);
+      await phone.close();
+    });
+
+    testWidgets('a turn of 101 tools: no read', (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.turn(tools(101));
+      expect(_check, findsNothing);
+      expect(_dot, findsWidgets);
+      expect(phone.pagesRead, 1);
+      await phone.close();
+    });
+
+    // A page is 80 records and on to the start of that turn: after a short one it has the long one too.
+    testWidgets(
+      'after a turn of 101 tools: no read for a short one, one for a turn that fills the page',
+      (tester) async {
+        final phone = _Phone(tester);
+        await phone.open();
+        await phone.turn(tools(101));
+        await phone.turn(['t']);
+        expect(phone.pagesRead, 1);
+
+        final fills = [for (var i = 0; i < 40; i++) 'u$i'];
+        phone.page = _turn(fills);
+        await phone.turn(fills);
+        expect(_check, findsWidgets);
+        expect(phone.pagesRead, 2);
+        await phone.close();
+      },
+    );
   });
 }

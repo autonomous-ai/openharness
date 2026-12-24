@@ -1008,6 +1008,37 @@ void main() {
           await chat.readNewest();
           expect(texts(), ['d', 'e', 'f']);
         });
+
+        test(
+          'a path that came cut is the same row, and the older page stays',
+          () async {
+            final path = '/work/${'deep/' * 60}view.dart';
+            Map<String, dynamic> read(String path) => {
+              'id': 't',
+              'tool': 'Read',
+              'input': {'file_path': path},
+            };
+            // Live, a path comes as its last 200 characters (`tail`, cli/src/lib/slimForRelay.ts).
+            chat.ingest('tool_start', read(path.substring(path.length - 200)));
+            final row = chat.items.last;
+            // It joins by its first two rows: the second is the tool.
+            newest = _page(
+              [
+                said('e'),
+                _event('tool_start', read(path)),
+                _event('tool_end', {'id': 't'}),
+                said('f'),
+              ],
+              hasMore: true,
+              cursor: 'c3',
+            );
+            await chat.readAgain();
+            expect(texts().take(5), ['a', 'b', 'c', 'd', 'e']);
+            expect(chat.items[5], same(row));
+            expect(row.toolDone, isTrue);
+            expect(row.text, startsWith('/work/deep/'));
+          },
+        );
       });
 
       test('a chat whose first read failed is left to its Retry', () async {
