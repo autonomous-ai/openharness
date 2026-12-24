@@ -818,11 +818,13 @@ _Asked _claudeAsked(
                     (line) => line.isEmpty || line.startsWith(' '),
                   )) &&
         !(approval && asked.any(_claudeHidden.hasMatch)) &&
-        // Its tabs drawn, rows that may be its Submit tab's, which would send the answers as they stand: plain text
-        // can't tell which tab is open, so that one is answered in the terminal.
+        // Its tabs drawn, rows that may be its Submit tab's, which send the answers as they stand. Plain text can't
+        // tell which tab is open, but a key picks the row the person sees; a tab without its ` ✔` is a question not
+        // answered, which would go in with a gap, so that one is answered in the terminal.
         !(bar > 0 &&
             rows.map((row) => row.label).join('\n') ==
-                'Submit answers\nCancel'),
+                'Submit answers\nCancel' &&
+            !_everyTabAnswered(over.sublist(frame + 1, frame + 1 + bar))),
     command:
         approval &&
         (rules.isEmpty ||
@@ -846,6 +848,22 @@ int _askRows(List<String> lines, int at) {
   return end + 1 < lines.length && lines[end + 1].trim().isEmpty
       ? end + 1 - at
       : 0;
+}
+
+/// Whether every tab of an `Ask` line's [rows], before its Submit, is drawn answered, ` ✔`. A tab's name may hold one
+/// space; two or more part the tabs.
+bool _everyTabAnswered(List<String> rows) {
+  final tabs = rows
+      .map((row) => row.trim())
+      .where((row) => row.isNotEmpty)
+      .join('   ')
+      .replaceFirst(RegExp(r'^Ask'), '')
+      .split(RegExp(r'\s{2,}'))
+      .where((tab) => tab.isNotEmpty)
+      .toList();
+  return tabs.length >= 2 &&
+      tabs.last == 'Submit' &&
+      tabs.sublist(0, tabs.length - 1).every((tab) => tab.endsWith(' ✔'));
 }
 
 /// [lines] without the blank ones, in the runs those part.
