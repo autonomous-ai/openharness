@@ -23,6 +23,7 @@ import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestFailure;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:xterm/xterm.dart' show TerminalView;
 
 import '../agent_pager_fixture.dart' show goLive;
@@ -33,9 +34,11 @@ import '../viewer_app_fixture.dart' show agentJson;
 import '../voice_fakes.dart';
 import 'chat_fixture.dart';
 
-/// Claude Code's dialogs, as a keyframe draws them: one a tap answers, and one it can't.
+/// Claude Code's dialogs, as a keyframe draws them: one a tap answers, and one it can't. The first's words are a line in
+/// the test's wide letters, as "Do you want to proceed?" is on a phone: over the keyboard its card has "1. Yes" in full
+/// sight, and "2. No" partly under its fade.
 const _askYesNo =
-    '\x1b[H\x1b[2J Do you want to proceed?\r\n'
+    '\x1b[H\x1b[2J Proceed?\r\n'
     '❯ 1. Yes\r\n  2. No\r\n\r\n Esc to cancel · Enter to select';
 const _askSeveral =
     '\x1b[H\x1b[2J ─────────────────────────────\r\n'
@@ -51,6 +54,12 @@ const _queued =
     '  ? 1 question\r\n'
     '    shift+← to answer\r\n\r\n'
     '› Ask Codex to do anything\r\n';
+
+/// What says that a question goes on under its card's edge.
+final _more = find.descendant(
+  of: find.byType(ChatTranscriptView),
+  matching: find.byIcon(LucideIcons.chevronDown),
+);
 
 final _box = find
     .descendant(
@@ -487,15 +496,37 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('a tap on an answer, which is given at it', (tester) async {
+    testWidgets('a tap on an answer in full sight, which is given at it', (
+      tester,
+    ) async {
       final phone = await open(tester);
       await phone.write('half a tho');
       await phone.asks(_askYesNo);
+      await tester.tap(find.text('1. Yes'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(phone.keys.toString(), '1');
+      await phone.expectClosed();
+      expect(phone.typed, 'half a tho');
+      await phone.close();
+    }, variant: phoneSystems);
+
+    testWidgets('a tap on an answer partly under the fade, which is given at '
+        'the next one', (tester) async {
+      final phone = await open(tester);
+      await phone.write('half a tho');
+      await phone.asks(_askYesNo);
+      expect(_more, findsOneWidget);
+      await tester.tap(find.text('2. No'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await phone.expectClosed();
+      expect(phone.keys.toString(), isEmpty);
+      expect(phone.typed, 'half a tho');
+
+      // The keyboard down, the card is whole.
+      expect(_more, findsNothing);
       await tester.tap(find.text('2. No'));
       await tester.pump(const Duration(milliseconds: 50));
       expect(phone.keys.toString(), '2');
-      await phone.expectClosed();
-      expect(phone.typed, 'half a tho');
       await phone.close();
     }, variant: phoneSystems);
 
@@ -925,10 +956,19 @@ void main() {
       await phone.close();
     });
 
-    testWidgets('on an answer', (tester) async {
+    testWidgets('on an answer partly under the fade, which is given at once', (
+      tester,
+    ) async {
+      // As VoiceOver and TalkBack set it.
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(accessibleNavigation: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
       final phone = await open(tester);
       await phone.write('half a tho');
       await phone.asks(_askYesNo);
+      expect(_more, findsOneWidget);
       tester.semantics.tap(find.semantics.byLabel('2. No'));
       await tester.pump(const Duration(milliseconds: 50));
       expect(phone.keys.toString(), '2');
@@ -944,12 +984,12 @@ void main() {
     await phone.write('half a tho');
     await phone.asks(_askYesNo);
     final finger = await tester.startGesture(
-      tester.getCenter(find.text('2. No')),
+      tester.getCenter(find.text('1. Yes')),
     );
     await tester.pump(const Duration(seconds: 1));
     await finger.up();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(phone.keys.toString(), '2');
+    expect(phone.keys.toString(), '1');
     await phone.expectClosed();
     await phone.close();
   });
@@ -1680,7 +1720,7 @@ void main() {
       final line = tester.getRect(find.byType(ChatFlash));
       expect(find.text('✗ View only'), findsOneWidget);
       expect(toEnd, findsOneWidget);
-      expect(find.text('Do you want to proceed?'), findsOneWidget);
+      expect(find.text('Proceed?'), findsOneWidget);
       expect(line.top, tester.getRect(find.byType(ChatTranscriptView)).bottom);
       expect(
         line.bottom,
