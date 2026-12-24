@@ -3,8 +3,8 @@ import { KnownLine, type KnownLines } from '../lib/knownLine.js'
 export { shownLine } from '../lib/knownLine.js'
 
 /** The fixed token a known line is logged by. */
-export type DeviceLineKind = 'signed_out' | 'sign_in' | 'upload_refused' | 'quota' | 'voice_unavailable'
-  | 'stt_http' | 'stt_failed' | 'upload_timed_out'
+export type DeviceLineKind = 'signed_out' | 'sign_in' | 'upload_refused' | 'quota' | 'voice_limit'
+  | 'voice_unavailable' | 'stt_http' | 'stt_failed' | 'upload_timed_out'
 
 /** Every known line, by kind: the one place a device line's words are written (code over prompts, #5352). A toast's
  *  words are cable/toastLine.ts's (#5364). */
@@ -13,6 +13,7 @@ export const DEVICE_LINES: KnownLines<DeviceLineKind> = {
   sign_in: 'Sign in again on your computer to use voice',
   upload_refused: 'Voice service rejected upload (403). Try again',
   quota: 'Voice service busy. Try again shortly',
+  voice_limit: 'Daily voice limit reached',
   voice_unavailable: 'Voice service unavailable. Try again',
   stt_http: 'Transcription failed (HTTP {status})',
   stt_failed: 'Transcription failed. Try again',
