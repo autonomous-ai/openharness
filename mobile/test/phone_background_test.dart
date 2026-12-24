@@ -158,6 +158,38 @@ void main() {
       expect(activityOf(rig), PhoneActivity.working);
     });
 
+    test('a list that says what the one before the drop said is drawn too, '
+        'where the first one after it failed', () async {
+      final rig = await phone();
+      final answers = rig.conn('m').answers;
+      Map<String, dynamic> list(Map<String, dynamic> _) => {
+        'agents': [
+          agentJson(
+            'a',
+            extra: {
+              'background': {'count': 1},
+            },
+          ),
+        ],
+      };
+      answers['agents_list'] = list;
+      await rig.app.syncAgentsForTest('m');
+      expect(activityOf(rig), PhoneActivity.background);
+
+      rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      answers['agents_list'] = (_) => throw StateError('WS closed');
+      rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await settle();
+      expect(activityOf(rig), PhoneActivity.idle);
+
+      final drawn = <PhoneActivity>[];
+      rig.app.addListener(() => drawn.add(activityOf(rig)));
+      answers['agents_list'] = list;
+      await rig.app.syncAgentsForTest('m');
+      expect(activityOf(rig), PhoneActivity.background);
+      expect(drawn, contains(PhoneActivity.background));
+    });
+
     test('the same agent id on another computer keeps its own', () async {
       final rig = await phone(['m', 'n']);
       await frame(rig, machineId: 'n', background: {'count': 1});
