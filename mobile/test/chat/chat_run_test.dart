@@ -63,6 +63,16 @@ Finder _given(String given) => find.byWidgetPredicate(
   (widget) => widget is SelectableText && widget.data == given,
 );
 
+/// The first words of the tool [id]'s line, its name where the agent says nothing of it: they stand there open or not.
+Finder _nameOf(String id) => find
+    .descendant(
+      of: find.byWidgetPredicate(
+        (widget) => widget is ChatToolLine && widget.item.toolId == id,
+      ),
+      matching: find.byType(Text),
+    )
+    .first;
+
 extension on OpenChat {
   Finder drawn(Finder what) => find.descendant(of: list, matching: what);
   Finder icon(IconData icon) => drawn(find.byIcon(icon));
@@ -455,23 +465,21 @@ void main() {
             'gh issue view 6163 --comments\n'
             '${'grep -rn onAnswer lib && ' * 20}make';
         final long = 'make ${'every one of them ' * 8}';
+        final described = 'Read the evidence${' and what was said of it' * 4}';
         final chat = await open(tester, [
           _asked,
-          _start(
-            'a',
-            input: {
-              'command': command,
-              'description': 'Read the evidence on the item',
-            },
-          ),
+          _start('a', input: {'command': command, 'description': described}),
           _start('b', input: {'command': long}),
           answer('Read.'),
         ]);
         await chat.tap(_row);
-        final says = _line('Read the evidence on the item');
+        final says = _line(described);
         expect(_given(command), findsNothing);
+        expect(_cut(tester, says), isTrue);
         await chat.tap(says);
         expect(says, findsOneWidget);
+        // The agent's own words stand whole too.
+        expect(_cut(tester, says), isFalse);
         final given = tester.widget<SelectableText>(_given(command));
         expect(given.style!.fontSize, AppType.monoMetaSize);
         expect(given.style!.fontFamily, AppFont.mono);
@@ -483,19 +491,8 @@ void main() {
           tester.getTopLeft(says).dx,
         );
 
-        // Its own words stand whole too.
-        final words = _line(long.trim());
-        Offset inRow() =>
-            tester.getTopLeft(words) -
-            tester.getTopLeft(
-              find.ancestor(of: words, matching: find.byType(ChatToolLine)),
-            );
-        final place = inRow();
-        expect(_cut(tester, words), isTrue);
-        await chat.tap(words);
-        expect(_cut(tester, words), isFalse);
-        expect(tester.getSize(words).height, greaterThan(30));
-        expect(inRow(), place);
+        expect(_cut(tester, _line(long.trim())), isTrue);
+        await chat.tap(_nameOf('b'));
         expect(_given(long.trim()), findsOneWidget);
 
         await chat.tap(says);
@@ -503,6 +500,88 @@ void main() {
         expect(_given(long.trim()), findsOneWidget);
         await chat.close();
       });
+
+      for (final (what, tool, key, given) in [
+        ('a path', 'Read', 'file_path', 'lib/a.dart'),
+        ('a short command', 'Bash', 'command', 'make'),
+        ('a long command', 'Bash', 'command', 'make ${'all of it, ' * 30}now'),
+        ('a command of two lines', 'Bash', 'command', 'make a\nmake b'),
+      ]) {
+        for (final alone in [true, false]) {
+          testWidgets('$what stands once in an open line, under its name, '
+              '${alone ? 'alone' : 'in a run'}', (tester) async {
+            final semantics = tester.ensureSemantics();
+            final chat = await open(tester, [
+              _asked,
+              _start('a', tool: tool, input: {key: given}),
+              _end('a'),
+              if (!alone) ...[_start('b', input: {}), _end('b')],
+              answer('Built.'),
+            ]);
+            if (!alone) await chat.tap(_row);
+            final begins = given.split('\n').first.substring(0, 4);
+            final stands = chat.drawn(find.textContaining(begins));
+            final name = _nameOf('a');
+            final row = find.ancestor(
+              of: name,
+              matching: find.byType(ChatToolLine),
+            );
+            final mark = find.descendant(
+              of: row,
+              matching: find.byIcon(LucideIcons.check),
+            );
+            // In their row: a chat shorter than the screen moves up as it grows.
+            List<Rect> places() => [
+              for (final part in [name, mark])
+                tester.getRect(part).shift(-tester.getTopLeft(row)),
+            ];
+
+            final folded = places();
+            final line = tester.widget<Text>(stands).data!;
+            // Heard: how often what it was given is, and the button.
+            void hears(String button, {required bool open}) {
+              expect(
+                find.semantics.byPredicate(
+                  (node) =>
+                      node.label.contains(begins) ||
+                      node.value.contains(begins),
+                ),
+                findsOne,
+              );
+              expect(
+                tester.getSemantics(name),
+                isSemantics(
+                  label: button,
+                  isButton: true,
+                  hasTapAction: true,
+                  hasExpandedState: true,
+                  isExpanded: open,
+                ),
+              );
+            }
+
+            hears('$tool\n$line', open: false);
+            await chat.tap(name);
+            expect(stands, findsOneWidget);
+            expect(_given(given), findsOneWidget);
+            expect(tester.widget<Text>(name).data, tool);
+            expect(
+              tester.getRect(_given(given)).top,
+              greaterThanOrEqualTo(tester.getRect(name).bottom),
+            );
+            expect(places(), folded);
+            hears(tool, open: true);
+
+            await chat.tap(name);
+            expect(_given(given), findsNothing);
+            expect(_line(line), findsOneWidget);
+            expect(places(), folded);
+            hears('$tool\n$line', open: false);
+            semantics.dispose();
+            await chat.close();
+          });
+        }
+      }
 
       testWidgets('what an opened line shows stands nearer to it than to what '
           'comes next', (tester) async {
@@ -512,20 +591,20 @@ void main() {
           answer('Built.'),
         ]);
         await chat.tap(_row);
-        ({double over, double under}) room(String line, String next) {
-          final given = tester.getRect(_given(line));
+        ({double over, double under}) room(String id, String next) {
+          final given = tester.getRect(_given('$id make'));
           return (
-            over: given.top - tester.getRect(_line(line)).bottom,
+            over: given.top - tester.getRect(_nameOf(id)).bottom,
             under: tester.getRect(find.text(next).first).top - given.bottom,
           );
         }
 
         await chat.tap(_line('c0 make'));
-        final next = room('c0 make', 'c1 make');
+        final next = room('c0', 'c1 make');
         expect(next.under - next.over, inInclusiveRange(6, 10));
         // The run's last line, and the answer after it.
         await chat.tap(_line('c2 make'));
-        final last = room('c2 make', 'Built.');
+        final last = room('c2', 'Built.');
         expect(last.under, greaterThanOrEqualTo(last.over));
         await chat.close();
       });
@@ -796,6 +875,16 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(tester.getSize(_line('a make')).width, greaterThan(50));
 
+    // Opened, it has the whole line.
+    expect(_cut(tester, _nameOf('a')), isTrue);
+    await chat.tap(_nameOf('a'));
+    expect(_cut(tester, _nameOf('a')), isFalse);
+    expect(
+      tester.getSize(_nameOf('a')).width,
+      greaterThan(smallestPhone.size.width / 2),
+    );
+    await chat.tap(_nameOf('a'));
+
     chat.hear([long('b')]);
     await frames(tester);
     expect(_row, findsOneWidget);
@@ -869,11 +958,12 @@ void main() {
     tester.semantics.tap(find.semantics.byLabel(run));
     await frames(tester);
     says(_row, run, open: true);
-    final command = _line('run make');
+    final command = _nameOf('run');
     says(command, line, open: false);
     tester.semantics.tap(find.semantics.byLabel(line));
     await frames(tester);
-    says(command, line, open: true);
+    // What it was given is heard under it.
+    says(command, 'Failed\nBash', open: true);
     expect(_given('run make'), findsOneWidget);
     semantics.dispose();
     await chat.close();

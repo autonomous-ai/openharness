@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_run.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -18,6 +19,16 @@ typedef _Change = FutureOr<void> Function(OpenChat chat);
 
 void _say(OpenChat chat, String text) =>
     chat.conversation.ingest('text_delta', {'content': text});
+
+/// The tool's name in the line of the tool [id]: it stands there open or not.
+Finder _nameOf(String id) => find
+    .descendant(
+      of: find.byWidgetPredicate(
+        (widget) => widget is ChatToolLine && widget.item.toolId == id,
+      ),
+      matching: find.byType(Text),
+    )
+    .first;
 
 const _first = (id: '1', text: 'waits first', says: true);
 const _second = (id: '2', text: 'waits second', says: true);
@@ -1250,7 +1261,8 @@ void main() {
       });
     }
 
-    const run = 'Read 5 files', line = 'run2 make';
+    const line = 'run2 make';
+    final run = find.text('Read 5 files');
 
     /// Five tools among the last rows, folded, with short requests under them, each answered.
     Future<OpenChat> openRun(WidgetTester tester) async {
@@ -1265,36 +1277,36 @@ void main() {
           ],
         ],
       );
-      expect(find.text(run), findsOneWidget);
+      expect(run, findsOneWidget);
       return chat;
     }
-
-    /// Where [words] stand: of a line that is open, those beside its mark.
-    double topOf(WidgetTester tester, String words) =>
-        tester.getTopLeft(find.text(words).first).dy;
 
     /// [tap] on [words] leaves them where they are, and what stands over them.
     Future<void> stands(
       OpenChat chat,
-      String words,
+      Finder words,
       Future<void> Function() tap,
     ) async {
-      final top = topOf(chat.tester, words), was = over(chat, top);
+      double topOf() => chat.tester.getTopLeft(words).dy;
+      // What a tool was given goes from beside its name to under it.
+      final top = topOf(), was = over(chat, top - 1);
       await tap();
       await chat.tester.pump();
-      expect(topOf(chat.tester, words), at(top));
+      expect(topOf(), at(top));
       chat.still(was);
       await frames(chat.tester);
-      expect(topOf(chat.tester, words), at(top));
+      expect(topOf(), at(top));
       chat.still(was);
     }
 
-    final foldTaps = <String, Future<void> Function(WidgetTester, String)>{
-      'a finger': (tester, words) => tester.tap(find.text(words).first),
-      // A line begins with its tool's name.
-      'a screen reader': (tester, words) async => tester.semantics.tap(
-        find.semantics.byLabel(RegExp('^(Read\n)?$words\$')),
-      ),
+    final foldTaps = <String, Future<void> Function(WidgetTester, Finder)>{
+      'a finger': (tester, words) => tester.tap(words),
+      'a screen reader': (tester, words) async {
+        final button = tester.getSemantics(words);
+        tester.semantics.tap(
+          find.semantics.byPredicate((node) => node.id == button.id),
+        );
+      },
     };
     for (final MapEntry(key: who, value: tap) in foldTaps.entries) {
       for (final points in [0.0, 400.0]) {
@@ -1319,14 +1331,16 @@ void main() {
           tester,
         ) async {
           final chat = await openRun(tester);
-          await tester.tap(find.text(run));
+          await tester.tap(run);
           await frames(tester);
           await chat.down();
           await chat.up(points);
-          await stands(chat, line, () => tap(tester, line));
-          expect(find.text(line), findsNWidgets(2));
-          await stands(chat, line, () => tap(tester, line));
-          expect(find.text(line), findsOneWidget);
+          final name = _nameOf('run2');
+          final given = find.widgetWithText(SelectableText, line);
+          await stands(chat, name, () => tap(tester, name));
+          expect(given, findsOneWidget);
+          await stands(chat, name, () => tap(tester, name));
+          expect(given, findsNothing);
           await chat.close();
         });
 
@@ -1394,13 +1408,13 @@ void main() {
           );
           await chat.up(points);
           final height = tester.getSize(find.text(code)).height;
-          await stands(chat, code, () => tap(tester));
+          await stands(chat, find.text(code), () => tap(tester));
           expect(
             tester.getSize(find.text(code)).height,
             greaterThan(5 * height),
           );
           expect(toEnd, findsOneWidget);
-          await stands(chat, code, () => tap(tester));
+          await stands(chat, find.text(code), () => tap(tester));
           expect(tester.getSize(find.text(code)).height, height);
           if (points == 0) expect(chat.offset, 0);
           await chat.close();
@@ -1608,7 +1622,7 @@ void main() {
 
     testWidgets('a second one in the frame of the tap that opens it, then of '
         'one that folds it', (tester) async {
-      final line = find.text('step 0 of it').first;
+      final line = _nameOf('a');
       for (final folds in [false, true]) {
         final chat = await openChat(tester);
         chat.hear([chatEvent('turn_started', {}), run('a', command)]);
@@ -1630,7 +1644,7 @@ void main() {
     testWidgets('a second one in the frame of the tap that folds it, with no '
         'other row in sight', (tester) async {
       final chat = await open(tester);
-      final line = find.text('step 0 of it').first;
+      final line = _nameOf('a');
       await tester.drag(
         chat.list,
         Offset(0, 4 - tester.getTopLeft(line).dy - kDragSlopDefault),
@@ -1668,7 +1682,7 @@ void main() {
         await tester.pump();
       }
       await frames(tester);
-      final line = find.text('step 0 of it').first;
+      final line = _nameOf('a');
       await tester.tap(line);
       await frames(tester);
       final was = tester.getTopLeft(line).dy;
@@ -1689,7 +1703,7 @@ void main() {
       final chat = await openChat(tester);
       chat.hear([chatEvent('turn_started', {}), run('a', command)]);
       await frames(tester);
-      final line = find.text('step 0 of it').first;
+      final line = _nameOf('a');
       await tester.tap(line);
       await frames(tester);
       final was = tester.getTopLeft(line).dy;
