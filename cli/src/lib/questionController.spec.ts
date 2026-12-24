@@ -2148,17 +2148,23 @@ describe('a question of Claude Code is one asking (#6153)', () => {
   }
 
   /** A daemon over [state]'s pane: its watcher, and the answers wired to it as core/questions.ts wires them. */
-  const daemon = (state: { pane: string; asking: string | null }, hooks: Array<{ question: string; options: string[] }> = []) => {
+  const daemon = (state: { pane: string; asking: string | null; keyed?: () => boolean | 'refused' }, hooks: Array<{ question: string; options: string[] }> = []) => {
     vi.useFakeTimers()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), apply = vi.fn(async (_step: unknown) => { state.pane = ''; return true })
+    const onQuestion = vi.fn(), onQuestionGone = vi.fn(), failure = vi.fn(() => undefined as 'refused' | undefined)
+    // What a key does to the pane and the records: the dialog closes, unless `keyed` says else.
+    const apply = vi.fn(async (_step: unknown) => {
+      const took = state.keyed ? state.keyed() : (state.pane = '', true)
+      failure.mockReturnValue(took === 'refused' ? took : undefined)
+      return took === true
+    })
     const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, asking: () => state.asking,
       readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: async () => {},
       readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
-      questionControlFor: () => ({ apply }), asking: () => state.asking, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
-      hookQuestions: (id) => watcher.hookQuestions(id), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
+      questionControlFor: () => ({ apply, failure }), asking: () => state.asking, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      hookQuestions: (id) => watcher.hookQuestions(id), onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
     const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
     const answer = async (requestId: string, value: string) => {
       const typed = apply.mock.calls.length
@@ -2379,5 +2385,104 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     expect(t.onQuestionGone).not.toHaveBeenCalled()
     expect(await t.answer(t.ids()[0], choice)).toEqual({ result: { ok: true }, typed: 1 })
     t.watcher.stopAll()
+  })
+
+  // Asked again in the same words as soon as it was answered: the drive never sees the pane without it.
+  describe('a key of ours went into it, and the same words are drawn', () => {
+    const PERMISSION = screen('permission-ordinary-2.1.357-100x30')
+    type State = Parameters<typeof daemon>[0]
+    const NOT_TAKEN = { result: { ok: false, error: 'ANSWER_FAILED', detail: 'The question did not take the answer.' }, typed: 1 }
+    const WENT_IN = { result: { ok: true }, typed: 1 }
+    const told = async (state: State) => {
+      const t = daemon(state)
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(1)
+      return t
+    }
+
+    it.each<[string, string, string, boolean]>([
+      ['a permission, in the next turn', PERMISSION, 'No', true],
+      ['a permission, in its turn', PERMISSION, 'Yes', false],
+      ['a question', LINE, 'Postgres', false],
+    ])('asked again at once, the answer went in, and it is told as another: %s', async (_what, pane, choice, turns) => {
+      const state: State = { pane, asking: FIRST }
+      const t = await told(state)
+      state.keyed = () => {
+        state.asking = SECOND
+        if (turns) { t.watcher.linger('session', 'turn'); t.watcher.start('session'); t.watcher.noteTurnStart('session') }
+        return true
+      }
+      expect(await t.answer(t.ids()[0], choice)).toEqual(WENT_IN)
+      // The same answer sent twice does its work once.
+      expect(await t.answer(t.ids()[0], choice)).toMatchObject(STALE)
+      await t.polls(3)
+      expect(t.ids()).toEqual([t.ids()[0], questionRequestId('session', read(pane), SECOND)])
+      expect(await t.answer(t.ids()[0], choice)).toMatchObject(STALE)
+      state.keyed = undefined
+      expect(await t.answer(t.ids()[1], choice)).toEqual(WENT_IN)
+      t.watcher.stopAll()
+    })
+
+    it.each([['a permission', PERMISSION, 'No'], ['a question', LINE, 'Postgres'], ['boxes to tick', MANY, read(MANY).rows[1].label]])(
+      'not taken, it keeps its id in silence, the answer says so, and a second try goes in: %s', async (_what, pane, choice) => {
+        const state: State = { pane, asking: FIRST, keyed: () => true }
+        const t = await told(state)
+        expect(await t.answer(t.ids()[0], choice)).toEqual(NOT_TAKEN)
+        await t.polls(3)
+        expect(t.ids()).toHaveLength(1)
+        expect(t.onQuestionGone).not.toHaveBeenCalled()
+        state.keyed = undefined
+        expect(await t.answer(t.ids()[0], choice)).toEqual(WENT_IN)
+        t.watcher.stopAll()
+      })
+
+    it.each<[string, boolean, string, string | null]>([
+      ['the records come after the drive gave up', true, FIRST, SECOND],
+      ['a key failed, and it may have gone in', false, FIRST, SECOND],
+    ])('told as another once the records say so: %s', async (_how, took, before, after) => {
+      const state: State = { pane: PERMISSION, asking: before, keyed: () => took }
+      const t = await told(state)
+      expect(await t.answer(t.ids()[0], 'No')).toMatchObject({ result: { ok: false, error: 'ANSWER_FAILED' }, typed: 1 })
+      await t.polls(2)
+      expect(t.ids()).toHaveLength(1)
+      state.asking = after
+      expect(await t.answer(t.ids()[0], 'No')).toMatchObject(STALE)
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(2)
+      expect(t.ids()[1]).not.toBe(t.ids()[0])
+      t.watcher.stopAll()
+    })
+
+    it('in doubt which asking it is, it is told once more', async () => {
+      const state: State = { pane: PERMISSION, asking: null, keyed: () => true }
+      const t = await told(state)
+      expect(await t.answer(t.ids()[0], 'No')).toEqual(NOT_TAKEN)
+      await t.polls(4)
+      expect(new Set(t.ids()).size).toBe(2)
+      expect(t.ids()).toHaveLength(2)
+      t.watcher.stopAll()
+    })
+
+    it('refused before any key, it stays held while another call settles beside it', async () => {
+      const state: State = { pane: PERMISSION, asking: FIRST, keyed: () => 'refused' }
+      const t = await told(state)
+      expect(await t.answer(t.ids()[0], 'No')).toMatchObject({ result: { ok: false, error: 'ANSWER_BUSY' } })
+      state.asking = SECOND
+      await t.polls(3)
+      expect(t.ids()).toHaveLength(1)
+      t.watcher.stopAll()
+    })
+
+    it('the next question of its call reads alike: the answer went in, and that one is told once', async () => {
+      const state: State = { pane: tabbed(1, CACHE, FOUR), asking: FIRST, keyed: () => { state.pane = tabbed(2, CACHE, FOUR); return true } }
+      const t = await told(state)
+      expect(await t.answer(t.ids()[0], 'Redis')).toEqual(WENT_IN)
+      expect(await t.answer(t.ids()[0], 'Redis')).toMatchObject(STALE)
+      await t.polls(4)
+      expect(t.ids()).toEqual([t.ids()[0], questionRequestId('session', read(state.pane), FIRST)])
+      state.keyed = undefined
+      expect(await t.answer(t.ids()[1], 'Postgres')).toEqual(WENT_IN)
+      t.watcher.stopAll()
+    })
   })
 })
