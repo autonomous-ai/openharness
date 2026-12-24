@@ -672,7 +672,8 @@ is idle ends it too, as after a cancel from another app. Of any other, as in a
 chat opened in the middle of a turn or once the computer was out of reach, they
 show while the lists say the agent works. `Working… 12s` counts, and `Worked for
 12s` follows, only for a turn the phone heard begin, with the computer in reach
-since.
+since. Stop, or Interrupt in the agent's menu, pressed again within a second does
+nothing: two Escs that close open Claude Code's Rewind.
 
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
 agent's question is no row of the conversation. Its card stands under it, right
