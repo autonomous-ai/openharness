@@ -341,6 +341,12 @@ describe('questions', () => {
     expect(readQuestion.mock.calls).toEqual([[row, 'pane'], [row, 'pane']])
   })
 
+  // Claude Code's view scrolled up over its dialog (#6144): the drive is told so, and types nothing there.
+  it('tells the drive the view is scrolled up over its question', async () => {
+    const { asking } = setup({ readQuestion: async () => ({ question: null, dialog: 'scrolled' as const }) })
+    expect(await given(asking.questions).readQuestion(agents.get('s1')!, 'pane')).toBe('scrolled')
+  })
+
   // A hook said the agent waits on the person (core/turns/turnHooks.ts): the watcher says when it no longer does.
   it('tells the turn hooks when a question closes and when the pane reads clear', async () => {
     vi.useFakeTimers()
