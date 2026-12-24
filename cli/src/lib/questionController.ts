@@ -616,12 +616,16 @@ export class AskQuestionController {
       // that read they may be the form's own next. The same words are another's only where the asking our key went into is
       // known to be over, or they stand at another place of its call (#6153): in doubt they are ours, not taken yet.
       const now = { asking: this.deps.asking?.(current.sessionId) ?? null, call: this.deps.openCall?.(current.sessionId), place: onScreen?.place }
+      const over = !!lastAsked?.asking && !!now.asking && askingOver(lastAsked.asking, lastAsked.call, now.asking)
+      // A choice is sent by its own key, boxes to tick by the Enter or the review after them.
+      const unsent = !submitUncertain && !!ticks
       if (view.kind === 'question' && view.question && (view.question !== lastQuestion
         ? gone > 0 && Object.keys(answers).every((key) => used.has(key))
-        : !namedByWords(view) && ((lastAsked?.asking && now.asking && askingOver(lastAsked.asking, lastAsked.call, now.asking))
-          || (lastAsked?.place && now.place && now.place !== lastAsked.place)))) {
+        : !namedByWords(view) && ((over && !unsent) || (lastAsked?.place && now.place && now.place !== lastAsked.place)))) {
         return reviewedComplete() ? { ok: true } : STALE_CHANGED
       }
+      // Over before the key that sends it: another hand ended it, ours never went in, and no key goes to what is drawn now.
+      if (view.kind === 'question' && view.question === lastQuestion && over && unsent) return STALE_CHANGED
       gone = 0
       if (!allowPermissions && view.kind === 'question' && view.permission) return failed('Permission prompts cannot be answered from here.')
       if (view.kind === 'question' && view.partial) {
