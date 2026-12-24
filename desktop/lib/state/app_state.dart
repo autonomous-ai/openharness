@@ -888,11 +888,19 @@ class AppNotifier extends ChangeNotifier {
   final Set<String> _deliveredNotifications = {};
   // The last question told of each agent, by machine and agent, and whether it
   // was read. It suppresses a restored question's notification, never the
-  // question itself. A dropped line takes none away, nor does an empty list of
-  // open questions: a daemon that has just restarted hasn't read them yet. A
-  // matching close or replacement gives the next one a fresh identity.
+  // question itself. A dropped line takes none away. A matching close or
+  // replacement gives the next one a fresh identity, and so does being missing
+  // from its computer's open questions, since `missingSince`, for longer than
+  // [_questionReturns].
   final _toldQuestions =
-      <(String, String), ({String requestId, bool isRead})>{};
+      <
+        (String, String),
+        ({String requestId, bool isRead, DateTime? missingSince})
+      >{};
+
+  /// A daemon that has just started lists no question until it has read its panes, seconds later; one missing for longer
+  /// was answered, and the next with its id (made of its words, or of its dialog's kind) is news.
+  static const _questionReturns = Duration(minutes: 1);
 
   /// The clock a question left out of the open list is timed by. Injected so a test can move it.
   @visibleForTesting
@@ -14483,19 +14491,66 @@ class AppNotifier extends ChangeNotifier {
     required bool isRead,
   }) {
     final key = (machineId, agentId);
-    _toldQuestions
-      ..remove(key)
-      ..[key] = (requestId: requestId, isRead: isRead);
+    final before = _toldQuestions.remove(key);
+    _toldQuestions[key] = (
+      requestId: requestId,
+      isRead: isRead,
+      missingSince: before?.requestId == requestId
+          ? before?.missingSince
+          : null,
+    );
     while (_toldQuestions.length > AgentUnread.capacity) {
       _toldQuestions.remove(_toldQuestions.keys.first);
     }
   }
 
+  /// [machineId] said which of its questions are open.
+  void _noteQuestionsOpen(String machineId, Set<String> requestIds) {
+    final now = questionClock();
+    _toldQuestions.updateAll(
+      (agent, told) => agent.$1 != machineId
+          ? told
+          : (
+              requestId: told.requestId,
+              isRead: told.isRead,
+              missingSince: requestIds.contains(told.requestId)
+                  ? null
+                  : told.missingSince ?? now,
+            ),
+    );
+  }
+
+  /// [requestId] is asked, told before or not: one back after it was missing goes on, or is forgotten and so is new.
+  void _noteQuestionBack(
+    MachineState machine,
+    String agentId,
+    String requestId,
+  ) {
+    final key = (machine.machine.machineId, agentId);
+    final told = _toldQuestions[key];
+    final missingSince = told?.missingSince;
+    if (told == null || missingSince == null || told.requestId != requestId) {
+      return;
+    }
+    if (questionClock().difference(missingSince) > _questionReturns) {
+      _toldQuestions.remove(key);
+      machine.blockedAgents.remove(agentId);
+    } else {
+      _toldQuestions[key] = (
+        requestId: requestId,
+        isRead: told.isRead,
+        missingSince: null,
+      );
+    }
+  }
+
   bool questionNotificationRead(String machineId, String agentId) {
     final question = questionFor(machineId, agentId);
+    final told = _toldQuestions[(machineId, agentId)];
     return question != null &&
-        _toldQuestions[(machineId, agentId)] ==
-            (requestId: question.requestId, isRead: true);
+        told != null &&
+        told.requestId == question.requestId &&
+        told.isRead;
   }
 
   /// Tell the daemon this harness has been looked at, so the dial drops its
@@ -23709,6 +23764,7 @@ class AppNotifier extends ChangeNotifier {
           );
           if (asked != null) {
             sentMessages.questionAsked(machineId, agentId, asked.requestId);
+            _noteQuestionBack(machine, agentId, asked.requestId);
             // The daemon re-announces an open question after a reconnect, and
             // on attaching to a turn that was already mid-dialog. Keep the
             // original clock in that case: this is the same wait continuing,
@@ -23778,10 +23834,9 @@ class AppNotifier extends ChangeNotifier {
       // Said as the app connects: every question still open there.
       case 'commander_questions_open':
         if (payload['requestIds'] case final List<dynamic> open) {
-          sentMessages.questionsOpen(
-            machineId,
-            open.whereType<String>().toSet(),
-          );
+          final requestIds = open.whereType<String>().toSet();
+          _noteQuestionsOpen(machineId, requestIds);
+          sentMessages.questionsOpen(machineId, requestIds);
         }
         return;
       case 'turn_started':
