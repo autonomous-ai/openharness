@@ -1755,19 +1755,20 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     })
   }
 
-  // Named as #6153 names a question: by its words where it has no mark, so the same cut view is the same card in a daemon
-  // started again; its words, read whole, keep it, and an answer to it is checked against it.
-  it('the cut card is named by its words, the same after a restart, and its whole words keep it', async () => {
+  // An id of its own each time it is told, never of its rows (below): a daemon started again over it tells it anew, one
+  // alert more. Its words, read whole, keep the id told, and an answer to it is checked against it.
+  it('the cut card has an id of its own, another after a restart, and its whole words keep it', async () => {
     const before = watching([CUT, CUT])
     await tick(before.w); await tick(before.w)
     const id = before.onDialog.mock.calls[0][1]
-    expect(id).toBe(questionRequestId('s1', CUT))
+    expect(id).not.toBe(questionRequestId('s1', CUT))
     const again = watching([CUT, CUT, WHOLE])
     await tick(again.w); await tick(again.w)
-    expect(again.onDialog.mock.calls[0][1]).toBe(id)
+    const told = again.onDialog.mock.calls[0][1]
+    expect(told).not.toBe(id)
     await tick(again.w)
-    expect(again.onQuestion.mock.calls[0][1]).toBe(id)
-    expect(again.w.heldRequestId('s1', WHOLE)).toBe(id)
+    expect(again.onQuestion.mock.calls[0][1]).toBe(told)
+    expect(again.w.heldRequestId('s1', WHOLE)).toBe(told)
   })
 
   // As #6153 names a dialog by the screen: one with a mark whose place is drawn may be a subagent's, as Claude Code draws a
@@ -1801,6 +1802,18 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     expect(again.onDialog.mock.calls[0][1]).not.toBe(id)
   })
 
+  it('a cut question read whole under another asking is the next one: the first closes', async () => {
+    const records = (asking: { now: string }) => ({ asking: () => asking.now, questionOpen: () => false })
+    const asking = { now: 'toolu_1' }
+    const { w, onDialog, onQuestion, onQuestionGone } = watching([CUT, CUT, WHOLE], 'claude', records(asking))
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    asking.now = 'toolu_2'
+    await tick(w)
+    expect(onQuestionGone).toHaveBeenCalledWith('s1', id)
+    expect(onQuestion.mock.calls[0][1]).not.toBe(id)
+  })
+
   // Nothing of the cut card is kept over a restart: drawn whole at the new daemon's first reads, the question is a new
   // one under its own words' id, the one ring more of any question whose id a restart changes.
   it('told cut, the daemon started again, then drawn whole: two alerts in all', async () => {
@@ -1809,7 +1822,8 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     const after = watching([WHOLE])
     await tick(after.w); await tick(after.w)
     const ids = [...before.onDialog.mock.calls, ...after.onQuestion.mock.calls].map(([, id]) => id)
-    expect(ids).toEqual([questionRequestId('s1', CUT), questionRequestId('s1', WHOLE)])
+    expect(ids).toEqual([expect.stringMatching(/^q_/), questionRequestId('s1', WHOLE)])
+    expect(ids[0]).not.toBe(ids[1])
     expect(after.onDialog).not.toHaveBeenCalled()
   })
 
@@ -2013,6 +2027,94 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     await tick(w); await tick(w)
     expect(onQuestion).toHaveBeenCalledOnce()
     expect(onDialog).not.toHaveBeenCalled()
+  })
+})
+
+// Codex 0.180.0's command approval in a pane so short that only its last row shows: each one told has an id of its own.
+describe('a cut question has an id of its own each time it is told (#6154)', () => {
+  const read = (pane: string | null) => pane === null ? null : screenFor('codex').inspect(pane).question
+  const whole = readFileSync(new URL('../engines/codex/__fixtures__/approval-command-ordinary-0.180.0-100x30.txt', import.meta.url), 'utf8')
+  const asked = read(whole) as QuestionView
+  const word = /(\S+)\s*$/.exec(asked.question)![1]!
+  /** The same approval of another command, of the same length. */
+  const another = (command: string) => whole.replaceAll(word, command.padEnd(word.length, 'x').slice(0, word.length))
+  /** The pane from its last row down: what a pane that short shows of it. */
+  const cut = (() => {
+    const lines = whole.replace(/\s+$/, '').split('\n')
+    return lines.slice(lines.findIndex((line) => stripAnsi(line).trimStart().startsWith('3.'))).join('\n') + '\n'
+  })()
+  const session = { agentId: 'a1', sessionId: 's1', engine: 'codex', active: true, tmuxPane: '%1', boundAt: 1, runtimes: [{ backend: 'tmux', paneId: '%1' }] } as unknown as RegisteredSession
+  const made: QuestionWatcher[] = []
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+  afterEach(() => { for (const w of made.splice(0)) w.stopAll() })
+
+  /** A watched session whose pane is [now]'s, the engine's records saying its asking; and a client's reply. */
+  const rig = () => {
+    const now: { pane: string | null; asking: string | null } = { pane: cut, asking: '7|' }
+    const onQuestion = vi.fn(), onDialog = vi.fn(), onQuestionGone = vi.fn(), typed: unknown[] = []
+    const w = new QuestionWatcher({ getSession: () => session, capture: async () => 'pane', hasDevice: () => true,
+      readPane: async () => ({ question: read(now.pane), dialog: null }), asking: () => now.asking, questionOpen: () => false,
+      onQuestion, onDialog, onQuestionGone })
+    made.push(w)
+    ;(w as unknown as { watch: (id: string) => boolean }).watch('s1')
+    const at = async (pane: string | null, asking: string | null, reads = 2) => {
+      now.pane = pane; now.asking = asking
+      for (let i = 0; i < reads; i++) await (w as unknown as { tick: (id: string) => Promise<void> }).tick('s1')
+    }
+    const answer = (requestId: string, label: string) => new AskQuestionController({ getSession: () => session, capture: async () => 'pane',
+      readQuestion: async () => read(now.pane), wait: async () => {}, sendText: async () => true, sendKey: async () => true,
+      questionControlFor: () => ({ apply: async (step: unknown) => { typed.push(step); now.pane = null; return true } }),
+      asking: () => now.asking, heldRequestId: (id: string, view: QuestionView) => w.heldRequestId(id, view) } as unknown as AskQuestionDeps)
+      .answer({ agentId: 'a1', requestId, answers: { [asked.question]: label } } as QuestionAnswerPayload)
+    const cuts = () => onDialog.mock.calls.filter(([, , dialog]) => dialog === 'cut').map(([, id]) => id as string)
+    return { w, at, answer, typed, onQuestion, onDialog, onQuestionGone, cuts }
+  }
+
+  it('the same cut view told twice has two ids', async () => {
+    const t = rig()
+    await t.at(cut, '7|')
+    await t.at(null, '7|', 3)
+    await t.at(cut, '7|')
+    const [first, second] = t.cuts()
+    expect(first).toMatch(/^q_/)
+    expect(second).toMatch(/^q_/)
+    expect(second).not.toBe(first)
+  })
+
+  it('the next one, cut the same, has an id of its own, and the first card\'s is stale', async () => {
+    const t = rig()
+    await t.at(cut, '7|c1'); await t.at(another('TWO'), '7|c1')
+    const two = t.onQuestion.mock.calls.at(-1)![1] as string
+    await t.at(null, '7|c2', 3); await t.at(cut, '7|c2'); await t.at(another('THREE'), '7|c2')
+    const three = t.onQuestion.mock.calls.at(-1)![1] as string
+    expect(three).not.toBe(two)
+    expect(await t.answer(two, asked.rows[0]!.label)).toMatchObject({ ok: false, error: 'STALE_QUESTION' })
+    expect(t.typed).toEqual([])
+  })
+
+  it('a cut permission, then the next read whole under another asking: the first closes, the next has its own id', async () => {
+    const t = rig()
+    await t.at(cut, '7|c1')
+    const first = t.cuts()[0]!
+    await t.at(another('TWO'), '7|c2')
+    expect(t.onQuestionGone).toHaveBeenCalledWith('s1', first)
+    expect(t.onQuestion.mock.calls.at(-1)![1]).not.toBe(first)
+  })
+
+  it('a cut permission read whole with no asking known: a new id; under the same asking: its own', async () => {
+    const unknown = rig()
+    await unknown.at(cut, null)
+    const first = unknown.cuts()[0]!
+    await unknown.at(whole, null)
+    expect(unknown.onQuestionGone).toHaveBeenCalledWith('s1', first)
+    expect(unknown.onQuestion.mock.calls.at(-1)![1]).not.toBe(first)
+
+    const same = rig()
+    await same.at(cut, '7|c1')
+    const id = same.cuts()[0]!
+    await same.at(whole, '7|c1')
+    expect(same.onQuestion.mock.calls.at(-1)![1]).toBe(id)
+    expect(same.onQuestionGone).not.toHaveBeenCalled()
   })
 })
 
