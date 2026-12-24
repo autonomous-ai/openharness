@@ -98,7 +98,8 @@ function fallbackTakes(durationMs: number, bytes: number): boolean {
 
 function dailyLimitMessage(err: VoiceQuotaExceededError): string {
   const minutes = Math.round(err.snapshot.limitSeconds / 60)
-  return `You've used today's voice limit (${minutes} minutes a day). It resets at midnight UTC.`
+  const limit = minutes > 120 ? `${minutes / 60} hours` : `${minutes} minutes`
+  return `You've used today's voice limit (${limit} a day). It resets at midnight UTC.`
 }
 
 function busy(reply: FastifyReply): void {
