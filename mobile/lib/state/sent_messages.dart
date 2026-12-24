@@ -390,12 +390,12 @@ class SentMessages extends ChangeNotifier {
     }
   }
 
-  /// It takes the lines that asked for an answer. And the person may have pressed that Enter at another computer: what
-  /// was left is looked for once.
-  void turnEnded(String machineId, String agentId) {
+  /// It takes the lines that asked for an answer, unless it is an earlier turn's read again ([replay]). And the person
+  /// may have pressed that Enter at another computer: what was left is looked for once.
+  void turnEnded(String machineId, String agentId, {bool replay = false}) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return;
-    _answered(agent, (_) => true);
+    if (!replay) _answered(agent, (_) => true);
     for (final message in agent.left) {
       message.look = _Look.next;
     }

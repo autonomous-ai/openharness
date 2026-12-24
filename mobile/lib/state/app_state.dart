@@ -12621,7 +12621,11 @@ class AppNotifier extends ChangeNotifier {
         onTurnEnded?.call(machine.machine.machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
-          sentMessages.turnEnded(machineId, agentId);
+          sentMessages.turnEnded(
+            machineId,
+            agentId,
+            replay: event['replay'] == true,
+          );
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
           _cancelTurnActivity(
