@@ -377,6 +377,9 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | permission-read-path160-2.1.357-100x30.txt | 100 × 30 | the same at 100 columns |
 | permission-create-space-edge-2.1.357-80x24.txt | 80 × 24 | a new file whose path wraps at a space right at the edge: the space isn't drawn |
 | permission-create-space-2.1.357-80x24.txt | 80 × 24 | the same with the space two letters in from the edge: the row is broken there |
+| permission-powershell-2.1.357-win-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | Windows: `PowerShell command` with no description (`Run PowerShell command`), the choice cursor `>`, its "always allow access to" folder wrapped. The home is written `D:\Space\test`, letter for letter as long as it was, so the wraps stay |
+| permission-powershell-described-2.1.357-win-{100x30,80x24,60x20}.txt | the same | the same with the model's description |
+| permission-powershell-rows-2.1.357-win-{100x30,80x24,60x20}.txt | the same | a command over six rows, and Claude Code's warning under the box (`A variable or command inside double quotes … can't be checked before it runs`) |
 | permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
 | permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
 
