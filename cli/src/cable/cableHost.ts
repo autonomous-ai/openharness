@@ -2096,7 +2096,7 @@ function serverParts(header: string | null): string {
 /** The voice service's error codes this daemon reads; any other is `unknown`, so no other text reaches the log. */
 const STT_CODES: ReadonlySet<string> = new Set([
   'AUTONOMOUS_ENV_MISMATCH', 'AUTONOMOUS_ENV_NOT_ALLOWED', 'UNAUTHORIZED',
-  'AUTH_SERVICE_UNAVAILABLE', 'STT_FAILED', 'BAD_REQUEST',
+  'AUTH_SERVICE_UNAVAILABLE', 'STT_FAILED', 'BAD_REQUEST', 'DAILY_VOICE_LIMIT_REACHED',
 ])
 /** The voice service's codes that mean this computer's sign-in no longer works for voice. */
 const SIGN_IN_STT_CODES: ReadonlySet<string> = new Set(['UNAUTHORIZED', 'AUTONOMOUS_ENV_MISMATCH', 'AUTONOMOUS_ENV_NOT_ALLOWED'])
@@ -2123,7 +2123,7 @@ async function transcriptionFailure(res: Response): Promise<{ line: DeviceLine; 
   const line = res.status === 401 || code === 'AUTONOMOUS_ENV_MISMATCH' || code === 'AUTONOMOUS_ENV_NOT_ALLOWED'
     ? new DeviceLine('sign_in')
     : res.status === 403 ? new DeviceLine('upload_refused')
-    : res.status === 429 ? new DeviceLine('quota')
+    : res.status === 429 ? new DeviceLine(code === 'DAILY_VOICE_LIMIT_REACHED' ? 'voice_limit' : 'quota')
     : res.status >= 500 ? new DeviceLine('voice_unavailable')
     : new DeviceLine('stt_http', res.status)
   return { line, code, kind, request }

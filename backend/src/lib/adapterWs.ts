@@ -625,6 +625,7 @@ async function attachAdapter(ws: WebSocket, machine: AttachedMachine, label?: st
   }
   ws.on('close', cleanup)
   ws.on('error', cleanup)
+  if (ws.readyState === WebSocket.CLOSED) cleanup() // it closed while the role was being attached
 }
 
 async function publishUserDeviceE2eePair(userId: string, machineId: string, frame: Frame): Promise<void> {
