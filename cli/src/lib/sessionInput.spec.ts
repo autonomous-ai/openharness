@@ -6015,6 +6015,10 @@ describe('a message the app gave an id', () => {
       // The sent message's own row is read as the box.
       ['scrolled away by 4 rows', 'codex', scrolledBack(idle, 4), 'hello', { told: [['in_prompt', still('Codex')]], counted: ['not_submitted'], errors: [NOT_ACCEPTED] }],
       ['scrolled away by 4 rows', 'claude', scrolledBack(engineScreen('claude', 'renamed-session-2.1.317-120.txt'), 4), '/rename my-renamed-buddy', { told: [['sent']], counted: ['ambiguous'], errors: [] }],
+      // Its rule and footer off screen, the box is read to its first blank row, a part of the message: never taken for sent.
+      ['scrolled away by 2 rows, a draft in paragraphs', 'codex', scrolledBack(engineScreen('codex', 'codex-0.178.0-draft-paragraphs-100x30.txt'), 2),
+        'From lead: the cleanup leaves workers running.\n\nSee 3f2a9c1, cli/src/workers.ts.\n\nAnswer with harness send lead.',
+        { told: [['in_prompt', still('Codex')]], counted: ['not_submitted'], errors: [NOT_ACCEPTED] }],
       // A permission on screen took the message, as before.
       ['covered by a permission', 'codex', engineScreen('codex', 'stop-approval-0.180.0-80x24.txt'), 'DO:exec_command', taken],
       ['covered by a permission', 'claude', permission, 'Run this exact command with Bash, nothing else: curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', taken],

@@ -146,6 +146,18 @@ describe('a draft in the box is still one', () => {
   it.each(['claude', 'codex'] as const)('%s: with the person\'s words before it', (engine) => {
     expect(holding(engines[engine].read(boxes[engine]('my draft fix the login bug'), 'fix the login bug'))).toEqual({ draft: true, nativeDraft: 'pending', box: 'other' })
   })
+
+  // A box read to show a part of the message (`maybe`) may hold the rest under where the reader ended it: Codex's unruled box
+  // ends at its first blank row when a numbered list follows it, and a box whose rule is off screen at its first blank row too.
+  const paragraphs = 'From lead: the cleanup leaves workers running.\n\nSee 3f2a9c1, cli/src/workers.ts.\n\nAnswer with harness send lead.'
+  const listed = 'Please do these:\n\n1. fix the login bug\n2. run the tests'
+  it.each([
+    ['codex-0.178.0-draft-paragraphs scrolled back 2 rows', scrolledBack(fixture('codex', 'codex-0.178.0-draft-paragraphs-100x30.txt'), 2), paragraphs],
+    // Its draft typed in paragraphs: Codex draws each further row two columns in.
+    ['codex-0.172.0-draft with a numbered list', fixture('codex', 'codex-0.172.0-draft-100x30.txt').replace('fix the login bug', listed.replaceAll('\n', '\n  ')), listed],
+  ])('%s: read in part, it is read as before', (_how, capture, prompt) => {
+    expect(holding(codex.read(capture, prompt))).toEqual({ draft: true, nativeDraft: 'pending', box: 'maybe' })
+  })
 })
 
 /**
