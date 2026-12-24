@@ -1385,6 +1385,21 @@ describe('attaching a session', () => {
       expect(vi.mocked(p.remote.prepare).mock.calls.map(call => call[1].end)).toEqual([undefined, undefined, undefined])
     })
 
+    // The restart's attach read it through an account's linked `sessions` folder; the hook's names its real path (#6088).
+    it('keeps it for the same file named another way (#6088)', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'core-attach-'))
+      dirs.push(dir)
+      mkdirSync(join(dir, 'default', 'sessions'), { recursive: true })
+      mkdirSync(join(dir, 'account'))
+      symlinkSync(join(dir, 'default', 'sessions'), join(dir, 'account', 'sessions'), process.platform === 'win32' ? 'junction' : 'dir')
+      writeFileSync(join(dir, 'default', 'sessions', 'rollout.jsonl'), '')
+      const p = remoteSetup()
+      vi.mocked(p.remote.install).mockReturnValueOnce(false)
+      await p.attach.attachSession(session('claude', join(dir, 'account', 'sessions', 'rollout.jsonl')))
+      await p.attach.attachSession(session('claude', join(dir, 'default', 'sessions', 'rollout.jsonl')), true)
+      expect(askedEnd(p)).toBe(20)
+    })
+
     it('remembers nothing for a tail the session already has or held, a session with no transcript, or an interpretation recovery', async () => {
       const tailed = remoteSetup(), s = session('claude', '/private/transcript')
       vi.mocked(tailed.remote.install).mockReturnValueOnce(false)
