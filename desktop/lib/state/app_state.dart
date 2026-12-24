@@ -889,9 +889,9 @@ class AppNotifier extends ChangeNotifier {
   // The last question told of each agent, by machine and agent, and whether it
   // was read. It suppresses a restored question's notification, never the
   // question itself. A dropped line takes none away. A matching close or
-  // replacement gives the next one a fresh identity, and so does being missing
-  // from its computer's open questions, since `missingSince`, for longer than
-  // [_questionReturns].
+  // replacement gives the next one a fresh identity, and so does not being said
+  // again within [_questionReturns] of `missingSince`, when its line came back
+  // or its computer's open questions left it out.
   final _toldQuestions =
       <
         (String, String),
@@ -902,7 +902,7 @@ class AppNotifier extends ChangeNotifier {
   /// was answered, and the next with its id (made of its words, or of its dialog's kind) is news.
   static const _questionReturns = Duration(minutes: 1);
 
-  /// The clock a question left out of the open list is timed by. Injected so a test can move it.
+  /// The clock [_questionReturns] is counted by. Injected so a test can move it.
   @visibleForTesting
   DateTime Function() questionClock = DateTime.now;
 
@@ -5320,6 +5320,8 @@ class AppNotifier extends ChangeNotifier {
     machine._selectedConnection =
         connectionForTest?.call(machineId) ?? _pool?[machineId];
     _rereadDevicesAfterDaemonReconnect(machineId);
+    // What is still open there is said next, but a relay that outlived this window's line says nothing.
+    _noteQuestionsOpen(machineId, const {});
     // The daemon may have restarted: read the shared tabs again now, not in 60 s.
     if (viewer == null && machine.isLocalMachine) sharedTabs.changed();
     // A viewer build keeps its own trust group (a CLI build's daemon keeps one for it): any session
@@ -14504,7 +14506,7 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  /// [machineId] said which of its questions are open.
+  /// [machineId] said which of its questions are open, or is back and has said none yet.
   void _noteQuestionsOpen(String machineId, Set<String> requestIds) {
     final now = questionClock();
     _toldQuestions.updateAll(
@@ -14532,7 +14534,9 @@ class AppNotifier extends ChangeNotifier {
     if (told == null || missingSince == null || told.requestId != requestId) {
       return;
     }
-    if (questionClock().difference(missingSince) > _questionReturns) {
+    final missing = questionClock().difference(missingSince);
+    // A clock set back meanwhile says nothing: in doubt it is new.
+    if (missing.isNegative || missing > _questionReturns) {
       _toldQuestions.remove(key);
       machine.blockedAgents.remove(agentId);
     } else {
