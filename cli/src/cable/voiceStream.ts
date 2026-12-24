@@ -47,7 +47,7 @@ type StreamEnd = 'done' | 'batch' | 'again' | 'error'
  * error, or no whole `done` came within 2.5 s of the end), the words it confirmed stay, and only the audio after the
  * last of them goes to a fresh VoiceSegments, today's path, with the chunks still to come. So does a quiet recording a
  * whole `done` had no words for, all of it: today's path raises it, and the stream sent it as it came. A day's quota
- * spent ends the turn in today's words instead: today's path would be refused the same way.
+ * spent ends the turn in the daily limit's words instead: today's path would be refused the same way.
  */
 export class VoiceStream implements VoiceRecording {
   private readonly rate: number
@@ -275,9 +275,9 @@ export class VoiceStream implements VoiceRecording {
     }
     if (frame.type === 'error') {
       const code = typeof frame.code === 'string' && STREAM_CODES.has(frame.code) ? frame.code : 'unknown'
-      // A spent day only: today's path would be refused the same way, so the turn ends in today's words for it. A quota
-      // the backend could not read is the batch route's to read again.
-      if (code === 'DAILY_VOICE_LIMIT_REACHED') return this.refuse(new DeviceLine('quota'), code)
+      // A spent day only: today's path would be refused the same way, so the turn ends in the daily limit's words.
+      // A quota the backend could not read is the batch route's to read again.
+      if (code === 'DAILY_VOICE_LIMIT_REACHED') return this.refuse(new DeviceLine('voice_limit'), code)
       return this.takeOver(code)
     }
   }
