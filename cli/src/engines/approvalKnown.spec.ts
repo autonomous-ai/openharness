@@ -537,25 +537,30 @@ describe('under a command\'s box Claude Code speaks, never the model', () => {
   it.each<[string, string[]]>([
     ['its reason', [' This command requires approval']],
     ['its clock for a session no one attends, wrapped', clock],
+    ['why it asks, a variable in the command', [" A variable in this command can't be checked before it runs"]],
+    ['why it asks, wrapped', [' This command changes folder, so what it may create, change or delete can\'t be checked before it', ' runs']],
+    ['why it asks, behind its gutter and wrapped', [' \u2502 A variable or command inside double quotes in this command can\'t be checked', ' \u2502 before it runs']],
   ])('Claude Code: %s keeps the yes', (_, under) => {
     expect(asked(under)).toMatchObject({ command: 'touch REAL', whole: true })
   })
   it.each<[string, string[]]>([
     ['a row that only begins like its clock', [' \u26a0 Claude Code will automatically block this request in 1:58']],
     ['its clock with more words after it', [...clock.slice(0, 1), ' up an unattended session, and then some']],
-    ['a warning', [" A variable in this command can't be checked before it runs"]],
+    ['a warning', [' \u2502 Dangerous rm operation on possibly-empty variable path: "$X"/*']],
+    ['a reason that only begins like one', [" A variable in this command can't be checked"]],
+    ['a reason it doesn\'t have', [" A thing in this command can't be checked before it runs"]],
     ['a row it doesn\'t draw', [' Something else to know']],
   ])('Claude Code: %s takes the yes to the computer', (_, under) => {
     expect(onlyNo(asked(under))).toBe(true)
   })
-  it.each([
-    ['claude', 'permission-rows-2.1.357-80x24.txt'],
-    ['claude', 'autoblock-2.1.351-80x24.txt'],
-    ['claude', 'permission-powershell-rows-2.1.357-win-80x24.txt'],
-  ] as Array<[Engine, string]>)('%s: %s, a warning under its box, gives its yes on the computer only', (engine, name) => {
-    expect(onlyNo(read(engine, own(engine, name)))).toBe(true)
+  it.each(['autoblock-2.1.351-80x24.txt', 'autoblock-2.1.347-100x30.txt'])('Claude Code: %s, a warning under its box, gives its yes on the computer only', (name) => {
+    expect(onlyNo(read('claude', own('claude', name)))).toBe(true)
   })
-  it.each(['permission-powershell-2.1.357-win-80x24.txt', 'permission-powershell-described-2.1.357-win-60x20.txt'])('Claude Code: %s keeps its yes', (name) => {
+  it.each(['permission-powershell-2.1.357-win-80x24.txt', 'permission-powershell-described-2.1.357-win-60x20.txt',
+    'permission-rows-2.1.357-80x24.txt', 'permission-rows-2.1.357-100x30.txt', 'permission-powershell-rows-2.1.357-win-80x24.txt',
+    'permission-powershell-rows-2.1.357-win-60x20.txt', 'permission-powershell-rows-2.1.357-win-100x30.txt',
+    'permission-reason-variable-2.1.357-100x30.txt', 'permission-reason-braces-2.1.357-100x30.txt', 'permission-reason-quoted-2.1.357-100x30.txt',
+  ])('Claude Code: %s keeps its yes', (name) => {
     const view = read('claude', own('claude', name))
     expect(view?.whole).toBe(true)
     expect(view?.rows.every((row) => !row.onComputer)).toBe(true)

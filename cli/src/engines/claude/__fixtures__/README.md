@@ -380,6 +380,9 @@ in no string of its own, so its words come from the issue's pane and are pinned 
 | permission-powershell-2.1.357-win-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | Windows: `PowerShell command` with no description (`Run PowerShell command`), the choice cursor `>`, its "always allow access to" folder wrapped. The home is written `D:\Space\test`, letter for letter as long as it was, so the wraps stay |
 | permission-powershell-described-2.1.357-win-{100x30,80x24,60x20}.txt | the same | the same with the model's description |
 | permission-powershell-rows-2.1.357-win-{100x30,80x24,60x20}.txt | the same | a command over six rows, and Claude Code's warning under the box (`A variable or command inside double quotes … can't be checked before it runs`) |
+| permission-reason-variable-2.1.357-100x30.txt | 100 × 30 | `git commit -m "$MSG"`: under the box, why it asks (`A variable in this command can't be checked before it runs`); three rows, no "don't ask again" |
+| permission-reason-braces-2.1.357-100x30.txt | 100 × 30 | `echo "${HOME}"`: `A variable in braces in this command can't be checked before it runs` |
+| permission-reason-quoted-2.1.357-100x30.txt | 100 × 30 | `echo "$(date)"`: `Quoted text in this command can't be checked before it runs` |
 | permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
 | permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
 

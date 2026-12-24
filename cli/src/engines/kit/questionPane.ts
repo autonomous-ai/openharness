@@ -498,16 +498,52 @@ function claudeCommand(lines: string[], start: number, raw: string[], engine?: P
   const header = heading || 'Bash command'
   const command = rules.length === 2 ? claudeBox(raw.slice(rules[0] + 1, rules[1])) : null
   if (command === null || !isCommand || !asks) return { header, command: command ?? '\u2026', whole: false }
-  // Under its box Claude Code speaks, never the model: its ordinary rows, wrapped as they may be, or a warning (`A
-  // variable … can't be checked before it runs`) or a row the reader doesn't know, whose yes is the computer's.
+  // Under its box Claude Code speaks, never the model: its ordinary rows, wrapped as they may be, behind its gutter or
+  // not, keep the yes; a warning (`Dangerous rm operation …`) or a row the reader doesn't know gives it on the computer.
   const said = engine === 'claude' ? range(rules[1] + 1, start).filter((i) => lines[i].trim()).slice(0, -1) : []
-  const plain = said.map((i) => lines[i].trim()).join(' ').replace(CLAUDE_ORDINARY_RE, '').trim() === ''
+  const plain = said.map((i) => lines[i].trim().replace(/^\u2502 /, '')).join(' ').replace(CLAUDE_ORDINARY_RE, '').trim() === ''
   return { header, command, whole: !command.endsWith('\u2026') && plain }
 }
 
-/** The rows Claude Code draws under a command's box with nothing to warn of (2.1.357's binary): its reason, and the
- *  clock of a request it will block for a session no one attends. */
-const CLAUDE_ORDINARY_RE = /This command requires approval|\u26a0 Claude Code will automatically block this request in \d+(?::\d\d){1,2}, to avoid holding up an unattended session/g
+/** Why Claude Code asks, under a command's box (2.1.357's binary, the last three as its captures draw them): what in
+ *  the command it can't check. They name nothing the card doesn't show, the command being whole on it. */
+const CLAUDE_REASONS = [
+  'This command requires approval',
+  "A bracket word or a ( ) list in this command can't be checked before it runs",
+  "A file named by a variable or nested command can't be checked before it runs",
+  "A group of commands in parentheses or braces can't be checked before it runs",
+  "A path in this command can't be checked before it runs",
+  "A quote after an opening brace in this command can't be checked before it runs",
+  "A shell keyword or opening brace in this command can't be checked before it runs",
+  "A variable or command inside double quotes in this command can't be checked before it runs",
+  "A variable set in front of a declaration inside a branch or loop can't be checked before it runs",
+  "A variable set in this command can't be checked before it runs",
+  "A $ followed by non-ASCII text in this command can't be checked before it runs",
+  "A backslash before a space or line break in this command can't be checked before it runs",
+  "A nested command in this command can't be checked before it runs",
+  "A .NET method or property in this command can't be checked before it runs",
+  "The parts of this pipe can't be checked one by one, so the command needs approval",
+  "Code in parentheses in this command can't be checked before it runs",
+  "A variable or loop in this command can't be checked before it runs",
+  "Quoted text in square brackets in this command may run as code that can't be checked before it runs",
+  "Text in or next to a brace pattern in this command can't be checked before it runs",
+  "This command changes folder, so the files it uses can't be checked before it runs",
+  "This command changes folder, so what it may create, change or delete can't be checked before it runs",
+  "This command changes folder, so where it saves its output can't be checked before it runs",
+  "Words after a redirect in this command can't be checked before it runs",
+  "The variables set in front of declarations in this command can't be checked before it runs",
+  "Text after an = sign in this command's options can't be checked before it runs",
+  "Text after a # in a for or select list in this command can't be checked before it runs",
+  "Text after a # inside [ ] or [[ ]] in this command can't be checked before it runs",
+  "Text right after an = inside [[ ]] in this command can't be checked before it runs",
+  "A variable in this command can't be checked before it runs",
+  "A variable in braces in this command can't be checked before it runs",
+  "Quoted text in this command can't be checked before it runs",
+]
+/** The rows Claude Code draws under a command's box with nothing to warn of: a reason, whole, and the clock of a request
+ *  it will block for a session no one attends. */
+const CLAUDE_ORDINARY_RE = new RegExp([...CLAUDE_REASONS.map((reason) => reason.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')),
+  '\u26a0 Claude Code will automatically block this request in \\d+(?::\\d\\d){1,2}, to avoid holding up an unattended session'].join('|'), 'g')
 
 // Codex asks `Would you like to run the following command?`, then its environment and the reason (the reason's own rows
 // following it), each after a blank row, then `$ <command>` to its rows, indented two; a command taller than the pane is
