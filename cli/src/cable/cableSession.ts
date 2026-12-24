@@ -989,6 +989,9 @@ export class CableSession {
   /** The requests a ringing frame was written whole for, waiting for the dial's next frame to say it was heard (#6157):
    *  a hello or a closed link in between says the dial lost it (a reboot, a pulled cable), and it is not kept. */
   private ringsHeard: string[] = []
+  /** The Needs you row ids (questionRowId) of the requests dial-rang.json kept as told on this dial: each is told to
+   *  NeedsDial as rung at the next frame, so it rings no more (#6157). Emptied at each greeting and when the link closes. */
+  private rangRows = new Set<string>()
   /** This session has spoken with a real dial at least once. Never reset: a port that has been a dial
    *  can go quiet (a hung firmware, a reboot) without ever becoming somebody else's. */
   private everGreeted = false
@@ -1735,6 +1738,7 @@ export class CableSession {
     this.greetedMac = null
     this.greetedFw = null
     this.ringsHeard = []
+    this.rangRows.clear()
     this.appFocusGeneration += 1
     // The generation above ends a follow in flight before its focus, and nothing else would clear its mark: kept, the next
     // attach would read a follow still in flight and land nothing, leaving the dial on "Choose a pane" (syncAgentsNow).
@@ -2079,6 +2083,10 @@ export class CableSession {
           this.greeting = true
           this.greetWaits = true
           this.questionInbox.forget()
+          this.rangRows.clear()
+          let told = 0
+          for (const { agentId, id } of this.questionInbox.open()) if (this.toldBefore(agentId, id)) told++
+          if (told > 0) this.log(`cable: told before the restart · ${told}`)
           this.needsDial.greeted(performance.now())
           // Before the push, which leaves the frame in line ahead of the lists.
           await this.replayGlass()
@@ -4259,7 +4267,11 @@ export class CableSession {
     // The greeting's own push is a kind of its own: joined to a send that waits out the greeting, its rows would go unsaid.
     await this.listQueued(greets ? 'greeting needs' : 'needs', always, async (forced) => {
       if (!this.wantsNeeds || (this.greeting && !greets)) return
-      const frame = this.needsDial.frame(this.host.needRows!(), (id) => this.whoIs(id), performance.now(), Date.now(), forced,
+      const rows = this.host.needRows!()
+      if (this.rangRows.size > 0) {
+        for (const row of rows) if (row.newAt !== undefined && this.rangRows.delete(row.id)) this.needsDial.rang(row.id, row.newAt)
+      }
+      const frame = this.needsDial.frame(rows, (id) => this.whoIs(id), performance.now(), Date.now(), forced,
         this.picks, this.ages, this.rows20)
       if (!frame) return
       this.needsList = this.needsList % 999 + 1
@@ -4320,6 +4332,15 @@ export class CableSession {
     } else if ((this.questionTier || (this.seqOn && !inbox.held(agentId, id))) && inbox.refile(agentId, id)) {
       await send(this.questionTier ? { tier: 'list' } : {})
     }
+  }
+
+  /** Whether that open question rang on this dial before the devices restarted: if so it is told, so giveQuestion gives it
+   *  back with no ring, and its Needs you row is told as rung. */
+  private toldBefore(agentId: string, id: string): boolean {
+    if (this.greetedMac === null || !this.host.rang?.knows(this.greetedMac, id)) return false
+    this.questionInbox.rang(agentId, id)
+    this.rangRows.add(questionRowId(id))
+    return true
   }
 
   /** A ringing frame for request [id] was written whole: kept once the dial answers after it (heard). */
@@ -5060,6 +5081,8 @@ export class CableSession {
     // Nobody could close it: it would stay on the dial for good.
     if (!agentId || !id) return
     this.questionInbox.set(agentId, id, dialForm(agentId, id, questions, this.questionLong))
+    // During a greeting too: the core asks its open questions again while the dial greets, after its marking ran.
+    if (this.greetedMac !== null) this.toldBefore(agentId, id)
     this.liveTurns.set(agentId, 'question')
     // The dial beeps at each ask, and the devices and the core ask again what a dial should hold as it arrives or they
     // reconnect: it goes by giveQuestion's rule, rung once and never again after the dial was told it, and during a

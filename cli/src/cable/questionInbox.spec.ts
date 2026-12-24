@@ -442,8 +442,9 @@ describe('a question that rang before the restart (#6157)', () => {
     expect(inbox.told('h1', 'req-1')).toBe(false)
     inbox.rang('h1', 'req-1')
     expect(inbox.told('h1', 'req-1')).toBe(true)
-    expect(inbox.ask('h1', 'req-1')).toBe(false)
+    // giveQuestion's rule: told, it is refiled, and so never asked.
     expect(inbox.refile('h1', 'req-1')).toBe(true)
+    expect(inbox.ask('h1', 'req-1')).toBe(false)
   })
 
   it('changes nothing once it was asked', () => {
