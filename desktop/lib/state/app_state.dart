@@ -886,10 +886,13 @@ class AppNotifier extends ChangeNotifier {
   // Delivery deduplication only. The daemon owns notification eligibility for
   // both desktop and device; a raw turn_ended is not a completed result.
   final Set<String> _deliveredNotifications = {};
-  // Read receipts suppress a restored question's notification, never the
-  // question itself. A matching close or replacement gives the next one a
-  // fresh identity; reconnecting the same question keeps it read.
-  final Map<String, String> _readQuestionNotifications = {};
+  // The last question told of each agent, by machine and agent, and whether it
+  // was read. It suppresses a restored question's notification, never the
+  // question itself. A dropped line takes none away, nor does an empty list of
+  // open questions: a daemon that has just restarted hasn't read them yet. A
+  // matching close or replacement gives the next one a fresh identity.
+  final _toldQuestions =
+      <(String, String), ({String requestId, bool isRead})>{};
 
   AppConfig config;
   late ApiClient api;
@@ -7713,6 +7716,7 @@ class AppNotifier extends ChangeNotifier {
   /// In particular, multiple emptied tabs must not prevent the next restore.
   void _clearAccountWorkspace({bool notices = true}) {
     if (notices) _clearDeviceNoticeState();
+    _toldQuestions.clear();
     experimentalFeatures.bind(null);
     agentMessages.reset();
     sharedTabs.reset();
@@ -10060,6 +10064,9 @@ class AppNotifier extends ChangeNotifier {
       }
     }
     machineStates.removeWhere((id, _) => !visible.contains(id));
+    if (!machinesAreStale) {
+      _toldQuestions.removeWhere((agent, _) => !visible.contains(agent.$1));
+    }
     // A retired id the fresh list no longer carries has been re-keyed or removed — its 4403 verdict
     // is over with it. One the list STILL carries keeps the verdict: on the loopback the daemon is
     // the authority for which id it serves, and re-dialing on every 15s refresh would be a 4403
@@ -14461,21 +14468,30 @@ class AppNotifier extends ChangeNotifier {
   bool _readQuestion(String machineId, String agentId) {
     final question = questionFor(machineId, agentId);
     if (question == null) return false;
-    final key = AgentUnread.keyFor(machineId, agentId);
-    _readQuestionNotifications
-      ..remove(key)
-      ..[key] = question.requestId;
-    while (_readQuestionNotifications.length > AgentUnread.capacity) {
-      _readQuestionNotifications.remove(_readQuestionNotifications.keys.first);
-    }
+    _noteQuestionTold(machineId, agentId, question.requestId, isRead: true);
     return true;
+  }
+
+  void _noteQuestionTold(
+    String machineId,
+    String agentId,
+    String requestId, {
+    required bool isRead,
+  }) {
+    final key = (machineId, agentId);
+    _toldQuestions
+      ..remove(key)
+      ..[key] = (requestId: requestId, isRead: isRead);
+    while (_toldQuestions.length > AgentUnread.capacity) {
+      _toldQuestions.remove(_toldQuestions.keys.first);
+    }
   }
 
   bool questionNotificationRead(String machineId, String agentId) {
     final question = questionFor(machineId, agentId);
     return question != null &&
-        _readQuestionNotifications[AgentUnread.keyFor(machineId, agentId)] ==
-            question.requestId;
+        _toldQuestions[(machineId, agentId)] ==
+            (requestId: question.requestId, isRead: true);
   }
 
   /// Tell the daemon this harness has been looked at, so the dial drops its
@@ -16986,6 +17002,7 @@ class AppNotifier extends ChangeNotifier {
         _stopAgentSyncTimer(machineId);
         _usageMachineGone(machineId, removed: true);
         machineStates.remove(machineId);
+        _toldQuestions.removeWhere((agent, _) => agent.$1 == machineId);
         machines.removeWhere((machine) => machine.machineId == machineId);
         _confirmedMachineEdits[machineId] = (++_machineEditRevision, null);
         if (selectedMachineId == machineId) selectedMachineId = null;
@@ -23645,9 +23662,7 @@ class AppNotifier extends ChangeNotifier {
         final goneId = _eventAgentId(machine, event, payload);
         if (goneId != null) {
           agentUnread.forget(machineId, goneId);
-          _readQuestionNotifications.remove(
-            AgentUnread.keyFor(machineId, goneId),
-          );
+          _toldQuestions.remove((machineId, goneId));
         }
         final agentId = _eventAgentId(machine, event, payload);
         final successor = payload['successor'];
@@ -23703,9 +23718,17 @@ class AppNotifier extends ChangeNotifier {
             // reconnect and when attaching to a turn that was already mid-dialog, and a window
             // that beeped at those would sound an alarm every time the network hiccuped.
             if (!repeat && !questionNotificationRead(machineId, agentId)) {
-              _readQuestionNotifications.remove(
-                AgentUnread.keyFor(machineId, agentId),
-              );
+              final isTold =
+                  _toldQuestions[(machineId, agentId)]?.requestId ==
+                  asked.requestId;
+              if (!isTold) {
+                _noteQuestionTold(
+                  machineId,
+                  agentId,
+                  asked.requestId,
+                  isRead: false,
+                );
+              }
               final stop = machine._accountStops[agentId];
               if (stop != null &&
                   stop.isOpen &&
@@ -23713,9 +23736,10 @@ class AppNotifier extends ChangeNotifier {
                 // That limit has alerted already.
                 stop.questionId = asked.requestId;
                 if (stop.isRead) _readQuestion(machineId, agentId);
-              } else if (stop == null ||
-                  stop.isPast ||
-                  stop.questionId != asked.requestId) {
+              } else if (!isTold &&
+                  (stop == null ||
+                      stop.isPast ||
+                      stop.questionId != asked.requestId)) {
                 // The menu of a limit that refused one more turn is no news: its id
                 // is made of its words, so it is the one before.
                 _raiseAlert(machine, agentId, AlertKind.needsYou);
@@ -23732,12 +23756,13 @@ class AppNotifier extends ChangeNotifier {
         final requestId = payload['requestId'];
         if (agentId != null) {
           sentMessages.questionClosed(machineId, agentId, requestId);
+          // Told before the line dropped, it can close before it is said again.
+          if (_toldQuestions[(machineId, agentId)]?.requestId == requestId) {
+            _toldQuestions.remove((machineId, agentId));
+          }
           final open = machine.blockedAgents[agentId];
           if (open != null && open.requestId == requestId) {
             machine.blockedAgents.remove(agentId);
-            _readQuestionNotifications.remove(
-              AgentUnread.keyFor(machineId, agentId),
-            );
             // An old question close cannot erase a newer completed result.
             if (agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou &&
                 unreadAccountStop(machineId, agentId) == null) {
