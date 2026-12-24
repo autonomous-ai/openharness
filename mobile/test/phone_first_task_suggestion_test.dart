@@ -14,6 +14,7 @@ import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_mic_face.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
+import 'package:harness_mobile/widgets/terminal_panel.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -398,10 +399,12 @@ void main() {
     testWidgets('Send sends the box as it was last changed', (tester) async {
       typeStarter();
       await open(tester, line: OnboardingCopy.micSendIt);
-      // Changed on the keyboard since the suggestion was drawn.
+      session.outputTicks.value++;
       session.terminal.write(
         '\x1b[2;1H\x1b[2K       ┃  make a clock\x1b[2;23H',
       );
+      await settleSend(tester);
+      expect(find.text('make a clock'), findsOneWidget);
       await tester.tap(sendButton);
       await settleSend(tester);
       expect(messages(), ['make a clock']);
@@ -769,9 +772,68 @@ void main() {
       await settleSend(tester);
       // Claude Code echoes the idea, and it is changed on the keyboard.
       drawPrompt('Explain this repo');
+      await settleSend(tester);
       await tester.tap(sendButton);
       await settleSend(tester);
       expect(messages(), ['Explain this repo']);
+      await leave(tester);
+    });
+
+    testWidgets('the offer reads what the prompt holds as it changes, whoever '
+        'types, and Send sends that', (tester) async {
+      drawPrompt();
+      await open(
+        tester,
+        line: OnboardingCopy.micSayWhat,
+        agent: 'c',
+        page: 'c',
+      );
+      await settleSend(tester);
+      drawPrompt(ideas.first);
+      await settleSend(tester);
+      final offer = find.byType(FirstSessionSuggestion);
+      final page = tester.widget(find.byType(TerminalPanel));
+
+      // Someone at the computer: only the terminal's text changes.
+      drawPrompt('Fix the footer');
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+      expect(find.text(ideas.first), findsNothing);
+      expect(
+        tester.widget(find.byType(TerminalPanel)),
+        same(page),
+        reason: "only the offer's row is drawn again",
+      );
+
+      // Output that leaves the prompt as it is.
+      final drawn = tester.widget(offer);
+      for (final tip in ['one', 'two']) {
+        claude.outputTicks.value++;
+        claude.terminal.write('\x1b7\x1b[8;1H\x1b[2K$tip\x1b8');
+        await settleSend(tester);
+      }
+      expect(tester.widget(offer), same(drawn));
+
+      // The screen cleared, its prompt still on the way: what is offered stands.
+      claude.outputTicks.value++;
+      claude.terminal.write('\x1b[H\x1b[2J');
+      await settleSend(tester);
+      expect(find.text('Fix the footer'), findsOneWidget);
+
+      drawPrompt();
+      await settleSend(tester);
+      expect(find.text(ideas.first), findsOneWidget);
+
+      drawPrompt('Fix the footer');
+      await settleSend(tester);
+      // Changed since the last frame: what goes is what the offer shows.
+      drawPrompt('Fix the footer and');
+      await tester.tap(sendButton);
+      for (var i = 0; i < 4; i++) {
+        await settleSend(tester);
+      }
+      expect(messages(), ['Fix the footer']);
+      await tester.pump(const Duration(seconds: 1));
       await leave(tester);
     });
 
@@ -905,7 +967,6 @@ void main() {
 
       claude.terminal.textInput(' now');
       drawPrompt('${ideas.first} now');
-      claude.notifyListeners();
       await settleSend(tester);
       expect(find.text('${ideas.first} now'), findsOneWidget);
       await tester.tap(sendButton);
