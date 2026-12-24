@@ -17474,3 +17474,36 @@ describe("a Pro's ask", () => {
     expect(lines.filter((line) => line.startsWith('cable: ask'))).toEqual([])
   })
 })
+
+// The dial is known only by its hello.mac, so before it greets nothing says whether it was told a question: one sent then
+// rang with no capabilities known, and the greeting's walk rang it again (#6157).
+describe('a question before the dial greets (#6157)', () => {
+  const ROUND = { t: 'hello', product: 'harness', mac: 'e2:e0:00:00:00:0a', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  const QUESTIONS = [{ key: 'k', q: 'Run printf hi?', options: ['Yes', 'No'] }]
+  const questions = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'question')
+
+  it("a question that comes before the link's first greeting sends no frame, and the greeting rings it once", async () => {
+    const lines: string[] = []
+    const { session, port } = await connect(makeHost({ log: (line) => { lines.push(line) } }))
+    try {
+      await session.question('h1', 'req-1', QUESTIONS)
+      expect(questions(port)).toEqual([])
+      expect(lines).toContain('cable: question · held for the greeting')
+      port.say(ROUND)
+      await vi.waitFor(() => expect(questions(port)).toHaveLength(1))
+      // The walk is the greeting's last give: one frame by then is one in all.
+      expect(questions(port)[0]).toEqual(expect.objectContaining({ id: 'req-1' }))
+      expect(questions(port)[0]).not.toHaveProperty('tier')
+      expect(port.types().indexOf('welcome')).toBeLessThan(port.types().indexOf('question'))
+    } finally { await session.stop() }
+  })
+
+  it('a drawer replaced before the greeting gives no question', async () => {
+    const { session, port } = await connect()
+    try {
+      await session.question('h1', 'req-1', QUESTIONS)
+      await session.replaceNotifications()
+      expect(questions(port)).toEqual([])
+    } finally { await session.stop() }
+  })
+})
