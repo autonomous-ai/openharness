@@ -32,6 +32,8 @@ import { useSharedSsoProfileStore } from './lib/ssoAuth.js'
 import { useSharedRateCounter } from './lib/rateLimit.js'
 import { createRouteRateLimit } from './middlewares/routeRateLimit.js'
 import { redisWindowCounter } from './lib/redisRateCounter.js'
+import { useSharedVoiceSlots } from './lib/voiceSlots.js'
+import { redisVoiceSlots } from './lib/redisVoiceSlots.js'
 import { selfProfileFromEnv } from './lib/selfProfile.js'
 import { registerReplyJsonTiming, startCpuStats } from './lib/cpuStats.js'
 import { startRelayUsageFlush } from './lib/productUsage.js'
@@ -192,6 +194,8 @@ async function start(): Promise<void> {
   useSharedSsoProfileStore(redisSsoProfileStore)
   // Rate limits count across every process and pod (lib/rateLimit.ts), not once per process.
   useSharedRateCounter(redisWindowCounter(pub))
+  // So do an account's voice streams and uploads running at once (lib/voiceSlots.ts).
+  useSharedVoiceSlots(redisVoiceSlots(pub))
   // Each pod's socket counts once a minute: open, connects by client, short-lived, refused (WebSocket roadmap Phase 0).
   startWsCounterLog()
 
