@@ -731,13 +731,16 @@ class _AgentPreview extends StatelessWidget {
     // Another account's agents are told working or idle only.
     final told = working || !machine.belongsToOtherAccount ? status : null;
     final failed = waiting == null && told == HarnessActivity.failed;
+    final quiet =
+        waiting == null &&
+        (told == HarnessActivity.paused || told == HarnessActivity.unknown);
     final state =
         unavailable ??
         (waiting != null
             ? 'Needs you'
             // Its first part, as a List row has it: `Finished`.
             : (told ?? HarnessActivity.idle).label.split(' · ').first);
-    final color = offline
+    final color = offline || quiet
         ? muted.color!
         : desktop
         ? waiting != null
