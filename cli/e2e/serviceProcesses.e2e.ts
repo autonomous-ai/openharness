@@ -258,7 +258,8 @@ describe('the edge host: several services in one process of their own', () => {
     const d = await fresh({ HARNESSD_TEST_HOLD_CONNECT: `engineProbe:${hold}` })
     const client = await LocalClient.connect(d)
     const connected = () => d.log().split('[services] engineProbe connected').length - 1
-    await until('the engine probe to connect to the core', () => connected() >= 1 || null, 30_000, 200)
+    // The others too: one killed before it ever connected would never be seen to connect again.
+    await until('the engine probe and every edge service to connect to the core', () => (connected() >= 1 && edgeConnections(d) >= 1) || null, 30_000, 200)
     const probe = () => client.request('engines_probe', { engines: ['claude', 'codex'] }, 60_000)
     const installed = (answer: Record<string, any>) => {
       expect(answer.error, JSON.stringify(answer)).toBeUndefined()
