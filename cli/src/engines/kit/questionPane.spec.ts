@@ -180,7 +180,7 @@ it('changes no recorded question of any engine but the approval under Codex\'s h
   expect(changed.map(({ id }) => id)).toEqual(['engines/codex/__fixtures__/approval-live-bullet-hollow-0.175.0-178x39.txt'])
 })
 
-/** Claude Code 2.1.357's question dialogs, real captures (engines/claude/__fixtures__/README.md). */
+/** Claude Code's question dialogs since 2.1.339, real captures (engines/claude/__fixtures__/README.md). */
 const ask = (name: string) => readFileSync(new URL(`../claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
 const barOf = (capture: string) => {
   const rows = capture.split('\n')
@@ -199,6 +199,8 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
     ['ask-many-2.1.357-43x24', [], 0],
     ['ask-many-on-submit-2.1.357-43x24', [], 0],
     ['ask-first-2.1.357-80x24', [false, false], 1],
+    ['ask-first-2.1.339-80x24', [false, false], 1],
+    ['ask-first-2.1.339-43x24', [false, false], 1],
     ['ask-second-2.1.357-80x24', [true, false], 2],
     ['ask-second-light-2.1.357-80x24', [true, false], 2],
     ['ask-second-2.1.357-60x24', [true, false], 2],
@@ -214,6 +216,8 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
     ['ask-submit-2.1.357-60x24', [true, true], 'submit'],
     ['ask-submit-2.1.357-43x24', [true, true], 'submit'],
     ['ask-four-submit-2.1.357-43x24', [true, true, true, true], 'submit'],
+    ['ask-submit-2.1.339-80x24', [true, true], 'submit'],
+    ['ask-submit-2.1.339-43x24', [true, true], 'submit'],
   ] as const)('reads %s', (name, answered, open) => {
     expect(barOf(ask(name))).toEqual({ answered, open })
   })
@@ -274,18 +278,26 @@ describe('the `Ask` line over a Claude Code question (#6158)', () => {
 
 describe('Claude Code\'s Submit tab under its `Ask` line (#6158)', () => {
   it.each(['ask-submit-2.1.357-80x24', 'ask-submit-light-2.1.357-80x24', 'ask-submit-2.1.357-60x24', 'ask-submit-2.1.357-43x24',
-    'ask-four-submit-2.1.357-43x24'])('reads %s as the review', (name) => {
+    'ask-four-submit-2.1.357-43x24', 'ask-submit-2.1.339-80x24', 'ask-submit-2.1.339-43x24'])('reads %s as the review', (name) => {
     expect(read(ask(name))).toEqual({ kind: 'review', submitRow: '1' })
   })
 
   const named = (name: string) => ask(name).replaceAll('Tea', 'Submit answers').replaceAll('Coffee', 'Cancel')
   const submit = ask('ask-submit-2.1.357-80x24')
+  // The second of four, its header Submit: the last tab of the bar's first row, over a row whose header its spaces hide.
+  const wrapped = ask('ask-four-second-2.1.357-43x24').replace('Side dishes', 'Submit').replace('Garden seats', 'Garden    seats')
+
+  it('says nothing for a wrapped bar with a row it can\'t split', () => {
+    expect(barOf(ask('ask-four-second-2.1.357-43x24').replace('Side dishes', 'Submit'))).toEqual({ answered: [true, false, false, false], open: 2 })
+    expect(barOf(wrapped)).toBeNull()
+  })
 
   // By the open Submit tab and its row together: a model may give an option either name.
   it.each([
     ['one question with an option `Submit answers`', named('ask-one-2.1.357-80x24')],
     ['one of several with an option `Submit answers`', named('ask-first-2.1.357-80x24')],
     ['a question whose tab is named Submit', named('ask-first-2.1.357-80x24').replace('Drink', 'Submit')],
+    ['the same in a wrapped bar with a row that can\'t be split', wrapped.replaceAll('Bread', 'Submit answers')],
     ['a question under a message quoting the Submit tab', `${submit}\n${named('ask-one-2.1.357-80x24')}`],
     ['the Submit tab\'s words with another tab open', submit.replace('\u001b[1;7m Submit ', ' Submit ').replace(' With ✔ ', '\u001b[7m With ✔ \u001b[0m')],
     ['the Submit tab without its row', submit.replace('Submit answers', 'Send them')],
@@ -293,5 +305,80 @@ describe('Claude Code\'s Submit tab under its `Ask` line (#6158)', () => {
     ['the same at 43 columns', ask('ask-many-on-submit-2.1.357-43x24')],
   ])('reads %s as a question', (_, capture) => {
     expect(read(capture)?.kind).toBe('question')
+  })
+})
+
+// Before the `Ask` line, 2.1.327 dropped `Ready to submit your answers?` from the last step: a form answered from a device was
+// told as sent and stood there. The step is told by how it is drawn, its last text its two rows (#6158).
+describe('Claude Code\'s Submit tab under its older bar (#6158)', () => {
+  const review = { kind: 'review', submitRow: '1' }
+  const submit = ask('ask-submit-2.1.327-80x24')
+  const OPEN = '\u001b[38;5;16m\u001b[48;5;153m ✔ Submit \u001b[38;5;246m\u001b[49m'
+  const TITLE = '\u001b[1m\u001b[38;5;231mReview your answers'
+  const rule = '─'.repeat(80)
+  const box = `\u001b[0m\n${rule}\n❯ \n${rule}\n  ? for shortcuts`
+  const plain = submit.replace(/\u001b\[[0-9;]*m/g, '')
+  const swap = (from: string, to: string) => {
+    expect(submit).toContain(from)
+    return submit.replace(from, to)
+  }
+
+  it.each(['ask-submit-2.1.326-80x24', 'ask-submit-2.1.327-80x24', 'ask-submit-2.1.337-80x24', 'ask-submit-2.1.337-60x24',
+    'ask-submit-2.1.337-43x24', 'ask-many-submit-2.1.337-80x24', 'ask-many-submit-2.1.337-60x24', 'ask-many-submit-2.1.337-43x24',
+  ])('reads %s as the review', (name) => {
+    expect(read(ask(name))).toEqual(review)
+    // Under the conversation, and over the blank rows of its pane.
+    expect(read(`⏺ Two questions.\n\n${rule}\n❯ \n${rule}\n\n${ask(name)}\n\n\n`)).toEqual(review)
+  })
+
+  // Written by hand from the real screen: no capture has a bar or an answer that wraps.
+  it.each([
+    ['a bar that wraps before Submit', swap(` ☒ With ${OPEN}`, ` ☒ With\n${OPEN}`)],
+    ['a bar that wraps inside Submit', swap('✔ Submit ', '✔\nSubmit ')],
+    ['answers that wrap', swap('→ Milk', `→ Milk, warm,\n     and as much of it as there is`)],
+    ['more answers than ten rows', swap(' ● Milk or lemon?', ' ● Sugar?\n   → No\n ● Honey?\n   → Yes, but only\n     a little\n ● Milk or lemon?')],
+    ['its cursor on Cancel', swap('❯\u001b[39m \u001b[38;5;246m1.', ' \u001b[39m \u001b[38;5;246m1.').replace('  \u001b[38;5;246m2.', '❯ \u001b[38;5;246m2.')],
+    ['a question left without an answer', swap('☒ With', '☐ With')],
+    ['an open tab told by its reverse', swap(OPEN, '\u001b[7m ✔ Submit \u001b[27m')],
+  ])('reads %s as the review', (_, capture) => {
+    expect(read(capture)).toEqual(review)
+  })
+
+  it.each([
+    ['a message quoting it', `⏺ It stops here:\n\n${plain.replace(/^/gm, '  ')}\n${box}`],
+    ['a message quoting it at the screen\'s edge, with its colours', `${submit}\n\n⏺ It stops there.\n${box}`],
+    ['its words alone, with nothing under them', plain],
+    ['an answered one left over a live prompt box', `${submit}\n${box}`],
+    ['its first row over a line that is no row', swap('2. \u001b[39mCancel', 'Cancel')],
+    ['its rows with its top out of the pane', submit.split('\n').slice(3).join('\n')],
+    ['another tab open', swap(`☒ With ${OPEN}`, '\u001b[38;5;16m\u001b[48;5;153m☒ With \u001b[38;5;246m\u001b[49m ✔ Submit ')],
+    ['no tab open', swap(OPEN, ' ✔ Submit ')],
+    ['a heading that is not bold', swap(TITLE, 'Review your answers')],
+    ['a line between the rule and the bar', swap('\n', '\nTea or coffee?\n')],
+  ])('reads no review in %s', (_, capture) => {
+    expect(read(capture)).toBeNull()
+  })
+
+  const first = ask('ask-first-2.1.337-80x24')
+  const options = first.replace(' Coffee\n', ' Cancel\n').replace('Tea\n', 'Submit answers\n')
+  it.each([
+    ['a question with the options `Submit answers` and `Cancel`', options],
+    ['the same with its tab named Submit', options.replace('☐ Drink', '☐ Submit')],
+    ['a question under an answered one', `${submit}\n${first}`],
+    ['a question with those options under an answered one', `${submit}\n${options}`],
+    ['a later version\'s question under an answered one', `${submit}\n${ask('ask-one-2.1.357-80x24')}`],
+    ['a permission prompt under an answered one', `${submit}\n${ask('permission-ordinary-2.1.357-80x24')}`],
+  ])('reads %s as a question', (_, capture) => {
+    expect(read(capture)?.kind).toBe('question')
+  })
+
+  it('reads those options as the question\'s own', () => {
+    expect((read(options) as QuestionView).rows.map((row) => row.label)).toEqual(['Submit answers', 'Cancel'])
+  })
+
+  // Drawn by Claude Code alone.
+  it('is read on no other engine\'s pane', () => {
+    expect(parseQuestionPane(submit)).toBeNull()
+    expect(parseEngineQuestionPane('codex', submit)).toBeNull()
   })
 })
