@@ -649,10 +649,12 @@ back too, it ends `The picture may still be in the agent's prompt. Check before
 adding it again.` (or `The file …`). The terminal view has no composer: the line is above the mic,
 after the voice's own line and before a question's. While text is back there,
 the mic has its retry face; a tap sends it again, a swipe down deletes it.
-Chat's line never says only that a message waits (`Waiting to send`, `2 messages
-waiting`): its bubble does, under Phone chat's waiting message. It does say why
-one waits, and that a `/` command waits, as a command has no bubble. The
-terminal view, which has no bubbles, says all of it.
+Where Chat shows a waiting message's bubble, the line never says only that it
+waits (`Waiting to send`, `2 messages waiting`): the bubble does, under Phone
+chat's waiting message. The line says why one waits, and that one waits which
+has no bubble: sent while a question is open, or while the chat's lines are
+being read or couldn't be. A `/` command has none either: the line says only why
+it waits. The terminal view, which has no bubbles, says all of it.
 
 **Phone chat's waiting message** (`mobile/lib/chat/chat_view.dart`, #6149): a
 message the agent hasn't read yet stands at the chat's foot, under `Working…`,
