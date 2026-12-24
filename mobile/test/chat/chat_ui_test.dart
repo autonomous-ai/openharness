@@ -928,6 +928,78 @@ void main() {
       });
     }
 
+    for (final waits in [false, true]) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets('its button stands in line with the words and at the '
+            "bubble's foot, ${waits ? 'waiting' : 'read'}, at text size "
+            '$scale', (tester) async {
+          const short = 'Fix it';
+          final chat = await openChat(
+            tester,
+            events: [said(short), if (!waits) said(long)],
+            textScale: scale,
+          );
+          if (waits) {
+            chat.page.change(
+              () => chat.page.waiting = [(id: '1', text: long, says: true)],
+            );
+            await frames(tester);
+          }
+          Rect bubble(String text) => tester.getRect(
+            find
+                .ancestor(
+                  of: find.text(text),
+                  matching: find.byType(DecoratedBox),
+                )
+                .first,
+          );
+          final room =
+              bubble(short).bottom - tester.getRect(find.text(short)).bottom;
+          // One with no button keeps its size.
+          expect(
+            bubble(short),
+            const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 10,
+            ).inflateRect(tester.getRect(find.text(short))),
+          );
+
+          Rect stands(Finder says) {
+            final words = tester.getRect(find.text(long));
+            final label = tester.getRect(says);
+            expect(label.left, moreOrLessEquals(words.left, epsilon: .01));
+            expect(
+              bubble(long).bottom - label.bottom,
+              inInclusiveRange(room, room + 4),
+            );
+            final button = tester.getRect(
+              find.ancestor(of: says, matching: find.byType(TextButton)),
+            );
+            expect(button.height, greaterThanOrEqualTo(44));
+            expect(button.top, greaterThanOrEqualTo(words.bottom - .01));
+            expect(bubble(long).expandToInclude(button), bubble(long));
+            return button;
+          }
+
+          // A finger over it, or under the bubble, is not on it.
+          final button = stands(more);
+          await tester.tapAt(button.topLeft + const Offset(20, -2));
+          await frames(tester);
+          await tester.tapAt(bubble(long).bottomLeft + const Offset(20, 1));
+          await frames(tester);
+          expect(more, findsOneWidget);
+
+          await tester.tapAt(button.topLeft + const Offset(20, 1));
+          await frames(tester);
+          await chat.down();
+          await tester.tapAt(stands(less).bottomLeft + const Offset(20, -1));
+          await frames(tester);
+          expect(more, findsOneWidget);
+          await chat.close();
+        });
+      }
+    }
+
     testWidgets('opened, it stays open as the page is read again', (
       tester,
     ) async {

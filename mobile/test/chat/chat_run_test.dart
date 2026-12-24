@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -428,6 +430,128 @@ void main() {
         await chat.tap(says);
         expect(_given(command), findsNothing);
         expect(_given(long.trim()), findsOneWidget);
+        await chat.close();
+      });
+
+      testWidgets('what an opened line shows stands nearer to it than to what '
+          'comes next', (tester) async {
+        final chat = await open(tester, [
+          _asked,
+          ..._commands(3),
+          answer('Built.'),
+        ]);
+        await chat.tap(_row);
+        ({double over, double under}) room(String line, String next) {
+          final given = tester.getRect(_given(line));
+          return (
+            over: given.top - tester.getRect(_line(line)).bottom,
+            under: tester.getRect(find.text(next).first).top - given.bottom,
+          );
+        }
+
+        await chat.tap(_line('c0 make'));
+        final next = room('c0 make', 'c1 make');
+        expect(next.under - next.over, inInclusiveRange(6, 10));
+        // The run's last line, and the answer after it.
+        await chat.tap(_line('c2 make'));
+        final last = room('c2 make', 'Built.');
+        expect(last.under, greaterThanOrEqualTo(last.over));
+        await chat.close();
+      });
+
+      testWidgets('a command alone is as far from the answer after it, open or '
+          'not', (tester) async {
+        final chat = await open(tester, [
+          _asked,
+          ..._commands(1),
+          answer('Built.'),
+        ]);
+        double roomUnder(Finder words) =>
+            tester.getRect(find.text('Built.')).top -
+            tester.getRect(words).bottom;
+        final folded = roomUnder(_line('c0 make'));
+        await chat.tap(_line('c0 make'));
+        expect(
+          roomUnder(_given('c0 make')),
+          moreOrLessEquals(folded, epsilon: .01),
+        );
+        await chat.close();
+      });
+
+      testWidgets('a failed tool is red and can be read, alone and in an open '
+          'run, and the row stays quiet', (tester) async {
+        final chat = await open(tester, [
+          _asked,
+          _start(
+            'a',
+            input: {'command': 'a make', 'description': 'Make the a'},
+          ),
+          _end('a', failed: true),
+        ]);
+        Future<void> isRed(Finder words) async {
+          final mark = tester.widget<Icon>(chat.icon(LucideIcons.x)).color!;
+          expect(mark.r, greaterThan(1.5 * mark.g));
+          expect(mark.r, greaterThan(1.5 * mark.b));
+          expect(tester.widget<Text>(words).style!.color, mark);
+          await expectReadable(tester, words);
+          final ink = mark.computeLuminance();
+          final ground = AppPalette.windowBg.computeLuminance();
+          expect(
+            (math.max(ink, ground) + .05) / (math.min(ink, ground) + .05),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+
+        await isRed(_line('Make the a'));
+        chat.hear([_start('b'), _end('b')]);
+        await frames(tester);
+        await chat.tap(_row);
+        await isRed(_line('Make the a'));
+        _isQuiet(tester, find.text('Ran 2 commands'));
+        _isQuiet(tester, find.text('· 1 failed'));
+        await chat.close();
+      });
+
+      testWidgets('the spinner is drawn inside the box the other marks have', (
+        tester,
+      ) async {
+        final chat = await open(tester, [_asked, ..._commands(1)]);
+        final mark = tester.getSize(chat.icon(LucideIcons.check));
+        void inside() {
+          for (final spinner in chat.spinners.evaluate()) {
+            final box = spinner.renderObject! as RenderBox;
+            expect(box.size, mark);
+            Rect? drawn;
+            expect(
+              box,
+              paints..something((method, arguments) {
+                if (method != #drawArc) return false;
+                final [Rect arc, _, _, _, Paint paint] = arguments;
+                drawn = arc.inflate(paint.strokeWidth / 2);
+                return true;
+              }),
+            );
+            expect(
+              drawn,
+              rectMoreOrLessEquals(Offset.zero & mark, epsilon: .01),
+            );
+          }
+        }
+
+        // Alone, then in the row at work and in its open line.
+        chat.hear([
+          chatEvent('turn_started', {}),
+          answer('Now the rest.'),
+          _start('a'),
+        ]);
+        await frames(tester);
+        expect(chat.spinners, findsOneWidget);
+        inside();
+        chat.hear([_start('b')]);
+        await frames(tester);
+        await chat.tap(_row);
+        expect(chat.spinners, findsNWidgets(2));
+        inside();
         await chat.close();
       });
 
