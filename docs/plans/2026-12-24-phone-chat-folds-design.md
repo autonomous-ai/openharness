@@ -146,8 +146,10 @@ and the frame go into the design doc and its gallery.
 - **A long waiting message** that the agent reads while its middle is on the screen comes into the conversation folded,
   and the chat goes to the end, where it stands.
 - **A page shorter than the screen.** Folded, a page is often a few rows. While the room over the oldest row is in sight,
-  the page before it is read by itself, five in a row at most until the reader scrolls, and only in the chat in front. One
-  that failed is asked for again only by a scroll. The spinner turns only while a page is being read; its room stays.
+  the page before it is read by itself, five in a row at most until the reader scrolls, and only in the chat in front. None
+  comes by itself once the chat holds 750 messages and tools, half of what it keeps: past 1,500 the oldest go, and none
+  before them can be asked for. One that failed is asked for again only by a scroll. The spinner turns only while a page is
+  being read; its room stays.
 - **The chat's own ends win,** in the same frame and with no spring: where the whole chat fits the screen there is nothing
   under the row to give way, so it moves up as far as the lines need. No blank room is made under the last message.
 - After an opening at the end the reader is up, ↓ shows, and the chat doesn't follow. It follows again as today, once the

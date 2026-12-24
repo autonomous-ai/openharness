@@ -432,9 +432,13 @@ class ChatConversation extends ChangeNotifier {
   String? _failed;
 
   /// The room over the oldest row is in sight with nobody scrolling there: tools fold, so a page can be shorter than the
-  /// screen. The page before is read. One that failed is asked for again by a finger alone.
+  /// screen. The page before is read. One that failed is asked for again by a finger alone. None comes once half of what a
+  /// chat keeps is there: the next can be as long, and past [maxItems] the pages before it can be asked for no more.
   void fill() {
-    if (_readsOlder && _filled < maxFilled && _oldestCursor != _failed) {
+    if (_readsOlder &&
+        _filled < maxFilled &&
+        _oldestCursor != _failed &&
+        items.length < maxItems / 2) {
       _filled++;
       unawaited(_reads = _readBefore(_oldestCursor!));
     }

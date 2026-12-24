@@ -694,9 +694,10 @@ run comes over it. A long message that waits, read by the agent while the reader
 is in the middle of it, stands folded at the end, and the chat goes there. Where
 the whole chat fits the screen its end wins: no blank room is made under it.
 While the room over the oldest row is in sight, the page before it is read by
-itself, five in a row at most until the reader scrolls; a page that failed is
-asked for again only by a scroll. The spinner there turns only while a page is
-being read, and its room stays.
+itself, five in a row at most until the reader scrolls, and none once the chat
+holds 750 messages and tools; a page that failed is asked for again only by a
+scroll. The spinner there turns only while a page is being read, and its room
+stays.
 
 **Phone chat's tools** (`mobile/lib/chat/chat_run.dart`, #6101, #6163): the
 tools between two messages are one row, folded: `Edited 2 files, ran 9 commands`
