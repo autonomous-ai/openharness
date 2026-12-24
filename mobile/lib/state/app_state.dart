@@ -6765,20 +6765,25 @@ class AppNotifier extends ChangeNotifier {
   PendingQuestion? questionFor(String machineId, String agentId) =>
       machineStates[machineId]?.blockedAgents[agentId];
 
+  /// The agent's work is over. What it asks stands: see [_cancelTurnActivity].
+  void _endWork(String machineId, String agentId) {
+    final key = _turnActivityKey(machineId, agentId);
+    _turnActivityWatchdogs.remove(key)?.cancel();
+    // Every ordinary end of a turn comes through here — `turn_ended`, a cancel's
+    // idle, a disconnect, a deleted agent — so this is where the clock stops. An
+    // end for a turn this process never saw start contributes nothing (see
+    // `HarnessStats.onTurnEnded`), which is what makes the disconnect sweep safe.
+    stats.onTurnEnded(key);
+    machineStates[machineId]?.processingAgentIds.remove(agentId);
+  }
+
   void _cancelTurnActivity(
     String machineId,
     String agentId, {
     bool keepDialog = false,
   }) {
-    final key = _turnActivityKey(machineId, agentId);
-    _turnActivityWatchdogs.remove(key)?.cancel();
-    // Every ordinary end of a turn comes through here — `turn_ended`, a
-    // disconnect, a deleted agent — so this is where the clock stops. An end for
-    // a turn this process never saw start contributes nothing (see
-    // `HarnessStats.onTurnEnded`), which is what makes the disconnect sweep safe.
-    stats.onTurnEnded(key);
+    _endWork(machineId, agentId);
     final machine = machineStates[machineId];
-    machine?.processingAgentIds.remove(agentId);
     // A question cannot outlive its own turn — the daemon's watcher says the
     // same thing from the other end, tearing down and announcing a close when
     // the turn ends. Clearing here as well means the row cannot survive a close
@@ -12660,14 +12665,13 @@ class AppNotifier extends ChangeNotifier {
         return;
       // Idle is said of a turn that is over, never of one that waits on the person, which reads as unknown
       // (cli/src/lib/turnActivity.ts). A turn cancelled through Harness ends with this word alone, and any other may
-      // be told it again after its end: nothing to redraw then.
+      // be told it again after its end: nothing to redraw then. What the agent asks stays: a cancel says idle before
+      // its dialog closes, if it does, and the computer tells that itself (`commander_question_close`).
       case 'agent_activity':
         if (payload case {'activity': {'state': 'idle'}}) {
           final agentId = _eventAgentId(machine, event, payload);
           final worked = machine.processingAgentIds.contains(agentId);
-          if (worked) {
-            _cancelTurnActivity(machineId, agentId!, keepDialog: true);
-          }
+          if (worked) _endWork(machineId, agentId!);
           _ingestPreview(machine, event, type, payload);
           if (worked) break;
         }
