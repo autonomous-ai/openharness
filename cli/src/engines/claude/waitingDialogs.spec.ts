@@ -89,6 +89,22 @@ describe('Claude Code\'s permission or question over a draft', () => {
     expect(screen.inspect(draft(name))).toMatchObject({ dialog: null, messageHold: hold })
   })
 
+  // It is read by the rows at the box alone, so what the dialog's heading holds changes nothing: a count of what waits, or
+  // an agent's name in two columns on a narrow pane (#6172). The box cleared, the heading says both again.
+  it.each([
+    ['a count', 'permission-2.1.358-80x24', [`${' Bash command'.padEnd(73)}1 of 2`]],
+    ['a count, narrow', 'permission-2.1.358-40x24', [`${' Bash command'.padEnd(33)}1 of 2`]],
+    ['a name in two columns', 'permission-2.1.358-40x24', [' Bash        · from the worker', ' command     agent']],
+  ])('reads it over a draft with %s on its heading as it does without', (_what, name, heading) => {
+    const headed = (screen: string) => {
+      const rows = draft(screen).split('\n'), at = rows.findLastIndex((row) => plain(row).trimEnd() === ' Bash command')
+      expect(at).toBeGreaterThan(0)
+      return rows.toSpliced(at, heading.length, ...heading).join('\n')
+    }
+    expect(screen.inspect(headed(name))).toEqual(screen.inspect(draft(name)))
+    if (name.endsWith('80x24')) expect(screen.inspect(headed('permission-cleared-2.1.358-80x24'))).toMatchObject({ messageHold: 'permission_open', question: { waiting: 2 } })
+  })
+
   // Only Claude Code's own rows say it, in its colours, one blank row over the box's top rule: the same words the agent
   // wrote, or the person typed, are not it.
   const rows = draft('permission-2.1.358-80x24').split('\n')
