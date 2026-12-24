@@ -6,7 +6,7 @@ const FOOTER = /^ {2}(?:[⏵⏸]+ |\? for shortcuts)/
 /** What it says still runs, one part of that row. With a sub-agent at work among them it is `2 background tasks`: no count. */
 const RUNNING = /^\d+ (?:shell|monitor)s?(?:, \d+ (?:shell|monitor)s?)*$/
 /** Its hint in that row while a turn is at work, also cut at the pane's edge. */
-const INTERRUPT = /^esc(?: to?(?: i[a-z]*)?)? ?…?$/
+const INTERRUPT = /^(?:es?|esc(?: to?(?: i[a-z]*)?)?) ?…?$/
 /** A row at the screen's edge with its spinner's glyph: a turn or sub-agents at work (`✻ Waiting for 1 background agent to
  *  finish`), or how its last turn ended. An answer's rows start with `●`, or two columns in. */
 const SPINNER = /^[✢✳✶✻✽·*] /u
