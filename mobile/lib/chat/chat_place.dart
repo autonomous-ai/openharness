@@ -126,8 +126,8 @@ class _ChatPosition extends ScrollPositionWithSingleContext
   }
 }
 
-/// A chat's rows in a [ChatPlace]'s list, newest first: 0 is the foot (the typing dots, the turn's status), and the
-/// conversation's rows are 1 to [rows], each with a key of its own.
+/// A chat's rows in a [ChatPlace]'s list, newest first: 0 is the foot (the typing dots, the turn's status, the
+/// messages that wait), and the conversation's rows are 1 to [rows], each with a key of its own.
 ///
 /// The list lays out from its end, so a row that comes there, or grows, would push every line over it. While a reader is
 /// up, the rows are laid out from the top edge of the topmost one on the screen instead, in the same frame.

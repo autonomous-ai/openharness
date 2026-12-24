@@ -30,6 +30,7 @@ class ChatTranscriptView extends StatefulWidget {
   const ChatTranscriptView({
     super.key,
     required this.conversation,
+    this.waiting = const [],
     this.topInset = 0,
     this.question,
     this.needsYou = false,
@@ -40,6 +41,10 @@ class ChatTranscriptView extends StatefulWidget {
   });
 
   final ChatConversation conversation;
+
+  /// Sent from here and not read by the agent yet, in the order sent. One whose reason is told over the message box has
+  /// `says` false: a message says its wait in one place.
+  final List<({String id, String text, bool says})> waiting;
 
   /// Room left at the top for chrome floating over the view: the oldest row can scroll clear of it.
   final double topInset;
@@ -223,13 +228,18 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     }
     final items = conversation.items;
     // Newest at the bottom, and the list starts there: a reversed list, read from its end.
-    // The foot — the typing dots, then the turn's status — is index 0.
+    // The foot — the typing dots, the turn's status, then the messages that wait — is index 0.
     final foot = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (conversation.working) const TypingDots(),
-        _TurnStatus(conversation: conversation),
+        _TurnStatus(
+          conversation: conversation,
+          waiting: widget.waiting.isNotEmpty,
+        ),
+        for (final (:id, :text, :says) in widget.waiting)
+          _WaitingBubble(key: ValueKey(id), text: text, says: says),
       ],
     );
     final top = conversation.hasMore || conversation.loadingOlder ? 1 : 0;
@@ -436,6 +446,33 @@ class _UserBubble extends StatelessWidget {
   );
 }
 
+/// A message the agent has not read yet: the person's own bubble, and that it waits.
+class _WaitingBubble extends StatelessWidget {
+  const _WaitingBubble({super.key, required this.text, required this.says});
+
+  final String text;
+  final bool says;
+
+  @override
+  Widget build(BuildContext context) => MergeSemantics(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _UserBubble(text: text),
+        if (says)
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              'Waiting',
+              textAlign: TextAlign.end,
+              style: AppType.caption(color: AppPalette.textSecondary),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
 class _AssistantText extends StatelessWidget {
   const _AssistantText({super.key, required this.item});
 
@@ -564,9 +601,12 @@ class _ToolLine extends StatelessWidget {
 /// "Working… 12s" while a turn runs; "Worked for 12s" once it ends. One whose beginning was not heard has no time, and
 /// says nothing at its end.
 class _TurnStatus extends StatefulWidget {
-  const _TurnStatus({required this.conversation});
+  const _TurnStatus({required this.conversation, required this.waiting});
 
   final ChatConversation conversation;
+
+  /// A message waits: it is the next turn of one that was stopped, so how long that one took is left out.
+  final bool waiting;
 
   @override
   State<_TurnStatus> createState() => _TurnStatusState();
@@ -598,8 +638,9 @@ class _TurnStatusState extends State<_TurnStatus> {
       _tick?.cancel();
       _tick = null;
       final last = conversation.lastTurn;
-      if (last != null) {
-        line = conversation.lastTurnStopped
+      final stopped = conversation.lastTurnStopped;
+      if (last != null && !(stopped && widget.waiting)) {
+        line = stopped
             ? 'Stopped after ${_duration(last)}'
             : 'Worked for ${_duration(last)}';
       }
