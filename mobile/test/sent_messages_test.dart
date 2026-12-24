@@ -1966,12 +1966,56 @@ void main() {
       expect(app.rows, ['two']);
     });
 
-    _run('its engine gone, or a question answered: they stand on', (app) {
+    _run('a question answered: they stand on', (app) {
       leftTwo(app);
-      app.sent.engineGone('m', 'a');
       app.asking = true;
       app.sent.entered('m', 'a');
       isLeft(app, ['one', 'two']);
+    });
+
+    for (final again in [false, true]) {
+      _run('its engine gone${again ? ', another asked for here' : ''}, and its '
+          'prompt with it: the words are back', (app) {
+        leftTwo(app);
+        app.after(1000);
+        app.sent.engineGone('m', 'a', asked: again ? app.now : null);
+        app.read([app.asked('fix the page', const Duration(minutes: 1))]);
+        isBack(app, 'one\n\ntwo');
+        // Heard again of the same end, nothing is there twice.
+        app.sent.engineGone('m', 'a');
+        expect(app.sent.box('m', 'a'), 'one\n\ntwo');
+      });
+    }
+
+    _run('its engine gone, and sent on before: read, and not back', (app) {
+      leftTwo(app);
+      app.after(1000);
+      final its = app.asked('one\ntwo');
+      app.sent.engineGone('m', 'a');
+      app.read([its]);
+      isGone(app);
+    });
+
+    _run('its engine gone, and no answer: they are looked for as it is heard '
+        'again', (app) {
+      leftTwo(app);
+      app.sent.engineGone('m', 'a');
+      app.read(null);
+      expect(app.rows, ['one', 'two']);
+      expect(app.sent.box('m', 'a'), '');
+      app.sent.engineGone('m', 'a');
+      app.read([]);
+      isBack(app, 'one\n\ntwo');
+    });
+
+    _run('its engine gone: one that never had a row is back too, an older line '
+        'in its words not taken for it', (app) {
+      app.hear(app.send('go on'), 'sent');
+      app.after(1000);
+      app.hear(app.send('go on'), 'in_prompt', _words);
+      app.sent.engineGone('m', 'a');
+      app.read([(ask: 'go on', at: app.now, dated: false)]);
+      isBack(app, 'go on');
     });
 
     _run('the app closed: neither is there after', (app) {

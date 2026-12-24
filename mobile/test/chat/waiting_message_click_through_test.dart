@@ -854,6 +854,21 @@ void main() {
       await phone.close();
     });
 
+    testWidgets(
+      'left there, and Codex is gone: its prompt went with it, so the '
+      'words are back',
+      (tester) async {
+        final phone = await openWithTwoLeft(tester);
+        await phone.isNow(_stopped);
+        expect(find.text(_inPrompt), findsNothing);
+        expect(_bubble('one'), findsNothing);
+        expect(_bubble('two'), findsNothing);
+        expect(phone.boxText, 'one\n\ntwo');
+        expect(find.text(_mayNotBeSent), findsOneWidget);
+        await phone.close();
+      },
+    );
+
     testWidgets('left there, and another is sent: they go with the line', (
       tester,
     ) async {
