@@ -85,9 +85,9 @@ class ChatConversation extends ChangeNotifier {
   /// The engine sends its answer in pieces (OpenCode, Kilo) rather than a block at a time.
   final bool streamsText;
 
-  /// Whether the agent works, as every list of the app says it ([ChatConversations.isWorking]). Null for a shared
+  /// Whether the agent works, given whether a turn heard here goes on ([ChatConversations.isWorking]). Null for a shared
   /// agent, whose window says it by the turn events alone.
-  final bool Function()? isWorking;
+  final bool Function(bool heard)? isWorking;
 
   final List<ChatItem> items = [];
   ChatLoad load = ChatLoad.idle;
@@ -100,7 +100,9 @@ class ChatConversation extends ChangeNotifier {
   bool loadingOlder = false;
 
   /// The agent is at work: "Working…", the typing dots and Stop all go by it.
-  bool get working => isWorking?.call() ?? _heardWorking;
+  bool get working => isWorking?.call(_heardWorking) ?? _heardWorking;
+
+  /// A turn heard begin has not been heard to end, with the computer in hearing since.
   bool _heardWorking = false;
 
   /// [working] as it was last told, or as the chat opened.
@@ -316,7 +318,10 @@ class ChatConversation extends ChangeNotifier {
   }
 
   /// The computer was out of hearing: the turn under way may have ended, and another begun, unheard.
-  void outOfHearing() => workingSince = null;
+  void outOfHearing() {
+    _heardWorking = false;
+    workingSince = null;
+  }
 
   /// The events that say the tools before them are over. Their `tool_end` may never come: the machine sends none while
   /// no terminal app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
@@ -483,8 +488,9 @@ class ChatConversations {
   /// How a conversation reads its history: [machineId]'s `session_get` for [sessionId].
   final ChatHistoryReader Function(String machineId, String sessionId) reader;
 
-  /// Whether one's own agent is at work: the one place its chat reads that. The turn events it hears only give the time.
-  final bool Function(String machineId, String agentId) isWorking;
+  /// Whether one's own agent is at work, given whether its chat [heard] a turn begin that goes on: the one place that is
+  /// said for its chat.
+  final bool Function(String machineId, String agentId, bool heard) isWorking;
 
   final Map<String, ChatConversation> _open = {};
 
@@ -524,7 +530,7 @@ class ChatConversations {
                 )
               : reader(machineId, sessionId),
           streamsText: streamsText,
-          isWorking: () => isWorking(machineId, agentId),
+          isWorking: (heard) => isWorking(machineId, agentId, heard),
         );
     _open[key] = conversation;
     if (held != null) return conversation;

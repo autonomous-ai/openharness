@@ -600,7 +600,9 @@ class AppNotifier extends ChangeNotifier {
   /// a page at a time with `session_get` only when a chat is opened, and the
   /// same live events [sessionPreviews] hears.
   late final chatConversations = ChatConversations(
-    isWorking: agentIsProcessing,
+    // A turn its chat heard begin goes on to its end, though nothing proves it meanwhile: a long quiet tool, a question.
+    isWorking: (machineId, agentId, heard) =>
+        heard || agentIsProcessing(machineId, agentId),
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
@@ -6746,7 +6748,7 @@ class AppNotifier extends ChangeNotifier {
   /// Fed by `turn_started`/`turn_heartbeat`/`turn_ended` and by the same watchdog that clears a
   /// stalled turn, so it answers what the tiles already draw rather than a second opinion.
   ///
-  /// Read by Chat UI, whose "Working…", typing dots and Stop show while it says so, and by the
+  /// Read by Chat UI, for the turns it did not hear begin ([chatConversations]), and by the
   /// model menu, which disables itself for exactly the agents the CLI would refuse with
   /// AGENT_BUSY. It is deliberately NOT authoritative: only the CLI inspects the pane, and a turn
   /// can begin between a build and a tap. This spares the user the round trip in the common case;
@@ -6792,6 +6794,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   void _clearMachineActivity(MachineState machine) {
+    chatConversations.outOfHearing(machine.machine.machineId);
     for (final agentId in machine.processingAgentIds.toList()) {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
@@ -10332,7 +10335,7 @@ class AppNotifier extends ChangeNotifier {
     final machineId = machine.machine.machineId;
     final wasOnline = machine.nodeOnline;
     machine.nodeOnline = online;
-    // Every way of losing a line ends in a new one, a redial that never said it was lost too
+    // A new line too, not only a lost one ([_clearMachineActivity]): a redial never says the old one was lost
     // ([WsConn.forceReconnect]).
     if (isNewLine || !online) chatConversations.outOfHearing(machineId);
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
