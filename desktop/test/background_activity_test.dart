@@ -64,6 +64,7 @@ Future<void> _frame(
   String id, {
   String machine = 'm',
   String name = _name,
+  String status = 'active',
   Object? background,
 }) {
   final at = DateTime.now()
@@ -77,7 +78,7 @@ Future<void> _frame(
         'id': id,
         'name': name,
         'engine': 'codex',
-        'status': 'active',
+        'status': status,
         'updatedAt': at,
         'lastOpenedAt': at,
         'project': {
@@ -253,6 +254,46 @@ void main() {
       await _end(tester, app);
     },
   );
+
+  for (final (word, quiet, set) in <(String, bool, void Function(MachineState))>[
+    ('Failed', false, (machine) => machine.failedTurnAgents.add('a0')),
+    ('Stopped', true, (_) {}),
+    (
+      'Status unavailable',
+      true,
+      (machine) => machine.unknownActivityAgentIds.add('a0'),
+    ),
+  ]) {
+    testWidgets('the preview says $word, ${quiet ? 'muted' : 'in red'}', (
+      tester,
+    ) async {
+      final app = _app();
+      await _frame(app, 'a0', status: word == 'Stopped' ? 'stopped' : 'active');
+      set(app.machineStates['m']!);
+      await mount(tester, app);
+      await _search(tester, 'Release build');
+      expect(_previewSays(word), findsOneWidget);
+      final line = tester.widget<Text>(
+        find.descendant(
+          of: _preview,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Text &&
+                (widget.textSpan?.toPlainText() ?? '').startsWith('$word · '),
+          ),
+        ),
+      );
+      final said = (line.textSpan! as TextSpan).children!.first as TextSpan;
+      expect(said.text, word);
+      expect(
+        said.style!.color,
+        quiet
+            ? DesktopChrome.muted
+            : Theme.of(tester.element(_preview)).colorScheme.error,
+      );
+      await _end(tester, app);
+    });
+  }
 
   testWidgets('a project\'s preview: Working, then Background, then Idle', (
     tester,
