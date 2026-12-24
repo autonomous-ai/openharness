@@ -189,6 +189,8 @@ interface Job {
   /** Its agent's background commands as it was last parked, or as a Now found more than it may stop. Null: they can't be counted
    *  here, so its row says a Now stops them rather than a count. */
   commands?: number | null
+  /** A Now that stops nothing yet, as the pane didn't take its Esc, was the consent to end commands nobody could count. */
+  mayEndAny?: boolean
   /** How many turns had ended as Esc was pressed: the one it stopped ends after. */
   pressed?: number
   /** What a Now stopped besides the turn: the background commands, and those of them that still ran after. */
@@ -1113,7 +1115,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const { row } = job
     await closeMenu(job)
     const doing = async (): Promise<Look | null> => {
-      const look = named && turns === seen ? await door.look(row) : null
+      const look = named && turns === seen ? await door.look(row, countsDrawn(job)) : null
       // It stands at its limit, or its turn is over: it only has to come to rest. Or the core has only just started.
       return !look || look.state === 'unreadable' ? atRest(job) : look
     }
@@ -1197,6 +1199,7 @@ export function createSwitcher(deps: SwitchDeps): {
     const { now: _, interrupted: __, ...before } = job.record
     job.record = before
     job.commands = commands
+    if (commands === null) job.mayEndAny = true
     job.pressed = undefined
     await save(job, 'waiting', { at: job.asked })
     return park(job, state)
@@ -1223,8 +1226,13 @@ export function createSwitcher(deps: SwitchDeps): {
     return null
   })
 
+  /** Whether [job] is held for commands that the agent's screen alone counts, as Codex's (#6127): one somebody asked for is, as
+   *  for those the core counts. Not the automatic one, nor a Now: its button said it stops them, with no number. */
+  const countsDrawn = ({ record: { by, now: hurried }, mayEndAny }: Job): boolean => by !== 'auto' && !hurried && !mayEndAny
+
   /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
-  const atRest = (job: Job): Promise<Look | null> => inTime(SETTLE_MS, (signal) => door.settled(job.row, signal), job.gone.signal)
+  const atRest = (job: Job): Promise<Look | null> =>
+    inTime(SETTLE_MS, (signal) => door.settled(job.row, signal, countsDrawn(job)), job.gone.signal)
 
   /** Once a message that is being typed has reached the engine. */
   const typed = (job: Job): Promise<unknown> => inTime(TYPED_MS, () => new Promise(() => {}), job.gone.signal)
