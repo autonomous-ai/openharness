@@ -1108,16 +1108,16 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Waits until the agent is idle. Its unsent text is never thrown away, nor more of its background commands than may end. One
    *  picked by name for an agent at work waits for the turn's end outside the queue. */
   async function isIdle(job: Job): Promise<void> {
-    const { record: { named }, turns, seen } = job
+    const { record: { named }, turns, seen } = job, drawn = countsDrawn(job)
     job.seen = turns
     job.stirred = job.away = false
     await here(job)
     const { row } = job
     await closeMenu(job)
     const doing = async (): Promise<Look | null> => {
-      const look = named && turns === seen ? await door.look(row, countsDrawn(job)) : null
+      const look = named && turns === seen ? await door.look(row, drawn) : null
       // It stands at its limit, or its turn is over: it only has to come to rest. Or the core has only just started.
-      return !look || look.state === 'unreadable' ? atRest(job) : look
+      return !look || look.state === 'unreadable' ? atRest(job, drawn) : look
     }
     let look = await doing()
     if (look?.state === 'draft') {
@@ -1146,6 +1146,8 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     job.rested = now()
     if (look && look.commands > mayEndOf(job, look.commands)) {
+      // A Now came as it was looked at: it is looked at again, as a Now looks.
+      if (drawn && !countsDrawn(job)) return isIdle(job)
       // That line asks again, so it says the limit as the first one did.
       const resetsAt = job.stop?.resetsAt ?? null
       throw refused(job, 'commands', { commands: look.commands, ...(resetsAt === null ? {} : { resetsAt }) })
@@ -1230,9 +1232,9 @@ export function createSwitcher(deps: SwitchDeps): {
    *  for those the core counts. Not the automatic one, nor a Now: its button said it stops them, with no number. */
   const countsDrawn = ({ record: { by, now: hurried }, mayEndAny }: Job): boolean => by !== 'auto' && !hurried && !mayEndAny
 
-  /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. */
-  const atRest = (job: Job): Promise<Look | null> =>
-    inTime(SETTLE_MS, (signal) => door.settled(job.row, signal, countsDrawn(job)), job.gone.signal)
+  /** The agent once it doesn't work and can be read. Null: not in SETTLE_MS. [drawn]: as the door's `settled` has it. */
+  const atRest = (job: Job, drawn = false): Promise<Look | null> =>
+    inTime(SETTLE_MS, (signal) => door.settled(job.row, signal, drawn), job.gone.signal)
 
   /** Once a message that is being typed has reached the engine. */
   const typed = (job: Job): Promise<unknown> => inTime(TYPED_MS, () => new Promise(() => {}), job.gone.signal)
