@@ -47,6 +47,7 @@ import { hooksHeldDetail } from '../../engines/kit/hooksHeldDetail.js'
 import { HookPreparationHeld } from '../../engines/kit/hookHeld.js'
 import { folderTrust } from '../../engines/launchPrep.js'
 import { projectsRoot } from '../../lib/projectFolder.js'
+import { guardDecides } from '../../lib/restoreAgents.js'
 import { NativeFiles } from '../../engines/kit/nativeFiles.js'
 import { nativeFileKey } from '../../engines/kit/nativePaths.js'
 import type { registry, RegisteredSession } from '../../lib/registry.js'
@@ -406,9 +407,12 @@ export function createAgentCreator({
     // `profileEnvironment`), the same `-e` mechanism a grid's own env rides.
     if (!current()) return stale()
     return { ok: true, dispatch: async () => {
-    if (!current()) return stale()
+    // Windows compares the evidence as the argv is built: built again, one that changed since is a held pane's.
+    if (process.platform === 'win32' && !current()) argv = buildEngineLaunchArgv(engine, launchOptions)
+    const dispatchCurrent = guardDecides({ creationId: context?.creationId, engine }, native, argv) ? authority.current : current
+    if (!dispatchCurrent()) return stale()
     const result = await createAndRegisterPane({
-      current, agentId, ...(native ? { nativeToken: native.token } : {}),
+      current: dispatchCurrent, agentId, ...(native ? { nativeToken: native.token } : {}),
       // Named by the caller's intent, never taken from the authority: a create without one has its session label there.
       // A terminal is ready at once, with no first launch to rebuild: it names none.
       ...(context?.creationId && !isTerminalEngine(engine) ? { creationId: context.creationId } : {}),

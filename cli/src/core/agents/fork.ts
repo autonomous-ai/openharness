@@ -23,6 +23,7 @@ import { buildEngineCommandArgv, buildEngineLaunchArgv, engineLaunchEnv, launchA
 import { forkName, planFork } from '../../lib/forkAgent.js'
 import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import { projectDisplayName, type registry, type RegisteredSession } from '../../lib/registry.js'
+import { guardDecides } from '../../lib/restoreAgents.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { folderNotAnswering } from '../../lib/workspaceCheck.js'
@@ -159,6 +160,11 @@ export function createAgentForker({
     const firstPrompt = plan.level === 'native' ? (prompt ?? undefined) : plan.firstPrompt
     // An engine that takes it typed gets it on its row instead, typed once its pane is ready (core/agents/bind.ts).
     const firstTask = typedFirstPrompt(engine, firstPrompt)
+    // The session being forked from, so a Change agent right after the fork reads exactly that conversation.
+    const forkedFrom = {
+      agentId: source.agentId, name: sourceName,
+      ...(source.sessionId ? { sessionId: source.sessionId, ...(source.transcriptPath ? { transcriptPath: source.transcriptPath } : {}) } : {}),
+    }
     // The fork's own id, chosen before its pane, as create chooses one (engineLaunch.ts `agentId`).
     const forkId = randomUUID()
     const launchOptions = {
@@ -192,9 +198,12 @@ export function createAgentForker({
       argv = buildEngineLaunchArgv(engine, launchOptions)
     } catch (error) { return windowsLaunchRefusal(error) }
     return { ok: true, dispatch: async () => {
-    if (!dispatchCurrent()) return changed
+    // As at create (create.ts).
+    if (process.platform === 'win32' && !dispatchCurrent()) argv = buildEngineLaunchArgv(engine, launchOptions)
+    const forkCurrent = guardDecides({ creationId, engine, forkedFrom }, built.overrides.native, argv) ? owner : dispatchCurrent
+    if (!forkCurrent()) return changed
     const result = await createAndRegisterPane({
-      current: dispatchCurrent, agentId: forkId, ...(built.overrides.native ? { nativeToken: built.overrides.native.token } : {}),
+      current: forkCurrent, agentId: forkId, ...(built.overrides.native ? { nativeToken: built.overrides.native.token } : {}),
       tmuxBackend: createBackend,
       registry,
       engine,
@@ -224,11 +233,7 @@ export function createAgentForker({
       permissionMode: source.permissionMode ?? null,
       defaultName: name ?? forkName(sourceName),
       label: dshLabel,
-      // The session being forked from, so a Change agent right after the fork reads exactly that conversation.
-      forkedFrom: {
-        agentId: source.agentId, name: sourceName,
-        ...(source.sessionId ? { sessionId: source.sessionId, ...(source.transcriptPath ? { transcriptPath: source.transcriptPath } : {}) } : {}),
-      },
+      forkedFrom,
       ...(firstTask ? { firstTask } : {}),
       // The receipt the fork was asked under, so a launch the native guard holds is recovered from it.
       ...(creationId ? { creationId } : {}),

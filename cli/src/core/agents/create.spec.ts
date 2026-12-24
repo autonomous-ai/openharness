@@ -8,7 +8,7 @@ import { dshPinnedPermissionMode } from '../../dsh/manifest.js'
 import { incompatibleHarnessEngine } from '../../dsh/compatibility.js'
 import { createAndRegisterPane } from '../../lib/createAgentPane.js'
 import { enginePathOverride } from '../../lib/engineBin.js'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { windowsAfterExit, windowsHeldPaneArgv } from '../../lib/windows/engineStart.js'
 import { buildEngineLaunchArgv, engineLaunchEnv, launchAttempts, namedAgentArgs, permissionModeFlags, refusePermissionFlagIfUnsupported, supportsFirstPrompt } from '../../lib/engineLaunch.js'
 import { setUpWithin } from '../../lib/setUpWithin.js'
 import { writeGridConfigDir } from '../../lib/gridConfigDir.js'
@@ -721,6 +721,37 @@ describe('creating an agent', () => {
         { id: 'intent-0123456789abcdef', label: 'harness-claude-fixture', current: () => true, hold: () => {} }, { local: true })
       expect(prepared.ok && await prepared.dispatch()).toMatchObject({ ok: true })
       for (const [pane] of vi.mocked(createAndRegisterPane).mock.calls) expect(pane).not.toHaveProperty('creationId')
+    })
+
+    // Its request claimed, a create is dispatched once: one refused there for its files stayed unconfirmed and never
+    // started (#6146). What holds an engine on changed files starts it again: the pane's guard, the held pane on Windows.
+    it.each([
+      ['its guard to hold it', 'darwin', {}, true],
+      ['a held pane on Windows', 'win32', {}, true],
+      ['no held pane on Windows', 'win32', { held: false }, false],
+      ['no request to start it again from', 'darwin', { creationId: undefined }, false],
+      ['no executable for a guard to compare', 'darwin', { executable: null }, false],
+      ['its request withdrawn', 'darwin', { withdrawn: true }, false],
+    ] as const)('files changed once it was claimed, with %s', async (_what, os, over, opens) => {
+      const { held, creationId, executable, withdrawn } = { held: true, creationId: 'intent-0123456789abcdef', executable: {}, withdrawn: false, ...over }
+      let changed = false
+      const native = { token: 'tok-1', executable, proofs: [], environment: { HOME: root }, opencodeMajor: 1, prepareHooks: async () => true, current: () => !changed } as unknown as NativeLaunch
+      const prepared = await setup({ native: async () => ({ ok: true, launch: native }) }).create.prepare(request(),
+        { id: 'fixture', label: 'harness-claude-fixture', current: () => !(changed && withdrawn), hold: () => {} }, { local: true, ...(creationId ? { creationId } : {}) })
+      changed = true
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!, waiting = windowsHeldPaneArgv('Starting again.', 'tok-1')
+      if (os === 'win32' && held) vi.mocked(buildEngineLaunchArgv).mockReturnValueOnce(waiting)
+      try {
+        Object.defineProperty(process, 'platform', { ...platform, value: os })
+        expect(prepared.ok && await prepared.dispatch()).toMatchObject(opens ? { ok: true } : { ok: false, error: 'LAUNCH_AUTHORITY_CHANGED' })
+      } finally { Object.defineProperty(process, 'platform', platform) }
+      const panes = vi.mocked(createAndRegisterPane).mock.calls.map(([pane]) => pane)
+      expect(panes).toHaveLength(opens ? 1 : 0)
+      for (const pane of panes) {
+        expect(pane).toMatchObject({ creationId, nativeToken: 'tok-1' })
+        expect(pane.current?.()).toBe(true)
+        if (os === 'win32') expect([pane.argv(1), pane.paneLaunch?.afterExit]).toEqual([waiting, undefined])
+      }
     })
 
     // A terminal is ready at once, with no first launch to rebuild: a creation id on its row would outlive that.

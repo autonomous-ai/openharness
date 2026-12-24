@@ -41,7 +41,8 @@ import type { LaunchOverrides } from './launchOverrides.js'
 import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, type AgentLaunch, type LaunchPublication, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import type { TerminalDispatchControl, TerminalRuntimeRef } from './terminalTypes.js'
-import type { WindowsPaneLaunch } from './windows/engineStart.js'
+import { isWindowsHeldPane, type WindowsPaneLaunch } from './windows/engineStart.js'
+import type { NativeLaunch } from '../engines/nativeLaunch.js'
 import { processAmong, sameProcessIdentity, sameTerminalPlacement, terminalInstanceId, terminalRouteKey } from './terminalRuntime.js'
 import { resumesConversation } from './resumeCapability.js'
 import { holdsLaunch } from './resumeStoppedAgent.js'
@@ -101,6 +102,13 @@ export function firstLaunchRebuildable<T extends Pick<RegisteredSession, 'creati
   const fork = row.forkedFrom
   // A handoff fork's first prompt was composed from its source at fork time and kept nowhere.
   return !!row.creationId && (!fork || (supportsNativeFork(row.engine) && !!fork.sessionId))
+}
+
+/** Whether the native guard decides this first launch, so its dispatch asks only whose it is: the guard compares the same
+ *  evidence right before the engine, and a launch it holds starts again from its request, where a dispatch refused once
+ *  its receipt was claimed never did (#6146). Windows has no guard in the pane: there only [argv] a held pane's. */
+export function guardDecides(row: Pick<RegisteredSession, 'creationId' | 'forkedFrom' | 'engine'>, native: Pick<NativeLaunch, 'executable'> | undefined, argv: readonly string[]): boolean {
+  return !!native?.executable && firstLaunchRebuildable(row) && (process.platform !== 'win32' || isWindowsHeldPane(argv))
 }
 
 /** The folders the start's one look asks (Windows): not of a row the restore leaves (a guest's, a failed one) or holds
