@@ -1165,9 +1165,16 @@ describe('a dialog that waits on the person (#5479)', () => {
     expect(t.calls).toEqual([['dialog', scrolled, 'scrolled'], ['gone', scrolled], ['question', Q]])
     t.watcher.stopAll()
   })
+  // A wait scrolled over before the daemon or the watch began (Builder07): its hook said it to no one here, and never again.
+  it('a scrolled view at a watch\'s first read is told from the line itself, once', async () => {
+    const t = watching({ question: null, dialog: 'scrolled' })
+    await t.ticks(4)
+    expect(t.calls).toEqual([['dialog', dialogRequestId('s1', 'scrolled'), 'scrolled']])
+    t.watcher.stopAll()
+  })
   it('a scrolled view no hook said waits rings nobody, and a wait said with no ask read is counted, without words', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    const t = watching({ question: null, dialog: 'scrolled' })
+    const t = watching(NONE, { question: null, dialog: 'scrolled' })
     await t.ticks(4)
     expect(t.calls).toEqual([])
     const u = watching({ question: null, dialog: null })
