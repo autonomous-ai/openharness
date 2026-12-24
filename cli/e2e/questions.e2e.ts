@@ -271,8 +271,9 @@ describe('an agent asks a question', () => {
     const agent = await create(d, client, 'claude', 'permit-subagent-next-turn')
     const isAsked = (frame: Frame) => frame.type === 'commander_question' && frame.agentId === agent.id
     const starts = () => d.log().split(' started · engine=claude').length
-    const ran = () => readdirSync(d.root, { recursive: true, encoding: 'utf8' }).some((file) =>
-      /subagents[\\/]agent-.*\.jsonl$/.test(file) && readFileSync(join(d.root, file), 'utf8').includes('"ran printf hi"'))
+    const projects = d.env.CLAUDE_PROJECTS_DIR!
+    const ran = () => readdirSync(projects, { recursive: true, encoding: 'utf8' }).some((file) =>
+      /subagents[\\/]agent-.*\.jsonl$/.test(file) && readFileSync(join(projects, file), 'utf8').includes('"ran printf hi"'))
 
     await spawnScout(client, agent.id)
     const started = client.next(isTurn('turn_started', agent.id), 45_000, 'turn_started')
