@@ -185,8 +185,12 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
         if (before === 'popup_open') return null
         if (!before) return null
         // A dialog opened over the box as it was typed, which says keys go into the box (#6173): the box holding this message
-        // alone, its Enter goes in as before; with anything else there it is a person's draft.
-        if (before === 'draft_open' && capture !== null && (await submission.read(read, capture, text))?.box === 'own') return null
+        // alone, its Enter goes in as before, as with it drawn as its label or capped over a box that was empty before the
+        // paste; with anything else there it is a person's draft.
+        if (before === 'draft_open' && capture !== null) {
+          const box = (await submission.read(read, capture, text))?.box
+          if (box === 'own' || (box === 'maybe' && !screen.pane.draft)) return null
+        }
         // In another conversation since, the agent's screen is never read as typed again: [left] looks at it next (#5757).
         const over = now?.agentId === read.agentId && now.sessionId !== read.sessionId
         if (over || !passingHold(before) || tries >= ENTER_CHECK_TRIES) {
