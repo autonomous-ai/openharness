@@ -2791,7 +2791,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (own) return { agentId: own.agentId, keys: noticeKeys(own), host: 'harness' }
     const entry = outsideEntries().find(({ agent }) => agent.engine === engine && agent.sessionId === sessionId)
     if (entry) return { agentId: entry.agent.id, keys: noticeKeys(entry.agent), host: entry.agent.host }
-    return { agentId: observedAgentId(engine, sessionId), keys: [], host: '', who: { ...who, engine } }
+    // Its session's key, from its process or conversation alone: the core may have bound that session to a Harness agent
+    // moments ago, which the devices' copy of its agents holds at its next read, and the card moves to it then (#6175).
+    return { agentId: observedAgentId(engine, sessionId), keys: noticeKeys({ engine, sessionId }), host: '', who: { ...who, engine } }
   }
   /** The agent a session's notice and nudge are kept under, so its marks are cleared under the same id: a Harness agent or
    *  another source's row may hold the session under an id of its own. */
@@ -3695,10 +3697,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     observed?.stopReported(observedAgentId(engine, sessionId), yes || cards !== undefined)
     return cards ? { nudge: yes, cards } : { nudge: yes }
   }
-  /** The outside sources' lists as they are now: a restored notice waiting for one of their agents finds it. */
+  /** The outside sources' lists as they are now: a restored notice waiting for one of their agents finds it, and a card
+   *  of a session no list held moves to the one that holds it, in its app. */
   const lookOutside = (entries: HostEntry[]): void => part.call('notices', () =>
-    notices.look(false, () => entries.map(({ agent }) => listedAgent(agent.id, agent))))
-  /** The core's agents as last read: a restored notice waiting for a Harness agent finds it. */
+    notices.look(false, () => entries.map(({ agent }) => ({ ...listedAgent(agent.id, agent), host: agent.host }))))
+  /** The core's agents as last read: a restored notice waiting for a Harness agent finds it, and a card filed before this
+   *  read held its session moves to it. */
   const lookHarness = (): void => part.call('notices', () =>
     notices.look(true, () => core.agents.advertised().map((session) => listedAgent(session.agentId, session))))
 
@@ -5796,7 +5800,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         // names though no list holds it now; only Claude Code and Codex ring.
         if ((source === 'person' || source === 'dial') && (event.engine === 'claude' || event.engine === 'codex')) {
           const found = noticeCaller({ text: '', engine: event.engine, sessionId: event.sessionId })
-          part.call('notices', () => notices.prompted(found.keys.length > 0 ? found : { ...found, keys: noticeKeys(event) }, source, cardOut))
+          part.call('notices', () => notices.prompted(found, source, cardOut))
         }
         // Claude Code runs one session a process, so another's start there is the person's `/clear` or `/resume`, no exit:
         // the conversations before it are over, and their cards go (2026-12-07). Not Codex's: since 0.167 one server a

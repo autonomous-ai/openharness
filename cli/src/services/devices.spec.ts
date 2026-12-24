@@ -19528,6 +19528,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(saved()).toEqual({ v: 1, cards: [{ agentId: ID, keys: ['claude:sess-1'], id: ids()[0], line: LINE, host: 'orca', at: T }] })
     })
 
+    // The caller's key is its session's, to find its agent after a restart too (#6175).
     it('a Harness agent\'s card and a caller no list holds are kept too', () => {
       const { listener } = devices({ core: bound() })
       listener.notice({ text: LINE, engine: 'claude', sessionId: 's-h1' })
@@ -19536,7 +19537,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       const [own, caller] = ids()
       expect(saved().cards).toEqual([
         { agentId: 'h1', keys: ['claude:s-h1'], id: own, line: LINE, host: 'harness', at: T },
-        { agentId: observedAgentId('codex', 't-9'), keys: [], id: caller, line: LINE, host: '',
+        { agentId: observedAgentId('codex', 't-9'), keys: ['codex:t-9'], id: caller, line: LINE, host: '',
           who: { name: 'api', engine: 'codex', machine: 'This machine' }, at: T },
       ])
     })
@@ -19672,8 +19673,9 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       port.observed(hook('turn-stop'))
       await vi.advanceTimersByTimeAsync(STOP_HOOK_GRACE_MS)
       expect(calls('replaceNotifications').at(-1)?.[0]).toContainEqual({ agentId: ID, machineId: 'machine-1', question: true, text: LINE })
-      // Held again: the wait's own question took its place in the session.
-      expect(calls('hold').at(-1)).toEqual([ID, restored, card('Terminal')])
+      // Held again: the wait's own question took its place in the session. In its app: the observed source lists its session
+      // now, and the card is that agent's (#6175).
+      expect(calls('hold').at(-1)).toEqual([ID, restored, card('Orca')])
       expect(calls('question').filter(([, id]) => id === restored)).toEqual([])
     })
 
