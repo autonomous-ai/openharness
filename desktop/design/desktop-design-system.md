@@ -650,6 +650,42 @@ adding it again.` (or `The file …`). The terminal view has no composer: the li
 after the voice's own line and before a question's. While text is back there,
 the mic has its retry face; a tap sends it again, a swipe down deletes it.
 
+**Phone chat's place** (`mobile/lib/chat/chat_place.dart`, #6101): at the end,
+within 16 points of it, the chat follows what arrives. Anywhere else the lines
+being read stand still on the glass, whatever is added, grows, is let go of or
+is read again, and when the question card, a line or a taller message box takes
+room under them. Only the keyboard moves them: the last line over the message
+box stays the last one. A round ↓ (`Jump to latest` to a screen reader), 44
+points, stands at the bottom right over the conversation while the reader is
+not at the end; a tap goes to the end and follows again, as does a send that
+went.
+
+**Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
+agent's question is no row of the conversation. Its card stands under it, right
+over the message box and its lines, at the card radius (12), and takes at most
+half the room between the title and the message box. Its answers come after its
+text in the same scroll, so a command is passed whole before its Yes, its rows
+one under the other as the agent draws them. Text and answers that fit show
+whole. While something is below, the edge the card is cut at fades out under a
+small chevron and its scrollbar shows, without a touch. An answer is pressed
+only where its whole button stands above the fade: any other tap there scrolls
+the card on, and a screen reader, which says each answer whole, presses it
+anywhere. Each question opens at its top; one answered elsewhere leaves.
+A card the phone can't be sure is whole says so first, `Not the whole command`
+(`Not the whole question` for a plain one), and has no answers, only `Answer in
+terminal`; a spoken answer presses nothing there. Where the agent asks and the
+phone can't read what, the card says `Needs you`, with the same button.
+
+**Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
+only at a tap on the message box, never for a question, a first task, words that
+came back, a sheet that closes or the return from another app. It closes at a
+drag or a tap on the conversation and after a send that went; after one that
+didn't, it stays with the words. That first tap still does its own work: a link
+opens, an answer is given, ↓ goes to the end. A send answered late closes
+nothing and moves nothing once the person has gone on in the chat. In the first
+session the chat's mic records, and what is said or typed replaces the task that
+stands ready in the agent's prompt; only the terminal's mic sends that task.
+
 **Phone agent's account** (`mobile/lib/phone/terminal_page.dart`,
 `mobile/lib/accounts/agent_account_line.dart`, #5852): the phone has no
 footer, so the agent page's menu has an `Account` row in its first card, its
