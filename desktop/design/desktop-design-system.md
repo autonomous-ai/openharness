@@ -665,6 +665,16 @@ starts with a 14-point mark: a spinner while it runs or waits for permission, a
 check mark once it went well, an x in red once it failed, and a small dot where
 the conversation went on and the phone was not told how it went.
 
+**Phone chat's work** (`mobile/lib/chat/chat_view.dart`, #6134): `Working…`,
+the typing dots and Stop show from the start of a turn the phone heard to its
+end, through a long quiet tool or a question. The computer's word that the agent
+is idle ends it too, as after a cancel from another app. Of any other, as in a
+chat opened in the middle of a turn or once the computer was out of reach, they
+show while the lists say the agent works. `Working… 12s` counts, and `Worked for
+12s` follows, only for a turn the phone heard begin, with the computer in reach
+since. Stop, or Interrupt in the agent's menu, pressed again within a second does
+nothing: two Escs that close open Claude Code's Rewind.
+
 **Phone chat's question** (`mobile/lib/chat/chat_view.dart`, #6101): the
 agent's question is no row of the conversation. Its card stands under it, right
 over the message box and its lines, at the card radius (12), and takes at most

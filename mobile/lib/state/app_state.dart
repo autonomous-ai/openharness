@@ -600,6 +600,9 @@ class AppNotifier extends ChangeNotifier {
   /// a page at a time with `session_get` only when a chat is opened, and the
   /// same live events [sessionPreviews] hears.
   late final chatConversations = ChatConversations(
+    // A turn its chat heard begin goes on to its end, though nothing proves it meanwhile: a long quiet tool, a question.
+    isWorking: (machineId, agentId, heard) =>
+        heard || agentIsProcessing(machineId, agentId),
     reader: (machineId, sessionId) => (before) async {
       final reply = await _conn(machineId).request(
         'session_get',
@@ -3680,9 +3683,8 @@ class AppNotifier extends ChangeNotifier {
   @visibleForTesting
   static const staleProbesBeforeRedial = 2;
 
-  /// The clock the agent list's tick, the silence watch and [sentMessages] read: a field only so a
-  /// test under a fake clock moves it.
-  @visibleForTesting
+  /// The clock the agent list's tick, the silence watch, [sentMessages] and an agent page's Interrupt read: a field
+  /// only so a test under a fake clock moves it.
   DateTime Function() syncClock = DateTime.now;
 
   /// Per machine, the silence watch's look ([_checkSilence]), on its agent-list timer's lifetime.
@@ -6756,7 +6758,8 @@ class AppNotifier extends ChangeNotifier {
   /// Fed by `turn_started`/`turn_heartbeat`/`turn_ended` and by the same watchdog that clears a
   /// stalled turn, so it answers what the tiles already draw rather than a second opinion.
   ///
-  /// Read by the model menu, which disables itself for exactly the agents the CLI would refuse with
+  /// Read by Chat UI, for the turns it did not hear begin ([chatConversations]), and by the
+  /// model menu, which disables itself for exactly the agents the CLI would refuse with
   /// AGENT_BUSY. It is deliberately NOT authoritative: only the CLI inspects the pane, and a turn
   /// can begin between a build and a tap. This spares the user the round trip in the common case;
   /// the refusal remains the thing that guarantees no turn is lost.
@@ -6773,20 +6776,25 @@ class AppNotifier extends ChangeNotifier {
   PendingQuestion? questionFor(String machineId, String agentId) =>
       machineStates[machineId]?.blockedAgents[agentId];
 
+  /// The agent's work is over. What it asks stands: see [_cancelTurnActivity].
+  void _endWork(String machineId, String agentId) {
+    final key = _turnActivityKey(machineId, agentId);
+    _turnActivityWatchdogs.remove(key)?.cancel();
+    // Every ordinary end of a turn comes through here — `turn_ended`, a cancel's
+    // idle, a disconnect, a deleted agent — so this is where the clock stops. An
+    // end for a turn this process never saw start contributes nothing (see
+    // `HarnessStats.onTurnEnded`), which is what makes the disconnect sweep safe.
+    stats.onTurnEnded(key);
+    machineStates[machineId]?.processingAgentIds.remove(agentId);
+  }
+
   void _cancelTurnActivity(
     String machineId,
     String agentId, {
     bool keepDialog = false,
   }) {
-    final key = _turnActivityKey(machineId, agentId);
-    _turnActivityWatchdogs.remove(key)?.cancel();
-    // Every ordinary end of a turn comes through here — `turn_ended`, a
-    // disconnect, a deleted agent — so this is where the clock stops. An end for
-    // a turn this process never saw start contributes nothing (see
-    // `HarnessStats.onTurnEnded`), which is what makes the disconnect sweep safe.
-    stats.onTurnEnded(key);
+    _endWork(machineId, agentId);
     final machine = machineStates[machineId];
-    machine?.processingAgentIds.remove(agentId);
     // A question cannot outlive its own turn — the daemon's watcher says the
     // same thing from the other end, tearing down and announcing a close when
     // the turn ends. Clearing here as well means the row cannot survive a close
@@ -6801,6 +6809,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   void _clearMachineActivity(MachineState machine) {
+    chatConversations.outOfHearing(machine.machine.machineId);
     for (final agentId in machine.processingAgentIds.toList()) {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
@@ -10342,6 +10351,9 @@ class AppNotifier extends ChangeNotifier {
     final machineId = machine.machine.machineId;
     final wasOnline = machine.nodeOnline;
     machine.nodeOnline = online;
+    // A new line too, not only a lost one ([_clearMachineActivity]): a redial never says the old one was lost
+    // ([WsConn.forceReconnect]).
+    if (isNewLine || !online) chatConversations.outOfHearing(machineId);
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
     // machine going to sleep starts the fast reads again, before its own poll below starts.
     if (!online && wasOnline != false) {
@@ -12558,8 +12570,14 @@ class AppNotifier extends ChangeNotifier {
       // another window, or on the dial. Whoever got there first, everyone else
       // is told to stop drawing it.
       case 'commander_question_close':
-        final agentId = _eventAgentId(machine, event, payload);
         final requestId = payload['requestId'];
+        // By the request first: once the agent moved conversation (a `/clear`), the frame names the one it left.
+        final agentId =
+            machine.blockedAgents.values
+                .where((asked) => asked.requestId == requestId)
+                .firstOrNull
+                ?.agentId ??
+            _eventAgentId(machine, event, payload);
         if (agentId != null) {
           sentMessages.questionClosed(machineId, agentId, requestId);
           final open = machine.blockedAgents[agentId];
@@ -12670,6 +12688,19 @@ class AppNotifier extends ChangeNotifier {
           );
         }
         return;
+      // Idle is said of a turn that is over, never of one that waits on the person, which reads as unknown
+      // (cli/src/lib/turnActivity.ts). A turn cancelled through Harness ends with this word alone, and any other may
+      // be told it again after its end: nothing to redraw then. What the agent asks stays: a cancel says idle before
+      // its dialog closes, if it does, and the computer tells that itself (`commander_question_close`).
+      case 'agent_activity':
+        if (payload case {'activity': {'state': 'idle'}}) {
+          final agentId = _eventAgentId(machine, event, payload);
+          final worked = machine.processingAgentIds.contains(agentId);
+          if (worked) _endWork(machineId, agentId!);
+          _ingestPreview(machine, event, type, payload);
+          if (worked) break;
+        }
+        return;
       // ⚠️ Everything else changed nothing here, so it must not redraw. The machine streams every
       // agent's live chat — `text_delta`, `tool_start`, … — down this socket, several per second
       // per agent, and each one used to rebuild every screen listening to this notifier.
@@ -12749,6 +12780,7 @@ class AppNotifier extends ChangeNotifier {
   @override
   void notifyListeners() {
     _seeWatchedAgent();
+    chatConversations.workingChanged();
     if (!kTypingTrace) {
       super.notifyListeners();
       return;

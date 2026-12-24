@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/demo/sample_mode.dart';
 import 'package:harness_mobile/demo/sample_screen.dart' show SayEntry;
@@ -12,6 +13,8 @@ import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/sent_messages.dart';
 
 import 'viewer_app_fixture.dart' show viewerApp;
+
+import 'voice_fakes.dart';
 
 const _studio = 'sample-studio';
 
@@ -302,6 +305,23 @@ void main() {
     expect(screen, contains('› add rate limiting to the login route'));
     expect(screen, contains('• Building'));
     expect(screen, isNot(contains('On it — add rate limiting')));
+    await closeDown(tester);
+  });
+
+  testWidgets('in chat, Stop shows while a harness works, and stops it', (
+    tester,
+  ) async {
+    chatViewStore.storageForTest = MemoryKeyValueStore();
+    await chatViewStore.setChatByDefault(true);
+    addTearDown(() => chatViewStore.setChatByDefault(false));
+    final notifier = await openSample(tester);
+    expect(notifier.agentIsProcessing(_studio, 'sample-fix-login'), isTrue);
+
+    await tester.tap(find.byTooltip('Stop'));
+    await settle(tester, const Duration(seconds: 1));
+
+    expect(notifier.agentIsProcessing(_studio, 'sample-fix-login'), isFalse);
+    expect(find.byTooltip('Stop'), findsNothing);
     await closeDown(tester);
   });
 

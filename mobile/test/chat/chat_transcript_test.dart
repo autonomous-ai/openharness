@@ -199,6 +199,8 @@ void main() {
         ('text_delta', {'content': 'Built.'}),
         ('tool_start', {'id': 'b', 'tool': 'Read', 'input': 'b'}),
         ('turn_ended', <String, dynamic>{}),
+        // Idle: what a cancel through Harness says in place of the turn's end.
+        ('agent_activity', <String, dynamic>{}),
         ('turn_started', <String, dynamic>{}),
         ('user_message', {'content': 'And now?'}),
       ]) {
@@ -322,6 +324,16 @@ void main() {
         hear(chat, [_event('turn_ended', {})]);
         expect(tools(chat), {'a': 'over'});
       });
+
+      test('read as its turn is cancelled, is over', () async {
+        final read = Completer<ChatHistoryPage>();
+        final chat = ChatConversation(read: (_) => read.future);
+        final opening = chat.open();
+        hear(chat, [start('a'), _event('agent_activity', {})]);
+        read.complete(_page([start('a')]));
+        await opening;
+        expect(tools(chat), {'a': 'over'});
+      });
     });
 
     for (final (what, before, after, held) in [
@@ -419,6 +431,7 @@ void main() {
     test('read once each, and only an open one hears live events', () async {
       var reads = 0;
       final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
         reader: (machineId, sessionId) => (_) async {
           reads++;
           return _page([]);
@@ -438,6 +451,7 @@ void main() {
     test('an agent nobody has talked to yet is an empty chat, read from nowhere, and its first session a chat of its own', () async {
       final read = <String>[];
       final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
         reader: (machineId, sessionId) => (_) async {
           read.add(sessionId);
           return _page([]);
@@ -461,6 +475,7 @@ void main() {
       // The daemon sends the session (agent_synced) just before the turn, and the page opens that session's chat a
       // frame later: the turn had already gone by, and the read, made while OpenCode was answering, held only "hi".
       final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
         reader: (machineId, sessionId) =>
             (_) async => _page([
               _event('user_message', {'content': 'hi'}),
@@ -487,10 +502,90 @@ void main() {
     });
   });
 
+  group("one's own agent's work", () {
+    test('is drawn gone when it ends, in a chat opened during it', () async {
+      var working = true;
+      final conversations = ChatConversations(
+        isWorking: (_, _, _) => working,
+        reader: (machineId, sessionId) =>
+            (_) async => _page([]),
+      );
+      final chat = conversations.open('m1', 'a1', 's1');
+      await Future<void>.delayed(Duration.zero);
+      expect(chat.working, isTrue);
+      var redraws = 0;
+      chat.addListener(() => redraws++);
+
+      working = false;
+      conversations.workingChanged();
+      expect(redraws, 1);
+    });
+
+    test('a turn whose end came while the chat had not loaded gives its time, and none to the next', () async {
+      var fails = true;
+      final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
+        reader: (machineId, sessionId) =>
+            (_) async => fails ? throw StateError('away') : _page([]),
+      );
+      final chat = conversations.open('m1', 'a1', 's1');
+      await Future<void>.delayed(Duration.zero);
+      expect(chat.load, ChatLoad.failed);
+
+      conversations
+        ..ingest('m1', 'a1', 's1', 'turn_started', {'userMessage': 'hi'})
+        ..ingest('m1', 'a1', 's1', 'turn_ended', {});
+      fails = false;
+      await chat.open();
+      expect(chat.lastTurn, isNotNull);
+      expect(chat.workingSince, isNull);
+    });
+
+    test('a turn heard begin during the read, on a line lost since, has no time once the read lands', () async {
+      final page = Completer<ChatHistoryPage>();
+      final conversations = ChatConversations(
+        isWorking: (_, _, _) => true,
+        reader: (machineId, sessionId) =>
+            (_) => page.future,
+      );
+      final chat = conversations.open('m1', 'a1', 's1');
+      conversations
+        ..ingest('m1', 'a1', 's1', 'turn_started', {'userMessage': 'hi'})
+        ..outOfHearing('m1');
+      page.complete(_page([]));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(chat.items.single.text, 'hi');
+      expect(chat.workingSince, isNull);
+    });
+
+    test('a turn goes on no more once the agent is in another conversation, where its end is not told', () async {
+      final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
+        reader: (machineId, sessionId) =>
+            (_) async => _page([]),
+      );
+      final chat = conversations.open('m1', 'a1', 's1');
+      await Future<void>.delayed(Duration.zero);
+      conversations.ingest('m1', 'a1', 's1', 'turn_started', {
+        'userMessage': 'hi',
+      });
+      expect(chat.working, isTrue);
+
+      conversations.ingest('m1', 'a1', 's2', 'turn_started', {
+        'userMessage': 'anew',
+      });
+      expect(chat.working, isFalse);
+      expect(chat.workingSince, isNull);
+      expect(chat.items.single.text, 'hi');
+    });
+  });
+
   group("a shared agent's conversation", () {
     test('is read once, and asked again is the same one', () async {
       var reads = 0;
       final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
         reader: (machineId, sessionId) =>
             (_) async => _page([]),
       );
@@ -521,6 +616,7 @@ void main() {
       'live events arrive as a list, and a turn shows working then not',
       () async {
         final conversations = ChatConversations(
+          isWorking: (_, _, heard) => heard,
           reader: (machineId, sessionId) =>
               (_) async => _page([]),
         );
@@ -555,6 +651,7 @@ void main() {
       'dropped, it holds nothing, and later events change nothing',
       () async {
         final conversations = ChatConversations(
+          isWorking: (_, _, heard) => heard,
           reader: (machineId, sessionId) =>
               (_) async => _page([]),
         );
@@ -592,6 +689,7 @@ void main() {
     test('a read still out when it is dropped lands nowhere', () async {
       final page = Completer<ChatHistoryPage>();
       final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
         reader: (machineId, sessionId) =>
             (_) async => _page([]),
       );
@@ -614,6 +712,7 @@ void main() {
       'a read the owner cannot answer is unavailable; any other is failed',
       () async {
         final conversations = ChatConversations(
+          isWorking: (_, _, heard) => heard,
           reader: (machineId, sessionId) =>
               (_) async => _page([]),
         );
@@ -636,6 +735,7 @@ void main() {
 
     test("opening more of one's own chats keeps the shared one", () async {
       final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
         reader: (machineId, sessionId) =>
             (_) async => _page([]),
       );
@@ -654,6 +754,7 @@ void main() {
 
     test('clear forgets them too', () async {
       final conversations = ChatConversations(
+        isWorking: (_, _, heard) => heard,
         reader: (machineId, sessionId) =>
             (_) async => _page([]),
       );

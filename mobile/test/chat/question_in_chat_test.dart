@@ -493,6 +493,42 @@ void main() {
       await phone.close();
     });
 
+    // A cancel says idle at once, and the dialog closes later, or not at all (cli/src/core/turns/cancel.ts).
+    testWidgets('stands after its turn was cancelled, until the computer says '
+        'it is gone', (tester) async {
+      final phone = await open(tester, engine: 'claude');
+      void working(Matcher shown) {
+        expect(find.textContaining('Working…'), shown);
+        expect(find.byType(TypingDots), shown);
+        expect(find.byTooltip('Stop'), shown);
+      }
+
+      await phone._event('turn_started', {'userMessage': 'Deploy it'});
+      await phone.draws(permission);
+      // The second is a helper's, which works on after the cancel.
+      for (final id in ['q1', 'q2']) {
+        await phone._event('turn_heartbeat', {});
+        await phone.asks(id, answers);
+        await tester.pump(const Duration(seconds: 2));
+        working(findsOneWidget);
+        expect(_needsYou, findsOneWidget);
+
+        await phone._event('agent_activity', {
+          'activity': {'state': 'idle'},
+        });
+        working(findsNothing);
+        expect(_needsYou, findsOneWidget);
+        await tester.pump(const Duration(seconds: 13));
+        expect(_needsYou, findsOneWidget);
+        expect(phone.app.questionFor('m', 'a')?.requestId, id);
+
+        await phone.gone(id);
+        working(findsNothing);
+        expect(_needsYou, findsNothing);
+      }
+      await phone.close();
+    });
+
     testWidgets('comes at once for an engine the phone reads no dialog of', (
       tester,
     ) async {
