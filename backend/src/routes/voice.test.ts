@@ -6,7 +6,7 @@
 // its memory back.
 import http from 'node:http'
 import { once } from 'node:events'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Socket } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
@@ -111,6 +111,8 @@ import { errorHandler } from '../middlewares/errorHandler.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
 import { env } from '../config/env.js'
 import { voiceInflightBytes } from '../lib/voiceBudget.js'
+import { takeVoiceSlot, useSharedVoiceSlots } from '../lib/voiceSlots.js'
+import { FakeSlotStore } from '../lib/voiceSlots.test-support.js'
 import { logger } from '../utils/logger.js'
 
 const FREE: PlanRow = { id: 'plan-free', autonomousEnv: 'prod', isDefault: true, dailyVoiceLimitSeconds: 120 * 60 }
@@ -957,6 +959,99 @@ describe('POST /api/voice/stt', () => {
       spent('user-1', 7200)
       expect((await send(app, wav(2))).statusCode).toBe(429)
       expect(voiceInflightBytes()).toBe(0)
+    })
+  })
+
+  describe('running at once', () => {
+    let slots: FakeSlotStore
+    beforeEach(() => { slots = new FakeSlotStore(); useSharedVoiceSlots(slots) })
+    afterEach(() => { useSharedVoiceSlots(null); vi.restoreAllMocks() })
+    const freed = () => vi.waitFor(() => {
+      expect(slots.held('user-1')).toBe(0)
+      expect(voiceInflightBytes()).toBe(0)
+    })
+
+    it('answers an upload past the 10 as a full memory budget does, touching neither it, the quota nor Deepgram', async () => {
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
+      env.VOICE_INFLIGHT_MAX_BYTES = 1
+      const full = await send(app, wav(1))
+      expect(full.statusCode).toBe(503)
+      warn.mockClear()
+
+      const held = await Promise.all(Array.from({ length: 10 }, () => takeVoiceSlot('user-1')))
+      const res = await send(app, wav(1))
+      expect(res.statusCode).toBe(503)
+      expect(res.json()).toEqual(full.json())
+      expect(res.json().error.code).toBe('VOICE_BUSY')
+      // The budget has no room either, and it is not what refused.
+      expect(warn.mock.calls).toEqual([['voice-stt: too many running at once', { user: 'user-1' }]])
+      expect(store.reservations.size).toBe(0)
+      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
+
+      env.VOICE_INFLIGHT_MAX_BYTES = budget
+      held[0]!()
+      expect((await send(app, wav(1))).statusCode).toBe(200)
+      for (const release of held) release!()
+    })
+
+    it.each<[string, () => Promise<{ statusCode: number }>, number]>([
+      ['is answered', () => send(app, wav(1)), 200],
+      ['fails at the transcriber', () => {
+        transcribeWavWithDeepgram.mockRejectedValueOnce(new Error('Deepgram HTTP 500'))
+        return send(app, wav(1))
+      }, 502],
+      ['is past the day\'s voice', () => { spent('user-1', 7200); return send(app, wav(1)) }, 429],
+      ['is not WAV', () => send(app, Buffer.alloc(64, 1)), 415],
+      ['has no memory', () => { env.VOICE_INFLIGHT_MAX_BYTES = 1; return send(app, wav(1)) }, 503],
+    ])('gives its slot back when the upload %s', async (_how, upload, status) => {
+      const hold = vi.spyOn(slots, 'hold')
+      expect((await upload()).statusCode).toBe(status)
+      expect(hold).toHaveBeenCalledTimes(1)
+      await freed()
+    })
+
+    // A real server and client: an injected request has no connection to lose.
+    describe('the client leaves mid-upload', () => {
+      let req: http.ClientRequest
+      afterEach(() => { req.destroy() })
+      /** Sends the start of an upload, [bytes] of its audio. `read` waits until the server has them all. */
+      const begin = async (bytes: number) => {
+        let connection!: Socket
+        app.server.once('connection', (socket) => { connection = socket })
+        await app.listen({ port: 0, host: '127.0.0.1' })
+        const { payload, headers } = multipart(Buffer.alloc(bytes))
+        req = http.request({ host: '127.0.0.1', port: (app.server.address() as AddressInfo).port, method: 'POST',
+          path: VOICE_STT_PATH, headers: { ...headers, 'content-length': payload.length + 1_000_000, authorization: 'Bearer token-of-user-1' } })
+        req.on('error', () => { /* its own hang-up */ })
+        req.write(payload.subarray(0, -30))
+        const read = () => vi.waitFor(() => expect(connection.bytesRead).toBeGreaterThan(bytes), { timeout: 5_000 })
+        // Not once(): the server's socket also emits the cut request's parse error.
+        const leave = async () => { const closed = new Promise((resolve) => connection.once('close', resolve)); req.destroy(); await closed }
+        return { read, leave }
+      }
+
+      it.each([['inside its audio', 64_000], ['past the size limit', 25 * 1024 * 1024 + 64_000]])('%s', async (_where, bytes) => {
+        const { read, leave } = await begin(bytes)
+        await vi.waitFor(() => expect(slots.held('user-1')).toBe(1))
+        await read()
+        await leave()
+        await freed()
+        expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
+      })
+
+      it('while its slot is being taken', async () => {
+        let open!: () => void
+        const gate = new Promise<void>((resolve) => { open = resolve })
+        const hold = slots.hold.bind(slots)
+        const asked = vi.spyOn(slots, 'hold').mockImplementationOnce(async (...args) => { await gate; return hold(...args) })
+        const drop = vi.spyOn(slots, 'drop')
+        const { leave } = await begin(64_000)
+        await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(1))
+        await leave()
+        open()
+        await vi.waitFor(() => expect(drop).toHaveBeenCalledTimes(1))
+        await freed()
+      })
     })
   })
 })
