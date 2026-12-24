@@ -349,3 +349,15 @@ Real captures, taken in a throwaway tmux of a real account at its weekly limit, 
 answered. Plain text, no SGR. The banner's folder is written `/tmp/work` and the time zone `Europe/Oslo`. The
 `Switch to usage credits` form of #6018 has no capture: no account here drew it, and 2.1.357's binary holds that row
 in no string of its own, so its words come from the issue's pane and are pinned in `cli/src/cable/limitMenu.spec.ts`.
+
+## Claude Code 2.1.357, its turn over (#6127)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| background-shell-2.1.357-{130x40,42x24}.txt | 130 × 40, 42 × 24 | an ended turn whose background command still runs: `· 1 shell ·` in the footer, cut after it at 42 columns |
+| background-none-2.1.357-130x40.txt | 130 × 40 | the same turn once the command was killed in Claude Code's own list |
+| background-subagent-2.1.357-130x40.txt | 130 × 40 | a sub-agent at work with the lead's turn over |
+| background-subagent-waiting-2.1.357-130x40.txt | 130 × 40 | a sub-agent that ended its own turn to wait for its command |
+
+Real captures (`tmux capture-pane -e`) of Claude Code in a container, in `/tmp/work` on a stand-in model, with no account. Nothing in
+them is written over.
