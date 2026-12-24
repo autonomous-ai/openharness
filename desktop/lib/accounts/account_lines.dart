@@ -73,10 +73,10 @@ String elsewhereTitle(AccountElsewhere account) =>
 String accountName(EngineAccount account) =>
     account.isDefault ? kSystemDefault : _name(account.name, account.number);
 
-/// The account an agent of [engine] runs on, by its folder [home], as a row about the agent names it: an added one of
-/// [accounts], that computer's of [engine]. Null for System default, which goes unnamed among agents (#6156), and so for
-/// a folder that is no listed account's: it was removed, and such an agent goes back to System default (#5895), or the
-/// list isn't read yet.
+/// The added account an agent of [engine] runs on, by its folder [home], as a row about the agent names it. [accounts] are
+/// its computer's of [engine]. Null on System default, which no row of an agent names (#6156): its id is no folder's
+/// ([accountId]). Null also for a folder that is no listed account's: the account was removed, and its agent goes back to
+/// System default (#5895), or the list isn't read yet.
 String? agentAccountLabel(
   List<EngineAccount> accounts,
   AccountEngine engine,
@@ -84,9 +84,7 @@ String? agentAccountLabel(
 ) {
   if (home == null) return null;
   final id = _folderId(engine, home);
-  final account = accounts
-      .where((each) => !each.isDefault && each.id == id)
-      .firstOrNull;
+  final account = accounts.where((each) => each.id == id).firstOrNull;
   return account == null ? null : accountName(account);
 }
 
