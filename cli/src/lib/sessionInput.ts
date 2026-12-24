@@ -1698,7 +1698,12 @@ export class SessionInputController {
       if (this.stopping && !keyWentIn(result)) throw new StopUnsure()
       return result
     }
-    if (!policy || !stop) return press('C-c')
+    if (!policy || !stop) {
+      // A permission or a question open takes the engine's own key, where it declares one; read once, within a declared
+      // Stop's bound. Unreadable, it is Ctrl-C, as before.
+      const asked = policy?.askedKey && await this.stopRead(session, Math.min(this.now() + STOP_READ_MS, holdEnd))
+      return press(asked && (asked.messageHold === 'permission_open' || asked.messageHold === 'question_open') ? policy!.askedKey! : 'C-c')
+    }
     if (state.stopping) {
       // Not stopped by the first, so not by this one, in its words: said once, by the first where it tells the person.
       const firstTells = state.stoppingTells === true

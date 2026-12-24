@@ -703,6 +703,25 @@ describe('the watch after a turn ends, and from an attach', () => {
     expect(onQuestion).toHaveBeenCalledTimes(2)
     watcher.stopAll()
   })
+  // A Stop whose key read nothing of the screen (#6141): Claude Code's Esc closes its question a moment after the press, and
+  // a Ctrl-C it ignores leaves it asking. Read as at a turn's end, the first goes once reads agree; the second stays said.
+  it.each([
+    ['closed by the Stop\'s key', true],
+    ['left open by it', false],
+  ])('a question as a Stop comes, %s, goes from the screens only once its dialog is gone', async (_how, closes) => {
+    const { watcher, pane, onQuestion, onQuestionGone, id } = watching()
+    watcher.start(id)
+    pane.view = view
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.linger(id, 'turn')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onQuestionGone).not.toHaveBeenCalled()
+    if (closes) pane.view = null
+    await vi.advanceTimersByTimeAsync(AFTER_TURN_MS + POLL_MS * 4)
+    expect(onQuestionGone).toHaveBeenCalledTimes(closes ? 1 : 0)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    watcher.stopAll()
+  })
   // A read that finds it drawn ends a run of misses, as a poll's does: one flicker after is one miss, not a close.
   // One ring: pushed again after a miss under the one id, which a device drops as a repeat (announce).
   it('a poll\'s miss, then a read at the turn\'s end that finds the question drawn, then one flicker: still open, under one id', async () => {

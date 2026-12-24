@@ -21,7 +21,7 @@ export interface CancelDeps {
   /** The Wi-Fi device's service, wherever it runs (core/wifi.ts). */
   device: () => Pick<WifiFeed, 'turnEnded'> | undefined
   stopHeartbeat: (sessionId: string) => void
-  questionWatcher: Pick<QuestionWatcher, 'stop'>
+  questionWatcher: Pick<QuestionWatcher, 'stop' | 'linger'>
   mirror: Pick<TurnRecaps, 'cancel'>
   turnActivity: Pick<TurnActivity, 'observe'>
   /** When each open turn started (the heartbeats'): the WiFi device reads an agent as running by it. */
@@ -42,11 +42,13 @@ export function createCancel({
     const sessionId = record?.sessionId ?? id
     const target = record?.agentId ?? sessionId
     if (record) beforeCancel?.(record)
-    // What the turn's end closes, once the key is on its way.
-    const close = (): void => {
+    // What the turn's end closes, once the key is on its way. [read]: the key read nothing of the screen, so a question
+    // asked may still be open (#6141): it is read as at a turn's end, and goes only once its dialog is gone.
+    const close = (read = true): void => {
       device()?.turnEnded(target, true)
       stopHeartbeat(sessionId)
-      questionWatcher.stop(sessionId)
+      if (read) questionWatcher.stop(sessionId)
+      else questionWatcher.linger(sessionId, 'turn')
       mirror.cancel(sessionId) // close the device's "Working…" tile (bare done, no recap) — a cancel emits no turn_ended
       // ...but the turn IS over, and every window — not only the one that cancelled — reads it so at once,
       // rather than as working until the 30-second lease runs out and as unknown after (found end to end).
@@ -66,7 +68,7 @@ export function createCancel({
     // Cursor's sub-agents end with its turn's cancel, in its worker (engines/others/streams.ts).
     normalizers.closeTurns(sessionId)
     const cancelled = confirmed ? input.cancelConfirmed(target) : (void input.cancel(target), Promise.resolve(true))
-    close()
+    close(false)
     return cancelled
   }
   return cancelAgent

@@ -109,7 +109,7 @@ function setup(mode: 'inline' | 'worker', content = prompt('T1'), holds: { on?: 
     } })
   ingest.wireWatcher(watcher)
   const cancels = { input: { cancel: vi.fn(async () => true), cancelConfirmed: vi.fn(async () => true), stopReadsScreen: () => false }, device: { turnEnded: vi.fn() },
-    stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
+    stopHeartbeat: vi.fn(), questionWatcher: { stop: vi.fn(), linger: vi.fn() }, mirror: { cancel: vi.fn() }, turnActivity: { observe: vi.fn() },
     turnStartedAt: new Map<string, number>(), tell: vi.fn() }
   const cancel = createCancel({ ...cancels, device: () => cancels.device, resolve: () => row, beforeCancel: attach.beforeCancel, normalizers })
   const stopLog = vi.fn()
@@ -708,9 +708,11 @@ it.skipIf(win).each(replacedModes.flatMap(([mode, turn, end]) => (['replaced', '
   expect(t.normalizers.sessionTurnOpen(t.row.sessionId)).toBe(false)
   expect(t.cancels.input.cancel).toHaveBeenCalledExactlyOnceWith(t.row.agentId)
   expect(t.cancels.device.turnEnded).toHaveBeenCalledExactlyOnceWith(t.row.agentId, true)
-  for (const told of [t.cancels.stopHeartbeat, t.cancels.questionWatcher.stop, t.cancels.mirror.cancel, t.cancels.tell]) {
+  for (const told of [t.cancels.stopHeartbeat, t.cancels.mirror.cancel, t.cancels.tell]) {
     expect(told).toHaveBeenCalledExactlyOnceWith(t.row.sessionId)
   }
+  // Its key read nothing of the screen: a question asked is read as at a turn's end (#6141).
+  expect(t.cancels.questionWatcher.linger).toHaveBeenCalledExactlyOnceWith(t.row.sessionId, 'turn')
   expect(t.cancels.turnActivity.observe).toHaveBeenCalledExactlyOnceWith(t.row.sessionId, 'turn_ended')
   expect(t.cancels.turnStartedAt.size).toBe(0)
   expect(t.row.identityHold).toBe(TRANSCRIPT_REPLACED)
