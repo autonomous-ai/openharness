@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url'
 import type { FoundDialog, PaneView, QuestionRow, QuestionView } from '../facets/screen.js'
 import { cellAdvance } from '../../lib/cellAdvance.js'
 import { SgrCarry } from '../../lib/sgrCarry.js'
@@ -462,7 +463,23 @@ const CLAUDE_SCOPE_START_RE = /^Yes, (?:allow reading from|and (?:always )?allow
 const CLAUDE_SCOPE_RE = /^Yes, (?:allow reading from|and (?:always )?allow access to) \S.* (?:during this session|from this project)$/
 // Claude Code's own warnings that a change isn't shown whole (2.1.357's binary): a dialog with one is the computer's.
 const CLAUDE_UNSHOWN_RE = /cannot be (?:reviewed|shown in full)|too large to preview|could not be parsed for preview|was not previewed|approving will write/
-const TOOL_SUBJECT_RE = /^ (?:\S.* \u2014 .+ \(MCP\)|\u2502 Claude wants to search the web for: (.+))$/
+const TOOL_SUBJECT_RE = /^ \S.* \u2014 .+ \(MCP\)$/
+// A web search names its words over the box, behind a gutter, wrapped onto a second row where they don't fit (2.1.358 at
+// 43 columns; past two rows it cuts them with `\u2026`), and its call in the box (`Web Search("<words>")`). In a pane up to 96
+// columns wide it closes with `\u2502 This tool: Web Search` (2.1.351 on, 2.1.345 drew none: engines/claude/__fixtures__/permission-search-*).
+const SEARCH_HEAD = ' \u2502 Claude wants to search the web for: '
+const SEARCH_CALL_RE = /^ Web Search\("(.*)"\)$/
+const SEARCH_TAIL = ' \u2502 This tool: Web Search'
+
+/** A search's words from its rows over the box [heads] and in it [boxes], each as drawn, or null where they can't be told:
+ *  one row, or two whose join is the words of its call alone on its row, since a break inside a word reads as one at a
+ *  space. */
+function searchWords(heads: string[], boxes: string[]): string | null {
+  if (heads.length === 1) return heads[0].startsWith(SEARCH_HEAD) ? heads[0].slice(SEARCH_HEAD.length) : null
+  const call = boxes.length === 1 ? SEARCH_CALL_RE.exec(boxes[0])?.[1] : undefined
+  if (heads.length !== 2 || call === undefined || !/^ \u2502 \S/.test(heads[1])) return null
+  return `${heads[0]} ${heads[1].slice(3)}` === `${SEARCH_HEAD}${call}` ? call : null
+}
 
 /** The card of a Claude Code dialog headed `heading` under its frame at `top` that a subject names, or null for any
  *  other heading. */
@@ -489,8 +506,12 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
   // Between its box and its question, no row it doesn't draw (an MCP tool's `About the …` and its description, behind
   // a gutter, are its own); and none of its warnings anywhere, over two rows either.
   const name = heading.replace(TEAMMATE_RE, '')
-  const tail = under.slice(0, ask)
-  const own = (i: number, k: number) => name === 'Tool use' && (k === 0 ? /^ About the \S/.test(row(i)) : /^ \u2502 /.test(row(i)))
+  // An ask rule's paragraph (askRule) is all of a fetch's tail, and the last block of a tool's, over its `This tool` row.
+  const all = under.slice(0, ask)
+  const block = name === 'Fetch' ? (askRule(lines, all) ? all : null) : name === 'Tool use' ? toolRule(lines, all, rules[1]) : null
+  const tail = block ? all.filter((i) => !block.includes(i)) : all
+  const own = (i: number, k: number) => name === 'Tool use'
+    && (k === 0 ? /^ About the \S/.test(row(i)) || (tail.length === 1 && row(i) === SEARCH_TAIL) : /^ \u2502 /.test(row(i)))
   const plain = tail.every((i, k) => own(i, k))
     && !CLAUDE_UNSHOWN_RE.test(range(top + 1, start).map((i) => lines[i].trim().replace(/^\u2502 /, '')).join(' '))
   const card = (command: string | null, layout: boolean, header = heading): ReadCommand => ({ header, command: command ?? '\u2026',
@@ -526,24 +547,45 @@ function claudeSubject(lines: string[], raw: string[], heading: string, top: num
         && (!notebook || (head.length > 1 && /^ (?!\/)\S.*\bcell\b/.test(row(head[head.length - 1])))))
     }
     case 'Read file': {
-      // Its call alone in the box, over as many rows as its path wraps onto.
-      const call = box.length > 0 && /^ Read\(/.test(row(box[0])) ? drawn(box, /^ (?=\S)/) : null
-      return card(call !== null && /^Read\(.+\)$/.test(call) ? call : null, head.length === 0 && PROCEED_RE.test(asked))
+      // Its call alone in the box, over as many rows as its path wraps onto, the links on its path dropped (fileLinks).
+      const bare = box.map((i) => fileLinks(lines[i])), shownBare = box.map((i) => fileLinks(raw[i]))
+      const rows = bare.map((at, k) => ({ line: at.row, text: shownBare[k].row.trimEnd().replace(/^ /, '') }))
+      const call = rows.length > 0 && rows.every((at) => /^ \S/.test(at.line)) && /^ Read\(/.test(rows[0].line) ? wrappedPath(rows, wrap) : null
+      const path = call === null ? null : /^Read\((.+)\)$/.exec(call)?.[1] ?? null
+      // Its address is the path as drawn or, asked only where it isn't, the path's own file address (`%20` for a space,
+      // #6177's captures).
+      const targets = [...bare, ...shownBare].flatMap((at) => at.targets).filter((target) => target !== `file://${path}`)
+      const linked = targets.length === 0 || (path !== null && targets.every((target) => target === fileAddress(path)))
+      return card(path !== null && linked ? call : null, head.length === 0 && PROCEED_RE.test(asked))
     }
     case 'Tool use': {
-      // Its tool, with its server, or its search, alone over the box. A tool's title is its server's to word: a row naming
-      // more than one server and tool reads either way. A search is carded by its words: `Approve web search: <words>`.
+      // Its search, carded by its words (`Approve web search: <words>`), or its tool with its server, alone over the box. A
+      // tool's title is its server's to word: a row naming more than one server and tool reads either way.
+      const words = searchWords(head.map((i) => raw[i].trimEnd()), box.map((i) => raw[i].trimEnd()))
+      if (words !== null) return card(words, PROCEED_RE.test(asked), heading.replace(/^Tool use/, 'web search'))
       const subject = head.length === 1 ? TOOL_SUBJECT_RE.exec(row(head[0])) : null
-      const one = subject !== null && (subject[1] !== undefined || (row(head[0]).split(' \u2014 ').length === 2 && row(head[0]).split('(MCP)').length === 2))
-      if (subject?.[1] !== undefined) {
-        const words = shown(head[0]).replace(/^\u2502 Claude wants to search the web for: /, '')
-        return card(words, one && PROCEED_RE.test(asked), heading.replace(/^Tool use/, 'web search'))
-      }
+      const one = subject !== null && row(head[0]).split(' \u2014 ').length === 2 && row(head[0]).split('(MCP)').length === 2
       return card(subject == null ? null : shown(head[0]), one && PROCEED_RE.test(asked))
     }
     default:
       return null
   }
+}
+
+// Claude Code 2.1.326 on draws a read's path as a link to its file in a Harness pane (OSC 8, ended by ESC \\), each of its
+// rows' parts a link of its own to the whole path (engines/claude/__fixtures__/permission-read-*-2.1.358-*).
+const FILE_LINK_RE = /\u001b\]8;[^;\u001b\u0007]*;([^\u001b\u0007]*)\u001b\\([^\u001b\u0007]*)\u001b\]8;;\u001b\\/g
+
+/** [row] with each well-formed link in it dropped, its drawn text kept, and the targets of those links. Any other escape
+ *  stays in the row, a letter no card shows. */
+function fileLinks(row: string): { row: string, targets: string[] } {
+  const targets: string[] = []
+  return { row: row.replace(FILE_LINK_RE, (_, target: string, text: string) => { targets.push(target); return text }), targets }
+}
+
+/** [path]'s own file address, or null for a path that has none: on Windows asking throws for one (`\\srv`). */
+function fileAddress(path: string): string | null {
+  try { return pathToFileURL(path).href } catch { return null }
 }
 
 /** The numbers from [from] up to, not with, [to]. */
@@ -648,7 +690,46 @@ function claudeCommand(lines: string[], start: number, raw: string[], engine?: P
   // not, keep the yes; a warning (`Dangerous rm operation …`) or a row the reader doesn't know gives it on the computer.
   const said = engine === 'claude' ? range(rules[1] + 1, start).filter((i) => lines[i].trim()).slice(0, -1) : []
   const plain = said.map((i) => lines[i].trim().replace(/^\u2502 /, '')).join(' ').replace(CLAUDE_ORDINARY_RE, '').trim() === ''
-  return { header, command, whole: !command.endsWith('\u2026') && plain }
+  return { header, command, whole: !command.endsWith('\u2026') && (plain || askRule(lines, said)) }
+}
+
+// Why Claude Code asks when a rule of the person's settings says to (2.1.358, engines/claude/__fixtures__/permission-ask-rule-*):
+// `Rule <rule> from <source> says to ask.`, behind a gutter where it is long, then `/permissions to update rules` but for
+// managed settings, under a command's or a fetch's box and at the end of a tool's tail. The rule is the settings' own
+// text, a project's shared settings may write it: it is read only to tell its end, and a rule holding a question, a
+// numbered row, a mark of a dialog or a line Claude Code draws reads as rows of their own. Nothing of it goes on a card.
+const ASK_RULE_RE = /^Rule (\S.*) from (user settings|shared project settings|project local settings|enterprise managed settings) says to ask\.$/
+const ASK_RULE_UPDATE = ' /permissions to update rules'
+const ASK_RULE_FOREIGN_RE = /[?\u276f\u2500-\u257f\u26a0]|\d+\.\s+(?:Yes|No)\b|says to ask|\/permissions|Do you want|esc to cancel|tab to amend|Dangerous|can't be checked|requires approval|automatically block|cannot be (?:reviewed|shown)/i
+/** At most this many letters of a rule, and rows of its paragraph: a longer one is not read. */
+const ASK_RULE_MOST = 256
+const ASK_RULE_ROWS = 16
+
+/** Whether the rows [at] are an ask rule's paragraph alone, one after another, as Claude Code draws it. */
+function askRule(lines: string[], at: number[]): boolean {
+  if (at.length === 0 || at.length > ASK_RULE_ROWS || at.some((i, k) => k > 0 && i !== at[k - 1] + 1)) return false
+  const rows = at.map((i) => lines[i].trimEnd())
+  const update = rows.at(-1) === ASK_RULE_UPDATE
+  const said = update ? rows.slice(0, -1) : rows
+  const gutter = said.length > 0 && GUTTER_RE.test(said[0])
+  if (said.length === 0 || !said.every((row) => (gutter ? /^ \u2502 \S/ : /^ [^\s\u2502]/).test(row))) return false
+  const rule = ASK_RULE_RE.exec(said.map((row) => row.slice(gutter ? 3 : 1)).join(' '))
+  return rule !== null && update === (rule[2] !== 'enterprise managed settings')
+    && rule[1].replace(/\s/g, '').length <= ASK_RULE_MOST && !ASK_RULE_FOREIGN_RE.test(rule[1])
+}
+
+/** The rows of a tool's tail [tail] (row numbers, its blank rows left out) that are an ask rule's paragraph, or null: its
+ *  last block, after a blank row or the box's closing rule at [closing], with only its `This tool` row after it, a blank
+ *  row between. What comes before it is the server's description, read as before. */
+function toolRule(lines: string[], tail: number[], closing: number): number[] | null {
+  const tool = tail.length > 0 && /^ \u2502 This tool: /.test(lines[tail.at(-1)!]) ? 1 : 0
+  const end = tail.length - 1 - tool
+  if (end < 0 || (tool && (tail[end] + 2 !== tail[end + 1] || lines[tail[end] + 1].trim()))) return null
+  let start = end
+  while (start > 0 && tail[start - 1] === tail[start] - 1) start--
+  const above = tail[start] - 1
+  const block = tail.slice(start, end + 1)
+  return (above === closing || !lines[above].trim()) && askRule(lines, block) ? block : null
 }
 
 /** Why Claude Code asks, under a command's box (2.1.357's binary, the last three as its captures draw them): what in

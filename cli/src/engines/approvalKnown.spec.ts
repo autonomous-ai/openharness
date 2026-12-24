@@ -5,7 +5,14 @@
  * the words a model or a tool may write where they draw them.
  */
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { pathToFileURL } from 'node:url'
+import { describe, expect, it, vi } from 'vitest'
+
+// #6177: a path's file address is asked for by the reader, and on Windows asking throws for a path that is no address.
+vi.mock('node:url', async (actual) => {
+  const url = await actual<typeof import('node:url')>()
+  return { ...url, pathToFileURL: vi.fn(url.pathToFileURL) }
+})
 import type { QuestionView } from './facets/screen.js'
 import { locateQuestionPane } from './kit/questionPane.js'
 import { screenFor } from './screens.js'
@@ -123,6 +130,189 @@ describe('the dialogs it knows keep their yes from afar', () => {
     const view = read(engine, own(engine, name))
     expect(view?.unplaced).toBe(true)
     expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
+  // #6177: a plain web search, as Claude Code draws it in a pane up to 96 columns wide since 2.1.351 (2.1.345 drew none): its
+  // `\u2502 This tool: Web Search` row under the box, and at 43 its words on a second row under its prefix.
+  it.each(['permission-search-2.1.358-43x30.txt', 'permission-search-2.1.358-80x30.txt', 'permission-search-2.1.358-120x30.txt',
+    'permission-search-2.1.339-80x30.txt'])('Claude Code: a plain web search keeps its yes: %s', (name) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question: 'Approve web search: green tea', whole: true })
+    expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
+  })
+
+  it.each<[string, string, string]>([
+    ['its words on two rows that its call doesn\'t hold', ' \u2502 green tea', ' \u2502 green coffee'],
+    ['its words cut by Claude Code', ' \u2502 green tea', ' \u2502 green\u2026'],
+    ['its words over three rows', ' \u2502 green tea', ' \u2502 green\n \u2502 tea'],
+    ['its call holding other words', ' Web Search("green tea")', ' Web Search("green tea and more")'],
+    ['its call over two rows', ' Web Search("green tea")', ' \u2502 Web Search("green\n \u2502 tea")'],
+    ['its last row naming another tool', ' \u2502 This tool: Web Search', ' \u2502 This tool: Web Fetch'],
+    ['a row under its last row', ' \u2502 This tool: Web Search', ' \u2502 This tool: Web Search\n Something else'],
+    ['a row over its last row', ' \u2502 This tool: Web Search', ' Something else\n \u2502 This tool: Web Search'],
+  ])('Claude Code: a web search with %s is not whole', (_, from, to) => {
+    const lines = own('claude', 'permission-search-2.1.358-43x30.txt').split('\n')
+    const at = lines.findIndex((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd() === from)
+    expect(at).toBeGreaterThan(0)
+    const view = read('claude', [...lines.slice(0, at), to, ...lines.slice(at + 1)].join('\n'))
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
+  // #6177: a read outside the project, as Claude Code draws it in a Harness pane since 2.1.326 at the latest: its path a link
+  // to the file (OSC 8), each row's part of it a link of its own to the whole path.
+  it.each<[string, string]>([
+    ...['43x30', '80x30', '120x30'].map((size): [string, string] => [`permission-read-2.1.358-${size}.txt`, 'Read(/tmp/outside/notes.txt)']),
+    ...['43x30', '80x30', '120x30'].map((size): [string, string] => [`permission-read-far-2.1.358-${size}.txt`,
+      'Read(/tmp/outside/garden/tools/and/seeds/for/the/spring/and/summer/beds/list.txt)']),
+    // Its link's address is the path's own file address, a space or a letter past ASCII written with `%`.
+    ['permission-read-space-2.1.358-80x30.txt', 'Read(/tmp/outside/green tea/notes.txt)'],
+    ['permission-read-accent-2.1.358-80x30.txt', 'Read(/tmp/outside/th\u00e9/notes.txt)'],
+  ])('Claude Code: a read whose path is a link keeps its yes: %s', (name, call) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question: `Approve Read file: ${call}`, whole: true })
+    expect(free(view)[0]).toBe('1. Yes')
+  })
+
+  // A path that is no file address (Windows: `\\srv`) makes asking for its address throw: the card is then not whole,
+  // and a link that is the plain `file://` one, or none, never asks.
+  it('Claude Code: a read whose path has no file address is not whole, and the pane is read', async () => {
+    const address = vi.mocked(pathToFileURL), real = (await vi.importActual<typeof import('node:url')>('node:url')).pathToFileURL
+    address.mockClear()
+    address.mockImplementation(() => { throw new TypeError('ERR_INVALID_ARG_VALUE') })
+    try {
+      const view = read('claude', own('claude', 'permission-read-space-2.1.358-80x30.txt'))
+      expect(view?.whole).toBe(false)
+      expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+      address.mockClear()
+      for (const name of ['permission-read-2.1.358-80x30.txt', 'permission-read-far-2.1.358-43x30.txt', 'permission-read-2.1.357-100x30.txt']) {
+        expect(read('claude', own('claude', name))?.whole).toBe(true)
+      }
+      expect(address).not.toHaveBeenCalled()
+    } finally {
+      address.mockImplementation(real)
+    }
+  })
+
+  // Its "allow reading from" row keeps #6166's rules: at 43 the folder is broken at a full row, and reads two ways.
+  it('Claude Code: a read\'s folder row that reads two ways is the computer\'s, its Yes free', () => {
+    expect(free(read('claude', own('claude', 'permission-read-far-2.1.358-43x30.txt')))).toEqual(['1. Yes', '3. No'])
+  })
+
+  it.each<[string, string, (pane: string) => string]>([
+    ['its link to another file', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('file:///tmp/outside/notes.txt', 'file:///tmp/outside/other.txt')],
+    ['its link to another place', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('file:///tmp/outside/notes.txt', 'https://example.invalid/tmp/outside/notes.txt')],
+    ['its link ended another way', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('\u001b]8;;\u001b\\', '\u001b]8;;\u0007')],
+    ['its call never closed', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('\u001b]8;;\u001b\\)', '\u001b]8;;\u001b\\')],
+    ['its link never closed', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('\u001b]8;;\u001b\\', '')],
+    ['its link over other words', 'permission-read-2.1.358-80x30.txt', (pane) => pane.replace('\u001b\\/tmp/outside/notes.txt\u001b]8;;', '\u001b\\/tmp/outside/other.txt\u001b]8;;')],
+    ['a row\'s link to its own part alone', 'permission-read-far-2.1.358-43x30.txt',
+      (pane) => pane.replace(/file:\/\/\/tmp\/outside\/garden\/tools\/and\/seeds\/for\/the\/spring\/and\/summer\/beds\/list\.txt(?=\u001b\\for)/, 'file://for/the/spring/and/summer/beds/list.txt')],
+  ])('Claude Code: a read with %s is not whole', (_, name, change) => {
+    const pane = change(own('claude', name))
+    expect(pane).not.toBe(own('claude', name))
+    const view = read('claude', pane)
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
+  // #6177: a permission an ask rule of the person's settings raises. Claude Code 2.1.358 says which rule asks and from
+  // which settings, under a command's or a fetch's box and at the end of a tool's tail; the card is read as before.
+  const ASKED = ['user', 'project', 'local', 'managed'].flatMap((source) => ['43x30', '80x30', '120x30'].map((size) => `${source}-2.1.358-${size}`))
+    .concat(['user-light-2.1.358-80x30', 'fetch-2.1.358-43x30', 'fetch-2.1.358-80x30', 'fetch-2.1.358-120x30', 'fetch-managed-2.1.358-80x30',
+      'mcp-2.1.358-43x30', 'mcp-2.1.358-80x30', 'mcp-2.1.358-120x30', 'mcp-project-2.1.358-80x30', 'search-2.1.358-80x30'])
+    .map((name) => `permission-ask-rule-${name}.txt`)
+  /** [pane] with an ask rule's paragraph taken out, and the blank row under it. */
+  const unasked = (pane: string) => {
+    const lines = pane.split('\n'), plain = lines.map((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd())
+    const from = plain.findIndex((line) => /^ (?:\u2502 )?Rule \S/.test(line))
+    let to = from
+    while (plain[to + 1].trim()) to++
+    expect(from).toBeGreaterThan(0)
+    return [...lines.slice(0, from), ...lines.slice(to + 2)].join('\n')
+  }
+  const cardOf = (view: QuestionView | null) => JSON.stringify([view?.question, view?.whole, view?.rows.map((row) => [row.number, row.label, row.onComputer ?? false])])
+
+  it.each(ASKED)('Claude Code: an ask rule\'s paragraph changes nothing of the card: %s', (name) => {
+    const pane = own('claude', name)
+    expect(cardOf(read('claude', pane))).toBe(cardOf(read('claude', unasked(pane))))
+  })
+
+  // Whole where the card was whole without a rule: at 43 a fetch's host goes onto a second row, which isn't.
+  it.each<[string, string]>([
+    ...ASKED.filter((name) => /^permission-ask-rule-(?:user|user-light|project|local|managed)-2/.test(name)).map((name): [string, string] => [name, 'Approve Bash command: touch made.txt']),
+    ...ASKED.filter((name) => /-fetch-/.test(name) && !/43x30/.test(name)).map((name): [string, string] => [name, 'Approve Fetch: https://example.com/']),
+    ...ASKED.filter((name) => /-mcp-/.test(name)).map((name): [string, string] => [name, 'Approve Tool use: mini \u2014 Echo Tool: (MCP)']),
+    ['permission-ask-rule-search-2.1.358-80x30.txt', 'Approve web search: green tea'],
+  ])('Claude Code: a permission an ask rule raises keeps its yes: %s', (name, question) => {
+    const view = read('claude', own('claude', name))
+    expect(view).toMatchObject({ question, whole: true })
+    expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
+  })
+
+  // One request, one card (#6172): the rule's rows wrap elsewhere at each width, inside its long path too, and the card is
+  // the one without them. Up to 74 columns the box wraps the command itself, which the card can't tell, as without a rule.
+  it('Claude Code: a long rule\'s paragraph at every width from 40 to 120', () => {
+    const sweep = JSON.parse(own('claude', 'permission-sweep-ask-rule-2.1.358-40to120x30.json')) as Record<string, string[]>
+    const whole = new Set<string>()
+    for (const [width, lines] of Object.entries(sweep)) {
+      const pane = lines.join('\n'), view = read('claude', pane)
+      expect(cardOf(view)).toBe(cardOf(read('claude', unasked(pane))))
+      if (Number(width) >= 75) whole.add(cardOf(view))
+    }
+    expect([...whole]).toEqual([cardOf({ question: 'Approve Bash command: touch /srv/garden/tools/and/seeds/for/the/spring/and/summer/beds/list.txt', whole: true,
+      rows: [{ number: '1', label: 'Yes' }, { number: '2', label: 'No' }] } as QuestionView)])
+  })
+
+  const RULE = ' Rule Bash(touch:*) from user settings says to ask.', UPDATE = ' /permissions to update rules'
+  it.each<[string, string, string, string]>([
+    ['a warning over it', 'user-2.1.358-80x30', RULE, ` Dangerous rm operation detected\n${RULE}`],
+    ['a warning under it', 'user-2.1.358-80x30', UPDATE, `${UPDATE}\n Dangerous rm operation detected`],
+    ['a warning begun on its last row', 'user-2.1.358-43x30', ' says to ask.', ' says to ask. Dangerous rm operation'],
+    ['a reason beside it', 'user-2.1.358-80x30', RULE, ` This command requires approval\n${RULE}`],
+    ['a source never captured', 'user-2.1.358-80x30', RULE, RULE.replace('user settings', 'command line arguments')],
+    ['no row to update its rules', 'user-2.1.358-80x30', UPDATE, ''],
+    ['a row to update a managed rule', 'managed-2.1.358-80x30', ' Rule Bash(touch:*) from enterprise managed settings says to ask.',
+      ` Rule Bash(touch:*) from enterprise managed settings says to ask.\n${UPDATE}`],
+    ['a rule holding a question', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch? x')],
+    ['a rule holding a numbered row', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch 1. Yes')],
+    ['a rule holding a line of the dialog', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch Do you want to proceed')],
+    ['a rule holding its own words', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch from user settings says to ask. Rule x')],
+    ['a rule holding a mark of the box', 'user-2.1.358-80x30', RULE, RULE.replace('touch:*', 'touch \u254c\u254c\u254c')],
+    ['a rule over rows of its own', 'user-2.1.358-80x30', RULE, ' Rule Bash(touch\n \u276f 1. Yes\n   2. No\n :*) from user settings says to ask.'],
+    ['a rule over 256 letters', 'user-2.1.358-120x30', RULE, ` \u2502 Rule Bash(touch ${'a/'.repeat(100)}:*)\n \u2502 ${'b/'.repeat(30)} from user settings says to ask.`],
+    ['its rows behind a gutter and not', 'user-2.1.358-43x30', ' says to ask.', ' \u2502 says to ask.'],
+    ['a blank row inside it', 'user-2.1.358-80x30', UPDATE, `\n${UPDATE}`],
+    ['two of it', 'user-2.1.358-80x30', UPDATE, `${UPDATE}\n${RULE}\n${UPDATE}`],
+    ['a tool\'s row between it and the tool\'s last', 'mcp-2.1.358-80x30', UPDATE, `${UPDATE}\n \u2502 Says more`],
+    ['no blank row over it in a tool\'s tail', 'mcp-2.1.358-80x30', ' Rule mcp__mini__echo from user settings says to ask.', ' \u2502 More words\n Rule mcp__mini__echo from user settings says to ask.'],
+  ])('Claude Code: an ask rule\'s paragraph with %s leaves the card as before', (_, name, from, to) => {
+    const lines = own('claude', `permission-ask-rule-${name}.txt`).split('\n')
+    const at = lines.findIndex((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trimEnd() === from)
+    expect(at).toBeGreaterThan(0)
+    const pane = [...lines.slice(0, at), ...(to === '' ? [] : [to]), ...lines.slice(at + 1)].join('\n')
+    const view = read('claude', pane)
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
+  // An edit draws no paragraph: one under its box is no row of Claude Code's.
+  it('Claude Code: an ask rule\'s paragraph under an edit leaves the card as before', () => {
+    const lines = own('claude', 'permission-ask-rule-edit-2.1.358-80x30.txt').split('\n')
+    const at = lines.findIndex((line) => /Do you want to make this edit/.test(line))
+    const view = read('claude', [...lines.slice(0, at), ' Rule Edit from user settings says to ask.', UPDATE, '', ...lines.slice(at)].join('\n'))
+    expect(view?.whole).toBe(false)
+    expect(free(view).filter((row) => !/^\d\. No\b/.test(row))).toEqual([])
+  })
+
+  // Claude Code draws no paragraph over an edit or a read the rule raises: their cards are as without it.
+  it.each<[string, string]>([
+    ['permission-ask-rule-edit-2.1.358-80x30.txt', 'Approve Edit file: notes.txt'],
+    ['permission-ask-rule-read-2.1.358-80x30.txt', 'Approve Read file: Read('],
+  ])('Claude Code: %s keeps its yes, with no paragraph', (name, question) => {
+    const view = read('claude', own('claude', name))
+    expect(view?.question.startsWith(question)).toBe(true)
+    expect(view?.whole).toBe(true)
   })
 
   // The frame and its heading are drawn from the pane's first column, the words a column in: words that read as another
