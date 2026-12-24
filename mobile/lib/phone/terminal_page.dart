@@ -1162,12 +1162,14 @@ class _TerminalPageState extends State<TerminalPage>
     if (session?.onLineSent == _onLineSent) session?.onLineSent = null;
     _stopPromptWait();
     _stopSentWait();
+    _stopOfferWatch();
     // Said once: leaving the session spends the onboarding's line too. Not the onboarding's first
     // message: a line sent in any other session still answers it ([_onLineSent]), and a sign-out
     // ends it cancelled.
     _spendFirstSessionLine();
     _barMessageTimer?.cancel();
     _barMessage.dispose();
+    _offered.dispose();
     HardwareKeyboard.instance.removeHandler(_onSharedKey);
     _keysIgnored.dispose();
     _messageBox.dispose();
@@ -1464,16 +1466,14 @@ class _TerminalPageState extends State<TerminalPage>
           onSend: session.acceptsInput
               ? () {
                   // Read at the tap, not at the last frame: a send that landed since has spent the
-                  // line, and the button is still on screen until the next frame draws that. The
-                  // task too: the prompt as it stands, with whatever was changed in it since.
-                  // Nor over a question drawn since, which the clearing keys would reach.
-                  if (!_replacesFirstTask(session)) return;
-                  final now = _firstTask(session);
-                  if (now == null) return;
+                  // line, and the button is still on screen until the next frame draws that.
+                  // Nor over a question drawn since, which the clearing keys would reach. The task
+                  // is the one drawn here: what goes is what was read.
+                  if (!_offersFirstTask || !_replacesFirstTask(session)) return;
                   beginWords(widget.voice, session);
                   unawaited(
                     widget.voice.submitText(
-                      now,
+                      task,
                       (text) => _sendFirstTask(session, text),
                     ),
                   );
@@ -1503,12 +1503,17 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// The first session's task as it stands, which its Send sends: what the prompt holds now — Desktop's
   /// starter in OpenCode's box, the task [_raiseForFirstSession] typed into Claude Code or Codex, or
-  /// whatever it was changed to — and with an empty prompt the task it opened on. Null outside the
+  /// whatever it was changed to — and with an empty prompt the task it opened on. A screen caught
+  /// between two chunks, with no prompt on it, leaves it as last read ([_offered]). Null outside the
   /// first session.
   String? _firstTask(TerminalSession session) {
     if (!_firstTaskSession(session)) return null;
     final line = widget.notifier.firstSessionLine;
-    final typed = typedPromptText(session.terminal.buffer, session.engineId);
+    final buffer = session.terminal.buffer;
+    final typed = typedPromptText(buffer, session.engineId);
+    if (typed == null && !cursorInPrompt(buffer, session.engineId)) {
+      if (_offered.value case final offered?) return offered;
+    }
     if (_firstSessionLine() == OnboardingCopy.micSayWhat) {
       return typed ?? firstTaskIdeas.first;
     }
@@ -1516,14 +1521,50 @@ class _TerminalPageState extends State<TerminalPage>
     // offered the same task as the others. Kept, so a box emptied on the keyboard still offers it,
     // never what was half typed there.
     if (line != _starterFor &&
-        (typed != null ||
-            cursorInPrompt(session.terminal.buffer, session.engineId))) {
+        (typed != null || cursorInPrompt(buffer, session.engineId))) {
       _starterFor = line;
       _starter = typed;
     }
     return typed ??
         (line == _starterFor ? _starter : null) ??
         firstTaskIdeas.first;
+  }
+
+  /// The task on offer as last read off the terminal, and the pane it is read from. The words change
+  /// there by its output alone when they are typed at the computer, and nothing else draws the offer
+  /// again: only a changed text does, and only its row.
+  final _offered = ValueNotifier<String?>(null);
+  TerminalSession? _offerWatchOn;
+
+  /// Follows [session]'s output while its task is on offer on the page on screen.
+  void _syncOfferWatch(TerminalSession? session) {
+    final watched =
+        session != null &&
+            widget.isActive &&
+            !_showsChat &&
+            _firstTaskSession(session)
+        ? session
+        : null;
+    if (identical(watched, _offerWatchOn)) return;
+    _stopOfferWatch();
+    if (watched == null) return;
+    _offered.value = _firstTask(watched);
+    _offerWatchOn = watched;
+    watched.outputTicks.addListener(_readOfferSoon);
+    watched.addListener(_readOfferSoon);
+  }
+
+  /// After the chunk is written: the tick comes before it.
+  void _readOfferSoon() => scheduleMicrotask(() {
+    final session = _offerWatchOn;
+    if (mounted && session != null) _offered.value = _firstTask(session);
+  });
+
+  void _stopOfferWatch() {
+    _offerWatchOn?.outputTicks.removeListener(_readOfferSoon);
+    _offerWatchOn?.removeListener(_readOfferSoon);
+    _offerWatchOn = null;
+    _offered.value = null;
   }
 
   /// Sends the first session's task, replacing what its prompt holds — never joined to it
@@ -1725,6 +1766,7 @@ class _TerminalPageState extends State<TerminalPage>
     _firstSessionRaisedFor = null;
     _starterFor = null;
     _starter = null;
+    _stopOfferWatch();
     return true;
   }
 
@@ -3540,6 +3582,7 @@ class _TerminalPageState extends State<TerminalPage>
     // Not another account's: its question is answered by typing, as on the Desktop, with no band,
     // no ring and no word to the daemon ([_tellDaemon]).
     _syncQuestionWatcher(shared ? null : agent?.engine, session);
+    _syncOfferWatch(session);
     final needsYou = !shared && _needsYou(_askedBy(machine, agent), session);
     // While the agent's question is open, a voice take answers it — never a paste and a blind
     // Return into the dialog. See [_answerByVoice].
@@ -4385,6 +4428,7 @@ class _TerminalPageState extends State<TerminalPage>
                             _barMessage,
                             _scrollback,
                             _keysIgnored,
+                            _offered,
                             widget.notifier.sentMessages,
                             ?session,
                           ]),

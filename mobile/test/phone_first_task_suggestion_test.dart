@@ -379,9 +379,11 @@ void main() {
       (tester) async {
         typeStarter();
         await open(tester, line: OnboardingCopy.micSendIt);
+        session.outputTicks.value++;
         session.terminal.write(
           '\x1b[2;1H\x1b[2K       ┃  read [Pasted text #1 +12 lines]\x1b[2;43H',
         );
+        await settleSend(tester);
         await tester.tap(sendButton);
         await settleSend(tester);
         expect(messages(), isEmpty);
