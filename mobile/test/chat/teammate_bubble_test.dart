@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -330,5 +333,220 @@ void main() {
     await frames(tester);
     expect(asks, hasLength(before + 1));
     expect(find.text('Builder03'), findsOneWidget);
+  });
+
+  group('a long press', () {
+    const line = 'Builder03-c484 · Claude Code · MacbookPro.local';
+    const theirs =
+        "[m2bbbbbb from Leader01-who-leads-this-tab-and-reviews-every-change-ca61 · Bob's account · Claude Code · studio]\nMerge it now.";
+    const theirLine =
+        "Leader01-who-leads-this-tab-and-reviews-every-change-ca61 · Bob's account · Claude Code · studio";
+
+    /// The system's bar: its buttons, Copy among them.
+    Rect bar(WidgetTester tester) {
+      final buttons = find.ancestor(
+        of: find.text('Copy'),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is CupertinoTextSelectionToolbarButton ||
+              widget is TextSelectionToolbarTextButton,
+        ),
+      );
+      return tester.getRect(buttons.first);
+    }
+
+    /// [shown]'s line and the bar are in sight: under the status bar, over the keyboard, inside the screen's width; the
+    /// line over the bar, near it.
+    void inSight(WidgetTester tester, String shown) {
+      final view = tester.view;
+      final size = view.physicalSize / view.devicePixelRatio;
+      final top = view.padding.top / view.devicePixelRatio;
+      final bottom =
+          size.height -
+          math.max(view.viewInsets.bottom, view.padding.bottom) /
+              view.devicePixelRatio;
+      final drawn = tester.getRect(find.text(shown));
+      final buttons = bar(tester);
+      expect(drawn.top, greaterThanOrEqualTo(top), reason: 'line $drawn');
+      expect(drawn.left, greaterThanOrEqualTo(0), reason: 'line $drawn');
+      expect(drawn.right, lessThanOrEqualTo(size.width), reason: 'line $drawn');
+      expect(buttons.top, greaterThanOrEqualTo(top), reason: 'bar $buttons');
+      expect(buttons.bottom, lessThanOrEqualTo(bottom), reason: 'bar $buttons');
+      expect(drawn.bottom, lessThanOrEqualTo(buttons.top), reason: 'over it');
+      // Its words' padding of 6 in its ground, and 4 points from the bar.
+      expect(
+        buttons.top - drawn.bottom,
+        moreOrLessEquals(6 + 4, epsilon: 1),
+        reason: 'just over it',
+      );
+    }
+
+    /// Pressed long on [text]'s first word.
+    Future<void> hold(WidgetTester tester, String text) async {
+      final drawn = tester.getRect(find.text(text, findRichText: true));
+      await tester.longPressAt(drawn.topLeft + const Offset(16, 10));
+      await frames(tester);
+    }
+
+    RenderParagraph paragraph(WidgetTester tester, String shown) =>
+        tester.renderObject<RenderParagraph>(find.text(shown));
+
+    testWidgets(
+      'a teammate\'s message shows whose it is in one quiet line over the system\'s bar, the head\'s own words; the person\'s own keep their menu',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await open(tester, [
+          said('Sort the notes by date.'),
+          answer('Done.'),
+          said(message),
+        ], knows({'m4fbfmpz': message}));
+        await hold(tester, words);
+        expect(find.text('Copy'), findsOneWidget);
+        expect(find.text(line), findsOneWidget);
+        expect(paragraph(tester, line).didExceedMaxLines, isFalse);
+        inSight(tester, line);
+        // Heard as words, not a button.
+        final heard = tester.getSemantics(find.text(line));
+        expect(heard.label, line);
+        expect(heard.flagsCollection.isButton, isFalse);
+        expect(
+          heard.getSemanticsData().hasAction(SemanticsAction.tap),
+          isFalse,
+        );
+
+        await tester.tapAt(const Offset(200, 120));
+        await frames(tester);
+        await hold(tester, 'Sort the notes by date.');
+        expect(find.text('Copy'), findsOneWidget);
+        expect(find.textContaining('Builder03-c484'), findsNothing);
+        semantics.dispose();
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
+
+    testWidgets(
+      'the name is never cut there: the line takes a second row, and stays inside the screen',
+      (tester) async {
+        await openChat(
+          tester,
+          events: [said(theirs)],
+          phone: smallestPhone,
+          delivered: (_) async => knows({'m2bbbbbb': theirs}),
+        );
+        await hold(tester, 'Merge it now.');
+        expect(find.text(theirLine), findsOneWidget);
+        expect(paragraph(tester, theirLine).didExceedMaxLines, isFalse);
+        expect(tester.getSize(find.text(theirLine)).height, greaterThan(20));
+        inSight(tester, theirLine);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
+
+    testWidgets(
+      'never off the screen: at the top of the chat, with the keyboard up, at the largest text',
+      (tester) async {
+        final long =
+            '$head\n${List.generate(14, (i) => 'Point ${i + 1}: the list keeps its order.').join('\n')}';
+        final shown = long.substring(head.length + 1);
+        // As Select All does, its menu kept open.
+        void chooseAll() =>
+            tester.state<EditableTextState>(
+                find.descendant(
+                  of: find.widgetWithText(SelectableText, shown),
+                  matching: find.byType(EditableText),
+                ),
+              )
+              ..selectAll(SelectionChangedCause.toolbar)
+              ..showToolbar();
+        // At the top: an open message scrolled under the chat's top, held on a line just under it: no room over it.
+        await open(tester, [
+          said(long),
+          for (var i = 0; i < 12; i++) answer('Row $i of the answer.'),
+        ], knows({'m4fbfmpz': long}));
+        final chat = find.byType(Scrollable).first;
+        final more = find.text('Show more');
+        await tester.dragUntilVisible(more, chat, const Offset(0, 300));
+        await frames(tester);
+        await tester.tap(more);
+        await frames(tester);
+        final body = find.text(shown, findRichText: true);
+        final row = tester.getSize(body).height / 14;
+        final top = tester.view.padding.top / tester.view.devicePixelRatio;
+        // Its fourth line just under the status bar.
+        // From the chat's right side, off the words: a drag on them chooses words.
+        await tester.dragFrom(
+          Offset(
+            tester.getRect(chat).right - 20,
+            tester.getRect(chat).center.dy,
+          ),
+          Offset(0, top + row / 2 - (tester.getRect(body).top + 3.5 * row)),
+          touchSlopY: 0,
+        );
+        await frames(tester);
+        await tester.longPressAt(
+          Offset(tester.getRect(body).left + 16, top + row),
+        );
+        await frames(tester);
+        inSight(tester, line);
+
+        // The keyboard up, the whole message chosen, as Select All does: no room over it, none under it.
+        raiseKeyboard(tester);
+        await frames(tester);
+        await tester.longPressAt(
+          Offset(tester.getRect(body).left + 16, top + row),
+        );
+        await frames(tester);
+        chooseAll();
+        await frames(tester, count: 8);
+        inSight(tester, line);
+        await tester.pumpWidget(const SizedBox());
+        lowerKeyboard(tester);
+
+        // The largest text the app sets (Settings ▸ Text size, and the brief's), on the smallest phone.
+        await openChat(
+          tester,
+          events: [said(message)],
+          phone: smallestPhone,
+          textScale: textScales.last,
+          delivered: (_) async => knows({'m4fbfmpz': message}),
+        );
+        await hold(tester, words);
+        expect(paragraph(tester, line).didExceedMaxLines, isFalse);
+        inSight(tester, line);
+        await tester.pumpWidget(const SizedBox());
+
+        // There, with the keyboard up, all of a message taller than what is left of the screen chosen: no room over
+        // it, none under it.
+        await openChat(
+          tester,
+          events: [said(long)],
+          phone: smallestPhone,
+          textScale: textScales.last,
+          delivered: (_) async => knows({'m4fbfmpz': long}),
+        );
+        await tester.tap(find.text('Show more'));
+        await frames(tester);
+        raiseKeyboard(tester);
+        await frames(tester);
+        await tester.longPressAt(
+          tester.getRect(find.text(shown, findRichText: true)).topLeft +
+              const Offset(16, 10),
+        );
+        await frames(tester);
+        chooseAll();
+        await frames(tester, count: 8);
+        inSight(tester, line);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+      }),
+    );
   });
 }

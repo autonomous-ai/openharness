@@ -90,6 +90,8 @@ void main() {
       expect(teammate.name, 'Builder03');
       expect(teammate.account, isNull);
       expect(teammate.words, 'On it.');
+      // Its selection menu's line: the head's own words, its FYI left out.
+      expect(teammate.about, 'Builder03-c484 · Claude Code · MacbookPro');
     });
     // Builder09: a sender of another account in a shared tab says so, right after its name in the computer's head.
     test('another account\'s sender keeps its account, read after its name, whatever the names hold', () {
@@ -132,6 +134,13 @@ void main() {
           'Leader01-ca61',
         )!.account,
         "Mine · Bob's account",
+      );
+      expect(
+        of(
+          "[m0abc124 from Leader01-ca61 · Bob's account · Claude Code · studio]",
+          'Leader01-ca61',
+        )!.about,
+        "Leader01-ca61 · Bob's account · Claude Code · studio",
       );
     });
     test('a head alone, the computer saying nothing of it: the person\'s', () {
