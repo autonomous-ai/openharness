@@ -13,7 +13,7 @@
  * installs the version it had, once, by the same command and bounds. Past that, a new agent is refused with "Codex is
  * installed but cannot run" (engines/nativeLaunch.ts ENGINE_CANNOT_RUN), as it comes when the person needs Codex.
  *
- * One installer at a time, and one try for each program (its file's identity) and the version it had. The record
+ * One installer at a time, and one try for each program (by its real path) and the version it had. The record
  * (codex-updates.json, this component's own) keeps a running installer, by its process and that process's start time,
  * so that a Harness restart neither starts a second one beside it nor forgets it; and each failed try. A good one is
  * dropped. At most UPDATES_MAX entries, the oldest first; a damaged file reads as none.
@@ -27,7 +27,7 @@ export const UPDATES_MAX = 64
 export const RESUMED_EVERY_MS = 5_000
 
 export interface UpdateEntry {
-  /** The program's file identity (dev:inode), never its path alone. */
+  /** The program, by its real path: an install writes a new file there, and it is the same program. */
   key: string
   /** The version it had before. */
   version: string

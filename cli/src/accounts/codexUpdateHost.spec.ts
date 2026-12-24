@@ -49,6 +49,15 @@ describe.skipIf(process.platform === 'win32')('the update behind Skip, on this c
     expect(JSON.parse(readFileSync(join(root, UPDATES_FILE), 'utf8'))).toEqual([])
   })
 
+  it('knows the program again after an install wrote it anew, so that each version is tried once', async () => {
+    const deps = host(), before = (await deps.program())!
+    const file = join(prefix, 'lib', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
+    // As npm writes it: a new file in its place.
+    rmSync(file)
+    script(file, 'echo "codex-cli 0.175.0"')
+    expect((await deps.program())!.key).toBe(before.key)
+  })
+
   it('ends an installer past its time with the process group it started', async () => {
     const child = join(root, 'child.pid')
     script(join(prefix, 'bin', 'npm'), `sleep 30 & echo $! > '${child}.part' && mv '${child}.part' '${child}'; wait`)

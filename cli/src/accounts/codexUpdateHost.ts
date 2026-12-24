@@ -44,7 +44,7 @@ export function codexUpdateHost({ dataDir, env, log = (line) => { console.log(li
     async program() {
       const path = resolveBinaryOnPath(engineBin('codex', platform), await env())
       const identity = path === null ? null : executableFileIdentity(path)
-      return identity && { path: identity.path, real: identity.realPath, key: identity.fileKey }
+      return identity && { path: identity.path, real: identity.realPath, key: identity.realPath }
     },
     version: async (path) => answerOf(path, ['--version'], await env()),
     writable: (folder) => can(folder, constants.W_OK),
