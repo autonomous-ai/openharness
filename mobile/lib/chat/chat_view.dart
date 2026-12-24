@@ -301,6 +301,12 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                     ChatRun(:final unfolded) => unfolded,
                     ChatItem() => false,
                   },
+                  overText: (index) =>
+                      switch (index == 0 ? null : rows[rows.length - index]) {
+                        ChatRun(tools: [_]) => runRowHeight + 2 * runRowReach,
+                        ChatItem(role: ChatRole.tool) => runLineHeight,
+                        _ => 0,
+                      },
                   delegate: SliverChildBuilderDelegate(
                     (context, index) {
                       if (index == 0) return foot;
@@ -313,7 +319,7 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                         );
                       }
                       final row = rows[rows.length - index];
-                      final key = ObjectKey(row);
+                      final key = ObjectKey(_known(row));
                       final under = _roomUnder(
                         row,
                         index == 1 ? null : rows[rows.length - index + 1],
@@ -363,8 +369,9 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                     // Asked once a change for each row built, and answered from the newest: no walk of all of them for
                     // a reader near the end.
                     findChildIndexCallback: (key) {
-                      final at = rows.lastIndexOf(
-                        (key as ObjectKey).value! as ChatRow,
+                      final known = (key as ObjectKey).value;
+                      final at = rows.lastIndexWhere(
+                        (row) => identical(_known(row), known),
                       );
                       return at < 0 ? null : rows.length - at;
                     },
@@ -398,6 +405,13 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     );
   }
 }
+
+/// What [row] is known by: a command alone by its tool, so that it is the same row as a line of its run, once others join
+/// it.
+ChatRow _known(ChatRow row) => switch (row) {
+  ChatRun(tools: [final tool]) => tool,
+  _ => row,
+};
 
 /// The room from the words of [row] to those of [next], or as much of it as is not in the box of [next]. It lies under
 /// the upper row: a row's top edge holds the reader's place, and may not move for what comes over it. A run has its own.
