@@ -90,6 +90,13 @@ describe('what names a question of Claude Code', () => {
     expect(bar(' ☐ Colors  ☐ Size')).toBeNull()
   })
 
+  it('reads the only question by a footer a narrow pane wraps between its words', () => {
+    const footer = 'Enter to select · ↑/↓ to navigate · Esc to cancel'
+    const pane = lib('question-single.txt')
+    expect(pane.split(footer)).toHaveLength(2)
+    expect(viewOf(screen.inspect(pane.replace(footer, 'Enter to select · ↑/↓ to \nnavigate · Esc to cancel')))?.place).toBe(0)
+  })
+
   it('names nothing for a menu of its own or a screen it walks', () => {
     for (const name of ['usage-limit-menu-2.1.346-60x20.txt', 'cloud-launch-question-2.1.351-from-source.txt']) {
       const view = viewOf(own(name))
