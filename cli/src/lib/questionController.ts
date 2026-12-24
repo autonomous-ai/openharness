@@ -400,6 +400,8 @@ export interface AskQuestionDeps {
   asking?: (sessionId: string) => string | null | undefined
   /** The id the watcher still holds for this session's question when `view` is that question (QuestionWatcher.heldRequestId). */
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
+  /** Whether an id made of the words of `view` may be one let go already (QuestionWatcher.wasLetGo). */
+  wasLetGo?: (sessionId: string, view: QuestionView) => boolean
   /** The words the permission in `view` was told with under `requestId`, whatever its pane's width now (QuestionWatcher.heldQuestion). */
   heldQuestion?: (sessionId: string, requestId: string, view: QuestionView) => string | undefined
   /** The call open in that asking (QuestionWatcherDeps.openCall). */
@@ -742,7 +744,8 @@ export class AskQuestionController {
       // same words asked again since are another one (#6147). The id is the screen's, as the watcher made it.
       let positional = false
       if (answered === 0 && asked.requestId) {
-        if (told === undefined && !asked.owners.some((owner) => (onScreen && questionRequestId(owner, onScreen, this.deps.asking?.(owner)) === asked.requestId)
+        if (told === undefined && !asked.owners.some((owner) => (onScreen && questionRequestId(owner, onScreen, this.deps.asking?.(owner)) === asked.requestId
+            && !this.deps.wasLetGo?.(owner, onScreen))
           || this.deps.heldRequestId?.(owner, view) === asked.requestId)) {
           // Just after a start, which asking this is can't be told until its transcript is attached: look again.
           if (!namedByWords(view) && !inDoubt(onScreen) && unattached < UNATTACHED_LOOKS
@@ -1162,6 +1165,8 @@ export class QuestionWatcher {
    *  watch's own (own), how many waited with it at the last read (waiting), how wide it was drawn then (width), whether a
    *  poll since found it gone (missed), and whether a key from here went into it (keyed). */
   private lastWords = new Map<string, Asked & { by: string; waiting: number; width?: number; missed?: boolean; keyed?: boolean }>()
+  /** sessionId → the permission last let go at another width than it was told at: its id, and its asking then (#6172). */
+  private readonly letGoMoved = new Map<string, { id: string | undefined; asking: string | null }>()
   /** The dialog of the open card, when its command was known whole. */
   private readonly wholeDialog = new Map<string, string>()
   private misses = new Map<string, number>()  // sessionId → consecutive polls with no dialog
@@ -1458,7 +1463,7 @@ export class QuestionWatcher {
   private rekey(from: string, to: string): void {
     this.unwatch(from)
     this.unread.delete(from)
-    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered, this.wholeDialog, this.toldRows] as Map<string, unknown>[]) {
+    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered, this.wholeDialog, this.toldRows, this.letGoMoved] as Map<string, unknown>[]) {
       const value = held.get(from)
       held.delete(from)
       if (value !== undefined) held.set(to, value)
@@ -1770,6 +1775,7 @@ export class QuestionWatcher {
     this.unwatch(sessionId)
     this.unread.delete(sessionId)
     this.preTurn.delete(sessionId)
+    this.letGoMoved.delete(sessionId)
     this.told.delete(sessionId)
     // The turn's AskUserQuestions are over with it: a dialog of a later turn must not take their words.
     this.hooks.delete(sessionId)
@@ -1829,6 +1835,7 @@ export class QuestionWatcher {
     this.lastId.clear()
     this.idKey.clear()
     this.lastWords.clear()
+    this.letGoMoved.clear()
     this.toldRows.clear()
     this.wholeDialog.clear()
     this.misses.clear()
@@ -1891,14 +1898,33 @@ export class QuestionWatcher {
    * that missed it (missed) unless the records say another asking. So another call that settles beside it, its session's
    * bind (#5650) or a device that joins never names it anew, nor a pane resized as a read missed it. Told in doubt it is
    * still in doubt then, so the same one, unless fewer wait now: that total may rise with a request that comes; when it
-   * falls, another may be drawn (#6172). One of the lead's drawn at another width is held by its call (sameOverWidth).
-   * Undefined for anything else.
+   * falls, another may be drawn (#6172). One of the lead's at another width is held by its call (sameOverWidth), and let go
+   * there it is held no more. Undefined for anything else.
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
-    const held = this.lastWords.get(sessionId)
-    if (!held || (held.by !== heldBy(view) && !this.sameOverWidth(sessionId, held, view)) || this.askedAnew(sessionId)) return undefined
-    if (held.asking === null && waitingWith(view) < held.waiting) return undefined
-    return this.lastId.get(sessionId)
+    const held = this.lastWords.get(sessionId), id = this.lastId.get(sessionId), told = held?.lead?.told.drawn?.width
+    const moved = told !== undefined && view.drawn !== undefined && (view.drawn.width !== told || held?.width !== told)
+    if (!held || this.letGoMoved.get(sessionId)?.id === id) return undefined
+    this.nameCall(sessionId, held)
+    if ((moved ? this.sameOverWidth(sessionId, held, view) : held.by === heldBy(view)) && !this.askedAnew(sessionId)
+      && (held.asking !== null || waitingWith(view) >= held.waiting)) return id
+    if (moved) this.letGoMoved.set(sessionId, { id, asking: held.asking })
+    return undefined
+  }
+
+  /** Whether a permission of this asking was let go at another width: while that asking lasts, an id made of the words of
+   *  such a [view] may be one let go, as its pane goes back to the width that one was told at (#6172). */
+  wasLetGo(sessionId: string, view: QuestionView): boolean {
+    const gone = this.letGoMoved.get(sessionId)
+    return !!view.drawn && gone !== undefined && gone.asking === (this.deps.asking?.(sessionId) ?? null)
+  }
+
+  /** The first call the records name once a permission was told with none named: its own while none settled since, else
+   *  another's, and its own is not known (null). Asked for until one is named. */
+  private nameCall(sessionId: string, { lead, asking }: Asked): void {
+    if (!lead || lead.call !== undefined) return
+    const call = this.deps.openCall?.(sessionId)
+    if (call !== undefined) lead.call = this.deps.asking?.(sessionId) === asking ? call : null
   }
 
   /**
@@ -1911,17 +1937,15 @@ export class QuestionWatcher {
   }
 
   /**
-   * Whether [view] is the permission of the lead's that is held, drawn at another width since the last read (#6172): by the
-   * records the call it was told for is still the one open, and it says the same but for where its pane breaks it. The
-   * records are read a little behind the screen, so at one width a row that breaks elsewhere is another request's, back at
-   * the width it was told at too.
+   * Whether [view] is the permission of the lead's that is held, drawn at another width than it was told at, or back from
+   * one (#6172): the records name its call as the one open, at this read as at each one there, and it says the same but for
+   * where its pane breaks it. The records are read a little behind the screen, so at the width of the last read, or the one
+   * it was told at, a row that breaks elsewhere is another request's.
    */
-  private sameOverWidth(sessionId: string, { lead, asking, width }: Asked & { width?: number }, view: QuestionView): boolean {
-    if (!lead || !view.drawn || view.drawn.width === width) return false
-    const call = this.deps.openCall?.(sessionId)
-    // Told before the records named its call: with none settled since, the one open is its.
-    return call !== undefined && (lead.call === undefined ? this.deps.asking?.(sessionId) === asking : lead.call === call)
-      && (view.drawn.width === lead.told.drawn?.width ? heldBy(lead.told) === heldBy(view) : sameButBreaks(lead.told, view))
+  private sameOverWidth(sessionId: string, { lead, by, width }: Asked & { by: string; width?: number }, view: QuestionView): boolean {
+    if (!lead?.call || lead.call !== this.deps.openCall?.(sessionId)) return false
+    if (view.drawn?.width === width) return by === heldBy(view)
+    return view.drawn?.width === lead.told.drawn?.width ? heldBy(lead.told) === heldBy(view) : sameButBreaks(lead.told, view)
   }
 
   /** Whether what is drawn in the place of the question held, alike, is another asking: known only past a read that missed
@@ -2241,7 +2265,7 @@ export class QuestionWatcher {
     }
     this.last.set(sessionId, fingerprint)
     const asked = { asking, own: inDoubt(drawn) ? this.lastWords.get(sessionId)?.own ?? randomBytes(4).toString('hex') : undefined }
-    const requestId = askedId(sessionId, drawn, asked)
+    const requestId = this.wasLetGo(sessionId, drawn) ? `q_${randomBytes(4).toString('hex')}` : askedId(sessionId, drawn, asked)
 
     // A pane-derived question has no tool_use id. The key only has to round-trip through the device and
     // back (the answer is keyed into the pane, not matched to a tool call), so the question's own text
@@ -2517,9 +2541,9 @@ interface Told {
 interface Asked {
   asking: string | null
   own?: string
-  /** Of a permission of the lead's (facets/screen.ts `drawn`): as it was told, and the call the records named open then, if
-   *  any (#6172). */
-  lead?: { told: QuestionView; call?: string }
+  /** Of a permission of the lead's (facets/screen.ts `drawn`): as it was told, and its call, once the records named one
+   *  (nameCall, #6172). */
+  lead?: { told: QuestionView; call?: string | null }
 }
 
 /** A dialog's id, of the view as the screen has it and what it is asked by. */
