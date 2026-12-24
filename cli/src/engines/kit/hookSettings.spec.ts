@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, win32 } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
@@ -113,30 +113,27 @@ it.each(['both current', 'follower revoked', 'owner revoked'] as const)('joins t
   expect(readFileSync(file, 'utf8').includes('harness-agent-messages')).toBe(owner)
 })
 
-it.each(['peer edit', 'another port'] as const)('holds when %s changes required hook authority during publication', async change => {
+it('holds when another port takes over the required hooks during publication', async () => {
   const home = join(root, 'claude'), file = join(home, claude.settings.fileName)
   const run = preparations.runHookPreparation
-  let intercepted = false, peerBytes = ''
-  vi.spyOn(preparations, 'runHookPreparation').mockImplementation((files, work, options) => run(files, attempt => work({
+  let intercepted = false, bytes = ''
+  const tries = vi.spyOn(preparations, 'runHookPreparation').mockImplementation((files, work, options) => run(files, attempt => work({
     ...attempt, async flush(fd) {
       await attempt.flush(fd)
       if (!intercepted && existsSync(file)) {
         intercepted = true
-        if (change === 'another port') expect(await installHookSettings('claude', claude.settings, 19474, home)).toBe(false)
-        else {
-          const settings = JSON.parse(readFileSync(file, 'utf8')); delete settings.hooks.SessionStart
-          writeFileSync(file, JSON.stringify(settings))
-        }
-        peerBytes = readFileSync(file, 'utf8')
+        expect(await installHookSettings('claude', claude.settings, 19474, home)).toBe(false)
+        bytes = readFileSync(file, 'utf8')
       }
     },
   }), options))
   const confirmed = vi.fn()
   expect(await installHookSettings('claude', claude.settings, 19473, home, { confirmed })).toBe(false)
   expect(intercepted).toBe(true)
+  expect(tries).toHaveBeenCalledTimes(2) // one each: no change of a file, so none is prepared again
   expect(confirmed).not.toHaveBeenCalled()
-  expect(readFileSync(file, 'utf8')).toBe(peerBytes)
-  if (change === 'another port') expect(await installHookSettings('claude', claude.settings, 19474, home)).toBe(true)
+  expect(readFileSync(file, 'utf8')).toBe(bytes)
+  expect(await installHookSettings('claude', claude.settings, 19474, home)).toBe(true)
 })
 
 it('preserves marker-only commands and foreign siblings of the exact Messages hook without approving them', async () => {
@@ -948,4 +945,102 @@ it.each(['config.toml', 'hooks.json'])('gives up after three tries when %s chang
   expect(error).toHaveBeenCalledTimes(1)
   expect(String(error.mock.calls[0][0])).toContain(name)
   expect(String(error.mock.calls[0][0])).not.toContain(name === 'config.toml' ? 'hooks.json' : 'config.toml')
+})
+
+const AGAIN = expect.stringMatching(/ hooks prepared again · (config\.toml|hooks\.json|settings\.json) changed · try 2$/)
+/** A person's own hook, saved by an editor: added to what the file holds then, a new file renamed onto it. */
+const personAdds = (file: string): void => {
+  const settings = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}
+  settings.hooks = { ...settings.hooks, PreCompact: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] }
+  writeFileSync(`${file}.editor`, JSON.stringify(settings))
+  renameSync(`${file}.editor`, file)
+}
+
+// At each wait on the disk there is, with Harness's own block still to write and with it written already.
+it.each([
+  ['codex', 'config.toml', 'first'], ['codex', 'config.toml', 'installed'], ['codex', 'hooks.json', 'first'], ['codex', 'hooks.json', 'installed'],
+  ['claude', 'settings.json', 'first'], ['claude', 'settings.json', 'installed'],
+] as const)('%s: a change of %s at any moment ends as one made before it (%s)', async (engine, name, state) => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const home = join(root, engine), file = join(home, name), settings = engine === 'codex' ? codex.settings : claude.settings
+  const change = () => name === 'config.toml' ? codexWrites(file, '[tui.model_availability_nux]\n"gpt" = 1') : personAdds(file)
+  const install = (confirmed?: (proof: HookPreparationProof) => void) => installHookSettings(engine, settings, 4100, home, { confirmed })
+  const fresh = async () => {
+    rmSync(home, { recursive: true, force: true }); mkdirSync(home)
+    if (engine === 'codex') writeFileSync(join(home, 'config.toml'), 'model = "one"\n')
+    if (state === 'installed') expect(await install()).toBe(true)
+  }
+  const texts = () => Object.fromEntries(readdirSync(home, { recursive: true, encoding: 'utf8' }).filter(each => statSync(join(home, each)).isFile()).sort().map(each => {
+    const text = readFileSync(join(home, each), 'utf8')
+    return [each, each.endsWith('.toml') ? parseToml(text) : each.endsWith('.json') ? JSON.parse(text) : text]
+  }))
+
+  await fresh(); change()
+  let flushes = 0
+  expect(await install()).toBe(true)
+  const expected = texts() // nothing but the settings files: no staged one stays
+  await fresh()
+  disk.flushing = () => { flushes++ }
+  expect(await install()).toBe(true)
+  disk.flushing = undefined
+  expect(flushes).toBeGreaterThan(1)
+
+  for (let at = 1; at <= flushes; at++) {
+    await fresh(); warn.mockClear()
+    const proofs: HookPreparationProof[] = []
+    let flush = 0
+    disk.flushing = () => { if (++flush === at) change() }
+    expect(await install(proof => { proofs.push(proof) }), `flush ${at} of ${flushes}`).toBe(true)
+    disk.flushing = undefined
+    expect(texts(), `flush ${at} of ${flushes}`).toEqual(expected)
+    expect(proofs.map(proof => proof.current())).toEqual([true])
+    expect(warn.mock.calls).toEqual([[AGAIN]])
+  }
+  expect(error).not.toHaveBeenCalled()
+}, 60_000)
+
+it('refuses a file saved malformed meanwhile at the next try, and leaves it as it was saved', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const file = join(root, claude.settings.fileName), confirmed = vi.fn()
+  const tries = vi.spyOn(preparations, 'runHookPreparation')
+  let saved = false
+  disk.flushing = () => { if (!saved) { saved = true; writeFileSync(file, '{ "hooks": ') } }
+  expect(await installHookSettings('claude', claude.settings, 4100, root, { confirmed })).toBe(false)
+  expect(tries).toHaveBeenCalledTimes(2)
+  expect(readFileSync(file, 'utf8')).toBe('{ "hooks": ')
+  expect(confirmed).not.toHaveBeenCalled()
+  expect(error).toHaveBeenCalledTimes(1)
+  expect(await installHookSettings('claude', claude.settings, 4100, root)).toBe(false)
+  expect(tries).toHaveBeenCalledTimes(3) // malformed from the start: one try
+})
+
+it.each(['its owner is gone', 'its time is up'] as const)('does not prepare again once %s', async why => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const file = join(root, claude.settings.fileName), confirmed = vi.fn()
+  const tries = vi.spyOn(preparations, 'runHookPreparation')
+  let current = true
+  tries.mockImplementationOnce(async () => {
+    if (why === 'its owner is gone') current = false
+    throw Object.assign(new preparations.HookPreparationHeld('the settings file changed before publication'), { changed: 'settings.json' })
+  })
+  expect(await installHookSettings('claude', claude.settings, 4100, root,
+    { confirmed, current: () => current, ...(why === 'its time is up' ? { timeoutMs: 1 } : {}) })).toBe(false)
+  expect(tries).toHaveBeenCalledTimes(1)
+  expect(confirmed).not.toHaveBeenCalled()
+  expect(existsSync(file)).toBe(false)
+})
+
+it('two starts that share a preparation both go through one change, said once', async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  writeFileSync(join(root, 'config.toml'), 'model = "one"\n')
+  const proofs: HookPreparationProof[] = [], confirmed = (proof: HookPreparationProof) => { proofs.push(proof) }
+  let written = false
+  disk.flushing = () => { if (!written) { written = true; codexWrites(join(root, 'config.toml'), '# note') } }
+  expect(await Promise.all([1, 2].map(() => installHookSettings('codex', codex.settings, 4100, root, { confirmed })))).toEqual([true, true])
+  expect(proofs.map(proof => proof.current())).toEqual([true, true])
+  expect(warn.mock.calls).toEqual([[AGAIN]])
+  expect(readFileSync(join(root, 'config.toml'), 'utf8')).toContain('# note')
 })

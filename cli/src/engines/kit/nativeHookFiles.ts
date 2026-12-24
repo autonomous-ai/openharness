@@ -307,7 +307,23 @@ export interface HookPreparationOptions {
   /** Evidence retained by this launch; never a global success cache. */
   confirmed?(proof: HookPreparationProof): void
 }
-interface PendingPreparation { identity?: string; keys: string[]; revoke(): void; reply: Promise<unknown>; waiters: number; proof?: HookPreparationProof }
+interface PendingPreparation { identity?: string; keys: string[]; revoke(): void; reply: Promise<unknown>; waiters: number; proof?: HookPreparationProof
+  /** The file that is no longer as this preparation last read or wrote it. */
+  changed(): string | undefined }
+
+const fails = (check: () => void): boolean => { try { check(); return false } catch { return true } }
+/** A file's version through its links, null where none can be read: only to tell a change, never a proof. */
+function versionNow(file: string): string | null {
+  try { return version(statSync(file, { bigint: true })) } catch { return null }
+}
+/** [error], as a hold that names [file], where another program changed that file under the preparation. The change shows as
+ *  whichever check met it first: a version, or a path's identity (nativePaths.ts), as a new file renamed onto it is. */
+function withChanged(error: unknown, file: string | undefined): unknown {
+  if (file === undefined) return error
+  const held = error instanceof HookPreparationHeld ? error : new HookPreparationHeld('the settings file changed before publication')
+  held.changed = basename(file)
+  return held
+}
 function preparationProof(files: readonly string[], verifyRoutes: () => void): HookPreparationProof {
   verifyRoutes()
   const confirmed = files.map(file => {
@@ -329,14 +345,17 @@ async function joinPreparation<T>(pending: PendingPreparation, options: HookPrep
   try {
     // The first caller's reply is bounded by its own disk budget; a clock here would count that caller's parse.
     const result = await pending.reply
-    verifyRoutes()
-    if (pending.proof && !pending.proof.current()) throw new HookPreparationHeld('the prepared settings changed before acknowledgement')
-    // Joining shares the publication, not the caller's aliases. Retain this
-    // caller's route all the way through the final pane guard.
-    const proof = preparationProof(files, verifyRoutes)
-    if (!pending.proof?.current() || proof.files.some(file => !pending.proof!.files.some(expected => expected.target === file.target && expected.stamp === file.stamp))) {
-      throw new HookPreparationHeld('the prepared settings changed while their proof was captured')
-    }
+    let proof: HookPreparationProof
+    try {
+      verifyRoutes()
+      if (pending.proof && !pending.proof.current()) throw new HookPreparationHeld('the prepared settings changed before acknowledgement')
+      // Joining shares the publication, not the caller's aliases. Retain this
+      // caller's route all the way through the final pane guard.
+      proof = preparationProof(files, verifyRoutes)
+      if (!pending.proof?.current() || proof.files.some(file => !pending.proof!.files.some(expected => expected.target === file.target && expected.stamp === file.stamp))) {
+        throw new HookPreparationHeld('the prepared settings changed while their proof was captured')
+      }
+    } catch (error) { throw withChanged(error, pending.changed()) }
     if (options.current?.() === false) throw new HookPreparationHeld('the joining owner changed')
     options.confirmed?.(proof)
     return result as T
@@ -385,7 +404,16 @@ export function hookPreparationRoutes(files: readonly string[]): { verify(): voi
 /** Disk waits remain in eager core code. Reservations survive a timeout until
  * actual I/O settles: a late fsync must never use a closed, recycled descriptor. */
 export async function runHookPreparation<T>(files: readonly string[], work: (attempt: HookPreparationAttempt) => Promise<T>, options: HookPreparationOptions = {}): Promise<T> {
-  const { verify: verifyRoutes, keys } = hookPreparationRoutes(files)
+  const before = new Map(files.map(file => [file, versionNow(file)]))
+  const observations = new Map<string, () => void>()
+  let routes: ReturnType<typeof hookPreparationRoutes> | undefined
+  // Another program's write, never Harness's own, which is observed as it is published. A route that moved is no changed file.
+  const changed = (): string | undefined => routes && fails(routes.verify) ? undefined : files.find(file => {
+    const inspect = observations.get(file)
+    return inspect ? fails(inspect) : versionNow(file) !== before.get(file)
+  })
+  try { routes = hookPreparationRoutes(files) } catch (error) { throw withChanged(error, changed()) }
+  const { verify: verifyRoutes, keys } = routes
   const conflicts = [...pendingPreparations].filter(pending => pending.keys.some(key => keys.includes(key)))
   if (conflicts.length) {
     const same = conflicts.length === 1 && options.identity !== undefined && conflicts[0].identity === options.identity
@@ -404,12 +432,8 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
   let revoked = false
   const cancellations = new Set<() => void>()
   const revoke = () => { revoked = true; for (const cancel of [...cancellations]) cancel() }
-  const check = () => {
-    if (revoked || waited >= budget || options.current?.() === false) {
-      throw new HookPreparationHeld('the preparation expired or its owner changed')
-    }
-  }
-  const observations = new Map<string, () => void>()
+  const over = () => revoked || waited >= budget || options.current?.() === false
+  const check = () => { if (over()) throw new HookPreparationHeld('the preparation expired or its owner changed') }
   const verify = () => { check(); verifyRoutes(); for (const inspect of observations.values()) inspect(); check() }
   const attempt: HookPreparationAttempt = {
     check, verify,
@@ -441,7 +465,7 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
     },
   }
   directoryFlushes.set(attempt, { flushed: new Set(), changes: 0 })
-  const pending: PendingPreparation = { identity: options.identity, keys, revoke, reply: Promise.resolve(), waiters: 0 }
+  const pending: PendingPreparation = { identity: options.identity, keys, revoke, reply: Promise.resolve(), waiters: 0, changed }
   pendingPreparations.add(pending)
   // Dispatch only after the reservation is visible. A timeout ends the caller's
   // wait; the finally below runs only when the actual work (and its FDs) finishes.
@@ -457,6 +481,8 @@ export async function runHookPreparation<T>(files: readonly string[], work: (att
     verify()
     options.confirmed?.(pending.proof)
     return result
+  }).catch((error: unknown) => {
+    throw over() ? error : withChanged(error, changed())
   }).finally(() => {
     pendingPreparations.delete(pending)
   })
