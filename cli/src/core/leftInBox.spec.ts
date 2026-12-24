@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegisteredSession, WordsInBox } from '../lib/registry.js'
-import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
+import { LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNREADABLE, LEFT_UNSURE, NOT_CONFIRMED, PANE_WAIT_MAX_MS } from '../lib/sessionInput.js'
 import { messageBehindText, messageHoldText, messageStillWaitsText, messageWaitsText } from '../lib/messageHolds.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
@@ -1521,6 +1521,21 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await pass(1_000)
       expect(r.t.session.wordsInBox).toBeUndefined()
       expect(r.t.captures).toBe(captures + 1)
+      r.done()
+    })
+
+    it('typed as the stop came, its box still not read when the stop has answered: no Enter goes in after that', async () => {
+      const r = atWork(engine)
+      r.whileTyping(() => { r.t.readable = false })
+      const app = await r.ask('one more thing')
+      const answered = r.input.answerWaiting()
+      await pass(1_000)
+      await answered
+      expect(app.told()).toEqual([['unknown', NOT_CONFIRMED]])
+      r.t.readable = true
+      await pass(10_000)
+      expect(r.t).toMatchObject({ box: 'one more thing', queue: [], keys: [] })
+      expect(r.t.session.wordsInBox).toBeDefined()
       r.done()
     })
   })
