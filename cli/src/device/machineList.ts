@@ -180,7 +180,9 @@ export class MachineListCache {
    */
   async refresh(options: { maxAgeMs?: number } = {}): Promise<{ status: number; body: Record<string, unknown> } | null> {
     const asked = Date.now()
-    if (this.source === 'backend' && this.lastBody && this.bodyOwner === this.owner() && asked - this.fetchedAt < (options.maxAgeMs ?? 0)) {
+    const age = asked - this.fetchedAt
+    // Under 0, the clock was set back since: read again.
+    if (this.source === 'backend' && this.lastBody && this.bodyOwner === this.owner() && age >= 0 && age < (options.maxAgeMs ?? 0)) {
       return { status: 200, body: this.lastBody }
     }
     // A read that must be fresh (no maxAgeMs: after a rename or `machines_changed`) never takes one that began before it was
