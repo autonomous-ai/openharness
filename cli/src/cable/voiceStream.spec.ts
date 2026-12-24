@@ -549,8 +549,8 @@ describe('VoiceStream: when the stream fails', () => {
   })
 
   it.each([
-    ['DAILY_VOICE_LIMIT_REACHED', 'quota'],
-  ] as const)('%s: the turn ends in today\'s words at the end, with no batch path', async (code, kind) => {
+    ['DAILY_VOICE_LIMIT_REACHED', 'voice_limit'],
+  ] as const)('%s: the turn ends in the daily limit\'s words at the end, with no batch path', async (code, kind) => {
     const { stream, peer, push, calls, lines } = await setup()
     const p = await peer()
     p.say({ type: 'error', code, resetAt: '2026-12-19T00:00:00Z' })

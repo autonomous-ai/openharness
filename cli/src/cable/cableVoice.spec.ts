@@ -304,7 +304,9 @@ describe('cabled voice transcription', () => {
     ['the 403 HTML challenge', () => new Response('<html>private request echo test-access-token</html>', {
       status: 403, headers: { 'content-type': 'text/html', 'cf-mitigated': 'challenge', 'cf-ray': '0123456789abcdef-HKG' },
     }), 'upload_refused', 'Voice service rejected upload (403). Try again'],
-    ['a 429', () => rejected(429, 'VOICE_DAILY_LIMIT'), 'quota', 'Voice service busy. Try again shortly'],
+    ['a 429 for the day\'s voice used up (#6102)', () => rejected(429, 'DAILY_VOICE_LIMIT_REACHED'), 'voice_limit', 'Daily voice limit reached'],
+    ['a 429 with another code', () => rejected(429, 'RATE_LIMITED'), 'quota', 'Voice service busy. Try again shortly'],
+    ['a 429 with no JSON body', () => new Response('too many requests', { status: 429 }), 'quota', 'Voice service busy. Try again shortly'],
     ['a 503', () => rejected(503, 'X'), 'voice_unavailable', 'Voice service unavailable. Try again'],
     ['a 418', () => rejected(418, 'X'), 'stt_http', 'Transcription failed (HTTP 418)'],
   ] as const)('every line it writes is a known line (#5352): %s', async (_name, answer, kind, message) => {
@@ -771,6 +773,21 @@ describe('a voice failure shows a known line, never outside words (#5352)', () =
     const { port, speak, answered } = await talk({ transcribe: (pcm, rate, lang, signal) => real.host.transcribe(pcm, rate, lang, signal) })
     speak({ agentId: 'a1' }); await answered()
     expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message }])
+  })
+
+  // #6102: "busy, try again shortly" for a day's voice used up kept people trying. The log names the code, and nothing
+  // else of the answer's is logged or shown.
+  it('the day\'s voice used up says so on the dial, and the log names it (#6102)', async () => {
+    const real = setup()
+    real.fetchMock.mockImplementation(async () => rejected(429, 'DAILY_VOICE_LIMIT_REACHED', OUTSIDE))
+    const lines: string[] = []
+    const { port, speak, answered } = await talk({ transcribe: (pcm, rate, lang, signal) => real.host.transcribe(pcm, rate, lang, signal),
+      log: (line) => lines.push(line) })
+    speak({ agentId: 'a1' }); await answered()
+    expect(port.voice()).toEqual([{ t: 'voice.error', uploadId: 'u1', message: 'Daily voice limit reached' }])
+    expect(real.log).toHaveBeenCalledWith('cable: stt HTTP 429 code=DAILY_VOICE_LIMIT_REACHED kind=json request=0123456789abcdef-HKG')
+    expect(lines).toContain('cable: voice stt failed kind=voice_limit')
+    expect(JSON.stringify([lines, port.sent, real.log.mock.calls])).not.toContain(MARKER)
   })
 
   // A captive portal or a proxy's page: res.json()'s SyntaxError quotes the page's first characters.

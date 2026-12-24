@@ -15,6 +15,7 @@ describe('the known lines (#5352)', () => {
     ['sign_in', 'Sign in again on your computer to use voice', new DeviceLine('sign_in')],
     ['upload_refused', 'Voice service rejected upload (403). Try again', new DeviceLine('upload_refused')],
     ['quota', 'Voice service busy. Try again shortly', new DeviceLine('quota')],
+    ['voice_limit', 'Daily voice limit reached', new DeviceLine('voice_limit')],
     ['voice_unavailable', 'Voice service unavailable. Try again', new DeviceLine('voice_unavailable')],
     ['stt_http', 'Transcription failed (HTTP 418)', new DeviceLine('stt_http', 418)],
     ['stt_failed', 'Transcription failed. Try again', new DeviceLine('stt_failed')],
@@ -26,7 +27,7 @@ describe('the known lines (#5352)', () => {
 
   it('the table names every kind, and nothing else', () => {
     expect(Object.keys(DEVICE_LINES).sort()).toEqual(['quota', 'sign_in', 'signed_out', 'stt_failed',
-      'stt_http', 'upload_refused', 'upload_timed_out', 'voice_unavailable'])
+      'stt_http', 'upload_refused', 'upload_timed_out', 'voice_limit', 'voice_unavailable'])
   })
 })
 
