@@ -2768,9 +2768,10 @@ describe('delivered', () => {
     t.deliveryEvent({ deliveryId, sessionId: 'api', state: 'started' })
     expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [id, 'm0unknwn', 'not an id'] }, PHONE)).toEqual({ messages: [
       { id, head: `[${id} from lead-lead · Codex · studio]`, from: 'lead-lead', fyi: false, typed: typedHash(text) },
-    ] })
-    // Another agent's chat: not its message. The tab's log carries no hash.
-    expect(await t.ask({ action: 'delivered', agentId: 'web', ids: [id] }, PHONE)).toEqual({ messages: [] })
+    ], others: [] })
+    // Another agent's chat: not its message, and said so, apart from one this computer doesn't know. The tab's log carries
+    // no hash.
+    expect(await t.ask({ action: 'delivered', agentId: 'web', ids: [id, 'm0unknwn'] }, PHONE)).toEqual({ messages: [], others: [id] })
     const history = await t.ask({ action: 'history', tabId: 'app' })
     expect(JSON.stringify(history)).not.toContain(typedHash(text))
   })
@@ -2778,7 +2779,8 @@ describe('delivered', () => {
   it('names one still waiting nowhere, nor one asked by someone who is not the owner', async () => {
     const t = setup()
     const sent = await t.ask({ action: 'send', pane: '%1', to: ['api'], text: 'later' })
-    expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [sent.id] }, PHONE)).toEqual({ messages: [] })
+    // Still on its way to it, it may be in its chat already: not called another agent's.
+    expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [sent.id] }, PHONE)).toEqual({ messages: [], others: [] })
     expect(await t.ask({ action: 'delivered', agentId: 'api', ids: [sent.id] }, { local: false, owner: false })).toMatchObject({ error: 'OWNER_REQUIRED' })
   })
 
@@ -2790,5 +2792,6 @@ describe('delivered', () => {
     const named = async (ids: unknown[]) => (await t.ask({ action: 'delivered', agentId: 'api', ids }, PHONE) as { messages: unknown[] }).messages
     expect(await named([...others(49), sent.id])).toHaveLength(1)
     expect(await named([...others(50), sent.id])).toEqual([])
+    expect(await t.ask({ action: 'delivered', agentId: 'web', ids: [...others(50), sent.id] }, PHONE)).toEqual({ messages: [], others: [] })
   })
 })

@@ -2963,18 +2963,24 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * Which of [payload]'s ids are messages this computer delivered to its agent `agentId`, for the owner's phone to tell a
    * row of that agent's chat as a teammate's (#6168): each with its head as it was drawn for that agent, its sender, and
-   * the hash of the text typed into it, when it was typed. At most `DELIVERED_IDS` an ask.
+   * the hash of the text typed into it, when it was typed; and in `others`, those it knows as messages that never went to
+   * that agent, so a row heading one is the person's. At most `DELIVERED_IDS` an ask.
    */
   function delivered(payload: Record<string, unknown>): Record<string, unknown> {
     const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
     const ids = agentId && Array.isArray(payload.ids) ? payload.ids.filter(isMessageId).slice(0, DELIVERED_IDS) : []
-    return { messages: ids.flatMap((id) => {
+    const messages: Array<Record<string, unknown>> = [], others: string[] = []
+    for (const id of ids) {
       const entry = store.entry(id)
-      if (!entry?.statuses.some((s) => s.machineId === self() && s.agentId === agentId && s.state === 'delivered')) return []
-      const { message } = entry, typed = entry.typed?.[agentId]
-      return [{ id, head: header(message, account?.accountId, fromTabOf(message, agentId)), from: shown(message.from.name), fyi: !!message.fyi,
-        ...(typed ? { typed } : {}) }]
-    }) }
+      if (!entry) continue
+      const { message } = entry
+      if (!message.to.some((to) => to.machineId === self() && to.agentId === agentId)) { others.push(id); continue }
+      if (!entry.statuses.some((s) => s.machineId === self() && s.agentId === agentId && s.state === 'delivered')) continue
+      const typed = entry.typed?.[agentId]
+      messages.push({ id, head: header(message, account?.accountId, fromTabOf(message, agentId)), from: shown(message.from.name), fyi: !!message.fyi,
+        ...(typed ? { typed } : {}) })
+    }
+    return { messages, others }
   }
 
   /**
