@@ -218,6 +218,9 @@ class _RenderChatRows extends RenderSliverList {
   /// rows are let go of as new ones come.
   List<_Place> _onScreen = const [];
 
+  /// The foot's height while it stood alone on the screen; else 0.
+  double _footAlone = 0;
+
   /// [row] is the one held in the frame being made.
   void holdTapped(RenderBox row, {required bool foot}) {
     position.tapped();
@@ -273,6 +276,9 @@ class _RenderChatRows extends RenderSliverList {
               over: overText(index),
             ),
     ];
+    _footAlone = _onScreen.isEmpty && indexOf(firstChild!) == 0
+        ? paintExtentOf(firstChild!)
+        : 0;
     // Older tools that join an open run come between its row and the lines being read: one of those is held.
     if (_onScreen.length > 1 && isOpenRun(_onScreen.first.at)) {
       _onScreen.add(_onScreen.removeAt(0));
@@ -297,7 +303,19 @@ class _RenderChatRows extends RenderSliverList {
     final there = _onScreen.where(
       (each) => each.row.parent == this && !_keptAlive(each.row),
     );
-    if (there.isEmpty) return false;
+    final box = constraints.asBoxConstraints();
+    if (there.isEmpty) {
+      final place = constraints.scrollOffset;
+      if (_footAlone <= place) return false;
+      firstChild!.layout(box, parentUsesSize: true);
+      if (paintExtentOf(firstChild!) > place) return false;
+      // The foot ends under the screen now: a long message that waited was read there, and the agent has it. It is the
+      // newest row, at the end.
+      geometry = SliverGeometry(
+        scrollOffsetCorrection: -place - constraints.precedingScrollExtent,
+      );
+      return true;
+    }
     // As other tools join a command alone, their run's row comes over it: the command is held, before the lines over it.
     final held = position._tapped
         ? there.first
@@ -309,7 +327,6 @@ class _RenderChatRows extends RenderSliverList {
     final over = overText(indexOf(row));
     // A tap is on the line over the text, whose own words stand in the middle of it.
     final edge = before - (was - over) / (position._tapped ? 2 : 1);
-    final box = constraints.asBoxConstraints();
     row.layout(box, parentUsesSize: true);
     var offset = foot ? edge : edge - paintExtentOf(row);
     _place(row, offset);
