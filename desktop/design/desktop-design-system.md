@@ -935,9 +935,7 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   (`3d · Studio`); a viewer of its own (a Finder whose owner is in another tab,
   Companion, Devices) has its name only. `Background` (the turn is over, commands
   the agent started still run) takes Idle's colour and counts from the last
-  activity, as Idle does. In a list the word shows whole where word and age take
-  at most half of the row, else the age alone; the tooltip and the screen reader
-  still say Background. Name and line are one line each, cut
+  activity, as Idle does. Name and line are one line each, cut
   with `…`. An agent that needs the person adds the alert at the row's end
   (`AppIcons.circleAlert`, 16 points, in the needs-input colour); the list
   never reorders itself.
@@ -1170,6 +1168,13 @@ never a full result-row height. Loading, failed refresh and settled emptiness
 are different states; keep existing results visible while refreshing.
 In a full tab the footer says `This tab is full. Open a new tab to add more.`
 once, and the empty list says nothing.
+
+**Background in a row** (Cmd-P, New Tab's recent harnesses, the start page;
+`SessionActivityLabel`) — an agent in Background says `Background · 4m` where
+its age stands, in the age's ink, with no mark. The word shows whole where it
+and the widest age (`59m`) take at most half of the row, so it never goes as the
+age grows; else the age stands alone. The tooltip and the screen reader say
+Background either way, with no age too.
 
 **Cmd-N / New Tab** — one shared form and controller. Agent and project above
 the “Harness anything” prompt; model, approvals and account below; Worktree and
