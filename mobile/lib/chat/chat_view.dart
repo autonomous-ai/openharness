@@ -7,11 +7,14 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:harness_mobile/shared/theme/app_icon_size.dart';
 import 'package:harness_mobile/shared/theme/app_space.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/shared/theme/app_type.dart';
+import 'package:harness_mobile/shared/widgets/touch_target.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 
+import 'chat_place.dart';
 import 'chat_transcript.dart';
 
 /// An agent's conversation as chat: what was asked on the right, the agent's answers in Markdown,
@@ -50,10 +53,42 @@ class ChatTranscriptView extends StatefulWidget {
   final bool questionReadOnly;
 
   @override
-  State<ChatTranscriptView> createState() => _ChatTranscriptViewState();
+  State<ChatTranscriptView> createState() => ChatTranscriptViewState();
 }
 
-class _ChatTranscriptViewState extends State<ChatTranscriptView> {
+class ChatTranscriptViewState extends State<ChatTranscriptView> {
+  final _place = ChatPlace();
+
+  /// The reader is not at the end. Apart from the list, so that ↓ comes and goes without a row being built.
+  final _away = ValueNotifier(false);
+
+  /// Goes to the end, and follows from there.
+  void toEnd() => _place.toEnd();
+
+  @override
+  void dispose() {
+    _place.dispose();
+    _away.dispose();
+    super.dispose();
+  }
+
+  bool _moved(Notification notification) {
+    // The list's own, not those of code in one of its rows; and none said while it is laid out, when nothing can be
+    // asked to build.
+    switch (notification) {
+      case ScrollUpdateNotification(depth: 0, :final metrics) ||
+          OverscrollNotification(depth: 0, :final metrics):
+        _away.value = !ChatPlace.atEnd(metrics.pixels);
+        // Near the top of what is held: the page before it.
+        if (metrics.extentAfter < 600) {
+          unawaited(widget.conversation.loadOlder());
+        }
+      case ScrollMetricsNotification(depth: 0, :final metrics):
+        _away.value = !ChatPlace.atEnd(metrics.pixels);
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     AppTheme.watch(context);
@@ -101,54 +136,130 @@ class _ChatTranscriptViewState extends State<ChatTranscriptView> {
     final question = widget.question;
     // Newest at the bottom, and the list starts there: a reversed list, read from its end.
     // The foot — the dialog, then the turn's status — is index 0.
-    final foot = <Widget>[
-      if (question != null && question.answerable)
-        _QuestionCard(
-          view: question,
-          onAnswer: widget.onAnswer,
-          onAnswerInTerminal: widget.onAnswerInTerminal,
-          readOnly: widget.questionReadOnly,
-        ),
-      if (conversation.working) const TypingDots(),
-      _TurnStatus(conversation: conversation),
-    ];
+    final foot = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (question != null && question.answerable)
+          _QuestionCard(
+            view: question,
+            onAnswer: widget.onAnswer,
+            onAnswerInTerminal: widget.onAnswerInTerminal,
+            readOnly: widget.questionReadOnly,
+          ),
+        if (conversation.working) const TypingDots(),
+        _TurnStatus(conversation: conversation),
+      ],
+    );
     final top = conversation.hasMore || conversation.loadingOlder ? 1 : 0;
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        // Near the top of what is held: the page before it.
-        if (notification.metrics.extentAfter < 600) {
-          unawaited(conversation.loadOlder());
-        }
-        return false;
-      },
-      child: ListView.builder(
-        reverse: true,
-        padding: EdgeInsets.fromLTRB(
-          AppSpace.l,
-          widget.topInset + AppSpace.s,
-          AppSpace.l,
-          AppSpace.l,
+    final count = 1 + items.length + top;
+    return Stack(
+      children: [
+        NotificationListener<Notification>(
+          onNotification: _moved,
+          child: CustomScrollView(
+            controller: _place,
+            reverse: true,
+            // One shorter than the screen moves too: that is how the page before it is asked for.
+            physics: const AlwaysScrollableScrollPhysics(),
+            semanticChildCount: count,
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  AppSpace.l,
+                  widget.topInset + AppSpace.s,
+                  AppSpace.l,
+                  AppSpace.l,
+                ),
+                sliver: ChatRows(
+                  rows: items.length,
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) {
+                      if (index == 0) return foot;
+                      if (index > items.length) {
+                        return const Padding(
+                          padding: EdgeInsets.all(AppSpace.l),
+                          child: Center(
+                            child: CircularProgressIndicator.adaptive(),
+                          ),
+                        );
+                      }
+                      final item = items[items.length - index];
+                      final key = ObjectKey(item);
+                      return switch (item.role) {
+                        ChatRole.user => _UserBubble(key: key, text: item.text),
+                        ChatRole.assistant => _AssistantText(
+                          key: key,
+                          item: item,
+                        ),
+                        ChatRole.tool => _ToolLine(key: key, item: item),
+                      };
+                    },
+                    childCount: count,
+                    // Asked once a change for each row built, and answered from the newest: no walk of all of them for
+                    // a reader near the end.
+                    findChildIndexCallback: (key) {
+                      final at = items.lastIndexOf(
+                        (key as ObjectKey).value! as ChatItem,
+                      );
+                      return at < 0 ? null : items.length - at;
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-        itemCount: foot.length + items.length + top,
-        itemBuilder: (context, index) {
-          if (index < foot.length) return foot[foot.length - 1 - index];
-          final at = index - foot.length;
-          if (at >= items.length) {
-            return const Padding(
-              padding: EdgeInsets.all(AppSpace.l),
-              child: Center(child: CircularProgressIndicator.adaptive()),
-            );
-          }
-          final item = items[items.length - 1 - at];
-          return switch (item.role) {
-            ChatRole.user => _UserBubble(text: item.text),
-            ChatRole.assistant => _AssistantText(item: item),
-            ChatRole.tool => _ToolLine(item: item),
-          };
-        },
-      ),
+        Positioned(
+          right: AppSpace.l,
+          bottom: AppSpace.s,
+          child: ValueListenableBuilder(
+            valueListenable: _away,
+            builder: (context, away, _) => AnimatedSwitcher(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : AppMotion.swap,
+              child: away ? _ToEnd(onTap: toEnd) : null,
+            ),
+          ),
+        ),
+      ],
     );
   }
+}
+
+/// ↓, over whatever stands under the conversation, while its end is out of sight.
+class _ToEnd extends StatelessWidget {
+  const _ToEnd({required this.onTap});
+
+  final VoidCallback onTap;
+
+  static const _label = 'Jump to latest';
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: _label,
+    child: Semantics(
+      button: true,
+      label: _label,
+      child: Material(
+        color: AppPalette.cardBg,
+        shape: CircleBorder(side: BorderSide(color: AppPalette.divider)),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: minTouchTarget,
+            child: Icon(
+              LucideIcons.arrowDown,
+              size: AppIconSize.standalone,
+              color: AppPalette.textPrimary,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// A line in the middle of the chat that says why there is no conversation to show, with nothing to press.
@@ -204,7 +315,7 @@ class ChatFlash extends StatelessWidget {
 }
 
 class _UserBubble extends StatelessWidget {
-  const _UserBubble({required this.text});
+  const _UserBubble({super.key, required this.text});
 
   final String text;
 
@@ -238,7 +349,7 @@ class _UserBubble extends StatelessWidget {
 }
 
 class _AssistantText extends StatelessWidget {
-  const _AssistantText({required this.item});
+  const _AssistantText({super.key, required this.item});
 
   final ChatItem item;
 
@@ -306,7 +417,7 @@ MarkdownStyleSheet _markdownStyle(BuildContext context, TextStyle body) {
 
 /// One tool the agent ran: its name and what it was given, on one line.
 class _ToolLine extends StatelessWidget {
-  const _ToolLine({required this.item});
+  const _ToolLine({super.key, required this.item});
 
   final ChatItem item;
 

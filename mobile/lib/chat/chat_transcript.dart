@@ -110,7 +110,7 @@ class ChatConversation extends ChangeNotifier {
 
   /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
   /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
-  /// and knows only the cursors it handed out.
+  /// and knows only the cursors it handed out. A row that is the same message stays the row it was ([_keepRows]).
   Future<void> readNewest() async {
     final generation = ++_generation;
     // A page before an older cursor lands nowhere: this one brings its own.
@@ -121,10 +121,12 @@ class ChatConversation extends ChangeNotifier {
     try {
       final page = await read(null);
       if (_disposed || generation != _generation) return;
+      final before = [...items];
       items.clear();
       for (final event in page.events) {
         _apply(event['type'], event['payload'], live: false);
       }
+      _keepRows(before);
       hasMore = page.hasMore;
       _oldestCursor = page.oldestCursor;
       load = ChatLoad.loaded;
@@ -141,6 +143,41 @@ class ChatConversation extends ChangeNotifier {
     }
     _trim();
     _changed();
+  }
+
+  /// Puts each of [before] that was read again back in its place, so that the chat knows the row somebody is reading.
+  ///
+  /// Words said once say which row they are. Those said more than once ("go on") go by the row beside them.
+  void _keepRows(List<ChatItem> before) {
+    (ChatRole, String?, String) said(ChatItem row) =>
+        (row.role, row.toolId, row.text);
+    final once = <(ChatRole, String?, String), int>{};
+    for (final (i, row) in before.indexed) {
+      once.update(said(row), (_) => -1, ifAbsent: () => i);
+    }
+    final places = List<int?>.filled(items.length, null);
+    final taken = <int>{};
+    void keep(int i, int place) {
+      if (places[i] != null || place < 0 || place >= before.length) return;
+      if (said(before[place]) == said(items[i]) && taken.add(place)) {
+        places[i] = place;
+      }
+    }
+
+    for (var i = 0; i < items.length; i++) {
+      if (i > 0 && places[i - 1] != null) keep(i, places[i - 1]! + 1);
+      keep(i, once[said(items[i])] ?? -1);
+    }
+    for (var i = items.length - 2; i >= 0; i--) {
+      if (places[i + 1] != null) keep(i, places[i + 1]! - 1);
+    }
+    for (final (i, place) in places.indexed) {
+      if (place == null) continue;
+      items[i] = before[place]
+        ..commentary = items[i].commentary
+        ..toolDone = items[i].toolDone
+        ..toolError = items[i].toolError;
+    }
   }
 
   /// Reads the page before the oldest one held, for a reader scrolled to the top.
