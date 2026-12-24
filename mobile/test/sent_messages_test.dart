@@ -2548,6 +2548,24 @@ void main() {
       expect(box.text, '');
     });
 
+    _run('sent again into a running turn, the first copy lost: its one line, '
+        'heard and then found, is not back once more', (app) {
+      final box = givenBack(app);
+      app.after(1000);
+      final again = box.send();
+      app.hear(again, 'sent');
+      app.after(1000);
+      app.says('fix the footer');
+      expect(app.sent.rows('m', 'a').single.id, again);
+      app.rest();
+      app.after(30000);
+      app.pane(true);
+      app.read([app.asked('fix the footer', const Duration(seconds: 30))]);
+      expect(app.rows, isEmpty);
+      expect(box.text, '');
+      expect(app.line, isNull);
+    });
+
     _run('two sent again as one: a first copy refused is not back too', (app) {
       final box = _Box(app);
       final first = box.send('one');
