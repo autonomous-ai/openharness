@@ -2148,7 +2148,7 @@ describe('a question of Claude Code is one asking (#6153)', () => {
   }
 
   /** A daemon over [state]'s pane: its watcher, and the answers wired to it as core/questions.ts wires them. */
-  const daemon = (state: { pane: string; asking: string | null; keyed?: () => boolean | 'refused' }, hooks: Array<{ question: string; options: string[] }> = []) => {
+  const daemon = (state: { pane: string; asking: string | null; openCall?: string; keyed?: () => boolean | 'refused' }, hooks: Array<{ question: string; options: string[] }> = []) => {
     vi.useFakeTimers()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -2159,7 +2159,7 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       failure.mockReturnValue(took === 'refused' ? took : undefined)
       return took === true
     })
-    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, asking: () => state.asking,
+    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, asking: () => state.asking, openCall: () => state.openCall,
       readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: async () => {},
       readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
@@ -2462,6 +2462,22 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       expect(t.ids()).toHaveLength(2)
       t.watcher.stopAll()
     })
+
+    // A message waiting in the queue: its turn's first call asks before that turn is seen to start.
+    it.each([['told as that turn\'s, whose call is open', 'toolu_3', 2], ['not told, with no call of that turn open', undefined, 1]] as const)(
+      'drawn already as the next turn is seen to start: %s', async (_what, openCall, tellings) => {
+        const state: State = { pane: PERMISSION, asking: FIRST, openCall: 'toolu_2' }
+        const t = await told(state)
+        expect(await t.answer(t.ids()[0], 'No')).toEqual(WENT_IN)
+        Object.assign(state, { pane: PERMISSION, asking: '1766538009000|', openCall })
+        t.watcher.linger('session', 'turn')
+        t.watcher.start('session')
+        t.watcher.noteTurnStart('session')
+        await t.polls(3)
+        expect(new Set(t.ids()).size).toBe(tellings)
+        expect(t.ids()).toHaveLength(tellings)
+        t.watcher.stopAll()
+      })
 
     it('refused before any key, it stays held while another call settles beside it', async () => {
       const state: State = { pane: PERMISSION, asking: FIRST, keyed: () => 'refused' }

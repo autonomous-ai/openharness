@@ -74,11 +74,12 @@ describe('which asking an approval of Codex is', () => {
   const call = (id: string, name = 'exec_command') => item({ type: 'function_call', call_id: id, name, arguments: '{"cmd":"npm test"}' })
   const script = (id: string, input: string) => item({ type: 'custom_tool_call', call_id: id, name: 'exec', input })
   const output = (id: string, type = 'function_call_output') => item({ type, call_id: id, output: 'ok' })
-  const asking = (...lines: string[]) => {
+  const turnAfter = (...lines: string[]) => {
     const parser = live.create({ engine: 'codex', codexHome: undefined })
     for (const text of lines) parser.ingest(text)
-    return parser.snapshot().asking
+    return parser.snapshot()
   }
+  const asking = (...lines: string[]) => turnAfter(...lines).asking
 
   it('is its turn and the last call settled in it, one Codex shows nobody too', () => {
     const before = asking(go(), call('a'), output('a'))
@@ -88,6 +89,13 @@ describe('which asking an approval of Codex is', () => {
     const hidden = asking(go(), call('a'), output('a'), script('h', 'text(ALL_TOOLS.length)'), output('h', 'custom_tool_call_output'))
     expect(hidden).toEqual(expect.any(String))
     expect(new Set([before, settled, hidden, asking(go()), asking(go('go', '2026-12-24T02:00:00.000Z'))]).size).toBe(5)
+  })
+
+  it('says the one call open in it, and none before it, past it, or beside another', () => {
+    const open = (...lines: string[]) => turnAfter(...lines).call
+    expect(open(go(), call('a'))).toBe('a')
+    expect(open(go(), call('a'), output('a'), call('b'))).toBe('b')
+    for (const lines of [[go()], [go(), call('a'), output('a')], [go(), call('a'), call('b')], [go(), call('a'), go('next')], [call('a')]]) expect(open(...lines)).toBeUndefined()
   })
 
   it('is not told before a turn opens, with no opening time, past a cut record or a call with no id, nor while two calls are open', () => {

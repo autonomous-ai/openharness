@@ -472,6 +472,21 @@ describe('questions', () => {
     expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
   })
 
+  // What tells this turn's own dialog from one left drawn (#6153).
+  it('says the call open in an asking it knows, and none in doubt', () => {
+    const call = (turn: object, bound = true) => {
+      const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: bound ? 1 : null }) as RegisteredSession,
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, call: 'c2', ...turn }) }) })
+      const said = given(asking.questionWatcher).openCall('a1')
+      return said
+    }
+    expect(call({ asking: '7|c1' })).toBe('c2')
+    expect(call({ asking: '7|c1', call: undefined })).toBeUndefined()
+    expect(call({})).toBeUndefined()
+    expect(call({ asking: '7|c1', turnOpen: false })).toBeUndefined()
+    expect(call({ asking: '7|c1' }, false)).toBeUndefined()
+  })
+
   it('answers from the hook questions the watcher keeps', () => {
     const { asking } = setup()
     asking.questionWatcher.noteHookQuestions('s1', HOOK)

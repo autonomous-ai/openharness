@@ -50,11 +50,12 @@ describe('which asking an approval of Claude Code is', () => {
   const result = (id: string, more: object = {}) => at({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }, ...more }, START)
   const finished = (id: string) => at({ type: 'user', message: { role: 'user', content: `<task-notification><tool-use-id>${id}</tool-use-id><status>completed</status></task-notification>` } }, START)
   const go = (text = 'go', timestamp: string | undefined = START) => at(prompt(text), timestamp)
-  const asking = (...lines: string[]) => {
+  const turnAfter = (...lines: string[]) => {
     const parser = live.create({ engine: 'claude' })
-    for (const line of lines) parser.ingest(line)
-    return parser.snapshot().asking
+    for (const text of lines) parser.ingest(text)
+    return parser.snapshot()
   }
+  const asking = (...lines: string[]) => turnAfter(...lines).asking
 
   it('is its turn and the last call settled in it: a call that settles, yes or no, and a new turn make another', () => {
     const before = asking(go(), call('a'), result('a'))
@@ -69,6 +70,13 @@ describe('which asking an approval of Claude Code is', () => {
   it('is known in a turn read from its start with no call settled yet', () => {
     expect(asking(go())).toEqual(expect.any(String))
     expect(asking(go(), call('a'))).toBe(asking(go()))
+  })
+
+  it('says the one call open in it, and none before it, past it, or beside another', () => {
+    const open = (...lines: string[]) => turnAfter(...lines).call
+    expect(open(go(), call('a'))).toBe('a')
+    expect(open(go(), call('a'), result('a'), call('b'))).toBe('b')
+    for (const lines of [[go()], [go(), call('a'), result('a')], [go(), call('a'), call('b')], [go(), call('a'), go('next')], [call('a')]]) expect(open(...lines)).toBeUndefined()
   })
 
   it('is not told before a turn opens, nor in one whose opening record says no time', () => {
