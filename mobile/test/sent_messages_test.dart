@@ -841,6 +841,8 @@ void main() {
       'question': {'id': 'q'},
     });
     app.sent.questionsOpen('n', {});
+    app.sent.questionAsked('n', 'a', 'other');
+    app.sent.questionAsked('m', 'b', 'other');
     app.sent.questionClosed('n', 'a', 'q');
     app.sent.questionClosed('m', 'b', 'q');
     app.sent.turnEnded('m', 'b');
