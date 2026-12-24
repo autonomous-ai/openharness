@@ -993,3 +993,82 @@ describe('E2eeManager guests', () => {
     expect(h.mgr.pairedPeers().find((p) => p.identityPub === pub)?.sharedWith).toBe('kim.n@acme.io')
   })
 })
+
+// With the gateway in the core's own process (every Windows computer, masterProcess.ts `masterEnv`), the core tells an app
+// that joins the questions still open inside `onSessionOpened` (core/questions.ts `reannounceRemote`). In a process of its
+// own that call only posts a notice, and what the core then sends comes after the welcome.
+describe('what is sent as a session opens, with the gateway in the core\'s process', () => {
+  const ASKED = { type: 'commander_question', agentId: 'a1', dbSessionId: 's1', payload: { requestId: 'q1', questions: [{ q: 'Ship it?', options: ['Yes', 'No'] }] } }
+  const OPEN = { type: 'commander_questions_open', payload: { requestIds: ['q1'] } }
+  /** Two paired apps: the owner's, and one of an account this machine is shared with. */
+  const APPS = {
+    owner: { label: 'phone' },
+    guest: { label: 'Mac · kim', kind: 'machine' as const, machineId: 'a'.repeat(32), shared: true as const, sharedWith: 'kim@acme.io' },
+  }
+
+  /** A machine that sends an app both frames as its session opens, sealed as the gateway seals them. Which of them a
+   *  guest may have is the core's to choose (backendSocket.ts `toRemoteApps`). */
+  const telling = () => {
+    const opened: string[] = []
+    const h: ReturnType<typeof machine> = machine({
+      onSessionOpened: (connId) => {
+        opened.push(connId)
+        for (const frame of [ASKED, OPEN]) h.sent.push({ connId, frame: h.mgr.wrapFor(connId, frame)! })
+      },
+    })
+    return { ...h, opened }
+  }
+  const pub = (web: WebPeer) => C.b64e(web.identity.pub)
+
+  it.each(['owner', 'guest'] as const)('the %s\'s app opens every frame sent to it as its session opens, in the order they reach it', async (whose) => {
+    const { RelaySessionCrypto } = await import('./relayClient.js')
+    const h = telling()
+    const web = new WebPeer()
+    h.mgr.trustPeer({ pub: pub(web), ...APPS[whose] })
+    const peerPub = (h.mgr as unknown as { store: { getIdentity(): { pub: Uint8Array } } }).store.getIdentity().pub
+    const app = new RelaySessionCrypto({ machineId: AGENT, selfIdentity: web.identity, peerPub })
+    h.mgr.handleFrame('app', app.helloFrame())
+    // As every client of the relay does: nothing opens before the welcome, and what does not open is dropped.
+    const heard: Frame[] = []
+    for (const { frame } of h.sent) {
+      if (frame.type === 'e2e_welcome') expect(app.handleWelcome(frame.payload as Record<string, unknown>)).toBe(true)
+      else if (app.ready) heard.push(app.unwrapIncoming(frame)!)
+    }
+    expect(app.ready).toBe(true)
+    expect(heard).toEqual([ASKED, OPEN])
+  })
+
+  it('holds the session before it sends anything on it', () => {
+    const held: boolean[] = []
+    const h: ReturnType<typeof machine> = machine({
+      sendTo: (connId) => { held.push(h.mgr.hasSession(connId)) },
+      onSessionOpened: (connId) => { held.push(h.mgr.wrapFor(connId, ASKED) !== null) },
+    })
+    const web = new WebPeer()
+    h.mgr.trustPeer({ pub: pub(web), ...APPS.owner })
+    h.mgr.handleFrame('app', web.hello())
+    expect(held).toEqual([true, true])
+  })
+
+  it('sends a refused hello its refusal alone, and opens nothing', () => {
+    const h = telling()
+    h.mgr.handleFrame('unpaired', new WebPeer().hello())
+    // Paired and signed, over a key no session can be made with.
+    const web = new WebPeer()
+    h.mgr.trustPeer({ pub: pub(web), ...APPS.owner })
+    const eph = new Uint8Array(32)
+    h.mgr.handleFrame('bad', { type: 'e2e_hello', payload: { identityPub: pub(web), ephPub: C.b64e(eph), sig: C.b64e(C.helloSig(web.identity.priv, AGENT, eph)) } })
+    expect(h.sent.map(({ connId, frame }) => [connId, frame.type, (frame.payload as Record<string, unknown>).reason]))
+      .toEqual([['unpaired', 'e2e_denied', 'unpaired'], ['bad', 'e2e_denied', 'bad_key']])
+    expect(h.opened).toEqual([])
+    expect([h.mgr.hasSession('unpaired'), h.mgr.hasSession('bad')]).toEqual([false, false])
+  })
+
+  it('leaves no half-open session when telling the app throws: it holds one only if the app was welcomed', () => {
+    const h = machine({ onSessionOpened: () => { throw new Error('telling broke') } })
+    const web = new WebPeer()
+    h.mgr.trustPeer({ pub: pub(web), ...APPS.owner })
+    try { h.mgr.handleFrame('app', web.hello()) } catch { /* whether it reaches the caller is not what this holds */ }
+    expect({ held: h.mgr.hasSession('app') }).toEqual({ held: h.lastFor('app', 'e2e_welcome') !== undefined })
+  })
+})

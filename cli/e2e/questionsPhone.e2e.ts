@@ -6,7 +6,8 @@
  * that follows reaches the phone too. A phone that connects while a question is open is told it again, and
  * then which questions are open at all, so one that was here before lets go of what was answered meanwhile. A
  * phone that connects for the first time after the agent asked hears it too, whether or not anybody was here
- * when it did. All of it with the gateway in a process of its own, as people's daemons run it.
+ * when it did. All of it with the gateway in a process of its own, as people's daemons run it, and the last case with
+ * the gateway in the core's, as every Windows computer runs it (masterProcess.ts `masterEnv`).
  *
  * Nothing here reaches beyond this machine: the daemon's every server setting is the fake backend's.
  */
@@ -117,14 +118,15 @@ describe('an agent asks a question, and the phone away from the desk hears it', 
     expect(phone.frames.slice(sessionAfter).some(isQuestion)).toBe(false)
   })
 
-  /** The agent asks with no phone connected, and with a window here or nobody at all; then a phone connects. */
-  async function connectsAfterItAsked(windowHere: boolean): Promise<void> {
-    const w = await startPhoneMachine()
+  /** The agent asks with no phone connected, and with a window here or nobody at all; then a phone connects. `inCore`:
+   *  with the gateway, as every service, in the core's process. */
+  async function connectsAfterItAsked(windowHere: boolean, inCore = false): Promise<void> {
+    const w = await startPhoneMachine(inCore ? { env: { HARNESSD_SERVICES: 'none' } } : {})
     world = w
     const { backend, machine } = w
     printed(w)
     await until('the machine to be on the relay', () => backend.nodeUp(machine.machineId) || null, 30_000)
-    expect(machine.daemon.servicePids('gateway'), 'the gateway in a process of its own').toHaveLength(1)
+    expect(machine.daemon.servicePids('gateway'), 'the gateways in a process of their own').toHaveLength(inCore ? 0 : 1)
     const { desk: window, agentId, pane } = await agentAtDesk(machine, 'ask-before-phone')
     desk = window
     const isQuestion = (frame: { type: string; agentId?: unknown }) => frame.type === 'commander_question' && frame.agentId === agentId
@@ -155,4 +157,6 @@ describe('an agent asks a question, and the phone away from the desk hears it', 
   it('asked with a window here, a phone that connects for the first time after hears it once, answers it, and hears it close', () => connectsAfterItAsked(true))
 
   it('asked with nobody here, a phone that connects for the first time after hears it once, answers it, and hears it close', () => connectsAfterItAsked(false))
+
+  it('the same with the gateway in the core\'s process, asked with a window here', () => connectsAfterItAsked(true, true))
 })
