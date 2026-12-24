@@ -89,8 +89,11 @@ function keysOnComputer(step: QuestionStep): boolean {
 export function matchRow(rows: QuestionRow[], answer: string): QuestionRow | null {
   const a = norm(answer)
   if (!a) return null
+  // Words that begin or name a row answered on the computer, up to where its label is cut, are that row's before any
+  // other's (#6166): `Yes, and always allow access to /w/a` is the folder's row, refused, never Yes once.
+  const held = (r: QuestionRow) => { const words = norm(r.label.split('\u2026')[0]); return words.length >= 3 && (a.startsWith(words) || words.startsWith(a)) }
   return rows.find((r) => norm(r.label) === a)
-    ?? (a.length >= 3 ? rows.find((r) => norm(r.label).startsWith(a)) ?? rows.find((r) => a.startsWith(norm(r.label)) && norm(r.label).length >= 3) : undefined)
+    ?? (a.length >= 3 ? rows.find((r) => r.onComputer && held(r)) ?? rows.find((r) => norm(r.label).startsWith(a)) ?? rows.find((r) => a.startsWith(norm(r.label)) && norm(r.label).length >= 3) : undefined)
     ?? null
 }
 

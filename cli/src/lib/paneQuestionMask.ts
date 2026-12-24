@@ -195,9 +195,9 @@ function maskQuestion(view: QuestionView, capture: string, place: number | null)
     const command = rows.map((row, k) => maskBroken(row, k > 0 && broken[k - 1], broken[k])).join('\n')
     // What a mask hides is not seen, and may be more than a key (`rm -rf basic ~/Documents/x` shows `rm -rf basic
     // [secret]`): a card whose command or rows lost anything to it, a row at a time or as one text as the dial masks it,
-    // is not whole (#6063).
+    // is not whole (#6063). A row answered on the computer gives nothing from afar, whatever it lost (#6166).
     const hid = command !== view.command || maskSecrets(view.command).count > 0
-      || view.rows.some((row, i) => masked[i] !== row.label || maskSecrets(row.label).count > 0)
+      || view.rows.some((row, i) => !row.onComputer && (masked[i] !== row.label || maskSecrets(row.label).count > 0))
     return recardCommand({ ...view, command: view.command, rows: view.rows.map((row, i) => ({ ...row, label: masked[i] })) }, command, view.whole === true && !broken.includes(true) && !hid)
   }
   return {

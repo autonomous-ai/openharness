@@ -399,12 +399,13 @@ export function permissionCard({ header, command, whole, rows, declineRow }: Per
 
 /**
  * [view]'s command card made again around [command] and [whole]: the same command masked (lib/paneQuestionMask.ts). The question and `command` always say the same. A
- * command card's rows are answered on the computer only by permissionCard's word, so they are made from bare rows.
+ * command card's rows are answered on the computer by permissionCard's word, and a row by the reader's own: a folder's
+ * row that reads two ways (#6166). A card is made again only as whole as it was or less, so a row's mark is kept.
  */
 export function recardCommand(view: QuestionView & { command: string }, command: string, whole: boolean): QuestionView {
   const line = view.question.replace(/^Not the whole command: /, '')
   const header = line.slice('Approve '.length, line.length - ': '.length - shownLetters(view.command).length)
-  const rows = view.rows.map(({ onComputer: _, ...row }) => row)
+  const rows = view.rows
   return { ...view, ...permissionCard({ header, command, whole, rows,
     declineRow: rows.find((row) => DECLINE_RE.test(row.label))?.number ?? null }) }
 }
@@ -562,6 +563,32 @@ function wrappedPath(rows: Array<{ line: string, text: string }>, wrap: number):
     else return null
   }
   return path
+}
+
+/** At most this many ways a folder's row may be joined: two at each of its full rows, so eight full rows (#6166). */
+const SCOPE_JOINS = 256
+
+/**
+ * Every way Claude Code's rows of a folder's "always allow" row [rows] join (as wrappedPath reads them) that is that row
+ * (CLAUDE_SCOPE_RE), and its words before the first row full to [wrap], where the folder may read two ways (#6166). A
+ * full row broke at a space Claude Code dropped there or inside a word, and the two are told apart only where one join
+ * alone is its row. No join for a row wrappedPath can't read, or past SCOPE_JOINS.
+ */
+function scopeJoins(rows: Array<{ line: string, text: string }>, wrap: number): { joins: string[], before: string | null } {
+  let joins = [rows[0].text], before: string | null = null
+  for (let k = 0; k + 1 < rows.length; k++) {
+    const line = rows[k].line.trimEnd()
+    const next = rows[k + 1].text
+    if ([...line, ...next].some((char) => cellAdvance(char.codePointAt(0)!) !== 1) || !/^\S/.test(next)) return { joins: [], before }
+    const width = cells(line)
+    if (width === wrap) {
+      before ??= joins[0]
+      joins = joins.flatMap((join) => [join + next, `${join} ${next}`])
+    } else if (width < wrap && width + 1 + cells(/^\S+/.exec(next)![0]) > wrap) joins = joins.map((join) => `${join} ${next}`)
+    else return { joins: [], before }
+    if (joins.length > SCOPE_JOINS) return { joins: [], before }
+  }
+  return { joins: joins.filter((join) => CLAUDE_SCOPE_RE.test(join) && !join.includes('  ')), before }
 }
 
 /** Whether an address's host is written as it is reached, capitals aside: a name before it (`a@b` is b's), a letter of
@@ -1014,6 +1041,8 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
     || !(view.command !== undefined || approves(view))) return found
   const loose = new Set<string>()
   const scoped = new Map<string, string>()
+  // A folder's row that reads two ways (#6166): its every join, and its label cut where it may part.
+  const doubt = new Map<string, { joins: string[], label: string }>()
   let row: QuestionRow | undefined, column = 0, twoColumns = false, text = '', said = ''
   // Claude Code's row naming a folder: whole only with its folder, one wrapped joined as a path (`wrappedPath`), and in
   // its own words around it. A wrap that reads as a row is the folder's.
@@ -1022,9 +1051,16 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
     let end = i + 1
     while (end < lines.length && lines[end].trim() && (!parseRow(lines[end]) || wrapsAbove(lines, end))
       && cells(/^\s*/.exec(lines[end])![0]) === column) end++
-    const joined = end === i + 1 ? first : wrappedPath([{ line: lines[i], text: first },
+    const { joins, before } = scopeJoins([{ line: lines[i], text: first },
       ...range(i + 1, end).map((j) => ({ line: lines[j], text: lines[j].trim() }))], wrap)
-    if (joined !== null && CLAUDE_SCOPE_RE.test(joined) && !joined.includes('  ')) { scoped.set(row.number, joined); text = joined } else loose.add(row.number)
+    if (joins.length === 1) { scoped.set(row.number, joins[0]); text = joins[0] }
+    else if (joins.length > 1 && before !== null) {
+      // Cut before the run the row broke at, as a mask drops a run a pane broke: no letter of the folder past where it
+      // may part, and none of a key that may stand there. Every join ends in the same words (CLAUDE_SCOPE_RE).
+      const space = before.lastIndexOf(' ')
+      doubt.set(row.number, { joins, label: `${space < 0 ? before : before.slice(0, space)}\u2026 ${/(?:during this session|from this project)$/.exec(joins[0])![0]}` })
+      text = joins[0]
+    } else loose.add(row.number)
   }
   // Claude Code wraps a cell short of its own frame, whatever the talk above it draws.
   const frame = range(0, start).findLast((i) => CLAUDE_FRAME_RE.test(lines[i]))
@@ -1054,9 +1090,14 @@ function looseRows(found: FoundDialog, lines: string[], start: number | undefine
     else said = next
   }
   // A letter drawn as nothing in a row (a folder read as another) cuts it, as it does a command.
-  for (const r of view.rows) if (UNSEEN.test(scoped.get(r.number) ?? r.label) && !DECLINE_RE.test(r.label)) loose.add(r.number)
-  const joined = { ...view, rows: view.rows.map((r) => scoped.has(r.number) ? { ...r, label: scoped.get(r.number)! } : r) }
-  if (loose.size === 0) return scoped.size === 0 ? found : { view: joined, at }
+  for (const r of view.rows) {
+    const read = doubt.get(r.number)?.joins ?? [scoped.get(r.number) ?? r.label]
+    if (read.some((label) => UNSEEN.test(label)) && !DECLINE_RE.test(r.label)) loose.add(r.number)
+  }
+  // A row that reads two ways is the computer's alone: Yes once and No say nothing of its folder.
+  const joined = { ...view, rows: view.rows.map((r) => scoped.has(r.number) ? { ...r, label: scoped.get(r.number)! }
+    : doubt.has(r.number) ? { ...r, label: doubt.get(r.number)!.label, onComputer: true as const } : r) }
+  if (loose.size === 0) return scoped.size === 0 && doubt.size === 0 ? found : { view: joined, at }
   // A command card's rows go to the computer by its being not whole alone, as the mask makes it again from bare rows.
   if (view.command !== undefined) return { view: recardCommand({ ...joined, command: view.command }, view.command, false), at }
   return { view: { ...joined, rows: joined.rows.map((r) => loose.has(r.number) && !DECLINE_RE.test(r.label) ? { ...r, onComputer: true } : r) }, at }
