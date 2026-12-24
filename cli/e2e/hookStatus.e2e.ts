@@ -95,14 +95,22 @@ describe('hook-driven agent status', () => {
   type Run = Awaited<ReturnType<typeof setUp>>
 
   /** Answers the question with its option that [pick] matches, under the question's own request id. */
-  async function answer({ client, agent }: Run, question: Frame, pick: RegExp): Promise<void> {
+  async function answer({ d, client, agent }: Run, question: Frame, pick: RegExp, onComputer = false): Promise<void> {
     const shaped = question.payload!.questions[0] as { q: string; options: string[] }
     const option = shaped.options.find((label) => pick.test(label))
     expect(option, `an option matching ${pick} in ${JSON.stringify(shaped.options)}`).toBeDefined()
     const requestId = question.payload!.requestId as string
     const reply = client.next((frame) => frame.type === 'question_response_result' && frame.payload?.requestId === requestId, TURN_MS, 'question_response_result')
     client.send('question_response', { requestId, agentId: agent.id, answers: { [shaped.q]: option } })
-    expect((await reply).payload?.error, 'the answer').toBeUndefined()
+    if (!onComputer) {
+      expect((await reply).payload?.error, 'the answer').toBeUndefined()
+      return
+    }
+    // A dialog Harness doesn't know offers each row on the computer only (#6063): an answer from afar is refused, and
+    // the person answers at the computer, its first row taken there.
+    expect(shaped.options.every((label) => label.endsWith(' (answer on the computer)')), JSON.stringify(shaped.options)).toBe(true)
+    expect((await reply).payload?.error, 'the answer from afar').toBeTruthy()
+    await d.tmux.run('send-keys', '-t', agent.tmuxPane, 'Enter')
   }
 
   /**
@@ -112,7 +120,7 @@ describe('hook-driven agent status', () => {
    * The turn's Stop is held (`!heldstop`) until working again has been read: Claude Code's end waits for its Stop, and
    * Codex writes its end only once its Stop hook returns, so neither turn can end before.
    */
-  async function waitsOnThePerson(run: Run, prompt: string, pick: RegExp, hookFirst: boolean): Promise<void> {
+  async function waitsOnThePerson(run: Run, prompt: string, pick: RegExp, hookFirst: boolean, onComputer = false): Promise<void> {
     const { d, client, agent, fence, isWorking } = run
     const since = client.frames.length
     const began = () => client.frames.slice(since).some(isTurn('turn_started', agent.id))
@@ -125,7 +133,7 @@ describe('hook-driven agent status', () => {
     if (hookFirst) expect(client.frames.indexOf(wait.frame), 'not working before the question').toBeLessThan(client.frames.indexOf(question.frame))
     // Claude Code runs its PermissionRequest hook beside the dialog it has just drawn: either may be first.
     expect(Math.abs(question.at - wait.at), 'the question and the wait hook, ms apart').toBeLessThanOrEqual(QUESTION_AFTER_WAIT_MS)
-    await answer(run, question.frame, pick)
+    await answer(run, question.frame, pick, onComputer)
     await isWorking('working again once answered')
     expect(client.frames.slice(since).filter(isTurn('turn_ended', agent.id)), 'no turn_ended while its Stop is held').toEqual([])
     const ended = client.next(isTurn('turn_ended', agent.id), TURN_MS, 'turn_ended at its Stop')
@@ -212,10 +220,11 @@ describe('hook-driven agent status', () => {
     expect(await run.d.capture(run.agent.tmuxPane)).toContain('you chose Coffee')
   })
 
-  it('claude: an MCP server asking for input (Elicitation), the same', async () => {
+  // No real Elicitation dialog was captured yet, so Harness offers its Accept and its Decline on the computer only (#6063).
+  it('claude: an MCP server asking for input (Elicitation), the same, answered on the computer', async () => {
     const run = await setUp('claude', 'elicit-claude')
     // Claude Code runs its Elicitation hook and waits for it before it draws the dialog.
-    await waitsOnThePerson(run, '!elicit', /^Accept$/, true)
+    await waitsOnThePerson(run, '!elicit', /^Accept\b/, true, true)
     expect(await run.d.capture(run.agent.tmuxPane)).toContain('the deploy was accepted')
   })
 
