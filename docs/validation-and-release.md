@@ -899,13 +899,21 @@ OS workflows run only when started by hand. Pushing to an `os/**`, `os-polish/*`
 workflow) on the branch once, with the inputs the change needs, and reuse its
 `image_run_id` for follow-up assessments instead of building again.
 
-Hourly **CI health** retains a bounded latest-100-run workload sample, execution
-observed in cancelled runs and the age/source of completed main E2E. It also shows the latest completed
-scheduled Codex hook trust run: its conclusion, age, the CLI it tested and its link (runs by hand stay in Actions
-only; before the first scheduled run it says so). These are job
-timestamps, not billed cost or a guarantee that current main passed. Use a week of
-traffic to tune candidate concurrency from runner waiting, rebuilds and ready-to-merge
-time. Investigate/revert confirmed main regressions promptly. Preserve explicit retry
+**CI health** runs Mondays (05:23 UTC) and compares the last 7 days of `ci.yml` and `cli-e2e.yml` with the 7 before
+(`scripts/ci-health.py`). It opens one issue labelled `proposal`, or adds one comment a week to the one open, when:
+
+- the median or the 90th percentile of passing first-attempt runs is more than 25% over the week before (each week needs
+  10 passing runs, or it says "no verdict");
+- a sharded suite's slowest shard takes more than 5 minutes over its fastest (median of 5 or more sampled passing runs);
+- a job used more than 80% of its `timeout-minutes`, or was cut by it;
+- the 90th percentile of a job's wait for a runner is over 10 minutes;
+- the last scheduled Codex hook trust job is not green, or no nightly or push e2e passed on `main` in 7 days.
+
+A quiet week writes nothing but its run summary. Red `ci.yml` runs are counted as drafts, a missing local receipt only,
+and real failures. The issue holds numbers and this repository's job and workflow names only. A run stays within 300
+reads, as the account's GitHub limits are shared; one that cannot read its numbers ends red, never as a quiet week. The
+PM reads its last run in the Monday scan. It measures only: it changes no CI. Investigate/revert confirmed main
+regressions promptly. Preserve explicit retry
 and incomplete-suite reporting; do not retry assertions until they disappear.
 
 Release publication and Desktop prepared-package reuse retain their existing
