@@ -14472,11 +14472,13 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     final stop = machineStates[machineId]?._accountStops[agentId];
+    final readsLimit = unreadAccountStop(machineId, agentId) != null;
     stop?.isRead = true;
     final asked = _readQuestion(machineId, agentId) || stop != null;
-    // With the line down its question is not here, and its mark is what was read.
+    // With the line down its question is not here, and its mark is what was read, unless that said a limit.
     if (_toldQuestions[(machineId, agentId)] case final told?
-        when agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou) {
+        when !readsLimit &&
+            agentUnread.kindFor(machineId, agentId) == AlertKind.needsYou) {
       _noteQuestionTold(machineId, agentId, told.requestId, isRead: true);
     }
     _forgetUnread(machineId, agentId);
@@ -14540,8 +14542,8 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     final missing = questionClock().difference(missingSince);
-    // A clock set back meanwhile says nothing: in doubt it is new.
-    if (missing.isNegative || missing > _questionReturns) {
+    // A clock set back by more says nothing: in doubt it is new.
+    if (missing.abs() > _questionReturns) {
       _toldQuestions.remove(key);
       machine.blockedAgents.remove(agentId);
     } else {
