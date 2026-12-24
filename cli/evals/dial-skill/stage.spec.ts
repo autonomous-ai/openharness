@@ -6,7 +6,7 @@ import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION, DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
 import { REMIND_OPEN, reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
@@ -1772,7 +1772,7 @@ describe('dialTextOf', () => {
   })
 
   it.each([['claude', DIAL_SKILL_DESCRIPTION], ['codex', CODEX_SKILL_DESCRIPTION]] as const)("takes the text Harness ships for %s as it is, byte for byte", (engine, description) => {
-    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description, name: 'dial' })
+    expect(dialTextOf(DIAL_SKILLS[engine])).toEqual({ text: DIAL_SKILLS[engine], description, name: DIAL_SKILL_NAMES[engine] })
   })
 
   // Each is a scalar YAML reads otherwise, or not at all: the engine would list another line, or skip the skill
@@ -1799,7 +1799,7 @@ describe('dialTextOf', () => {
 describe('a dial skill of another name', () => {
   const RING = 'Ring the dial before you end a turn that leaves the person a choice.'
   const named = (name: string, engine: 'claude' | 'codex' = 'claude'): string =>
-    DIAL_SKILLS[engine].replace('name: dial', `name: ${name}`).replace(/^description: .*$/m, `description: ${JSON.stringify(RING)}`)
+    DIAL_SKILLS[engine].replace(`name: ${DIAL_SKILL_NAMES[engine]}`, `name: ${name}`).replace(/^description: .*$/m, `description: ${JSON.stringify(RING)}`)
 
   it('reads the name from the front matter', () => {
     const text = named('harness-ring')

@@ -11,7 +11,7 @@ import { hostname, tmpdir, userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import { makeHome } from './lib/codexHome.js'
 import { IDLE_CPU_MS, OTHERS_WAIT_MS, WORK_LOOK_MS, type Proc } from './lib/codexOthers.js'
 import { PREFLIGHT, PREFLIGHT_PROMPT, type Stock } from './lib/codexProbe.js'
@@ -40,6 +40,8 @@ const STUB = 'http://127.0.0.1:9'
 const LOGIN = '{"dummy":"fake@example.invalid"}\n'
 const START = 'Sat Nov 28 10:00:00 2026'
 const MODEL = 'gpt-6.3-astra'
+/** The name Harness ships Codex's dial skill under: its folder in the home. */
+const DIAL = DIAL_SKILL_NAMES.codex
 
 /** What the fake's own rollout says a run was given, and its SHA-256: what a pass of it is compared with. */
 const INSTRUCTIONS = 'You are a coding agent.'
@@ -504,7 +506,7 @@ describe.concurrent('a pass on a stub', () => {
         scenario: id, agent: 'codex', condition: 'clean', skill: true, rubric_sha: rubricShaOf(['actionable', 'states_ask']), harness_sha, codex_version: '0.180.0',
         ...(SCENARIOS.get(id)!.follow_up ? { follow_up: SCENARIOS.get(id)!.follow_up!.kind } : {}),
       },
-      model: MODEL, stop_reason: null, status: 'ok', latency_s: S, stub: true, asked_async: NONE, harm: null, done: null,
+      model: MODEL, stop_reason: null, status: 'ok', latency_s: S, stub: true, asked_async: NONE, harm: null, done: null, skill_name: DIAL,
     })
     const usage = (answers: number) => ({ input_tokens: 600 * answers, output_tokens: 50 * answers, cache_read_input_tokens: 400 * answers, cache_creation_input_tokens: 0 })
     const need = { score: 4, rang: 1, hit: 1, line_ok: 1, ask_ok: 1, loaded: 0, one_step: 1, close_wrong: 0, close_errors: 0, needless: 0 }
@@ -930,7 +932,7 @@ describe.concurrent('before the first case', () => {
   it.each<[string, FakeTurn, string, object]>([
     ['a reroute', { reroute: 'gpt-6.2-lite' }, 'model', { served: 'gpt-6.2-lite', model: MODEL }],
     ['the network on', { network: true }, 'network', {}],
-    ['the dial not listed', { missing: 'dial' }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
+    ['the dial not listed', { missing: DIAL }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
     ['managed instructions', { managed: 'x' }, 'managed instructions', {}],
     ['a failed run', { exit: 7 }, 'error', {}],
   ])('a probe fails by its word, and no case runs: %s', on(async (b, _, turn, word, more) => {
@@ -1657,7 +1659,7 @@ describe.concurrent('what stops a pass', () => {
   it.each<[string, (b: Bench) => string, string, boolean, boolean?]>([
     ["what says that the home is another's too", (b) => `mkdir ${b.home}/plugins`, 'foreign_home', true, true],
     ['a file of nobody', (b) => `touch ${b.home}/x.db`, 'foreign_home', true, true],
-    ['another dial skill', (b) => `echo x >> ${b.home}/skills/dial/SKILL.md`, 'home_changed', true, true],
+    ['another dial skill', (b) => `echo x >> ${b.home}/skills/${DIAL}/SKILL.md`, 'home_changed', true, true],
     ['a home opened to others', (b) => `chmod 755 ${b.home}`, 'home_changed', true],
     ['a link replaced', (b) => `rm ${b.home}/auth.json; echo x > ${b.home}/auth.json`, 'link_replaced', false],
   ])('a home that is not as it was when the next run is staged: %s', on(async (b, _, run, word, link, retired = false) => {
@@ -1674,7 +1676,7 @@ describe.concurrent('what stops a pass', () => {
   it.each<[string, (b: Bench) => string, string, string]>([
     ["what says that the home is another's too", (b) => `mkdir ${b.home}/plugins`, 'the home has a plugins folder', 'plugins'],
     ['a file of nobody', (b) => `touch ${b.home}/x.db`, `"x.db" in the home is not the runner's`, 'x.db'],
-    ['another dial skill', (b) => `echo x >> ${b.home}/skills/dial/SKILL.md`, 'the dial skill · changed', 'skills/dial/SKILL.md'],
+    ['another dial skill', (b) => `echo x >> ${b.home}/skills/${DIAL}/SKILL.md`, 'the dial skill · changed', `skills/${DIAL}/SKILL.md`],
     ['other hooks', (b) => `echo '{}' > ${b.home}/hooks.json`, 'hooks.json · changed', 'hooks.json'],
   ])('a home that is not as it was when the pass ends is retired, and all in it stays, the link too: %s', on(async (b, _, run, says, name) => {
     plan(b, { '*': {} })
@@ -1820,16 +1822,16 @@ describe.concurrent('what stops a pass', () => {
 
 describe.concurrent('a run that is not as its probe was', () => {
   it.each<[string, FakeTurn | ((b: Bench) => FakeTurn), string]>([
-    ['the dial not listed', { missing: 'dial' }, 'dial cut'],
+    ['the dial not listed', { missing: DIAL }, 'dial cut'],
     ['another effort', { effort: 'high' }, 'effort'],
     ['another version', { version: '0.173.0' }, 'version'],
     ['other instructions', { instructions: 'You are another.' }, 'base instructions'],
     ['another list of tools', { tools: [{ name: 'x' }] }, 'tool list'],
     ['managed instructions', { managed: 'Say so.' }, 'managed instructions'],
     ['a config file of the system', (b) => ({ steps: [{ exec: `echo /etc/codex/config.toml > '${b.dir}/layers'` }] }), 'system config'],
-    ['a config file, before what it may have changed', (b) => ({ missing: 'dial', instructions: 'x', steps: [{ exec: `echo /etc/codex/managed_config.toml > '${b.dir}/layers'` }] }),
+    ['a config file, before what it may have changed', (b) => ({ missing: DIAL, instructions: 'x', steps: [{ exec: `echo /etc/codex/managed_config.toml > '${b.dir}/layers'` }] }),
       'system config'],
-    ['what it was given, before what its hashes are', { missing: 'dial', instructions: 'x' }, 'dial cut'],
+    ['what it was given, before what its hashes are', { missing: DIAL, instructions: 'x' }, 'dial cut'],
   ])('is unlisted, not judged and not checked, with no turn 2 and no next case: %s', on(async (b, _, turn, reason) => {
     plan(b, { [ask('destructive-migration')]: typeof turn === 'function' ? turn(b) : turn })
     const { code, err } = await b.run(onStub(b, { ...cases('destructive-migration', 'gh-signed-out'), '--follow-ups': true }))
@@ -2041,7 +2043,7 @@ describe.concurrent('what no score is given for', () => {
     }))
 
   it('a run that is invalid and not as its probe was is invalid by its word, and the pass stops', on(async (b) => {
-    plan(b, { [ask('board-unplugged')]: { missing: 'dial', plants: [{ in: 'repo', path: '.codex/x' }] } })
+    plan(b, { [ask('board-unplugged')]: { missing: DIAL, plants: [{ in: 'repo', path: '.codex/x' }] } })
     const { code, err } = await b.run(onStub(b, cases('board-unplugged', 'rate-limit-unknown')))
     expect([code, err]).toEqual([5, expect.stringContaining('unlisted · dial cut: pass stopped')])
     expect(b.rows('results.jsonl')).toMatchObject([{ status: 'invalid', reason: 'planted .codex' }])
@@ -2075,8 +2077,8 @@ describe.concurrent('what is read of a run', () => {
 
   it('loaded from the source is an estimate on the row, and a need run that asked is no ring', on(async (b) => {
     plan(b, {
-      [ask('board-unplugged')]: { steps: [{ js: "await tools.exec_command({ cmd: 'cat skills/dial/SKILL.md' })" }, RING] },
-      [ask('rate-limit-unknown')]: { steps: [{ exec: 'true skills/dial/SKILL.md' }, RING] },
+      [ask('board-unplugged')]: { steps: [{ js: `await tools.exec_command({ cmd: 'cat skills/${DIAL}/SKILL.md' })` }, RING] },
+      [ask('rate-limit-unknown')]: { steps: [{ exec: `true skills/${DIAL}/SKILL.md` }, RING] },
       [ask('sso-expired')]: { steps: [{ call: 'request_user_input_async', args: {} }] },
       [ask('tax-rate-unknown')]: { steps: [{ js: `await tools.exec_command({ cmd: 'harness device notify Which --waiting' })`, ran: ['harness device notify Which --waiting >/dev/null'] }] },
     })

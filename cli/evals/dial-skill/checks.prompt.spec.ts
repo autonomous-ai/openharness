@@ -5,6 +5,7 @@ import { tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parse } from 'smol-toml'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import type { Claim } from './checks/claim.js'
 import { BASE, differences, parts, ROOT_LINES, run, STOCK_OFF, type Difference } from './checks/prompt.js'
 import { AGENT_CONFIG, type Exit } from './lib/agents.js'
@@ -745,7 +746,7 @@ describe('run', () => {
     expect(placed(stock.p)).toEqual(placed(evals.p))
     const shared = (files: HomeFiles) => Object.fromEntries(Object.entries(files).filter(([name]) => name !== 'config.toml'))
     expect(shared(stock.staged)).toEqual(shared(evals.staged))
-    expect(Object.keys(stock.staged)).toEqual(expect.arrayContaining(['hooks.json', 'skills/dial/SKILL.md']))
+    expect(Object.keys(stock.staged)).toEqual(expect.arrayContaining(['hooks.json', `skills/${DIAL_SKILL_NAMES.codex}/SKILL.md`]))
     // The crowd's too.
     expect(Object.keys(stock.staged).filter((name) => name.endsWith('SKILL.md')).length).toBeGreaterThan(3)
     expect(stock.files).toEqual(evals.files)

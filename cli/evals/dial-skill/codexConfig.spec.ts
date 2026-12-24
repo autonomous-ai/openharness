@@ -10,6 +10,7 @@ import {
   configText, deniedPaths, DIAL_LINE, fakedNames, FEATURES_OFF, hooksText, PROFILE, realFiles, sealedText,
   serverSeatbelt, START_ANSWER, systemFolders, timezone, words, type RunShape,
 } from './lib/codexConfig.js'
+import { DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import { foreignFault, homeFiles } from './lib/codexForeign.js'
 import { link, linkSessions, makeHome, openHome } from './lib/codexHome.js'
 import { GIT_CONFIG, RECORD_FOLDER, RUN_FOLDER } from './lib/stage.js'
@@ -595,7 +596,7 @@ describe('the session-start line', () => {
   it("holds Codex's line of deviceClaude/start.ts", () => {
     const start = readFileSync(join(import.meta.dirname, '..', '..', 'src', 'deviceClaude', 'start.ts'), 'utf8')
     const shipped = /export const CODEX_START_LINE = '([^'\\]+)'/.exec(start)?.[1]
-    expect(shipped).toMatch(/dial skill/)
+    expect(shipped).toContain(DIAL_SKILL_NAMES.codex)
     expect(DIAL_LINE).toBe(shipped)
   })
 

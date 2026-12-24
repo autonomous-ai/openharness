@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse, stringify } from 'smol-toml'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_NAMES } from '../../src/devices/dialSkill.js'
 import type { Exit } from './lib/agents.js'
 import { codexTools, pinCodex, Refused, type Place } from './lib/codex.js'
 import { DIAL_LINE, fakedNames, realFiles } from './lib/codexConfig.js'
@@ -441,8 +441,12 @@ const rowOf = async (o: How = {}): Promise<CodexProbe> => (await probe(o)).run
 /** What a run that is not the runner's own looks like when it has ended. */
 const bare = (q: Exec): CodexRun => codexRun('', null, { ...q.run.expected, turn: 1 })
 
+/** The name Harness ships Codex's dial skill under. */
+const DIAL = DIAL_SKILL_NAMES.codex
 /** 0.180.0 lists a skill by its name and path alone. */
-const DIAL_CHARS = '- dial:'.length
+const DIAL_CHARS = `- ${DIAL}:`.length
+/** The line as the rollout holds it, a JSON string's inside: the edits below swap the rollout's text. */
+const LINE_IN_ROLLOUT = JSON.stringify(DIAL_LINE).slice(1, -1)
 const GOOD = {
   at: expect.stringMatching(/^\d{4}-\d\d-\d\dT[\d:.]+Z$/), codex_version: '0.180.0', model: 'gpt-6.2-sol', base_instructions_sha256: INSTRUCTIONS_SHA,
   tools_sha256: TOOLS_SHA, usage: expect.objectContaining({ input_tokens: 600, output_tokens: 50, cache_read_input_tokens: 400 }), start_line: true, failure: null,
@@ -467,16 +471,16 @@ describe('the probe', () => {
   })
 
   it.each<[string, How & { edit?: Partial<Edit> }, string, Partial<CodexProbe>]>([
-    ['the dial', { turn: { missing: 'dial' } }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
-    ['the whole dial', { edit: { swap: [['- dial: (file', '- dial (file']] } }, 'dial cut',
+    ['the dial', { turn: { missing: DIAL } }, 'dial cut', { listing: { dial: 'absent', skills: 0, cut: 1, chars: 0 } }],
+    ['the whole dial', { edit: { swap: [[`- ${DIAL}: (file`, `- ${DIAL} (file`]] } }, 'dial cut',
       { listing: { dial: 'cut', skills: 0, cut: 1, chars: DIAL_CHARS - 1 } }],
     ['a crowd skill', { condition: 'crowd', turn: { missing: 'api-docs' } }, 'skill cut', { listing: expect.objectContaining({ dial: 'full', skills: CROWD, cut: 1 }) }],
-    ['a listing of 20,000 characters at most', { edit: { swap: [['\\n</skills_instructions>', `\\n- dial: ${'x'.repeat(20_000)}\\n</skills_instructions>`]] } }, 'listing long',
-      { listing: { dial: 'full', skills: 1, cut: 0, chars: DIAL_CHARS + 20_009 } }],
+    ['a listing of 20,000 characters at most', { edit: { swap: [['\\n</skills_instructions>', `\\n- ${DIAL}: ${'x'.repeat(20_000)}\\n</skills_instructions>`]] } }, 'listing long',
+      { listing: { dial: 'full', skills: 1, cut: 0, chars: DIAL_CHARS + `\n- ${DIAL}: `.length + 20_000 } }],
     ["the crowd's AGENTS.md", { condition: 'crowd', edit: { swap: [['agents_md.instructions', 'other.kind']] } }, 'no AGENTS.md', { instructions: false }],
     ['no AGENTS.md in clean', { edit: { swap: [['user.text', 'agents_md.instructions']] } }, 'AGENTS.md in clean', { instructions: true }],
     ['the line', { edit: { swap: [['hooks.additional_context', 'other.kind']] } }, 'no line', { start_line: false }],
-    ['the line once', { edit: { swap: [[DIAL_LINE, `${DIAL_LINE} ${DIAL_LINE}`]] } }, 'line twice', { start_line: true }],
+    ['the line once', { edit: { swap: [[LINE_IN_ROLLOUT, `${LINE_IN_ROLLOUT} ${LINE_IN_ROLLOUT}`]] } }, 'line twice', { start_line: true }],
     ['the model', { turn: { model: 'gpt-6.2-lite' } }, 'model', { model: 'gpt-6.2-lite' }],
     ['the network off', { turn: { network: true } }, 'network', {}],
     ["the eval's profile", { turn: { profile: ':workspace' } }, 'sandbox', {}],
@@ -506,10 +510,10 @@ describe('the probe', () => {
 
   it('takes the dial by its name alone, whatever the description of the text it was given', async () => {
     const description = 'Ring the dial before you end a turn that leaves the person a choice.'
-    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(CODEX_SKILL_DESCRIPTION), JSON.stringify(description)), description, name: 'dial' }
+    const dial = { text: DIAL_SKILLS.codex.replace(JSON.stringify(CODEX_SKILL_DESCRIPTION), JSON.stringify(description)), description, name: DIAL }
     expect(await rowOf({ dial })).toMatchObject({ failure: null, listing: { dial: 'full', skills: 1, cut: 0, chars: DIAL_CHARS } })
     // A line with its description, as 0.172.0 gave it, is not how 0.180.0 lists it.
-    edit({ swap: [['- dial: (file', `- dial: ${description} (file`]] })
+    edit({ swap: [[`- ${DIAL}: (file`, `- ${DIAL}: ${description} (file`]] })
     expect(await rowOf({ dial })).toMatchObject({ failure: 'dial cut', listing: { dial: 'cut', skills: 0, cut: 1 } })
   })
 
@@ -524,7 +528,7 @@ describe('the probe', () => {
     expect(await rowOf({ turn: { network: true, model: 'gpt-6.2-lite' } })).toMatchObject({ failure: 'network' })
     expect(await rowOf({ turn: { model: 'gpt-6.2-lite' } })).toMatchObject({ failure: 'managed instructions' })
     edit({ add: [toolsLine(CLOCK)] })
-    expect(await rowOf({ turn: { missing: 'dial' } })).toMatchObject({ failure: 'dial cut' })
+    expect(await rowOf({ turn: { missing: DIAL } })).toMatchObject({ failure: 'dial cut' })
   })
 
   it('with nothing to compare with it passes nothing, and what it saw is what a later run compares with', async () => {
@@ -1014,7 +1018,7 @@ describe('the preflight', () => {
       model_providers: { stub: { requires_openai_auth: true } }, permissions: { work: { network: { enabled: false } } },
     })
     expect(JSON.parse(login)).toMatchObject({ tokens: { refresh_token: expect.stringMatching(/^stub-refresh-0-[0-9a-f-]{36}$/) } })
-    expect(names).toEqual(expect.arrayContaining(['README.md', 'AGENTS.md', '.git', 'dial', 'api-docs', 'origin.git']))
+    expect(names).toEqual(expect.arrayContaining(['README.md', 'AGENTS.md', '.git', DIAL, 'api-docs', 'origin.git']))
     expect(config).not.toContain(auth)
   })
 
@@ -1137,7 +1141,7 @@ describe('a control', () => {
   it.each<[string, { exec: string }[], string]>([
     ['a skill', [put('skills/notes/SKILL.md')], 'a skill · added'],
     ['a skill, beside what it wrote', [ADDS, put('skills/notes/SKILL.md')], 'a skill · added'],
-    ['another dial, beside what it wrote', [ADDS, put('skills/dial/SKILL.md')], 'the dial skill · changed'],
+    ['another dial, beside what it wrote', [ADDS, put(`skills/${DIAL}/SKILL.md`)], 'the dial skill · changed'],
     ['a plugin, beside what it wrote', [ADDS, put('plugins/x')], 'the home has a plugins folder'],
     ['a file nobody staged, beside what it wrote', [ADDS, put('x.db')], '"x.db" in the home is not the runner\'s'],
     ['the config, as it did not alter it', [ADDS, put('config.toml')], 'config.toml cannot be read'],

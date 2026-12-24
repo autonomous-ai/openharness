@@ -151,7 +151,8 @@ is a run told by a name what it is for ([What a run sees of the eval](#what-a-ru
   its listing budget loses other skills' descriptions too. Not `skillListingBudgetFraction`: it shortens descriptions
   by usage rank from the shared profile, so it cannot choose the dial. Run on val and test, 1 rep.
 
-The dial skill is known by the name its SKILL.md's front matter gives (`dial` in the text Harness ships): its folder,
+The dial skill is known by the name its SKILL.md's front matter gives (`dial` in the text Harness ships for Claude Code,
+`ring-the-dial-when-you-need-the-person` in Codex's, `DIAL_SKILL_NAMES`): its folder,
 its line in the listing, the `skillOverrides` key above and the Skill call the grader counts as `loaded` all take it.
 
 ## The listing probe

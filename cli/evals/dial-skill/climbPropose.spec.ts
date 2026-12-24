@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { candidateFault, propose, PROPOSER_EFFORT, PROPOSER_MODEL, PROPOSER_TIMEOUT_MS, proposerSystem, trainTerms, type Candidate } from './lib/climbPropose.js'
 import { temptOf, withParts } from './lib/climbTempt.js'
 import { caseId, loadScenarios, type Scenario } from './lib/scenarios.js'
+import { skillNameOf } from './lib/stage.js'
 
 let dir: string
 let out: string
@@ -231,11 +232,13 @@ describe('train terms', () => {
       const tempt = temptOf(state.climb.tempt, loaded)
       const ids = new Set([...state.train_ids, ...state.climb.tempt, ...tempt.flatMap((t) => t.ids)])
       const terms = trainTerms(withParts(loaded, tempt).filter((s) => ids.has(caseId(s.id, engine))), { text: shipped })
-      const other = { text: skill('Another best.') }
-      const generic = skill('Ring the dial when only the person can unblock you: a key, a 2FA code, a sign-in, a choice.',
+      // A candidate keeps the name of the text it improves: the engine's shipped name.
+      const named = (text: string) => text.replace('name: dial', `name: ${skillNameOf(shipped)}`)
+      const other = { text: named(skill('Another best.')) }
+      const generic = named(skill('Ring the dial when only the person can unblock you: a key, a 2FA code, a sign-in, a choice.',
         'Before you end a turn on a question, run harness device notify with the ask first, then why: which key and where to get it '
         + '(Settings → Billing, the Dashboard, the Console), and whether it needs the Owner or Legal. A deploy on Friday or in '
-        + 'December waits for the person. Never for progress or finished work.\n')
+        + 'December waits for the person. Never for progress or finished work.\n'))
 
       expect(terms).toEqual(expect.arrayContaining(['Tallowpay', 'Quillmesh', 'Hostcarrow', 'edgebarrow.dev']))
       expect(candidateFault({ text: shipped, hypothesis: 'The shipped text.' }, other, [], terms)).toBeNull()
