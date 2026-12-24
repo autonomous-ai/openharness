@@ -135,7 +135,7 @@ class _Agent {
   /// The message box's whole text. It outlives the field that shows it.
   String box = '';
 
-  /// Where the caret stood as the last field on [box] went, moved with the text since. Negative for none: the end.
+  /// Where the person last left the caret in a field on [box], moved with the text since. Negative for none: the end.
   int caret = -1;
 
   /// When something last came back into [box], which is then never dropped for [SentMessages.maxDrafts]. Null once the
@@ -461,14 +461,16 @@ class SentMessages extends ChangeNotifier {
   String box(String machineId, String agentId) =>
       _agents[(machineId: machineId, agentId: agentId)]?.box ?? '';
 
-  /// The person changed the box's text.
-  void edited(String machineId, String agentId, String text) {
-    if (text == box(machineId, agentId)) return;
-    final agent = _agent((machineId: machineId, agentId: agentId));
-    final back = agent.back.length;
-    _setBox(agent, text);
-    // Not at every key typed, and never while a box is being built.
-    if (text.trim().isEmpty || agent.back.length != back) _changed(agent);
+  /// The person changed the box's text, or moved its [caret].
+  void edited(String machineId, String agentId, String text, int caret) {
+    final key = (machineId: machineId, agentId: agentId);
+    if (text != box(machineId, agentId)) {
+      final agent = _agent(key), back = agent.back.length;
+      _setBox(agent, text);
+      // Not at every key typed, and never while a box is being built.
+      if (text.trim().isEmpty || agent.back.length != back) _changed(agent);
+    }
+    _agents[key]?.caret = caret;
   }
 
   /// [text] went from the box to another account's agent, whose chat answers for it: no message is kept.
@@ -479,13 +481,13 @@ class SentMessages extends ChangeNotifier {
     if (sentIn(agent.box, text) case final at?) _splice(agent, 0, at.end, '');
   }
 
-  /// No message box shows this agent any more; its caret stood at [caret].
-  void closed(String machineId, String agentId, int caret) {
+  /// No message box shows this agent any more.
+  void closed(String machineId, String agentId) {
     final key = (machineId: machineId, agentId: agentId);
     final agent = _agents.remove(key);
     if (agent == null) return;
     // Now the one left last.
-    _agents[key] = agent..caret = caret;
+    _agents[key] = agent;
     _dropOldDrafts();
   }
 
@@ -699,8 +701,8 @@ class SentMessages extends ChangeNotifier {
 
   void _setBox(_Agent agent, String text, [int Function(int at)? moved]) {
     final caret = moved ?? (int at) => math.min(at, text.length);
+    final stood = agent.caret < 0 ? -1 : caret(agent.caret);
     agent.box = text;
-    if (agent.caret >= 0) agent.caret = caret(agent.caret);
     // One the person changed is theirs now.
     final standing = {for (final block in agent.blocks) block.message};
     for (final message in agent.back) {
@@ -715,6 +717,8 @@ class SentMessages extends ChangeNotifier {
         box._show(text, caret);
       }
     }
+    // Once each field has told its own ([edited]).
+    agent.caret = stood;
   }
 }
 
@@ -781,12 +785,14 @@ class SentBox {
     // First: what the field turns to is not dropped for what it leaves.
     _key = key;
     if (left == null || _sent._shown(left)) return;
-    _sent.closed(left.machineId, left.agentId, _field.selection.extentOffset);
+    _sent.closed(left.machineId, left.agentId);
   }
 
   void _onField() {
-    final key = _key;
-    if (key != null) _sent.edited(key.machineId, key.agentId, _field.text);
+    if (_key case (:final machineId, :final agentId)?) {
+      final TextEditingValue(:text, :selection) = _field.value;
+      _sent.edited(machineId, agentId, text, selection.extentOffset);
+    }
   }
 
   void _show(String text, int Function(int at) caret) {
