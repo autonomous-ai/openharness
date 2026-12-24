@@ -422,6 +422,24 @@ void main() {
         expect(texts(chat), ['build', 'make', 'go on', 'go on']);
       });
 
+      // OpenClaw says so what is sent before its model answered.
+      test('one that comes right after the start in the same words is another '
+          'row', () async {
+        final live = await opened();
+        starts(live, 'go on');
+        says(live, 'go on');
+        expect(texts(live), ['go on', 'go on']);
+
+        final read = Completer<ChatHistoryPage>();
+        final chat = ChatConversation(read: (_) => read.future);
+        final opening = chat.open();
+        starts(chat, 'go on');
+        says(chat, 'go on');
+        read.complete(_page([said('go on')]));
+        await opening;
+        expect(texts(chat), ['go on', 'go on']);
+      });
+
       // agy and Copilot say a prompt in both.
       test('a start said again as user_message is still one row', () async {
         final chat = await opened();
@@ -460,6 +478,26 @@ void main() {
         starts(saved, 'go on', replay: true);
         starts(saved, 'go on', replay: true);
         expect(texts(saved), ['go on']);
+      });
+
+      // Harness was started again in the middle of the turn.
+      test('a start replayed after what its turn did, and was told since, is '
+          'no row', () async {
+        final chat = await opened();
+        starts(chat, 'build');
+        for (var i = 0; i < 20; i++) {
+          chat.ingest('tool_start', {'id': '$i', 'tool': 'Bash', 'input': 'x'});
+        }
+        says(chat, 'go on');
+        chat.ingest('text_delta', {'content': 'Built.'});
+        starts(chat, 'build', replay: true);
+        expect(texts(chat).where((text) => text != 'x'), [
+          'build',
+          'go on',
+          'Built.',
+        ]);
+        starts(chat, 'not heard before', replay: true);
+        expect(texts(chat).last, 'not heard before');
       });
 
       test('the page had a line before it was told live: one row, and the next '

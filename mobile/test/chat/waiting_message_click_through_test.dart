@@ -454,6 +454,33 @@ void main() {
       await phone.close();
     });
 
+    testWidgets('right after its turn began in the same words', (tester) async {
+      final phone = await open(tester, _Computer(engine: 'openclaw'));
+      await phone.turnStarts('go on');
+      await phone.queue('go on');
+      await tester.pump(const Duration(seconds: 3));
+      expect(_waiting, findsOneWidget);
+      await phone.takesIn('go on');
+      expect(_bubble('go on'), findsNWidgets(2));
+      expect(_waiting, findsNothing);
+      await phone.close();
+    });
+
+    for (final engine in ['agy', 'copilot']) {
+      testWidgets('not by its start said again by $engine', (tester) async {
+        final phone = await open(tester, _Computer(engine: engine));
+        await phone.send('go on');
+        await phone.turnStarts('go on');
+        await phone.event('user_message', {'content': 'go on'});
+        phone.isRead('go on');
+        await phone.queue('go on');
+        await tester.pump(const Duration(seconds: 3));
+        expect(_bubble('go on'), findsNWidgets(2));
+        expect(_waiting, findsOneWidget);
+        await phone.close();
+      });
+    }
+
     testWidgets('its turn long silent', (tester) async {
       final phone = await open(tester);
       await phone.turnStarts('Fix the page');
