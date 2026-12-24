@@ -1,0 +1,12 @@
+[49m───────────────────────────────────────────
+  [1mAsk[0m  Morning cups ✔  [1;7m Side dishes [0m       
+   Garden seats   Leaving time   Submit    
+
+  What goes with it?
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mBread
+[39m       [38;5;248mBread it is[39m                       
+    [38;5;248m2.[39m Rice                                
+       [38;5;248mRice it is[39m              
+    [38;5;248m3. Type something else[39m                 
+
+  [38;5;248menter to select · esc to cancel[39m

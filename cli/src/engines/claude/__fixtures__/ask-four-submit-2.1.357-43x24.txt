@@ -1,0 +1,14 @@
+[49m───────────────────────────────────────────
+  [1mAsk[0m  Morning cups ✔   Side dishes ✔      
+   Garden seats ✔   Leaving time ✔         
+  [1;7m Submit [0m                                 
+                                           
+  [1mMorning cups:[0m  Tea
+  [1mSide dishes:[0m   Bread
+  [1mGarden seats:[0m  Shade
+  [1mLeaving time:[0m  Early                   
+                                           
+  [38;5;153m❯[39m [38;5;248m1. [38;5;153mSubmit answers[39m          
+    [38;5;248m2. [39mCancel                              
+
+  [38;5;248menter to select · esc to cancel[39m

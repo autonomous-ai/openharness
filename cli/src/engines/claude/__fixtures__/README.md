@@ -208,6 +208,31 @@ AskUserQuestion call. No account, no network. The stub's scenarios:
 line on screen over them (60 × 12, `real4`, Down pressed three times), so no capture shows a question over a list whose
 first option is cut. 2.1.339 names its free-text row `Type something else`; earlier versions `Type something.`
 
+## Question dialogs since 2.1.357 (#6158)
+
+Each `ask-*` file is the same dialog as 2.1.357 draws it, and 2.1.358 the same. Right under the dialog's one rule stands a
+bold `Ask`: then ` · ` and the header where the call asks one question, or one tab for each question and `Submit`. The open
+tab is reversed, and nothing else tells it; an answered one ends in ` ✔`. The bar is never cut: a full line wraps, and
+`Submit` can stand alone on the last. One question that takes several answers has no tabs, only an unnumbered `Submit`
+row under its options. At 43 columns the footer names neither `↑/↓ to navigate` nor `←/→ to switch`.
+
+Source: the real Claude Code binary under a stand-in model and an isolated daemon in a Linux container (arm64), no
+network, by `tmux capture-pane -e -p -J` in 256 colours; `COLORTERM=truecolor` changed nothing inside tmux. Each file is
+cut to start at the dialog's rule.
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| ask-one-2.1.357-80x24.txt, ask-one-2.1.357-43x24.txt | 80 × 24, 43 × 24 | one question |
+| ask-many-2.1.357-80x24.txt, ask-many-2.1.357-43x24.txt | 80 × 24, 43 × 24 | one question that takes several answers |
+| ask-many-on-submit-2.1.357-80x24.txt, ask-many-on-submit-2.1.357-43x24.txt | 80 × 24, 43 × 24 | the same with one ticked, the cursor on its `Submit` row |
+| ask-first-2.1.357-80x24.txt | 80 × 24 | two questions, the first open, nothing answered |
+| ask-second-2.1.357-80x24.txt, ask-second-2.1.357-60x24.txt, ask-second-light-2.1.357-80x24.txt | 80 × 24, 60 × 24 | the second open, the first answered; `light`: the light theme |
+| ask-first-again-2.1.357-80x24.txt | 80 × 24 | back on the first after its answer, its option drawn `1. Tea ✔` |
+| ask-submit-2.1.357-80x24.txt, ask-submit-2.1.357-60x24.txt, ask-submit-2.1.357-43x24.txt, ask-submit-light-2.1.357-80x24.txt | 80 × 24, 60 × 24, 43 × 24 | the Submit tab, both answered |
+| ask-three-second-2.1.357-80x24.txt | 80 × 24 | three questions, the second open |
+| ask-four-first-2.1.357-43x24.txt, ask-four-second-2.1.357-43x24.txt, ask-four-third-2.1.357-43x24.txt, ask-four-fourth-2.1.357-43x24.txt | 43 × 24 | four questions, each open in turn, the bar on two or three lines |
+| ask-four-submit-2.1.357-43x24.txt | 43 × 24 | their Submit tab, the bar on three lines |
+
 ## Other captures
 
 | File | Claude Code | Columns × rows | Shows | From |
