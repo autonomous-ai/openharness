@@ -374,6 +374,8 @@ export interface AskQuestionDeps {
   heldRequestId?: (sessionId: string, view: QuestionView) => string | undefined
   /** The questions of this session's latest AskUserQuestion hook the watcher keeps (QuestionWatcher.hookQuestions). */
   hookQuestions?: (sessionId: string) => readonly HookQuestion[] | undefined
+  /** A key of an answer went into the dialog, whatever came of it, by the same ids as onAnswered (QuestionWatcher.noteKeyed). */
+  onKeyed?: (sessionId: string, requestId: string) => void
   /** An answer went in: the question it answered, by each id the watcher could hold it under (QuestionWatcher.noteAnswered). */
   onAnswered?: (sessionId: string, requestId: string) => void
   /** The pane's whole reading, its queued part with it: what an answer to a queued question is typed behind (#5520). */
@@ -539,7 +541,12 @@ export class AskQuestionController {
     native?: QuestionControlSession,
   ): Promise<QuestionAnswerResult> {
     const wait = this.deps.wait ?? sleep
-    const apply = (step: QuestionStep) => this.applyStep(terminalTarget, engine, step, wait, native)
+    const apply = async (step: QuestionStep) => {
+      const outcome = await this.applyStep(terminalTarget, engine, step, wait, native)
+      // Refused, no key was typed. One that failed may have gone in.
+      if (outcome !== 'refused') for (const owner of asked.owners) this.deps.onKeyed?.(owner, asked.requestId)
+      return outcome
+    }
     const notEntered = (outcome: Awaited<ReturnType<typeof apply>>): QuestionAnswerResult | null =>
       outcome === 'refused' ? BUSY : outcome === 'failed' ? KEYS_FAILED : null
     // A step that would key a row answered on the computer is refused whole, before any key (#5640).
@@ -552,6 +559,7 @@ export class AskQuestionController {
     const used = new Set<string>()
     const reviewedComplete = () => !reviewed || used.size === reviewed.expectedQuestions!.length
     let lastQuestion = ''
+    let lastAsked: { asking: string | null; place: number | null | undefined } | undefined
     let repeats = 0
     let blanks = 0
     let unattached = 0
@@ -612,6 +620,13 @@ export class AskQuestionController {
         continue
       }
       blanks = 0
+      const now = { asking: this.deps.asking?.(current.sessionId) ?? null, place: onScreen?.place }
+      // The same words, but known to be another asking than before our key, or another of its call's questions: the answer
+      // went in, and nothing more is typed. The watcher tells the one drawn now.
+      if (view.question === lastQuestion && !namedByWords(view)
+        && ((lastAsked?.asking && now.asking && now.asking !== lastAsked.asking) || (lastAsked?.place && now.place && now.place !== lastAsked.place))) {
+        return reviewedComplete() ? { ok: true } : STALE_CHANGED
+      }
       // The same question still showing after we acted on it: give the TUI one more beat to repaint,
       // then treat it as stuck rather than hammering the pane with more keystrokes. Never consume a
       // second answer for it.
@@ -622,6 +637,7 @@ export class AskQuestionController {
       }
       repeats = 0
       lastQuestion = view.question
+      lastAsked = now
 
       // Is this the question the answer was for? Only the FIRST one needs the id: every later screen is
       // one our own keys advanced to, and must be named by its text (below). A question whose dialog moved
@@ -1355,6 +1371,19 @@ export class QuestionWatcher {
   }
 
   /**
+   * A key of an answer from here went into this session's question, taken or not (AskQuestionController `onKeyed`): the
+   * next read tells what is drawn by which asking it is (letGo).
+   */
+  noteKeyed(sessionId: string, requestId: string): void {
+    const announced = this.lastId.get(sessionId)
+    if (!announced || (requestId && requestId !== announced)) return
+    this.letGo(sessionId)
+    // A poll that read the pane before the key would take what it read for a new asking.
+    const poll = this.pendingPolls.get(sessionId)
+    if (poll && poll !== this.turnEndReads.get(sessionId)) poll.cancelled = true
+  }
+
+  /**
    * An answer to this session's question went in through the daemon (AskQuestionController `onAnswered`): its dialog,
    * if still drawn as the turn ends, is answered, not waiting. Kept only for the question announced now.
    */
@@ -1362,10 +1391,7 @@ export class QuestionWatcher {
     const announced = this.lastId.get(sessionId)
     if (!announced || (requestId && requestId !== announced)) return
     this.answered.set(sessionId, announced)
-    this.letGo(sessionId)
-    // A poll that read the pane before the answer went in would take what it read for a new asking.
-    const poll = this.pendingPolls.get(sessionId)
-    if (poll && poll !== this.turnEndReads.get(sessionId)) poll.cancelled = true
+    this.noteKeyed(sessionId, requestId)
     // A question kept past its turn is read no more once its window is spent, and an answer to it can start no turn
     // ("Stop and wait"): one window more of reads sees its dialog go, so every client is told it closed. Still drawn
     // at that window's end, it stays announced and unread, as before (endTurn). A turn's own watch is left alone.
@@ -1742,8 +1768,8 @@ export class QuestionWatcher {
     return asking === null || asking === held.asking ? this.lastId.get(sessionId) : undefined
   }
 
-  /** A dialog named by its asking was answered from here: the same words drawn after that are asked again, and never keep
-   *  its id (#6147). One named by its words keeps it. */
+  /** A key from here went into a dialog named by its asking: the same words drawn after that are told by which asking they
+   *  are, never by its id held (#6147). One named by its words keeps it. */
   private letGo(sessionId: string): void {
     if (this.lastWords.get(sessionId)?.by.startsWith(ASKING_HELD)) this.lastWords.delete(sessionId)
   }

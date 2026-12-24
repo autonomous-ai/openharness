@@ -81,6 +81,8 @@ export function createQuestions({
     // A cut Claude Code dialog is answered with the words its hook sent, which the watcher keeps (#4874). Read as
     // heldRequestId is.
     hookQuestions: (sessionId): readonly HookQuestion[] | undefined => questionWatcher.hookQuestions(sessionId),
+    // The same words drawn after an answer's key are told by which asking they are.
+    onKeyed: (sessionId, requestId) => questionWatcher.noteKeyed(sessionId, requestId),
     // What lets a turn's end close a dialog answered here but still drawn, and leave one still waiting open.
     onAnswered: (sessionId, requestId) => questionWatcher.noteAnswered(sessionId, requestId),
     // A question queued while the turn goes on (#5520) is typed behind the pane's queued part, for the question the
