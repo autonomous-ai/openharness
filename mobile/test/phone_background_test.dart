@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/machine_cache.dart';
@@ -99,6 +101,60 @@ void main() {
         await frame(rig, background: background);
         expect(activityOf(rig), PhoneActivity.idle, reason: '$background');
       }
+    });
+
+    test('the count goes with the line it came over, until the list '
+        'answers again', () async {
+      final rig = await phone();
+      await frame(rig, background: {'count': 1});
+      expect(activityOf(rig), PhoneActivity.background);
+
+      rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      await settle();
+      expect(agentIndex(rig.app), hasLength(1), reason: 'its row still stands');
+      expect(activityOf(rig), PhoneActivity.idle);
+
+      final list = Completer<Map<String, dynamic>>();
+      rig.conn('m').answers['agents_list'] = (_) => list.future;
+      rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await settle();
+      expect(activityOf(rig), PhoneActivity.idle);
+
+      list.complete({
+        'agents': [
+          agentJson(
+            'a',
+            extra: {
+              'background': {'count': 1},
+            },
+          ),
+        ],
+      });
+      await settle();
+      expect(activityOf(rig), PhoneActivity.background);
+    });
+
+    test('back from a drop, an agent at work is not Background by the waits '
+        'of before it', () async {
+      final rig = await phone();
+      await push(rig, 'm', 'turn_started', {'agentId': 'a'});
+      await frame(rig, background: {'count': 1, 'waits': true});
+      expect(activityOf(rig), PhoneActivity.background);
+
+      rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+      await settle();
+      final list = Completer<Map<String, dynamic>>();
+      rig.conn('m').answers['agents_list'] = (_) => list.future;
+      rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+      await settle();
+      await push(rig, 'm', 'turn_heartbeat', {'agentId': 'a'});
+      expect(activityOf(rig), PhoneActivity.working);
+
+      list.complete({
+        'agents': [agentJson('a')],
+      });
+      await settle();
+      expect(activityOf(rig), PhoneActivity.working);
     });
 
     test('the same agent id on another computer keeps its own', () async {
@@ -322,6 +378,23 @@ void main() {
       expect(opened, [('m', 'a')]);
 
       await row(tester, rig);
+      expect(ends('work-m', '4m'), findsOneWidget);
+      await close(tester, rig);
+    });
+
+    testWidgets('says no background while the line to its computer is '
+        'away', (tester) async {
+      setPhone(tester, largePhone);
+      final rig = await signIn(tester);
+      await row(tester, rig, background: {'count': 1});
+      await openFind(tester, rig);
+      expect(ends('work-m', 'background · 4m'), findsOneWidget);
+
+      await tester.runAsync(() async {
+        rig.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
+        await settle();
+      });
+      await tester.pump();
       expect(ends('work-m', '4m'), findsOneWidget);
       await close(tester, rig);
     });
