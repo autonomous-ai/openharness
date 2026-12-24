@@ -2012,6 +2012,19 @@ describe('an approval is one asking', () => {
     t.watcher.stopAll()
   })
 
+  it('told as the scrolled view, a device that joins while it waits at the bottom hears that view once it is back', async () => {
+    const t = watching(null)
+    Object.assign(t.state, { asking: undefined, view: null, dialog: 'scrolled' })
+    await t.polls()
+    Object.assign(t.state, { view: approval, dialog: null })
+    await t.polls()
+    t.watcher.reset()
+    Object.assign(t.state, { view: null, dialog: 'scrolled' })
+    await t.polls()
+    expect(t.onDialog).toHaveBeenCalledTimes(2)
+    t.watcher.stopAll()
+  })
+
   it('answered before its transcript came, its wait ends as clear and is not counted as one whose ask was not read', async () => {
     const t = watching(null)
     t.state.asking = undefined
