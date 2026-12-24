@@ -276,6 +276,8 @@ const DIALOG_SHOWN = 'dialog|'
 const UNATTACHED = 'unattached|'
 /** The reads an approval waits at most, just after a start, for the transcript that says which asking it is (#6147). */
 const UNATTACHED_READS = 3
+/** The same for an answer, in looks STEP_MS apart. */
+const UNATTACHED_LOOKS = 6
 /** What holds an approval's id is its whole body (QuestionWatcher.lastWords), never a question's words. */
 const APPROVAL_HELD = 'approval|'
 
@@ -542,6 +544,7 @@ export class AskQuestionController {
     let lastQuestion = ''
     let repeats = 0
     let blanks = 0
+    let unattached = 0
     let answered = 0
 
     const generation = questionCaptureGeneration(this.deps.getSession(terminalTarget))
@@ -615,6 +618,14 @@ export class AskQuestionController {
       if (answered === 0 && asked.requestId) {
         if (!asked.owners.some((owner) => questionRequestId(owner, view, this.deps.asking?.(owner)) === asked.requestId
           || this.deps.heldRequestId?.(owner, view) === asked.requestId)) {
+          // Just after a start, which asking this is can't be told until its transcript is attached: look again.
+          if (!namedByWords(view) && unattached < UNATTACHED_LOOKS
+            && asked.owners.some((owner) => this.deps.asking && this.deps.asking(owner) === undefined)) {
+            unattached++
+            lastQuestion = ''
+            await wait(STEP_MS)
+            continue
+          }
           console.warn(`[question] ${terminalTarget.slice(0, 8)} answer for req=${asked.requestId} arrived after the dialog changed to a question of ${view.question.length} chars — nothing typed`)
           return STALE_CHANGED
         }
