@@ -311,7 +311,7 @@ export function createAgentRetargeter({
           ...(movesProvider ? { continueInFork: true as const } : {}) },
         retargetPermission.bypassPermission === true,
         { ...paneSwapDeps(session, place, !grid && !backend.clearEnv ? { ...built.overrides, clearPaneEnv: gridEnvVarNames(session.engine) } : built.overrides,
-          retargetPermission.permissionMode ?? null, dispatchCurrent), isCurrent: dispatchCurrent,
+          retargetPermission.permissionMode ?? null, dispatchCurrent), isCurrent: dispatchCurrent, isOwned: current,
           ...(movesProvider && moveConversation ? { prepareFork: () => {
             const env: NodeJS.ProcessEnv = { ...process.env, CODEX_HOME: sessionCodexHome(session), ...built.overrides.env, ...built.overrides.native?.environment }
             if (!grid) for (const name of gridEnvVarNames(session.engine)) delete env[name]
@@ -335,14 +335,13 @@ export function createAgentRetargeter({
           return registry.confirmLaunch(session.agentId, { processIdentity: identity,
             grid: grid ? { baseUrl: grid.baseUrl, model: grid.model ?? null } : null,
             gridLaunchRecord: built.overrides.gridLaunchRecord ?? null, ...(grid && remembered ? { subscriptionModel: remembered } : {}),
-          }, { current: dispatchCurrent, refresh, expires })
+          }, { current, refresh, expires })
         })
       const refreshed = publication.state === 'confirmed' ? publication.entry : null
       if (!refreshed) return changed()
       const committed = () => restartJobs.revision(session.agentId) === revision
         && terminals.backendFor(pane) === backend
         && matchesLaunchReceipt(registry.byAgent(session.agentId), refreshed)
-        && native?.current() !== false && built.overrides.native?.current() !== false
       if (!committed()) return changed()
       await backend.releaseHold(pane, committed)
       if (!committed()) return changed()

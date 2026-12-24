@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/account_lines.dart';
 import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/accounts/accounts_models.dart';
+import 'package:harness/usage/usage_account_key.dart';
 
 final _now = DateTime.fromMillisecondsSinceEpoch(1790000000000);
 
@@ -881,4 +882,43 @@ void main() {
       busyLine('The agent'),
     );
   });
+
+  // Both apps say the same of the same agent (#6156): the phone's test reads these rows too.
+  test(
+    'a row about an agent names its account only when it is an added one',
+    () {
+      final rows =
+          (jsonDecode(
+                File('../cli/src/accounts/__fixtures__/lines.json')
+                    .readAsStringSync(),
+              ) as Map<String, dynamic>)['rows']
+              as List<dynamic>;
+      expect(rows, isNotEmpty);
+      for (final row in rows) {
+        final engine = AccountEngine.values.byName(row['engine'] as String);
+        expect(
+          agentAccountLabel(
+            [
+              for (final each in row['accounts'] as List<dynamic>)
+                EngineAccount(
+                  id: accountId(
+                    engine.name,
+                    each['home'] as String? ?? 'default',
+                  ),
+                  engine: engine,
+                  isDefault: each['default'] == true,
+                  number: each['number'] as int?,
+                  name: each['name'] as String?,
+                  state: AccountState.signedIn,
+                ),
+            ],
+            engine,
+            row['home'] as String?,
+          ),
+          row['label'],
+          reason: row['name'] as String,
+        );
+      }
+    },
+  );
 }

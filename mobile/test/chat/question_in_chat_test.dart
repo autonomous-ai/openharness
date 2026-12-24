@@ -365,12 +365,13 @@ void main() {
       await phone.draws(_queued('• Working').replaceFirst('Go on?', 'Wait'));
       await phone.draws(_queued(_wholeQueue));
       await tester.tap(find.text('1. Yes'));
-      await tester.pump();
+      // A key within 4 ms of the last, by the real clock, waits that long.
+      await tester.pump(const Duration(milliseconds: 10));
       expect(phone.keys.toString(), '11');
       // A press that never landed is made again.
       await tester.pump(const Duration(seconds: 3));
       await tester.tap(find.text('1. Yes'));
-      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
       expect(phone.keys.toString(), '111');
       await phone.close();
     });
