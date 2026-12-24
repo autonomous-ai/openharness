@@ -132,8 +132,6 @@ interface FileState extends WatchedSession {
   looking: boolean
   /** A change the follow saw, or a read that failed, is not read yet: the next look while hot reads it, changed or not. */
   unread: boolean
-  /** The follow's own read delivered bytes, which is said once. */
-  toldBySize: boolean
 }
 
 const DEBOUNCE_MS = 40
@@ -259,7 +257,6 @@ export class Watcher extends EventEmitter {
       changedAt: -Infinity,
       looking: false,
       unread: false,
-      toldBySize: false,
     }
     this.files.set(session.transcriptPath, state)
     this.bySession.set(session.sessionId, session.transcriptPath)
@@ -642,15 +639,7 @@ export class Watcher extends EventEmitter {
     if (look && state.unread && hot) {
       state.unread = false
       // A read chokidar asked for comes within DEBOUNCE_MS and reads the same change; one that fails marks it unread.
-      if (!state.debounce) {
-        const from = state.offset
-        void this.readNew(filePath).then(() => {
-          if (state.toldBySize || state.offset === from || this.files.get(filePath) !== state) return
-          state.toldBySize = true
-          // What says, in a person's log, that the watch missed and the size carried the tail. No path.
-          console.log(`[watcher] ${state.engine} ${state.sessionId.slice(0, 8)} heard by its size`)
-        })
-      }
+      if (!state.debounce) void this.readNew(filePath)
     }
     state.due = now + (hot ? FOLLOW_TICK_MS : FOLLOW_QUIET_MS)
     // The tick armed while it looked may come later than it is due now, or none is armed: every look was out.

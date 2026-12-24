@@ -1507,8 +1507,6 @@ describe('Watcher, following by size (Windows)', () => {
   })
 
   it('a turn no watch reports is read by its size, and so are the next two turns of the writer that holds it open', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
-    onTestFinished(() => log.mockRestore())
     const { watcher, lines, write } = await followed()
     const pollAll = vi.spyOn(watcher, 'pollAll')
     const told: string[] = []
@@ -1520,8 +1518,6 @@ describe('Watcher, following by size (Windows)', () => {
     }
     expect(lines).toEqual(told)
     expect(pollAll).not.toHaveBeenCalled()
-    // Said once per tail, naming no path: what tells, in a person's log, that the size carried the tail.
-    expect(log.mock.calls.filter(([line]) => String(line).includes('heard by its size'))).toEqual([[`[watcher] codex ${SID.slice(0, 8)} heard by its size`]])
   })
 
   it.each([['win32', true], ['darwin', false], ['linux', false]] as const)('follows by size by default on %s: %s', async (platform, follows) => {
