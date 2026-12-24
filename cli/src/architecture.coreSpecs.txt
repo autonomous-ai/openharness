@@ -306,6 +306,7 @@ engines/claude/backgroundCommands.spec.ts
 engines/claude/cappedDraft.spec.ts
 engines/claude/dialogCaptures.spec.ts
 engines/claude/lists.spec.ts
+engines/claude/live.spec.ts
 engines/claude/restartProfile.spec.ts
 engines/claude/runtimeProfile.spec.ts
 engines/claude/shortPane.spec.ts
@@ -313,6 +314,7 @@ engines/claude/statusLine.spec.ts
 engines/claude/subagentStats.spec.ts
 engines/codex/asyncQuestions.spec.ts
 engines/codex/lastTurn.spec.ts
+engines/codex/live.spec.ts
 engines/codex/providerMove.spec.ts
 engines/codex/restartProfile.spec.ts
 engines/codex/screenHolds.spec.ts
