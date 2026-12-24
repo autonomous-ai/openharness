@@ -312,7 +312,8 @@ bool _isBlank(int codePoint) =>
 
 /// The cell past the chips Claude Code draws first in its prompt for what the person's editor has
 /// open or selected, `❯ [⧉ In .env]`, wrapped as far as row [last] or not — or [from] when there is
-/// none. Claude Code sends them along itself: they are not words anybody typed.
+/// none. Claude Code sends them along itself: they are not words anybody typed. One that never closes
+/// is no chip: words after it would be hidden with it.
 CellOffset _pastChips(Buffer buffer, CellOffset from, int last) {
   var cell = from;
   int width() => buffer.lines[cell.y].getTrimmedLength();
@@ -325,9 +326,11 @@ CellOffset _pastChips(Buffer buffer, CellOffset from, int last) {
       : CellOffset(cell.x + 1, cell.y);
   // `[⧉`, up to its `]`.
   while (code() == 0x5B && code(1) == 0x29C9) {
+    final chip = cell;
     while (more() && code() != 0x5D) {
       step();
     }
+    if (!more()) return chip;
     step();
     while (more() && _isBlank(code())) {
       step();

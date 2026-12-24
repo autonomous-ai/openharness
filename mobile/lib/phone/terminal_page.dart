@@ -319,6 +319,7 @@ typedef _PageFacts = ({
   String? agentName,
   String? agentEngine,
   AgentProject? agentProject,
+  String? agentConversation,
   bool agentPresent,
   bool accountSaid,
   String? asked,
@@ -985,6 +986,7 @@ class _TerminalPageState extends State<TerminalPage>
       agentName: agent?.displayName,
       agentEngine: agent?.engine,
       agentProject: agent?.displayProject,
+      agentConversation: agent?.sessionId,
       agentPresent: agent != null,
       // Its account's line takes room over the mic or the input ([_accountCard]).
       accountSaid:
@@ -1050,6 +1052,12 @@ class _TerminalPageState extends State<TerminalPage>
       }
     }
     if (facts == _facts) return;
+    // A conversation begun meanwhile, on the computer say, is no new session: no task is offered in it.
+    if (facts.agentConversation != null &&
+        facts.agentConversation != _facts?.agentConversation &&
+        _offersFirstTask) {
+      _spendFirstSessionLine();
+    }
     if (kTypingTrace) typingCount('page.rebuild(facts)');
     setState(() => _facts = facts);
   }
@@ -1466,7 +1474,8 @@ class _TerminalPageState extends State<TerminalPage>
                   // Read at the tap, not at the last frame: a send that landed since has spent the
                   // line, and the button is still on screen until the next frame draws that. The
                   // task too: the prompt as it stands, with whatever was changed in it since.
-                  if (_firstSessionLine() == null) return;
+                  // Nor over a question drawn since, which the clearing keys would reach.
+                  if (!_replacesFirstTask(session)) return;
                   final now = _firstTask(session);
                   if (now == null) return;
                   beginWords(widget.voice, session);
@@ -1485,16 +1494,20 @@ class _TerminalPageState extends State<TerminalPage>
     return null;
   }
 
-  /// Whether [session] is the first session handing its task over, on the page the onboarding
-  /// opened: a fresh Claude Code or Codex ("Say what to build, or send this:"), or OpenCode with
-  /// Desktop's starter ("Send it, or say anything."). The engines whose prompt the phone can clear
-  /// before it sends ([TerminalSession.sendFirstTask]).
-  bool _firstTaskSession(TerminalSession session) {
+  /// Whether this page's line is one that hands a new session its task: a fresh Claude Code or Codex
+  /// ("Say what to build, or send this:"), or OpenCode ("Send it, or say anything.").
+  bool get _offersFirstTask {
     final line = _firstSessionLine();
-    return (line == OnboardingCopy.micSayWhat ||
-            line == OnboardingCopy.micSendIt) &&
-        const ['claude', 'codex', 'opencode'].contains(session.engineId);
+    return line == OnboardingCopy.micSayWhat ||
+        line == OnboardingCopy.micSendIt;
   }
+
+  /// Whether [session] is the first session handing its task over, on the page the onboarding
+  /// opened. The engines whose prompt the phone can clear before it sends
+  /// ([TerminalSession.sendFirstTask]).
+  bool _firstTaskSession(TerminalSession session) =>
+      _offersFirstTask &&
+      const ['claude', 'codex', 'opencode'].contains(session.engineId);
 
   /// The first session's task as it stands — what its Send sends, and what the terminal's mic is heard as
   /// ([_heardInFirstSession]): what the prompt holds now — Desktop's starter in OpenCode's box, the
@@ -1577,7 +1590,7 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// The first session opens with the keyboard up over its task (owner, 2026-10-23): Return sends it
   /// as it stands, and the words are there to change. A fresh Claude Code or Codex gets the first
-  /// New Harness idea typed into its empty prompt, unsent; OpenCode's starter is Desktop's. Once per
+  /// New Harness idea typed into its empty prompt, unsent; nothing is typed into OpenCode's box. Once per
   /// hand-over ([_firstSessionRaisedFor]): put away, the keyboard stays away, and the terminal's Send
   /// and mic send the same task.
   ///

@@ -1342,17 +1342,30 @@ class _AgentHomeState extends State<AgentHome>
   /// ⚠️ **No one field says it** (#6137). The computer always sends [Agent.updatedAt]; before the
   /// first message it is [Agent.createdAt]. A conversation is named only once it has a message, but
   /// one the computer is still taking in, or found running in a terminal, is not named yet either:
-  /// the first has no folder until it is verified, and neither has the name Harness gives a session
-  /// it starts with this engine (`Claude harness 12-24 9:29`).
+  /// the first has no folder until it is verified, and neither has the name of a session Harness
+  /// starts with this engine ([_namedAsStarted]).
   static bool _unspoken(Agent agent) {
     final made = agent.createdAt;
-    final startedHere = '${engineIdentity(agent.engine).label} harness ';
     return agent.sessionId == null &&
         made != null &&
         agent.updatedAt == made &&
         agent.project != null &&
-        isAutomaticHarnessName(agent.name) &&
-        agent.name.startsWith(startedHere);
+        _namedAsStarted(agent);
+  }
+
+  /// Whether [agent] has the name of a session Harness started with its engine and nobody named:
+  /// `Claude harness 12-24 9:29`, or for Codex, which titles its terminal with its folder and cuts a
+  /// long one short, that title (`make-a-small-web-page...`). A Codex found running in a terminal is
+  /// called the same, but only one Harness launched says its permission mode.
+  static bool _namedAsStarted(Agent agent) {
+    final name = agent.name;
+    if (isAutomaticHarnessName(name)) {
+      return name.startsWith('${engineIdentity(agent.engine).label} harness ');
+    }
+    return agent.engine == 'codex' &&
+        agent.permissionMode != null &&
+        name.endsWith('...') &&
+        agent.project!.name.startsWith(name.substring(0, name.length - 3));
   }
 
   /// Bumped whenever the pager is thrown away and rebuilt, and part of its key.
