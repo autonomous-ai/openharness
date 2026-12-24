@@ -48,8 +48,8 @@ their own list, Codex starts no turn at a command's end.
    Code is counted in the service's own process, one process table for all of them; Codex and Antigravity by `inspect`.
    A look that can't read is made once more a minute later, then the count goes.
 4. **Telling the apps.** The service publishes `background` on the agent's frame (`publishFrame`), and clears it at 0 and as
-   a turn starts. The core keeps it for that run only. The two frames can cross, so the apps' function reads `working` with
-   a count as Background only with `waits`, else Working.
+   a turn starts or ends. The core keeps it for that run only. The two frames can cross, so the apps' function reads
+   `working` with a count as Background only with `waits`, else Working.
 5. **An older app or daemon:** a field it doesn't know; it shows what it shows today. A row on another computer comes by the
    same frame, so it reads the same there.
 6. **Switch now** names Codex's and Antigravity's commands as it names Claude Code's, from the same count. The automatic
