@@ -198,19 +198,22 @@ describe('the machine list', () => {
 
 // #6094: the relay answers for a machine the list shows offline without a dial, and only a list that shows it back ends that.
 describe('a machine that comes online on the lane', () => {
-  const status = (online: boolean) => lane.frames!({ type: 'machines_status', payload: { statuses: [{ machineId: 'other', online }] } })
+  const status = (online: boolean, machineId = 'other') => lane.frames!({ type: 'machines_status', payload: { statuses: [{ machineId, online }] } })
 
-  /** The fleet on a list its devices process loaded from machines.json, as at its start: every row's state unknown. */
-  function woken() {
+  /** The fleet on a list its devices process loaded from machines.json, as at its start: no live state known, and the
+   *  last list the gateway read saying [filed] of both machines. */
+  function woken(filed: 'running' | 'stopped') {
     const dir = mkdtempSync(join(tmpdir(), 'fleet-machines-'))
-    writeFileSync(join(dir, 'machines.json'), JSON.stringify({ machines: [THIS, OTHER] }))
+    writeFileSync(join(dir, 'machines.json'), JSON.stringify({
+      machines: [THIS, OTHER], body: { machines: [{ machineId: 'mine', status: filed }, { machineId: 'other', status: filed }] }, bodyOwner: 'mine',
+    }))
     const read = vi.fn(async () => ({ status: 200, body: { machines: [{ machineId: 'other', status: 'running' }] } }))
     const machines = new MachineListCache(read, () => 'computer-1', () => {}, dir, () => null, false)
     return { read, fleet: setup({ machines }).fleet }
   }
 
   it('has the list read once, and not for the same status again', async () => {
-    const { read, fleet } = woken()
+    const { read, fleet } = woken('running')
     status(false)
     expect(read).not.toHaveBeenCalled()
     status(true)
@@ -220,16 +223,36 @@ describe('a machine that comes online on the lane', () => {
     fleet.stop()
   })
 
+  // Both computers restarted: the devices are woken after the late one is back, so the lane never says it was away.
+  it('has the list read once when the list on file says offline and the lane\'s first says online', async () => {
+    const { read, fleet } = woken('stopped')
+    status(true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    status(true)
+    expect(read).toHaveBeenCalledOnce()
+    fleet.stop()
+  })
+
   // #5597 (Q6): a devices process woken with no dial here reads no list, and its lane's first word is every machine's.
-  it('has nothing read when the list did not know whether it was offline', () => {
-    const { read, fleet } = woken()
+  it('has nothing read when the list on file says it was up', () => {
+    const { read, fleet } = woken('running')
     status(true)
     expect(read).not.toHaveBeenCalled()
     fleet.stop()
   })
 
+  // The gateway often read the list before this computer's own link was up, and the relay never dials this computer.
+  it('has nothing read for this computer itself', () => {
+    const { read, fleet } = woken('stopped')
+    status(true, 'mine')
+    status(false, 'mine')
+    status(true, 'mine')
+    expect(read).not.toHaveBeenCalled()
+    fleet.stop()
+  })
+
   it('has nothing read once the fleet stopped', () => {
-    const { read, fleet } = woken()
+    const { read, fleet } = woken('running')
     status(false)
     fleet.stop()
     status(true)
