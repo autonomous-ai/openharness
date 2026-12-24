@@ -55,6 +55,17 @@ describe.each(['0.175.0', '0.180.0'])('Codex %s, as its Stop reads it', (version
   })
 })
 
+// Codex's label shimmers: on a truecolor terminal a letter of `Working` is drawn a bright grey as the light passes. One
+// frame of 100, 50 ms apart, of a real 0.180.0 turn with COLORTERM=truecolor (__fixtures__/stop-working-shimmer-*): read by
+// its label, 8 of them had no working line, under which a Stop reads the messages waiting: read as none, it would press
+// Esc and Codex would send them at once (#6069).
+describe('Codex 0.180.0 on a truecolor terminal', () => {
+  it('reads its working line while its label shimmers', () => {
+    expect(read('working-shimmer-truecolor', '0.180.0')).toEqual(going)
+    expect(activity(capture('working-shimmer-truecolor', '0.180.0'))?.label).toBe('Working')
+  })
+})
+
 // A capture with no styles at all has nothing to tell the live line by: every real screen reads as it does with them.
 describe('Codex\'s real screens without their styles', () => {
   const names = readdirSync(new URL('./__fixtures__/', import.meta.url)).filter((name) => name.startsWith('stop-'))

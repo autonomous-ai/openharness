@@ -20,20 +20,29 @@ function rows(screen: string): { raw: string[], lines: string[], styled: boolean
   return { raw, lines: raw.map((row) => row.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trimEnd()), styled: /\x1b\[[0-9;:]*m/.test(screen) }
 }
 
+/** Whether [raw], whose plain text is [line], is drawn as Codex draws its live working line: its `(` before the seconds or
+ *  its `to interrupt)` muted. Not its label, which shimmers: as the light passes, a letter is drawn normal, bold, or a
+ *  bright grey on a truecolor terminal (8 frames of 100 on 0.180.0, 50 ms apart, COLORTERM=truecolor), and the line read
+ *  so dropped out. */
+function liveDrawn(raw: string, line: string): boolean {
+  const open = line.search(/\(\S/), end = line.search(/\bto interrupt\)/i)
+  return (open >= 0 && mutedAt(raw, open)) || (end >= 0 && mutedAt(raw, end))
+}
+
 /**
  * The row of Codex's live working line, or -1. It is read up from the screen's last row, past all Codex draws under it:
  * the messages waiting and the queued inputs, however many rows they take, the rules and the box, a list over the box,
  * and under the box its draft and footer. Each of those but the last two starts with its header, a rule or `›`, or two
- * columns in; the first row that doesn't is the working line, at the pane's edge and its words dim as Codex draws it (every
- * capture with its styles, 0.160 to 0.180; an answer's words are drawn plain), or no turn goes on. A fixed count of rows from the bottom missed it under long messages waiting, and under blank rows in
- * a tall window (#6069). A working line in the conversation above is never reached, and one an answer draws, in a
- * capture with its styles, is no live one.
+ * columns in; the first row that doesn't is the working line, at the pane's edge, or no turn goes on. A fixed count of
+ * rows from the bottom missed it under long messages waiting, and under blank rows in a tall window (#6069). A working
+ * line in the conversation above is never reached. One an answer draws, in a capture with its styles, is no live one:
+ * Codex draws the live line's `(4s •` and `to interrupt)` dim, which an answer's words never are ([liveDrawn]).
  */
 function workingRow({ raw, lines, styled }: ReturnType<typeof rows>): number {
   const box = lines.findLastIndex((line) => line.startsWith('›'))
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]
-    if (/^[•◦⠁-⣿]/u.test(line) && WORKING_LINE.test(line) && !SUBMITTED_HEADER.test(line) && (!styled || mutedAt(raw[i], line.slice(1).search(/\S/) + 1))) return i
+    if (/^[•◦⠁-⣿]/u.test(line) && WORKING_LINE.test(line) && !SUBMITTED_HEADER.test(line) && (!styled || liveDrawn(raw[i], line))) return i
     if ((box >= 0 && i > box) || !line || /^[\s›─]/u.test(line) || SUBMITTED_HEADER.test(line) || QUEUED_HEADER.test(line)) continue
     return -1
   }
