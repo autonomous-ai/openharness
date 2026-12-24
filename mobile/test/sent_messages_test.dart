@@ -2299,6 +2299,25 @@ void main() {
       expect(app.panes, ['m/a']);
     });
 
+    _run('a question answered: the count begins again', (app) {
+      queued(app);
+      app.asking = true;
+      app.rest();
+      app.after(29000);
+      app.asking = false;
+      app.sent.questionClosed('m', 'a', 'q');
+      app.after(29900);
+      expect(app.panes, isEmpty);
+      app.after(200);
+      expect(app.panes, ['m/a']);
+
+      // With no count, an answer begins none.
+      app.sent.worked('m', 'a');
+      app.sent.questionClosed('m', 'a', 'q');
+      app.after(600000);
+      expect(app.panes, ['m/a']);
+    });
+
     // The computer refuses what meets an open question, so one it took went before it.
     for (final (what, sent) in [
       ('sent', (_App app, String id) => app.hear(id, 'sent')),
