@@ -120,7 +120,7 @@ export function createCloudMessage(deps: { deliver(id: string, text: string): Pr
   take: SessionInputController['take']; told(target: string): TellOutcome }): (payload: Record<string, unknown>) => boolean
 ```
 
-Wire: `{type: 'message_outcome', agentId, dbSessionId, payload: {messageId, state, message?}}`, with `agentId` and
+Wire: `{type: 'message_outcome', agentId, dbSessionId, payload: {messageId, state, message?, question?}}`, with `agentId` and
 `dbSessionId` built as `onError` builds them, through `clients.send` (never `sendCommander`). `terminal_capabilities_result`
 gets `features.messageOutcome: !this.deps.readOnly`.
 

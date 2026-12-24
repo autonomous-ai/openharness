@@ -43,11 +43,14 @@ does today when a message did not go (`ChatFlash`, and the words stay in the com
   typing. Nothing is lost and nothing asks them to choose. Several come back in the order they were sent.
 - The error line stays until the person sends or empties the box. It takes the lines it needs and is
   never cut: the longest is about 160 letters, 240 with a picture's words on the phone, and what to do comes last.
+- **A message refused for an open permission or question** (`question`, below) loses its line sooner (#6124): when that
+  question closes (`commander_question_close`, or no longer in `commander_questions_open`), or at the turn's end. The text
+  stays in the box and nothing is sent. Any other refusal's line stays as above.
 - **The line of a message left in the agent's prompt** gave the box nothing back. It goes at the next send, at the
   agent's next turn, and at the person's Enter in that agent's terminal here, unless a question of the agent's is open:
   that Enter answers it. A message that joins the turn that runs starts none, and the computer says no more of it. For an
   Enter pressed at another computer, the end of a turn reads the conversation once: there since it was sent, the line
-  goes; not there, or no answer, it stays. Neither touches a refused message's line.
+  goes; not there, or no answer, it stays. Neither touches the line of a message refused without a `question`.
 - 2 s is how long the app waits before it says `Waiting to send`, so an ordinary send does not flicker. It decides nothing.
 - What came back belongs to the agent, not to the widget: a person who was looking at another agent finds it when they
   return. The line shows with the message box hidden too, so one that
@@ -68,10 +71,12 @@ As agreed on the issue:
 - `message` gets an optional `engine`: what its sender saw in that pane (#6067). Only a plain Terminal reads it: it takes the
   words when `engine` is `terminal`, and refuses them, nothing typed, when they were meant for an agent that has ended there or
   when no known engine is named.
-- `message_outcome` `{ messageId, state, message? }`, once, with `sent`, `refused`, `in_prompt`, `unknown` or `cancelled`.
+- `message_outcome` `{ messageId, state, message?, question? }`, once, with `sent`, `refused`, `in_prompt`, `unknown` or `cancelled`.
   `refused`: nothing of it was typed. `in_prompt`: typed, and still in the agent's own prompt, whether its Enter was not
   pressed or was not taken; Harness or the next Enter there may still send it. `unknown`: typed, and not seen taken.
   `cancelled`: typed, then stopped.
+  `question` `{ id? }` only when it was `refused` because a permission or question is open (#6124): `id` is the `requestId`
+  that question's `commander_question` carried, left out when not known.
 - `terminal_capabilities` says `messageOutcome: true`. Without it the app does as today.
 - Over the relay it is sealed, and the apps drop one that comes in the clear.
 - `error` stays for older apps and for turns. An app that has `message_outcome` shows nothing for it.

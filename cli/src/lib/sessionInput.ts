@@ -191,8 +191,8 @@ export type MessageOutcome = 'started' | 'taken' | 'agent_gone' | 'runtime_gone'
 /** What a message became, as the app that sent it is told ([MessageReceipt.became]). */
 type Became = 'sent' | 'refused' | 'in_prompt' | 'unknown'
 export interface MessageReceipt {
-  /** What became of it, once, with the words the person is told. */
-  (outcome: MessageOutcome, words?: string): void
+  /** What became of it, once, with the words the person is told. [asked]: refused for the permission or question open there. */
+  (outcome: MessageOutcome, words?: string, asked?: true): void
   /** Why it waits: before its ending, again only for another reason. */
   waits?(words: string): void
   /** What became of it, for the app alone and at once, where its outcome says less or something else: `sent`, a follow-up of
@@ -563,11 +563,11 @@ export class SessionInputController {
       else if (key !== undefined) this.ids.delete(key)
       return true
     }
-    return Object.assign((outcome: MessageOutcome, words?: string): void => {
+    return Object.assign((outcome: MessageOutcome, words?: string, asked?: true): void => {
       if (said) return
       said = true
       ends(outcome === 'started' || outcome === 'taken')
-      say(() => words === undefined ? receipt(outcome) : receipt(outcome, words))
+      say(() => words === undefined ? receipt(outcome) : asked ? receipt(outcome, words, asked) : receipt(outcome, words))
     }, {
       waits: (words: string): void => {
         if (told || words === message.waits) return
@@ -1915,8 +1915,8 @@ export class SessionInputController {
       console.warn(`[inject] ${sid(sessionId)} abort · agent no longer available`)
       this.deps.onError(sessionId, GONE)
     }
-    const refuse = (outcome: MessageOutcome, words: string): void => {
-      receipt?.(outcome, words)
+    const refuse = (outcome: MessageOutcome, words: string, asked?: true): void => {
+      receipt?.(outcome, words, asked)
       this.deps.onError(sessionId, words)
     }
     const valid = await this.deps.validateRuntime(session)
@@ -1980,7 +1980,7 @@ export class SessionInputController {
       const held = heldBack(delivery)
       if (held) {
         console.warn(`[inject] ${sid(sessionId)} not typed · engine=${session.engine} · ${held}`)
-        refuse('held', messageHoldText(session.engine, held))
+        refuse('held', messageHoldText(session.engine, held), held === 'permission_open' || held === 'question_open' || undefined)
         return
       }
       if (leftUnreadable(delivery)) {
