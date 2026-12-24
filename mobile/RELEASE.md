@@ -169,10 +169,11 @@ may lack symbolicated stacks until the matching symbols are supplied.
 | `1.0.15 (97)` | 2026-12-21 | TestFlight, and the build for App Review on the cancelled 1.0.14 record, as 1.0.15 with MANUAL release (the PM submits). No live words on screen while you speak, the stream kept underneath (#5803, #5805); the phone's Accounts page (#5661, #5802). Signed and uploaded with the Xcode account from the MacBook; Xcode again reported the non-blocking missing WebRTC dSYM. Built from `main` at `11ddcab0e4`, with `+97` set only in the release worktree |
 | `1.0.16 (98)` | 2026-12-22 | TestFlight only, no App Store submission. The phone's Accounts page switches accounts automatically, as the Desktop does, and says how many agents are moving (#5915); Now on a waiting switch stops the turn and switches at once (#5886); a finished switch leaves no row (#5883); an empty usage read says Usage unavailable (#5821). Signed and uploaded with the Xcode account on the Mac Studio. Built from `main` at `a984f0aef7` |
 | `1.0.16 (99)` | 2026-12-22 | TestFlight only, no App Store submission. The phone switches an agent to another account from its page's menu, as a pane does on the Desktop (#5919, needs CLI 0.7.83); it adds, signs in to and removes accounts as the Desktop does, with the Desktop's checked sign-in page (#5942); a new Codex agent picks its account by name, with no folders (#5958). Signed and uploaded with the Xcode account on the Mac Studio. Built from `main` at `80e8e7dc99` |
+| `1.0.16 (102)` | 2026-12-24 | TestFlight only, no App Store submission. A message its agent didn't get comes back into the box with the reason (#6057, #6124); in the chat, the place you read stays, a question stands over the box and the keyboard goes at a drag, a tap or a send (#6101); typed words stay while you look at the terminal or another agent (#6133). Signed, validated and uploaded with an App Store Connect key from the MacBook; processed `VALID`. Built from `main` at `0173abd61d`, with `+102` set only in the release worktree |
 
-`pubspec.yaml` is at `1.0.15+95`, but build 98 (1.0.16) is the last uploaded to App Store Connect: **bump the `+N` past 98 before the next upload.**
-Build 99 (1.0.16) is the last build in App Store Connect; 90 was used outside this record. Do not upload 99 or anything below
-it again. Check App Store Connect before uploading if another release has happened meanwhile.
+`pubspec.yaml` is at `1.0.16+102`, the last build in App Store Connect: **bump the `+N` past 102 before the next upload.**
+Do not upload 102 or anything below it again; 90 was used outside this record. Check App Store Connect
+before uploading if another release has happened meanwhile.
 
 ### Why the app is iPhone-only
 
