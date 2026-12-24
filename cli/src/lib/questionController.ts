@@ -367,8 +367,9 @@ const STALE_CHANGED: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION'
 const STALE_GONE: QuestionAnswerResult = { ok: false, error: 'STALE_QUESTION', detail: 'That question is no longer open.' }
 const typedSaid = (keyed: boolean): string => keyed ? 'after a key went in' : 'nothing typed'
 const failed = (detail: string): QuestionAnswerResult => ({ ok: false, error: 'ANSWER_FAILED', detail })
-// Its card stays told under a view scrolled up over it (#6144): its line says why nothing was typed.
-const SCROLLED = failed(DIALOG_LINES.scrolled)
+/** A permission or question its own screen holds back from an answer from afar: its view scrolled up over it (#6144), or a
+ *  draft in its box, which keys go into (#6173). Its card stays told, and its line says why nothing was typed. */
+export type HeldBack = 'scrolled' | 'draft'
 const KEYS_FAILED = failed('The answer could not be typed into the agent\'s terminal.')
 const STUCK = failed('The question did not take the answer.')
 const TICKS_NOT_TAKEN = failed('The ticks did not take, so nothing was sent.')
@@ -387,8 +388,8 @@ interface QueuedAnswer { owner: string; asked: QueuedQuestion; option: number }
 
 export interface AskQuestionDeps {
   questionControlFor: QuestionControlFor
-  /** The question on screen; `scrolled`: Claude Code's view scrolled up over it (#6144), which no key answers. */
-  readQuestion(session: RegisteredSession, capture: string): PaneView | 'scrolled' | Promise<PaneView | 'scrolled'>
+  /** The question on screen, or what holds it back from a key (HeldBack). */
+  readQuestion(session: RegisteredSession, capture: string): PaneView | HeldBack | Promise<PaneView | HeldBack>
   getSession: (sessionId: string) => RegisteredSession | undefined
   capture: (terminalTarget: string, historyLines?: number) => Promise<string | null>
   sendText: (terminalTarget: string, text: string) => Promise<boolean>
@@ -611,10 +612,10 @@ export class AskQuestionController {
       const capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
       if (reviewed && capture === null) return failed('The question could not be read.')
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
-      let read: PaneView | 'scrolled'
+      let read: PaneView | HeldBack
       try { read = await this.deps.readQuestion(current, capture ?? '') }
       catch { return failed('The question could not be read.') }
-      if (read === 'scrolled') return SCROLLED
+      if (read === 'scrolled' || read === 'draft') return failed(DIALOG_LINES[read])
       let view = read
       if (generation !== questionCaptureGeneration(this.deps.getSession(terminalTarget))) return STALE_CHANGED
       // A Claude Code dialog is answered as the one the watcher announced from its hook question: the same join, so the
@@ -1601,7 +1602,7 @@ export class QuestionWatcher {
     }
     // A dialog the person answers in the terminal (#5479) is drawn while its kind is, as its id is its kind's alone.
     const drawn = dialog !== null ? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog) === requestId
-        || (dialog === 'scrolled' && scrolledOver(requestId))
+        || ((dialog === 'scrolled' || dialog === 'draft') && scrolledOver(requestId))
       : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId
         || this.isCutTold(sessionId, view))
     // Its hook's words went with the turn (endTurn), so from here it is held as the screen alone has it (#6153).
@@ -2234,6 +2235,8 @@ export class QuestionWatcher {
   private isCutTold(sessionId: string, view: QuestionView): boolean {
     const told = this.toldOf(sessionId)
     if (!told?.cut) return false
+    // One told over a draft (#6173) drew no rows for the reader: what is drawn in its place can be it, its words say (cutWords).
+    if (told.draft) return true
     if (view.partial) return couldBe(view.rows, told.rows, false, told.typeRow)
     const own = [...view.rows, ...(view.typeRow ? [view.typeRow] : [])]
     // One row at least in common: a cut one told with none in view (Claude Code 2.1.339 can draw none) is no question's.
@@ -2257,7 +2260,7 @@ export class QuestionWatcher {
       return false
     }
     this.last.set(sessionId, fingerprintOf(view))
-    this.announce(sessionId, told.id, view, told.asked)
+    this.announce(sessionId, told.id, view, told.draft ? this.cutAsking(sessionId, view) : told.asked)
     return true
   }
 
@@ -2309,13 +2312,21 @@ export class QuestionWatcher {
     // once, and back at the bottom the same question, in silence. Over one not told, the line alone is no proof: it rings
     // only once its wait is known (awaitDialog, askingOf), and is read again until then. At a watch's first read it
     // is told from the line itself: a wait from before the daemon or the watch began had its hook said to no one here.
-    if (dialog === 'scrolled') {
+    if (dialog === 'scrolled' || (dialog === 'draft' && id === undefined)) {
       const held = this.lastId.get(sessionId)
       if (scrolledOver(held)) return
       if (held === undefined && !this.told.has(sessionId) && !first) return
+      // Over a draft (#6173) its words are not drawn for the reader: told on an id of its own, as a cut one is (cutShown),
+      // which its words keep once the box is cleared (cutWords).
+      if (dialog === 'draft') {
+        const draft = `q_${randomBytes(4).toString('hex')}`
+        this.dialogShown(sessionId, 'draft', false, draft)
+        this.toldRows.set(sessionId, { id: draft, rows: [], cut: true, draft: true, asked: { asking: null }, askingThen: this.deps.asking?.(sessionId) ?? null })
+        return
+      }
     // In the turn before's dialog's place, so that one left, as another question there says it (#6172). A question cut at
-    // its top (#6154) may be that one still.
-    } else if (dialog !== 'cut') this.preTurn.delete(sessionId)
+    // its top (#6154), or one over a draft (#6173), may be that one still.
+    } else if (dialog !== 'cut' && dialog !== 'draft') this.preTurn.delete(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
     const fingerprint = `${DIALOG_SHOWN}${dialog}`
@@ -2445,6 +2456,8 @@ interface Told {
   asked: Asked
   /** A cut one's: the asking the engine's records said as it was told, null where they said none. */
   askingThen?: string | null
+  /** Told over a draft (#6173): no rows were drawn for the reader. */
+  draft?: true
 }
 
 /** Which asking a dialog's id and words are held by, and in doubt a word of this daemon's own beside it, so a daemon

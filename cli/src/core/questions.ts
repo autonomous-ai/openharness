@@ -76,7 +76,7 @@ export function createQuestions({
     capture: captureTerminal,
     readQuestion: async (session, capture) => {
       const read = await readQuestion(session, capture)
-      return read.dialog === 'scrolled' ? 'scrolled' : read.question
+      return read.dialog === 'scrolled' || read.dialog === 'draft' ? read.dialog : read.question
     },
     sendText: submitTerminal,
     sendKey: keyTerminal,

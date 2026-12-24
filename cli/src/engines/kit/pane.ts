@@ -387,10 +387,15 @@ export function paneModal(engine: AgentEngine, capture: string, readTakeover: Ta
  * are cleaned: cleaning each made a reading slower (claudeCappedRule).
  */
 export function claudeBoxBottom(rawLines: string[]): number {
+  const top = Math.max(claudePromptRow(rawLines), claudeCappedRule(rawLines))
+  return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && ruled(line))
+}
+
+/** The first row of Claude Code's prompt box, its `❯` (`>` on Windows) under the box's top rule, or -1. */
+export function claudePromptRow(rawLines: string[]): number {
   const boxed = rawLines.findLastIndex((line, index) => index > 0 && line.includes('❯')
     && /^❯(?:\s|$)/.test(stripAnsi(line)) && COMPOSER_RULE.test(stripAnsi(rawLines[index - 1])))
-  const top = Math.max(boxed, claudeWindowsComposer(rawLines), claudeCappedRule(rawLines))
-  return top < 0 ? claudeTallDraftBottom(rawLines) : rawLines.findIndex((line, index) => index > top && ruled(line))
+  return Math.max(boxed, claudeWindowsComposer(rawLines))
 }
 
 /**

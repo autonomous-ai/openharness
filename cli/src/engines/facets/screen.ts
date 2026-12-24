@@ -104,6 +104,8 @@ export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'updat
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
   // Claude Code's own view scrolled up over its permission or question (#6144).
   | 'scrolled'
+  // Its permission or question over a draft in its box, which keys go into (#6173).
+  | 'draft'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
@@ -116,6 +118,8 @@ export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
   // Claude Code's own view scrolled up over its permission or question (#6144).
   | 'scrolled'
+  // Its permission or question over a draft in its box, which keys go into (#6173).
+  | 'draft'
   // A question cut at its top by a short pane, its words known to nobody (#6154). No screen reads as it: the watcher
   // tells it (lib/questionController.ts).
   | 'cut'
@@ -130,7 +134,7 @@ export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'r
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
   | 'prompt_hidden' | 'screen_unreadable' | 'account_open'
   | 'bypass_open' | 'api_key_open' | 'org_settings_open' | 'held_message_open' | 'mcp_input_open' | 'resume_open' | 'credits_open'
-  | 'auto_mode_open' | 'renderer_open' | 'scrolled_open'
+  | 'auto_mode_open' | 'renderer_open' | 'scrolled_open' | 'draft_open'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon_open' | 'sandbox_open' | 'verify_open'
   // Codex's safety stops (#5653).

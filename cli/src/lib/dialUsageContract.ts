@@ -72,7 +72,7 @@ export const DIAL_NEEDS_ROW_KINDS = ['card', 'wait', 'pane'] as const
  *  rings for one, by its kind alone (#5479, docs/plans/2026-12-15-dialog-needs-you-design.md; Claude Code's own screens
  *  from bypass on, #5622, docs/plans/2026-12-17-claude-waiting-screens-design.md). */
 export const DIAL_NEEDS_DIALOG_KINDS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'api_key',
-  'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer', 'scrolled', 'cut',
+  'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer', 'scrolled', 'cut', 'draft',
   // Codex's own screens that wait on the person (#5623).
   'daemon', 'sandbox', 'verify',
   // Codex's safety stops (#5653).
