@@ -671,6 +671,17 @@ void main() {
       await phone.close();
     }, variant: phoneSystems);
 
+    testWidgets('nor does the terminal, shown as words selected in the chat '
+        'took it from the message box', (tester) async {
+      final phone = await open(tester, events: linked);
+      await phone.write('half a tho');
+      await tester.longPress(find.text('some words of mine'));
+      await tester.pump();
+      await phone.keyboardFalls(() => phone.showsChat(false));
+      expect(phone.holder, _Holder.nobody);
+      await phone.close();
+    });
+
     testWidgets('what is being said is kept', (tester) async {
       final phone = await open(tester);
       await phone.openKeyboard();
@@ -844,6 +855,7 @@ void main() {
         await frames(tester);
         await phone.keyboardFalls();
         expect(phone.voice.status, VoiceInputStatus.listening);
+        phone.voice.clear();
         await phone.close();
       });
     }
@@ -1614,10 +1626,7 @@ void main() {
       await phone.close();
     });
 
-    for (final (engine, prompt, keys) in [
-      ('claude', '', 'add a login page'),
-      ('opencode', ready, matches(RegExp('^\x0b+\x15+add a login page\$'))),
-    ]) {
+    for (final (engine, prompt) in [('claude', ''), ('opencode', ready)]) {
       testWidgets('what is said here, then taken to the keyboard by a tap on '
           "the terminal, stands in $engine's prompt alone", (tester) async {
         final phone = await open(tester, firstTask: true, engine: engine);
@@ -1633,7 +1642,10 @@ void main() {
           tester.getTopLeft(find.byType(TerminalView)) + const Offset(100, 24),
         );
         await frames(tester);
-        expect(phone.keys.toString(), keys);
+        expect(
+          phone.keys.toString(),
+          matches(RegExp('^\x0b+\x15+add a login page\$')),
+        );
         expect(phone.holder, _Holder.terminal);
         await phone.close();
       });

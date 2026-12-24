@@ -1347,12 +1347,12 @@ void main() {
     });
   }
 
-  for (final (typed, left, caret) in [
-    ('ship it and the next one', 'and the next one', 'and'.length),
-    ('ship it\n\nnext', 'next', 'next'.length),
-    ('ship items', 'ship items', 'ship items'.length),
-    ('worship it', 'worship it', 'worship it'.length),
-    ('the next one, then ship it', 'the next one, then ship it', 8),
+  for (final (typed, left) in [
+    ('ship it and the next one', 'and the next one'),
+    ('ship it\n\nnext', 'next'),
+    ('ship items', 'ship items'),
+    ('worship it', 'worship it'),
+    ('the next one, then ship it', 'the next one, then ship it'),
   ]) {
     _run(
       'changed to "$typed" while Send takes the terminal back, the box keeps '
