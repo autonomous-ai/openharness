@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { LiveState } from '../../engines/facets/live.js'
 import type { LiveFrame, LivePage, LivePull } from '../../engines/worker/liveProtocol.js'
 import type { RegisteredSession } from '../../lib/registry.js'
-import { HOLD_TIMEOUT_MS, namedAnotherWay, type AttachLook, type TailHold } from '../../watcher/watcher.js'
+import { HOLD_TIMEOUT_MS, namedAnotherWay, type TailHold } from '../../watcher/watcher.js'
 import { transcriptReadIdentity } from '../transcripts/readIdentity.js'
 import { EngineLiveError, type LiveTransport } from './liveTransport.js'
 import type { TranscriptClose } from '../../lib/transcriptControls.js'
@@ -219,10 +219,10 @@ export function createLiveSessions(deps: LiveSessionDeps) {
     }
   }
   /** Whether [path] names the file [tail] reads (`namedAnotherWay`, #6088). */
-  const tailNamed = (id: string, tail: Tail, path: string, attach?: AttachLook): Promise<boolean> => {
+  const tailNamed = (id: string, tail: Tail, path: string): Promise<boolean> => {
     const who = `[engine] ${id.slice(0, 8)}`
     return namedAnotherWay(tail.path, path, () => tails.get(id) === tail,
-      { info: line => info(`${who} ${line}`), warn: line => warn(`${who} ${line}`) }, attach)
+      { info: line => info(`${who} ${line}`), warn: line => warn(`${who} ${line}`) })
   }
   const removeSession = async (id: string): Promise<void> => {
     firstLive.delete(id)
@@ -318,10 +318,10 @@ export function createLiveSessions(deps: LiveSessionDeps) {
       const tail = tails.get(id)
       return !!tail && (tail.path === path || tail.named === path)
     },
-    async hold(id: string, path: string, timeoutMs = HOLD_TIMEOUT_MS, attach?: AttachLook): Promise<TailHold | null> {
+    async hold(id: string, path: string, timeoutMs = HOLD_TIMEOUT_MS, attach = false): Promise<TailHold | null> {
       const tail = tails.get(id)
-      if (!tail || (tail.path !== path && tail.named !== path && !await tailNamed(id, tail, path, attach))) return null
-      // Only an attach's spelling names the tail (`AttachLook`).
+      if (!tail || (tail.path !== path && tail.named !== path && !await tailNamed(id, tail, path))) return null
+      // Only an attach's spelling names the tail (`Watcher.hold`).
       if (attach) tail.named = path
       let expired = false, released = false
       let offset = 0

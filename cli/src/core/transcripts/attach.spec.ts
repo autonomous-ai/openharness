@@ -1408,8 +1408,8 @@ describe('attaching a session', () => {
       await p.attach.attachSession(session('claude', join(dir, 'account', 'sessions', 'rollout.jsonl')))
       await p.attach.attachSession(session('claude', join(dir, 'default', 'sessions', 'rollout.jsonl')), true)
       expect(askedEnd(p)).toBe(20)
-      // The look at the remembered read is not the attach's one look: that is its hold's, still to make.
-      expect(vi.mocked(p.deps.watcher.hold).mock.calls.map(call => call[3])).toEqual([{ looked: false }, { looked: false }])
+      // Each an attach's hold: the look at the remembered read is not the attach's one look at the tail, its hold's.
+      expect(vi.mocked(p.deps.watcher.hold).mock.calls.map(call => call[3])).toEqual([true, true])
     })
 
     it('drops it for a conversation that names no transcript now', async () => {

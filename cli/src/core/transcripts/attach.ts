@@ -27,7 +27,7 @@ import type { RegisteredSession } from '../../lib/registry.js'
 import type { RuntimeField, RuntimeProfileManager } from '../../lib/runtimeProfile.js'
 import type { ProfileHydration } from '../engines/runtimeProfiles.js'
 import { tailFileCapped, WHOLE_READ_CAP_BYTES } from '../../lib/transcriptTail.js'
-import { HOLD_TIMEOUT_MS, sameTranscript, type AttachLook, type TailHold, type Watcher } from '../../watcher/watcher.js'
+import { HOLD_TIMEOUT_MS, sameTranscript, type TailHold, type Watcher } from '../../watcher/watcher.js'
 import type { SessionNormalizers } from './normalizers.js'
 import { transcriptSize, type RelaunchMarks } from './relaunch.js'
 import { createSideReads } from './sideReads.js'
@@ -406,10 +406,10 @@ export function createAttach({
     }
     // An earlier attach of this transcript read it to here and installed no tail (`supersededReads`): history ends
     // there, and what was written since is the tail's. One kept for another file is a conversation that moved on; the
-    // same file named another way is not (#6088). That look is not the attach's one look (`AttachLook`), which is its
-    // hold's: the remembered read is another spelling than the tail's, and taking it for the hold's let the hold make
-    // none, so the tail was started anew at the remembered read and what it had delivered since was delivered again.
-    const look: AttachLook = { looked: false }
+    // same file named another way is not (#6088). That look is not the attach's one look at the tail, which is its
+    // hold's (`Watcher.hold`): the remembered read is another spelling than the tail's, and taking it for the hold's let
+    // the hold make none, so the tail was started anew at the remembered read and what it had delivered since was
+    // delivered again.
     const remembered = supersededReads.get(session.sessionId)
     if (remembered && remembered.transcriptPath !== session.transcriptPath && (!session.transcriptPath
       || !await sameTranscript(remembered.transcriptPath, session.transcriptPath, line => console.warn(`[agent] ${sid(session.agentId)} ${line}`)))) {
@@ -420,7 +420,7 @@ export function createAttach({
     // position; a newly started engine's history ends at the launch boundary instead.
     const historyEnd = () => closes ? undefined : relaunch?.engineStarted ? relaunch.offset : handover.hold?.offset ?? unreadFrom ?? relaunchedAt
     if (remote) {
-      if (session.transcriptPath) handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, look)
+      if (session.transcriptPath) handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, true)
       const live = replayLive && handover.hold === null
       try {
         const profile = runtimeProfiles.beginHydrate(session)
@@ -452,7 +452,7 @@ export function createAttach({
       // A session already being tailed — a reset — is re-read while its old normalizer is still the one
       // being fed: hold its tail, so the read stops exactly where delivery stopped and delivery resumes,
       // into the new normalizer, from where the read stopped (released by `attachSession`).
-      handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, look)
+      handover.hold = await watcher.hold(session.sessionId, session.transcriptPath, HOLD_TIMEOUT_MS, true)
       // Lines a held tail already delivered were seen live; replaying them live again would repeat them.
       const live = replayLive && handover.hold === null
       const stream = new TranscriptFold(fromEndFold.ingest, fromEndFold.turnOpen, live)

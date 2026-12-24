@@ -123,11 +123,10 @@ describe('live file signals', () => {
   it('routes holds by ownership and drains, resets and polls both mechanisms', async () => {
     const p = setup()
     expect(p.watcher.tails('s', '/path')).toBe(false)
-    // An attach's look goes to both: it looks at the disk once at most (#6088).
-    const look = { looked: false }
-    await p.watcher.hold('s', '/path', 100, look)
-    expect(p.remote.hold).toHaveBeenCalledWith('s', '/path', 100, look)
-    expect(p.local.hold).toHaveBeenCalledWith('s', '/path', 100, look)
+    // An attach's hold goes to both: the one with the session's tail names it so (#6088).
+    await p.watcher.hold('s', '/path', 100, true)
+    expect(p.remote.hold).toHaveBeenCalledWith('s', '/path', 100, true)
+    expect(p.local.hold).toHaveBeenCalledWith('s', '/path', 100, true)
     p.remote.tails.mockReturnValue(true)
     expect(p.watcher.tails('s', '/path')).toBe(true)
     // The engine worker's tail is asked first, by any spelling: it alone knows whether that one names its file (#6088).

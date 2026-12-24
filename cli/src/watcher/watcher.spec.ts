@@ -614,7 +614,7 @@ describe('Watcher, a file named another way (#6088)', () => {
       await watcher.pollSession('s1')
       expect(lines).toEqual(['one'])
       await appendFile(tailedAs, 'two\n')
-      const hold = await watcher.hold('s1', named, HOLD_TIMEOUT_MS, { looked: false })
+      const hold = await watcher.hold('s1', named, HOLD_TIMEOUT_MS, true)
       expect(hold?.offset).toBe(4)
       expect(watcher.tails('s1', named)).toBe(true)
       hold!.release(hold!.offset)
@@ -654,7 +654,7 @@ describe('Watcher, a file named another way (#6088)', () => {
         await appendFile(tailedAs, 'two\n')
         looks.mockClear()
         looks.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'EBUSY' }))
-        expect(await watcher.hold('s1', named, HOLD_TIMEOUT_MS, { looked: false })).toBeNull()
+        expect(await watcher.hold('s1', named, HOLD_TIMEOUT_MS, true)).toBeNull()
         await watcher.addSession({ sessionId: 's1', engine: 'codex', transcriptPath: named }, { fromOffset: 8 })
         await appendFile(tailedAs, 'three\n')
         await watcher.pollSession('s1')
@@ -667,28 +667,13 @@ describe('Watcher, a file named another way (#6088)', () => {
     } finally { log.mockRestore(); warn.mockRestore() }
   })
 
-  it('makes no look of its own for an attach that already looked, and tells one that had not that it did', async (ctx) => {
-    const log = quiet()
-    try {
-      const { named, watcher } = await spelled(linked, ctx)
-      try {
-        looks.mockClear()
-        expect(await watcher.hold('s1', named, HOLD_TIMEOUT_MS, { looked: true })).toBeNull()
-        expect(looks).not.toHaveBeenCalled()
-        const look = { looked: false }, hold = await watcher.hold('s1', named, HOLD_TIMEOUT_MS, look)
-        expect([hold === null, look.looked]).toEqual([false, true])
-        hold!.release()
-      } finally { await watcher.stop() }
-    } finally { log.mockRestore() }
-  })
-
   it('looks at the disk only when the spellings differ, once for a spelling an attach proved, and says so once', async (ctx) => {
     const log = quiet()
     try {
       const { tailedAs, named, watcher } = await spelled(linked, ctx)
       /** An attach's hold: each attach its own look. */
       const held = async (path: string) => {
-        const hold = await watcher.hold('s1', path, HOLD_TIMEOUT_MS, { looked: false })
+        const hold = await watcher.hold('s1', path, HOLD_TIMEOUT_MS, true)
         expect(hold).not.toBeNull()
         hold!.release()
       }
