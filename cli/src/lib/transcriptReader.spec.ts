@@ -1,4 +1,4 @@
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -183,6 +183,31 @@ describe("the person's words outside Claude's prompt records", () => {
     ])
   })
 
+  it('indexes the same words sent twice while the agent worked as two asks', async () => {
+    const path = file([
+      claude.prompt('fix the dial scroll', 0),
+      claude.toolUse('t1', 'npm test', 1),
+      queued('go on', 2),
+      queued('go on', 3),
+      claude.answer('Going on.', 4),
+    ].join('\n') + '\n')
+    const turns = await turnsOf('claude', path, true)
+    expect(turns.map((turn) => [turn.ask, turn.at, turn.answer])).toEqual([
+      ['fix the dial scroll', Date.parse(at(0)), ''],
+      ['go on', Date.parse(at(2)), ''],
+      ['go on', Date.parse(at(3)), 'Going on.'],
+    ])
+  })
+
+  it("indexes a message in the words of the turn's own prompt, sent before any answer, as an ask of its own", async () => {
+    const path = file([claude.prompt('go on', 0), queued('go on', 1), claude.answer('Going on.', 2)].join('\n') + '\n')
+    const turns = await turnsOf('claude', path, true)
+    expect(turns.map((turn) => [turn.ask, turn.at, turn.answer])).toEqual([
+      ['go on', Date.parse(at(0)), ''],
+      ['go on', Date.parse(at(1)), 'Going on.'],
+    ])
+  })
+
   it('files a hand-back under the agent and leaves task notifications and other bookkeeping out', async () => {
     const path = file([
       claude.prompt('audit the dial', 0),
@@ -206,6 +231,18 @@ describe("the person's words outside Claude's prompt records", () => {
 })
 
 describe("engines' own lines", () => {
+  it('indexes the same words sent twice into an Antigravity turn that waits as two asks', async () => {
+    // Recorded up to the message typed while it waits; the second is that recorded line again, two seconds later.
+    const recorded = readFileSync(new URL('./__fixtures__/agy-1.6.3-message-while-waiting.jsonl', import.meta.url), 'utf8')
+      .split('\n').slice(0, 5)
+    const again = recorded[4].replace('"step_index": 4', '"step_index": 5').replaceAll('14:30:01Z', '14:30:03Z')
+    const turns = await turnsOf('agy', file([...recorded, again].join('\n') + '\n'), true)
+    expect(turns.slice(1).map((turn) => [turn.ask, turn.at])).toEqual([
+      ['hello there', Date.parse('2026-12-23T14:30:01Z')],
+      ['hello there', Date.parse('2026-12-23T14:30:03Z')],
+    ])
+  })
+
   it("keeps a Muse session's own stream, and records that name none", () => {
     expect(museOwnStream('{"stream":{"kind":"session","id":"s1"},"payload":{}}', 's1')).toBe(true)
     expect(museOwnStream('{"stream":{"kind":"session","id":"child"},"payload":{}}', 's1')).toBe(false)
