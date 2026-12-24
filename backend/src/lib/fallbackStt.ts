@@ -1,8 +1,9 @@
-// gpt-4o-transcribe through OpenRouter: the voice route's fallback when Deepgram answers a heard dial clip with no words
-// (#5574). Paid on JEV_OPENROUTER_API_KEY. It never logs (the route writes the fallback line), never throws, and its
-// result never carries the key or a provider's words: only the HTTP status, or a fixed one for a clip whose length
-// cannot be read (AUDIO), an answer it cannot read (RESPONSE) or a call that got no answer (NETWORK). The language is
-// only a hint to the model (a vi clip came back in Thai, #5955): an answer with a letter outside its scripts is none.
+// gpt-4o-transcribe through OpenRouter: the voice route's fallback when Deepgram answers a heard clip with no words
+// (#5574), or gives no answer (#6077). Paid on JEV_OPENROUTER_API_KEY. It never logs (the route writes the fallback
+// line), never throws, and its result never carries the key or a provider's words: only the HTTP status, or a fixed one
+// for a clip whose length cannot be read (AUDIO), an answer it cannot read (RESPONSE) or a call that got no answer
+// (NETWORK). The language is only a hint to the model (a vi clip came back in Thai, #5955): an answer with a letter
+// outside its scripts is none.
 //
 // The clip goes up exactly as it was uploaded, every byte, as one call. Nothing is cut (#5574, Diego, 7803520073): in
 // real calls on 12-17 every way of cutting, pauses or only the silent edges, lost words, while gpt-4o-transcribe on
@@ -16,8 +17,8 @@ export const FALLBACK_MODEL = 'openai/gpt-4o-transcribe'
 const FALLBACK_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
 /**
  * The clip's deadline grows with it (#5574): 5 s plus 400 ms a second of audio, so a 60 s clip gets 29 s. On 12-17
- * whole 60 s clips took up to ~17 s. A clip past its deadline falls through to Deepgram, so the base stays short
- * rather than lengthening every failing wait.
+ * whole 60 s clips took up to ~17 s. A clip past its deadline falls through to Deepgram, or fails when Deepgram was
+ * asked first, so the base stays short rather than lengthening every failing wait.
  */
 const FALLBACK_DEADLINE_MS = 5_000
 const FALLBACK_DEADLINE_MS_PER_SECOND = 400
@@ -50,7 +51,8 @@ export const FOREIGN_LETTER = new Map<string, RegExp>([
 
 export type FallbackOutcome = 'text' | 'empty' | 'script' | 'timeout' | 'failed'
 export interface FallbackResult { transcript: string; outcome: FallbackOutcome; ms: number; status?: string }
-export type FallbackTranscriber = (audio: Buffer, lang: string) => Promise<FallbackResult>
+/** `capMs` is what the caller has left: it can shorten the clip's deadline, never lengthen it. */
+export type FallbackTranscriber = (audio: Buffer, lang: string, capMs?: number) => Promise<FallbackResult>
 
 export interface FallbackTarget {
   endpoint: string
@@ -63,7 +65,7 @@ export interface FallbackTarget {
 }
 
 export function createFallbackStt(target: FallbackTarget): FallbackTranscriber {
-  return async (audio, lang) => {
+  return async (audio, lang, capMs = Infinity) => {
     const key = target.key()
     if (!key) return { transcript: '', outcome: 'failed', ms: 0 }
     const durationMs = wavDurationMs(audio)
@@ -79,7 +81,7 @@ export function createFallbackStt(target: FallbackTarget): FallbackTranscriber {
     const timer = setTimeout(() => {
       timedOut = true
       controller.abort()
-    }, Math.min(target.deadlineMs + Math.round((target.deadlineMsPerSecond * durationMs) / 1000), target.deadlineMaxMs))
+    }, Math.min(target.deadlineMs + Math.round((target.deadlineMsPerSecond * durationMs) / 1000), target.deadlineMaxMs, capMs))
     // Only the text, or a fixed status: an error's words can echo the request, the key included.
     try {
       let response: Response
