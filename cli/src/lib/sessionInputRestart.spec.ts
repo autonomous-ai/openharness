@@ -196,9 +196,9 @@ describe('a teammate\'s delivery that waits gets nothing: its mailbox takes it b
   it.each([
     ['taken', false, (paste: ReturnType<typeof pasting>) => paste.end(ok), { state: 'delivered' }, ['keep a1 from a teammate']],
     ['taken into a running turn', true, (paste: ReturnType<typeof pasting>) => paste.end(ok), { state: 'delivered' }, []],
-    ['failed', false, (paste: ReturnType<typeof pasting>) => paste.fail(), { state: 'unknown', reason: 'dispatch_ambiguous' }, ['keep a1 from a teammate']],
+    ['failed', false, (paste: ReturnType<typeof pasting>) => paste.fail(), { state: 'unknown', reason: 'dispatch_ambiguous' }, ['stop a1', 'keep a1 from a teammate']],
     ['withheld', false, (paste: ReturnType<typeof pasting>) => paste.end(withheld), { state: 'queued', reason: 'enter_withheld' }, ['stop a1']],
-    ['not over within ANSWER_WITHIN_MS', false, () => {}, { state: 'unknown', reason: 'dispatch_ambiguous' }, ['keep a1 from a teammate']],
+    ['not over within ANSWER_WITHIN_MS', false, () => {}, { state: 'unknown', reason: 'dispatch_ambiguous' }, ['stop a1', 'keep a1 from a teammate']],
   ] as const)('being pasted, then %s: its mailbox is told so, and nobody else', async (_how, turnOpen, end, told, leftCalls) => {
     const t = setup(), paste = pasting(t)
     t.controller.setTurnOpen('a1', turnOpen)
@@ -275,10 +275,10 @@ describe('a teammate\'s message over a restart, with its real mailbox', () => {
   })
 
   it.each([
-    ['not typed yet', terminalActionNotStarted(STOPPED_FIRST), [], ['from a teammate']],
-    ['typed, and sent', ok, ['from a teammate'], []],
-    ['typed, its Enter held back', withheld, ['from a teammate'], []],
-  ] as const)('stopped by the person as Harness stops, %s: typed once', async (_how, result, before, then) => {
+    ['not typed yet', terminalActionNotStarted(STOPPED_FIRST), [], ['from a teammate'], undefined],
+    ['typed, and sent', ok, ['from a teammate'], [], deliveryLine('PANE_UNCONFIRMED')],
+    ['typed, its Enter held back', withheld, ['from a teammate'], [], deliveryLine('ENTER_WITHHELD')],
+  ] as const)('stopped by the person as Harness stops, %s: typed once', async (_how, result, before, then, reason) => {
     let paste!: ReturnType<typeof pasting>
     const t = posted((old) => { paste = pasting(old) })
     await pass(0)
@@ -290,6 +290,7 @@ describe('a teammate\'s message over a restart, with its real mailbox', () => {
     await pass(60_000)
     expect(t.old.typed).toEqual(before)
     expect(await t.restarted()).toEqual(then)
+    if (reason) expect(t.delivery.reason).toBe(reason)
   })
 
   it.each([
@@ -353,7 +354,7 @@ describe('an agent\'s first task, off its row to be typed', () => {
   it.each([
     ['sent, its turn not seen', async () => ok, ['keep']],
     ['being pasted, then taken', () => new Promise<Paste>((resolve) => setTimeout(resolve, 100, ok)), ['keep']],
-    ['being pasted, not over within ANSWER_WITHIN_MS', () => never<Paste>(), ['keep']],
+    ['being pasted, not over within ANSWER_WITHIN_MS', () => never<Paste>(), ['stop', 'keep']],
     ['being pasted, then its Enter held back', () => new Promise<Paste>((resolve) => setTimeout(resolve, 100, withheld)), ['stop']],
   ] as const)('%s: never given back, as some of it may have been typed', async (_how, paste, leftCalls) => {
     const { back, over } = row(), t = setup('openclaw', over)
@@ -592,7 +593,7 @@ describe('what is being pasted when Harness stops', () => {
     await answered
     await pass(0)
     expect(t.errors).toEqual([NOT_CONFIRMED])
-    expect(t.leftCalls).toEqual(['keep a1 go on'])
+    expect(t.leftCalls).toEqual(['stop a1', 'keep a1 go on'])
   })
 
   it.each([false, true])('for longer than ANSWER_WITHIN_MS: unknown, kept, and the step is over (a turn open: %s)', async (turnOpen) => {
@@ -605,7 +606,8 @@ describe('what is being pasted when Harness stops', () => {
     await pass(ANSWER_WITHIN_MS)
     expect(over).toBe(true)
     expect(receipts).toEqual([['ambiguous', NOT_CONFIRMED]])
-    expect(t.leftCalls).toEqual(['keep a1 go on'])
+    // Stopped first: one still in its checks is typed no more, and no Enter goes in (core/leftInBox.ts `going`).
+    expect(t.leftCalls).toEqual(['stop a1', 'keep a1 go on'])
     // It ends after all, and is typed: nothing more is said.
     const { errors, leftCalls } = structuredClone({ errors: t.errors, leftCalls: t.leftCalls })
     paste.end(ok)
