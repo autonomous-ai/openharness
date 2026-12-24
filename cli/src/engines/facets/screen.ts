@@ -153,8 +153,6 @@ export interface ScreenReading {
   /** Present, and `true`, while the turn waits on a command it runs, drawn as the engine draws a command's cell: with
    *  [background] 1, the one a Stop leaves running is this turn's (#6069). Absent otherwise. */
   commandRunning?: true
-  /** Busy only by commands that run in the background: no turn is at work. */
-  waits?: true
 }
 /** What the question watcher reads of a pane: a question to answer, a dialog the person answers in the terminal, or
  *  a question queued while the turn goes on (#5520). */
