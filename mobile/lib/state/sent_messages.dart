@@ -668,6 +668,7 @@ class SentMessages extends ChangeNotifier {
   /// asked for the new one here. It may have what was sent since, which is looked for once it rests.
   void engineGone(String machineId, String agentId, {DateTime? asked}) {
     if (_agents[(machineId: machineId, agentId: agentId)] case final agent?) {
+      _promptGone(agent, until: asked);
       _lookAtRest(agent, until: asked);
     }
   }
@@ -1106,6 +1107,24 @@ class SentMessages extends ChangeNotifier {
       }
     }
     unawaited(_look(agent));
+  }
+
+  /// The agent's own prompt went with its engine, and what was left in it: that is looked for as what waits is, or the
+  /// person's words would be nowhere.
+  void _promptGone(_Agent agent, {DateTime? until}) {
+    final left = agent.left;
+    if (left.isEmpty) return;
+    for (final message in left) {
+      if (until != null && message.at.isAfter(until)) continue;
+      _waitOn(agent, message);
+      message
+        ..state = _State.sent
+        ..open = true
+        ..look = _Look.next;
+      if (identical(agent.last, message)) agent.last = agent.beforeLeft;
+      agent.messages.add(message);
+    }
+    mergeSort(agent.messages, compare: (a, b) => a.at.compareTo(b.at));
   }
 
   /// What was left in the agent's own prompt may have been sent on from another computer.

@@ -665,16 +665,17 @@ back in its own prompt: the line over the box says so, its words are not put in
 the message box too, and the bubble keeps its place, without `Waiting`, while
 that line stands. Both go at the next send, at Enter in that terminal, at the
 agent's next turn, once the message is in the conversation, and as the app
-closes. Of any other agent, words in its prompt may be someone else's: the
-message's are back in the box, under `This may not have been sent. Check the
-agent first.` Nothing on it can be pressed. A message says its wait in one
-place: while the line over the message box gives its reason, the bubble has no
-`Waiting`. While one stands, `Stopped after 12s` is left out: the message is the
-next turn. A screen reader hears the words and `Waiting` as one item, and
-`Waiting` as it comes; without `Waiting`, the words alone. Only the phone that
-sent a message shows it waiting. It alone knows of it until the agent reads it:
-another phone shows the message from then on, and the Desktop's terminal shows
-the agent's own queue.
+closes. Codex ended or started again has nothing in its prompt: what it had not
+read is back in the message box, under the same line as below. Of any other
+agent, words in its prompt may be someone else's: the message's are back in the
+box, under `This may not have been sent. Check the agent first.` Nothing on it
+can be pressed. A message says its wait in one place: while the line over the
+message box gives its reason, the bubble has no `Waiting`. While one stands,
+`Stopped after 12s` is left out: the message is the next turn. A screen reader
+hears the words and `Waiting` as one item, and `Waiting` as it comes; without
+`Waiting`, the words alone. Only the phone that sent a message shows it waiting.
+It alone knows of it until the agent reads it: another phone shows the message
+from then on, and the Desktop's terminal shows the agent's own queue.
 
 **Phone chat's place** (`mobile/lib/chat/chat_place.dart`, #6101): at the end,
 within 16 points of it, the chat follows what arrives. Anywhere else the lines
