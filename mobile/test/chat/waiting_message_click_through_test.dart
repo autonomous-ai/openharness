@@ -33,6 +33,7 @@ const _reason =
     'Claude Code asked for permission just as your message was typed. Answer it, and your message is '
     'sent.';
 const _mayNotBeSent = 'This may not have been sent. Check the agent first.';
+const _waitingToSend = 'Waiting to send';
 
 const _stopped = <String, dynamic>{
   'status': 'stopped',
@@ -72,6 +73,10 @@ class _Computer {
   String pane = 'idle';
   bool typedInto = false;
   int panesAsked = 0, endsRead = 0;
+
+  /// While set, the chat's page is still being read; and whether it can be.
+  Completer<void>? reading;
+  bool readable = true;
 
   List<Map<String, dynamic>> events = [
     _line('Fix the header'),
@@ -114,9 +119,14 @@ class _Computer {
         (said['features'] as Map)['messageOutcome'] = outcomes;
         return said;
       },
-      'session_get': (_) => {
-        'events': [...events],
-        'hasMore': false,
+      'session_get': (_) async {
+        await reading?.future;
+        return readable
+            ? {
+                'events': [...events],
+                'hasMore': false,
+              }
+            : {'error': 'timeout'};
       },
       'session_tail': (_) {
         endsRead++;
@@ -322,8 +332,17 @@ class _Phone {
   void waits([String text = _text]) {
     expect(_bubble(text), findsOneWidget);
     expect(_waiting, findsOneWidget);
+    expect(find.text(_waitingToSend), findsNothing);
     expect(boxText, isEmpty);
     expect(find.text(_mayNotBeSent), findsNothing);
+  }
+
+  /// The chat has no lines to show it in: over the message box is that it waits.
+  void waitsOverBox([String text = _text]) {
+    expect(_bubble(text), findsNothing);
+    expect(_waiting, findsNothing);
+    expect(find.text(_waitingToSend), findsOneWidget);
+    expect(boxText, isEmpty);
   }
 
   /// [text] is a line of the conversation as any other.
@@ -465,6 +484,37 @@ void main() {
     }
     phone.isRead();
     await phone.close();
+  });
+
+  group("without the chat's lines, it waits over the box", () {
+    testWidgets('while they are read', (tester) async {
+      final computer = _Computer()..reading = Completer();
+      final phone = await open(tester, computer);
+      await phone.turnStarts('Fix the page');
+      await phone.send(_text);
+      await tester.pump(const Duration(seconds: 3));
+      phone.waitsOverBox();
+      computer.reading!.complete();
+      await frames(tester);
+      phone.waits();
+      await phone.close();
+    });
+
+    testWidgets('when they could not be read, until Retry has them', (
+      tester,
+    ) async {
+      final computer = _Computer()..readable = false;
+      final phone = await open(tester, computer);
+      await phone.turnStarts('Fix the page');
+      await phone.send(_text);
+      await tester.pump(const Duration(seconds: 3));
+      phone.waitsOverBox();
+      computer.readable = true;
+      await tester.tap(find.text('Retry'));
+      await frames(tester);
+      phone.waits();
+      await phone.close();
+    });
   });
 
   testWidgets('an older computer: as before', (tester) async {
