@@ -26,6 +26,7 @@ export const TERMINAL_SERVER_GONE = 'terminal server gone'
 
 /** Why the reconciler retires an agent: fixed words, so the core's discovery lines may print it as it is. */
 export type AbsenceReason = `${'engine process' | 'terminal runtime'} absent after ${number} confirmed scans` | typeof TERMINAL_SERVER_GONE
+  | 'awaited engine ended'
 
 /**
  * How long one reconcile pass may take before the core stops waiting on it.

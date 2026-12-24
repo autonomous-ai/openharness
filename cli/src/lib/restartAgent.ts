@@ -39,7 +39,7 @@ export async function bypassPermissionFor(
 export type RestartOutcome =
   | { ok: true; processIdentity: ProcessIdentity; resumed: boolean }
   /** [held]: its pane is its own launch's held shell (`heldShell`). */
-  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED'; held?: true }
+  | { ok: false; detail: string; error?: 'ENGINE_LAUNCH_REFUSED' | 'AGENT_CHANGED'; held?: true }
 
 export type RestartAgentReply =
   | { ok: true; session: RegisteredSession; resumed: boolean }
@@ -191,6 +191,8 @@ export async function restartAgent(
     return { ok: false, detail: `could not stop the running ${session.engine} session: ${error instanceof Error ? error.message : error}` }
   }
   if (!current()) return changed
+  // Nothing was started, so it is said as it is, not as a restart that may still come.
+  if (outcome === 'not-ours') return { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' }
   if (!KILL_CONFIRMED.has(outcome)) {
     return { ok: false, detail: `could not confirm the running ${session.engine} process was stopped (${outcome})` }
   }

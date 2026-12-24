@@ -102,6 +102,8 @@ export function createDiscoveryHandlers({
         && matchesLaunchReceipt(registry.byAgent(row.agentId), row),
     }
   }
+  /** The agents already said to wait for their engine (#6146): one line a wait, not one a pass. */
+  const waiting = new Set<string>()
   /**
    * The archived harness whose own engine process this is, in this same pane: archived as exited by a restore that
    * could not see it (registry.ts `reinstateArchived`), its pane left to [terminal]. Pid and start time are the
@@ -243,6 +245,13 @@ export function createDiscoveryHandlers({
   }
   const onObserved = async (observed: DiscoveredTerminalAgent, current: RegisteredSession): Promise<PassAnswer> => {
     if (resumeWaits(current)) return
+    if (current.awaitsEngine) {
+      // The one it waited for, unless that has ended: this one is then the person's, in the shell that is left (#6146).
+      const state = await terminals.backendFor(primaryRuntime(current))?.paneState(primaryRuntime(current)) ?? 'unknown'
+      if (state === 'unknown') return 'soon'
+      if (engineEnded(state)) { await onDormant(current, 'awaited engine ended'); return 'soon' }
+    }
+    waiting.delete(current.agentId)
     // A first task OpenClaw never took failed the launch while its TUI ran on (bind.ts): confirming that same process
     // would make the agent ready again and hide why. A new process in the pane is a new start, confirmed as any.
     if (current.launch?.state === 'failed' && current.launch.error === OPENCLAW_FIRST_TASK.error
@@ -405,7 +414,13 @@ export function createDiscoveryHandlers({
     const current = () => operationCurrent?.(selected.agentId) !== false
       && terminals.backendFor(runtime) === backend && matchesLaunchReceipt(registry.byAgent(selected.agentId), selected)
     // Until the pane says its engine exited (#6146). A person's Restart or Stop ends the wait for one that never comes.
-    if (agent.awaitsEngine && backend && !engineEnded(await backend.paneState(runtime))) return
+    const awaited = async () => !!agent.awaitsEngine && !!backend && !engineEnded(await backend.paneState(runtime))
+    if (await awaited()) {
+      for (const id of waiting) if (!registry.byAgent(id)) waiting.delete(id)
+      if (!waiting.has(agent.agentId)) console.log(`[discovery] ${sid(agent.agentId)} waits for its engine · ${agent.engine}`)
+      waiting.add(agent.agentId)
+      return
+    }
     invalidateTerminalControl(agent.agentId)
     input.forget(agent.agentId)
     deviceInput.forget(agent.agentId)
@@ -437,7 +452,7 @@ export function createDiscoveryHandlers({
     }
     if (agent.launch?.state !== 'starting') {
       const retained = await retainExitedSession(selected, true, { current, refresh: async () => {
-        if (!backend || !current() || await resolvePaneEngineProcess(backend, runtime, selected.engine)) {
+        if (!backend || !current() || (agent.awaitsEngine ? await awaited() : await resolvePaneEngineProcess(backend, runtime, selected.engine))) {
           throw new IdentityReadUnavailable('the observed engine exit changed before publication')
         }
       } }, { dormant: true })

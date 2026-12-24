@@ -331,7 +331,7 @@ export function createAgentRetargeter({
       if (!outcome.ok) {
         if (outcome.held) namingEnded(registry, session.agentId, session.processIdentity)
         console.warn(`[grid] retarget ${sid(session.agentId)} failed · ${codeOrLength(outcome.error ?? outcome.detail)}`)
-        return failed('RESPAWN_FAILED', outcome.detail)
+        return outcome.error === 'AGENT_CHANGED' ? changed() : failed('RESPAWN_FAILED', outcome.detail)
       }
       const changedReason = 'the retargeted process changed before publication'
       const publication = await publishEngine(outcome.processIdentity, () => resolvePaneEngineProcess(backend, pane, session.engine),

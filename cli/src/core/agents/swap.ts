@@ -99,6 +99,12 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     const identity = paneReadIdentity(target)
     const ownsOriginal = () => current?.() !== false && sameRestartTarget(target)
       && paneReadIdentity(byAgent(target.agentId)) === identity
+    /** Why the pane of a row that waits for its engine is left as it is: that engine has ended, and what the shell it left
+     *  runs is the person's (#6146), or it can't be told. */
+    const left = async () => {
+      const state = stopped.awaitsEngine ? await backend.paneState(runtime) : null
+      return state === 'unknown' ? 'failed' : state && engineEnded(state) ? 'not-ours' : null
+    }
     const relaunchOptions = (opts: RelaunchArgvOptions) => ({
       ...opts,
       // A fresh start of an engine whose sessions Harness names reopens the agent's own (engineLaunch.ts `agentId`).
@@ -144,7 +150,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
           : { ok: false, reason: 'reason' in result ? result.reason : 'could not re-arm remain-on-exit' }
       },
       terminate: async (checkAfterMs) => {
-        if (!ownsOriginal()) return 'not-ours'
+        const why = stopped.processIdentity ? null : await left()
+        if (why || !ownsOriginal()) return why ?? 'not-ours'
         into?.stopping()
         // A failed native turn can leave the shared app-server holding its writer lock.
         // Release that conversation before stopping its terminal client.
@@ -153,7 +160,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         // The row names none after a restart that did not see its engine (restart.ts `namingNone`): it can be up since.
         if (!stopped.processIdentity) {
           const found = await lookupPaneEngineProcess(backend, runtime, session.engine)
-          if (!ownsOriginal()) return 'not-ours'
+          const since = await left()
+          if (since || !ownsOriginal()) return since ?? 'not-ours'
           if (!found.ok) return found.unknown ? 'failed' : 'gone'
           stopped.processIdentity = found.identity
         }

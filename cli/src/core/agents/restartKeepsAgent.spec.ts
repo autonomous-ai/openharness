@@ -59,10 +59,11 @@ const projects = env.CLAUDE_PROJECTS_DIR
 const forgotten = vi.fn(async (_id: string, _options?: ForgetOptions) => {})
 const send = vi.fn()
 
+const readPane = async () => unreadable ? 'unknown' as const : paneGone ? 'gone' as const : { dead: false, exitStatus: null, command: 'zsh', engineExit }
 const backend = {
   name: 'tmux', instanceId: 'tmux:default',
   holdOpen: async () => ({ state: 'succeeded' }), respawn: async () => ({ state: 'succeeded' }), releaseHold: async () => {},
-  paneState: vi.fn(async () => unreadable ? 'unknown' : paneGone ? 'gone' : { dead: false, exitStatus: null, command: 'zsh', engineExit }),
+  paneState: vi.fn<TerminalBackend['paneState']>(readPane),
   validate: async () => ({ state: 'alive' }),
   kill: vi.fn(async () => { paneGone = true; running = null; return { state: 'succeeded' } }),
 } as unknown as TerminalBackend
@@ -157,6 +158,9 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
       engineEnded: async () => engineEnded(await backend.paneState(pane)),
       keepAbandoned: () => createKeepAbandonedConversation({ stoppedAgents: store, publishStoppedAgent: async () => {} })(row) }
   }
+  /** The core's own stop of what the pane runs, for a second press. [releasing]: what else happens as it lets the conversation go. */
+  const stopping = (releasing = () => {}) => createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {}, keepAbandonedConversation: () => {},
+    stopNative: async () => releasing(), askRunning: async () => null }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never).terminate
   const operation = (kind: 'restart' | 'retarget', reconciler: TerminalAgentReconciler, paneSwapDeps: () => RestartAgentDeps, current: () => boolean, launchArgs?: string[]) => {
     const native = { token: '11111111-1111-1111-1111-111111111111', current } as NativeLaunch
     const shared = { registry, purgeBusy: () => false, restartJobs: new AgentRestartCoordinator(), agentReconciler: reconciler, paneSwapDeps,
@@ -251,21 +255,38 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     })
 
     // The first look ran out. Whatever is in the pane by the second press, one engine is left in the conversation.
-    it.each(['nothing yet', 'its engine, not seen yet', 'what cannot be read'] as const)('takes a second press after its look ran out, over %s', async over => {
+    it.each(['nothing yet', 'its engine, not seen yet', 'what cannot be read', 'its engine, the pane not read'] as const)('takes a second press after its look ran out, over %s', async over => {
       const reconciler = discovery(engine), done: string[] = [], third = process(engine, 8003)
       expect(await operation(kind, reconciler, swap(() => {}, async () => null), () => true)).toMatchObject({ ok: false })
-      if (over === 'its engine, not seen yet') running = next
+      const unread = over === 'what cannot be read' || over === 'its engine, the pane not read'
+      if (over.startsWith('its engine')) running = next
       unreadable = over === 'what cannot be read'
+      if (over === 'its engine, the pane not read') vi.mocked(backend.paneState).mockResolvedValue('unknown')
       setAgentSignaller((pid, signal) => { done.push(`${signal} ${pid}`); if (running?.pid === pid) running = null })
-      const { terminate } = createPaneSwap({ byAgent: id => registry.byAgent(id), prepareSessionResume: async () => {}, keepAbandonedConversation: () => {},
-          stopNative: async () => {}, askRunning: async () => null }).paneSwapDeps(registry.byAgent(row.agentId)!, { backend, runtime: pane } as never)
-      const reply = await operation(kind, reconciler, () => ({ ...swap(() => { done.push('respawn'); running = third }, async () => running)(), terminate }), () => true)
-      expect(done).toEqual(over === 'what cannot be read' ? [] : [...(over === 'nothing yet' ? [] : ['SIGTERM 8002']), 'respawn'])
-      expect(reply).toMatchObject(over === 'what cannot be read' ? { ok: false } : { ok: true })
+      const reply = await operation(kind, reconciler, () => ({ ...swap(() => { done.push('respawn'); running = third }, async () => running)(), terminate: stopping() }), () => true)
+      expect(done).toEqual(unread ? [] : [...(over === 'nothing yet' ? [] : ['SIGTERM 8002']), 'respawn'])
+      expect(reply).toMatchObject(unread ? { ok: false } : { ok: true })
       unreadable = false
+      vi.mocked(backend.paneState).mockImplementation(readPane)
       running = third
       await passes(reconciler)
       onlyAgent()
+    })
+
+    // The shell its engine left is the person's, and so is what they start there, whenever they do.
+    it.each(['nothing', 'their own engine', 'their own engine, as the stop begins'] as const)('takes no press over an engine that has ended, the person running %s there', async theirs => {
+      const reconciler = discovery(engine), done: string[] = [], typed = process(engine, 8003)
+      await operation(kind, reconciler, swap(() => {}, async () => null), () => true)
+      const ends = () => { engineExit = 0; if (theirs !== 'nothing') running = typed }
+      if (theirs !== 'their own engine, as the stop begins') ends()
+      setAgentSignaller((pid, signal) => { done.push(`${signal} ${pid}`); if (running?.pid === pid) running = null })
+      const reply = await operation(kind, reconciler, () => ({ ...swap(() => { done.push('respawn') }, async () => null)(), terminate: stopping(ends) }), () => true)
+      expect(reply).toMatchObject({ ok: false, error: 'AGENT_CHANGED', detail: expect.stringContaining(`The harness changed or stopped during ${kind}.`) })
+      expect(done).toEqual([])
+      await passes(reconciler)
+      stoppedAsItWas()
+      expect(registry.list()).toEqual([expect.objectContaining(theirs === 'nothing' ? { engine: 'terminal' } : { engine, processIdentity: typed })])
+      expect(registry.list()[0]!.agentId).not.toBe(row.agentId)
     })
 
     it('ends as before when its respawn never reached the pane', async () => {
@@ -302,15 +323,52 @@ describe.each(['codex', 'claude'] as const)('%s', engine => {
     expect(registry.byAgent(row.agentId)).toBeUndefined()
   })
 
-  it('is kept while its pane does not answer, with one read in two passes and no line', async () => {
+  it.each(['this core', 'the next one'] as const)('an engine a person starts where the awaited one ended is a new agent, to %s', async core => {
+    let reconciler = discovery(engine)
+    await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+    engineExit = 0; running = process(engine, 8003)
+    if (core === 'the next one') {
+      conversation()
+      await registry.flush()
+      nextCore()
+      await restoreAgents({ registry, livePane: async () => true, liveProcess: async () => running, retainStopped: vi.fn(async () => ({ state: 'not-published' as const })),
+        paneState: () => backend.paneState(pane), log: () => {} } as unknown as RestoreAgentsDeps)
+      reconciler = discovery(engine)
+    }
+    await passes(reconciler)
+    stoppedAsItWas()
+    expect(registry.list()).toEqual([expect.objectContaining({ engine, processIdentity: running })])
+    expect(registry.list()[0]!.agentId).not.toBe(row.agentId)
+  })
+
+  it('takes no engine for its own while its pane cannot say whose that is', async () => {
     const reconciler = discovery(engine)
     await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
-    unreadable = true
-    vi.mocked(backend.paneState).mockClear(); vi.mocked(console.log).mockClear(); vi.mocked(console.warn).mockClear()
-    for (let n = 0; n < 10; n++) await reconciler.trigger()
-    expect(registry.byAgent(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1', processIdentity: null })
-    expect(backend.paneState).toHaveBeenCalledTimes(5)
-    expect(vi.mocked(console.log).mock.calls.concat(vi.mocked(console.warn).mock.calls)).toEqual([])
+    unreadable = true; running = next
+    await passes(reconciler)
+    expect(registry.byAgent(row.agentId)).toMatchObject({ processIdentity: null, awaitsEngine: true })
+    unreadable = false
+    await passes(reconciler)
+    onlyAgent()
+  })
+
+  it.each(['silent', 'standing'] as const)('says once a wait that it waits, its pane %s, with one read in two passes', async how => {
+    const reconciler = discovery(engine)
+    const said = () => vi.mocked(console.log).mock.calls.concat(vi.mocked(console.warn).mock.calls).flat()
+    const line = `[discovery] ${row.agentId.slice(0, 8)} waits for its engine · ${engine}`
+    for (let wait = 1; wait <= 2; wait++) {
+      await operation('restart', reconciler, swap(() => {}, async () => null), () => true)
+      unreadable = how === 'silent'
+      vi.mocked(backend.paneState).mockClear(); vi.mocked(console.log).mockClear(); vi.mocked(console.warn).mockClear()
+      for (let n = 0; n < 10; n++) await reconciler.trigger()
+      expect(registry.byAgent(row.agentId)).toMatchObject({ agentId: row.agentId, sessionId: 's1', processIdentity: null })
+      expect(backend.paneState).toHaveBeenCalledTimes(5)
+      expect(said()).toEqual([line])
+      unreadable = false
+      running = process(engine, 8010 + wait)
+      await passes(reconciler)
+      onlyAgent()
+    }
   })
 
   /** Stop and Close as the core wires them, over a Codex server of the person's own that runs beside. */

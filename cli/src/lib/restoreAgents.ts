@@ -566,6 +566,8 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
     // process to look for at all.
     const paneAlive = deps.livePane ? await surveyed(deps, patience, () => deps.livePane!(runtime)) : false
     if (!current()) continue
+    // Of a restart the last core did not finish: discovery finds its engine, or its exit, as of any active row.
+    if (paneAlive && entry.awaitsEngine) { deps.registry.setActive(entry.agentId, true); continue }
     if (paneAlive) {
       const engineLive = isTerminalEngine(entry.engine) ? null : await surveyed(deps, patience, () => deps.liveProcess(entry, runtime))
       if (!current()) continue
@@ -601,11 +603,6 @@ export async function restoreAgents(input: RestoreAgentsDeps): Promise<RestoreSu
             launchedGrid(entry.gridLaunch))
         }
       } else if (!isTerminalEngine(entry.engine)) {
-        // Of a restart the last core did not finish: discovery finds it, or its exit, as of any active row.
-        if (entry.awaitsEngine && !engineEnded(await deps.paneState(runtime))) {
-          if (current()) deps.registry.setActive(entry.agentId, true)
-          continue
-        }
         if (deps.retainStopped) {
           const retained = await deps.retainStopped(entry, true, { current, refresh: async () => {
             if (await deps.liveProcess(entry, runtime)) throw new IdentityReadUnavailable('the previous engine is not confirmed stopped')
