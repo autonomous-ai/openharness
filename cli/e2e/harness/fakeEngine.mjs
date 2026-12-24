@@ -37,7 +37,8 @@
 // a dialog the person has left (a scenario's needs-input step), and once it is answered the turn goes on until its
 // release file, answering with its text, or as `!permit`'s when it holds none,
 // `!tool <command>` runs a tool call first, `!background <command>` (Claude Code) starts the command in the background as
-// its Bash tool's `run_in_background` does, as the engine's own direct child, and ends the turn while it runs, `!commentary <text>` (Codex) says what it is about to do in a message of its own first,
+// its Bash tool's `run_in_background` does, as the engine's own direct child, and ends the turn while it runs (Codex: a
+// command it goes on without, its child too, counted on its screen until it ends: see `leftRunning`), `!commentary <text>` (Codex) says what it is about to do in a message of its own first,
 // `!grow <MiB>` appends that much compaction history
 // before answering (the transcripts that crashed the daemon on 2026-10-03), `!hold` leaves the turn
 // open until the next prompt, `!holdtool <command>` leaves it open with that tool still running (an
@@ -1258,6 +1259,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // The turn that runs, or null. Before the first drawing, which asks (`composerLines`).
   let open = null
   const columns = () => Math.max(20, process.stdout.columns || 80)
+  // `!background` (Codex): the commands it left running. It counts them on its working line, and with no turn open on a dim
+  // row of its own over the box (0.180.0, engines/codex/__fixtures__/background-waiting-* and stop-working-command-*).
+  const leftRunning = new Set()
+  const leftCount = () => `${leftRunning.size} background terminal${leftRunning.size === 1 ? '' : 's'} running · /ps to view · /stop to close`
   // Cut to the pane's width, as Codex fits its status line to one row. It names the model and effort the
   // thread runs on, which `/model` changes.
   const statusLine = () => `  \x1b[2m${`${current.model} ${current.effort} · ${cwd}`.slice(0, columns() - 3)}\x1b[0m`
@@ -1381,7 +1386,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // Any other turn open: its working line over the composer, as Codex draws one while its turn goes on (0.175.0 and
     // 0.180.0, engines/codex/__fixtures__/stop-working-*), which the app's Stop reads before its key (#6069); under it, with
     // `realStop`, the messages waiting.
-    const block = queuedAsk ? queuedLines() : open ? atWork(config.realStop ? waiting.listed() : []) : []
+    const block = queuedAsk ? queuedLines() : open ? atWork(config.realStop ? waiting.listed() : [])
+      : leftRunning.size ? [`\x1b[2m${`  ${leftCount()}`.slice(0, columns())}\x1b[0m`] : []
     if (queuedAsk?.view || hidden) return block
     const input = bottom?.dim ? '\x1b[2m› Ask Codex to do anything\x1b[0m'
       : text ? `\x1b[1m›\x1b[0m ${first}` : '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m'
@@ -1393,7 +1399,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
     const shaded = (row) => `${CODEX_SHADE}${row.replace(/\x1b\[0m/g, `\x1b[0m${CODEX_SHADE}`)}\x1b[K`
     return [...block, ...(popup ? popupRows(popup) : ['']), shaded(''), shaded(input), ...rest.map(shaded), shaded(''), `\x1b[0m${footer}`]
   }
-  const atWork = (submitted) => codexAtWork(submitted, (text) => wrapWords(text, columns() - 2))
+  const atWork = (submitted) => {
+    const [working, ...under] = codexAtWork(submitted, (text) => wrapWords(text, columns() - 2))
+    if (!leftRunning.size) return [working, ...under]
+    // Cut with `…` at the pane's edge.
+    const room = columns() - working.replace(/\x1b\[[0-9;]*m/g, '').length, count = ` · ${leftCount()}`
+    return [`${working}\x1b[2m${count.length > room ? `${count.slice(0, Math.max(0, room - 1))}…` : count}\x1b[0m`, ...under]
+  }
   /**
    * `!queued`'s rows as Codex 0.175.0 draws them (engines/codex/__fixtures__/async-question-*-0.175.0-*.txt): its working
    * line, the answers waiting under `Messages to be submitted after next tool call`, then under `Queued follow-up inputs`
@@ -2533,6 +2545,22 @@ export async function run(engine, config = {}, { native = false } = {}) {
       writeFileSync(snapshot, '')
       spawn('/bin/sh', ['-c', `source ${quoted(snapshot)} 2>/dev/null || true && eval ${quoted(command)} < /dev/null && pwd -P >| ${quoted(cwdFile)}`], { stdio: 'ignore' })
       await finish(`started in the background: ${command}`)
+      return
+    }
+    if (engine === 'codex' && directive?.[1] === 'background') {
+      // A command that outlasts the time Codex waits for one is answered with its session, and the turn goes on without it.
+      // Its end starts no turn: only the count on the screen says it (0.180.0).
+      const id = `call_${turn}`
+      codex('response_item', { type: 'function_call', call_id: id, name: 'exec_command', arguments: JSON.stringify({ cmd: directive[2] }) })
+      codex('response_item', { type: 'function_call_output', call_id: id, output: `Process running with session ID ${turn}` })
+      const command = spawn('/bin/sh', ['-c', directive[2]], { stdio: 'ignore' })
+      leftRunning.add(command)
+      command.once('exit', () => {
+        leftRunning.delete(command)
+        // What is drawn in the composer's place stays: the composer comes back with the count as it is then.
+        if (!dialog && !picker && !bottom?.pager) draw()
+      })
+      await finish(`left running: ${directive[2]}`)
       return
     }
     // Codex says what it is about to do in a message of its own, its commentary, ahead of the answer, and its transcript reader leaves
