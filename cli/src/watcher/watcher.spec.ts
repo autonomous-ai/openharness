@@ -1599,6 +1599,24 @@ describe('Watcher, following by size (Windows)', () => {
       expect(asked.length - looked, 'each looked at once a wakeup').toBe(10)
     })
 
+    it('past its batch, a tick looks at none before its time, which would take the place of one due', async () => {
+      // 200 quiet files were each looked at about every 860 ms, not every second, as each tick filled its batch with those
+      // due in the next 250 ms (macOS bench, 2026-12-24).
+      // Its tick armed half a millisecond into one comes a moment early, as in the case below: those due then are still due.
+      const { paths, asked, watcher } = await quiet(100)
+      const from = performance.now()
+      for (const [i, transcriptPath] of paths.entries()) {
+        if (i === 50) await vi.advanceTimersByTimeAsync(100)
+        await watcher.addSession({ sessionId: `s${i}`, engine: 'codex', transcriptPath })
+      }
+      const looked = asked.length
+      vi.advanceTimersByTime(0.5)
+      watcher.start()
+      await vi.advanceTimersToNextTimerAsync()
+      expect(performance.now() - from).toBe(FOLLOW_QUIET_MS - 0.5)
+      expect(asked.slice(looked).map(({ path }) => paths.indexOf(path)).sort((a, b) => a - b), 'those due').toEqual([...Array(50).keys()])
+    })
+
     it('a tick its timer brings a moment early looks at what is due then', async () => {
       // Node counts a timer in whole milliseconds from a start it truncates, so a tick may come up to one early (1 of 6 did,
       // macOS bench, 2026-12-24). The fake clock truncates a delay as well: armed half a millisecond into one, it comes so.
