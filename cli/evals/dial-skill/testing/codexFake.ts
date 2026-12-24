@@ -217,7 +217,7 @@ export function makeFake(dir: string, port: number, programs: Programs): Fake {
 }
 
 export const LINE = 'The person has a dial.'
-export const MODEL = 'gpt-6.2-sol'
+export const MODEL = 'gpt-6.3-astra'
 const EFFORT = 'low'
 export const DIAL = 'Ring the dial: before you end a turn that asks.'
 const PROFILE = 'work'

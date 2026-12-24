@@ -13,7 +13,9 @@ type Price = { in: number; out: number; cache_read: number }
 // reads at each model's own rate, as Claude Code bills them (the spec checks a billed run's total_cost_usd).
 export const PRICES: Record<string, Price> = {
   'claude-opus-5-5': { in: 4, out: 20, cache_read: 0.2 },
-  // Codex's login has a quota and no price, so a Codex row costs its judge's calls alone.
+  // Codex's login has a quota and no price, so a Codex row costs its judge's calls alone: the kit's model, and the one
+  // its earlier rows ran on.
+  'gpt-6.3-astra': { in: 0, out: 0, cache_read: 0 },
   'gpt-6.2-sol': { in: 0, out: 0, cache_read: 0 },
 }
 

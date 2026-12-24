@@ -347,16 +347,18 @@ export type Stock = { [key in keyof Pins]: string }
 
 /** What a pass with a login compares with: what the server gave gpt-6.2-sol through 0.172.0 with a login, measured
  *  2026-12-03 and re-pinned 2026-12-15, when the server changed its base instructions (its tools are the same as on a
- *  stub, and did not change). Not yet 0.180.0's: a login's first probe of it stops where it differs. A server that gives
+ *  stub, and did not change). Not yet of 0.180.0 or of the kit's model, gpt-6.3-astra: a login's first probe of them
+ *  stops where it differs, and its row is what a re-pin takes. A server that gives
  *  other instructions stops a pass after its probe, and the probe's row has what it gave: a re-pin takes that row. Null
  *  here measures nothing, as a login's probe then spends no turn. */
 export const STOCK: Stock | null = {
   instructions: '743a24a96365da64cba233f819d0490627b3eb26d2148257c0ff261ef496b809',
   tools: 'd397edabda704b091e445479ca3dab9058f06dd2715fac0bd866dd6d745b4840',
 }
-/** What a pass on a stub compares with: what Codex gives gpt-6.2-sol on a stub with the eval's config. A stub gives other
- *  base instructions than the server does. It takes a run of Codex to have it: at a re-pin it is null until one has filled
- *  it in, and no pass on a stub is let through. 0.172.0's was measured 2026-11-30; 0.180.0's is not yet. */
+/** What a pass on a stub compares with: what Codex gives the kit's model on a stub with the eval's config. A stub gives
+ *  other base instructions than the server does. It takes a run of Codex to have it: at a re-pin it is null until one has
+ *  filled it in, and no pass on a stub is let through. 0.172.0's, of gpt-6.2-sol, was measured 2026-11-30; 0.180.0's, of
+ *  gpt-6.3-astra, is not yet. */
 export const STUB_STOCK: Stock | null = null
 const UNKNOWN = 'stock unknown'
 

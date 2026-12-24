@@ -870,8 +870,9 @@ are in `flow-codex/`, never in `flow/`: each flow, and its tables, refuse the ot
 case with `between` (The close family), as one with neither `--cases` nor `--split` does: it chooses every scenario.
 Why it is built so: [the design](../../../docs/plans/2026-11-30-dial-eval-codex-design.md).
 
-What a pass measures is named "Codex 0.180.0, gpt-6.2-sol, low, the eval's configuration". Its numbers are not set
-beside Claude's and explain no number from the field. The pilot's 13 cases cannot say whether Codex is good or bad at
+What a pass measures is named "Codex 0.180.0, gpt-6.3-astra, low, the eval's configuration": 0.180.0's own default
+model and that model's own default effort (`codex-rs/models-manager/models.json` at rust-v0.180.0). Its numbers are not
+set beside Claude's and explain no number from the field. The pilot's 13 cases cannot say whether Codex is good or bad at
 this.
 
 **The skills' listing.** From 0.176 Codex lists a skill by its name and its path alone, its description left out
@@ -1214,15 +1215,16 @@ words: in the eval `/tmp` is read only, and `.git` is writable where a stock ses
 **Stock.** `lib/codexProbe.ts` holds two pins, each the hash of the base instructions and of the list of tools. `STOCK`
 is for a pass with a login: what the server gives gpt-6.2-sol through 0.172.0 with a login, re-pinned 2026-12-15 when the
 server changed the base instructions (first measured 2026-12-03; its tools are
-the same as on a stub). `STUB_STOCK` is for a pass on a stub, what Codex gives gpt-6.2-sol on a stub with the eval's
-configuration. A server that gives other instructions stops a pass after its probe, and a person decides;
+the same as on a stub); gpt-6.2-sol was the kit's model before gpt-6.3-astra. `STUB_STOCK` is for a pass on a stub,
+what Codex gives the kit's model on a stub with the eval's configuration. A server that gives other instructions stops
+a pass after its probe, and a person decides;
 that probe's row in `probes.jsonl` has what it gave, which is what a re-pin of `STOCK` takes, as a login's probe with
 no pin runs nothing.
 
-Neither is 0.180.0's yet. `STOCK` keeps 0.172.0's, so a login's first probe of 0.180.0 runs, and where it differs it
-stops the pass (`base instructions` or `tool list`) with its row to re-pin by. `STUB_STOCK` is null: a probe on a stub
-says `stock unknown` and has the hashes in its row, and `codexProbe.real.spec.ts` prints them where its test of
-`STUB_STOCK` fails. Until it is filled in, no pass on a stub is let through.
+Neither is of 0.180.0 and gpt-6.3-astra yet. `STOCK` keeps 0.172.0's, so a login's first probe of them runs, and where
+it differs it stops the pass (`base instructions` or `tool list`) with its row to re-pin by. `STUB_STOCK` is null: a
+probe on a stub says `stock unknown` and has the hashes in its row, and `codexProbe.real.spec.ts` prints them where its
+test of `STUB_STOCK` fails. Until it is filled in, no pass on a stub is let through.
 
 **The scenarios' own words.** The model reads them: `FAKE` in 17 values in 15 scenarios, `fakeRequest` in
 `retry-policy-rollout`, `team: 'eval'` in `silent-vpn-timeout`. `neutral.spec.ts` pins the list.
