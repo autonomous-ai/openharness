@@ -5,7 +5,8 @@ Teams, each in a Harness tab of its own, take this repository's work items from 
 which proposals get built, answers the leaders' product questions and merges every team's pull requests. A **leader** is
 a Claude Code harness, its team tab's leader: it holds the backlog, gives items to builders and stands in for the user.
 Each **builder** is a Claude Code or Codex harness in its own clone of this repository, a worker of the tab: it runs one
-item at a time through phases 0 to 6, in a worktree of its own, then takes the next. A **tester** is a Claude Code or
+item at a time through phases 0 to 6, in a worktree of its own, then takes the next (an item in a batch ends after phase
+4, once it is ready for its batch). A **tester** is a Claude Code or
 Codex harness in its own clone, often on a machine the builders lack: it runs on real software the checks its leader
 gives it and fixes nothing. They talk in signed comments on GitHub; inside a team tab, `harness send` only rings the
 bell. Speed comes from no waiting on unrelated tasks, no per-task review and no local full suite; quality from a
@@ -198,14 +199,28 @@ Every session and subagent follows these. They are linked, not repeated here.
   [recorded flaky test](validation-and-release.md#recorded-flaky-tests), or the failed `process-checks` job after the
   PR body gains the missing receipts: that rerun reads the new body and runs no test again.
 
+## Batch pull requests
+
+A team's finished items go to `main` together: one pull request, one receipt and one CI run for a batch of items,
+usually one batch per release. Every team shares one GitHub account and its runners, and one pull request per item means
+one full CI run per item, and more when `main` moves. The PM's merge batch (pm.md) is another thing: it merges the pull
+requests that are ready, a batch pull request among them. An item in a batch has no pull request of its own: its builder
+pushes it to `review/<issue number>`, where no CI runs, and posts its evidence on its issue. Four kinds go alone, in a
+pull request of their own: a fix for something broken for people now, a fix of CI itself, a change to docs only, and a
+change to a file `make merge-pr` runs or to `.github/workflows/` or `.github/actions/` (merged by hand after its two
+security reviews). A batch saves CI runs, never a check: each item keeps its own issue, reviews, tests and the PM's
+approval, and only the PM merges. The steps are in [phases.md](joining/phases.md#batch-pull-requests).
+
 ## Limits
 
 - Push and open the PR only from phase 4, when the testers start (phase 5 with none), or push a parked item's branch
-  (phases.md); only the PM merges into `main`, in its batch. Release and deploy only when the user asks.
+  (phases.md); an item in a batch is pushed to `review/<issue number>` only and has no PR. Only the PM merges into
+  `main`, in its batch. Release and deploy only when the user asks.
 - **One GitHub account.** The agents may share one GitHub account and so its limits (about 5,000 REST requests an hour,
   30 searches a minute): put a message in one comment rather than many small ones, find work by label lists, never a
   search (Labels are the state), and on a ring (The bell between tabs) read only its linked item.
-- No per-task review. No full suite locally: only the tests of what changed, plus the local gates once per pushed head.
+- No per-task review. No full suite locally: only the tests of what changed, plus the local gates once per pushed head
+  (in a batch, once, at its closed SHA).
 - **A shared machine** (builders of several tabs on one computer) runs every test with `HARNESS_TEST_WORKERS=4` in the
   command's environment, `local-checks.py --run` included: each suite then takes at most 4 workers, and its receipt
   stays the plain command. A command's own `--maxWorkers` or `--workers` still decides. The phone's tests have no
