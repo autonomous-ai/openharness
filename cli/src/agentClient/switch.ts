@@ -116,7 +116,7 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO
   WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
   LAB_REFUSED: ({ name, engine, to, from, back, answer }) => to && `${engine} can't continue this conversation on ${to}. ${answer.back === true
     ? `${name} is still on ${from ?? 'the account it was on'}, same conversation.` : `Go back: ${back}`}`,
-  BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
+  BUSY: ({ name }) => notSwitched(name, "still working. Try when it's done."),
   // The person, never the agent that reads this: a limit's menu can hold a paid choice.
   ASKS: ({ name }) => notSwitched(name, 'it waits on a choice in its terminal. Ask the person to answer it.'),
   WAITED: ({ name }) => notSwitched(name, "its turn didn't end in 30 minutes. Try again."),

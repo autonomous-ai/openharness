@@ -580,6 +580,40 @@ void main() {
     },
   );
 
+  // "Restart the agent" is offered: the page's own restart, and the line goes as Not now's does (#6005).
+  testWidgets(
+    "one that can't tell its account offers Restart, which restarts it",
+    (tester) async {
+      final page = _Page(tester);
+      await page.open({
+        ...choiceState,
+        'show': 'refused',
+        'why': 'home_unknown',
+      });
+      expect(
+        page.shown,
+        "Can't tell which account it's on. Restart the agent. | Restart | Not now",
+      );
+      await page.tap('Restart');
+      expect(page.conn.payloads['agent_restart'], hasLength(1));
+      expect(page.sent.single['action'], 'dismiss');
+      await page.close();
+    },
+  );
+
+  // At no limit, a tap's own switch: Restart cancels it as Not now does.
+  testWidgets('Restart at no limit cancels its switch', (tester) async {
+    final page = _Page(tester);
+    await page.open(
+      {...choiceState, 'show': 'refused', 'why': 'home_unknown'}
+        ..remove('stop'),
+    );
+    await page.tap('Restart');
+    expect(page.conn.payloads['agent_restart'], hasLength(1));
+    expect(page.sent.single['action'], 'cancel');
+    await page.close();
+  });
+
   // Codex refused the conversation there (#5900): on that account it goes back, and back already, it goes nowhere.
   testWidgets('a Codex refusal offers Go back, and none once it is back', (
     tester,

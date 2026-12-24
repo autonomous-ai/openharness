@@ -333,7 +333,7 @@ export function sessionInputDeps(
     ...(lastTurn ? { readLastPrompt: async (session: RegisteredSession) => (await lastTurn(session.sessionId))?.userMessage ?? null } : {}),
     readScreen: deps.readScreen,
     submission: deps.submission,
-    ...(deps.restop ? { restop: deps.restop } : {}),
+    restop: deps.restop,
     getSession: (id) => resolve(id),
     onDelivery: (event) => {
       // One listener's failure is its own: its throw kept a stop from answering every message behind this one (#6058).

@@ -1348,11 +1348,13 @@ stop` where one outlived it. A switch that was not made says why, such as `Send 
 text first`, with `Switch to Work` and `Not now`. Where more background commands run
 than the line had said, it asks again in the first one's words, limit and all. `Work
 already has another copy of this conversation` and `Work keeps its history on another
-disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again; so has
-`Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell).
-`The agent is still working. Try again.` is said only of an agent at work. One that asks something in its terminal waits
-on the person, so trying again alone never helps: `The agent is asking you something. Answer it first.`, with
-`Switch to Work` and `Not now`, also where a switch waited 30 minutes for that answer. `Couldn't switch just now. Try again.`
+disk. Still on Personal.` and `Work is paused` have `Not now` alone, as a switch would be refused again.
+`Can't tell which account it's on. Restart the agent.`, where no account lists the agent's folder (another try won't tell),
+has `Restart`, the pane's own restart, and `Not now`; either closes the line. `The agent is still working. Try when it's
+done.` is said only of an agent at work, and Remove says the same of one it names: `Fix the login is still working. Try
+when it's done.` One that asks something in its terminal waits on the person, so trying again alone never helps: `The
+agent is asking you something. Answer it first.`, with `Switch to Work` and `Not now`, also where a switch waited 30
+minutes for that answer. `Couldn't switch just now. Try again.`
 (something couldn't be read just now, or its history is linked at the next try) keeps `Switch to Work`, as does
 `Couldn't switch. Try again.` for a reason only a newer Harness has: a refused switch never shows nothing. Where Claude
 Code's first turn on the account was refused as that login could not be renewed, the line is the signed-out one,
@@ -1515,8 +1517,8 @@ says why in the dialog, which stays; a folder it couldn't delete (gallery `accou
 Remove takes the account's agents to System default first, each in its own conversation: a stopped one by what was saved of it, a running
 one as a switch picked by name, which ends its background commands as Move all does. Running ones that can't go now keep the account: the
 dialog says so in red under its text, with a count (`Work is in use by 2 agents.`), and
-under it each of them on a row of its own, with why (`Docs is working. Try when it's
-done.`, `Docs is asking you something. Answer it first.`,
+under it each of them on a row of its own, with why (`Docs is still working. Try when
+it's done.`, `Docs is asking you something. Answer it first.`,
 `System default is signed out.`, `Docs has 1 background command running.` for one
 started since Remove asked, or `Docs:` and the switch's own line, with
 when System default's limit resets as the account lines say it) and
