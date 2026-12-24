@@ -1691,17 +1691,24 @@ export class SessionInputController {
   }
 
   /** Whether the words Ctrl-C put back show in the box. Codex may draw its turn ended a moment before them, so a first
-   *  read without them is read again until they show, within the Stop's own bound ([holdEnd], before the held messages
-   *  go on); not once a turn shows, or the person sends another message, or the agent goes. */
+   *  read without them is read again until they show, up to the Stop's own bound ([holdEnd]). That outlasts the Stop:
+   *  its held and new messages go on 250 ms after it ends, so the watch ends once Harness writes into the box (a new
+   *  attempt, or one typing or pasting), as words then may be another's; and once a turn shows, the person sends another
+   *  message, or the agent goes. */
   private async wordsBack(id: string, session: RegisteredSession, state: InputState, after: ScreenReading, sends: number | undefined,
     holdEnd: number): Promise<boolean> {
+    const attempt = state.attempt
+    const moved = () => this.states.get(id) !== state || state.sends !== sends || state.attempt !== attempt || state.writing === true
+      || state.pasting
     for (let screen: ScreenReading | null = after; ;) {
       if (!screen || screen.busy) return false
       if (screen.pane.draft) return true
       if (this.now() + STOP_REDRAW_MS >= holdEnd) return false
       await this.pause(STOP_REDRAW_MS)
-      if (this.states.get(id) !== state || state.sends !== sends) return false
+      if (moved()) return false
       screen = await this.stopRead(session, holdEnd)
+      // Written into while it was read: what it shows may be that.
+      if (moved()) return false
     }
   }
 

@@ -3891,6 +3891,32 @@ describe('optional lamp delivery preserves legacy behavior', () => {
       t.controller.forget('s1')
     })
 
+    // Found in review: the watch outlasts the Stop, whose held and new messages go on 250 ms after it ends. A teammate's
+    // typed while the box is read is not the person's: once Harness writes there, nothing more is read or said.
+    it('says nothing of the box once a teammate\'s message is typed there as it is read, the person\'s words never shown', async () => {
+      let reads = 0
+      const t = reading(() => null, {
+        beforeTeamWrite: async () => null,
+        injectTeam: async (_id, text) => { t.typed.push(text); return true },
+        // A pane read takes a moment, as tmux's does: the teammate's message comes and is typed during the fifth read after
+        // the key, once the Stop's hold let go.
+        capture: async () => {
+          if (!t.keys.includes('C-c')) return screen('message-waiting')
+          if (++reads === 5) {
+            t.controller.submit('s1', 'from a teammate', 'team:1')
+            await new Promise((done) => setTimeout(done, 50))
+          }
+          return t.typed.includes('from a teammate') ? screen('words-in-box-interrupted') : screen('idle')
+        },
+      })
+      t.controller.submit('s1', 'later 1')
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await settle(t.controller.cancel('s1'))).toBe(true)
+      expect(t.typed).toContain('from a teammate')
+      expect(t.onError.mock.calls.filter(([, text]) => text === messageStillWaitsText('codex'))).toHaveLength(0)
+      t.controller.forget('s1')
+    })
+
     afterEach(() => vi.useRealTimers())
     // A pane read as the app reads it now, on the test's clock: [shown] gives the screen for the time since the test began.
     // [shown] is given the keys pressed so far too, as Codex draws its turn ended once its Stop's key goes in.
