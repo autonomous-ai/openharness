@@ -215,6 +215,8 @@ WINDOWS_E2E_DRIVES = {
                                             "cli/src/agentClient/agentAccounts.ts"),
     # A person's message typed into PowerShell, with one Enter; the pty host it goes through is Windows-only code already.
     "cli/e2e/terminalMessageWindows.e2e.ts": ("cli/src/core/input.ts", "cli/src/core/terminals/control.ts"),
+    # A Codex agent's turns, written into a rollout its process holds open: the core's Watcher tells them (#6110).
+    "cli/e2e/codexTurnsWindows.e2e.ts": ("cli/src/watcher/watcher.ts",),
 }
 # windows-e2e: the inbox follower's entry and command, which no spec windows.yml runs tests: check-install.ps1 runs the
 # inbox.mjs they build through harness.exe, the follower's one real run (inbox.ts has its spec in WINDOWS_SPECS).
