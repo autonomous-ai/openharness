@@ -30,6 +30,7 @@ function setup(over: Partial<QuestionDeps> = {}) {
     deviceInput: { setUserAction: vi.fn() },
     waitOver: vi.fn(),
     liveTurn: () => undefined,
+    subagentsRun: () => false,
     ...over,
   }
   return { deps, asking: createQuestions(deps) }
@@ -434,6 +435,17 @@ describe('questions', () => {
     expect(asked(undefined, undefined)).toBeNull()
     expect(asked(row({}), undefined)).toBeUndefined()
     expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }))).toBeUndefined()
+  })
+
+  // Its reader may have started past the call that launched it: a restart, or Claude Code's compaction (#6147).
+  it('is in doubt which asking it is while a subagent runs, whatever its reader says', () => {
+    const live = { engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, asking: '7|c1' }) } as const
+    const run = new Set(['s1'])
+    const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+      liveTurn: () => live, subagentsRun: (sessionId) => run.has(sessionId) })
+    expect(given(asking.questionWatcher).asking('a1')).toBeNull()
+    run.clear()
+    expect(given(asking.questionWatcher).asking('a1')).toBe('7|c1')
   })
 
   it('answers from the hook questions the watcher keeps', () => {
