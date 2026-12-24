@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -342,18 +342,38 @@ void main() {
     const theirLine =
         "Leader01-who-leads-this-tab-and-reviews-every-change-ca61 · Bob's account · Claude Code · studio";
 
-    /// The system's bar: its buttons, Copy among them.
+    /// The system's bar as it is drawn: on iOS its shape, the arrow with it; on Android its buttons, Copy among them.
     Rect bar(WidgetTester tester) {
-      final buttons = find.ancestor(
-        of: find.text('Copy'),
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is CupertinoTextSelectionToolbarButton ||
-              widget is TextSelectionToolbarTextButton,
-        ),
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        return tester.getRect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget.runtimeType.toString() ==
+                '_CupertinoTextSelectionToolbarShape',
+          ),
+        );
+      }
+      return tester.getRect(
+        find
+            .ancestor(
+              of: find.text('Copy'),
+              matching: find.byType(TextSelectionToolbarTextButton),
+            )
+            .first,
       );
-      return tester.getRect(buttons.first);
     }
+
+    /// The line's ground, its words in it.
+    Rect lineGround(WidgetTester tester, String shown) => tester.getRect(
+      find
+          .ancestor(
+            of: find.text(shown),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is DecoratedBox || widget is Material,
+            ),
+          )
+          .first,
+    );
 
     /// [shown]'s line and the bar are in sight: under the status bar, over the keyboard, inside the screen's width; the
     /// line over the bar, near it.
@@ -365,18 +385,17 @@ void main() {
           size.height -
           math.max(view.viewInsets.bottom, view.padding.bottom) /
               view.devicePixelRatio;
-      final drawn = tester.getRect(find.text(shown));
+      final drawn = lineGround(tester, shown);
       final buttons = bar(tester);
       expect(drawn.top, greaterThanOrEqualTo(top), reason: 'line $drawn');
       expect(drawn.left, greaterThanOrEqualTo(0), reason: 'line $drawn');
       expect(drawn.right, lessThanOrEqualTo(size.width), reason: 'line $drawn');
       expect(buttons.top, greaterThanOrEqualTo(top), reason: 'bar $buttons');
       expect(buttons.bottom, lessThanOrEqualTo(bottom), reason: 'bar $buttons');
-      expect(drawn.bottom, lessThanOrEqualTo(buttons.top), reason: 'over it');
-      // Its words' padding of 6 in its ground, and 4 points from the bar.
+      // 4 points over the bar as it is drawn.
       expect(
         buttons.top - drawn.bottom,
-        moreOrLessEquals(6 + 4, epsilon: 1),
+        moreOrLessEquals(4, epsilon: 0.5),
         reason: 'just over it',
       );
     }
@@ -390,6 +409,110 @@ void main() {
 
     RenderParagraph paragraph(WidgetTester tester, String shown) =>
         tester.renderObject<RenderParagraph>(find.text(shown));
+
+    /// [long], a message of 14 lines, open and scrolled under the chat's top, held on a line just under it: no room over
+    /// the words for the line and the bar.
+    Future<({Finder body, double row, double top})> holdUnderTheTop(
+      WidgetTester tester,
+      String long,
+    ) async {
+      final shown = long.substring(head.length + 1);
+      await open(tester, [
+        said(long),
+        for (var i = 0; i < 12; i++) answer('Row $i of the answer.'),
+      ], knows({'m4fbfmpz': long}));
+      final chat = find.byType(Scrollable).first;
+      final more = find.text('Show more');
+      await tester.dragUntilVisible(more, chat, const Offset(0, 300));
+      await frames(tester);
+      await tester.tap(more);
+      await frames(tester);
+      final body = find.text(shown, findRichText: true);
+      final row = tester.getSize(body).height / 14;
+      final top = tester.view.padding.top / tester.view.devicePixelRatio;
+      // Its fourth line just under the status bar, dragged from the chat's right side, off the words: a drag on them
+      // chooses words.
+      await tester.dragFrom(
+        Offset(tester.getRect(chat).right - 20, tester.getRect(chat).center.dy),
+        Offset(0, top + row / 2 - (tester.getRect(body).top + 3.5 * row)),
+        touchSlopY: 0,
+      );
+      await frames(tester);
+      await tester.longPressAt(
+        Offset(tester.getRect(body).left + 16, top + row),
+      );
+      await frames(tester);
+      return (body: body, row: row, top: top);
+    }
+
+    // The PO: on iPhone the bar stands where the person knows it from every other text, and the line reads as part of
+    // it.
+    testWidgets(
+      'on iPhone the bar stands where the system\'s own does over the words, the line\'s foot 4 points over it; under them, the line stands where the bar would and the bar under it',
+      (tester) async {
+        await open(tester, [
+          said('Sort the notes by date.'),
+          answer('Done.'),
+          said(message),
+        ], knows({'m4fbfmpz': message}));
+        await hold(tester, words);
+        final editable = tester.state<EditableTextState>(
+          find.descendant(
+            of: find.widgetWithText(SelectableText, words),
+            matching: find.byType(EditableText),
+          ),
+        );
+        final anchors = editable.contextMenuAnchors;
+        final items = editable.contextMenuButtonItems;
+        final ours = bar(tester);
+        expect(
+          ours.top - lineGround(tester, line).bottom,
+          moreOrLessEquals(4, epsilon: 0.5),
+        );
+        // The system's own bar for the same words, with no line.
+        await tester.pumpWidget(
+          phoneApp(
+            Builder(
+              builder: (context) => AdaptiveTextSelectionToolbar.buttonItems(
+                anchors: anchors,
+                buttonItems: items,
+              ),
+            ),
+          ),
+        );
+        await frames(tester);
+        final system = bar(tester);
+        expect(ours.top, moreOrLessEquals(system.top, epsilon: 0.5));
+        expect(ours.bottom, moreOrLessEquals(system.bottom, epsilon: 0.5));
+        await tester.pumpWidget(const SizedBox());
+
+        final long =
+            '$head\n${List.generate(14, (i) => 'Point ${i + 1}: the list keeps its order.').join('\n')}';
+        await holdUnderTheTop(tester, long);
+        final under = tester
+            .state<EditableTextState>(
+              find.descendant(
+                of: find.widgetWithText(
+                  SelectableText,
+                  long.substring(head.length + 1),
+                ),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .contextMenuAnchors;
+        final ground = lineGround(tester, line);
+        // Where the system's bar would stand under the words: 8 points under them.
+        expect(
+          ground.top,
+          moreOrLessEquals(under.secondaryAnchor!.dy + 8, epsilon: 0.5),
+        );
+        expect(
+          bar(tester).top - ground.bottom,
+          moreOrLessEquals(4, epsilon: 0.5),
+        );
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
 
     testWidgets(
       'a teammate\'s message shows whose it is in one quiet line over the system\'s bar, the head\'s own words; the person\'s own keep their menu',
@@ -464,35 +587,8 @@ void main() {
               )
               ..selectAll(SelectionChangedCause.toolbar)
               ..showToolbar();
-        // At the top: an open message scrolled under the chat's top, held on a line just under it: no room over it.
-        await open(tester, [
-          said(long),
-          for (var i = 0; i < 12; i++) answer('Row $i of the answer.'),
-        ], knows({'m4fbfmpz': long}));
-        final chat = find.byType(Scrollable).first;
-        final more = find.text('Show more');
-        await tester.dragUntilVisible(more, chat, const Offset(0, 300));
-        await frames(tester);
-        await tester.tap(more);
-        await frames(tester);
-        final body = find.text(shown, findRichText: true);
-        final row = tester.getSize(body).height / 14;
-        final top = tester.view.padding.top / tester.view.devicePixelRatio;
-        // Its fourth line just under the status bar.
-        // From the chat's right side, off the words: a drag on them chooses words.
-        await tester.dragFrom(
-          Offset(
-            tester.getRect(chat).right - 20,
-            tester.getRect(chat).center.dy,
-          ),
-          Offset(0, top + row / 2 - (tester.getRect(body).top + 3.5 * row)),
-          touchSlopY: 0,
-        );
-        await frames(tester);
-        await tester.longPressAt(
-          Offset(tester.getRect(body).left + 16, top + row),
-        );
-        await frames(tester);
+        // At the top: no room over the words.
+        final (:body, :row, :top) = await holdUnderTheTop(tester, long);
         inSight(tester, line);
 
         // The keyboard up, the whole message chosen, as Select All does: no room over it, none under it.
