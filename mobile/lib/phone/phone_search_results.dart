@@ -8,6 +8,7 @@ import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/notify/agent_notice.dart' show NoticeKind;
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/external_session.dart';
+import 'package:harness_mobile/widgets/engine_identity.dart';
 import 'package:harness_mobile/widgets/rename_agent_dialog.dart'
     show showDeskTabRenameDialog;
 
@@ -617,11 +618,18 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
     // terminal or app elsewhere, that instead, and no tap.
     if (row.external case final external?) {
       final hit = widget.controller.contentHitFor(row.id);
+      final enabled = openable || _resuming == row.id;
       return FindRow(
+        // The engine's mark says what it is, as an agent's row does; its name is for a screen reader.
+        mark: EngineMark(
+          engine: external.engine,
+          size: FindRow.markSize,
+          enabled: enabled,
+          semanticsLabel: external.engineLabel,
+        ),
         title: row.title,
         detail: row.detail,
         branch: null,
-        tail: external.engineLabel,
         // Beside the state, as a harness row's age is.
         stateTail: fzfAge(row.lastAt, now),
         said: hit == null || hit.snippet.isEmpty || hit.field == 'name'
@@ -635,7 +643,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
         stateColor: external.open ? tty.faint : tty.text,
         terms: terms,
         selected: selected,
-        enabled: openable || _resuming == row.id,
+        enabled: enabled,
         onTap: _resuming != null ? null : () => _tap(row),
       );
     }
@@ -681,7 +689,14 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
                     terms.take(12).toSet().length)
         ? (lead: snippetLead(hit.field), runs: snippetRuns(hit.snippet))
         : null;
+    final enabled = openable || _resuming == row.id;
     return FindRow(
+      // Dimmed with its row: a stopped one's mark too.
+      mark: EngineMark.agent(
+        entry.agent,
+        size: FindRow.markSize,
+        enabled: enabled,
+      ),
       title: row.title,
       strict: true,
       said: said,
@@ -710,7 +725,7 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
           : fzfAge(entry.agent.updatedAt, now),
       terms: terms,
       selected: selected,
-      enabled: openable || _resuming == row.id,
+      enabled: enabled,
       onLongPress: () => _hold(entry),
       // The harness on screen is where Cancel goes: a tap on it is Cancel.
       onTap: _resuming != null
