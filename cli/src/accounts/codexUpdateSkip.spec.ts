@@ -365,4 +365,57 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
     expect(t.pressed()).toEqual([])
     expect(t.lines).toEqual(['[codex-update] read failed · DAEMON_GONE'])
   })
+
+  describe('says when an agent\'s update screen is gone, for a message Harness sends it after a restart', () => {
+    it('once the read after its key shows the screen gone', async () => {
+      const t = setup({ a1: [UPDATE, UPDATE, IDLE] })
+      const gone = t.skip.gone('a1', 60_000)
+      t.start('a1')
+      await t.settled()
+      expect(t.pressed()).toEqual(['a1'])
+      vi.advanceTimersByTime(SKIP_CHECK_MS.taken)
+      await t.settled()
+      expect(await gone).toBe(true)
+    })
+
+    it('once its question closes, or it ends', async () => {
+      const t = setup({ a1: [UPDATE] })
+      const closed = t.skip.gone('a1', 60_000)
+      t.skip.rests('a1')
+      expect(await closed).toBe(true)
+      t.start('a2', { launch: READY })
+      await t.settled()
+      const ended = t.skip.gone('a2', 60_000)
+      t.skip.heard({ kind: 'ended', agentId: 'a2' })
+      expect(await ended).toBe(true)
+    })
+
+    it('null for one its caller ended, which leaves a wait that took its place waiting', async () => {
+      const t = setup({ a1: [UPDATE] })
+      const over = new AbortController()
+      const first = t.skip.gone('a1', 60_000, over.signal)
+      over.abort()
+      expect(await first).toBe(null)
+      const stale = new AbortController()
+      const older = t.skip.gone('a1', 60_000, stale.signal)
+      const newer = t.skip.gone('a1', 60_000)
+      expect(await older).toBe(null)
+      stale.abort()
+      t.skip.rests('a1')
+      expect(await newer).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('null for one another wait took over, false when its time is over first, and nothing is left', async () => {
+      const t = setup({ a1: [UPDATE] })
+      const first = t.skip.gone('a1', 60_000)
+      const second = t.skip.gone('a1', 60_000)
+      expect(await first).toBe(null)
+      vi.advanceTimersByTime(60_000)
+      expect(await second).toBe(false)
+      expect(vi.getTimerCount()).toBe(0)
+      // A close told after its end changes nothing.
+      t.skip.rests('a1')
+    })
+  })
 })

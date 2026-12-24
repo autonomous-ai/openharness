@@ -209,8 +209,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       countStop('all_limited', stop)
     },
   })
+  // A Codex Harness launched that stops on its update screen goes on by Skip (#6109); a switch's message waits for that.
+  const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) } })
   const switcher = createSwitcher({
     store: events.store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir, leaving: folders.isLeaving,
+    screenGone: updateSkip.gone,
     identities: { read: readNow },
     offers: async ({ agentId, engine }, to) => {
       await choices.renewed(engine as AccountEngine)
@@ -302,14 +305,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     rests: (agentId) => { switcher.rests(agentId) },
     caughtUp: () => { void goOn() },
   })
-  // A Codex Harness launched that stops on its update screen goes on by Skip (#6109): its launch's questions on a line of
-  // their own.
+  // Skip's launches' questions, on a line of their own.
   const updateQuestions = createTurnWatch({
     open: local, log: (line) => { console.log(line) },
-    ended: (agentId) => { updateSkip.ended(agentId) }, rests: () => {}, caughtUp: () => { updateSkip.caughtUp() },
+    ended: (agentId) => { updateSkip.ended(agentId) }, rests: updateSkip.rests, caughtUp: () => { updateSkip.caughtUp() },
     asked: (agentId) => { updateSkip.asked(agentId) },
   })
-  const updateSkip = createCodexUpdateSkip({ door, follow: (agentIds) => { updateQuestions.follow(agentIds) }, log: (line) => { console.log(line) } })
   /** The ends of the turns of the agents the automatic setting waits for, on a line of their own. */
   let movesTurns: ReturnType<typeof createTurnWatch> | undefined
   const automatic = createAutomatic({
