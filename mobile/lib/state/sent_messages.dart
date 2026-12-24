@@ -201,6 +201,9 @@ class _Message {
   /// It may be in the agent's own queue: an agent at rest that has not read it never took it.
   bool get queued => place == _Place.waiting && open && row && !held;
 
+  /// It may have been read, and nothing said so: one just `sent` too, before it has a row.
+  bool get mayBeRead => queued || place == _Place.waiting && open && sent;
+
   /// For the agent's program or its shell. Some leave no line that could end them, so none has a row.
   bool get command => text.startsWith('/') || text.startsWith('!');
 
@@ -293,7 +296,7 @@ class _Agent {
   /// Those whose own line may still come.
   Iterable<_Message> get open => messages.where((message) => message.open);
 
-  bool get hasQueued => messages.any((message) => message.queued);
+  bool get mayBeRead => messages.any((message) => message.mayBeRead);
 
   /// The messages of [among] that [line] is: the earliest it can be, or several sent one after another that it has one
   /// under the other, as Codex sends what an Esc gave back.
@@ -731,7 +734,7 @@ class SentMessages extends ChangeNotifier {
     if (agent == null) return;
     if (!replay) {
       _answered(agent, (_) => true);
-      agent.due = agent.hasQueued;
+      agent.due = agent.mayBeRead;
     }
     _lookForLeft(agent);
   }
@@ -740,7 +743,7 @@ class SentMessages extends ChangeNotifier {
   /// row goes as the page comes ([lineRead]). Done once the page may be read; null when nothing waits.
   Future<void>? lookFirst(String machineId, String agentId) {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
-    if (agent == null || !agent.hasQueued) return null;
+    if (agent == null || !agent.mayBeRead) return null;
     if (agent.looking == null) {
       agent.due = true;
       unawaited(_look(agent));
@@ -1094,7 +1097,7 @@ class SentMessages extends ChangeNotifier {
     final (:machineId, :agentId) = agent.key;
     final count = agent.count, at = _now();
     // Nothing of it is in the agent's hands.
-    if (!agent.hasQueued) {
+    if (!agent.mayBeRead) {
       agent.count = null;
       return;
     }
@@ -1169,7 +1172,8 @@ class SentMessages extends ChangeNotifier {
     final (:machineId, :agentId) = agent.key;
     List<_Message> next() => [
       for (final message in agent.messages.followedBy(agent.left))
-        if (message.look == _Look.next || agent.due && message.queued) message,
+        if (message.look == _Look.next || agent.due && message.mayBeRead)
+          message,
     ];
     for (var looked = next(); looked.isNotEmpty; looked = next()) {
       final looking = agent.looking = Completer();
@@ -1244,7 +1248,8 @@ class SentMessages extends ChangeNotifier {
 
   /// What the conversation's [end] says of each message; null when it can't be read. Each line answers one message, or
   /// several it has one under the other: first those that went, which have one for sure, then in the order they were sent.
-  /// Gives those with a row that are read: it goes once the chat has their line, so it is never there twice nor missing.
+  /// Gives those read that have a row, or were to get one: they are done with once the chat has their line, so it is never
+  /// there twice nor missing.
   List<_Message> _compare(_Agent agent, ConversationEnd? end) {
     // As a turn ends, an ask with no date may be the one that began it, in the words of one still to be taken: where only
     // what is found counts, a date has to tell.
@@ -1280,7 +1285,7 @@ class SentMessages extends ChangeNotifier {
     );
     for (final message in [...went, ...agent.left, ...others]) {
       final asked = message.look == _Look.now;
-      if (!asked && !message.queued && (message.given || message.settled)) {
+      if (!asked && !message.mayBeRead && (message.given || message.settled)) {
         continue;
       }
       final left = agent.left.contains(message);
@@ -1303,7 +1308,7 @@ class SentMessages extends ChangeNotifier {
       message.look = _Look.no;
       if (found) {
         agent.last = message;
-        if (message.row) {
+        if (message.row || message.mayBeRead) {
           read.add(message);
         } else {
           _read(agent, message);
