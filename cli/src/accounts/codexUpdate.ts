@@ -160,10 +160,12 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
 
   /** The staged package in the old one's place, the old one aside until the new one answers newer by [path], else back.
    *  `held`: a download holds launches, and nothing moved. */
-  async function swap(installer: Installer, path: string, before: string): Promise<{ how: 'worked' | 'swapped back' | 'held'; after: string | null }> {
+  async function swap(installer: Installer, path: string, before: string): Promise<{ how: 'worked' | 'swapped back' | 'held' | 'changed'; after: string | null }> {
     const release = await deps.hold()
     if (!release) return { how: 'held', after: null }
     try {
+      // The person may have installed one of their own meanwhile: npm may still write it, and it is theirs to keep.
+      if (versionOf(await deps.version(path)) !== before) return { how: 'changed', after: null }
       await deps.move(installer.target, installer.aside)
       try { await deps.move(installer.staged, installer.target) } catch (error) {
         await deps.move(installer.aside, installer.target)
@@ -174,25 +176,40 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
         await deps.remove(installer.aside)
         return { how: 'worked', after }
       }
-      await deps.remove(installer.target)
-      await deps.move(installer.aside, installer.target)
+      await putBack(installer, installer.staged)
       return { how: 'swapped back', after }
     } finally { await release() }
+  }
+
+  /** The package aside back in place of the one there, which is renamed [away] first and deleted after: a whole Codex is
+   *  in place but for the two renames, and a delete that fails or is killed halfway leaves it so. */
+  async function putBack(installer: Installer, away: string): Promise<void> {
+    await deps.move(installer.target, away)
+    await deps.move(installer.aside, installer.target)
+    await deps.remove(away)
   }
 
   /** What a kill left: a package aside goes back where there is none, else goes once the one in place answers. [everyMs]:
    *  at a start, a hold that stands is looked at again until it is gone, an installer's time at most: the killed swap's
    *  own outlives it (codexUpdateHost.ts HOLD_MS), and Codex is not left out of its place until the next start. */
-  async function settle(installer: Installer, path: string, everyMs?: number): Promise<void> {
+  async function settle(installer: Installer, path: string, everyMs?: number): Promise<boolean> {
     const left: string[] = []
+    let settled = true
+    // Cleared first: a package that doesn't answer is renamed into its place, out of the way, before it is deleted.
+    if (await deps.exists(installer.staging)) {
+      await deps.remove(installer.staging)
+      left.push('staging removed')
+    }
     if (await deps.exists(installer.aside)) {
       let release = await deps.hold()
       for (const until = deps.now() + INSTALL_MS; !release && everyMs !== undefined && deps.now() < until;) {
         await new Promise((resolve) => { setTimeout(resolve, everyMs).unref?.() })
         release = await deps.hold()
       }
-      if (!release) left.push('held · left for the next start')
-      else try {
+      if (!release) {
+        left.push('held · left for the next start')
+        settled = false
+      } else try {
         if (!await deps.exists(installer.target)) {
           await deps.move(installer.aside, installer.target)
           left.push('put back')
@@ -200,17 +217,13 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
           await deps.remove(installer.aside)
           left.push('old one removed')
         } else {
-          await deps.remove(installer.target)
-          await deps.move(installer.aside, installer.target)
+          await putBack(installer, installer.staging)
           left.push('put back')
         }
       } finally { await release() }
     }
-    if (await deps.exists(installer.staging)) {
-      await deps.remove(installer.staging)
-      left.push('staging removed')
-    }
     if (left.length) log(`[codex-update] leftovers · ${left.join(' · ')}`)
+    return settled
   }
 
   async function update(): Promise<void> {
@@ -228,18 +241,24 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
       await keep(failed(entry))
       return
     }
-    await settle(installer, path)
+    // What a kill left is settled first; a hold that stands leaves it, and this update, for later.
+    if (!await settle(installer, path)) return
     const at = deps.now()
     try {
       const how = await deps.run(installer.command, installer.args('latest'), installer.env, INSTALL_MS, async (pid, pidStart) => {
         await keep((now) => [...now, { ...entry, state: 'running', at, pid, pidStart }])
       })
-      // The staged program answers first: one that doesn't, or no newer, never takes the old one's place.
-      const staged = versionOf(await deps.version(installer.stagedProgram))
+      // Only an installer that ended well, and whose program answers newer: one ended at its time or failing may have
+      // left a program that answers beside files it never wrote, and never takes the old one's place.
+      const staged = how === 'done' ? versionOf(await deps.version(installer.stagedProgram)) : null
       const swapped = staged !== null && newer(staged, version) ? await swap(installer, path, version) : null
       const worked = swapped?.how === 'worked'
       log(`[codex-update] update · ${installer.kind} · ${version} → ${staged ?? 'none'} · ${worked ? 'worked' : `failed · ${swapped?.how ?? how}`}`)
       await keep(worked ? without(entry) : failed(entry))
+    } catch (error) {
+      // Not left running: every later Skip would wait on it until the next start.
+      await keep(failed(entry))
+      throw error
     } finally {
       if (await deps.exists(installer.staging)) await deps.remove(installer.staging)
     }
@@ -260,8 +279,11 @@ export function createCodexUpdate(deps: UpdateDeps): CodexUpdate {
           // Past its time: the timer that would have ended it went with the process that started it.
           const late = await runs()
           if (late) await deps.end(entry.pid!)
-          // Its staging folder is cleared below: the next Skip tries again.
           log(`[codex-update] update · resumed · ${entry.version} · stopped · ${late ? 'timeout' : 'restarted'}`)
+          // Settled by the record's own program: killed between the renames, the bin link leads nowhere and the PATH finds
+          // none, or another Codex. Kept until settled, for the next start; then the next Skip tries again.
+          const installer = installerOf(entry.real, deps.platform)
+          if (installer && !await settle(installer, entry.path, everyMs)) continue
           await keep(without(entry))
         }
         const program = await deps.program()

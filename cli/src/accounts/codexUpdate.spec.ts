@@ -109,10 +109,43 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
     expect([...t.dirs]).toEqual([[TARGET, 'codex-cli 0.175.0']])
   })
 
+  it('never swaps in what an installer that failed or ended at its time left, though its program answers', async () => {
+    for (const how of ['failed', 'timeout'] as const) {
+      const t = setup({ run: async (_c, _a, _e, _ms, started) => {
+        await started(4321, 'Wed Dec 24 09:00:00 2026')
+        t.dirs.set(STAGED, 'codex-cli 0.180.0')
+        return how
+      } })
+      await t.update.skipped()
+      expect(t.lines).toEqual([`[codex-update] update · npm · 0.175.0 → none · failed · ${how}`])
+      expect([t.steps.filter((step) => step.startsWith('move')), [...t.dirs], t.entries()]).toEqual([[], [[TARGET, 'codex-cli 0.175.0']], [FAILED]])
+    }
+  })
+
+  it('moves nothing when the person installed another Codex while ours ran', async () => {
+    const t = setup({ run: async (_c, _a, _e, _ms, started) => {
+      await started(4321, 'Wed Dec 24 09:00:00 2026')
+      t.dirs.set(STAGED, 'codex-cli 0.180.0')
+      t.dirs.set(TARGET, 'codex-cli 0.178.0')
+      return 'done'
+    } })
+    await t.update.skipped()
+    expect(t.lines).toEqual(['[codex-update] update · npm · 0.175.0 → 0.180.0 · failed · changed'])
+    expect([t.steps.filter((step) => step.startsWith('move')), t.dirs.get(TARGET), t.dirs.has(STAGING)]).toEqual([[], 'codex-cli 0.178.0', false])
+  })
+
+  it('records a swap that threw as failed, not as still running: the next Skip is not held up by it', async () => {
+    const t = setup({ hold: async () => { throw Object.assign(new Error('spawn'), { code: 'EAGAIN' }) } })
+    await t.update.skipped()
+    expect(t.lines).toEqual(['[codex-update] update · not run · EAGAIN'])
+    expect([[...t.dirs], t.entries()]).toEqual([[[TARGET, 'codex-cli 0.175.0']], [FAILED]])
+  })
+
   it('swaps the old one back when the new one doesn\'t answer by the program\'s own path', async () => {
     const t = setup({ answers: () => null })
     await t.update.skipped()
-    expect(t.steps).toEqual(['hold', `move ${TARGET} ${ASIDE}`, `move ${STAGED} ${TARGET}`, `remove ${TARGET}`, `move ${ASIDE} ${TARGET}`, 'release'])
+    expect(t.steps).toEqual(['hold', `move ${TARGET} ${ASIDE}`, `move ${STAGED} ${TARGET}`, `move ${TARGET} ${STAGED}`,
+      `move ${ASIDE} ${TARGET}`, `remove ${STAGED}`, 'release'])
     expect(t.lines).toEqual(['[codex-update] update · npm · 0.175.0 → 0.180.0 · failed · swapped back'])
     expect([[...t.dirs], t.entries()]).toEqual([[[TARGET, 'codex-cli 0.175.0']], [FAILED]])
   })
@@ -211,7 +244,7 @@ describe('Codex is updated behind Skip, once for each program and version (#6109
       t.dirs.set(ASIDE, 'codex-cli 0.175.0')
       t.dirs.set(STAGING, null)
       await t.update.resumed(1)
-      expect([[...t.dirs], t.lines]).toEqual([[[TARGET, 'codex-cli 0.175.0']], ['[codex-update] leftovers · put back · staging removed']])
+      expect([[...t.dirs], t.lines]).toEqual([[[TARGET, 'codex-cli 0.175.0']], ['[codex-update] leftovers · staging removed · put back']])
     })
 
     it('leaves the set-aside package while a download holds launches past an installer\'s time, and says so', async () => {
