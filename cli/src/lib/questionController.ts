@@ -1230,10 +1230,14 @@ export class QuestionWatcher {
         const generation = questionCaptureGeneration(session)
         const capture = await this.deps.capture(target, CAPTURE_LINES)
         if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) return
-        const view = (await this.deps.readPane(session!, capture ?? '')).question
+        const read = await this.deps.readPane(session!, capture ?? ''), view = read.question
         if (pending.cancelled || generation !== questionCaptureGeneration(this.deps.getSession(sessionId))) return
-        // Cut by its pane (#6154), it may be the turn before's still, and is known for it once read whole.
-        if (view?.kind === 'question' && view.partial && before !== undefined) { this.preTurn.set(sessionId, before); return }
+        // Cut by its pane (#6154), or under a draft (#6173), it may be the turn before's still, and is known for it once read
+        // whole.
+        if (before !== undefined && ((view?.kind === 'question' && view.partial) || read.dialog === 'draft')) {
+          this.preTurn.set(sessionId, before)
+          return
+        }
         if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) return
         const drawn = fingerprintOf(view)
         // Only if nothing has been announced for this turn yet: the capture takes

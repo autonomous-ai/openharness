@@ -163,6 +163,8 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     const policy = submission.policy(session.engine)
     // The record as it is typed under, for the looks after the Enter: a row changes in place, another process in the pane included.
     const asked = policy?.keyAfterEnter ? structuredClone(session) : null
+    // The pane as it was before the paste: its box, read against this message, says whether it was empty (#6173).
+    const typedOver = capture
     const settled = async (): Promise<string | null> => {
       if (pasteComesAsKeys(session.engine)) {
         const landed = await pasteOnScreen(async () => {
@@ -185,11 +187,11 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
         if (before === 'popup_open') return null
         if (!before) return null
         // A dialog opened over the box as it was typed, which says keys go into the box (#6173): the box holding this message
-        // alone, its Enter goes in as before, as with it drawn as its label or capped over a box that was empty before the
-        // paste; with anything else there it is a person's draft.
+        // alone, its Enter goes in as before, as with it drawn as its label or capped over a box its engine's code read empty
+        // before the paste (a draft it caps reads as none on the screen); with anything else there it is a person's draft.
         if (before === 'draft_open' && capture !== null) {
           const box = (await submission.read(read, capture, text))?.box
-          if (box === 'own' || (box === 'maybe' && !screen.pane.draft)) return null
+          if (box === 'own' || (box === 'maybe' && typedOver !== null && (await submission.read(session, typedOver, text))?.box === 'empty')) return null
         }
         // In another conversation since, the agent's screen is never read as typed again: [left] looks at it next (#5757).
         const over = now?.agentId === read.agentId && now.sessionId !== read.sessionId
