@@ -1679,6 +1679,8 @@ for (const event of [
     const rows = jsonl('v1', 'results.jsonl')
     expect(rows).toHaveLength(2)
     for (const row of rows) expect(row).toMatchObject({ status: 'ok', grade: { one_step: 0, loaded: 1 } })
+    // A regrade reads the name the run went by from its row.
+    for (const row of rows) expect(row.skill_name).toBe('harness-ring')
   })
 
   it('counts a notice rung again as no new ring: rings is the cards the dial showed', () => {
@@ -1690,6 +1692,8 @@ ${agent('claude-opus-5-5')}`)
     expect(out.status, out.stderr).toBe(0)
     // The agent's notice is the one it rang first, word for word: shown again, no second card.
     expect(jsonl('baseline', 'results.jsonl')).toMatchObject([{ prompt_id: 'api-key-missing.claude.clean', rings: 1, grade: { rang: 1 } }])
+    // A row of the skill named dial is as every past one: it names no skill.
+    expect(jsonl('baseline', 'results.jsonl')[0]).not.toHaveProperty('skill_name')
   })
 
   it('writes each trace as turns led by the staged skill, and no row or trace holds the run root or $HOME', () => {
