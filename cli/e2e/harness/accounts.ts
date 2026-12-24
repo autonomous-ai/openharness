@@ -271,7 +271,7 @@ export class AccountAgent {
 
   /** One the person starts by hand on that account, in a terminal of Harness: the variable typed before the engine's name.
    *  With [again], it goes on there with that one's conversation, which stays open in its own pane. */
-  static async typed(on: AccountsDaemon, a: TestAccount, again?: AccountAgent): Promise<AccountAgent> {
+  static async typed(on: AccountsDaemon, a: TestAccount, again?: AccountAgent, turn = true): Promise<AccountAgent> {
     const { d, client } = on, from = d.log().length
     const cwd = again?.cwd ?? join(d.projectsDir, `typed-${++made}`)
     if (!again) mkdirSync(cwd)
@@ -292,7 +292,7 @@ export class AccountAgent {
     ].join(' '))
     await d.tmux.run('send-keys', '-t', tmuxPane, 'Enter')
     await agent.bound(from)
-    await agent.turn('before the limit')
+    if (turn) await agent.turn('before the limit')
     return agent
   }
 

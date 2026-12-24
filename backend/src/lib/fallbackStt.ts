@@ -23,8 +23,7 @@ const FALLBACK_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
 /**
  * The clip's deadline grows with it (#5574): 5 s plus 400 ms a second of audio, so a 60 s clip gets 29 s. On 12-24
  * clips under 20 s took 0.8-2.8 s, and ones near 5 minutes 6.1 and 7.6 s, so a slow call still has room. A clip past
- * its deadline falls through to Deepgram, or fails when Deepgram was asked first, so the base stays short rather than
- * lengthening every failing wait.
+ * its deadline fails, so the base stays short rather than lengthening every failing wait.
  */
 const FALLBACK_DEADLINE_MS = 5_000
 const FALLBACK_DEADLINE_MS_PER_SECOND = 400

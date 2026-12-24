@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { sid } from '../src/lib/log.js'
 import { AccountAgent, AccountsDaemon, fileOf, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
 import type { Frame } from './harness/client.js'
@@ -601,6 +601,24 @@ describe('claude: an agent goes on under another account', () => {
     await runsOn(agent, b, before)
     // One file under both (#5844).
     expect(['before the limit', GO_ON].map((text) => [agent.said(a, text), agent.said(b, text)])).toEqual([[1, 1], [1, 1]])
+  })
+
+  it('a Codex resumed by hand and refused at its first prompt, whose hooks are heard after: the choice is from its own account', async () => {
+    const { a, b, agent: first } = await pair('codex'), { d } = on!
+    const agent = await AccountAgent.typed(on!, a, first, false), before = await agent.row(), { mark } = agent, from = d.log().length
+    const held = join(d.root, 'late-limit.release')
+    onTestFinished(() => { rmSync(held, { force: true }) })
+    agent.send('!latelimit five_hour')
+    await until('the refusal, read by the daemon', () => d.log().slice(from).includes('aborted by codex error'), 60_000, 20)
+    // How late they are, as measured on a busy Mac: the stop is read 300 ms after it is written (accounts/watch.ts).
+    await new Promise((resolve) => { setTimeout(resolve, 1_500) })
+    expect(agent.shown(mark).filter(Boolean)).toEqual([])
+    writeFileSync(held, '')
+    const { stop, ...choice } = await agent.shows('choice', mark)
+    expect(choice).toMatchObject({ from: a.id, to: b.id })
+    expect((await on!.client.request('agent_delete', { agentId: first.id }, 60_000)).error).toBeUndefined()
+    expect(await agent.switched(stop)).toBeUndefined()
+    await runsOn(agent, b, before, fileOf(first.transcript(a)))
   })
 
   // The menu's forms the fake draws (fakeEngine.mjs `!limit`): 2.1.351's, and 2.1.357's for an account out of usage credits, with

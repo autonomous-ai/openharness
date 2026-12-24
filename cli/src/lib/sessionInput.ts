@@ -1593,6 +1593,9 @@ export class SessionInputController {
         }
         return terminalActionNotStarted('nothing goes on')
       }
+      // Whose words the key may put back, taken before it: Codex's own hook tells its turn ended once the key is in, often
+      // before the first read after it, and that end forgets what was typed ([onTurnEnded]).
+      const personsAhead = tells && this.personsAhead(state)
       // Nothing waits between the last read and the key: what it read is what the key meets.
       const result = await this.deps.sendKey(session.agentId, key)
       if (!keyWentIn(result)) return result
@@ -1600,9 +1603,13 @@ export class SessionInputController {
       // Ctrl-C put the waiting message back in the box: the person's, which no command is typed behind.
       if (key === stop.key) await this.leftRunning(id, session, stop, before, after, holdEnd)
       // The person's own among them, typed since the turn began, its Enter in and no turn of it recorded, is theirs: they are
-      // told it waits there (#6057). One a tool call took may have left a teammate's alone there: not known whose, nothing is
-      // said here, and the person's next message is told what holds it.
-      else if (tells && after.pane.draft && this.personsAhead(state)) this.deps.onError(id, messageStillWaitsText(session.engine))
+      // told it waits there (#6057), once its words show ([wordsBack]), as the Stop's result is not held for them. One a tool
+      // call took may have left a teammate's alone there: not known whose, nothing is said here, and the person's next
+      // message is told what holds it.
+      else if (personsAhead) {
+        void this.wordsBack(id, session, state, after, sends, holdEnd)
+          .then((back) => { if (back) this.deps.onError(id, messageStillWaitsText(session.engine)) })
+      }
       return result
     })()
     state.stopping = pressing
@@ -1683,6 +1690,28 @@ export class SessionInputController {
       if (screen && !stopGoesOn(stop, screen)) return screen
       if (!screen || this.now() >= deadline) throw new StopUnsure(this.now() < released ? stop.notStoppedText : undefined, this.now() >= released, true)
       await this.pause(STOP_REDRAW_MS)
+    }
+  }
+
+  /** Whether the words Ctrl-C put back show in the box. Codex may draw its turn ended a moment before them, so a first
+   *  read without them is read again until they show, up to the Stop's own bound ([holdEnd]). That outlasts the Stop:
+   *  its held and new messages go on 250 ms after it ends, so the watch ends once Harness writes into the box (a new
+   *  attempt, or one typing or pasting), as words then may be another's; and once a turn shows, the person sends another
+   *  message, or the agent goes. */
+  private async wordsBack(id: string, session: RegisteredSession, state: InputState, after: ScreenReading, sends: number | undefined,
+    holdEnd: number): Promise<boolean> {
+    const attempt = state.attempt
+    const moved = () => this.states.get(id) !== state || state.sends !== sends || state.attempt !== attempt || state.writing === true
+      || state.pasting
+    for (let screen: ScreenReading | null = after; ;) {
+      if (!screen || screen.busy) return false
+      if (screen.pane.draft) return true
+      if (this.now() + STOP_REDRAW_MS >= holdEnd) return false
+      await this.pause(STOP_REDRAW_MS)
+      if (moved()) return false
+      screen = await this.stopRead(session, holdEnd)
+      // Written into while it was read: what it shows may be that.
+      if (moved()) return false
     }
   }
 
