@@ -221,7 +221,21 @@ describe('the core under pressure', () => {
     // TCP door is checked with a few posts in robustness.e2e.ts.
     const post = (i: number) => d.hookOverSocket('/api/hook/session-start',
       { engine: i % 2 ? 'claude' : 'codex', sessionId: `storm-${i}`, tmuxPane: `%${1000 + i}`, cwd: '/nowhere', callerPid: 1 })
-    const storm = Promise.all(Array.from({ length: 300 }, (_, i) => post(i)))
+    // At most IN_FLIGHT posts at once, a new one as each ends. The socket's accept queue on macOS is 128
+    // (kern.ipc.somaxconn): more connects at once than that are refused by the kernel before the daemon sees them, and a
+    // real hook doesn't retry a refused connect. Real bursts are a few hooks per turn per agent, far below that. The test
+    // proves the daemon answers every hook of a long burst, not the kernel's queue.
+    const IN_FLIGHT = 64
+    const HOOKS = 300
+    const statusOf: number[] = []
+    let next = 0
+    const worker = async () => {
+      while (next < HOOKS) {
+        const i = next++
+        statusOf[i] = await post(i)
+      }
+    }
+    const storm = Promise.all(Array.from({ length: IN_FLIGHT }, worker)).then(() => statusOf)
     const startedAt = Date.now()
     expect(Array.isArray((await client.request('agents_list', {}, 15_000)).agents)).toBe(true)
     expect(Date.now() - startedAt).toBeLessThan(15_000)
