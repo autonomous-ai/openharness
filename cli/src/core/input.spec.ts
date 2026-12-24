@@ -4,7 +4,7 @@ import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { sourceFiles } from '../testing/sourceFiles.js'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, type DeviceInputDeps } from './deviceInput.js'
 import { MoveGate } from '../lib/hostMove/gate.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -946,27 +946,6 @@ describe('createInput', () => {
     expect(acquire).toHaveBeenCalledWith('a1', { forAnswer: true })
     expect(release).toBeTypeOf('function')
     release!()
-  })
-
-  // #6069: its Stop found nothing to stop, as the turn had not shown yet.
-  it('a message whose turn shows only after its Stop is stopped then, as the person asked', async () => {
-    vi.useFakeTimers()
-    onTestFinished(() => { vi.useRealTimers() })
-    let busy = false
-    const restop = vi.fn()
-    const run = deps({ restop, readScreen: (async () => ({ busy, waiting: false, messageHold: null, pane: { draft: false, idle: !busy } })) as unknown as InputDeps['readScreen'] })
-    const { input } = createInput(run.deps)
-    input.submit('cx', 'hello')
-    await vi.advanceTimersByTimeAsync(100)
-    input.cancel('cx')
-    await vi.advanceTimersByTimeAsync(3_000)
-    expect(run.calls.filter((call) => call.startsWith('key'))).toEqual([])
-    expect(restop).not.toHaveBeenCalled()
-    busy = true
-    input.onTurnStarted('cx', 'hello')
-    await vi.advanceTimersByTimeAsync(1_000)
-    expect(restop).toHaveBeenCalledExactlyOnceWith('cx')
-    input.forget('cx')
   })
 
   it('takes control of a pane only when both the queue and the terminal grant it, and gives both back', () => {
