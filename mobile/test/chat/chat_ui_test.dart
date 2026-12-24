@@ -84,7 +84,8 @@ class _Sending {
   /// A message can't even be handed to the computer's line.
   bool sendThrows = false;
   late final AppNotifier app = edgeApp(agents: [edgeAgent('a')], conn: conn)
-    ..stateOf('m')!.messageOutcomeAvailable = true;
+    ..stateOf('m')!.messageOutcomeAvailable = true
+    ..syncClock = tester.binding.clock.now;
 
   final _box = find.descendant(
     of: find.byType(ChatComposer),
@@ -169,6 +170,10 @@ class _Sending {
     });
     await frames(tester);
   }
+
+  /// The computer says [engine] runs in `a`'s pane now.
+  Future<void> runs(String engine) =>
+      event('agent_synced', {'agent': agentJson('a', engine: engine)});
 
   Future<void> line(ConnectionStatus status) async {
     app.connectionStatusForTest('m', status);
@@ -684,6 +689,7 @@ void main() {
         expect(sending.boxText, 'one');
 
         sending.sendThrows = false;
+        await tester.pump(const Duration(milliseconds: 600));
         await tester.tap(find.byTooltip('Send'));
         await frames(tester);
         expect(sending.messages.single['content'], 'one');
@@ -826,6 +832,50 @@ void main() {
         await sending.close();
       },
     );
+
+    // What waits before it goes is still meant for the agent: its pane is a terminal once that ends, which would run it
+    // (#6067).
+    for (final (what, send) in <(String, _Step)>[
+      ('a message', (sending) => sending.send('fix it')),
+      (
+        'a take',
+        (sending) async => unawaited(sending.session.voiceDeliver!('fix it')),
+      ),
+    ]) {
+      testWidgets('$what whose agent ends as the terminal comes back', (
+        tester,
+      ) async {
+        final sending = _Sending(tester);
+        await sending.open();
+        sending.session.status = TerminalSessionStatus.takenOver;
+        await send(sending);
+        await sending.runs('terminal');
+        await goLive(sending.session);
+        sending.session.status = TerminalSessionStatus.controlling;
+        await frames(tester);
+        expect(sending.messages.single['content'], 'fix it');
+        expect(sending.messages.single['engine'], 'claude');
+        await sending.close();
+      });
+    }
+
+    testWidgets('the rest of a spoken answer whose agent ends before it goes', (
+      tester,
+    ) async {
+      final sending = _Sending(tester);
+      await sending.open();
+      await sending.showsChat(false);
+      sending.session.terminal.write(permissionDialog);
+      await frames(tester);
+      unawaited(sending.session.voiceDeliver!('No, use dist instead'));
+      await tester.pump();
+      sending.session.terminal.write('\x1b[2J\x1b[H');
+      await sending.runs('terminal');
+      await tester.pump(const Duration(seconds: 1));
+      expect(sending.messages.single['content'], 'use dist instead');
+      expect(sending.messages.single['engine'], 'claude');
+      await sending.close();
+    });
 
     testWidgets('what came back and answers the open question goes with it', (
       tester,

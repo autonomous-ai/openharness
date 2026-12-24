@@ -1200,6 +1200,7 @@ describe('a Stop while a message is on its way into the pane', () => {
           ctrlC()
           return ok
         },
+        terminalShell: async () => 'unknown',
         pinTerminalControl: () => () => {},
       },
       deliveries: { settled: (event) => { t.mailbox.observe(event); at('it is over', event.reason === 'typed_mid_turn') }, canWrite: (id) => t.mailbox.canWrite(id) },

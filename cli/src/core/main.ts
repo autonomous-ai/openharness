@@ -166,7 +166,7 @@ import { createUpdateHandoff, handOverOnceReleased, probeStagedMaster, type Tear
 import { needsUpdaterBeside, startUpdaterBeside } from './updaterBeside.js'
 import { createHeartbeats } from './turns/heartbeats.js'
 import { createEventFunnel } from './turns/funnel.js'
-import { createAgyBackstop } from './turns/agyBackstop.js'
+import { createWaitBackstop } from './turns/waitBackstop.js'
 import { createIngest } from './transcripts/ingest.js'
 import { createTurnHooks, type TurnHooks } from './turns/turnHooks.js'
 import { createAttach } from './transcripts/attach.js'
@@ -1266,6 +1266,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.browserProvider = { open: browser.open, callback: browser.callback }
   // The script every pane's BROWSER names asks this daemon first; rewritten as it starts (the CLI may have moved).
   writeBrowserShim(daemonCommand())
+  // What the person types into a terminal ends the late Stop of its agent's input (lib/sessionInput.ts), made further down.
+  let personTyped: ((agentId: string) => void) | undefined
   const terminalStreams = new TerminalStreamManager({
     terminals,
     resolveAgent: (agentId) => registry.resolve(agentId),
@@ -1293,6 +1295,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       // What the person typed restarts the agent's quiet period: one in use is not moved to another host.
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
+      if (typed) personTyped?.(agentId)
       const grid = registry.resolve(agentId)?.grid
       if (grid) ports.models?.prewarm(grid)
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
@@ -1353,6 +1356,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   })
   // What the engines' hooks say of each session's turn (core/turns/turnHooks.ts), built further down.
   let turnHooksRef: TurnHooks | undefined
+  // The wait watch, made below: a Stop that said the engine still waits is work going on (core/turns/waitBackstop.ts).
+  let waitBackstopRef: { waits: (sessionId: string) => boolean } | undefined
   // Each session's engine state, in one table (core/transcripts/normalizers.ts).
   const normalizers = createSessionNormalizers(otherStreams, { held: id => turnHooksRef?.held(id) ?? false,
     closed: id => turnHooksRef?.closed(id), forget: id => turnHooksRef?.forget(id) })
@@ -1377,7 +1382,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     drain: (sessionId) => watcher.pollSession(sessionId),
     nativeActivity: (session) => nativeControls.activity(session),
     withheld: (sessionId) => turnHooksRef?.withheld(sessionId) ?? false,
-    atWork: (sessionId) => turnHooksRef?.atWork(sessionId) ?? false,
+    atWork: (sessionId) => (turnHooksRef?.atWork(sessionId) ?? false) || (waitBackstopRef?.waits(sessionId) ?? false),
     // Declared further down: read when a claim starts, never now.
     claimed: (sessionId) => turnBeats.watchClaim(sessionId),
   })
@@ -1487,8 +1492,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     bySession: (sessionId) => registry.bySession(sessionId),
     storeOf,
   })
-  // Everything the core writes into a pane, and the device's pane lock (core/input.ts).
+  // Everything the core writes into a pane, and the device's pane lock (core/input.ts). Its late Stop goes as the person's
+  // (core/turns/cancel.ts), made further down.
+  let cancelLate: ((id: string) => Promise<boolean>) | undefined
   const inputs = createInput({
+    restop: (sessionId) => { void cancelLate?.(sessionId) },
     shortTurns,
     readScreen: screens.read,
     submission: submissions,
@@ -1533,6 +1541,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     engineStarting: (engine) => isolatedScreen(engine) ? serviceLinksRef?.whenStarting(READER_SERVICES[engine as ReaderEngine]) ?? null : null,
   })
   const input = inputs.input
+  personTyped = (agentId) => input.personTyped(agentId)
   // A window that connects while a message waits for its engine reads it off the agent's frame, pushed or listed. A message is
   // sent by an agent's id, or by its session's.
   waitingForRef = (s) => input.waitingFor(s.agentId) ?? input.waitingFor(s.sessionId)
@@ -1541,16 +1550,19 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.startingProvider = startingRef
   const deviceInput = inputs.deviceInput
 
-  // agy's turn closed from its pane when its final Stop never comes (core/turns/agyBackstop.ts).
-  const agyBackstop = createAgyBackstop({
+  // A turn whose engine said it still waits, closed from its pane when its final Stop never comes (core/turns/waitBackstop.ts).
+  const waitBackstop = createWaitBackstop({
     streams: otherStreams,
     bySession: (sessionId) => registry.bySession(sessionId),
     captureTerminal,
     drain: (sessionId) => watcher.pollSession(sessionId),
     emit: (sessionId, events) => emitSessionEvents(sessionId, events),
+    // Made further down; read only once a wait is asked about.
+    asks: (sessionId) => asking.openQuestions.has(sessionId),
   })
-  const clearAgyIdleWatch = agyBackstop.clearAgyIdleWatch
-  const armAgyIdleWatch = agyBackstop.armAgyIdleWatch
+  waitBackstopRef = waitBackstop
+  const clearWaitWatch = waitBackstop.clearWaitWatch
+  const armWaitWatch = waitBackstop.armWaitWatch
 
   const acquireTerminalControl = inputs.acquireTerminalControl
   // Questions an agent asks the person: shown on the dial and the window, answered from anywhere
@@ -2050,7 +2062,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     prompts: turnPrompts,
     neverFoldedHistory,
     replayedFirstTurn,
-    clearAgyIdleWatch,
+    clearWaitWatch,
     cursorDiscovery,
     runtimeProfiles,
     watcher,
@@ -2315,8 +2327,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     emit: (sessionId, events, opts) => emitSessionEvents(sessionId, events, opts),
     drain: (sessionId) => watcher.pollSession(sessionId),
     announceTurnAborted,
-    armAgyIdleWatch,
-    clearAgyIdleWatch,
+    armWaitWatch,
+    clearWaitWatch,
     mirror,
     turnActivity,
     tell: turnBeats.tell,
@@ -2893,6 +2905,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     turnStartedAt,
     tell: turnBeats.tell,
   })
+  cancelLate = cancelAgent
   backend.onCancel = id => { void cancelAgent(id) }
   backend.cancelProvider = createCancelRequest((id) => { void cancelAgent(id) })
 

@@ -177,6 +177,26 @@ function sgrMutedForeground(params: readonly string[]): boolean | null {
   return null
 }
 
+/** Whether the visible character at [at] of [row], counted as stripVTControlCharacters counts, is drawn muted: dim, or in
+ *  a grey foreground ([sgrMutedForeground]), as agents draw their own status and hints and never an answer's words. */
+export function mutedAt(row: string, at: number): boolean {
+  let dim = false, grey = false, seen = 0
+  for (const [whole, params] of row.matchAll(/\u001b\[([0-9;:]*)m|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-?]*[ -/]*[@-~]|[\s\S]/g)) {
+    if (params !== undefined) {
+      const codes = params.split(/[;:]/), fg = sgrMutedForeground(codes)
+      for (const code of sgrAttributes(codes)) {
+        if (code === '' || code === '0' || code === '22') dim = false
+        else if (code === '2') dim = true
+      }
+      if (fg !== null) grey = fg
+    } else if (!whole.startsWith('\u001b')) {
+      if (seen === at) return dim || grey
+      seen++
+    }
+  }
+  return false
+}
+
 /**
  * Is EVERY visible character here written in a muted colour — i.e. is this a hint rather than a draft?
  *

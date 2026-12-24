@@ -167,7 +167,9 @@ class TerminalSession extends ChangeNotifier {
   final String machineId;
   final String agentId;
   String agentName;
-  final String? engineId;
+
+  /// Follows the daemon's re-labels — see [setEngineId].
+  String? engineId;
 
   /// What the view's scroll mirror knows of this agent's rows — kept by the app
   /// for the agent, not the session, so it outlives every keyframe and every
@@ -642,6 +644,13 @@ class TerminalSession extends ChangeNotifier {
   /// (`sendScrollCommand`/`terminal_scroll`) instead of the raw `mouseInput` path every other
   /// engine already uses correctly.
   bool get scrollViaTmuxCopyMode => engineId == 'grok';
+
+  /// The daemon re-labelled this pane's engine: one started in a terminal, or ended there. The stream stays open.
+  void setEngineId(String? engine) {
+    if (engine == engineId) return;
+    engineId = engine;
+    notifyListeners();
+  }
 
   void renameAgent(String name) {
     final cleanName = name.trim();
@@ -1745,7 +1754,7 @@ class TerminalSession extends ChangeNotifier {
   /// Where a finished voice take goes instead of [sendComposerText], while the page has a reason
   /// to route it — an agent's question dialog is open, and a paste-and-Return would answer it
   /// blind. Set and cleared by the page; null the rest of the time.
-  Future<bool> Function(String text)? voiceDeliver;
+  Future<bool> Function(String text, {String? engine})? voiceDeliver;
 
   /// While this pane is the onboarding's first session, its mic's takes pretend: no microphone, no
   /// permission prompt, each heard as what this says when it ends — the task in the prompt
@@ -1767,8 +1776,11 @@ class TerminalSession extends ChangeNotifier {
   /// Put in the agent's own prompt since the last line went: the next message goes with it.
   Attached? _attached;
 
-  Future<bool> sendComposerText(String text) async {
+  /// [engine]: what [text] was meant for, from a caller that waited before this: the pane's may have ended meanwhile, and
+  /// a terminal runs what it is sent. Empty where that isn't known; a terminal refuses a message that names none.
+  Future<bool> sendComposerText(String text, {String? engine}) async {
     if (!acceptsInput) return false;
+    final named = engine ?? engineId;
     final content = text.trimRight();
     if (content.trim().isEmpty) return false;
     // Taken now: what lands while this is on its way out goes with the next one.
@@ -1785,6 +1797,7 @@ class TerminalSession extends ChangeNotifier {
       left = await send('message', {
         'content': content,
         'agentId': agentId,
+        if (named != null && named.isNotEmpty) 'engine': named,
         'mode': 'auto',
         if (sent?.answers(machineId) ?? false) 'messageId': messageId,
       });
@@ -1808,11 +1821,12 @@ class TerminalSession extends ChangeNotifier {
         !const ['claude', 'codex', 'opencode'].contains(engineId)) {
       return false;
     }
+    final engine = engineId;
     clearPrompt();
     await _flushInput();
     await _inputSendTail;
     if (!acceptsInput) return false;
-    return sendComposerText(text);
+    return sendComposerText(text, engine: engine);
   }
 
   /// A clipboard paste made directly into this pane, delivered as one atomic unit instead of going

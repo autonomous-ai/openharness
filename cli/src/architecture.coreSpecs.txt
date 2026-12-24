@@ -231,7 +231,6 @@ core/transcripts/relaunch.spec.ts
 core/transcripts/stores.spec.ts
 core/transcripts/turnReplacement.spec.ts
 core/turns/activity.spec.ts
-core/turns/agyBackstop.spec.ts
 core/turns/cancel.spec.ts
 core/turns/funnel.spec.ts
 core/turns/heartbeats.spec.ts
@@ -239,6 +238,7 @@ core/turns/recaps.spec.ts
 core/turns/shortTurnGuard.spec.ts
 core/turns/summaries.spec.ts
 core/turns/turnHooks.spec.ts
+core/turns/waitBackstop.spec.ts
 core/updateHandoff.spec.ts
 core/updaterBeside.spec.ts
 core/usageLink.spec.ts
@@ -289,6 +289,7 @@ dsh/viewer.spec.ts
 dsh/wire.spec.ts
 e2e/gridSwitchDriver.spec.ts
 e2e/harnessLocal.spec.ts
+engines/agy/contract.spec.ts
 engines/agy/messages.spec.ts
 engines/agy/pane.spec.ts
 engines/agy/submission.spec.ts

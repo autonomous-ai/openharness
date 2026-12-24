@@ -499,9 +499,9 @@ describe('what is in the box when Harness stops', () => {
     expect(t.errors).toEqual([NOT_CONFIRMED])
   })
 
-  it.each([['codex', true], ['terminal', false]] as const)('sent into a running turn, and said so: nothing more, and not kept (%s)', async (engine, turnOpen) => {
-    const t = setup(engine), app = appMessage()
-    t.controller.setTurnOpen('a1', turnOpen)
+  it('sent into a running turn, and said so: nothing more, and not kept', async () => {
+    const t = setup(), app = appMessage()
+    t.controller.setTurnOpen('a1', true)
     t.controller.submit('a1', 'go on', undefined, app.receipt)
     await pass(0)
     expect(app.told).toEqual([['sent']])

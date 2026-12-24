@@ -19,9 +19,9 @@ const screens = {
   codex: (...rows: string[]) => ['• Done.', '', rule, `\u001b[1m›\u001b[22m ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, '  gpt-5.2 default · ~/work'].join('\n'),
   agy: (...rows: string[]) => ['  Done.', '', rule, `> ${rows[0] ?? ''}`, ...rows.slice(1).map((row) => `  ${row}`), rule, ...rows[0] ? [] : ['? for shortcuts      Gemini 4 Neon · high']].join('\n'),
 }
-/** What Codex draws over its box in a turn: its working line, and what it holds for the turn's next step
+/** What Codex draws over its box in a turn: its working line, its seconds and `to interrupt)` dim, and what it holds for the turn's next step
  *  (engines/codex/__fixtures__/stop-message-waiting-*): its Stop reads both (#6069). */
-const codexAtWork = (waiting: string[]) => ['• Working (2s • esc to interrupt) · 1 background terminal running · /ps to view…', '', ...waiting.length
+const codexAtWork = (waiting: string[]) => ['• Working \u001b[2m(2s • \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m · 1 background terminal running · /ps to view…', '', ...waiting.length
   ? ['• Messages to be submitted after next tool call (press esc to interrupt and send', '  immediately)', ...waiting.map((text) => `  ↳ ${text.replaceAll('\n', '\n    ')}`), ''] : [], ''].join('\n')
 const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'].join('\n')
 
@@ -1383,14 +1383,16 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       await r.send('review 3f2a9c1')
       await r.stop()
       await r.send('go on', 'app')
-      expect(r.said).toEqual([messageHoldText(engine, 'permission_open')])
+      // The turn went on under the dialog: the Stop says so first (#6069).
+      const notStopped = engine === 'codex' ? [inlineSubmission.policy('codex')!.stop!.notStoppedText] : []
+      expect(r.said).toEqual([...notStopped, messageHoldText(engine, 'permission_open')])
       await pass(60_000)
       expect(r.t).toMatchObject({ box: '', sent: [], queue: ['review 3f2a9c1'], keys: ['C-c'] })
       Object.assign(r.t, { dialog: null, working: false, queue: [], box: 'review 3f2a9c1' })
       await r.send('go on', 'app')
       await pass(5_000)
       expect(r.t).toMatchObject({ sent: ['review 3f2a9c1'], queue: ['go on'] })
-      expect(r.said).toHaveLength(1)
+      expect(r.said).toHaveLength(notStopped.length + 1)
       r.done()
     })
 
@@ -1940,7 +1942,8 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       return r
     }
 
-    it('queued when the Stop came, it was said to be sent as it was typed: nothing more is said, and it is never sent by Harness', async () => {
+    // Codex's Ctrl-C put it back in the box, the message awaiting its turn: the person is told it waits there.
+    it('queued when the Stop came, it was said to be sent as it was typed: said to wait in the box at most, and it is never sent by Harness', async () => {
       const r = atWork(engine), first = await r.ask('from the app')
       await r.stop()
       await pass(30 * 60_000)
@@ -1952,7 +1955,7 @@ describe('a teammate\'s words a Stop leaves in the box', () => {
       const next = await r.ask('what is wrong with this row?')
       expect(r.t.sent).toEqual(['from the appwhat is wrong with this row?'])
       expect(next.told()).toEqual([[engine === 'agy' ? 'sent' : 'unknown']])
-      expect(r.said).toEqual([])
+      expect(r.said).toEqual(engine === 'codex' ? [messageStillWaitsText('codex')] : [])
       r.done()
     })
 
