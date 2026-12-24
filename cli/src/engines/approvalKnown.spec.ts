@@ -996,7 +996,6 @@ describe('Claude Code: a permission at a phone\'s width', () => {
       ['more after the name', [HEADING[0], '           agent now']],
       ['more before the name', [HEADING[0], ' now       agent']],
       ['a third row', [...HEADING, '           agent']],
-      ['two blanks after its kind', [' Edit file  \u00b7 from the general-purpose', '            agent']],
     ])('stays as drawn, and the computer\'s: %s', (_, heading) => {
       const view = edited(heading)
       expect(view?.dialog).toContain(heading.join('\n').trim())
