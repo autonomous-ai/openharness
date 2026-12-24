@@ -48,6 +48,7 @@ class FileSnapshotStore implements SnapshotStore {
   final Directory directory;
 
   File get file => File('${directory.path}/$name.json');
+  File get _temporary => File('${file.path}.tmp');
 
   @override
   Future<String?> read() async {
@@ -64,9 +65,8 @@ class FileSnapshotStore implements SnapshotStore {
   Future<void> write(String contents) async {
     try {
       await directory.create(recursive: true);
-      final temporary = File('${file.path}.tmp');
-      await temporary.writeAsString(contents, flush: true);
-      await temporary.rename(file.path);
+      await _temporary.writeAsString(contents, flush: true);
+      await _temporary.rename(file.path);
     } on Object catch (error) {
       // The next launch goes without it, which must not turn good work into a
       // failure. Not the error's own text: it names the person's folder.
@@ -76,11 +76,14 @@ class FileSnapshotStore implements SnapshotStore {
 
   @override
   Future<void> clear() async {
-    try {
-      if (await file.exists()) await file.delete();
-    } on FileSystemException {
-      // Whatever it held is off the screen either way, and the next write
-      // replaces the file.
+    // A crash mid-write leaves the other one.
+    for (final one in [_temporary, file]) {
+      try {
+        if (await one.exists()) await one.delete();
+      } on FileSystemException {
+        // Whatever it held is off the screen either way, and the next write
+        // replaces the file.
+      }
     }
   }
 }
