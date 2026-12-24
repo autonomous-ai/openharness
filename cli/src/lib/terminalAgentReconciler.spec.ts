@@ -2130,4 +2130,18 @@ describe('the server a pass saw an agent\'s pane on', () => {
     await run.pass()
     expect(known()).toBe('10:1')
   })
+
+  it('of a pane this daemon does not list, not while the look at the agent\'s own process fails, which ends no pass', async () => {
+    let fails = true
+    const run = setup(probe([target('10:1', false)]), vi.fn<TerminalBackend['validate']>(async (_runtime, expected) => {
+      if (fails && expected.processIdentity) throw new Error('tmux did not answer')
+      return { state: 'alive' }
+    }))
+    await expect(run.pass()).resolves.toBeUndefined()
+    // None on record: a window on this pane is refused.
+    expect(known()).toBeUndefined()
+    fails = false
+    await run.pass()
+    expect(known()).toBe('10:1')
+  })
 })

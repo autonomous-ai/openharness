@@ -300,7 +300,7 @@ export class TerminalAgentReconciler {
     this.nudge()
   }
 
-  private opened: () => void = () => {}
+  private opened!: () => void
   private readonly opening = new Promise<void>((resolve) => { this.opened = resolve })
   /** A pass, and its end, for a window that needs what it sees: before `start()`, the opening pass, which [trigger] does
    *  not wait for. */
