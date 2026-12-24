@@ -1674,6 +1674,65 @@ describe('a cut question nobody can tell whole (#6154)', () => {
     expect(after.onDialog).not.toHaveBeenCalled()
   })
 
+  // Builder07's review: that the cut card was told is held on the watch with its id, not in what a join or one blank read
+  // clears. A device that joins is told it again on its id; its words, read whole after, keep it.
+  it('a device that joins while it is cut is told it again on its id, and its words keep it', async () => {
+    const { w, onQuestion, onDialog } = watching([CUT, CUT, CUT, WHOLE])
+    await tick(w); await tick(w)
+    const id = onDialog.mock.calls[0][1]
+    w.reset()
+    await tick(w)
+    expect(told(onDialog)).toEqual([[id, 'cut'], [id, 'cut']])
+    await tick(w)
+    expect(onQuestion).toHaveBeenCalledExactlyOnceWith('s1', id, ASKED, { permission: false, dialog: REGION })
+  })
+
+  it('one blank read between, then its words: on its id still', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([CUT, CUT, null, WHOLE])
+    for (let i = 0; i < 4; i++) await tick(w)
+    expect(onQuestion.mock.calls[0][1]).toBe(onDialog.mock.calls[0][1])
+    expect(onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  // Question 1 told whole, answered at the computer, then question 2 of the same ask cut, with no read between: the rows
+  // in view decide it. Rows that can't be question 1's by number and words are another question; rows that could be its
+  // own are a scroll of it, which never rings.
+  const SECOND: QuestionView = { ...CUT, rows: [option('2', 'medium'), option('3', 'large'), option('4', 'Type something.')] }
+  it('question 2 cut after question 1 told whole: question 1 is closed and the cut one told', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([WHOLE, SECOND, SECOND])
+    for (let i = 0; i < 3; i++) await tick(w)
+    const first = onQuestion.mock.calls[0][1]
+    expect(onQuestionGone).toHaveBeenCalledExactlyOnceWith('s1', first)
+    expect(told(onDialog)).toEqual([[expect.not.stringMatching(first), 'cut']])
+    // A device that joins is told the cut one, not question 1.
+    w.reset(); await tick(w)
+    expect(onDialog).toHaveBeenCalledTimes(2)
+    expect(onQuestion).toHaveBeenCalledOnce()
+  })
+
+  // Told cut, its rows are only those it showed: a scroll shows others of its own. Another number's other words are another
+  // question; more rows of its own are not.
+  it('question 1 told cut, question 2 cut: question 2 told in its place; question 1 scrolled: nothing', async () => {
+    const OTHER: QuestionView = { ...CUT, rows: [option('3', 'large'), option('4', 'huge'), option('5', 'Type something.')] }
+    const next = watching([CUT, CUT, OTHER, OTHER])
+    for (let i = 0; i < 4; i++) await tick(next.w)
+    const [[, first], [, second]] = next.onDialog.mock.calls
+    expect(second).not.toBe(first)
+    expect(next.onQuestionGone).toHaveBeenCalledExactlyOnceWith('s1', first)
+    const scrolled = watching([CUT, CUT, { ...CUT, rows: [option('2', 'eu-west-1'), ...CUT.rows] }, CUT])
+    for (let i = 0; i < 4; i++) await tick(scrolled.w)
+    expect(scrolled.onDialog).toHaveBeenCalledOnce()
+    expect(scrolled.onQuestionGone).not.toHaveBeenCalled()
+  })
+
+  it('question 1 scrolled so its top is cut: its own rows, so nothing rings', async () => {
+    const { w, onQuestion, onDialog, onQuestionGone } = watching([WHOLE, CUT, CUT, CUT])
+    for (let i = 0; i < 4; i++) await tick(w)
+    expect(onQuestion).toHaveBeenCalledOnce()
+    expect(onDialog).not.toHaveBeenCalled()
+    expect(onQuestionGone).not.toHaveBeenCalled()
+  })
+
   it('read whole a moment later, as the pane grows: no notice but the question', async () => {
     const { w, onQuestion, onDialog } = watching([CUT, WHOLE])
     await tick(w); await tick(w); await tick(w)
