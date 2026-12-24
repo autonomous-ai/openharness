@@ -8,10 +8,10 @@ String messagesWaiting(int n) => '$n messages waiting';
 const kMayNotHaveBeenSent =
     'This may not have been sent. Check the agent first.';
 
-/// The computer's words (`messageStillWaitsText`, cli/src/lib/messageHolds.ts), but at a Stop they name no message, so the
-/// app says them itself.
+/// Codex alone puts a message back in its own prompt (`AgentScreen.draft`). The computer's words (`messageStillWaitsText`,
+/// cli/src/lib/messageHolds.ts), but at a Stop they name no message, so the app says them itself.
 const kStillInPrompt =
-    "Your message still waits in the agent's prompt. Press Enter in its terminal to send it, or clear it there.";
+    "Your message still waits in Codex's prompt. Press Enter in its terminal to send it, or clear it there.";
 
 /// What the composer's `+` put in the agent's own prompt before the text was sent.
 enum Attached { picture, file }
