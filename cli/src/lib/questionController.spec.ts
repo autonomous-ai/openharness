@@ -2222,6 +2222,70 @@ describe('a question of Claude Code is one asking (#6153)', () => {
     after.watcher.stopAll()
   })
 
+  // Claude Code 2.1.357's own tabs, a real screen for each step (#6158).
+  const DRINK = { question: 'Tea or coffee?', options: ['Tea', 'Coffee'] }, WITH = { question: 'Milk or lemon?', options: ['Milk', 'Lemon'] }
+  const ASK_FIRST = screen('ask-first-2.1.357-80x24'), ASK_SECOND = screen('ask-second-2.1.357-80x24')
+
+  it('2.1.357: back on the first and on again, the second has its own id back, in a daemon started again too', async () => {
+    const state = { pane: ASK_FIRST, asking: FIRST }
+    const before = daemon(state, [DRINK, WITH])
+    // Its option carries a ✔ once answered, so the first is another dialog then.
+    for (const pane of [ASK_FIRST, ASK_SECOND, screen('ask-first-again-2.1.357-80x24'), ASK_SECOND]) {
+      state.pane = pane
+      await before.polls(2)
+    }
+    before.watcher.stopAll()
+    const [first, second, again] = before.ids()
+    expect(before.ids()).toEqual([first, second, again, second])
+    expect(new Set([first, second, again]).size).toBe(3)
+    const after = daemon(state)
+    await after.polls(2)
+    expect(after.ids()).toEqual([second])
+    expect(await after.answer(first, 'Milk')).toMatchObject(STALE)
+    expect(await after.answer(second, 'Milk')).toMatchObject({ result: { ok: true }, typed: 1 })
+    after.watcher.stopAll()
+  })
+
+  it.each(['ask-second-2.1.357-60x24', 'ask-second-light-2.1.357-80x24', 'ask-three-second-2.1.357-80x24', 'ask-four-first-2.1.357-43x24',
+    'ask-four-third-2.1.357-43x24', 'ask-four-fourth-2.1.357-43x24', 'ask-one-2.1.357-80x24', 'ask-one-2.1.357-43x24',
+  ])('2.1.357: %s keeps its id in a daemon started again', async (name) => {
+    const { told, toldAgain } = await overRestart({ pane: screen(name), asking: FIRST }, [])
+    expect(toldAgain).toBe(told)
+  })
+
+  it('2.1.357: two questions of one call that read alike are two', async () => {
+    const alike = (pane: string) => pane.replaceAll('Milk', 'Tea').replaceAll('Lemon', 'Coffee').replaceAll('lemon', 'coffee')
+    const state = { pane: ASK_FIRST, asking: FIRST }
+    const t = daemon(state)
+    await t.polls(2)
+    // Answered in the terminal between two reads, so no read missed it.
+    state.pane = alike(ASK_SECOND)
+    expect(read(state.pane).question).toBe(read(ASK_FIRST).question)
+    expect(await t.answer(t.ids()[0], 'Tea')).toMatchObject(STALE)
+    await t.polls(2)
+    expect(t.ids()).toHaveLength(2)
+    expect(t.ids()[1]).not.toBe(t.ids()[0])
+    t.watcher.stopAll()
+  })
+
+  it('2.1.357: several answers to one question are one id, its cursor on an option or on Submit, at either width', async () => {
+    const panes = ['80x24', '43x24'].flatMap((size) => [screen(`ask-many-2.1.357-${size}`), screen(`ask-many-on-submit-2.1.357-${size}`)])
+    const state = { pane: panes[0], asking: FIRST }
+    const one = daemon(state)
+    for (const pane of panes) {
+      state.pane = pane
+      await one.polls(2)
+    }
+    one.watcher.stopAll()
+    expect(one.ids()).toHaveLength(1)
+    for (const pane of panes) {
+      const again = daemon({ pane, asking: FIRST })
+      await again.polls(2)
+      again.watcher.stopAll()
+      expect(again.ids()).toEqual(one.ids())
+    }
+  })
+
   it.each([[true], [false]])('two questions of one call that read alike are two, their words told by the hook: %s', async (told) => {
     const about = (which: string) => `This is about the ${which}, and what it should do from now on.`
     const alike = (tab: 1 | 2) => tabbed(tab, 'Which one should it use?', ['Redis', 'Postgres'])

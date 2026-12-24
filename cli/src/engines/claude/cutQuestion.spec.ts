@@ -97,6 +97,30 @@ describe('what names a question of Claude Code', () => {
     expect(viewOf(screen.inspect(pane.replace(footer, 'Enter to select · ↑/↓ to \nnavigate · Esc to cancel')))?.place).toBe(0)
   })
 
+  // 2.1.357 says it in its `Ask` line, at every width: at 43 columns its footer names neither key.
+  it.each([
+    ['ask-one-2.1.357-80x24.txt', 0], ['ask-one-2.1.357-43x24.txt', 0],
+    ['ask-many-2.1.357-80x24.txt', 0], ['ask-many-on-submit-2.1.357-80x24.txt', 0],
+    ['ask-many-2.1.357-43x24.txt', 0], ['ask-many-on-submit-2.1.357-43x24.txt', 0],
+    ['ask-first-2.1.357-80x24.txt', 1], ['ask-second-2.1.357-80x24.txt', 2], ['ask-first-again-2.1.357-80x24.txt', 1],
+    ['ask-second-2.1.357-60x24.txt', 2], ['ask-second-light-2.1.357-80x24.txt', 2], ['ask-three-second-2.1.357-80x24.txt', 2],
+    ['ask-four-first-2.1.357-43x24.txt', 1], ['ask-four-second-2.1.357-43x24.txt', 2],
+    ['ask-four-third-2.1.357-43x24.txt', 3], ['ask-four-fourth-2.1.357-43x24.txt', 4],
+  ])('%s: its place by the line over it', (name, place) => {
+    expect(named(viewOf(own(name)))).toEqual([expect.stringMatching(MARK), place])
+  })
+
+  // In doubt where that line can't be told, whatever the footer names: only an older footer (`Esc`) says it alone.
+  it('says no place for an `Ask` line that is cut off or can\'t be split', () => {
+    const drawn = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
+    const place = (capture: string) => named(viewOf(screen.inspect(capture)))
+    expect(place(drawn('ask-one-2.1.357-80x24.txt').split('\n').slice(2).join('\n'))).toEqual([expect.stringMatching(MARK), null])
+    const unsplit = drawn('ask-second-2.1.357-80x24.txt').replace('Drink', 'Side    dish')
+    expect(place(unsplit)).toEqual([expect.stringMatching(MARK), null])
+    // Nor is an older bar taken that a message over it quotes.
+    expect(place(`←  ☒ Cache \u001b[48;5;153m ☐ Queue \u001b[49m ✔ Submit  →\n${unsplit}`)).toEqual([expect.stringMatching(MARK), null])
+  })
+
   it('names nothing for a menu of its own or a screen it walks', () => {
     for (const name of ['usage-limit-menu-2.1.346-60x20.txt', 'cloud-launch-question-2.1.351-from-source.txt']) {
       const view = viewOf(own(name))
