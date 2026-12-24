@@ -390,6 +390,18 @@ describe('a hook said a dialog is coming', () => {
     expect(onClear).not.toHaveBeenCalled()
     watcher.stopAll()
   })
+  it('told as the turn before\'s dialog leaves, the wait has two reads of its own before the pane is called clear', async () => {
+    const { watcher, readPane, onQuestion, onClear, id } = watching(view)
+    watcher.noteTurnStart(id)
+    await vi.advanceTimersByTimeAsync(0)
+    readPane.mockResolvedValue({ question: null, dialog: null })
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    watcher.awaitDialog(id)
+    await vi.advanceTimersByTimeAsync(POLL_MS * 2); expect(onClear).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(POLL_MS); expect(onClear).toHaveBeenCalledExactlyOnceWith(id)
+    expect(onQuestion).not.toHaveBeenCalled()
+    watcher.stopAll()
+  })
   it.each(['a capture that fails', 'a read that fails', 'a paused poll'] as const)('%s is no read', async (kind) => {
     const { watcher, capture, readPane, onClear, state, id } = watching(null)
     watcher.awaitDialog(id)

@@ -1602,7 +1602,7 @@ export class QuestionWatcher {
 
   /**
    * Close the turn's question, unless a poll has closed or replaced it since. `keepDrawn`: its dialog, if left drawn, is
-   * not announced again in the window, whose end clears that.
+   * not announced again until it leaves (noteGone) or the window ends.
    */
   private closeTurnQuestion(sessionId: string, requestId: string, keepDrawn: boolean): void {
     if (this.lastId.get(sessionId) !== requestId) return
@@ -1941,7 +1941,7 @@ export class QuestionWatcher {
     this.missed(sessionId)
     this.unjoined.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
-    if (!requestId && !this.told.has(sessionId)) return
+    if (!requestId && !this.told.has(sessionId) && !this.preTurn.has(sessionId)) return
     // A join's one read past a launch read's cap (readPastCap) is confirmed by itself: no read follows it, and left at one
     // miss its dialog stayed open until the bind. A capture taken mid-repaint can close it then; the next join's read
     // finds it again, and it rings again under its own id.
@@ -1954,6 +1954,8 @@ export class QuestionWatcher {
       return
     }
     this.misses.delete(sessionId)
+    // The turn before's dialog left: the same words drawn again are asked again (#6172).
+    const left = this.preTurn.delete(sessionId)
     if (requestId) {
       this.lastId.delete(sessionId)
       this.idKey.delete(sessionId)
@@ -1965,6 +1967,8 @@ export class QuestionWatcher {
       this.deps.onQuestionGone?.(sessionId, requestId)
       return
     }
+    // A wait a hook said since that dialog's first miss has two reads of its own.
+    if (left) return
     const asked = this.told.get(sessionId)
     this.told.delete(sessionId)
     // A wait the engine's hook said, with no ask read on its screen: a wording no reader knows, a view scrolled over its
