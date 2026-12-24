@@ -19,6 +19,7 @@ import 'package:harness_mobile/phone/phone_search_controller.dart';
 import 'package:harness_mobile/phone/phone_search_results.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_look.dart';
 import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'account_fixture.dart';
@@ -1252,6 +1253,30 @@ void main() {
       }
     }
     await chatViewStore.setShowsChat('m', 'b', false);
+  });
+
+  testWidgets("over a chat it has the chat's look, over the terminal the "
+      "terminal's", (tester) async {
+    final page = _Page(tester);
+    await page.open(choiceState);
+    await tester.pumpWidget(
+      phoneApp(
+        TerminalLook(
+          child: TerminalPage(
+            notifier: page.app,
+            machineId: 'm',
+            agentId: 'b',
+            voice: edgeVoice().voice,
+          ),
+        ),
+      ),
+    );
+    for (final chat in [true, false]) {
+      await chatViewStore.setShowsChat('m', 'b', chat);
+      await frames(tester);
+      expect(TerminalLook.on(tester.element(find.byKey(_card))), !chat);
+    }
+    await page.close();
   });
 
   testWidgets("the agent's rows say the line, until it was answered", (

@@ -19,8 +19,10 @@ import 'package:harness_mobile/phone/voice_mic_button.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/phone/voice_input_scope.dart';
 import 'package:harness_mobile/phone/welcome/onboarding_copy.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
+import 'package:harness_mobile/terminal/terminal_look.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestFailure;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -771,6 +773,62 @@ void main() {
       await tester.pump();
     }
     expect(around<ChatComposer>(), isNotNull);
+    await phone.close();
+  });
+
+  testWidgets('a Theme switched while a message is typed keeps its words, the '
+      'cursor, the keyboard and the lines being read', (tester) async {
+    final phone = await open(tester);
+    final look = lookStore(themeLight);
+    await tester.pumpWidget(lookApp(look, phone.pager));
+    await frames(tester);
+    await phone.up(900);
+    await phone.write('half a tho');
+    final field = tester.state<EditableTextState>(_box);
+    const caret = TextSelection.collapsed(offset: 4);
+    field.widget.controller.selection = caret;
+    await tester.pump();
+    final was = phone.lines;
+
+    for (final prefs in [themeDark, themeLight]) {
+      look.value = prefs;
+      await frames(tester);
+      expect(tester.state(_box), same(field));
+      expect(phone.typed, 'half a tho');
+      expect(field.widget.controller.selection, caret);
+      expect(phone.holder, _Holder.messageBox);
+      phone.still(was);
+      expect(field.widget.keyboardAppearance, AppTheme.brightness.value);
+      await expectReadable(tester, wordsIn(find.byType(ChatComposer)));
+    }
+
+    // The terminal is dark in the light app, and the chat is as it was after it.
+    await phone.showsChat(false);
+    await frames(tester);
+    final terminal = tester.element(find.byType(TerminalView));
+    expect(TerminalLook.on(terminal), isTrue);
+    expect(Theme.of(terminal).brightness, Brightness.dark);
+    await phone.showsChat(true);
+    await frames(tester);
+    expect(phone.typed, 'half a tho');
+    expect(
+      tester.widget<EditableText>(_box).controller.selection,
+      caret,
+      reason: 'where it was left',
+    );
+    await expectReadable(tester, wordsIn(find.byType(ChatComposer)));
+    await phone.close();
+  });
+
+  testWidgets("in a light app the mic's words over the message box are the "
+      "chat's", (tester) async {
+    final phone = await open(tester);
+    await tester.pumpWidget(lookApp(lookStore(themeLight), phone.pager));
+    await frames(tester);
+    await phone.speak('');
+    final said = find.byKey(const ValueKey('voice-status'));
+    expect(TerminalLook.on(tester.element(said)), isFalse);
+    await expectReadable(tester, said);
     await phone.close();
   });
 
@@ -1889,6 +1947,8 @@ void main() {
       await frames(tester);
       expect(find.byType(ChatComposer), findsNothing);
       expect(glass.holder, _Holder.nobody);
+      final waits = find.byType(CircularProgressIndicator).hitTestable();
+      expect(TerminalLook.on(tester.element(waits)), isFalse);
       await phone.carried(tester);
       await phone.ownerAnswers(tester);
       await frames(tester);
@@ -1945,6 +2005,7 @@ void main() {
 
       final line = tester.getRect(find.byType(ChatFlash));
       expect(find.text('✗ View only'), findsOneWidget);
+      expect(TerminalLook.on(tester.element(find.byType(ChatFlash))), isFalse);
       expect(toEnd, findsOneWidget);
       expect(find.text('Proceed?'), findsOneWidget);
       expect(line.top, tester.getRect(find.byType(ChatTranscriptView)).bottom);
