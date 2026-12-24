@@ -673,8 +673,12 @@ the card on, and a screen reader, which says each answer whole, presses it
 anywhere. Each question opens at its top; one answered elsewhere leaves.
 A card the phone can't be sure is whole says so first, `Not the whole command`
 (`Not the whole question` for a plain one), and has no answers, only `Answer in
-terminal`; a spoken answer presses nothing there. Where the agent asks and the
-phone can't read what, the card says `Needs you`, with the same button.
+terminal`; a spoken answer presses nothing there. An MCP server's words stand
+over its `Accept`. An answer is pressed only while the terminal still asks what
+the card says. Where the agent asks and the phone can't read what, the card says
+`Needs you`, with the same button: a second after the computer says so, or 10
+while the terminal has no screen yet or after a card of the same question went.
+A screen reader hears each of these as it comes, `Not the whole command` first.
 
 **Phone chat's keyboard** (`mobile/lib/phone/terminal_page.dart`, #6101): opens
 only at a tap on the message box, never for a question, a first task, words that
