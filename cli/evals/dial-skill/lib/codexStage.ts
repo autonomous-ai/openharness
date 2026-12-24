@@ -63,7 +63,7 @@ export function stageCodex(s: Scenario, o: Omit<StageOptions, 'engine' | 'dial'>
     if (o.skill) put('hooks.json', hooksText(join(place.bin, 'harness')))
     linkSessions(home)
     const files = homeFiles(home.dir)
-    tellStaged(home, files)
+    tellStaged(home, files, st.skillName)
     const denied = deniedPaths(shape)
     const codex: Pick<CodexStaged, 'place' | 'shape' | 'expected' | 'git' | 'deny'> = {
       place: { ...place, staged: files, skillName: st.skillName },
