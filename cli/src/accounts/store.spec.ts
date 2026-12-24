@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { createHash } from 'node:crypto'
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync,
   unlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,7 +14,7 @@ import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { answeredAt, LOOK_MS } from './answered.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
-import { createAccountStore, readAccountFolder, readAccountKeys, type AccountStore, type NewEvent } from './store.js'
+import { createAccountStore, readAccountFolder, readAccountKeys, readFormerCodexHomes, type AccountStore, type NewEvent } from './store.js'
 import type { AccountEngine, Batch, Cooldown, Heard, SharedAccount, Stop, SwitchRecord, UsageWindow } from './types.js'
 
 /** A folder on a volume that does not answer: a look at it ends when [answer] is called. */
@@ -2038,5 +2038,74 @@ describe("an account's folder, read from the files for its sign-in", () => {
     silent.folder = ''
     silent.answer()
     await vi.waitFor(async () => expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') }))
+  })
+})
+
+describe('the Codex folders the person linked by hand that a start took off the list', () => {
+  const LEFT = 1_789_000_000_000
+  const at = (name: string): string => join(home, name)
+  const left = (path: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: profileId('codex', path), engine: 'codex', home: path, real: path, made: false, key: null, keySince: LEFT, account: W,
+    linked: false, there: true, removed: true, ...over,
+  })
+  const keep = (folders: unknown[], more: Record<string, unknown> = {}): void =>
+    writeFileSync(file(), JSON.stringify({ folders, accounts: [record(W, { engine: 'codex' })], aside: [], heard: [], ...more }), { mode: 0o600 })
+  const read = (): string[] => readFormerCodexHomes(data)
+
+  // As 0.7.85 left the record: it says only that the folder was removed, and its path was on the list still.
+  it('are those of an earlier release, each by its real path, whatever its record says of which folder it was', () => {
+    keep([
+      { id: defaultId('codex'), engine: 'codex', home: null, real: '', made: false, key: X, linked: true, there: true },
+      left(at('a'), { linked: true }), left(at('way'), { real: at('b') }),
+      ...['12:34', null, ''].map((removedFolder, i) => left(at(`c${i}`), { removedFolder })),
+    ])
+    expect(read()).toEqual([at('a'), at('b'), at('c0'), at('c1'), at('c2')])
+  })
+
+  it("are none the person removed, none Harness made, none still an account, none of Claude Code's and not System default", () => {
+    keep([
+      left(at('a'), { removedByPerson: true }), left(at('b'), { made: true }), left(at('c'), { removed: undefined, linked: true }),
+      left(at('d'), { engine: 'claude' }), left(at('e'), { home: null }), left(at('f')),
+    ])
+    expect(read()).toEqual([at('f')])
+  })
+
+  it('one the person removed is one of them once an earlier release has written its record again, without that word', () => {
+    const { removedByPerson: _, ...older } = left(at('a'), { removedFolder: '12:34', removedByPerson: true })
+    keep([older])
+    expect(read()).toEqual([at('a')])
+  })
+
+  it('are only absolute paths of at most 4096 characters with no control character, the first 256', () => {
+    const longest = at('x').padEnd(4096, 'x')
+    keep(['relative/a', at('b\nc'), `${longest}x`, longest].map((real) => left(at('a'), { real })))
+    expect(read()).toEqual([longest])
+    const many = Array.from({ length: 300 }, (_, i) => at(`h${i}`))
+    keep(many.map((path) => left(path)))
+    expect(read()).toEqual(many.slice(0, 256))
+  })
+
+  it('are none of a file that is not there, over 1 MiB, or no JSON, which stays where it is', () => {
+    expect(read()).toEqual([])
+    keep([left(at('a'))], { more: 'x'.repeat(1024 * 1024) })
+    expect(read()).toEqual([])
+    writeFileSync(file(), '{"half', { mode: 0o600 })
+    expect(read()).toEqual([])
+    expect([readFileSync(file(), 'utf8'), existsSync(`${file()}.unreadable`)]).toEqual(['{"half', false])
+  })
+
+  // Windows has no mode bits, and a link to a file needs a privilege there.
+  it.skipIf(process.platform === 'win32')('are none of a file others can write, whose mode stays, nor of a link in its place', () => {
+    keep([left(at('a'))])
+    for (const mode of [0o660, 0o606]) {
+      chmodSync(file(), mode)
+      expect(read()).toEqual([])
+      expect(statSync(file()).mode & 0o777).toBe(mode)
+    }
+    chmodSync(file(), 0o640)
+    expect(read()).toEqual([at('a')])
+    renameSync(file(), at('elsewhere.json'))
+    symlinkSync(at('elsewhere.json'), file())
+    expect(read()).toEqual([])
   })
 })
