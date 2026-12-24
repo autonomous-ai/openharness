@@ -344,6 +344,8 @@ interface InputState {
   lateStop?: { fingerprint: string, until: number }
   /** How many messages the person sent: one sent after a Stop began is their later work. */
   sends?: number
+  /** How often the person typed into the terminal: the box is theirs from then ([lookBack]). */
+  handTyped?: number
   /** Whether the declared Stop pressing now ([stopping]) tells the person when it stops nothing: the app's does, a
    *  device's waits for its answer. */
   stoppingTells?: boolean
@@ -595,7 +597,7 @@ interface BackLook {
   typedIn?: ProcessIdentity | null
   /** A teammate's words typed into the turn and not seen read. */
   team: readonly string[]
-  sends?: number
+  handTyped?: number
 }
 
 /** Whether a delivery is a teammate's message: a program's reply for the person is typed for them, its words theirs. */
@@ -1667,7 +1669,7 @@ export class SessionInputController {
     if (!session || !state.turnOpen || state.cancelling || state.pasting || !this.deps.submission.policy(session.engine)?.abortGivesBack) return undefined
     const person = state.awaitingContent !== null && !fromTeammate(state.deliveryId) ? state.awaitingContent : null
     if (person === null && !state.teamUnread.length) return undefined
-    return { session, person, receipt: state.awaitingReceipt, typedIn: state.awaitingIn, team: [...state.teamUnread], sends: state.sends }
+    return { session, person, receipt: state.awaitingReceipt, typedIn: state.awaitingIn, team: [...state.teamUnread], handTyped: state.handTyped }
   }
 
   /** The look at what a turn put back ([lookBack]) starts once nothing holds the pane, an answer's write first: the pane is held
@@ -1690,20 +1692,20 @@ export class SessionInputController {
    * aborted-message-back-*): read as [wordsBack] reads after a Stop, until the words show, for [BACK_LOOK_MS]. Pressed nothing.
    * The person's, exactly so: they are told it waits there, and it is kept, so the next message sends it first, alone; a
    * teammate's are kept as after a Stop ([LeftInBox.back]). Anything else, or a turn, a Stop or the person's own typing meanwhile:
-   * taken, as before.
+   * taken, as before; a message sent meanwhile waits for the look, which holds the pane. A dialog or a working line still drawn
+   * is read again: the engine may draw the turn's end after saying so.
    */
   private async lookBack(sessionId: string, state: InputState, back: BackLook): Promise<void> {
     const { session } = back, end = this.now() + BACK_LOOK_MS
-    const over = () => this.states.get(sessionId) !== state || this.stopping || state.turnOpen || state.cancelling > 0 || state.sends !== back.sends
+    const over = () => this.states.get(sessionId) !== state || this.stopping || state.turnOpen || state.cancelling > 0
+      || state.handTyped !== back.handTyped
     let kept = false
     try {
       for (;;) {
         const capture = await this.by(end, this.deps.capture?.(session.agentId) ?? Promise.resolve(null))
         const screen = capture === null || over() ? null : await this.by(end, this.deps.readScreen(this.readingSession(session), capture))
         if (over()) return
-        // A turn or something asked again: what the box holds is under it.
-        if (screen && (screen.busy || screen.messageHold)) return
-        if (screen?.pane.draft) {
+        if (screen && !screen.busy && !screen.messageHold && screen.pane.draft) {
           if (back.person === null) {
             const held = await this.deps.left?.holds(session.agentId, back.team)
             if (held?.length && !over()) this.deps.left!.back(session, held)
@@ -1743,7 +1745,7 @@ export class SessionInputController {
     const sessionId = this.controlSession(agentId)?.sessionId
     for (const id of sessionId && sessionId !== agentId ? [agentId, sessionId] : [agentId]) {
       const state = this.states.get(id)
-      if (state) { state.lateStop = undefined; state.sends = (state.sends ?? 0) + 1 }
+      if (state) { state.lateStop = undefined; state.sends = (state.sends ?? 0) + 1; state.handTyped = (state.handTyped ?? 0) + 1 }
     }
   }
 
