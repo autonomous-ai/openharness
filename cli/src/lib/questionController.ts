@@ -133,20 +133,25 @@ function endOf(shown: string, question: string): boolean {
  * make it another question, announced again under a new id, with an answer to the first refused.
  */
 export function joinHookQuestion(view: QuestionView, hooks: readonly HookQuestion[]): QuestionView | null {
-  if (view.permission) return null
+  const matches = hookMatches(view, hooks)
+  return matches.length === 1 ? matches[0] : null
+}
+
+/** Every distinct view [hooks] make of [view] (joinHookQuestion): more than one, and what is drawn is no one's alone. */
+function hookMatches(view: QuestionView, hooks: readonly HookQuestion[]): QuestionView[] {
+  if (view.permission) return []
   const numbers = view.rows.map((row) => row.number)
-  if (new Set(numbers).size !== numbers.length) return null
+  if (new Set(numbers).size !== numbers.length) return []
   const options = view.rows.filter((row) => !TYPE_ROW.test(row.label) && !CHAT_ROW.test(row.label))
   // Claude Code ends every AskUserQuestion dialog with its own `Type something.` row. A cut permission prompt has none,
   // and its `1. Yes` / `2. No` may repeat the labels of a question answered earlier in the turn: joined, `1` would
   // approve a command under that question's words.
   const typeRow = view.typeRow ?? view.rows.find((row) => TYPE_ROW.test(row.label))
-  if (options.length < 2 || !typeRow) return null
-  const matches = hooks.flatMap((hook) => joinOne(view, options, typeRow, hook) ?? [])
+  if (options.length < 2 || !typeRow) return []
   // Two questions of one call that the rows fit alike (two Yes/No questions) but whose words differ: the tab bar that
   // says which one is on screen is cut off, so neither is announced. The same question twice is one.
-  if (!matches.length || matches.some((match) => JSON.stringify(match) !== JSON.stringify(matches[0]))) return null
-  return matches[0]
+  const matches = hooks.flatMap((hook) => joinOne(view, options, typeRow, hook) ?? [])
+  return matches.filter((match, i) => matches.findIndex((other) => JSON.stringify(other) === JSON.stringify(match)) === i)
 }
 
 function joinOne(view: QuestionView, options: QuestionRow[], typeRow: QuestionRow, hook: HookQuestion): QuestionView | null {
@@ -2005,8 +2010,8 @@ export class QuestionWatcher {
     // that is the hook's question takes its words too, so the pane growing or shrinking leaves it the same question.
     const onScreen = view
     const joined = view?.kind === 'question' && (session?.engine ?? 'claude') === 'claude' ? this.joinCut(sessionId, view) : null
-    if (joined) view = joined
-    else if (view?.kind === 'question' && view.partial) {
+    if (joined && joined !== 'many') view = joined
+    else if (view?.kind === 'question' && (view.partial || joined === 'many')) {
       // Scrolled so its top is out of the pane: still open, so the client showing it keeps showing it —
       // but there is no question text to announce, and the rows in view are whichever the scroll left.
       this.breakMisses(sessionId)
@@ -2124,20 +2129,26 @@ export class QuestionWatcher {
   }
 
   /**
-   * A cut Claude Code dialog made whole from this session's hook questions (joinHookQuestion), or null. Null is said
+   * A cut Claude Code dialog made whole from this session's hook questions (joinHookQuestion), `many` where more than
+   * one fits, or null. Null and `many` are said
    * once per cut dialog and reason, in fixed words: a cut dialog nobody is shown is otherwise silent in the log.
    */
-  private joinCut(sessionId: string, view: QuestionView): QuestionView | null {
+  private joinCut(sessionId: string, view: QuestionView): QuestionView | 'many' | null {
     const hooks = this.hooks.get(sessionId)
-    const joined = joinHookQuestion(view, hooks ?? [])
-    if (joined || !view.partial) return joined
-    const why = hooks?.length ? 'no hook question matches' : 'no hook question'
+    const matches = hookMatches(view, hooks ?? [])
+    if (matches.length === 1) return matches[0]
+    // A part more than one of its call's questions fits (the same last line and choices, other words), with no tab
+    // drawn that says which it is, is no one's: told as cut, answered on the computer (#6166). One whose tab is drawn
+    // is told by its own words and that place (#6153). The hook keeps the newest call's questions only, so one of an
+    // earlier call is never weighed against them.
+    if ((matches.length === 0 || typeof view.place === 'number') && !view.partial) return null
+    const why = matches.length > 1 ? 'more than one hook question matches' : hooks?.length ? 'no hook question matches' : 'no hook question'
     const said = `${why}|${fingerprintOf(view)}`
     if (this.unjoined.get(sessionId) !== said) {
       this.unjoined.set(sessionId, said)
       console.log(`[question] ${sid(sessionId)} cut dialog not announced · ${why}`)
     }
-    return null
+    return matches.length > 1 ? 'many' : null
   }
 
   /**
