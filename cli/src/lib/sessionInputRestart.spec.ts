@@ -875,6 +875,22 @@ describe('what is being pasted when Harness stops', () => {
     expect([goes(), receipts]).toEqual([false, [['withheld', messageStillWaitsText('codex')]]])
   })
 
+  // Its words are in the box whoever sent them, and whatever they are told: unmarked, the next daemon types behind them.
+  it.each([
+    ['a person\'s', undefined, false], ['a person\'s, after their Stop', undefined, true],
+    ['a teammate\'s', 'team:1', false], ['a teammate\'s, after a Stop', 'team:1', true],
+    ['the dial\'s, after a Stop', 'dial:1', true],
+  ])('%s, typed and its Enter not pressed within ANSWER_WITHIN_MS: kept as left in the box', async (_whose, id, stop) => {
+    const t = setup('codex', { inject: (_id, _text, _delivery, typing) => { typing!.at('pasting'); typing!.at('pasted'); return never() } }), receipts: unknown[][] = []
+    t.controller.submit('a1', 'go on', id, (...said: unknown[]) => { receipts.push(said) })
+    await pass(0)
+    if (stop) void t.controller.cancel('a1')
+    await pass(100)
+    await late(t)
+    expect(t.leftCalls).toContain('keep a1 go on')
+    if (!id) expect(receipts.map(([outcome]) => outcome)).toEqual([stop ? 'cancelled' : 'withheld'])
+  })
+
   it('a teammate\'s, not begun within ANSWER_WITHIN_MS: told nothing, so its mailbox hands it to the next daemon', async () => {
     const { t, pasted, goes } = notBegun()
     t.controller.submit('a1', 'from a teammate', 'team:1')

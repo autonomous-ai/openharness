@@ -211,7 +211,7 @@ async function order(engine: Engine, seed: number, trace: string[], old = false)
   void inputs.answerWaiting().then(() => { answered = true
     note('answered')
     // The next daemon knows of the box by the row alone.
-    const inBox = [...people].some(([id, text]) => ['in_prompt', 'unknown'].includes(outcomes.get(id)?.at(-1) ?? '') && holds(pane.box, text))
+    const inBox = [...people].some(([id, text]) => ['in_prompt', 'unknown', 'cancelled'].includes(outcomes.get(id)?.at(-1) ?? '') && holds(pane.box, text))
     if (inBox && row && !row.wordsInBox && inlineSubmission.policy(engine)) wrong.push('words in the box, and its row says nothing of them')
   })
   if (chance(0.3)) { await vi.advanceTimersByTimeAsync(upTo(ANSWER_WITHIN_MS)); if (chance(0.5) && !closed) steps.at(-1)![1](); else person() }

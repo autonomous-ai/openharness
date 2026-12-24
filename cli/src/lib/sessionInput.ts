@@ -2019,12 +2019,12 @@ export class SessionInputController {
         const result = ended === undefined ? cutShort(underWay) : ended
         const stopped = !going() || state.attempt?.stopped === true
         if (result === null) this.deps.left?.stop(session.agentId)
+        // Cut short with its words in the box, nobody has kept them yet: whatever its sender is told.
+        else if (ended === undefined && enterWithheldReason(result)) this.deps.left?.keep(session.agentId, content, session)
         if (result !== null && wasTyped(result) && stopped && !team) {
           this.delivery(sessionId, deliveryId, 'unknown', 'cancelled_after_paste')
           receipt?.('cancelled')
         } else if (result !== null && enterWithheldReason(result)) {
-          // Cut short, nobody has kept it yet.
-          if (ended === undefined) this.deps.left?.keep(session.agentId, content, session)
           this.deps.left?.stop(session.agentId)
           if (team) this.delivery(sessionId, deliveryId, 'queued', 'enter_withheld')
           if (!answers) return
