@@ -55,17 +55,23 @@ String paragraphs(String name, int count) => [
     '$name.$i ${'the header keeps its height on a small phone ' * (1 + i % 3)}',
 ].join('\n\n');
 
-QuestionPaneView questionOf(String text, [List<String> answers = yesNo]) =>
-    QuestionPaneView(
-      question: text,
-      rows: [
-        for (final (i, answer) in answers.indexed)
-          QuestionPaneRow(number: '${i + 1}', label: answer, checked: false),
-      ],
-      multi: false,
-      enterSubmits: false,
-      partial: false,
-    );
+QuestionPaneView questionOf(
+  String text, [
+  List<String> answers = yesNo,
+  bool whole = true,
+  bool command = false,
+]) => QuestionPaneView(
+  question: text,
+  rows: [
+    for (final (i, answer) in answers.indexed)
+      QuestionPaneRow(number: '${i + 1}', label: answer, checked: false),
+  ],
+  multi: false,
+  enterSubmits: false,
+  partial: false,
+  whole: whole,
+  command: command,
+);
 
 const yesNo = ['Yes', 'No'];
 

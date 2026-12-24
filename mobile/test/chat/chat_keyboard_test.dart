@@ -38,7 +38,8 @@ import 'chat_fixture.dart';
 /// the test's wide letters, as "Do you want to proceed?" is on a phone: over the keyboard its card has "1. Yes" in full
 /// sight, and "2. No" partly under its fade.
 const _askYesNo =
-    '\x1b[H\x1b[2J Proceed?\r\n'
+    '\x1b[H\x1b[2J─────────────────────────────\r\n'
+    ' Proceed?\r\n'
     '❯ 1. Yes\r\n  2. No\r\n\r\n Esc to cancel · Enter to select';
 const _askSeveral =
     '\x1b[H\x1b[2J ─────────────────────────────\r\n'
@@ -537,7 +538,7 @@ void main() {
         final phone = await open(tester, size: smallestPhone);
         await phone.write('half a tho');
         await phone.asks(
-          '\x1b[H\x1b[2J Which one?\r\n❯ 1. Yes\r\n'
+          '\x1b[H\x1b[2J${'─' * 40}\r\n Which one?\r\n❯ 1. Yes\r\n'
           '${[for (var i = 2; i < 8; i++) '  $i. Answer $i'].join('\r\n')}'
           '\r\n\r\n Esc to cancel · Enter to select',
         );

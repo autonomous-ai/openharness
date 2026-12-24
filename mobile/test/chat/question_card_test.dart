@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/chat/chat_transcript.dart';
 import 'package:harness_mobile/shared/theme/app_theme.dart';
@@ -450,6 +451,65 @@ void main() {
     expect(find.text('1. Yes'), findsNothing);
     await card.tapAnswer('Answer in terminal');
     expect(card.chat.page.inTerminal, 1);
+    await card.chat.close();
+  });
+
+  for (final (command, said) in [
+    (true, 'Not the whole command'),
+    (false, 'Not the whole question'),
+  ]) {
+    testWidgets('"$said" is said first, with no answer, one\'s own or not', (
+      tester,
+    ) async {
+      for (final readOnly in [false, true]) {
+        final card = await _asked(
+          tester,
+          questionOf('rm one\nrm two', yesNo, false, command),
+          readOnly: readOnly,
+        );
+        expect(tester.getRect(find.text(said)).bottom, lessThan(card.top + 1));
+        for (final answer in ['1. Yes', '2. No']) {
+          expect(find.text(answer), findsNothing);
+        }
+        await tester.tap(find.text('Answer in terminal'));
+        expect(card.chat.page.inTerminal, 1);
+        expect(card.chat.page.pressed, isEmpty);
+        await card.chat.close();
+      }
+    });
+  }
+
+  testWidgets('a whole one says nothing of it', (tester) async {
+    final card = await _asked(tester, questionOf('rm one', yesNo, true, true));
+    expect(find.textContaining('Not the whole'), findsNothing);
+    await card.chat.close();
+  });
+
+  testWidgets('a long answer is on its button to its end, and sends its key', (
+    tester,
+  ) async {
+    const long =
+        "Yes, and don't ask again for commands that start with `flutter build ios --release` (p)";
+    final card = await _asked(
+      tester,
+      questionOf('flutter build ios --release', ['Yes', long, 'No']),
+      phone: smallestPhone,
+    );
+    final words = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.text('2. $long'),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(words.didExceedMaxLines, isFalse);
+    expect(words.overflow, TextOverflow.clip);
+    expect(words.size.height, greaterThan(30));
+    expect(
+      tester.getRect(find.text('2. $long')).width,
+      lessThan(smallestPhone.size.width),
+    );
+    await card.tapAnswer('2. $long');
+    expect(card.chat.page.pressed, ['2']);
     await card.chat.close();
   });
 
