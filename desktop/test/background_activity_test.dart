@@ -271,15 +271,16 @@ void main() {
     },
   );
 
-  for (final (word, quiet, set) in <(String, bool, void Function(MachineState))>[
-    ('Failed', false, (machine) => machine.failedTurnAgents.add('a0')),
-    ('Stopped', true, (_) {}),
-    (
-      'Status unavailable',
-      true,
-      (machine) => machine.unknownActivityAgentIds.add('a0'),
-    ),
-  ]) {
+  for (final (word, quiet, set)
+      in <(String, bool, void Function(MachineState))>[
+        ('Failed', false, (machine) => machine.failedTurnAgents.add('a0')),
+        ('Stopped', true, (_) {}),
+        (
+          'Status unavailable',
+          true,
+          (machine) => machine.unknownActivityAgentIds.add('a0'),
+        ),
+      ]) {
     testWidgets('the preview says $word, ${quiet ? 'muted' : 'in red'}', (
       tester,
     ) async {
@@ -452,7 +453,7 @@ void main() {
     tester,
   ) async {
     final shown = <bool>{};
-    for (var width = 100.0; width <= 300; width += 2) {
+    for (var width = 100.0; width <= 700; width += 2) {
       final words = <bool>[];
       for (final age in ['now', '9m', '10m', '59m', '1h']) {
         await tester.pumpWidget(_label(age: age, rowWidth: width));
