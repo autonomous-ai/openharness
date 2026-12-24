@@ -52,7 +52,10 @@ One step, first in both teardowns, while the connections are open. From then on 
 - With nothing waiting the step returns at once: no wait, no write.
 - A message the person's Stop came before (#6050) is told of that Stop, as with no restart, and never of the restart as well.
 - After its answer nothing goes in: a message still being typed after 1 s stops where it is, its Enter unpressed; a Stop whose
-  key isn't in yet presses none, and the person reads "Stop did not reach this agent."
+  key isn't in yet presses none, and the person reads "Stop did not reach this agent." Nor is a command of the engine's own
+  typed: not Codex's `/stop` after a Stop (#6069), whose person is told how to end what still runs.
+- A plain Terminal's messages (#6067) wait outside `sessionInput.ts`, for the pane or for its move: the same step answers them
+  the same way. One being typed is waited for up to 1 s: sent, or in doubt.
 
 ## B. The mark: Harness's words may be in this box
 
@@ -63,6 +66,9 @@ Harness reads: Claude Code, Codex and, since #6050, Antigravity.
 - when a message's Enter is held back, or was never seen taken;
 - at a stop, for a message in the box or sent with its turn not seen yet (A);
 - when a Stop put a teammate's words back in the box (#6050), or may have: its key was on its way as Harness stopped.
+
+A plain Terminal has no mark: its line is the shell's, which Harness doesn't read, and words left there with their Enter held
+back are joined to the next message with or without a restart, as their sender was told when it happened.
 
 **Removed**
 - once the words are seen to have left the box, as `leftInBox.ts` sees it today;

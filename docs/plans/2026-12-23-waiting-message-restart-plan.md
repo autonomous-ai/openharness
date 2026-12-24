@@ -21,6 +21,7 @@ a Claude Code or Codex box are not joined to the next message after a restart.
 
 ## Global Constraints
 
+- Both teardowns call `createInput`'s `answerWaiting()` (`core/input.ts`): the controller's, and the plain Terminals' (#6067).
 - The refusal's words, exactly: `Harness restarted before this message was sent. Send it again.`
 - `in_prompt` and `unknown` use today's words; a message behind a mark hears today's `messageBehindText`.
 - The mark holds a process identity and a time. No text, hash or length, on disk or in a log. No `messageId` in a log.
