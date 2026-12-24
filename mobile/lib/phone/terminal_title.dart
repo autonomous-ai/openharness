@@ -87,8 +87,9 @@ class TerminalTitle extends StatelessWidget {
   /// Four terminal rows: three lines of text and half a row of air above and below.
   static double heightOf(Tty tty) => 4 * tty.row;
 
-  /// The ground of the title and of what is [below] it: the terminal's. Over a chat whose palette
-  /// is not the terminal's it is the chat's own: a scheme chosen for the terminal has another.
+  /// The ground of the title, of what is [below] it and of the account's card: the terminal's. Over
+  /// a chat whose palette is not the terminal's it is the chat's own: a scheme chosen for the
+  /// terminal has another.
   static Color groundOf(BuildContext context, Tty tty) =>
       !TerminalLook.on(context) &&
           AppTheme.palette.value != AppTheme.terminalPalette
