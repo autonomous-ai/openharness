@@ -540,7 +540,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!homeHeard(running.get(agentId) ?? was)) {
       const waiting = homes.get(agentId) ?? new Set()
       homes.set(agentId, waiting)
-      let over = (): void => {}
+      let over!: () => void
       await within(HOME_WAIT_MS, new Promise<void>((resolve) => { waiting.add(over = resolve) }))
       waiting.delete(over)
       if (!waiting.size) homes.delete(agentId)
