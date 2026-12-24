@@ -79,6 +79,18 @@ describe('the commands Claude Code\'s footer says still run', () => {
     expect(screen.inspect(redrawn(SHELL, (rows, at) => { rows[at(BOX)] = '❯ half a thought' })).background).toBe(1)
   })
 
+  // Made from the capture: an answer's row starts with its `●`, or two columns in.
+  it.each([
+    ['says that it waits', redrawn(SHELL, (rows, at) => { rows[at(/^✻ /)] = '● Waiting for 1 background agent to finish' })],
+    ['ends in a list with a spinner\'s words', saying(SHELL, '  * Building the app…')],
+  ])('counts under an answer that %s', (_what, capture) => {
+    expect(screen.inspect(capture)).toMatchObject({ background: 1, busy: false })
+  })
+
+  it.each(['✻ Cooked for 4s', '✻ Sautéed for 1m 9s · done 3:48 AM', '✻ Baked for 1h 0m 2s ·'])('counts once its turn is over: %s', (row) => {
+    expect(screen.inspect(redrawn(SHELL, (rows, at) => { rows[at(/^✻ /)] = row })).background).toBe(1)
+  })
+
   // Made from the capture, with the spinner of Claude Code 2.1.351 (`teammate-network-host-*`): no capture shows a turn at
   // work beside a shell of an earlier one. The blank rows between the conversation and the box at the pane's bottom stay.
   describe('while a turn is at work', () => {
@@ -100,6 +112,13 @@ describe('the commands Claude Code\'s footer says still run', () => {
         redrawn(working(SHELL, SPINNER, ...Array.from({ length: 20 }, (_, n) => `  ◻ step ${n}`)), (rows, at) => { rows[at(BOX)] = '❯ half a thought' }))],
       ['a spinner it doesn\'t know, by its `esc to interrupt`', redrawn(SHELL, (rows, at) => { rows.splice(at(BOX) - 1, 0, '  Compacting · esc to interrupt') })],
       ['a sub-agent still at work', working(SHELL, '✻ Waiting for 1 background agent to finish')],
+      ['a name with a path in it', working(SHELL, '✻ Fixing lib/foo.ts… (12s · ↓ 15 tokens)')],
+      ['its spinner wrapped in a narrow pane', working(SHELL, '✻ Pondering… (12s · ↓ 15', '  tokens)')],
+      ['a quote in the answer over it', working(SHELL, '  > run it again', '', '✻ Pondering… (12s · esc to interrupt)')],
+      ['a sub-agent at work, the row wrapped', working(SHELL, '✻ Waiting for 1 background agent', '  to finish')],
+      ['sub-agents at work, the row going on', working(SHELL, '✻ Waiting for 2 background agents to finish · 12s')],
+      ['a spinner it doesn\'t know, its hint cut', withFooter('  ⏵⏵ auto mode on · 1 shell · esc to inter…')],
+      ['a spinner it doesn\'t know, its hint cut short', withFooter('  ⏵⏵ auto mode on · 1 shell · esc t')],
     ])('says none %s', (_what, capture) => {
       expect(screen.inspect(capture).background).toBeUndefined()
     })
