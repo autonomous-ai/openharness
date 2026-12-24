@@ -31,6 +31,40 @@ import UserNotifications
     ChimeChannel.register(with: engineBridge.pluginRegistry)
     AppBadgeChannel.register(with: engineBridge.pluginRegistry)
     SetupWifiChannel.register(with: engineBridge.pluginRegistry)
+    PhoneOnlyChannel.register(with: engineBridge.pluginRegistry)
+  }
+}
+
+/// `harness/phone_only` — the app's own folder stays on the phone it is on (#6160; Dart:
+/// `lib/core/phone_only_folder.dart`). `keep` makes `Library/Application Support/.harness` if it is not
+/// there yet, marks it as left out of the phone's backups, and answers the folder it marked, which Dart
+/// checks is its own. Asked at each start before anything is written there: a file written anew does
+/// not keep a mark of its own, and the folder's covers what is in it. An error names no path.
+enum PhoneOnlyChannel {
+  static func register(with registry: FlutterPluginRegistry) {
+    guard let messenger = registry.registrar(forPlugin: "HarnessPhoneOnly")?.messenger() else { return }
+    let channel = FlutterMethodChannel(name: "harness/phone_only", binaryMessenger: messenger)
+    channel.setMethodCallHandler { call, result in
+      guard call.method == "keep" else { result(FlutterMethodNotImplemented); return }
+      result(keep())
+    }
+  }
+
+  /// The folder's path once it carries the mark, else the error to answer with.
+  static func keep() -> Any {
+    do {
+      let support = try FileManager.default.url(
+        for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      var folder = support.appendingPathComponent(".harness", isDirectory: true)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try folder.setResourceValues(values)
+      return folder.path
+    } catch let error as NSError {
+      NSLog("[phone_only] not marked: \(error.domain) \(error.code)")
+      return FlutterError(code: "not_marked", message: "\(error.domain) \(error.code)", details: nil)
+    }
   }
 }
 
