@@ -478,6 +478,23 @@ void main() {
         },
       );
 
+      test('a start said again as user_message is one row, read again between '
+          'the two as well', () async {
+        final pages = [
+          _page([]),
+          _page([said('go on')]),
+        ];
+        final chat = ChatConversation(
+          read: (_) async => pages.removeAt(0),
+          saysStartTwice: true,
+        );
+        await chat.open();
+        starts(chat, 'go on');
+        await chat.readAgain();
+        says(chat, 'go on');
+        expect(texts(chat), ['go on']);
+      });
+
       test('a replayed start is still one row', () async {
         final live = await opened();
         starts(live, 'go on');
@@ -518,6 +535,24 @@ void main() {
         ends(chat);
         starts(chat, 'go on');
         expect(texts(chat), ['go on', 'go on']);
+      });
+
+      // Claude Code takes in all it has queued at once.
+      test('the page had two lines before they were told live: two rows, and '
+          'the next in the same words is another', () async {
+        for (final second in ['go on', 'and push']) {
+          final chat = await opened([
+            said('build'),
+            _event('tool_start', {'id': 't', 'tool': 'Bash', 'input': 'make'}),
+            said('go on'),
+            said(second),
+          ]);
+          says(chat, 'go on');
+          says(chat, second);
+          expect(texts(chat), ['build', 'make', 'go on', second]);
+          says(chat, 'go on');
+          expect(texts(chat), ['build', 'make', 'go on', second, 'go on']);
+        }
       });
 
       test('told while the page is read, and not in it, a second in the same '
@@ -776,6 +811,52 @@ void main() {
           expect(chat.hasMore, isTrue);
         },
       );
+
+      test('what comes meanwhile is there at once, and once', () async {
+        Map<String, dynamic> says(String text) =>
+            _event('text_delta', {'content': text});
+        final make = _event('tool_start', {
+          'id': 't',
+          'tool': 'Bash',
+          'input': 'make',
+        });
+        final all = [
+          said('build'),
+          said('go on'),
+          make,
+          says('Built.'),
+          said('go on'),
+        ];
+        // The page as it was when it was read, at any moment of it.
+        for (var had = 1; had <= all.length; had++) {
+          page = () async => _page([said('build')]);
+          final chat = conversations.open('m1', 'a$had', 's1');
+          await Future<void>.delayed(Duration.zero);
+          final reading = Completer<ChatHistoryPage>();
+          page = () => reading.future;
+          final again = conversations.readAgain('m1', 'a$had');
+          await Future<void>.delayed(Duration.zero);
+          for (final event in [
+            ...all.skip(1),
+            _event('tool_end', {'id': 't'}),
+          ]) {
+            chat.ingest(
+              event['type'] as String,
+              event['payload'] as Map<String, dynamic>,
+            );
+          }
+          List<String> texts() => [for (final row in chat.items) row.text];
+          final rows = ['build', 'go on', 'make', 'Built.', 'go on'];
+          expect(texts(), rows);
+          expect(chat.items[2].toolDone, isTrue);
+          reading.complete(_page(all.take(had).toList()));
+          await again;
+          expect(texts(), rows, reason: 'the page had $had');
+          expect(chat.items[2].toolDone, isTrue);
+          chat.ingest('user_message', {'content': 'go on'});
+          expect(texts(), [...rows, 'go on'], reason: 'the page had $had');
+        }
+      });
 
       group('with an older page loaded', () {
         late List<String?> asked;
