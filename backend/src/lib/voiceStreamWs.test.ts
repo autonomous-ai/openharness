@@ -7,11 +7,13 @@
 import http from 'node:http'
 import net from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import Fastify from 'fastify'
 import { WebSocket } from 'ws'
 import { FakeDeepgram, waiter } from './deepgramLive.test-support.js'
 
 const m = vi.hoisted(() => ({
   auth: vi.fn(), snapshot: vi.fn(), reserve: vi.fn(), commit: vi.fn(), release: vi.fn(), record: vi.fn(),
+  transcribe: vi.fn(),
   info: vi.fn(), warn: vi.fn(), error: vi.fn(),
 }))
 vi.mock('./ssoAuth.js', async (original) => ({ ...await original<typeof import('./ssoAuth.js')>(), authenticateAccessToken: m.auth }))
@@ -19,6 +21,7 @@ vi.mock('./voiceQuota.js', async (original) => ({
   ...await original<typeof import('./voiceQuota.js')>(),
   voiceQuotaService: { snapshotForUser: m.snapshot, reserveForUser: m.reserve, commit: m.commit, release: m.release },
 }))
+vi.mock('./deepgramWav.js', async (original) => ({ ...await original<typeof import('./deepgramWav.js')>(), transcribeWavWithDeepgram: m.transcribe }))
 vi.mock('./productUsage.js', () => ({ recordVoiceUsage: m.record }))
 vi.mock('../utils/logger.js', () => ({ logger: { info: m.info, warn: m.warn, error: m.error, debug: vi.fn() } }))
 
@@ -26,13 +29,15 @@ import { createVoiceStreamUpgrade, STREAM_IDLE_MS, type VoiceStreamOptions } fro
 import { SsoAuthError } from './ssoAuth.js'
 import { VoiceQuotaExceededError, type VoiceQuotaSnapshot } from './voiceQuota.js'
 import { voiceIncrements } from './voiceUsage.js'
-import { useSharedRateCounter, voiceRateLimiter } from './rateLimit.js'
+import { useSharedRateCounter } from './rateLimit.js'
+import { wavFile } from './wav.test-support.js'
+import { voiceRoutes, VOICE_STT_PATH } from '../routes/voice.js'
 import { drainAllSockets } from './wsServer.js'
 
 const USER = { sub: 'ken', email: 'ken@example.com', autonomousEnv: 'prod' as const, role: 'user' }
 const RESET_AT = '2026-12-19T00:00:00.000Z'
 const quota = (remainingSeconds: number | null): VoiceQuotaSnapshot => ({
-  machineId: 'user:ken', dayKey: '2026-12-18', limitSeconds: remainingSeconds === null ? 0 : 1800,
+  machineId: 'user:ken', dayKey: '2026-12-18', limitSeconds: remainingSeconds === null ? 0 : 7200,
   usedSeconds: 0, remainingSeconds, resetAt: RESET_AT,
 })
 /** 16 kHz mono 16-bit: 32 bytes a millisecond. */
@@ -135,14 +140,14 @@ const streamLines = () => m.info.mock.calls.filter((c) => c[0] === 'voice-stream
 const allLogged = () => [...m.info.mock.calls, ...m.warn.mock.calls, ...m.error.mock.calls]
 
 beforeEach(async () => {
-  // Date too, pinned mid-minute: the per-minute count must not roll into a new window between two streams of a test.
+  // Date too, pinned: every stream of a test opens within one minute of one day.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
   vi.setSystemTime(new Date('2026-12-18T12:00:30.000Z'))
   vi.resetAllMocks()
   fake = await FakeDeepgram.start()
   deepgramUrl.mockImplementation(() => fake.url)
   m.auth.mockResolvedValue(USER)
-  m.snapshot.mockResolvedValue(quota(1800))
+  m.snapshot.mockResolvedValue(quota(7200))
   fakeQuota()
   m.record.mockResolvedValue(undefined)
 })
@@ -173,24 +178,39 @@ describe('refusals before the upgrade', () => {
     expect(m.auth).toHaveBeenCalledWith('tok', 'stag', { allowHarnessSession: 'computer' })
   })
 
-  it('counts streams with /api/voice/stt\'s clips: 6 posts and 5 streams in a minute make the 11th a 429', async () => {
+  it('serves an 11th stream within a minute, after 6 posts to /api/voice/stt by the same account', async () => {
+    // Redis's part, so a count the posts and the streams shared would be seen across both.
     const counts = new Map<string, number>()
     useSharedRateCounter(async (entries) => entries.map(({ key }) => {
       counts.set(key, (counts.get(key) ?? 0) + 1)
       return counts.get(key)!
     }))
-    // The route's own limiter, made by the same function, standing for its 6 posts.
-    const posts = voiceRateLimiter()
-    for (let i = 0; i < 6; i++) expect(await posts.allows('ken')).toBe(true)
+    m.transcribe.mockResolvedValue('hello')
+    const app = Fastify()
+    app.addHook('onRequest', async (req) => { req.user = USER })
+    await app.register(voiceRoutes)
+    const body = Buffer.concat([
+      Buffer.from('--b\r\nContent-Disposition: form-data; name="file"; filename="voice.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
+      wavFile(),
+      Buffer.from('\r\n--b--\r\n'),
+    ])
+    try {
+      for (let i = 0; i < 6; i++) {
+        const res = await app.inject({ method: 'POST', url: VOICE_STT_PATH, payload: body, headers: { 'content-type': 'multipart/form-data; boundary=b' } })
+        expect(res.statusCode).toBe(200)
+      }
+    } finally {
+      await app.close()
+    }
     const url = await start()
-    for (let i = 0; i < 4; i++) {
+    for (let i = 1; i <= 11; i++) {
       const daemon = new Daemon(url)
-      await daemon.frame('ready')
+      await daemon.until(() => daemon.frames.length > 0 || daemon.refusal !== undefined)
+      expect(daemon.refusal, `stream ${i}`).toBeUndefined()
+      expect(daemon.frames[0].type).toBe('ready')
       daemon.text({ type: 'close' })
       await daemon.ended()
     }
-    expect(await new Daemon(url).refused()).toContain('429')
-    expect([...counts.keys()]).toEqual([expect.stringMatching(/^rl:voice-stt:ken:/)])
   })
 
   it('refuses an account with no voice left today: DAILY_VOICE_LIMIT_REACHED with resetAt, before Deepgram', async () => {
