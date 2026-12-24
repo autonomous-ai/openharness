@@ -321,7 +321,8 @@ export function createLiveSessions(deps: LiveSessionDeps) {
     async hold(id: string, path: string, timeoutMs = HOLD_TIMEOUT_MS, attach?: AttachLook): Promise<TailHold | null> {
       const tail = tails.get(id)
       if (!tail || (tail.path !== path && tail.named !== path && !await tailNamed(id, tail, path, attach))) return null
-      tail.named = path
+      // Only an attach's spelling names the tail (`AttachLook`).
+      if (attach) tail.named = path
       let expired = false, released = false
       let offset = 0
       const hold: TailHold = {
