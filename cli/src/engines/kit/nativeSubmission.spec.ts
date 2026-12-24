@@ -212,6 +212,30 @@ describe('a draft in the box is still one', () => {
     expect(holding(codex.read(typing, 'hello'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
   })
 
+  // Codex 0.174 and 0.175 on Windows draw their box with neither a rule nor a shade, the thread's title in the footer under it:
+  // read on under the box, the title was the message, and the person's words got Enters.
+  it.each([
+    ['async-question-answered-0.174.0-windows-100x30.txt', 'my list:\n\n  1. fix the login bug'],
+    ['async-question-answered-0.175.0-windows-100x30.txt', 'my list:\n\n  1. fix the login bug'],
+    ['async-question-answered-0.175.0-windows-100x30.txt', 'my note\n\n  press enter to confirm'],
+  ])('codex %s: the person\'s words in an unruled, unshaded box, the message only as the thread title shows it, are not the message', (name, words) => {
+    const drawn = fixture('codex', name), typing = drawn.replace('\u001b[2mAsk Codex to do anything', words)
+    expect(typing).not.toBe(drawn)
+    expect(holding(codex.read(typing, 'start'))).toEqual({ draft: false, nativeDraft: 'clear', box: 'other' })
+  })
+
+  // An unruled, unshaded box (0.172.0, 0.175.0 on Windows) with its footer off the capture: its last rows are the draft's, not
+  // the footer under a blank row, and the message's end was cut off it, told sent with no Enter.
+  const windows = fixture('codex', 'async-question-answered-0.175.0-windows-100x30.txt').replace('\u001b[2mAsk Codex to do anything', paragraphs.replaceAll('\n', '\n  '))
+  it.each([
+    ['0.172.0 in paragraphs, scrolled back 1 row', scrolledBack(d172.replace('fix the login bug', paragraphs.replaceAll('\n', '\n  ')), 1), paragraphs, 'maybe'],
+    ['0.175.0 on Windows in paragraphs, scrolled back 2 rows', scrolledBack(windows, 2), paragraphs, 'maybe'],
+    ['0.175.0 on Windows in paragraphs after the person\'s words, scrolled back 2 rows', scrolledBack(windows.replace('From lead', 'my note: From lead'), 2), paragraphs, 'other'],
+    ['0.172.0 after the person\'s words and a blank row, scrolled back 1 row', scrolledBack(d172.replace('fix the login bug', 'my note\n\n  fix the login bug'), 1), 'fix the login bug', 'other'],
+  ])('codex, %s: read on to the capture\'s end, it is still a draft', (_how, capture, prompt, box) => {
+    expect(holding(codex.read(capture, prompt))).toEqual({ draft: true, nativeDraft: 'pending', box })
+  })
+
   it.each([
     ['a word of it', 'run', 'clear'],
     ['its start', 'please', 'clear'],
