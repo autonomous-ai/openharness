@@ -151,6 +151,9 @@ export const TYPED_MID_TURN = 'typed_mid_turn'
  */
 const GAVE_WAY = 'gave_way'
 const CURSOR_TURN_SETTLE_MS = 750
+/** How long the box is looked at for what a turn an answer ended put back there ([SessionInputController.lookBack]): the pane
+ *  is held meanwhile, and an answer to what is asked next waits for it (ANSWER_WAIT_MS). */
+const BACK_LOOK_MS = 1_500
 const SUBMIT_MAX_RETRIES = 2
 /** How long a paste the control lease refused, before a byte was written, waits for the lease, and how
  *  often it asks again. */
@@ -332,6 +335,8 @@ interface InputState {
    *  it, as its key would land among the answer's, and so does OpenClaw's clear, which only it presses. A flag of its own, as
    *  a write may begin meanwhile (two messages alike). */
   checking: boolean
+  /** What a turn an answer ended may have put back in the box, to be looked at once the pane is free ([lookBack]). */
+  backLook?: BackLook
   /** The declared Stop reading the screen and pressing its key now ([pressStop]): a second waits for it, and presses nothing. */
   stopping?: Promise<boolean | TerminalActionResult>
   /** A Stop that pressed nothing while a message's Enter had gone in: that message's turn, should it show by [until], is
@@ -579,6 +584,18 @@ function heldBehindFirstTask(state: InputState): boolean {
 function deliveryOnItsWay(state: InputState): boolean {
   return state.deliveryId !== undefined || state.dispatching === true
     || state.held.some(item => item.write && item.deliveryId !== undefined && !item.cancelled)
+}
+
+/** A message of ours typed into a turn that the answer to what the agent asked ended, and what is told of it ([lookBack]). */
+interface BackLook {
+  session: RegisteredSession
+  /** The person's message awaiting its turn; null, none. */
+  person: string | null
+  receipt?: MessageReceipt
+  typedIn?: ProcessIdentity | null
+  /** A teammate's words typed into the turn and not seen read. */
+  team: readonly string[]
+  sends?: number
 }
 
 /** Whether a delivery is a teammate's message: a program's reply for the person is typed for them, its words theirs. */
@@ -1394,6 +1411,7 @@ export class SessionInputController {
       if (released) return
       released = true
       state.controlLocked = false
+      this.lookBackWhenFree(sessionId, state)
       // A write waiting for the pane looks again ([paneFree]), the daemon stopping meanwhile too: [drainOne] wakes it only
       // while the agent is known.
       state.wake?.()
@@ -1602,12 +1620,16 @@ export class SessionInputController {
     }
   }
 
-  /** [wentIn] as [settle] takes it: a turn's end alone shows nothing of what was typed since. */
-  onTurnEnded(sessionId: string, wentIn = false): void {
+  /** [wentIn] as [settle] takes it: a turn's end alone shows nothing of what was typed since. [aborted]: the turn was ended, by
+   *  a Stop, a No or an Esc. */
+  onTurnEnded(sessionId: string, wentIn = false, aborted = false): void {
     const state = this.state(sessionId)
     if (!state.dispatching) this.finishDelivery(sessionId, state, 'unknown', 'turn_ended_without_start')
-    // Typed while a turn ran, the engine holds it as that turn's follow-up; otherwise no turn was seen for it.
-    this.settle(state, state.turnOpen ? 'taken' : 'turn_ended', undefined, wentIn)
+    // Typed while a turn ran, the engine holds it as that turn's follow-up; otherwise no turn was seen for it. One an engine
+    // puts back in its box as the turn is ended is told so once it shows there ([lookBack]).
+    const back = aborted ? this.typedBack(sessionId, state) : undefined
+    if (back) { state.awaitingReceipt = undefined; state.awaitingOver = undefined }
+    else this.settle(state, state.turnOpen ? 'taken' : 'turn_ended', undefined, wentIn)
     state.turnOpen = false
     state.awaitingFingerprint = null
     state.awaitingContent = null
@@ -1617,6 +1639,11 @@ export class SessionInputController {
     state.ambiguousDispatch = false
     if (state.timer) clearTimeout(state.timer)
     state.timer = null
+    if (back) {
+      state.backLook = back
+      this.lookBackWhenFree(sessionId, state)
+      if (state.backLook) return
+    }
     const session = this.controlSession(sessionId)
     if (session?.engine === 'cursor') {
       // Cursor's stop hook can arrive just before its TUI has returned to the idle composer. A prompt
@@ -1631,6 +1658,73 @@ export class SessionInputController {
       return
     }
     this.drainOne(sessionId, state)
+  }
+
+  /** What [state]'s turn, ended by an answer, may have put back in the box: only on an engine whose policy says so, for a message
+   *  of ours typed into it and not seen as a turn of its own, and not while a Stop settles it or the next message is pasted. */
+  private typedBack(sessionId: string, state: InputState): BackLook | undefined {
+    const session = this.controlSession(sessionId)
+    if (!session || !state.turnOpen || state.cancelling || state.pasting || !this.deps.submission.policy(session.engine)?.abortGivesBack) return undefined
+    const person = state.awaitingContent !== null && !fromTeammate(state.deliveryId) ? state.awaitingContent : null
+    if (person === null && !state.teamUnread.length) return undefined
+    return { session, person, receipt: state.awaitingReceipt, typedIn: state.awaitingIn, team: [...state.teamUnread], sends: state.sends }
+  }
+
+  /** The look at what a turn put back ([lookBack]) starts once nothing holds the pane, an answer's write first: the pane is held
+   *  for it until it ends, as an answer holds it, so that nothing is typed behind those words meanwhile. */
+  private lookBackWhenFree(sessionId: string, state: InputState): void {
+    const back = state.backLook
+    if (!back || state.controlLocked || this.states.get(sessionId) !== state) return
+    state.backLook = undefined
+    if (this.stopping) { back.receipt?.('taken'); return }
+    state.controlLocked = true
+    void this.lookBack(sessionId, state, back).finally(() => {
+      state.controlLocked = false
+      state.wake?.()
+      if (this.states.get(sessionId) === state) this.drainOne(sessionId, state)
+    })
+  }
+
+  /**
+   * Codex puts what was typed into a turn that a No or an Esc ended back in its box, unsent (engines/codex/__fixtures__/
+   * aborted-message-back-*): read as [wordsBack] reads after a Stop, until the words show, for [BACK_LOOK_MS]. Pressed nothing.
+   * The person's, exactly so: they are told it waits there, and it is kept, so the next message sends it first, alone; a
+   * teammate's are kept as after a Stop ([LeftInBox.back]). Anything else, or a turn, a Stop or the person's own typing meanwhile:
+   * taken, as before.
+   */
+  private async lookBack(sessionId: string, state: InputState, back: BackLook): Promise<void> {
+    const { session } = back, end = this.now() + BACK_LOOK_MS
+    const over = () => this.states.get(sessionId) !== state || this.stopping || state.turnOpen || state.cancelling > 0 || state.sends !== back.sends
+    let kept = false
+    try {
+      for (;;) {
+        const capture = await this.by(end, this.deps.capture?.(session.agentId) ?? Promise.resolve(null))
+        const screen = capture === null || over() ? null : await this.by(end, this.deps.readScreen(this.readingSession(session), capture))
+        if (over()) return
+        // A turn or something asked again: what the box holds is under it.
+        if (screen && (screen.busy || screen.messageHold)) return
+        if (screen?.pane.draft) {
+          if (back.person === null) {
+            const held = await this.deps.left?.holds(session.agentId, back.team)
+            if (held?.length && !over()) this.deps.left!.back(session, held)
+            return
+          }
+          const reading = await this.deps.submission.read(this.readingSession(session), capture!, back.person).catch(() => null)
+          if (reading?.box !== 'own' || over()) return
+          this.deps.left?.keep(session.agentId, back.person, back.typedIn)
+          // The app heard it sent already, its one ending: told as after a Stop ([pressStop]).
+          const words = messageStillWaitsText(session.engine)
+          back.receipt?.('withheld', words)
+          this.deps.onError(sessionId, words)
+          kept = true
+          return
+        }
+        if (this.now() + STOP_REDRAW_MS >= end) return
+        await this.pause(STOP_REDRAW_MS)
+      }
+    } finally {
+      if (!kept) back.receipt?.('taken')
+    }
   }
 
   /** The person's Stop. False when it is not known to have stopped anything that went on, which the person is told. */
@@ -2054,6 +2148,8 @@ export class SessionInputController {
     if (state) {
       this.finishDelivery(sessionId, state, state.writing || state.awaitingFingerprint || state.deliveryFingerprint ? 'unknown' : 'rejected', 'agent_gone')
       this.settle(state, 'ambiguous')
+      state.backLook?.receipt?.('ambiguous')
+      state.backLook = undefined
       this.firstTaskEnded(sessionId, state)
       for (const item of state.queue) {
         this.delivery(sessionId, item.deliveryId, 'rejected', 'agent_gone')
