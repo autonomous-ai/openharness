@@ -69,7 +69,9 @@ class ChatConversation extends ChangeNotifier {
     required this.read,
     this.streamsText = false,
     this.isWorking,
-  });
+  }) {
+    _toldWorking = working;
+  }
 
   /// Tells how many history events a page asks for — transcript records, not chat rows.
   static const pageSize = 80;
@@ -101,8 +103,8 @@ class ChatConversation extends ChangeNotifier {
   bool get working => isWorking?.call() ?? _heardWorking;
   bool _heardWorking = false;
 
-  /// [working] as it was last told.
-  bool _toldWorking = false;
+  /// [working] as it was last told, or as the chat opened.
+  late bool _toldWorking;
 
   /// When the turn under way began; null when its beginning was not heard.
   DateTime? workingSince;
@@ -278,21 +280,14 @@ class ChatConversation extends ChangeNotifier {
   /// `tool_end`, `turn_ended`).
   void ingest(String type, Map<String, dynamic> payload) {
     if (_disposed) return;
-    final held = _held;
-    if (held != null) {
+    // Now, whatever the page being read brings: the turn's state is not in the transcript.
+    _turnState(type, payload);
+    if (_held case final held?) {
       held.add((type, payload));
-      // The turn's state is not in the transcript, so it is not waited for.
-      _turnState(type, payload);
-      _changed();
-      return;
+    } else if (load == ChatLoad.loaded) {
+      _apply(type, payload, live: true);
+      _trim();
     }
-    if (load != ChatLoad.loaded) {
-      _turnState(type, payload);
-      _changed();
-      return;
-    }
-    _apply(type, payload, live: true);
-    _trim();
     _changed();
   }
 
@@ -304,6 +299,10 @@ class ChatConversation extends ChangeNotifier {
       lastTurn = null;
     } else if (type == 'turn_ended') {
       _heardWorking = false;
+      final since = workingSince;
+      lastTurn = since == null ? null : DateTime.now().difference(since);
+      lastTurnStopped = payload['aborted'] == true;
+      workingSince = null;
     }
   }
 
@@ -316,8 +315,8 @@ class ChatConversation extends ChangeNotifier {
     _changed();
   }
 
-  /// The line to the computer went: the turn under way may end, and another begin, unheard.
-  void lineLost() => workingSince = null;
+  /// The computer was out of hearing: the turn under way may have ended, and another begun, unheard.
+  void outOfHearing() => workingSince = null;
 
   /// The events that say the tools before them are over. Their `tool_end` may never come: the machine sends none while
   /// no terminal app is open (`TUI_ONLY_EVENTS`, cli/src/gateway/gateway.ts).
@@ -351,8 +350,6 @@ class ChatConversation extends ChangeNotifier {
     }
     switch (type) {
       case 'turn_started':
-        // A page says what was asked, not when, nor that it goes on now.
-        if (live) _turnState(type, payload);
         _addUser(payload['userMessage']);
       case 'user_message':
         _addUser(payload['content']);
@@ -390,13 +387,6 @@ class ChatConversation extends ChangeNotifier {
             break;
           }
         }
-      case 'turn_ended':
-        if (!live) return;
-        _turnState(type, payload);
-        final since = workingSince;
-        lastTurn = since == null ? null : DateTime.now().difference(since);
-        lastTurnStopped = payload['aborted'] == true;
-        workingSince = null;
     }
   }
 
@@ -553,10 +543,10 @@ class ChatConversations {
     }
   }
 
-  /// The line to [machineId] went.
-  void lineLost(String machineId) {
+  /// [machineId] was out of hearing.
+  void outOfHearing(String machineId) {
     for (final MapEntry(:key, value: conversation) in _open.entries) {
-      if (key.startsWith('$machineId\u0000')) conversation.lineLost();
+      if (key.startsWith('$machineId\u0000')) conversation.outOfHearing();
     }
   }
 

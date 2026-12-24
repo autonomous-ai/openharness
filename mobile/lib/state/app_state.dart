@@ -6792,7 +6792,6 @@ class AppNotifier extends ChangeNotifier {
   }
 
   void _clearMachineActivity(MachineState machine) {
-    chatConversations.lineLost(machine.machine.machineId);
     for (final agentId in machine.processingAgentIds.toList()) {
       _cancelTurnActivity(machine.machine.machineId, agentId);
     }
@@ -10333,6 +10332,9 @@ class AppNotifier extends ChangeNotifier {
     final machineId = machine.machine.machineId;
     final wasOnline = machine.nodeOnline;
     machine.nodeOnline = online;
+    // Every way of losing a line ends in a new one, a redial that never said it was lost too
+    // ([WsConn.forceReconnect]).
+    if (isNewLine || !online) chatConversations.outOfHearing(machineId);
     // Asleep or awake decides how often a phone with nothing connected reads the list again; a
     // machine going to sleep starts the fast reads again, before its own poll below starts.
     if (!online && wasOnline != false) {

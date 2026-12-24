@@ -541,7 +541,7 @@ void main() {
       final chat = conversations.open('m1', 'a1', 's1');
       conversations
         ..ingest('m1', 'a1', 's1', 'turn_started', {'userMessage': 'hi'})
-        ..lineLost('m1');
+        ..outOfHearing('m1');
       page.complete(_page([]));
       await Future<void>.delayed(Duration.zero);
 
