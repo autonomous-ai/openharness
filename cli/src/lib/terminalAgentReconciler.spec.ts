@@ -4,6 +4,7 @@ import { RegistryPersistenceUnavailable } from './registryPersistence.js'
 import { AtomicWriteUnconfirmed } from './secureState.js'
 import type { DiscoveredTerminalAgent, TerminalAgentProbe } from './terminalAgentDiscovery.js'
 import type { TerminalBackend } from './terminalBackend.js'
+import { paneServers } from './paneServers.js'
 import { TerminalAgentReconciler } from './terminalAgentReconciler.js'
 import { terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import type { TerminalInventoryResult, TerminalRuntimeRef } from './terminalTypes.js'
@@ -1927,5 +1928,206 @@ describe('the titles a pass tells', () => {
     run.titles[1] = 'Write the docs'
     await run.reconciler.trigger()
     expect(told(run.onTitles).changed).toEqual([route(1)])
+  })
+})
+
+// A window opens on the server its agent's pane was made on or last seen on (paneServers.ts): what a pass may say of it.
+describe('the server a pass saw an agent\'s pane on', () => {
+  const root = { runtime: tmux, rootPid: 1, cwd: '/work' }
+  const target = (server: string | undefined, listed = true): TerminalAgentProbe['targets'][number] =>
+    ({ instanceId: 'tmux:default', result: { state: 'available', roots: listed ? [root] : [], ...(server ? { server } : {}) } })
+  function setup(first: TerminalAgentProbe, validate?: TerminalBackend['validate']) {
+    paneServers.keep([])
+    const rows = [session()], onDiscovered = vi.fn<(agent: DiscoveredTerminalAgent) => Promise<void>>(async () => {})
+    let next = first
+    const read = vi.fn(async () => next)
+    const reconciler = new TerminalAgentReconciler({ current: () => rows, backendOrder: ['tmux'],
+      backends: validate ? [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend] : [],
+      probe: read, onDiscovered, onObserved: vi.fn(), onDormant: vi.fn(), onRemoved: vi.fn() })
+    return { rows, read, onDiscovered, pass: async (probed?: TerminalAgentProbe) => { if (probed) next = probed; await reconciler.trigger() } }
+  }
+  const known = (agentId = 'agent-1') => paneServers.of(agentId, tmux)
+  /** A listing in which agent-1's own process runs in its pane. */
+  const running = (server: string | undefined): TerminalAgentProbe =>
+    ({ ...probe([target(server)]), paneProcesses: new Map([[terminalPlacementKey(tmux), [identity]]]) })
+  const shell = (agentId: string): RegisteredSession => ({ ...session(), agentId, engine: 'terminal', processIdentity: null })
+  afterEach(() => { paneServers.keep([]) })
+
+  it('is kept while the agent keeps the pane, whatever server lists that number next, and goes with the row', async () => {
+    const run = setup(running('10:1'))
+    await run.pass()
+    expect(known()).toBe('10:1')
+    await run.pass(running('20:2'))
+    expect(known()).toBe('10:1')
+    run.rows.length = 0
+    await run.pass()
+    expect(known()).toBeUndefined()
+  })
+
+  it('is taken for every pane one row names at the first pass, whatever the process list says, and never from a listing that names none', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const pane = (paneId: string): TerminalRuntimeRef => ({ backend: 'tmux', paneId })
+    const rows = [
+      session([pane('%1')]),
+      { ...session([pane('%2')]), agentId: 'plain', engine: 'terminal' as const, processIdentity: null },
+      { ...session([pane('%3')]), agentId: 'trust', processIdentity: null, launch: { state: 'starting' as const } },
+      // Its process gone, its screen kept for its words to be read: restore leaves it as it is.
+      { ...session([pane('%4')]), agentId: 'failed', active: false, processIdentity: { ...identity, pid: 77 }, launch: { state: 'failed' as const, error: 'X', detail: 'x' } },
+    ]
+    const listed = (server?: string): TerminalAgentProbe['targets'] => [{ instanceId: 'tmux:default', result: { state: 'available',
+      roots: rows.map((row) => ({ runtime: row.runtimes[0]!, rootPid: 1, cwd: '/work' })), ...(server ? { server } : {}) } }]
+    const all = () => rows.map((row) => paneServers.of(row.agentId, row.runtimes[0]!))
+    const run = setup({ ...probe(listed()), processTableAvailable: false })
+    run.rows.splice(0, 1, ...rows)
+    await run.pass()
+    expect(all()).toEqual([undefined, undefined, undefined, undefined])
+    await run.pass({ ...probe(listed('10:1')), processTableAvailable: false })
+    expect(all()).toEqual(['10:1', '10:1', '10:1', '10:1'])
+    paneServers.keep([])
+    // The same by a list that was read, and shows none of their processes.
+    await run.pass(probe(listed('10:1')))
+    expect(all()).toEqual(['10:1', '10:1', '10:1', '10:1'])
+    warn.mockRestore()
+  })
+
+  it('is not taken from a listing read before the row had the pane, but where its own process was seen in it', async () => {
+    const run = setup(probe([target('10:1')]))
+    run.rows.length = 0
+    run.read.mockImplementationOnce(async () => { run.rows.push(shell('shell')); return probe([target('10:1')]) })
+    await run.pass()
+    expect(known('shell')).toBeUndefined()
+    await run.pass()
+    expect(known('shell')).toBe('10:1')
+    paneServers.keep([])
+    run.rows.length = 0
+    run.read.mockImplementationOnce(async () => { run.rows.push(session()); return running('10:1') })
+    await run.pass()
+    expect(known()).toBe('10:1')
+  })
+
+  it('is not taken for a row that says the number of a pane the daemon made for another', async () => {
+    const run = setup(probe([target('10:1')]))
+    // What restore leaves: a row it skipped still says %1, which it made on this server for the other. Listed first, too.
+    run.rows.splice(0, 1, shell('skipped'), shell('restored'))
+    paneServers.made('restored', tmux, '10:1')
+    await run.pass()
+    await run.pass()
+    expect([known('skipped'), known('restored')]).toEqual([undefined, '10:1'])
+  })
+
+  // One of them restore skipped, the other is the agent whose pane it made: after another core start, nothing says which.
+  it.each(['first', 'last'] as const)('is the agent\'s whose own process runs there, with another row that names the pane listed %s', async (at) => {
+    const validate = vi.fn<TerminalBackend['validate']>(async () => ({ state: 'alive' }))
+    const run = setup(running('20:2'), validate)
+    const stopped = { ...session(), agentId: 'stopped', processIdentity: { ...identity, pid: 77 } }
+    run.rows[at === 'first' ? 'unshift' : 'push'](shell('failed'), stopped)
+    for (let pass = 0; pass < 2; pass++) await run.pass()
+    expect([known('failed'), known('stopped'), known()]).toEqual([undefined, undefined, '20:2'])
+    // By the look the pass made for itself: no question of its own.
+    expect(validate).not.toHaveBeenCalled()
+  })
+
+  it('is neither\'s of two rows with no process there, unless the daemon made the pane for one', async () => {
+    const run = setup(probe([target('10:1')]))
+    run.rows.splice(0, 1, shell('one'), shell('two'))
+    for (let pass = 0; pass < 2; pass++) await run.pass()
+    expect([known('one'), known('two')]).toEqual([undefined, undefined])
+    paneServers.made('two', tmux, '10:1')
+    await run.pass()
+    expect([known('one'), known('two')]).toEqual([undefined, '10:1'])
+    // One of them gone, the pane is the other's.
+    run.rows.pop()
+    await run.pass()
+    expect(known('one')).toBe('10:1')
+  })
+
+  it.each(['first', 'last'] as const)('waits, with two rows on one pane, for a process list that can be read (the agent that runs there listed %s)', async (at) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = setup({ ...probe([target('10:1')]), processTableAvailable: false })
+    run.rows[at === 'first' ? 'push' : 'unshift']({ ...session(), agentId: 'ended', active: false, processIdentity: { ...identity, pid: 77 } })
+    for (let pass = 0; pass < 2; pass++) await run.pass()
+    expect([known('ended'), known()]).toEqual([undefined, undefined])
+    await run.pass(running('10:1'))
+    expect([known('ended'), known()]).toEqual([undefined, '10:1'])
+    warn.mockRestore()
+  })
+
+  it.each(['first', 'last'] as const)('goes to the maker of the pane, which a pass saw before it was told so (the other row listed %s)', async (at) => {
+    const run = setup(probe([target('10:1')]))
+    const maker = { ...session([{ backend: 'tmux', paneId: '%9' }]), agentId: 'maker', processIdentity: null }
+    run.rows.splice(0, 1, ...(at === 'first' ? [shell('skipped'), maker] : [maker, shell('skipped')]))
+    await run.pass()
+    expect(known('skipped')).toBe('10:1')
+    paneServers.made('maker', tmux, '10:1')
+    for (let pass = 0; pass < 2; pass++) {
+      expect([known('skipped'), known('maker')]).toEqual([undefined, '10:1'])
+      await run.pass()
+    }
+  })
+
+  it.each(['first', 'last'] as const)('goes from a row that had the number alone to the one whose own process runs there (listed %s)', async (at) => {
+    const run = setup(probe([target('10:1')]))
+    run.rows.splice(0, 1, shell('number'))
+    await run.pass()
+    expect(known('number')).toBe('10:1')
+    run.rows[at === 'first' ? 'unshift' : 'push'](session())
+    await run.pass()
+    // Its process not seen yet: it stays where it is.
+    expect([known('number'), known()]).toEqual(['10:1', undefined])
+    await run.pass(running('10:1'))
+    expect([known('number'), known()]).toEqual([undefined, '10:1'])
+  })
+
+  it('is not a row\'s with no process while another\'s in that pane cannot be read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = setup({ ...probe([target('10:1')]), processTableAvailable: false })
+    run.rows.unshift(shell('shell'))
+    for (let pass = 0; pass < 2; pass++) await run.pass()
+    expect([known('shell'), known()]).toEqual([undefined, undefined])
+    warn.mockRestore()
+  })
+
+  it('is taken in the pass that finds the engine now in the pane, and for a first screen with no engine yet', async () => {
+    const found = { ...identity, pid: 78 }
+    const run = setup({ ...running('10:1'), agents: [{ ...observed([tmux]), processIdentity: found }],
+      paneProcesses: new Map([[terminalPlacementKey(tmux), [found]]]) })
+    run.rows.splice(0, 1, { ...session(), agentId: 'before', sessionId: 'conversation' })
+    run.onDiscovered.mockImplementation(async () => { run.rows.splice(0, 1, { ...session(), agentId: 'now', processIdentity: found }) })
+    await run.pass()
+    expect([known('before'), known('now')]).toEqual([undefined, '10:1'])
+    paneServers.keep([])
+    run.rows.splice(0, 1, { ...session(), agentId: 'trust', processIdentity: null, launch: { state: 'starting' } })
+    await run.pass(probe([target('10:1')]))
+    expect(known('trust')).toBe('10:1')
+  })
+
+  it('is the shell\'s at the first pass after its engine\'s agent was saved as stopped', async () => {
+    const run = setup(running('10:1'))
+    await run.pass()
+    run.rows.splice(0, 1, shell('shell'))
+    await run.pass(probe([target('10:1')]))
+    expect([known(), known('shell')]).toEqual([undefined, '10:1'])
+  })
+
+  it('is the first row\'s while two name the pane, and the other\'s at the first pass after that', async () => {
+    const run = setup(running('10:1'))
+    await run.pass()
+    run.rows.push(shell('second'))
+    await run.pass()
+    expect([known(), known('second')]).toEqual(['10:1', undefined])
+    run.rows.shift()
+    await run.pass()
+    expect(known('second')).toBe('10:1')
+  })
+
+  it('of a pane this daemon does not list, only while the agent\'s own process runs in it', async () => {
+    let runs = false
+    const run = setup(probe([target('10:1', false)]), vi.fn<TerminalBackend['validate']>(async (_runtime, expected) =>
+      runs || !expected.processIdentity ? { state: 'alive' } : { state: 'gone', reason: 'process changed under tmux pane', replaced: true }))
+    await run.pass()
+    expect(known()).toBeUndefined()
+    runs = true
+    await run.pass()
+    expect(known()).toBe('10:1')
   })
 })

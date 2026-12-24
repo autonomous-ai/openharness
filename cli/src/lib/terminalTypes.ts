@@ -51,7 +51,7 @@ export interface TerminalRootObservation {
 
 export type TerminalInventoryResult =
   /** `serverGone`: no server runs (tmux's "no server"), so there are no panes, and every pane it had ended with it:
-   *  nobody closed them (#5407). `server`: which server answered, where the backend has one (tmux's pid): another
+   *  nobody closed them (#5407). `server`: which server answered, where the backend has one (tmux's pid and start): another
    *  than the last one's is a server replaced between two listings, whose panes ended the same way. */
   | { state: 'available'; roots: readonly TerminalRootObservation[]; serverGone?: true; server?: string }
   | { state: 'unavailable'; reason: string }
@@ -163,7 +163,8 @@ export interface TerminalRespawnRequest extends TerminalDispatchControl {
 }
 
 export type TerminalCreateResult<Ref extends TerminalRuntimeRef = TerminalRuntimeRef> =
-  | { state: 'succeeded'; dispatch: 'executed'; runtime: Ref }
+  /** `server`: the tmux server the pane was made on, when it said (paneServers.ts). */
+  | { state: 'succeeded'; dispatch: 'executed'; runtime: Ref; server?: string }
   | { state: 'failed'; dispatch: 'not_started' | 'rejected'; reason: string }
   | { state: 'unknown'; dispatch: 'possibly_executed'; reason: string }
 
@@ -216,6 +217,8 @@ export interface TerminalCaptureOptions {
 export interface TerminalProcessExpectation {
   engine: AgentEngine
   processIdentity?: ProcessIdentity
+  /** The tmux server the agent's pane is on (paneServers.ts); a stream opens on no other. */
+  server?: string
 }
 
 export interface TerminalStreamSize {

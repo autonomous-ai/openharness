@@ -137,7 +137,9 @@ export function runTerminalBackendContract(name: string, make: () => Promise<{ b
     it('stream: snapshot then live output, resize, close', async () => {
       const r = await pane()
       const chunks: Uint8Array[] = []
-      const opened = await backend.openStream!(r, { engine: 'terminal' }, { cols: 100, rows: 30 }, {
+      const listed = await backend.inventory()
+      const server = listed.state === 'available' ? listed.server : undefined
+      const opened = await backend.openStream!(r, { engine: 'terminal', ...(server ? { server } : {}) }, { cols: 100, rows: 30 }, {
         onData: (b) => chunks.push(b), onClose: () => {},
       })
       expect(opened.state).toBe('succeeded')

@@ -15,6 +15,7 @@
 import type { AgentEngine } from '../engines/types.js'
 import type { GridLaunchRecord } from './gridLaunchWire.js'
 import type { ScmLaunchRecord } from '../scm/types.js'
+import { paneServers } from './paneServers.js'
 import type { ForkOrigin, RegisteredSession } from './registry.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import type { TerminalCreateResult, TerminalRuntimeRef } from './terminalTypes.js'
@@ -201,7 +202,10 @@ export async function createAndRegisterPane<Ref extends TerminalRuntimeRef = Ter
         + (closed?.state === 'succeeded' ? 'closed' : `close ${closed?.state ?? 'unknown'}`) + ` · ${errorKind(error)}`)
       return { ok: false, error: 'PERSISTENCE_UNCONFIRMED', detail: error.message }
     }
-    if (pending) return { ok: true, spawned, pending }
+    if (pending) {
+      paneServers.made(pending.agentId, spawned.runtime, spawned.server)
+      return { ok: true, spawned, pending }
+    }
     console.warn(`[agent] create ${deps.engine} registration failed · pane ${spawned.runtime.paneId} · `
       + `attempt ${attempt}/${maxAttempts}`)
     await deps.tmuxBackend.kill(spawned.runtime)
