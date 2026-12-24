@@ -44,7 +44,7 @@ typedef SentLine = ({String text, bool error});
 /// Where the words [sent] stand in a box that may have been typed on since: they begin it, from [from] on, and the space
 /// after them goes too. Null for a box that begins with anything else, "ship items" for "ship it" too: it is not what
 /// was sent.
-({int start, int end})? sentIn(String box, String sent, [int from = 0]) {
+({int start, int end})? _sentIn(String box, String sent, [int from = 0]) {
   final words = RegExp.escape(sent.trim());
   final found = RegExp('(\\s*)$words(?:\\s+|\$)').matchAsPrefix(box, from);
   return found == null
@@ -254,7 +254,7 @@ class SentMessages extends ChangeNotifier {
         message.place = _Place.gone;
       }
       final from = agent.blocks.lastOrNull?.end ?? 0;
-      if (sentIn(held, content, from) case final at?) {
+      if (_sentIn(held, content, from) case final at?) {
         _splice(agent, at.start, at.end, '');
       }
     }
@@ -478,7 +478,7 @@ class SentMessages extends ChangeNotifier {
     final agent = _agents[(machineId: machineId, agentId: agentId)];
     if (agent == null) return;
     // What was typed after it since stays.
-    if (sentIn(agent.box, text) case final at?) _splice(agent, 0, at.end, '');
+    if (_sentIn(agent.box, text) case final at?) _splice(agent, 0, at.end, '');
   }
 
   /// No message box shows this agent any more.
