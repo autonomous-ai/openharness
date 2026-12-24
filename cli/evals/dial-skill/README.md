@@ -934,6 +934,13 @@ with its SHA-256. The exec cap counts what is in `execs.jsonl`, so it is committ
 
 A flow takes one pass at a time, whatever its variant and its home, and passes of one kind: on a stub, or with a login.
 
+**The login's week.** The login is a person's own, so a pass with one leaves them the last 15% of their week. After each
+run it prints `login week <n>% used · resets <time> UTC`, from the run's last rate limits in its rollout: the window that
+is 10080 minutes long, of the limit used most. A run that gives none (a stub, another Codex version) prints
+`login week unknown` and changes nothing. From 85% (`LOGIN_WEEK_MAX`, `lib/codexExec.ts`) the case that runs ends as
+ever, its second turn too, and no other probe or case starts: exit 7, `login week at <n>%: pass stopped before its next
+run`. The cases not started have no row and run on the next start. No row holds the week: it is the login's, not the case's.
+
 A resume with a case left probes again. Nothing is rerun by itself: a case with a row (`invalid` and `unlisted` too) or
 an error row is done. `--rerun-failed` runs those with an error row again, and a case whose rows were moved aside
 (`supersede`), whose run another Codex cut (`other_codex`), whose login was rejected (`login_rejected`), or whose run
@@ -1017,6 +1024,7 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-lead
 | 4 | the spend cap or the exec cap |
 | 5 | after the probe, a run that was not given what its probe was (`unlisted`; where it failed too it has an error row and no row), that another model or sandbox served (`serving_substitution`), or whose network was not shown to be off (`network`) |
 | 6 | the login, the home or a Codex that lives: the table below |
+| 7 | the login's week is 85% used or more: no row says so ([Run a pass](#run-a-pass)) |
 | 129, 130, 143 | SIGHUP, Ctrl-C, SIGTERM while no Codex with a login lives |
 
 A home or a login that is not as it must be at a pass's end makes its exit 6, whatever had ended the pass, but for

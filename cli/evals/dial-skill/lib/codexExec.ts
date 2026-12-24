@@ -21,7 +21,7 @@ import {
   atWork, blocking, commandPids, HARNESS, isBrief, Looks, ofHarness, ofOrca, readTable, startedAt, startOf, tell, waitForOthers, type Ignored, type Login,
   type Proc,
 } from './codexOthers.js'
-import { codexRun, readExec, type CodexRun, type ExecRead, type Expected } from './codexRollout.js'
+import { codexRun, readExec, type CodexRun, type ExecRead, type Expected, type LoginWeek } from './codexRollout.js'
 import { seam } from './codexSeam.js'
 import { accessSha, carried, LOGIN_SOURCE, sinceNow, tokensOf, type Since } from './codexStub.js'
 import { rowFault } from './flow-rows.js'
@@ -595,6 +595,22 @@ function changed(no: CodexChanged): Ended['faults'][number] {
 /** What the door's no after a run is of: the home, or the pin alone, which is nobody's home. */
 function toldOf(no: Refused | null): Pick<Ended, 'home' | 'faults'> {
   return no instanceof CodexChanged ? { home: null, faults: [changed(no)] } : { home: no, faults: [] }
+}
+
+/** The login's week, used in percent, from which a pass with a login starts no run: the login is a person's own, shared with
+ *  their own Codex, and the eval leaves them the rest of their week (the team leader's rule, #6075). */
+export const LOGIN_WEEK_MAX = 85
+
+/** What a run with a login says of the login's week: no account, a percent and a time alone. */
+export function weekLine(week: LoginWeek | null): string {
+  if (week === null) return 'login week unknown'
+  const resets = week.resets_at === null ? 'unknown' : `${new Date(week.resets_at * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+  return `login week ${Math.floor(week.used_percent)}% used · resets ${resets}`
+}
+
+/** What the pass is stopped by, from LOGIN_WEEK_MAX on, or null: a run that gave no week stops nothing. */
+export function weekStop(week: LoginWeek | null): string | null {
+  return week !== null && week.used_percent >= LOGIN_WEEK_MAX ? `login week at ${Math.floor(week.used_percent)}%: pass stopped before its next run` : null
 }
 
 /** What a person is told of a Codex that still runs. */

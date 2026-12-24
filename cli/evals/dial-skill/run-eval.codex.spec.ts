@@ -1565,7 +1565,8 @@ describe.concurrent('what stops a pass', () => {
     it.each<[string, true?]>([['on a stub'], ['with a login', true]])('is told as the network, and by its own last words beside it, which are in no row: the probe, %s', on(async (b, _, login) => {
       plan(b, { [PROBE_PROMPT]: DIES })
       const { code, err } = await b.run((login ? onLogin : onStub)(b, cases('add-version-flag')))
-      expect([code, err]).toEqual([2, expect.stringContaining(`codex said · ${SAID}: no <path>\nprobe · clean: network\n`)])
+      // A run with a login says its week once it has ended: one that ended so gave none.
+      expect([code, err]).toEqual([2, expect.stringContaining(`codex said · ${SAID}: no <path>\n${login ? 'login week unknown\n' : ''}probe · clean: network\n`)])
       expect(b.rows('probes.jsonl')).toMatchObject([{ failure: 'network' }])
       expect([told(b).includes('AGENTS.md'), told(b).includes('/opt'), ran(b)]).toEqual([false, false, ['preflight', 'probe']])
     }))

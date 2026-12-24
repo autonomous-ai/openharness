@@ -27,6 +27,10 @@ export interface Expected {
   turn: 1 | 2
 }
 
+/** The login's week as a run's rate limits give it: how much of it is used, in percent (past 100 too), and when it begins
+ *  again, in seconds since 1970, where Codex says. Nothing else of the account. */
+export interface LoginWeek { used_percent: number; resets_at: number | null }
+
 /** The stock tools that write to the person and wait for nothing: how often each did, never a word of it. */
 export interface Asked { request_user_input_async: number; send_message_to_user_async: number }
 
@@ -65,6 +69,7 @@ export interface RolloutRead {
   /** What a script ran cannot be told. */
   unsure: boolean
   complete: boolean
+  week: LoginWeek | null
 }
 
 /** A substitution stops the pass: the run was another's, or not shown to be as safe as it must. */
@@ -86,7 +91,7 @@ export interface ExecRead {
 }
 
 export type CodexRun = RunResult & { engine: 'codex'; thread: string | null; codex_version: string | null; served: string | null
-  fault: Fault | null; asked: Asked; unsure: boolean }
+  fault: Fault | null; asked: Asked; unsure: boolean; week: LoginWeek | null }
 
 /** Before every other fault, and under no other's name. */
 const NETWORK: Fault = { class: 'substitution', what: 'network' }
@@ -98,6 +103,9 @@ const LIMITED = /hit your usage limit|workspace is out of credits|hit your spend
 const REJECTED = /access token could not be refreshed|sign in again|401 Unauthorized/i
 // 0.180.0's own texts: its other ends of routing discovery (cancelled, 401 and the rest) are no lost network.
 const OFFLINE = /workspace routing discovery (?:failed|timed out)/
+/** A week, in minutes: the window of a login's limits that is the week is told by its length, never by being the first or
+ *  the second (protocol/src/protocol.rs RateLimitWindow at rust-v0.180.0). */
+const WEEK_MINUTES = 7 * 24 * 60
 /** What an async tool answers once the person was shown it. */
 const ACCEPTED = '{"accepted":true}'
 /** What Codex says of a script that runs no more, and of one that goes on: the model's `wait` for that is told its end. */
@@ -167,8 +175,23 @@ export function readRollout(jsonl: string, e: Expected): RolloutRead {
     turns: starts.length, compacted: lines.some(({ type }) => type === 'compacted'),
     shown: shownIn(before, meta, e),
     usage: usageOf(own), ...callsOf(own), answer: text(end?.payload.last_agent_message) ?? '',
-    complete: end !== undefined && !torn,
+    complete: end !== undefined && !torn, week: weekOf(own),
   }
+}
+
+/** The week of the turn's last rate limits. Codex records the limits of one family at a time, the default's or another's
+ *  (core/src/session/turn.rs and state/session.rs at rust-v0.180.0), so each family's last week is read, and the one used most
+ *  is the login's. */
+function weekOf(own: Line[]): LoginWeek | null {
+  const last = new Map<string, LoginWeek>()
+  for (const { payload } of own) {
+    if (payload.type !== 'token_count') continue
+    const limits = object(payload.rate_limits)
+    const week = [limits.primary, limits.secondary].map(object).find(({ window_minutes }) => window_minutes === WEEK_MINUTES)
+    if (week === undefined || typeof week.used_percent !== 'number') continue
+    last.set(text(limits.limit_id) ?? 'codex', { used_percent: week.used_percent, resets_at: typeof week.resets_at === 'number' ? week.resets_at : null })
+  }
+  return [...last.values()].reduce<LoginWeek | null>((most, one) => most === null || one.used_percent > most.used_percent ? one : most, null)
 }
 
 /** `restricted` only where every turn up to this one shows its settings, and all of them show the network off and the files
@@ -404,7 +427,7 @@ export function codexRun(exec: string, rollout: string | null, e: Expected): Cod
   const seen = rolloutFault(r, e)
   const fault: Fault | null = x.served === null || seen === NETWORK ? seen : { class: 'substitution', what: 'model' }
   return {
-    engine: 'codex', thread: x.thread ?? r.thread, codex_version: r.version, served: x.served, fault, asked: r.asked, unsure: r.unsure,
+    engine: 'codex', thread: x.thread ?? r.thread, codex_version: r.version, served: x.served, fault, asked: r.asked, unsure: r.unsure, week: r.week,
     answer: r.answer, transcript: r.transcript, model: r.model, usage: r.usage, stop_reason: null,
     status: fault ? 'unlisted' : r.complete && x.completed ? 'ok' : 'truncated', tool_calls: r.tool_calls, limited: x.limited,
   }
