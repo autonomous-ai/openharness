@@ -12454,6 +12454,51 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(rows()).toEqual([expect.objectContaining({ id, act: '', where: 'the app' })])
     })
 
+    // #6175: the core bound h1's session moments before it rang, and the devices' copy of the core's agents, read again as
+    // a dial's list is built, did not hold it yet.
+    describe('a Harness agent that rings before the devices\' copy of the core\'s agents holds its session', () => {
+      const H1 = [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[]
+      const OBSERVED = observedAgentId('claude', 's-h1')
+      const MINE = { engine: 'claude' as const, sessionId: 's-h1' }
+      /** The devices with a dial that says `needs`, on a core whose agents they read only by a refresh, and what the next
+       *  read holds: none until the test says. */
+      const early = () => {
+        const state = { view: [] as RegisteredSession[], next: [] as RegisteredSession[] }
+        return { state, ...withNeeds({ core: paned(() => state.view), refresh: async () => { state.view = state.next } }) }
+      }
+
+      it('its card is filed as from outside, and is its own row after the next read, rung once', async () => {
+        const { port, listener, state } = early()
+        port.swarms(null)
+        await plugged([NEEDS], async ([dial]) => {
+          const id = ring(listener, ASK, 's-h1')
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id, agentId: OBSERVED, act: '', where: 'the app' })])
+          state.next = H1
+          await vi.advanceTimersByTimeAsync(1_000)
+          expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1', act: 'vc', where: 'Tim' })])
+          expect(items(framed(dial, 'needs').at(-1))).toEqual([expect.objectContaining({ id, agentId: 'h1' })])
+          expect(rang(dial)).toEqual([`${id} take`])
+          expect(calls('question')).toHaveLength(1)
+          expect(listener.noticeList(MINE)).toEqual({ cards: [expect.objectContaining({ id, line: ASK })] })
+          expect(listener.noticeDone(MINE, id)).toEqual({ closed: 1 })
+          expect(rows()).toEqual([])
+        })
+        expect(await counted(port)).toMatchObject({ dial_notice_shown: 1, dial_notice_waiting_claude_shown: 1 })
+      })
+
+      // Who rang is told by its process or its conversation, never by what it says of itself.
+      it('another session\'s card that names h1\'s session in its line stays in the app', async () => {
+        const { port, listener, state } = early()
+        port.swarms(null)
+        state.next = H1
+        const id = ring(listener, `Waiting · Answer in s-h1 (claude:s-h1)?`, 'sess-9')
+        await host().listAgentSnapshot()
+        expect(rows()).toEqual([expect.objectContaining({ id, agentId: observedAgentId('claude', 'sess-9'), where: 'the app' })])
+        expect(listener.noticeList(MINE)).toEqual({ cards: [] })
+      })
+    })
+
     // Until then the core's agents are a stand-in, and every Harness agent would seem gone.
     it.each<[string, boolean, number]>([['keeps its row before', false, 1], ['has none after', true, 0]])('a Harness agent\'s card no pane shows %s the core\'s first view', (_, read, count) => {
       const core = fakeCore({ dataDir, agents: { advertised: vi.fn(() => bound().agents.advertised()) } })
@@ -19693,6 +19738,23 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       expect(calls('replaceNotifications').at(-1)).toEqual([[{ agentId: 'h1', machineId: 'machine-1', question: true, text: LINE }]])
       expect(calls('hold')).toEqual([['h1', restored, card('Tim')]])
       expect(ringing()).toEqual([])
+    })
+
+    // #6175: its card was filed as from outside Harness, as the devices' copy of the core's agents did not hold its session.
+    it('a Harness agent\'s card filed as from outside before a restart is its own row with the list that first names it', async () => {
+      const first = devices({ core: paned(() => []) })
+      expect(first.listener.notice({ text: LINE, engine: 'claude', sessionId: 's-h1' })).toEqual(SHOWN)
+      const [restored] = ids()
+      let view: RegisteredSession[] = []
+      const second = await again(first, { core: paned(() => view), refresh: async () => { view = H1 } })
+      seen.host.watching!(true)
+      second.port.swarms(null)
+      await host().listAgentSnapshot()
+      expect(calls('replaceNotifications').at(-1)).toEqual([[{ agentId: 'h1', machineId: 'machine-1', question: true, text: LINE }]])
+      expect(calls('hold').at(-1)).toEqual(['h1', restored, card('Tim')])
+      expect(ringing()).toEqual([])
+      expect(second.listener.noticeList({ engine: 'claude', sessionId: 's-h1' }))
+        .toEqual({ cards: [expect.objectContaining({ id: restored.slice('shown:'.length, 'shown:'.length + 8), line: LINE })] })
     })
 
     // Inside the core's process (Windows, services/inline.ts) the core's agents are read directly, with no refresh: the
