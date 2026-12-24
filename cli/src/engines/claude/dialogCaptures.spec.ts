@@ -1143,7 +1143,9 @@ describe('Claude Code 2.1.351\'s screens mid-session', () => {
     const read = screen.inspect(own(name))
     const view = read.question?.kind === 'question' ? read.question : null
     expect({ messageHold: read.messageHold, question: view?.question, rows: view?.rows.map(row => row.label) })
-      .toEqual({ messageHold: 'permission_open', question: 'Approve Bash command: rm -rf "$X"/*', rows: ['Yes', 'No'] })
+      .toEqual({ messageHold: 'permission_open', question: 'Not the whole command: Approve Bash command: rm -rf "$X"/*', rows: ['Yes', 'No'] })
+    // Claude Code warns under its box (`Dangerous rm operation …`): its yes is the computer's (#6063).
+    expect(view?.rows.filter((row) => !row.onComputer).map((row) => row.label)).toEqual(['No'])
   })
 
   // At 60 columns the question wraps and only its last line is read (`│ tool. Sign in now?`): Found, not done. Only

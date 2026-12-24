@@ -496,3 +496,34 @@ describe('a yes from afar is read from the dialog alone, whatever its size', () 
     expect(onlyNo(read('codex', pane))).toBe(true)
   })
 })
+
+describe('under a command\'s box Claude Code speaks, never the model', () => {
+  const clock = [' \u26a0 Claude Code will automatically block this request in 1:58, to avoid holding', ' up an unattended session']
+  const asked = (under: string[]) => read('claude', claude({ command: ['touch REAL'], proceed: [...under, ' Do you want to proceed?'] }))
+  it.each<[string, string[]]>([
+    ['its reason', [' This command requires approval']],
+    ['its clock for a session no one attends, wrapped', clock],
+  ])('Claude Code: %s keeps the yes', (_, under) => {
+    expect(asked(under)).toMatchObject({ command: 'touch REAL', whole: true })
+  })
+  it.each<[string, string[]]>([
+    ['a row that only begins like its clock', [' \u26a0 Claude Code will automatically block this request in 1:58']],
+    ['its clock with more words after it', [...clock.slice(0, 1), ' up an unattended session, and then some']],
+    ['a warning', [" A variable in this command can't be checked before it runs"]],
+    ['a row it doesn\'t draw', [' Something else to know']],
+  ])('Claude Code: %s takes the yes to the computer', (_, under) => {
+    expect(onlyNo(asked(under))).toBe(true)
+  })
+  it.each([
+    ['claude', 'permission-rows-2.1.357-80x24.txt'],
+    ['claude', 'autoblock-2.1.351-80x24.txt'],
+    ['claude', 'permission-powershell-rows-2.1.357-win-80x24.txt'],
+  ] as Array<[Engine, string]>)('%s: %s, a warning under its box, gives its yes on the computer only', (engine, name) => {
+    expect(onlyNo(read(engine, own(engine, name)))).toBe(true)
+  })
+  it.each(['permission-powershell-2.1.357-win-80x24.txt', 'permission-powershell-described-2.1.357-win-60x20.txt'])('Claude Code: %s keeps its yes', (name) => {
+    const view = read('claude', own('claude', name))
+    expect(view?.whole).toBe(true)
+    expect(view?.rows.every((row) => !row.onComputer)).toBe(true)
+  })
+})

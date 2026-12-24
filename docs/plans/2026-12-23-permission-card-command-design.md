@@ -71,6 +71,13 @@ A command's permission card offers Yes on the computer's behalf. Today its line 
   at the edge reads as nothing; no `/` or `..` can hide there. Never a command's words, an MCP argument, a search or an
   address: those are read from one row.
 
+  Under a command's box Claude Code speaks, never the model (Leader01): its reason (`This command requires approval`)
+  and the clock of a request it will block for a session no one attends (`⚠ Claude Code will automatically block this
+  request in m:ss, to avoid holding up an unattended session`, wrapped as it may be) keep the yes; a warning (`Dangerous
+  rm operation …`, `A variable … can't be checked before it runs`) or a row the reader doesn't know gives it on the
+  computer only, its No free. Rows inside the box, its description among them, are read as before. Bash and
+  PowerShell alike.
+
   | Engine | Dialog | Its subject | Card |
   |---|---|---|---|
   | Claude Code 2.1.357 | Command (`Bash command`, `PowerShell command`, a teammate's) | its command | `Approve Bash command: <command>` |

@@ -32,9 +32,11 @@ describe('a Claude Code command card reads the command, never the model\'s descr
     expect(view).toMatchObject({ question: 'Approve Bash command · from the worker agent: touch teammate-file.txt', command: 'touch teammate-file.txt', whole: true })
   })
 
+  // Claude Code warns under its box (`A variable in this command can't be checked before it runs`): the card shows
+  // the command, and its yes is the computer's (#6063).
   it.each(['100x30', '80x24'])('%s: six rows, each one, in order', (size) => {
     const view = asked('claude', `permission-rows-2.1.357-${size}.txt`)
-    expect(view).toMatchObject({ question: `Approve Bash command: ${SIX}`, command: SIX, whole: true })
+    expect(view).toMatchObject({ question: `Not the whole command: Approve Bash command: ${SIX}`, command: SIX, whole: false })
   })
 
   it.each(['100x30', '80x24'])('%s: 459 letters, as the pane wraps them, with no cut', (size) => {

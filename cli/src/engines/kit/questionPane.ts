@@ -498,8 +498,16 @@ function claudeCommand(lines: string[], start: number, raw: string[], engine?: P
   const header = heading || 'Bash command'
   const command = rules.length === 2 ? claudeBox(raw.slice(rules[0] + 1, rules[1])) : null
   if (command === null || !isCommand || !asks) return { header, command: command ?? '\u2026', whole: false }
-  return { header, command, whole: !command.endsWith('\u2026') }
+  // Under its box Claude Code speaks, never the model: its ordinary rows, wrapped as they may be, or a warning (`A
+  // variable … can't be checked before it runs`) or a row the reader doesn't know, whose yes is the computer's.
+  const said = engine === 'claude' ? range(rules[1] + 1, start).filter((i) => lines[i].trim()).slice(0, -1) : []
+  const plain = said.map((i) => lines[i].trim()).join(' ').replace(CLAUDE_ORDINARY_RE, '').trim() === ''
+  return { header, command, whole: !command.endsWith('\u2026') && plain }
 }
+
+/** The rows Claude Code draws under a command's box with nothing to warn of (2.1.357's binary): its reason, and the
+ *  clock of a request it will block for a session no one attends. */
+const CLAUDE_ORDINARY_RE = /This command requires approval|\u26a0 Claude Code will automatically block this request in \d+(?::\d\d){1,2}, to avoid holding up an unattended session/g
 
 // Codex asks `Would you like to run the following command?`, then its environment and the reason (the reason's own rows
 // following it), each after a blank row, then `$ <command>` to its rows, indented two; a command taller than the pane is
