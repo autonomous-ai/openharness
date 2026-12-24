@@ -509,6 +509,16 @@ describe('MachineListCache dial', () => {
     expect(online).toEqual(['a'])
   })
 
+  it('tells what the list had of a machine that comes online: offline, or not known', async () => {
+    const cache = new MachineListCache(async () => ({ status: 200, body: { machines: [row({ machineId: 'a', status: 'stopped' }), row({ machineId: 'b', status: '' })] } }),
+      () => 'zzzz', () => {}, DIR())
+    await cache.refresh()
+    const online: string[][] = []
+    cache.onOnline((id, was) => online.push([id, was]))
+    cache.applyLive([{ machineId: 'a', online: true }, { machineId: 'b', online: true }])
+    expect(online).toEqual([['a', 'offline'], ['b', 'unknown']])
+  })
+
   it('reads rows with no dial, from an old backend, as no dial', () => {
     const cache = new MachineListCache(ok([]), () => 'zzzz', () => {}, DIR())
     let told = 0
