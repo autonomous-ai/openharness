@@ -639,6 +639,9 @@ void main() {
       expect(focus.typed.where((key) => key == '\x1b'), hasLength(1));
       await interruptAfter(const Duration(milliseconds: 100));
       expect(focus.typed.where((key) => key == '\x1b'), hasLength(2));
+      // A clock set back doesn't hold it.
+      await interruptAfter(const Duration(hours: -1));
+      expect(focus.typed.where((key) => key == '\x1b'), hasLength(3));
       await focus.close();
     });
 

@@ -487,6 +487,46 @@ void main() {
     await phone.close();
   });
 
+  // Codex's own server can say a turn that is open, and has said nothing for 30 s, rests (cli/src/lib/turnActivity.ts
+  // `check`): what it does next is told by a heartbeat, as no turn starts.
+  testWidgets(
+    'idle said of a turn that goes on: at work again with its next heartbeat',
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      await phone.beats();
+      await phone.reads('idle');
+      phone.rests();
+
+      await phone.beats();
+      phone.works(timed: true);
+      await phone.ends();
+      phone.rests();
+      expect(_worked, findsOneWidget);
+      await phone.close();
+    },
+  );
+
+  testWidgets("idle leaves an engine's own dialog, which outlives its turn", (
+    tester,
+  ) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    await phone.starts();
+    await phone.hear('commander_question', {
+      'requestId': 'd1',
+      'questions': <Object>[],
+      'dialog': 'signin',
+      'line': 'Sign in to go on',
+    });
+
+    await phone.reads('idle');
+    phone.rests();
+    expect(phone.app.questionFor('m', 'a')?.requestId, 'd1');
+    await phone.close();
+  });
+
   // Esc twice within a second opens Claude Code's rewind, and the chat shows nothing of it.
   testWidgets(
     'Stop again within a second, there or in the sheet, sends no second Esc',
