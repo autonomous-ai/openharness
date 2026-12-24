@@ -59,7 +59,8 @@ export async function runScenario(driver: EvalDriver, scenario: Scenario, platfo
   } catch (thrown) {
     error = `${doing} threw: ${firstLine(thrown)}`
     // vitest's own skip of the test, by the driver's fake dial (e2e/harness/fakeDial.ts): no run, so no result to grade.
-    if ((thrown as { code?: unknown } | undefined)?.code === 'VITEST_PENDING') skipped = thrown
+    // In a later step it is a throw as any other: a run that saw something is graded.
+    if (doing === 'start' && (thrown as { code?: unknown } | undefined)?.code === 'VITEST_PENDING') skipped = thrown
   }
   try {
     await driver.stop()
