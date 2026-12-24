@@ -18,9 +18,11 @@ const LEAD_HEADINGS: ReadonlySet<string> = new Set(['Bash command', 'PowerShell 
 const NAMES_AGENT_RE = /^\s*(?:· |from the )/
 
 /** Whether the permission whose first row is at [start] is known for the lead's own. Claude Code writes a subagent's name into
- *  its heading (`Bash command · from the worker agent`), so the row under its frame is, whole, a heading of the lead's. */
+ *  its heading (`Bash command · from the worker agent`), so the row under its frame is, whole, a heading of the lead's. One
+ *  cut by its pane, a scroll mark under its rows, shows none: the frame over it is an earlier dialog's. */
 function leadAsks(capture: string, start: number): boolean {
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  if (lines.slice(start).some((line) => SCROLLED.test(line))) return false
   const top = claudeTop(lines, start)
   return top >= 0 && LEAD_HEADINGS.has(lines[top + 1].trim()) && !NAMES_AGENT_RE.test(lines[top + 2])
 }
