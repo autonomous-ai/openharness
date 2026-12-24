@@ -156,4 +156,4 @@ Never call a check passed that did not finish.
 
 Report: for each check, the command or steps, the machine or the run link, pass or fail, and the evidence (output
 excerpt, log lines, screenshot paths). For a failure: what you saw, how to reproduce it, the likely cause. Last, an
-evidence block in English ready to paste into the PR body.
+evidence block in English ready to paste into the PR body (an item in a batch: its issue).

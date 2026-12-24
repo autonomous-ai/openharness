@@ -51,15 +51,18 @@ bell. A leader reads them at once through its GitHub watch, on a ring, or at its
   issue of the same failure, else on a new issue labelled `nightly-failure` and `approved` (a fix: approved at once),
   which a leader claims (Help between tabs in leader.md); then ring `all` and tell the user. The merges go on. Then list
   `gh pr list --base main --label ready-to-merge --json number,labels,body,headRefOid,createdAt` but those labelled
-  `hold`, every team's in one queue, and take them oldest first. Just before each merge, check phase 6 with its
-  commands: the label still on and no `hold`, `ci/required` green on the head, mergeable with no conflict and no
-  unresolved review conversation (a PR still `UNKNOWN` goes last; still so, to the next batch), the evidence and
-  local-check receipts in the body, and the change (`gh pr diff <PR>`) what its approved issue asks; one that changes
-  a file `make merge-pr` runs (the [validation doc](../validation-and-release.md#reuse-after-update-branch) lists them)
-  also has the two security reviews it asks, since once merged it becomes the code `make merge-pr` runs. A PR that
-  changes anything under `.github/workflows/` or `.github/actions/`, in any letter case, `make merge-pr` refuses
-  before any CI read: its run defines its own jobs, so no check of the run holds. On that refusal, merge it by hand
-  with `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head SHA>`, after the two independent
+  `hold`, every team's in one queue, and take them oldest first. A batch pull request (Batch pull requests in phases.md)
+  is one of them: its body lists its items, and each is read against its own approved issue. From a leader's
+  `Batch <name> closed at <SHA>` until that batch merges or its leader calls it off, merge no other pull request that
+  changes a component it changes. Just before each merge, check phase 6 with its commands: the label still on and no
+  `hold`, `ci/required` green on the head, mergeable with no conflict and no unresolved review conversation (a PR still
+  `UNKNOWN` goes last; still so, to the next batch), the evidence and local-check receipts in the body, and the change
+  (`gh pr diff <PR>`) what its approved issue asks; one that changes a file `make merge-pr` runs (the
+  [validation doc](../validation-and-release.md#reuse-after-update-branch) lists them) also has the two security reviews
+  it asks, since once merged it becomes the code `make merge-pr` runs. A PR that changes anything under
+  `.github/workflows/` or `.github/actions/`, in any letter case, `make merge-pr` refuses before any CI read: its run
+  defines its own jobs, so no check of the run holds. On that refusal, merge it by hand with
+  `gh pr merge <PR> --repo <owner/repo> --squash --match-head-commit <head SHA>`, after the two independent
   security reviews the PR names and the rest of phase 6, and only then. In the merge
   clone (a separate clone used only for merges, such as `openharness-merge`; never a worktree of a clone where builders
   work: it would share their `.git` config and hooks), `git fetch origin main pull/<PR>/head` and
