@@ -100,11 +100,17 @@ describe('a Claude Code question with boxes to tick, asked alone (#6158)', () =>
     expect(r.keys).toEqual(['1', 'Tab', 'Enter'])
   })
 
-  it('presses no Submit row of the next one', async () => {
+  // Over before our Enter, another hand ended it: ours was never sent, and the next one's row isn't pressed.
+  it.each([
+    ['its boxes empty', 'Apple', ASKED, ['1', 'Tab']],
+    ['its cursor on its Submit row', 'Apple', AT_SUBMIT, ['1', 'Tab']],
+    ['words of one\'s own in it', 'Mango and kiwi', screen('typed-at-submit-2.1.357-80x24'), ['4', 'Enter', 'Tab']],
+  ])('is not sent when its asking is over before its Enter, says so, and presses nothing more: %s', async (_what, value, next, keys) => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
-    const r = rig([ASKED, AT_SUBMIT], false, 1)
-    await r.controller.answer(answer(['Apple']))
-    expect(r.keys).toEqual(['1', 'Tab'])
+    const r = rig([ASKED, next], false, 1)
+    expect(await r.controller.answer({ ...answer([]), answers: { [QUESTION]: value } }))
+      .toEqual({ ok: false, error: 'STALE_QUESTION', detail: 'That question changed before your answer arrived.' })
+    expect(r.keys).toEqual(keys)
   })
 
   it('says the answer was not sent when its Submit row stays after Enter', async () => {
