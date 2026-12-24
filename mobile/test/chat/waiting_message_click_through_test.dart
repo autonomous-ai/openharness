@@ -94,6 +94,9 @@ class _Computer {
   Completer<void>? reading;
   bool readable = true;
 
+  /// The conversation is longer than its newest page, and the page before that is on its way until this completes.
+  Completer<void>? older;
+
   /// How long an answer about the conversation, as it was when asked, is on its way; and whether its end is told at all.
   Duration lag = Duration.zero;
   bool endReadable = true;
@@ -143,12 +146,23 @@ class _Computer {
         (said['features'] as Map)['messageOutcome'] = outcomes;
         return said;
       },
-      'session_get': (_) async {
+      'session_get': (asked) async {
+        if (asked['before'] != null) {
+          await older?.future;
+          return {
+            'events': [_line('Add a page')],
+            'hasMore': false,
+          };
+        }
         await reading?.future;
         final had = [...events];
         await _onItsWay();
         return readable
-            ? {'events': had, 'hasMore': false}
+            ? {
+                'events': had,
+                'hasMore': older != null,
+                if (older != null) 'oldestCursor': 'first',
+              }
             : {'error': 'timeout'};
       },
       'session_tail': (_) async {
@@ -645,8 +659,11 @@ void main() {
     'read in the middle of the turn, and never told: once in every frame',
     () {
       /// One waits and a command ran in the turn. From here on each answer takes its time, and the reads are counted.
-      Future<_Phone> openAtWork(WidgetTester tester) async {
-        final phone = await openWithOneQueued(tester);
+      Future<_Phone> openAtWork(
+        WidgetTester tester, [
+        _Computer? computer,
+      ]) async {
+        final phone = await openWithOneQueued(tester, computer);
         await phone.runs('make');
         phone.computer.lag = const Duration(milliseconds: 100);
         phone.conn.requests.clear();
@@ -833,6 +850,52 @@ void main() {
           },
         );
       }
+
+      // Sent as the phone is just back, before a heartbeat says that the agent works.
+      for (final (what, runs) in [('', true), (', no command run', false)]) {
+        testWidgets('sent less than 2 s before that end, its row still to '
+            'come$what', (tester) async {
+          final phone = await open(tester);
+          await phone.queue(_text);
+          expect(_waiting, findsNothing);
+          await phone.told('turn_heartbeat', {});
+          if (runs) await phone.runs('make');
+          phone.computer
+            ..has(_text, phone.now)
+            ..lag = const Duration(milliseconds: 100);
+          phone.conn.requests.clear();
+          await phone.told('turn_ended', {});
+          await tester.pump(const Duration(milliseconds: 250));
+          await phone.everyFrameHas([_text], time: const Duration(seconds: 5));
+          phone.isRead();
+          expect(phone.kept, isEmpty);
+          expect(phone.reads, [_end, _page]);
+          await phone.close();
+        });
+      }
+
+      testWidgets('the second of two, as an older page is on its way since '
+          'before the end that the first was looked for at', (tester) async {
+        final older = Completer<void>();
+        final phone = await openAtWork(tester, _Computer()..older = older);
+        await phone.queue('And the header');
+        phone.conn.requests.clear();
+        phone.computer.has(_text, phone.now);
+        await phone.told('turn_ended', {});
+        final both = [_text, 'And the header'];
+        await phone.everyFrameHas(both);
+        phone.computer.has('Then the readme', phone.now);
+        await phone.told('turn_started', {'userMessage': 'Then the readme'});
+        phone.computer.has('And the header', phone.now);
+        await phone.everyFrameHas(both);
+        expect(_waiting, findsNWidgets(2));
+        expect(phone.reads, [_end]);
+        older.complete();
+        await phone.everyFrameHas(both);
+        expect(_waiting, findsNothing);
+        expect(phone.reads, [_end, _end, _page]);
+        await phone.close();
+      });
 
       testWidgets('two alike, one of them read: one waits on', (tester) async {
         final phone = await open(tester);

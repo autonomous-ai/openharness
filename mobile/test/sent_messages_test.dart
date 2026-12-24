@@ -2503,6 +2503,38 @@ void main() {
       waitsOn(app, 'go on');
     });
 
+    _run('nor is it that of one that waits, as another left in the prompt is '
+        'looked for', (app) {
+      app.start('go on');
+      app.after(1000);
+      queued(app, 'go on');
+      app.hear(app.send('and the header'), 'in_prompt', _words);
+      app.after(1000);
+      app.end();
+      app.read([(ask: 'go on', at: app.now, dated: false)]);
+      expect(app.rows, ['go on', 'and the header']);
+    });
+
+    _run(
+      'no answer, and one more end meanwhile: the page may be read, and what '
+      'waits is looked for again',
+      (app) {
+        queued(app);
+        app.after(1000);
+        app.end();
+        var mayRead = false;
+        unawaited(app.sent.lookFirst('m', 'a')!.then((_) => mayRead = true));
+        app.start('typed at the computer');
+        app.end();
+        app.read(null);
+        expect(mayRead, isTrue);
+        waitsOn(app);
+        app.read([app.asked('fix the footer')]);
+        expect(app.rows, isEmpty);
+        expect(app.reads, hasLength(2));
+      },
+    );
+
     _run('its words came back once and were changed: its row goes, theirs '
         'stay', (app) {
       final box = _Box(app);
