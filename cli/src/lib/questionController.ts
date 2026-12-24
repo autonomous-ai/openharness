@@ -1540,9 +1540,10 @@ export class QuestionWatcher {
   /**
    * Stop polling — and CLOSE any question still outstanding on this session.
    *
-   * Its callers are a turn cancelled and an agent removed: neither can answer, so whatever we announced is
-   * definitively not waiting for anybody any more, and no confirmation is wanted. A turn that ends closes its
-   * question the same way (linger, endTurn).
+   * Its callers are a turn a Stop saw end on its screen (core/turns/cancel.ts), and an agent removed: neither can
+   * answer, so whatever we announced is definitively not waiting for anybody any more, and no confirmation is wanted.
+   * A turn that ends otherwise, a Stop's that read nothing of the screen among them, closes its question once a read
+   * finds it gone (linger, endTurn).
    */
   stop(sessionId: string): void {
     // A launch read under this key is over with its row (#5650). A Stop of a pane not bound yet is not its row going: the

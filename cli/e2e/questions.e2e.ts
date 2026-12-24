@@ -5,7 +5,7 @@
  * is a question too: Yes in the window runs the command, No leaves it unrun. A message a person sends
  * meanwhile is not typed into either: the prompt drops a paste and takes its Enter as the focused row.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient, payloadOf, type Frame } from './harness/client.js'
@@ -117,6 +117,28 @@ describe('an agent asks a question', () => {
       await ended
       expect(await d.capture(agent.tmuxPane)).toContain(outcome)
     }
+    client.close()
+  })
+
+  // The Stop on a permission (#6141): Claude Code's stays open at Ctrl-C, so its Stop reads the screen and presses Esc, as
+  // Codex's does; the dialog closes and the turn ends with nothing run. The question goes from the screens with the
+  // dialog, not before, and the next message is the agent's next turn.
+  it.each(engines)('%s: a Stop while a permission is asked closes it with Esc, ends the turn, closes the question, and the next message goes', async (engine) => {
+    const d = await fresh()
+    const client = await LocalClient.connect(d)
+    const agent = await create(d, client, engine, `permit-stop-${engine}`)
+    const asked = client.next((frame) => frame.type === 'commander_question' && frame.agentId === agent.id, 30_000, 'commander_question')
+    client.send('message', { agentId: agent.id, content: '!permit printf hi' })
+    const requestId = payloadOf(await asked).requestId
+    const closed = client.next((frame) => frame.type === 'commander_question_close' && frame.payload?.requestId === requestId, 30_000, 'commander_question_close')
+    client.send('cancel', { agentId: agent.id })
+    await closed
+    const pane = await d.capture(agent.tmuxPane)
+    expect(pane).toContain('did not run printf hi')
+    expect(pane).not.toContain('Do you want to proceed?')
+    const keys = readFileSync(join(d.root, `question-keys-${engine}`), 'utf8').split('\n').filter(Boolean)
+    expect(keys).toEqual(['Escape'])
+    await turn(client, agent.id, 'after the stopped permission')
     client.close()
   })
 

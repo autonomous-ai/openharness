@@ -1,7 +1,8 @@
 /**
- * Cancelling a turn: the person interrupted it (C-c from the app, or a stop that must not wait). The
- * turn is marked closed in whichever engine holds it, input is told, the heartbeat and the question
- * watcher stop, the device's tile closes without a recap, and every window reads the agent as idle.
+ * Cancelling a turn: the person interrupted it (the app's Stop, or a stop that must not wait). The
+ * turn is marked closed in whichever engine holds it, input is told, the heartbeat stops, a question
+ * asked goes once its dialog does, the device's tile closes without a recap, and every window reads the
+ * agent as idle.
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 10: docs/design/2026-10-03-harnessd.md).
  */
