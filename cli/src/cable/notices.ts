@@ -260,10 +260,6 @@ const namesSession = ({ keys }: Pending): boolean => keys[0]?.includes(':') === 
 const seeks = (card: Pending, harness: boolean): boolean => namesSession(card)
   && (harness ? card.host !== 'harness' && (card.who !== undefined || !card.restored) : card.who !== undefined && !card.unfound)
 
-/** Whether that card is that agent's: its own, or filed under that id before it moved to its agent (look), as a dial's
- *  list may still name that one. */
-const heldBy = (card: Pending, agentId: string): boolean => card.agentId === agentId || card.filedUnder === agentId
-
 /** A change that moved no card to its agent (look): an agent's card shown is held again only as its place changes. */
 const NONE: ReadonlySet<string> = new Set()
 
@@ -483,11 +479,11 @@ export class Notices {
 
   /** A press that answers that card begins: a waiting or plain card of that agent, listed, that names the session it rang
    *  from, with no answer on its way. A Harness pane's too: its words go by the core's delivery, which tells whether they
-   *  reached it (#4829). One that moved to its agent is pinned under the id it was filed under too (heldBy), and answers
+   *  reached it (#4829). One that moved to its agent is pinned under the id it was filed under too (ownedBy), and answers
    *  to its agent. */
   pin(id: string, agentId: string): PinAnswer {
     const card = this.found(id)
-    if (!card || !heldBy(card, agentId) || card.kind === 'proceeding') {
+    if (!card || !this.ownedBy(id, agentId) || card.kind === 'proceeding') {
       return { ok: false, why: 'gone' }
     }
     const { engine, session, line, full, at } = needCard(card)
@@ -496,10 +492,11 @@ export class Notices {
     return { ok: true, pin: { id, agentId: card.agentId, engine, session, line, ...(full !== undefined && { full }), at } }
   }
 
-  /** Whether the card of that id, on the dials, is that agent's (heldBy). */
+  /** Whether the card of that id is that agent's: its own, or filed under that id before it moved to its agent (look), as
+   *  a dial's list may still name that one. */
   ownedBy(id: string, agentId: string): boolean {
-    const card = this.found(id)
-    return card !== undefined && heldBy(card, agentId)
+    const card = this.cards.get(id)
+    return card !== undefined && (card.agentId === agentId || card.filedUnder === agentId)
   }
 
   /** Whether an answer to that card, or to a quota stop's row (Needs.quotaPin, #5343), is on its way. */
@@ -857,8 +854,8 @@ export class Notices {
    *  or [again], as a card moved to it in place under the same id names its app now. Whether its drawer row changed with
    *  no question frame to carry it: one held, or its last card gone or off the dial. */
   private settle(agentId: string, was: Face | undefined, now: Face | undefined, again: boolean): boolean {
-    if (was && was.card !== now?.card && heldBy(was.card, agentId)
-      && this.cards.get(cardId(was.card.id)) === was.card) {
+    if (was && was.card !== now?.card && this.cards.get(cardId(was.card.id)) === was.card
+      && this.ownedBy(cardId(was.card.id), agentId)) {
       this.deps.close(agentId, was.card.id)
     }
     for (const card of this.of(agentId)) {
