@@ -34,6 +34,7 @@ import { createEye } from '../cable/eye/eye.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
 import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
+import { dialCommandCard } from '../cable/dialCommand.js'
 import { CableSession, NOTICE_KEY, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause, type SendOutcome } from '../cable/cableSession.js'
 import { createDialUsage, waitingAgent, waitingOutcome, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
 import { dialogLine } from '../cable/dialogLines.js'
@@ -2602,7 +2603,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     if (event.kind === 'question') {
-      const { agentId, requestId, questions } = event
+      const { agentId, requestId } = event
+      // A command's card as this computer's are (#6063): its own words on the dial, and its answer back in that machine's.
+      const questions = Array.isArray(event.questions) ? dialCommandCard(agentId, requestId, event.questions, event.permission) : event.questions
       cableHost.harness.noteCard(agentId, 'question')
       // One ring per agent's turn of queued questions, as this computer's (toCable): the next takes the first's place.
       const row = questionRowId(requestId), queued = event.queued === true

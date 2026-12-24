@@ -349,3 +349,42 @@ Real captures, taken in a throwaway tmux of a real account at its weekly limit, 
 answered. Plain text, no SGR. The banner's folder is written `/tmp/work` and the time zone `Europe/Oslo`. The
 `Switch to usage credits` form of #6018 has no capture: no account here drew it, and 2.1.357's binary holds that row
 in no string of its own, so its words come from the issue's pane and are pinned in `cli/src/cable/limitMenu.spec.ts`.
+
+## Claude Code 2.1.357 command dialogs (#6063)
+
+| File | Columns × rows | Shows |
+|---|---|---|
+| permission-ordinary-2.1.357-{100x30,80x24}.txt | 100 × 30, 80 × 24 | `touch ordinary.txt`, no description: the command a row between two dashed rules |
+| permission-described-2.1.357-{100x30,80x24}.txt | the same | `touch described.txt` under its description, a row of its own above the box |
+| permission-teammate-2.1.357-{100x30,80x24}.txt | the same | a teammate's, headed `Bash command · from the worker agent` |
+| permission-rows-2.1.357-{100x30,80x24}.txt | the same | a command of six rows, each behind a `│ ` gutter, and a note under the box |
+| permission-long-2.1.357-{100x30,80x24}.txt | the same | one line of 459 letters wrapped by the pane, every row behind the gutter |
+| permission-{rows,long}-cut-2.1.357-{100x12,80x10}.txt | 100 × 12, 80 × 10 | the same two after the window shrank: the heading and the box's start out of the pane |
+| permission-breaks-2.1.357-100x30.txt | 100 × 30 | `touch real.txt` under a description of four rows, two of them dashed: words of many rows go behind the gutter too |
+| permission-{edit,create,notebook}-2.1.357-100x30.txt | 100 × 30 | the other dialogs a card knows: an edit to `notes.txt`, a new `new.txt`, a notebook cell |
+| permission-read-2.1.357-100x30.txt | the same | a read outside the folder, `Read file` |
+| permission-fetch-2.1.357-100x30.txt | the same | a web fetch of `example.invalid` |
+| permission-{search,mcp}-2.1.357-100x30.txt | the same | `Tool use`: a web search, and a stand-in MCP server's tool `fake — Publish Tool: (MCP)` |
+| permission-exit-plan-2.1.357-100x30.txt | the same | `Exit plan mode?` under its own `▔` frame |
+| permission-{edit,fetch}-2.1.357-60x20.txt, permission-read-2.1.357-80x24.txt | 60 × 20, 80 × 24 | the same in a smaller pane: the blank rows over the dashed rule gone |
+| permission-edit-long-2.1.357-80x24.txt | 80 × 24 | an edit to a file in two long folders: the file over two rows behind a `│ ` gutter |
+| permission-edit-path100-2.1.357-80x24.txt | 80 × 24 | an edit to a path of 100 letters: the file over two rows behind a `│ ` gutter |
+| permission-edit-path160-2.1.357-80x24.txt | 80 × 24 | the same with 159 letters, over three rows |
+| permission-edit-path160-2.1.357-100x30.txt | 100 × 30 | the same at 100 columns |
+| permission-edit-path-cut-2.1.357-80x24.txt | 80 × 24 | the same with 161 letters: Claude Code cuts its start, `[+1 chars] …` |
+| permission-read-path60-2.1.357-80x24.txt | 80 × 24 | a read of a path of 60 letters outside the folder: its "allow reading from" row wraps |
+| permission-read-path160-2.1.357-80x24.txt | 80 × 24 | the same with 160 letters: its call and its folder over several rows |
+| permission-read-path160-2.1.357-100x30.txt | 100 × 30 | the same at 100 columns |
+| permission-create-space-edge-2.1.357-80x24.txt | 80 × 24 | a new file whose path wraps at a space right at the edge: the space isn't drawn |
+| permission-create-space-2.1.357-80x24.txt | 80 × 24 | the same with the space two letters in from the edge: the row is broken there |
+| permission-powershell-2.1.357-win-{100x30,80x24,60x20}.txt | 100 × 30, 80 × 24, 60 × 20 | Windows: `PowerShell command` with no description (`Run PowerShell command`), the choice cursor `>`, its "always allow access to" folder wrapped. The home is written `D:\Space\test`, letter for letter as long as it was, so the wraps stay |
+| permission-powershell-described-2.1.357-win-{100x30,80x24,60x20}.txt | the same | the same with the model's description |
+| permission-powershell-rows-2.1.357-win-{100x30,80x24,60x20}.txt | the same | a command over six rows, and Claude Code's warning under the box (`A variable or command inside double quotes … can't be checked before it runs`) |
+| permission-reason-variable-2.1.357-100x30.txt | 100 × 30 | `git commit -m "$MSG"`: under the box, why it asks (`A variable in this command can't be checked before it runs`); three rows, no "don't ask again" |
+| permission-reason-braces-2.1.357-100x30.txt | 100 × 30 | `echo "${HOME}"`: `A variable in braces in this command can't be checked before it runs` |
+| permission-reason-quoted-2.1.357-100x30.txt | 100 × 30 | `echo "$(date)"`: `Quoted text in this command can't be checked before it runs` |
+| permission-fetch-long-2.1.357-80x24.txt | the same | a long address: on its own row under `url:` |
+| permission-mcp-long-2.1.357-60x20.txt | 60 × 20 | an MCP tool with a long server and tool name: Claude Code cuts the tool's name with `…` |
+
+Real captures of Claude Code 2.1.357 in a throwaway home, in a container with no network, against a stand-in model
+that asks for the command; each dialog closed with Esc, never answered. With SGR, as tmux's `capture-pane -e` gives.

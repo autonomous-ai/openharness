@@ -374,6 +374,18 @@ describe('DeviceFleet', () => {
     expect(seen.map((e) => 'queued' in e ? e.queued : 'none')).toEqual([true, 'none', 'none', 'none'])
   })
 
+  // A command's card (#6063): this computer's dials give it their own card, from what that machine read of it. An older
+  // machine sends none, and its question goes as before.
+  it('carries a question\'s permission, and none where none came', () => {
+    const { fleet, say } = make()
+    const seen: FleetEvent[] = []
+    fleet.onEvent((e) => seen.push(e))
+    const permission = { dialog: 'Bash command', resolution: 'desktop', command: 'ls', whole: true }
+    say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'r1', questions: [{ key: 'k' }], permission } })
+    say({ type: 'commander_question', machineId: 'm1', agentId: 'a1', payload: { requestId: 'r2', questions: [{ key: 'k' }] } })
+    expect(seen.map((e) => 'permission' in e ? e.permission : 'none')).toEqual([permission, 'none'])
+  })
+
   // Another machine's dialog (#5479) is answered on that machine alone, and its own devices give it a row: no question here.
   it('surfaces no question for a dialog the far engine waits on', () => {
     const { fleet, say } = make()

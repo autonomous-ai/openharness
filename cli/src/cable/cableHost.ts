@@ -15,6 +15,7 @@
 // port across the service link. It keeps a router of its own for this computer alone, and uses it
 // whenever the fleet cannot answer — off, or its call failed — as the dial did before the fleet was a
 // service. Its tests give it a bare fleet to route over by itself.
+import { coreAnswer, coreReviewed, dialCommandCard } from './dialCommand.js'
 import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
@@ -1633,7 +1634,9 @@ export class DaemonCableHost implements CableHost {
     return !this.outside(agentId) && this.viaFleet((r) => r.canSpeakQuestion(agentId))
   }
 
-  answerReviewed(answer: ReviewedAnswer): Promise<AnswerReceipt> {
+  answerReviewed(reviewed: ReviewedAnswer): Promise<AnswerReceipt> {
+    // In the words the core asked, which it checks the answer against: a command's card reached the dial in its own (#6063).
+    const answer = coreReviewed(reviewed)
     if (this.outside(answer.agentId)) return Promise.resolve({ ok: false, error: 'Use the terminal to answer this question.' })
     // Told once at most: a fleet's router that told it and then failed is asked again here as this host's own, which
     // tells it again for the same answer (#5598 review).
@@ -1646,8 +1649,9 @@ export class DaemonCableHost implements CableHost {
   }
 
   /** False when refused, and true for an agent outside Harness, as `stopTurn`. */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean> {
+  answer(agentId: string, requestId: string, given: Record<string, string>): boolean | Promise<boolean> {
     if (this.outside(agentId)) return true
+    const answers = coreAnswer(agentId, requestId, given)
     return when(this.viaFleet((r) => r.answer(agentId, requestId, answers)), (sent) => {
       if (sent) this.answered(agentId, requestId)
       return sent
@@ -2225,7 +2229,7 @@ export function cableEventFor(
  * question screen was complete, wired and unreachable: nothing on this side ever produced the message.
  */
 export function cableQuestionFor(
-  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown } },
+  frame: { type?: string; agentId?: string; payload?: { requestId?: string; questions?: unknown; dialog?: unknown; queued?: unknown; permission?: unknown } },
 ): { agentId: string; requestId: string; questions: unknown; dialog?: PersonDialog; queued?: true } | null {
   if (frame.type !== 'commander_question' || !frame.agentId) return null
   const requestId = frame.payload?.requestId
@@ -2235,7 +2239,8 @@ export function cableQuestionFor(
   // with none to ask, so it is dropped whole rather than shown as an empty one.
   const dialog = frame.payload?.dialog
   // A question an agent queued while it works (#5520): the devices keep its agent's one ring through the next one.
-  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions, ...(frame.payload?.queued === true && { queued: true as const }) }
+  if (dialog === undefined) return { agentId: frame.agentId, requestId, questions: dialCommandCard(frame.agentId, requestId, questions, frame.payload?.permission),
+    ...(frame.payload?.queued === true && { queued: true as const }) }
   return isPersonDialog(dialog) && dialTakes(dialog) ? { agentId: frame.agentId, requestId, questions, dialog } : null
 }
 

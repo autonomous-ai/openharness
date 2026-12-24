@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   AskQuestionController,
   matchRow,
@@ -318,9 +318,11 @@ describe('AskQuestionController.answer', () => {
 describe('an answer that arrives after its question changed', () => {
   // The person saw one approval; by the time their "Yes" arrived the agent had moved on to ANOTHER. The
   // old positional fallback typed that "Yes" into the new prompt — approving a command nobody was shown.
-  const promptA = (): string => permission('claude')
-  const promptB = (): string => permission('claude').replaceAll('curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', 'rm -rf ~/projects')
-  const yesToA = { 'Approve Bash command: curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin': 'Yes' }
+  // Claude Code 2.1.357's, whose command card is whole: an older one's yes is the computer's (#6063).
+  const ordinary = readFileSync(join(__dirname, '../engines/claude/__fixtures__/permission-ordinary-2.1.357-100x30.txt'), 'utf8')
+  const promptA = (): string => ordinary
+  const promptB = (): string => ordinary.replaceAll('touch ordinary.txt', 'rm -rf ~/projects')
+  const yesToA = { 'Approve Bash command: touch ordinary.txt': 'Yes' }
 
   it('the two prompts are different dialogs with different ids', () => {
     expect(asQuestion(parseQuestionPane(promptB())).question).toBe('Approve Bash command: rm -rf ~/projects')
@@ -712,7 +714,7 @@ describe('permission prompts, per engine', () => {
     },
     {
       engine: 'codex', fixture: 'codex',
-      question: "$ printf 'hi\\n' > /private/etc/harness-probe.txt",
+      question: "Approve Shell command: printf 'hi\\n' > /private/etc/harness-probe.txt",
       rows: [
         'Yes, proceed (y)',
         "Yes, and don't ask again for commands that start with `printf 'hi\\n' > /private/etc/harness-probe.txt` (p)",
@@ -887,12 +889,29 @@ describe('QuestionWatcher on a permission prompt', () => {
     expect(seen).toHaveLength(1)
     expect(seen[0].questions[0]).toMatchObject({
       q: 'Approve Bash command: curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin',
-      options: ['Yes', 'Yes, and don’t ask again for: curl *', 'No'],
+      // Claude Code 2.1.232 draws no dashed rules: its command can't be read whole, and its yes is the computer's (#6063).
+      options: ['Yes (answer on the computer)', 'Yes, and don’t ask again for: curl * (answer on the computer)', 'No'],
       multi: false,
     })
     // Same prompt still on screen ⇒ announced once, not every 1.5s tick.
     await tick()
     expect(seen).toHaveLength(1)
+  })
+
+  // Counted by engine alone, with nothing of the agent's or the dialog's, to see how many lose their yes from afar.
+  it('says once, by engine alone, that it is an approval the reader doesn\'t know', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      const w = new QuestionWatcher({
+        getSession: () => ({ sessionId: 's1', tmuxPane: '%1', engine: 'claude' } as RegisteredSession),
+        capture: async () => permission('claude'),
+        hasDevice: () => true,
+        onQuestion: () => {},
+      })
+      const tick = (): Promise<void> => (w as unknown as { tick: (s: string) => Promise<void> }).tick('s1')
+      await tick(); await tick()
+      expect(log.mock.calls.filter(([line]) => /not known/.test(String(line))).map(([line]) => line)).toEqual(['[question] approval not known · claude'])
+    } finally { log.mockRestore() }
   })
 })
 
@@ -1084,14 +1103,22 @@ describe('two different commands are still two requestIds', () => {
     // Claude titles the prompt by the command's FIRST line; the second is only in the dialog.
     { file: 'permission-claude.txt', from: '   curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin',
       to: ['   npm test &&\n   git push', '   npm test &&\n   rm -rf ~/work'] },
-    // Codex titles it by the line just above the rows — the LAST line — so the middle one differs.
-    { file: 'permission-codex.txt', from: "  $ printf 'hi\\n' > /private/etc/harness-probe.txt",
-      to: ['  $ npm test &&\n    git status &&\n    git push', '  $ npm test &&\n    rm -rf ~/work &&\n    git push'] },
     // Hermes titles it by the URL on the second line; the first (`curl -s`) is only in the dialog.
     { file: 'permission-hermes.txt', from: '│ curl -s ', to: ['│ curl -s ', '│ rm -rf  '] },
     // Muse: what is being reached, in the body above the command.
     { file: 'permission-muse.txt', from: 'network: example.com:443 https', to: ['network: example.com:443 https', 'network: evil.example:443 https'] },
   ]
+
+  // Codex's card is the whole command since #6063 (engines/permissionCommand.spec.ts): the middle row that differs is in
+  // its words as in its id.
+  it('permission-codex.txt: a different middle row reads on the card itself', () => {
+    const [a, b] = variants('permission-codex.txt', "  $ printf 'hi\\n' > /private/etc/harness-probe.txt",
+      ['  $ npm test &&\n    git status &&\n    git push', '  $ npm test &&\n    rm -rf ~/work &&\n    git push'])
+    // Not whole: its `don't ask again` row names another command's start.
+    expect(viewIn('permission-codex.txt', b)?.kind === 'question' && viewIn('permission-codex.txt', b)?.question)
+      .toBe('Not the whole command: Approve Shell command: npm test &&\n  rm -rf ~/work &&\n  git push')
+    expect(idIn('permission-codex.txt', a)).not.toBe(idIn('permission-codex.txt', b))
+  })
 
   it.each(cases)('$file: a different command below its first line', ({ file, from, to }) => {
     const [a, b] = variants(file, from, to)
@@ -1151,11 +1178,12 @@ describe('the review\'s simulation: a real QuestionWatcher and AskQuestionContro
     w.show(pane); await w.poll()
     expect(w.announced).toEqual([idIn('permission-claude.txt', pane)])
 
-    w.show(cursorMoves(pane)[1])   // the cursor is on "No" when the answer lands
+    w.show(cursorMoves(pane)[0])   // the cursor is on row 2 when the answer lands
     w.controller.remember(w.announced[0], 's1')
-    const r = await w.controller.answer({ agentId: 'a1', requestId: w.announced[0], answers: { x: 'Yes' } })
+    // Claude Code 2.1.232's yes is the computer's (#6063); its No is the dial's.
+    const r = await w.controller.answer({ agentId: 'a1', requestId: w.announced[0], answers: { x: 'No' } })
     expect(r).toEqual({ ok: true })
-    expect(w.keys).toEqual(['1'])
+    expect(w.keys).toEqual(['3'])
   })
 
   it.each([
@@ -1358,13 +1386,16 @@ describe('every captured dialog keeps its requestId', () => {
   // Pinned from this parser before the sweep below: main's fingerprint and the dialog's signature. Bounding
   // a dialog by the one above it only ever cuts what an EARLIER dialog left on the pane, so no capture of a
   // single dialog may change id: a moved id is a question re-announced to every client, and an answer in
-  // flight refused as stale. A new fixture is pinned here by being added to the folder.
+  // flight refused as stale. A new fixture is pinned here by being added to the folder. An approval's mark is another
+  // in each process (engines/kit/requestMark.ts), so its id is pinned without it.
+  const pinnedIn = (file: string, pane: string): string => questionRequestId('s1', { ...viewIn(file, pane), mark: undefined })
   const PINNED: Record<string, string> = {
     'permission-agy.txt': 'q_bca21c05',
     'permission-claude-edit.txt': 'q_1e726361',
     'permission-claude-plan.txt': 'q_5a686475',
     'permission-claude.txt': 'q_3e2bb796',
-    'permission-codex.txt': 'q_0472f3a7',
+    // Moved once by #6063: the card reads the command, not the line over its rows.
+    'permission-codex.txt': 'q_db163989',
     'permission-commandcode.txt': 'q_f044b488',
     'permission-copilot.txt': 'q_62873249',
     'permission-cursor.txt': 'q_e2102acb',
@@ -1400,14 +1431,15 @@ describe('every captured dialog keeps its requestId', () => {
   })
 
   it.each(OPEN)('%s: alone, and under an answered prompt in scrollback', (file) => {
-    expect(idIn(file, paneOf(file))).toBe(PINNED[file])
-    expect(idIn(file, [...answered, paneOf(file)].join('\n'))).toBe(PINNED[file])
+    expect(pinnedIn(file, paneOf(file))).toBe(PINNED[file])
+    expect(pinnedIn(file, [...answered, paneOf(file)].join('\n'))).toBe(PINNED[file])
+    expect(idIn(file, [...answered, paneOf(file)].join('\n'))).toBe(idIn(file, paneOf(file)))
   })
 
   it('reads muse\'s approval, not the answered question above it (regression)', () => {
     const pane = [paneOf('question-muse.txt'), paneOf('permission-muse.txt')].join('\n')
     expect(viewIn('permission-muse.txt', pane)).toMatchObject({ question: '$ curl -s https://example.com', rows: [{ label: 'Yes, proceed (y)' }, { label: expect.stringMatching(/^Yes, don't ask again/) }, { label: expect.stringMatching(/^No/) }] })
-    expect(idIn('permission-muse.txt', pane)).toBe(PINNED['permission-muse.txt'])
+    expect(idIn('permission-muse.txt', pane)).toBe(idIn('permission-muse.txt', paneOf('permission-muse.txt')))
   })
 
   it('reads Command Code\'s footer-less question, not the answered question above it (regression)', () => {
