@@ -44,14 +44,7 @@ final _cut = {
   'question-codex',
   // A field under its last row.
   'mcp-elicitation-form-2.1.351-60x20',
-  // Claude Code's Submit tab, which plain text can't tell from a question of two rows (#6161): answered in the terminal.
-  'ask-submit-2.1.339-80x24',
-  'ask-submit-2.1.339-43x24',
-  'ask-submit-2.1.357-80x24',
-  'ask-submit-2.1.357-60x24',
-  'ask-submit-2.1.357-43x24',
-  'ask-submit-light-2.1.357-80x24',
-  'ask-four-submit-2.1.357-43x24',
+  // Claude Code's Submit tab with a question not answered (#6161): answered in the terminal.
   'gap-at-submit-2.1.339-80x24',
   'gap-at-submit-2.1.357-80x24',
   'gap-none-at-submit-2.1.357-80x24',

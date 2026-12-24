@@ -46,9 +46,8 @@ void main() {
     }
   });
 
-  // Plain text can't tell which tab is open: there, a question's two rows `Submit answers` and `Cancel` may be the
-  // Submit tab's, which would send the answers as they stand. That one is answered in the terminal.
-  test('the Submit tab is answered in the terminal', () {
+  // Every tab before Submit drawn ` ✔`: the answers over its rows, sent as they stand, as the person sees them.
+  test('the Submit tab with every question answered is answered here', () {
     for (final name in [
       'ask-submit-2.1.339-80x24',
       'ask-submit-2.1.339-43x24',
@@ -57,15 +56,37 @@ void main() {
       'ask-submit-2.1.357-43x24',
       'ask-submit-light-2.1.357-80x24',
       'ask-four-submit-2.1.357-43x24',
-      'gap-at-submit-2.1.357-80x24',
-      'gap-none-at-submit-2.1.357-80x24',
-      'gap-at-submit-2.1.339-80x24',
     ]) {
       final view = _read(_text(name));
-      expect(view?.answerable, isTrue, reason: name);
-      expect(view?.whole, isFalse, reason: name);
+      expect((view?.whole, view?.tappable), (true, true), reason: name);
+      expect(view?.rows.map((row) => row.label), [
+        'Submit answers',
+        'Cancel',
+      ], reason: name);
+      expect(
+        view?.question,
+        startsWith(name.contains('four') ? 'Morning cups:' : 'Drink:'),
+        reason: name,
+      );
     }
   });
+
+  // A tab without its ` ✔` is a question not answered: its rows `Submit answers` and `Cancel` (which plain text can't
+  // tell from a question's own) would send the form with a gap. That one is answered in the terminal.
+  test(
+    'the Submit tab with a question unanswered is answered in the terminal',
+    () {
+      for (final name in [
+        'gap-at-submit-2.1.357-80x24',
+        'gap-none-at-submit-2.1.357-80x24',
+        'gap-at-submit-2.1.339-80x24',
+      ]) {
+        final view = _read(_text(name));
+        expect(view?.answerable, isTrue, reason: name);
+        expect(view?.whole, isFalse, reason: name);
+      }
+    },
+  );
 
   test('a question of its own words that begin with Ask keeps every word', () {
     // Under an older Claude Code's chip, where no `Ask` line is drawn.

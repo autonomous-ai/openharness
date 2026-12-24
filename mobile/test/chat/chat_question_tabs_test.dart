@@ -36,17 +36,32 @@ void main() {
     expect(tester.state<ChatPageState>(find.byType(ChatPage)).pressed, ['2']);
   });
 
-  testWidgets('the Submit tab\'s card is answered in the terminal', (
+  testWidgets('the Submit tab\'s card, every question answered, sends them', (
     tester,
   ) async {
     await openChat(
       tester,
       events: const [],
-      question: _screen('gap-at-submit-2.1.357-80x24'),
+      question: _screen('ask-submit-2.1.357-80x24'),
     );
-    expect(find.text('Not the whole question'), findsOneWidget);
-    expect(find.text('1. Submit answers'), findsNothing);
-    await tester.tap(find.text('Answer in terminal'));
-    expect(tester.state<ChatPageState>(find.byType(ChatPage)).inTerminal, 1);
+    expect(find.textContaining('Drink:'), findsOneWidget);
+    expect(find.text('Answer in terminal'), findsNothing);
+    await tester.tap(find.text('1. Submit answers'));
+    expect(tester.state<ChatPageState>(find.byType(ChatPage)).pressed, ['1']);
   });
+
+  testWidgets(
+    'the Submit tab\'s card, a question unanswered, is answered in the terminal',
+    (tester) async {
+      await openChat(
+        tester,
+        events: const [],
+        question: _screen('gap-at-submit-2.1.357-80x24'),
+      );
+      expect(find.text('Not the whole question'), findsOneWidget);
+      expect(find.text('1. Submit answers'), findsNothing);
+      await tester.tap(find.text('Answer in terminal'));
+      expect(tester.state<ChatPageState>(find.byType(ChatPage)).inTerminal, 1);
+    },
+  );
 }
