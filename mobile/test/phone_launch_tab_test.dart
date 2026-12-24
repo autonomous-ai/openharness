@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +16,7 @@ import 'package:harness_mobile/phone/phone_shell_scope.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/ws/ws_conn.dart';
 
 import 'agent_pager_fixture.dart';
 import 'desk_fixture.dart';
@@ -25,6 +28,13 @@ import 'voice_fakes.dart';
 /// `docs/plans/2026-09-26-001-mobile-zero-questions.md`) — so the pager is
 /// handed no `neighbours`, and the tabs decide only where a launch lands.
 void main() {
+  /// The task Desktop's setup names its folder after, in Desktop's own words.
+  final starterTask = RegExp('starterTask = "([^"]+)"')
+      .firstMatch(
+        File('../desktop/lib/state/first_arrival.dart').readAsStringSync(),
+      )!
+      .group(1)!;
+
   /// [AgentHome] over [app], under a [PhoneShellScope] that opens an agent as
   /// the shell does: reset first, so the agent already asked for is asked for
   /// again.
@@ -182,9 +192,10 @@ void main() {
     /// The tour, from no computer to the page of the session [frame] tells of.
     Future<AppNotifier> tour(
       WidgetTester tester,
-      Map<String, dynamic> frame,
-    ) async {
-      final app = pagerApp(PagerConn());
+      Map<String, dynamic> frame, {
+      PagerConn? conn,
+    }) async {
+      final app = pagerApp(conn ?? PagerConn());
       addTearDown(app.dispose);
       final machine = app.machines.single;
       final state = app.stateOf('m')!
@@ -206,8 +217,10 @@ void main() {
               agentId: 'a',
               agentName: 'a',
               engineId: frame['engine'] as String,
-              send: (type, _) async {
-                if (type == 'message') messages.add(type);
+              send: (type, payload) async {
+                if (type == 'message') {
+                  messages.add(payload['content'] as String);
+                }
                 return true;
               },
               sendBinary: (frame) async {
@@ -272,6 +285,170 @@ void main() {
         await tour(tester, inLongFolder(parent: parent));
         expect(find.text(OnboardingCopy.micPickUp), findsNothing);
         expect(find.text(firstTaskIdeas.first), findsOneWidget);
+        await leave(tester);
+      });
+    }
+
+    /// A new session of [engine] in the folder [cwd].
+    Map<String, dynamic> freshIn(String cwd, [String engine = 'claude']) => {
+      ...fresh(engine),
+      'project': {'name': cwd.split(RegExp(r'[/\\]')).last, 'cwd': cwd},
+    };
+
+    /// Claude Code's prompt with [words] in it, written as the session writes output.
+    Future<void> drawPrompt(
+      WidgetTester tester,
+      AppNotifier app, [
+      String words = '',
+    ]) async {
+      final session = app.paneOfAgent('m', 'a')!.session!;
+      session.outputTicks.value++;
+      session.terminal.write(
+        '\x1b[H\x1b[2J${'─' * 60}\r\n❯\u00a0$words\r\n${'─' * 60}'
+        '\x1b[2;${3 + words.length}H',
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    const setupFolder = '/Users/me/harnesses/make-a-small-web-page-that';
+
+    group("in the empty folder Desktop's setup makes", () {
+      testWidgets("Desktop's own task is offered, typed, back once the prompt "
+          'is emptied, and sent once', (tester) async {
+        final conn = _FolderConn(() async => {'files': <String>[]});
+        final app = await tour(tester, freshIn(setupFolder), conn: conn);
+        expect(conn.asked, [setupFolder]);
+        expect(find.text(starterTask), findsOneWidget);
+        expect(find.text(firstTaskIdeas.first), findsNothing);
+
+        await drawPrompt(tester, app);
+        expect(typed.toString(), starterTask);
+        await drawPrompt(tester, app, 'Fix the footer');
+        expect(find.text('Fix the footer'), findsOneWidget);
+        await drawPrompt(tester, app);
+        expect(find.text(starterTask), findsOneWidget);
+
+        await tester.tap(send);
+        for (var i = 0; i < 4; i++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump();
+        }
+        expect(messages, [starterTask]);
+        expect(send, findsNothing);
+        expect(conn.asked, hasLength(1));
+        await leave(tester);
+      });
+
+      for (final (folder, engine) in [
+        ('$setupFolder-2', 'codex'),
+        ('$setupFolder-14', 'claude'),
+        (r'C:\Users\me\harnesses\make-a-small-web-page-that', 'opencode'),
+      ]) {
+        testWidgets('so too in $folder, with $engine', (tester) async {
+          final conn = _FolderConn(() async => {'files': <String>[]});
+          await tour(tester, freshIn(folder, engine), conn: conn);
+          expect(conn.asked, [folder]);
+          expect(find.text(starterTask), findsOneWidget);
+          await leave(tester);
+        });
+      }
+
+      testWidgets('nothing is offered or typed before the computer has '
+          'answered, and then it stands', (tester) async {
+        final answer = Completer<Map<String, dynamic>>();
+        final conn = _FolderConn(() => answer.future);
+        final app = await tour(tester, freshIn(setupFolder), conn: conn);
+        await drawPrompt(tester, app);
+        expect(conn.asked, [setupFolder]);
+        expect(send, findsNothing);
+        expect(find.text(OnboardingCopy.micSayWhat), findsNothing);
+        expect(typed.toString(), isEmpty);
+
+        answer.complete({'files': <String>[]});
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text(OnboardingCopy.micSayWhat), findsOneWidget);
+        expect(find.text(starterTask), findsOneWidget);
+        expect(typed.toString(), starterTask);
+        await leave(tester);
+      });
+
+      testWidgets('a conversation begun before the answer gets no task', (
+        tester,
+      ) async {
+        final answer = Completer<Map<String, dynamic>>();
+        final app = await tour(
+          tester,
+          freshIn(setupFolder),
+          conn: _FolderConn(() => answer.future),
+        );
+        await app.handleEventForTest('m', {
+          'type': 'agent_synced',
+          'payload': {
+            'agent': {
+              ...freshIn(setupFolder),
+              'sessionId': 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+              'updatedAt': '2026-12-24T09:31:02.118Z',
+            },
+          },
+        });
+        answer.complete({'files': <String>[]});
+        await drawPrompt(tester, app);
+        expect(send, findsNothing);
+        expect(typed.toString(), isEmpty);
+        await leave(tester);
+      });
+    });
+
+    final cannotTell = <String, Future<Map<String, dynamic>> Function()>{
+      'a file in it': () async => {
+        'files': ['notes.md'],
+      },
+      'an error for an answer': () async => {
+        'error': 'FORBIDDEN',
+        'files': <String>[],
+      },
+      'an answer that names no files': () async => {},
+      'a request the computer does not know': () async =>
+          throw const WsRequestFailure(
+            responseType: 'project_preview_result',
+            code: 'UNSUPPORTED',
+          ),
+      'no answer': () => Completer<Map<String, dynamic>>().future,
+    };
+    for (final MapEntry(key: what, value: answer) in cannotTell.entries) {
+      testWidgets("Desktop's setup's folder, with $what: the first idea, and "
+          'never the web page', (tester) async {
+        final conn = _FolderConn(answer);
+        final app = await tour(tester, freshIn(setupFolder), conn: conn);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(conn.asked, [setupFolder]);
+        expect(find.text(firstTaskIdeas.first), findsOneWidget);
+        expect(find.text(starterTask), findsNothing);
+        await drawPrompt(tester, app);
+        expect(typed.toString(), firstTaskIdeas.first);
+        await leave(tester);
+      });
+    }
+
+    for (final folder in [
+      '/Users/me/work/make-a-small-web-page-that',
+      '/Users/me/harnesses/work/make-a-small-web-page-that',
+      '$setupFolder/src',
+      '$setupFolder-1',
+      '$setupFolder-02',
+      '$setupFolder-old',
+      '/Users/me/harnesses/my-make-a-small-web-page-that',
+      '/Users/me/harnesses/work',
+    ]) {
+      testWidgets('another folder is not asked about: $folder', (tester) async {
+        final conn = _FolderConn(() async => {'files': <String>[]});
+        await tour(tester, freshIn(folder), conn: conn);
+        expect(conn.asked, isEmpty);
+        expect(find.text(firstTaskIdeas.first), findsOneWidget);
+        expect(find.text(starterTask), findsNothing);
         await leave(tester);
       });
     }
@@ -550,4 +727,27 @@ void main() {
       await tearDownHome(tester);
     });
   });
+}
+
+/// A computer that says what a folder holds as [answer] does, within the request's own limit.
+class _FolderConn extends PagerConn {
+  _FolderConn(this.answer);
+
+  final Future<Map<String, dynamic>> Function() answer;
+
+  /// The folders asked about.
+  final List<Object?> asked = [];
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) {
+    if (type != 'project_preview') {
+      return super.request(type, payload: payload, timeout: timeout);
+    }
+    asked.add(payload['path']);
+    return answer().timeout(timeout);
+  }
 }
