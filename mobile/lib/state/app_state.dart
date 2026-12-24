@@ -8734,6 +8734,7 @@ class AppNotifier extends ChangeNotifier {
       final refused = await _closeAgentNow(machineId, agent);
       if (refused != null) return refused;
     }
+    final asked = syncClock();
     try {
       await _conn(machineId).request(
         'agent_resume',
@@ -8750,7 +8751,7 @@ class AppNotifier extends ChangeNotifier {
     } catch (_) {
       return "The computer didn't confirm the restart. Open the harness to check.";
     }
-    sentMessages.engineGone(machineId, agentId);
+    sentMessages.engineGone(machineId, agentId, asked: asked);
     return null;
   }
 
@@ -9307,7 +9308,7 @@ class AppNotifier extends ChangeNotifier {
     MachineState machine,
     Agent stopped,
   ) async {
-    final key = (machine.machine.machineId, stopped.id);
+    final key = (machine.machine.machineId, stopped.id), asked = syncClock();
     final checking = _agentResumes[key];
     final receipt = checking ?? _newReceiptId();
     _agentResumes[key] = receipt;
@@ -9408,7 +9409,11 @@ class AppNotifier extends ChangeNotifier {
       return const RestartAgentResult();
     }
     _upsertAgent(machine, resumed, json: json);
-    sentMessages.engineGone(machine.machine.machineId, resumed.id);
+    sentMessages.engineGone(
+      machine.machine.machineId,
+      resumed.id,
+      asked: asked,
+    );
     notifyListeners();
     return const RestartAgentResult();
   }
@@ -9503,6 +9508,7 @@ class AppNotifier extends ChangeNotifier {
     if (machine == null) {
       return const RestartAgentResult(error: 'Machine not found');
     }
+    final asked = syncClock();
     Map<String, dynamic> result;
     try {
       result = await _conn(machineId).request(
@@ -9531,7 +9537,7 @@ class AppNotifier extends ChangeNotifier {
         // Malformed reply agent — harmless, the CLI's own agent_synced push still lands.
       }
     }
-    sentMessages.engineGone(machineId, agentId);
+    sentMessages.engineGone(machineId, agentId, asked: asked);
     // Absent (older daemon build) reads as true — assume resumed rather than warn about a fresh
     // session that may not have happened, since this field is purely additive UI polish.
     final resumed = result['resumed'];

@@ -582,10 +582,11 @@ class SentMessages extends ChangeNotifier {
     }
   }
 
-  /// The agent's engine ended, or is a new one, which has nothing of what the old one had not read.
-  void engineGone(String machineId, String agentId) {
+  /// The agent's engine ended, or is a new one, which has nothing of what the old one had not read. [asked]: when the person
+  /// asked for the new one here. It may have what was sent since, which is looked for once it rests.
+  void engineGone(String machineId, String agentId, {DateTime? asked}) {
     if (_agents[(machineId: machineId, agentId: agentId)] case final agent?) {
-      _lookAtRest(agent);
+      _lookAtRest(agent, until: asked);
     }
   }
 
@@ -1002,11 +1003,15 @@ class SentMessages extends ChangeNotifier {
     }
   }
 
-  void _lookAtRest(_Agent agent) {
+  void _lookAtRest(_Agent agent, {DateTime? until}) {
     _works(agent);
     agent.rests = true;
-    for (final message in agent.messages) {
-      if (message.queued) message.look = _Look.next;
+    for (final message in agent.messages.where((one) => one.queued)) {
+      if (until == null || !message.at.isAfter(until)) {
+        message.look = _Look.next;
+      } else if (agent.count == null) {
+        _count(agent, ended: false);
+      }
     }
     unawaited(_look(agent));
   }
