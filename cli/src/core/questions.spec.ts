@@ -485,6 +485,19 @@ describe('questions', () => {
     expect(call({ asking: '7|c1' }, false)).toBeUndefined()
   })
 
+  it('says whether that call is a question of the model\'s own', () => {
+    const open = (turn: object) => {
+      const { asking } = setup({ resolve: () => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1 }) as RegisteredSession,
+        liveTurn: () => ({ engine: 'claude', snapshot: () => ({ identity: 't', turnOpen: true, continued: false, call: 'c2', ...turn }) }) })
+      const said = given(asking.questionWatcher).questionOpen('a1')
+      expect(given(asking.questions).questionOpen('a1')).toBe(said)
+      return said
+    }
+    expect(open({ asking: '7|c1', question: true })).toBe(true)
+    expect(open({ asking: '7|c1' })).toBe(false)
+    expect(open({ asking: '7|c1', question: true, turnOpen: false })).toBe(false)
+  })
+
   it('answers from the hook questions the watcher keeps', () => {
     const { asking } = setup()
     asking.questionWatcher.noteHookQuestions('s1', HOOK)

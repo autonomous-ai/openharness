@@ -2163,11 +2163,11 @@ describe('a question of Claude Code is one asking (#6153)', () => {
       failure.mockReturnValue(took === 'refused' ? took : undefined)
       return took === true
     })
-    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, asking: () => state.asking, openCall: () => state.openCall,
+    const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, asking: () => state.asking, openCall: () => state.openCall, questionOpen: () => true,
       readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: async () => {},
       readQuestion: async (_session, pane) => inspect(pane).question, sendKey: vi.fn(async () => true), sendText: vi.fn(async () => true),
-      questionControlFor: () => ({ apply, failure }), asking: () => state.asking, openCall: () => state.openCall, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
+      questionControlFor: () => ({ apply, failure }), asking: () => state.asking, openCall: () => state.openCall, questionOpen: () => true, heldRequestId: (id, view) => watcher.heldRequestId(id, view),
       hookQuestions: (id) => watcher.hookQuestions(id), onKeyed: (id, requestId) => watcher.noteKeyed(id, requestId), onAnswered: (id, requestId) => watcher.noteAnswered(id, requestId) })
     const ids = () => onQuestion.mock.calls.map((call) => call[1] as string)
     // `typed`: the answer's own keys, not its review's.
@@ -2558,27 +2558,27 @@ describe('a question of Claude Code is one asking (#6153)', () => {
   })
 })
 
-// A permission that names a subagent, or whose heading is off the pane, says no place: the lead's records say nothing of it,
-// and it is told again wherever it can't be known for the one told (#6153).
-describe('a permission not known for the lead\'s (#6153)', () => {
+// A permission that names a subagent, or whose heading is off the pane, says no place, and a fork's question is drawn as its
+// lead's would be: the lead's records say nothing of it, and it is told again wherever it can't be known for the one told (#6153).
+describe('a dialog not known for the lead\'s (#6153)', () => {
   const POLL_MS = 1_500
   // The lead's turn with `toolu_2` open, the same once that call settled, and its next turn.
   const FIRST = '1766538000000|toolu_1', SECOND = '1766538000000|toolu_2', NEXT = '1766538009000|'
   const screen = (name: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${name}.txt`, import.meta.url), 'utf8')
   const LEAD = screen('permission-ordinary-2.1.357-100x30'), TALL = screen('permission-rows-cut-2.1.357-100x12')
   const AGENTS = [['a command', screen('permission-teammate-2.1.357-100x30')], ['the sandbox\'s network request', screen('teammate-network-host-lead-2.1.351-100x30')]]
-  // A fork's question reads as its lead's, so of none do the lead's records say whose it is.
-  const ANYONES = [...AGENTS, ['a question', screen('question-4opt-2.1.337-60x27')]]
+  // The questions are a fork's: the lead has no question's call open.
+  const ANYONES = [...AGENTS, ['a question', screen('question-4opt-2.1.337-60x27')], ['boxes to tick', screen('question-multi-2.1.339-60x26')]]
   const inspect = (pane: string) => screenFor('claude').inspect(pane)
   /** A daemon over [state]'s pane, its watcher and its answers wired as core/questions.ts wires them. A key closes the
-   *  dialog, unless `keyed` says else. */
-  const daemon = (state: { pane: string; asking: string | null | undefined; call?: string; keyed?: () => void }) => {
+   *  dialog, unless `keyed` says else; `question`: the lead's open call is a question of its own. */
+  const daemon = (state: { pane: string; asking: string | null | undefined; call?: string; question?: boolean; keyed?: () => void }) => {
     vi.useFakeTimers()
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const onQuestion = vi.fn(), onQuestionGone = vi.fn(), waits = vi.fn(async () => {})
     const apply = vi.fn(async () => { if (state.keyed) state.keyed(); else state.pane = ''; return true })
-    const records = { asking: () => state.asking, openCall: () => state.call }
+    const records = { asking: () => state.asking, openCall: () => state.call, questionOpen: () => state.question === true }
     const watcher = new QuestionWatcher({ getSession: row, capture: async () => state.pane, hasDevice: () => true, ...records,
       readPane: async (_session, pane) => inspect(pane), onQuestion, onQuestionGone })
     const controller = new AskQuestionController({ getSession: row, capture: async () => state.pane, acquireControl: () => () => {}, wait: waits, ...records,
@@ -2597,7 +2597,7 @@ describe('a permission not known for the lead\'s (#6153)', () => {
   }
   type State = Parameters<typeof daemon>[0]
 
-  it.each(AGENTS)('stays open when the lead\'s other call settles: %s', async (_what, pane) => {
+  it.each(ANYONES)('stays open when the lead\'s other call settles: %s', async (_what, pane) => {
     const state: State = { pane, asking: FIRST, call: 'toolu_2' }
     const t = daemon(state)
     await t.polls(2)
@@ -2609,7 +2609,7 @@ describe('a permission not known for the lead\'s (#6153)', () => {
     t.watcher.stopAll()
   })
 
-  it.each(AGENTS)('is not told a second time when the lead\'s other call settles as a read misses it: %s', async (_what, pane) => {
+  it.each(ANYONES)('is not told a second time when the lead\'s other call settles as a read misses it: %s', async (_what, pane) => {
     const state: State = { pane, asking: FIRST, call: 'toolu_2' }
     const t = daemon(state)
     await t.polls(2)
@@ -2726,7 +2726,7 @@ describe('a permission not known for the lead\'s (#6153)', () => {
       const t = daemon(state)
       await t.polls()
       t.watcher.linger('session', 'turn')
-      Object.assign(state, { pane, asking: NEXT, call: 'toolu_3' })
+      Object.assign(state, { pane, asking: NEXT, call: 'toolu_3', question: true })
       t.watcher.start('session')
       t.watcher.noteTurnStart('session')
       await t.polls(3)

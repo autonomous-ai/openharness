@@ -72,6 +72,14 @@ describe('which asking an approval of Claude Code is', () => {
     expect(asking(go(), call('a'))).toBe(asking(go()))
   })
 
+  // A fork's question is drawn word for word as its lead's, and its call is written in a transcript of its own (#6153).
+  it('says whether that call is a question of the model\'s own', () => {
+    const asks = (...lines: string[]) => turnAfter(...lines).question
+    expect(asks(go(), call('q', 'AskUserQuestion'))).toBe(true)
+    for (const lines of [[go()], [go(), call('a')], [go(), call('q', 'AskUserQuestion'), result('q')], [go(), call('q', 'AskUserQuestion'), result('q'), call('a')],
+      [go(), call('q', 'AskUserQuestion'), call('a')]]) expect(asks(...lines)).toBeUndefined()
+  })
+
   it('says the one call open in it, and none before it, past it, or beside another', () => {
     const open = (...lines: string[]) => turnAfter(...lines).call
     expect(open(go(), call('a'))).toBe('a')

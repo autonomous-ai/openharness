@@ -45,7 +45,7 @@ function rig(captures: string[], hook = false, again = Infinity) {
     capture: async () => captures[Math.min(i++, captures.length - 1)],
     sendText: async () => true,
     sendKey: async (_pane, key) => { keys.push(key); return true },
-    wait: async () => {}, asking: () => i > again ? NEXT : ASKING, openCall: () => 'toolu_2',
+    wait: async () => {}, asking: () => i > again ? NEXT : ASKING, openCall: () => 'toolu_2', questionOpen: () => true,
     ...(hook ? { hookQuestions: () => HOOK } : {}),
   })
   return { keys, controller }
