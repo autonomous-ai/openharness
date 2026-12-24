@@ -1,6 +1,6 @@
 import { parseEngineQuestionPane } from '../engines/screens.js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { questionRequestId, type QuestionView } from '../lib/questionController.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LAUNCH_READ_MS, questionRequestId, type QuestionView } from '../lib/questionController.js'
 import type { PaneAsk, PersonDialog } from '../engines/facets/screen.js'
 import { DIALOG_LINES } from '../lib/dialogLines.js'
 import type { RegisteredSession } from '../lib/registry.js'
@@ -467,6 +467,132 @@ describe('questions', () => {
     expect(came).not.toHaveBeenCalled()
     asking.windowAttached(1)
     expect(came).toHaveBeenCalledOnce()
+  })
+
+  // A window of reads with no client to tell ends unread (questionController.ts NO_CLIENT_MS), and the next client that
+  // comes has it read: a device's join and a window's attach do that, and an app away from this desk is a client too.
+  describe('an app that connects after 10 minutes with nobody here', () => {
+    const SHIP: QuestionView = { kind: 'question', question: 'Ship it?', multi: false, typeRow: null, rows: [option('1', 'Yes'), option('2', 'No')] }
+    const TEN_MINUTES = 10 * 60_000
+    const POLL = 1_500
+    beforeEach(() => { vi.useFakeTimers(); vi.spyOn(console, 'log').mockImplementation(() => {}) })
+    afterEach(() => { vi.useRealTimers() })
+
+    /** An agent whose pane shows a question, until `question` is null; `someone` is whether any client is here to be told. */
+    const drawn = (someone: boolean) => {
+      const here = { someone, question: SHIP as QuestionView | null }
+      const { deps, asking } = setup({ readQuestion: async () => ({ question: here.question, dialog: null }), someoneCanAnswer: () => here.someone })
+      const remote = vi.mocked(deps.clients.sendRemote)
+      const questionsSent = () => remote.mock.calls.filter(([frame]) => frame.type === 'commander_question').map(([frame]) => frame.agentId)
+      return { deps, asking, here, remote, questionsSent }
+    }
+
+    it('is told a question drawn meanwhile, once', async () => {
+      const { asking, here, questionsSent } = drawn(false)
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
+      expect(questionsSent()).toEqual([])
+      here.someone = true
+      asking.reannounceRemote('joined')
+      await vi.advanceTimersByTimeAsync(60_000)
+      asking.questionWatcher.stopAll()
+      expect(questionsSent()).toEqual(['a1'])
+    })
+
+    it('is told a question asked before they left once, and nobody who has it is told it again', async () => {
+      const { deps, asking, here, remote, questionsSent } = drawn(true)
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(POLL)
+      expect(questionsSent()).toEqual(['a1'])
+      asking.questionWatcher.linger('s1', 'turn')
+      here.someone = false
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
+      remote.mockClear()
+      const others = [vi.mocked(deps.clients.sendCommander), vi.mocked(deps.clients.sendLocal)]
+      for (const send of others) send.mockClear()
+      here.someone = true
+      asking.reannounceRemote('joined')
+      await vi.advanceTimersByTimeAsync(60_000)
+      asking.questionWatcher.stopAll()
+      expect(remote.mock.calls.map(([frame, connId]) => [frame.type, connId])).toEqual([['commander_question', 'joined'], ['commander_questions_open', 'joined']])
+      // The devices and the windows here.
+      expect(others.flatMap((send) => send.mock.calls)).toEqual([])
+    })
+
+    it('hears a question answered in the terminal meanwhile close, and the next app never hears of it', async () => {
+      const { asking, here, remote } = drawn(true)
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(POLL)
+      here.someone = false
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
+      here.question = null
+      here.someone = true
+      remote.mockClear()
+      asking.reannounceRemote('joined')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(remote.mock.calls.map(([frame]) => frame.type)).toEqual(['commander_question', 'commander_questions_open', 'commander_question_close'])
+      remote.mockClear()
+      asking.reannounceRemote('next')
+      await vi.advanceTimersByTimeAsync(60_000)
+      asking.questionWatcher.stopAll()
+      expect(remote.mock.calls).toEqual([[{ type: 'commander_questions_open', payload: { requestIds: [] } }, 'next']])
+    })
+
+    // A linked machine joins as an app does: every 10 minutes, for its trust group's sync, its session held 3 minutes.
+    it('costs one window of reads in all when it is a linked machine that comes again and again', async () => {
+      const { deps, asking, here } = drawn(false)
+      here.question = null
+      const reads = vi.mocked(deps.terminal.captureTerminal)
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES + POLL)
+      const each: number[] = []
+      for (let sync = 0; sync < 6; sync++) {
+        reads.mockClear()
+        here.someone = true
+        asking.reannounceRemote(`sync-${sync}`)
+        await vi.advanceTimersByTimeAsync(3 * 60_000)
+        here.someone = false
+        await vi.advanceTimersByTimeAsync(7 * 60_000)
+        each.push(reads.mock.calls.length)
+      }
+      asking.questionWatcher.stopAll()
+      expect(each).toEqual([7, 0, 0, 0, 0, 0])
+    })
+
+    it('costs no read when a window is here: nothing went unread', async () => {
+      const { deps, asking, here } = drawn(true)
+      here.question = null
+      asking.questionWatcher.linger('s1', 'attach')
+      await vi.advanceTimersByTimeAsync(TEN_MINUTES)
+      const reads = vi.mocked(deps.terminal.captureTerminal)
+      reads.mockClear()
+      for (const app of ['phone', 'machine', 'phone-again']) {
+        asking.reannounceRemote(app)
+        await vi.advanceTimersByTimeAsync(TEN_MINUTES)
+      }
+      asking.questionWatcher.stopAll()
+      expect(reads).not.toHaveBeenCalled()
+    })
+  })
+
+  // With a window here nothing goes unread for want of a client, but a launch screen held past its cap is read on no clock,
+  // only once as a client comes (questionController.ts `readPastCap`), an app away from this desk as any other.
+  it('has a launch screen skipped in the terminal, past its cap, close for an app that connects while a window is here', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const row = { agentId: 'a5', sessionId: '', boundAt: null, engine: 'codex', active: true, registeredAt: 1, primaryRuntimeKey: 'tmux:%1' } as RegisteredSession
+    let dialog: PersonDialog | null = 'update'
+    const { deps, asking } = setup({ resolve: () => row, readQuestion: async () => ({ question: null, dialog }) })
+    asking.questionWatcher.readLaunch(row)
+    await vi.advanceTimersByTimeAsync(LAUNCH_READ_MS + 60_000)
+    dialog = null
+    const remote = vi.mocked(deps.clients.sendRemote)
+    remote.mockClear()
+    asking.reannounceRemote('joined')
+    await vi.advanceTimersByTimeAsync(60_000)
+    asking.questionWatcher.stopAll()
+    vi.useRealTimers()
+    expect(remote.mock.calls.map(([frame]) => frame.type)).toEqual(['commander_question', 'commander_questions_open', 'commander_question_close'])
   })
 
   it('closes it once when the watcher still held it, and the watcher lets go of the session', () => {

@@ -225,12 +225,17 @@ export function createQuestions({
    * this computer is when it attaches (localWsServer.ts). The apps already here were told each question as it
    * opened and closed; telling them again at every join cost every app a list each time any session opened
    * here, a machine's trust-group sync every 10 min among them (#5300).
+   *
+   * It is a client come, too (clientCame): what no client was there to be told is read again, and told as any question is
+   * once a read finds it. With a client here already nothing is unread, and a join reads only a launch screen held past
+   * its cap, once: one skipped in the terminal closes, where the app would show it until the bind.
    */
   const reannounceRemote = (connId: string): void => {
     forgetGone()
     for (const asked of askedRemotely.values()) clients.sendRemote(asked, connId)
     const requestIds = [...askedRemotely.values()].map((asked) => (asked.payload as { requestId: string }).requestId)
     clients.sendRemote({ type: 'commander_questions_open', payload: { requestIds } }, connId)
+    questionWatcher.clientCame()
   }
   /**
    * A question this module asked whose agent the registry no longer finds is never answered, and nothing

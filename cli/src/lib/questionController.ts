@@ -1660,7 +1660,8 @@ export class QuestionWatcher {
    * A client came: a session whose window ended with no client to tell gets one window of reads, so the client is told
    * what it shows. Only those: a session in its window or its slow reads keeps its count, or every client that comes
    * would start KEPT_READ_MS again. Bounded by the sessions, one window each. What was said is not said again here: a
-   * window on this computer is sent what is open as it attaches (localWsServer.ts), and a device is pushed it by reset.
+   * window on this computer is sent what is open as it attaches (localWsServer.ts), an app away from it as it connects
+   * (core/questions.ts `reannounceRemote`), and a device is pushed it by reset.
    */
   clientCame(): void {
     for (const sessionId of this.unread) this.readAgain(sessionId)
