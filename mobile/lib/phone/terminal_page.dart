@@ -1470,6 +1470,16 @@ class _TerminalPageState extends State<TerminalPage>
                   // Nor over a question drawn since, which the clearing keys would reach. The task
                   // is the one drawn here: what goes is what was read.
                   if (!_offersFirstTask || !_replacesFirstTask(session)) return;
+                  // A paste goes by Return ([_sendFirstTask]), which would answer a menu drawn
+                  // over its prompt, or send what the prompt was changed to.
+                  if (holdsPasteMarker(task) &&
+                      typedPromptText(
+                            session.terminal.buffer,
+                            session.engineId,
+                          ) !=
+                          task) {
+                    return;
+                  }
                   beginWords(widget.voice, session);
                   unawaited(
                     widget.voice.submitText(
@@ -1503,15 +1513,18 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// The first session's task as it stands, which its Send sends: what the prompt holds now — Desktop's
   /// starter in OpenCode's box, the task [_raiseForFirstSession] typed into Claude Code or Codex, or
-  /// whatever it was changed to — and with an empty prompt the task it opened on. A screen caught
-  /// between two chunks, with no prompt on it, leaves it as last read ([_offered]). Null outside the
-  /// first session.
+  /// whatever it was changed to — and with an empty prompt the task it opened on. A screen with no
+  /// prompt on it, or half drawn ([Terminal.synchronizedOutputHeld]), leaves it as last read
+  /// ([_offered]). Null outside the first session.
   String? _firstTask(TerminalSession session) {
     if (!_firstTaskSession(session)) return null;
     final line = widget.notifier.firstSessionLine;
     final buffer = session.terminal.buffer;
-    final typed = typedPromptText(buffer, session.engineId);
-    if (typed == null && !cursorInPrompt(buffer, session.engineId)) {
+    final whole = !session.terminal.synchronizedOutputHeld;
+    final typed = whole ? typedPromptText(buffer, session.engineId) : null;
+    final read =
+        typed != null || (whole && cursorInPrompt(buffer, session.engineId));
+    if (!read) {
       if (_offered.value case final offered?) return offered;
     }
     if (_firstSessionLine() == OnboardingCopy.micSayWhat) {
@@ -1520,8 +1533,7 @@ class _TerminalPageState extends State<TerminalPage>
     // OpenCode's box as first read holds Desktop's starter, or nothing in a new session, which is
     // offered the same task as the others. Kept, so a box emptied on the keyboard still offers it,
     // never what was half typed there.
-    if (line != _starterFor &&
-        (typed != null || cursorInPrompt(buffer, session.engineId))) {
+    if (line != _starterFor && read) {
       _starterFor = line;
       _starter = typed;
     }
@@ -1554,11 +1566,18 @@ class _TerminalPageState extends State<TerminalPage>
     watched.addListener(_readOfferSoon);
   }
 
-  /// After the chunk is written: the tick comes before it.
-  void _readOfferSoon() => scheduleMicrotask(() {
-    final session = _offerWatchOn;
-    if (mounted && session != null) _offered.value = _firstTask(session);
-  });
+  bool _offerReadPending = false;
+
+  /// As the next frame begins, which draws what is read: once, however many chunks came before it.
+  void _readOfferSoon() {
+    if (_offerReadPending) return;
+    _offerReadPending = true;
+    SchedulerBinding.instance.scheduleFrameCallback((_) {
+      _offerReadPending = false;
+      final session = _offerWatchOn;
+      if (mounted && session != null) _offered.value = _firstTask(session);
+    });
+  }
 
   void _stopOfferWatch() {
     _offerWatchOn?.outputTicks.removeListener(_readOfferSoon);
