@@ -40,6 +40,10 @@ class ChatItem {
   /// A tool whose end may be in the conversation and was not told here ([ChatConversation.owesRead]).
   bool _owed = false;
 
+  /// The newest page went on past it, though long enough to begin here: no page begins at this message. Claude Code's
+  /// doesn't at one given in the middle of a turn (`claudePageLine`, cli/src/engines/claude/normalize.ts).
+  bool _passed = false;
+
   /// This row, kept as [read] is read of it again: what the page says of it. Heard live, a tool's words come cut.
   void _takeOver(ChatItem read) {
     text = read.text;
@@ -47,6 +51,7 @@ class ChatItem {
     toolDone = read.toolDone;
     toolError = read.toolError;
     toolOver = read.toolOver;
+    _passed = read._passed;
   }
 }
 
@@ -214,7 +219,8 @@ class ChatConversation extends ChangeNotifier {
     var records = 0;
     for (var i = items.length - 1; i > 0; i--) {
       records += items[i].role == ChatRole.tool ? 2 : 1;
-      if (items[i].role == ChatRole.user && records >= pageSize) return i;
+      if (records < pageSize) continue;
+      if (items[i].role == ChatRole.user && !items[i]._passed) return i;
     }
     return 0;
   }
@@ -258,7 +264,11 @@ class ChatConversation extends ChangeNotifier {
       for (final event in page.events) {
         _apply(event['type'], event['payload'], live: false);
       }
-      _whole = !page.hasMore && _pageStart > 0;
+      final passed = _pageStart;
+      _whole = !page.hasMore && passed > 0;
+      for (var i = 1; i <= passed; i++) {
+        items[i]._passed = true;
+      }
       _keepRows(before);
       for (final row in before) {
         row._heard = told.contains(row);
