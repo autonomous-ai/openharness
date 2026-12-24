@@ -1185,7 +1185,8 @@ export class QuestionWatcher {
   noteTurnStart(sessionId: string): void {
     // Two starts can come in one batch: the first one's read, cancelled below, still says what stood before both.
     const before = this.preTurn.get(sessionId) ?? this.pendingBaselines.get(sessionId)?.before
-    this.preTurn.delete(sessionId)
+    // The reads that missed it go with it: this start's own read may find it drawn, and a wait said next has its own two.
+    if (this.preTurn.delete(sessionId)) this.misses.delete(sessionId)
     this.cancelPending(sessionId)
     // Queued questions live only within their turn (#5520), and its end drops them, but for those whose block showed,
     // held for an answer that restarts the turn (endTurn says why). Ones whose block never showed came from a hook held
@@ -2188,16 +2189,17 @@ export class QuestionWatcher {
    * replaces, a question or a dialog of another kind, is closed first, or a client would go on showing it.
    */
   private dialogShown(sessionId: string, dialog: PersonDialog, first = false): void {
+    this.breakMisses(sessionId)
     // Claude Code's view scrolled up over its ask (#6144). Over the question told, it still waits below the edge: told
     // once, and back at the bottom the same question, in silence. Over one not told, the line alone is no proof: it rings
     // only once its wait is known (awaitDialog, askingOf), and is read again until then. At a watch's first read it
     // is told from the line itself: a wait from before the daemon or the watch began had its hook said to no one here.
     if (dialog === 'scrolled') {
       const held = this.lastId.get(sessionId)
-      if (scrolledOver(held)) { this.breakMisses(sessionId); return }
+      if (scrolledOver(held)) return
       if (held === undefined && !this.told.has(sessionId) && !first) return
-    }
-    this.breakMisses(sessionId)
+    // In the turn before's dialog's place, so that one left, as another question there says it (#6172).
+    } else this.preTurn.delete(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
     const fingerprint = `${DIALOG_SHOWN}${dialog}`
