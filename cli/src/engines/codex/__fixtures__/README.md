@@ -275,3 +275,19 @@ version written 0.175.0), plain text with no escapes. **The layout is assumed, n
 | `external-writer-0.175.0-60-from-source.txt` | the same | snapshot `chatwidget__rendering__tests__external_writer_command_center_60`, its footer wrapped | the same, its tip wrapped at 60 columns |
 | `account-check-0.175.0-from-source.txt` | `app-server/src/request_processors/thread_resume_account.rs`, with `cli_resume_account_check` on (off by default) | the error's message, wrapped at 100 columns under Codex's error mark; how the TUI draws it is assumed | the same |
 | `resuming-0.175.0-from-source.txt` | `tui/src/startup_draft.rs`, Codex's startup draft while its server resumes a conversation | snapshot `startup_draft__tests__startup_draft_full_frames` (`resuming`, 48 columns), its message and placeholder dim as the source draws them: the one file here with escapes | none: the whole screen |
+
+## A narrow pane (#6110)
+
+Real captures of codex-cli 0.180.0 (Homebrew) and 0.177.4 (npm, in a scratch folder) on macOS (arm64), in a private tmux
+server 40 columns by 24 rows, as #5623's above: a throwaway `HOME` and `CODEX_HOME`, the work folder trusted, the stub on
+127.0.0.1 as a custom `stub` provider, `codex --no-daemon -c tui.fullscreen_transcript=false`, the pane styled as a
+Harness pane. Format: `tmux capture-pane -p -e -J -S -100`, as Harness reads a pane (`lib/tmuxCapture.ts`), taken once
+two captures 400 ms apart matched. `-J` joins wrapped rows, so a narrow pane reaches the reader as Codex's own narrow
+layout: the box and its footer redrawn at 40 columns, never rows cut from a wider one. Nothing was edited; the work folder
+is drawn `~/work`.
+
+| File | Shows | Reached by |
+|---|---|---|
+| `codex-0.180.0-titled-40x24.txt`, `codex-0.177.4-titled-40x24.txt` | an empty box after a turn, the thread's title `hello` in the footer | `hello` typed and Enter, the stub answering `Done.` |
+| `codex-0.180.0-draft-40x24.txt` | `fix the login bug` in the box | typed |
+| `codex-0.180.0-draft-paragraphs-40x24.txt` | a draft of three paragraphs, its first row wrapped | a bracketed paste |

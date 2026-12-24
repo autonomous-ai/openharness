@@ -1,7 +1,7 @@
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import { appMessage } from '../testing/appMessage.js'
-import { narrowPane, scrolledBack } from '../testing/paneShapes.js'
+import { scrolledBack } from '../testing/paneShapes.js'
 import { readFileSync } from 'node:fs'
 import { AsyncResource, createHook, executionAsyncId } from 'node:async_hooks'
 import { dirname, join } from 'node:path'
@@ -6022,10 +6022,21 @@ describe('a message the app gave an id', () => {
       // A permission on screen took the message, as before.
       ['covered by a permission', 'codex', engineScreen('codex', 'stop-approval-0.180.0-80x24.txt'), 'DO:exec_command', taken],
       ['covered by a permission', 'claude', permission, 'Run this exact command with Bash, nothing else: curl -s https://api.coingecko.com/api/v3/simple/price?ids=bitcoin', taken],
-      ['too narrow: 24 columns', 'codex', narrowPane(idle, 24), 'hello', unsure],
-      ['too narrow: 24 columns', 'claude', narrowPane(engineScreen('claude', 'renamed-session-2.1.317-60.txt'), 24), 'auto mode on', unsure],
     ])('a box that cannot be read is not an empty one: %s, %s', async (_how, engine, pane, content, before) => {
       expect(await typed(engine, pane, content)).toEqual(before)
+    })
+
+    // A narrow pane reaches the reader as its app drew it, 40 columns wide (capture-pane -J joins wrapped rows): its box is
+    // read whole, so a message ends as on a wide pane.
+    const waits = (name: string) => ({ told: [['in_prompt', still(name)]], counted: ['not_submitted'], errors: [NOT_ACCEPTED] })
+    it.each<[Parameters<typeof session>[0], string, string, { told: string[][], counted: string[], errors: string[] }]>([
+      ['codex', 'codex-0.180.0-titled-40x24.txt', 'hello', taken],
+      ['codex', 'codex-0.177.4-titled-40x24.txt', 'hello', taken],
+      ['claude', 'renamed-session-2.1.358-40x24.txt', 'auto mode on', taken],
+      ['codex', 'codex-0.180.0-draft-40x24.txt', 'fix the login bug', waits('Codex')],
+      ['claude', 'multiline-draft-2.1.358-40x24.txt', 'please look at the deploy script\nand then run every test', waits('Claude Code')],
+    ])('a narrow pane is read as a wide one: %s %s', async (engine, name, content, outcome) => {
+      expect(await typed(engine, engineScreen(engine, name), content)).toEqual(outcome)
     })
   })
 

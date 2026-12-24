@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { submission as claude } from '../claude/submission.js'
 import { submission as codex } from '../codex/submission.js'
-import { narrowPane, scrolledBack } from '../../testing/paneShapes.js'
+import { scrolledBack } from '../../testing/paneShapes.js'
 
 const fixture = (engine: string, name: string): string => readFileSync(new URL(`../${engine}/__fixtures__/${name}`, import.meta.url), 'utf8')
 const rule = '─'.repeat(60)
@@ -191,7 +191,7 @@ describe('a box that cannot be read', () => {
     ['its message above, no box yet', 'claude', '❯ hello\n\n⏺ Working…', 'hello', unsure],
   ])('unreadable: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
 
-  // Scrolled back 4 rows, as copy mode shows it: the box and the footer under it are off screen.
+  // Its last 4 rows not in the capture: the box and the footer under it are not read.
   it.each<Case>([
     // The sent message's own row is read as the box, as it was.
     ['stop-idle-0.180.0', 'codex', scrolledBack(idle, 4), 'hello', { draft: true, nativeDraft: 'pending', box: 'own' }],
@@ -205,10 +205,22 @@ describe('a box that cannot be read', () => {
     ['trust-2.1.351', 'claude', fixture('claude', 'trust-2.1.351-100x30.txt'), 'trust this folder', unsure],
   ])('covered by a dialog: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
 
-  // Drawn wider than its pane, each row runs on into the next: Codex's footer takes more rows than a box has under it, and
-  // Claude Code's named rule keeps too few `─` before the name on its row.
-  it.each<Case>([
-    ['stop-idle-0.180.0 in 24 columns', 'codex', narrowPane(idle, 24), 'hello', unsure],
-    ['renamed-session-2.1.317-60 in 24 columns', 'claude', narrowPane(fixture('claude', 'renamed-session-2.1.317-60.txt'), 24), 'auto mode on', unsure],
-  ])('too narrow: %s, %s', (_how, engine, capture, prompt, before) => reads(engine, capture, prompt, before))
+})
+
+/**
+ * A narrow pane is read as its app drew it: Harness's capture joins wrapped rows (`capture-pane -J`, the pty host's `join`),
+ * so the reader gets Codex's and Claude Code's own 40-column layout, its box whole, and reads it as a wide one.
+ */
+describe('a narrow pane', () => {
+  const empty = { draft: false, nativeDraft: 'clear', box: 'empty' }, own = { draft: true, nativeDraft: 'pending', box: 'own' }
+  it.each([
+    ['codex', 'codex-0.180.0-titled-40x24.txt', 'hello', empty],
+    ['codex', 'codex-0.177.4-titled-40x24.txt', 'hello', empty],
+    ['codex', 'codex-0.180.0-draft-40x24.txt', 'fix the login bug', own],
+    ['codex', 'codex-0.180.0-draft-paragraphs-40x24.txt', 'From lead: the cleanup leaves workers running.\n\nSee 3f2a9c1, cli/src/workers.ts.\n\nAnswer with harness send lead.', own],
+    ['claude', 'renamed-session-2.1.358-40x24.txt', 'auto mode on', empty],
+    ['claude', 'multiline-draft-2.1.358-40x24.txt', 'please look at the deploy script\nand then run every test', own],
+  ] as const)('%s %s', (engine, name, prompt, reading) => {
+    expect(holding(engines[engine].read(fixture(engine, name), prompt))).toEqual(reading)
+  })
 })
