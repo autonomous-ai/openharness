@@ -2684,6 +2684,17 @@ void main() {
       }
     });
 
+    _run('signed in twice, it is there once', (app) {
+      queued(app);
+      final again = app.reopened();
+      unawaited(again.sent.restore());
+      again._time.flushMicrotasks();
+      again.sent.reconnected('m', app.now);
+      again.read([]);
+      waitsOn(again);
+      expect(again.kept, ['fix the footer']);
+    });
+
     _run('sign-out during a restore', (app) {
       queued(app);
       app._time.flushMicrotasks();
