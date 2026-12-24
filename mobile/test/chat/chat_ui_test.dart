@@ -20,6 +20,7 @@ import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/terminal/question_pane.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
 import 'package:harness_mobile/widgets/terminal_panel.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../agent_pager_fixture.dart' show goLive;
@@ -470,6 +471,64 @@ void main() {
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(reads, 1);
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a tool spins only while it runs, and is marked by what is known of its end',
+    (tester) async {
+      Map<String, dynamic> start(String id) =>
+          _event('tool_start', {'id': id, 'tool': 'Bash', 'input': 'make $id'});
+      final chat = await openChat(
+        tester,
+        events: [
+          _event('user_message', {'content': 'Build it'}),
+          start('a'),
+        ],
+        question: questionOf('Do you want to proceed?'),
+      );
+      Finder drawn(Finder what) =>
+          find.descendant(of: chat.list, matching: what);
+      void marks({int runs = 0, int over = 0, int done = 0, int failed = 0}) {
+        expect(
+          [
+            find.byType(CircularProgressIndicator),
+            find.byIcon(LucideIcons.dot),
+            find.byIcon(LucideIcons.check),
+            find.byIcon(LucideIcons.x),
+          ].map((mark) => drawn(mark).evaluate().length),
+          [runs, over, done, failed],
+          reason: 'running, over, done, failed',
+        );
+      }
+
+      Future<void> hear(List<Map<String, dynamic>> events) async {
+        chat.hear(events);
+        await frames(tester);
+      }
+
+      // Its permission is still asked for.
+      expect(find.text('Do you want to proceed?'), findsOneWidget);
+      marks(runs: 1);
+
+      await hear([answer('Building.')]);
+      marks(over: 1);
+      final dot = tester.widget<Icon>(drawn(find.byIcon(LucideIcons.dot)));
+      expect((dot.size, dot.color), (14, AppPalette.textSecondary));
+
+      await hear([start('b')]);
+      marks(runs: 1, over: 1);
+      await hear([start('c')]);
+      marks(runs: 1, over: 2);
+      await hear([_event('turn_ended', {})]);
+      marks(over: 3);
+
+      await hear([
+        _event('tool_end', {'id': 'b', 'isError': false}),
+        _event('tool_end', {'id': 'c', 'isError': true}),
+      ]);
+      marks(over: 1, done: 1, failed: 1);
+      await chat.close();
     },
   );
 

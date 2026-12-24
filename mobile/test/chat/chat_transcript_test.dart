@@ -166,6 +166,109 @@ void main() {
       },
     );
 
+    // While no terminal app is open the machine keeps `tool_end` to itself (TUI_ONLY_EVENTS, cli/src/gateway/gateway.ts).
+    group('a tool whose end was not heard', () {
+      Map<String, dynamic> start(String id) =>
+          _event('tool_start', {'id': id, 'tool': 'Bash', 'input': id});
+      Map<String, dynamic> end(String id, {bool isError = false}) =>
+          _event('tool_end', {'id': id, 'isError': isError});
+      void hear(ChatConversation chat, List<Map<String, dynamic>> events) {
+        for (final event in events) {
+          chat.ingest(
+            event['type'] as String,
+            event['payload'] as Map<String, dynamic>,
+          );
+        }
+      }
+
+      Map<String, String> tools(ChatConversation chat) => {
+        for (final row in chat.items)
+          if (row.role == ChatRole.tool)
+            row.text: row.toolDone
+                ? (row.toolError ? 'failed' : 'done')
+                : (row.toolOver ? 'over' : 'runs'),
+      };
+
+      Future<ChatConversation> opened(List<Map<String, dynamic>> page) async {
+        final chat = ChatConversation(read: (_) async => _page(page));
+        await chat.open();
+        return chat;
+      }
+
+      for (final (type, payload) in [
+        ('text_delta', {'content': 'Built.'}),
+        ('tool_start', {'id': 'b', 'tool': 'Read', 'input': 'b'}),
+        ('turn_ended', <String, dynamic>{}),
+        ('turn_started', <String, dynamic>{}),
+        ('user_message', {'content': 'And now?'}),
+      ]) {
+        test('is over at the next $type, live and in a saved page', () async {
+          final live = await opened([]);
+          hear(live, [start('a')]);
+          expect(tools(live)['a'], 'runs');
+          hear(live, [_event(type, payload)]);
+          expect(tools(live)['a'], 'over');
+
+          final saved = await opened([start('a'), _event(type, payload)]);
+          expect(tools(saved)['a'], 'over');
+        });
+      }
+
+      test('runs on through what says nothing of it', () async {
+        final chat = await opened([start('a'), _event('done', {})]);
+        hear(chat, [
+          _event('thinking_delta', {'content': 'Hm'}),
+        ]);
+        expect(tools(chat), {'a': 'runs'});
+      });
+
+      test('says how it went once its end comes, however late', () async {
+        final chat = await opened([]);
+        hear(chat, [start('a'), start('b'), end('a')]);
+        expect(tools(chat), {'a': 'done', 'b': 'runs'});
+        hear(chat, [_event('turn_ended', {}), end('b', isError: true)]);
+        expect(tools(chat), {'a': 'done', 'b': 'failed'});
+      });
+
+      test('is over at the foot of an older page', () async {
+        final chat = ChatConversation(
+          read: (before) async => before == null
+              ? _page(
+                  [
+                    _event('text_delta', {'content': 'Built.'}),
+                  ],
+                  hasMore: true,
+                  cursor: 'c1',
+                )
+              : _page([start('a')]),
+        );
+        await chat.open();
+        await chat.loadOlder();
+        expect(tools(chat), {'a': 'over'});
+      });
+
+      test('read again, stays over', () async {
+        final chat = await opened([start('a')]);
+        hear(chat, [_event('turn_ended', {})]);
+        await chat.readNewest();
+        expect(tools(chat), {'a': 'over'});
+      });
+
+      test('read while it runs, is not ended by the turn before it', () async {
+        final read = Completer<ChatHistoryPage>();
+        final chat = ChatConversation(read: (_) => read.future);
+        final opening = chat.open();
+        final asked = _event('user_message', {'content': 'build'});
+        hear(chat, [_event('turn_ended', {}), asked, start('a')]);
+        read.complete(_page([asked, start('a')]));
+        await opening;
+        expect(tools(chat), {'a': 'runs'});
+
+        hear(chat, [_event('turn_ended', {})]);
+        expect(tools(chat), {'a': 'over'});
+      });
+    });
+
     for (final (what, before, after, held) in [
       (
         'words said anew after the rows that stayed',
