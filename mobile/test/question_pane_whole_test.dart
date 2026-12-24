@@ -15,12 +15,9 @@ final _escapes = RegExp(
 );
 
 List<String> _capture(String path) => [
-  for (final line
-      in File('$_fixtures/$path')
-          .readAsStringSync()
-          .replaceAll(_escapes, '')
-          .replaceAll('\u00a0', ' ')
-          .split('\n'))
+  for (final line in File(
+    '$_fixtures/$path',
+  ).readAsStringSync().replaceAll(_escapes, '').split('\n'))
     line.trimRight(),
 ];
 
@@ -85,6 +82,16 @@ List<String> _approval(
   ...rows,
   '',
   '  Press enter to confirm or esc to cancel',
+];
+
+/// French's and Japanese's own spaces, an emoji's joined letters, Persian's break in a word, marks of their own.
+const _ordinary = [
+  'Continuer\u00a0? Oui\u202f!',
+  '確認　してください',
+  '⚠\ufe0f 👩\u200d💻',
+  'می\u200cخواهید',
+  'להמשיך\u200f?',
+  'Cha\u0323y le\u0323\u0302nh na\u0300y?',
 ];
 
 const _said =
@@ -307,17 +314,33 @@ void main() {
           '\u200b', '\u202e', '\ufeff', '\u2028', '\u00a0', //
           '\u2003', '\u202f', '\u3000', '\u2800',
         ]) {
-          final terminal = Terminal(maxLines: 200)..resize(60, 40);
-          terminal.write(_approval(['rm -rf$letter~']).join('\r\n'));
-          final view = readQuestionPane(terminal, QuestionEngine.codex)!;
-          expect(
-            (view.answerable, view.whole),
-            (true, false),
-            reason: letter.runes.first.toRadixString(16),
-          );
+          for (final command in ['rm -rf$letter~', 'rm -rf ~$letter']) {
+            final terminal = Terminal(maxLines: 200)..resize(60, 40);
+            terminal.write(_approval([command]).join('\r\n'));
+            final view = readQuestionPane(terminal, QuestionEngine.codex)!;
+            expect(
+              (view.answerable, view.whole),
+              (true, false),
+              reason: letter.runes.first.toRadixString(16),
+            );
+          }
         }
       },
     );
+
+    test('but its reason may be in any language', () {
+      for (final why in _ordinary) {
+        final view = _codex(
+          _approval(['ls'], above: ['', '  Reason: $why', '  $why', '']),
+        );
+        expect((view.command, view.whole), (true, true), reason: why);
+      }
+      // Rows of the command that read as one are the command's.
+      expect(
+        _codex(_approval(['cat', '', 'Reason: it', 'rm\u00a0-rf ~'])).whole,
+        isFalse,
+      );
+    });
 
     test('when it is taller than what is read of the buffer', () {
       final terminal = Terminal(maxLines: 400)..resize(60, 40);
@@ -584,6 +607,81 @@ void main() {
       ];
       expect(_claude(fetch('https://example.invalid/page')).whole, isTrue);
       expect(_claude(fetch('https://example.invalid/pa…')).whole, isFalse);
+    });
+
+    group('in the words of', () {
+      final asked = {
+        'a Claude Code question': (String words) => _claude(ask([words])),
+        'an MCP server\'s form': (String words) => _claude([
+          '─' * 40,
+          '  MCP server “db” requests your input',
+          '  $words',
+          '',
+          '  ❯ Accept    Decline',
+          '',
+          '  Esc to cancel · ↑/↓ to navigate',
+        ]),
+        'a prompt for a page': (String words) => _claude([
+          '─' * 40,
+          ' Fetch',
+          ' Claude wants to fetch content from example.invalid',
+          '╌' * 40,
+          ' url: https://example.invalid/page',
+          ' prompt: $words',
+          ' $words',
+          '╌' * 40,
+          ' Do you want to allow Claude to fetch this content?',
+          ' ❯ 1. Yes',
+          '   2. No, and tell Claude what to do differently',
+          '',
+          ' enter to confirm · esc to cancel',
+        ]),
+        'a tool Codex asks about': (String words) => _codex([
+          '• Calling docs.send',
+          '',
+          '  Field 1/1',
+          '  Allow the docs MCP server to run tool "send"?',
+          '',
+          '  text: $words',
+          '',
+          '  › 1. Allow   Run the tool and continue',
+          '    2. Cancel  Cancel this tool call',
+          '  enter to submit | esc to cancel',
+        ]),
+      };
+      for (final MapEntry(key: name, value: read) in asked.entries) {
+        test('$name is whole in any language, but not with its letters '
+            'turned around', () {
+          for (final words in _ordinary) {
+            expect(read(words).whole, isTrue, reason: words);
+          }
+          for (final turn in ['\u202e', '\u202b', '\u2067']) {
+            expect(
+              read('Send it$turn to me').whole,
+              isFalse,
+              reason: turn.runes.first.toRadixString(16),
+            );
+          }
+        });
+      }
+    });
+
+    test('of a page is not whole with a space in its address', () {
+      final view = _claude([
+        '─' * 40,
+        ' Fetch',
+        ' Claude wants to fetch content from example.invalid',
+        '╌' * 40,
+        ' url: https://example.invalid/a\u00a0b',
+        ' prompt: Read it',
+        '╌' * 40,
+        ' Do you want to allow Claude to fetch this content?',
+        ' ❯ 1. Yes',
+        '   2. No, and tell Claude what to do differently',
+        '',
+        ' enter to confirm · esc to cancel',
+      ]);
+      expect((view.answerable, view.whole), (true, false));
     });
 
     test('of an MCP server is whole only right under its rule', () {

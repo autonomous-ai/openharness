@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -244,6 +245,9 @@ void main() {
         phone.session.status = TerminalSessionStatus.controlling;
         await tester.pump(const Duration(milliseconds: 100));
         expect(phone.keys.toString(), pressed);
+        // Past the moment it is looked for again.
+        await frames(tester);
+        expect(phone.keys.toString(), pressed);
       }
       await phone.close();
     });
@@ -295,7 +299,47 @@ void main() {
         await tester.pump();
         expect(phone.keys.toString(), isEmpty);
         await frames(tester);
+        expect(phone.keys.toString(), isEmpty);
       }
+      await phone.close();
+    });
+
+    testWidgets('but only being drawn again, takes the tap as it is back', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      await phone.draws(_queued(_wholeQueue));
+      phone.session.terminal.write('\x1b[H\x1b[2J');
+      await tester.tap(find.text('1. Yes'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(phone.keys.toString(), isEmpty);
+      phone.session.terminal.write(_queued(_wholeQueue));
+      await frames(tester);
+      expect(phone.keys.toString(), '1');
+      await phone.close();
+    });
+
+    testWidgets('takes one tap while the screen still shows it', (
+      tester,
+    ) async {
+      final phone = await open(tester);
+      await phone.draws(_queued(_wholeQueue));
+      for (var tap = 0; tap < 2; tap++) {
+        await tester.tap(find.text('1. Yes'));
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      expect(phone.keys.toString(), '1');
+      // The next one, in the same words.
+      await phone.draws(_queued('• Working').replaceFirst('Go on?', 'Wait'));
+      await phone.draws(_queued(_wholeQueue));
+      await tester.tap(find.text('1. Yes'));
+      await tester.pump();
+      expect(phone.keys.toString(), '11');
+      // A press that never landed is made again.
+      await tester.pump(const Duration(seconds: 3));
+      await tester.tap(find.text('1. Yes'));
+      await tester.pump();
+      expect(phone.keys.toString(), '111');
       await phone.close();
     });
 
@@ -323,6 +367,28 @@ void main() {
       }
       await phone.close();
     });
+
+    testWidgets(
+      'takes no spoken answer for the one that came as it was heard',
+      (tester) async {
+        final phone = await open(tester);
+        final button = find.byType(ChatMicButton).hitTestable();
+        await phone.draws(_queued(_wholeQueue));
+        final heard = phone.mic.stt.pending = Completer<String>();
+        await tester.tap(button);
+        await tester.pump();
+        await tester.tap(button);
+        await tester.pump();
+        await phone.draws(others.last);
+        expect(find.text('Delete it all?'), findsOneWidget);
+        heard.complete('yes');
+        await frames(tester);
+        expect(phone.keys.toString(), isEmpty);
+        expect(phone.mic.voice.transcript, 'yes');
+        phone.mic.voice.clear();
+        await phone.close();
+      },
+    );
   });
 
   testWidgets('an MCP server\'s words stand over its Accept, and each of its '
