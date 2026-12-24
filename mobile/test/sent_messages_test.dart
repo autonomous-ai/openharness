@@ -1961,6 +1961,41 @@ void main() {
       expect(app.line, (text: _words, error: true));
     });
 
+    _run('refused, its text changed by the person meanwhile: no row', (app) {
+      final box = _Box(app);
+      final id = box.send('fix the footer');
+      app.sent.reconnected('m', app.now);
+      app.read([]);
+      box.type(' now');
+      app.hear(id, 'waiting', _words);
+      app.after(3000);
+      expect(app.rows, ['fix the footer']);
+      app.hear(id, 'refused', _words);
+      expect(app.rows, isEmpty);
+      expect(box.text, 'fix the footer now');
+      expect(app.line, (text: _words, error: true));
+    });
+
+    _run('it did not leave, and its text was changed meanwhile: no row', (app) {
+      final box = _Box(app);
+      app.hear(box.send('one'), 'refused', _words);
+      box.type('\n\ntwo');
+      app.after(600);
+      app.working = true;
+      final terminal = Completer<void>();
+      box.press((text) async {
+        await terminal.future;
+        app.sent.notSent(app.send(text));
+        return false;
+      });
+      box.type('s');
+      terminal.complete();
+      app._time.flushMicrotasks();
+      expect(app.rows, isEmpty);
+      expect(box.text, 'one\n\ntwos');
+      expect(app.line, (text: _words, error: true));
+    });
+
     _run('a question open as it is sent: no row', (app) {
       app
         ..working = true
