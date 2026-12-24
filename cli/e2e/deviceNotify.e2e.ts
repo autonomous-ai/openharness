@@ -522,7 +522,7 @@ describe('harness device notify', () => {
     const long = await plugged(desk, { questionLong: 'v1' })
     const plain = await plugged(desk, undefined, 'E2E-B', 'e2:e0:00:00:00:0b')
     await listed(long, id)
-    const command = `printf ${Array.from({ length: 60 }, (_, i) => `part-${String(i).padStart(3, '0')}`).join('+')}`
+    const command = `printf %s ${Array.from({ length: 60 }, (_, i) => `part-${String(i).padStart(3, '0')}`).join(' ')}`
     expect(Buffer.byteLength(command)).toBeGreaterThan(500)
     const since = long.messages.length
     window.send('message', { agentId: id, content: `!permit ${command}` })
@@ -532,7 +532,9 @@ describe('harness device notify', () => {
     const whole = await opened(long, id)
     expect(whole).toMatchObject({ ok: true })
     const [asked] = whole.questions as Array<{ q: string; options: string[] }>
-    expect(asked.q).toBe(`Allow: ${command}`)
+    // Claude Code wraps a long command in its box, and the card reads it row by row (#6063): every byte is there.
+    expect(asked.q.replace(/\n/g, '')).toBe(`Allow: ${command}`)
+    expect(Buffer.byteLength(asked.q)).toBeGreaterThan(500)
     expect(asked.options[0]).toBe('Yes')
 
     const cut = await opened(plain, id)
@@ -548,7 +550,7 @@ describe('harness device notify', () => {
     expect(await long.next((m) => m.t === 'answer.receipt' && m.requestId === 'send-long', 45_000, 'its yes taken'))
       .toMatchObject({ ok: true })
     await long.next((m) => m.t === 'question.close' && m.agentId === id, 45_000, 'the ask closed', since)
-    await until('the command run', async () => (await d.capture(String((await row(window, id))?.tmuxPane))).includes('ran printf part-000'), 45_000, 200)
+    await until('the command run', async () => (await d.capture(String((await row(window, id))?.tmuxPane))).includes('ran printf %s part-000'), 45_000, 200)
     window.close()
   })
 
