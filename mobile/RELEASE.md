@@ -70,6 +70,10 @@ Xcode ▸ Settings ▸ Accounts (a member of the Autonomous Inc. team): it archi
 validated first — altool cannot borrow Xcode's session — so `--validate-only` refuses this path, and
 a duplicate build number shows up as the upload failing.
 
+The Mac must be unlocked, as Xcode can't read its account behind a locked screen: the script looks
+before it builds, and stops there if it is locked. If the screen locks during the build, the signing
+fails and the archive is kept: unlock the Mac and finish with `--skip-build`.
+
 Build 49 used this path, by hand. Apple accepted the upload and started processing it. Xcode reported a
 non-blocking missing dSYM for the vendored WebRTC framework; native crashes inside that framework
 may lack symbolicated stacks until the matching symbols are supplied.
