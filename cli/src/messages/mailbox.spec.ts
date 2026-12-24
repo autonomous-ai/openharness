@@ -2,6 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { hookContracts } from '../engines/hooks.js'
+import { PROCESS_ENGINES } from '../engines/types.js'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { PaneInbox } from './inbox.js'
 import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOLD_LOG_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, TURN_FRESH_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
@@ -967,5 +969,126 @@ describe('a held delivery is logged on the computer it waits on (#5747)', () => 
     refuse(t, deliveries[0], 'team_waiting_idle')
     await settled()
     expect(turnClosed).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('an agent whose engine has no messages hook (#6050)', () => {
+  const IN_TURN = { state: 'queued', reason: 'working: arrives when its turn ends', code: 'AGENT_IN_TURN' }
+  const WORKING = { state: 'queued', reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' }
+  const UNREAD = { state: 'queued', reason: "idle, but its prompt can't be read: arrives when it reads its messages", code: 'PROMPT_UNREAD' }
+  const NOT_READY = { state: 'queued', reason: "idle, but its pane isn't ready: arrives when it next runs", code: 'PANE_NOT_READY' }
+  const at = (engine: string, over: Partial<MailboxDeps> = {}) => {
+    const t = setup(over)
+    t.setAgent({ pane: '%3', session: 's1', available: true, engine })
+    return t
+  }
+  const last = (t: ReturnType<typeof setup>) => { const { state, reason, code } = t.statuses.at(-1)!; return { state, reason, code } }
+  const settled = () => new Promise((done) => setImmediate(done))
+
+  it('at work, its message arrives when its turn ends, however long it waits, and no tool call is ever named', () => {
+    // Eight messages to a working agy read "arrives at its next tool call", which no tool call of agy's ever took.
+    const t = at('agy')
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    expect(last(t)).toEqual(IN_TURN)
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(IN_TURN)
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    expect(last(t)).toEqual(IN_TURN)
+    // The core holds the next behind the turn, and writes it as the turn ends.
+    t.tick(MAX_BACKOFF_MS)
+    t.mailbox.pump()
+    t.event(delivery.attempt!.id, 'queued')
+    t.tick(PARK_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(IN_TURN)
+    t.event(delivery.attempt!.id, 'started')
+    expect(delivery).toMatchObject({ state: 'delivered', via: 'prompt' })
+    expect(t.statuses.map((s) => s.code)).not.toContain('NO_TOOL_CALL')
+  })
+
+  it.each(['claude', 'codex'])('%s keeps its words: its next tool call, until none has come for a long while', (engine) => {
+    const t = at(engine)
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    expect(last(t)).toEqual(WORKING)
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual({ state: 'queued', reason: HOOKLESS_REASON, code: 'NO_TOOL_CALL' })
+  })
+
+  it('is told by what installs the hook, for every engine: one that gains it takes the hook\'s words with it', () => {
+    const installed: Readonly<Record<string, { settings: { inbox?: unknown } }>> = hookContracts
+    for (const engine of PROCESS_ENGINES) {
+      const t = at(engine)
+      t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+      expect(last(t), engine).toEqual(installed[engine]?.settings.inbox ? WORKING : IN_TURN)
+    }
+  })
+
+  it.each(['agy', 'copilot'])('%s, its turn known to be closed: arrives when it reads its messages, however long it waits; the core\'s other reasons stay', async (engine) => {
+    // No run of its own takes it: "arrives when it next runs" is the messages hook's promise.
+    const lines: string[] = []
+    const t = at(engine, { turnClosed: async () => true, log: (line) => { lines.push(line) } })
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(UNREAD)
+    expect(lines).toEqual([`[agent-messages] held · PROMPT_UNREAD · engine=${engine}`])
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(last(t)).toEqual(UNREAD)
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(UNREAD)
+    for (const [refusal, code] of [['team_waiting_draft', 'PANE_DRAFT'], ['team_waiting_user', 'PANE_DIALOG']] as const) {
+      t.tick(MAX_BACKOFF_MS)
+      t.mailbox.pump()
+      t.event(delivery.attempt!.id, 'rejected', refusal)
+      expect(last(t)).toEqual({ state: 'queued', reason: deliveryLine(code), code })
+    }
+  })
+
+  it.each(['claude', 'codex'])('%s, its turn known to be closed, keeps its words: arrives when it next runs', async (engine) => {
+    const t = at(engine, { turnClosed: async () => true })
+    t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(last(t)).toEqual(NOT_READY)
+  })
+
+  it('an agent gone before the core answers has no engine to tell by: its pane is not ready', async () => {
+    const t = at('agy', { turnClosed: async () => true })
+    t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+    t.setAgent(null)
+    await settled()
+    expect(last(t)).toEqual(NOT_READY)
+  })
+
+  it('news to it arrives only as it reads its messages, and is never typed', () => {
+    const t = at('agy')
+    const news = t.accept({ ...message(), fyi: true })
+    expect(last(t)).toEqual({ state: 'queued', reason: 'news: arrives when it reads its messages; it starts no turn', code: 'NEWS_UNTIL_READ' })
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(t.delivered).toEqual([])
+    expect(t.statuses).toHaveLength(1)
+    t.mailbox.read('api', ['m0000001'])
+    expect(news).toMatchObject({ state: 'delivered', via: 'read' })
+  })
+
+  it('a message an earlier release left waiting on its next tool call says the true reason at the first look', () => {
+    const t = at('agy')
+    const delivery = t.accept()
+    delivery.reason = deliveryLine('AGENT_WORKING')
+    t.mailbox.pump()
+    expect(delivery.reason).toBe(IN_TURN.reason)
+  })
+
+  it('its hold is logged by its own code', () => {
+    const lines: string[] = []
+    const t = at('agy', { log: (line) => { lines.push(line) } })
+    t.event(t.accept().attempt!.id, 'rejected', 'team_waiting_idle')
+    expect(lines).toEqual(['[agent-messages] held · AGENT_IN_TURN · engine=agy'])
   })
 })

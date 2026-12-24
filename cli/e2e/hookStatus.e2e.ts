@@ -185,7 +185,8 @@ describe('hook-driven agent status', () => {
     expect(client.frames.indexOf(done)).toBeGreaterThan(client.frames.indexOf(next))
   })
 
-  it.each(engines)('%s: a cancel from the app types one Ctrl-C, and the next message is a fresh turn', async (engine) => {
+  // Codex's Stop is Esc, read from its screen, as Ctrl-C quits an idle Codex (#6069); Claude Code's is Ctrl-C.
+  it.each(engines)('%s: a cancel from the app types one key, and the next message is a fresh turn', async (engine) => {
     const { d, client, agent, isWorking } = await setUp(engine, `cancel-${engine}`)
     const started = client.next(isTurn('turn_started', agent.id), TURN_MS, 'turn_started')
     client.send('message', { agentId: agent.id, content: '!hold' })
@@ -194,7 +195,7 @@ describe('hook-driven agent status', () => {
     client.send('cancel', { agentId: agent.id })
     await client.turn(agent.id, 'after the cancel', TURN_MS)
     const interrupts = readFileSync(join(d.engineConfig.root, 'interrupts'), 'utf8').split('\n').filter(Boolean)
-    expect(interrupts.map((line) => line.split(' ')[0])).toEqual(['C-c'])
+    expect(interrupts.map((line) => line.split(' ')[0])).toEqual([engine === 'codex' ? 'Escape' : 'C-c'])
   })
 
   it.each(engines)('%s: a permission asked: the agent stops reading as working at the hook, the question is shown at the next poll, and an answer sets it working again', async (engine) => {
@@ -220,10 +221,11 @@ describe('hook-driven agent status', () => {
 
   it.each([
     ['its subagent', ''],
+    ['its subagent, on a release that lists no running tasks', '', { withoutTaskList: true }],
     ['its subagent, while one of Claude Code\'s own forked agents ends (a stop the hook drops)', ' helper'],
     ['its subagent, while another is resumed and ends (a start with its own stop)', ' resume'],
-  ])('claude: a lead whose subagent still runs stays working past its own Stop, and ends at its Stop after the subagent stops: %s', async (_, extra) => {
-    const { d, client, agent, fence } = await setUp('claude', `spawn-claude${extra.replace(' ', '-')}`)
+  ])('claude: a lead whose subagent still runs stays working past its own Stop, and ends at its Stop after the subagent stops: %s', async (_, extra, release: Partial<EngineConfig> = {}) => {
+    const { d, client, agent, fence } = await setUp('claude', `spawn-claude${extra.replace(' ', '-')}`, release)
     const since = client.frames.length
     const stops = hooksRan(d, 'Stop', agent.sessionId)
     const answered = client.next(said(agent.id, 'started scout in the background'), TURN_MS, 'the lead\'s answer')
@@ -242,6 +244,94 @@ describe('hook-driven agent status', () => {
     expect(wrapUp && client.frames.indexOf(wrapUp) < client.frames.indexOf(end), 'the lead\'s wrap-up before its turn ends').toBe(true)
     await fence()
     expect(client.frames.slice(since).filter(isTurn('turn_ended', agent.id))).toHaveLength(1)
+  })
+
+  /**
+   * A lead that goes on past Stops of its own while something of it still runs: `goesOn` waits for one more
+   * answer and its Stop, and reads the lead still working after them, `ends` releases what still runs and reads Finished once, after the answer to its end.
+   * A prompt sent meanwhile closes the turn it follows and opens its own, so a turn is open while the last of these
+   * frames is a start.
+   */
+  function lead({ d, client, agent, fence }: Run) {
+    const since = client.frames.length
+    let stops = hooksRan(d, 'Stop', agent.sessionId)
+    const turns = () => client.frames.slice(since).filter((frame) => isTurn('turn_started', agent.id)(frame) || isTurn('turn_ended', agent.id)(frame))
+    const stillWorking = async (when: string) => {
+      const row = await fence()
+      expect(turns().at(-1)?.type, `a turn open ${when}`).toBe('turn_started')
+      expect(client.frames.slice(since).filter(notified(agent.id)), `no Finished ${when}`).toEqual([])
+      expect(row.activity?.state, `working ${when}`).toBe('working')
+    }
+    const release = (name: string) => writeFileSync(join(d.engineConfig.root, `${name}.release`), 'go')
+    return {
+      stillWorking,
+      release,
+      ask: (content: string) => client.send('message', { agentId: agent.id, content }),
+      async goesOn(when: string, answer: string) {
+        await client.waitFor(said(agent.id, answer), TURN_MS, `its answer ${when}`, since)
+        await until(`its Stop ${when}`, () => hooksRan(d, 'Stop', agent.sessionId) > stops, TURN_MS, 50)
+        stops++
+        await stillWorking(when)
+      },
+      async ends(name: string) {
+        const finished = client.next(notified(agent.id), TURN_MS, 'Finished')
+        release(name)
+        const done = await finished
+        await fence()
+        const answer = client.frames.slice(since).find(said(agent.id, `${name} found 3 files`))
+        expect(answer && client.frames.indexOf(answer) < client.frames.indexOf(done), 'the answer to its end before Finished').toBe(true)
+        expect(client.frames.slice(since).filter(notified(agent.id)), 'one Finished').toHaveLength(1)
+        expect(turns().at(-1)?.type, 'the turn ended').toBe('turn_ended')
+      },
+    }
+  }
+
+  // #6054: each of these read finished while work went on, or working long after it ended, when only a count was kept.
+  it('claude: a prompt answered while a subagent runs leaves the lead working until that subagent\'s end is answered', async () => {
+    const turn = lead(await setUp('claude', 'prompt-between-claude'))
+    turn.ask('!spawn scout')
+    await turn.goesOn('with its subagent running', 'started scout')
+    turn.ask('a word meanwhile')
+    await turn.goesOn('after a prompt, its subagent still running', 'a word meanwhile')
+    await turn.ends('scout')
+  })
+
+  it('claude: two subagents, the first one\'s end handed to the lead as a new prompt: working until the second one\'s is answered', async () => {
+    const turn = lead(await setUp('claude', 'two-subagents-claude'))
+    turn.ask('!spawn scout,mate handback')
+    await turn.goesOn('with both running', 'started scout,mate')
+    turn.release('scout')
+    await turn.goesOn('with the first one\'s end answered and the second running', 'scout found 3 files')
+    await turn.ends('mate')
+  })
+
+  it('claude: a workflow, whose agent the list does not name, with a prompt between: working until the workflow\'s end is answered', async () => {
+    const turn = lead(await setUp('claude', 'workflow-claude'))
+    turn.ask('!spawn scout workflow')
+    await turn.goesOn('with its workflow running', 'started scout')
+    turn.ask('a word meanwhile')
+    await turn.goesOn('after a prompt, its workflow still running', 'a word meanwhile')
+    await turn.ends('scout')
+  })
+
+  it('claude: a subagent stopped by the lead, which sends no SubagentStop: the turn ends at the lead\'s Stop, and Finished comes once, with the notice of the stop', async () => {
+    const run = await setUp('claude', 'killed-subagent-claude')
+    const { d, client, agent, fence } = run
+    const turn = lead(run)
+    const since = client.frames.length
+    turn.ask('!spawn scout killed')
+    await until('the subagent to start', () => hooksRan(d, 'SubagentStart', agent.sessionId) === 1, TURN_MS, 50)
+    await turn.stillWorking('with its subagent running')
+    const ended = client.next(isTurn('turn_ended', agent.id), AT_ONCE_MS, 'turn_ended at the lead\'s Stop')
+    turn.release('scout')
+    await ended
+    const finished = client.next(notified(agent.id), TURN_MS, 'Finished')
+    writeFileSync(join(d.engineConfig.root, 'scout.notice'), 'go')
+    await finished
+    await fence()
+    expect(client.frames.slice(since).filter(isTurn('turn_ended', agent.id))).toHaveLength(1)
+    expect(client.frames.slice(since).filter(notified(agent.id))).toHaveLength(1)
+    expect(hooksRan(d, 'SubagentStop', agent.sessionId), 'no SubagentStop for it').toBe(0)
   })
 
   it('codex: a lead with a subagent ends once, as today: no subagent hook is installed or waited for', async () => {

@@ -49,11 +49,11 @@ A harness is named `Name-xxxx`, its name and the first 4 characters of its id, i
 pane says who is sending, and the tab it came from when that is another; a message goes to any harness of the account
 that is in a tab, on this machine or another of the owner's paired machines, while the account has Agent Messages on
 (as each of the two computers last read it). In a tab shared with another account, its harnesses are reached in that
-tab only. A working agent reads a message at its next tool call, through Harness's PostToolUse hook, with nothing
-typed into its pane; an idle agent gets it as a prompt, typed only into an empty composer. Each message arrives under
-one header line naming its sender, never as the person's words, and waits until it is delivered. `harness keys` goes
-from any harness of the account into another, on the account's own computers, and never presses `C-c`;
-the computer of the pane checks it. See the [design](../docs/design/2026-10-10-agent-messages.md).
+tab only. An idle agent gets a message as a prompt, typed only into an empty composer. A working Claude Code or Codex
+gets it the same way, or at its next tool call through Harness's PostToolUse hook, whichever comes first; any other
+working agent, when its turn ends. Each message arrives under one header line naming its sender, never as the person's
+words, and waits until it is delivered. `harness keys` goes from any harness of the account into another, on the
+account's own computers, and never presses `C-c`; the computer of the pane checks it. See the [design](../docs/design/2026-10-10-agent-messages.md).
 
 ## Remote media previews
 

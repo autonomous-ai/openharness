@@ -239,6 +239,7 @@ describe('the other engines\' runtime profiles, through the core', () => {
       const controller = new core.RuntimeProfileController({
         modelControlFor: () => undefined,
         readScreen: async () => null,
+        engineLinks: { lost: () => 0, ready: async () => true },
         manager: m as never,
         getSession: () => s,
         validateRuntime: async () => true,

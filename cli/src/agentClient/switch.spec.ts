@@ -140,6 +140,7 @@ describe('what a switch comes to', () => {
     ['its history not linked yet, or nothing read just now', stays('NOT_READY'), 'reviewer did not switch just now. Try again.', 1],
     ['on an account no one lists', { error: 'HOME_UNKNOWN', account: 'Work' }, "reviewer did not switch: Harness can't tell which account it is on. Ask the person to restart it.", 1],
     ['cancelled', stays('CANCELLED'), 'reviewer did not switch: it was cancelled.', 1],
+    ['its login there no longer works', stays('LOGIN_EXPIRED'), 'Work has to be signed in to again on Mac Studio. Ask the person: Settings ▸ Agents ▸ Accounts.', 1],
     ['nobody knows where it is', stays('UNSURE'), "Couldn't switch reviewer to Work. Check the agent.", 1],
     ['its engine ended', stays('STOPPED'), 'reviewer stopped during the switch to Work. Its conversation is kept; the person can resume it.', 1],
     ['it runs no more', { error: 'NOT_FOUND' }, 'reviewer is no longer running: it was closed or stopped. Start a new harness with the whole task.', 5, 'NOT_RUNNING'],

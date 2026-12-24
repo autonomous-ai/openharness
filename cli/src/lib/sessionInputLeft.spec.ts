@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import type { RegisteredSession } from './registry.js'
@@ -30,6 +33,9 @@ function setup(over: Partial<SessionInputDeps> = {}) {
   return { ...t, controller, typed: () => t.inject.mock.calls.map((call) => call[1]), told: () => t.onError.mock.calls.map((call) => call[1]) }
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+// Codex's turn going on, as its Stop reads before its Esc (#6069).
+const working = async () => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'engines', 'codex', '__fixtures__',
+  'stop-working-command-0.180.0-80x24.txt'), 'utf8')
 
 describe('a message typed whose Enter waits (#5716)', () => {
   beforeEach(() => { vi.useFakeTimers() })
@@ -87,7 +93,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
   })
 
   it('is cancelled by a Stop, and what was sent after it goes on', async () => {
-    const t = setup(), first = vi.fn()
+    const t = setup({ capture: working }), first = vi.fn()
     t.controller.submit('s1', 'first', undefined, first)
     t.controller.submit('s1', 'second')
     await pass(1_500)
@@ -104,13 +110,13 @@ describe('a message typed whose Enter waits (#5716)', () => {
 
   it('is stopped before the Stop\'s key goes in, so that no look under way sends it meanwhile', async () => {
     const order: string[] = []
-    const t = setup({ sendKey: async (_id, key) => { order.push(key); return true } })
+    const t = setup({ capture: working, sendKey: async (_id, key) => { order.push(key); return true } })
     t.stop.mockImplementation(() => { order.push('stop') })
     t.controller.submit('s1', 'first')
     await pass(1_500)
     t.controller.cancel('s1')
     await pass(1_000)
-    expect(order.slice(0, 2)).toEqual(['stop', 'C-c'])
+    expect(order.slice(0, 2)).toEqual(['stop', 'Escape'])
     t.controller.forget('s1')
   })
 

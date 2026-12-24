@@ -37,8 +37,9 @@ export const FOLLOWED_MAX = TOOL_WATCH_MAX_AGENTS
 /** How many limits and stops are remembered as acted on: as many as the store keeps. */
 const LIMITS_MAX = 64
 const STOPS_MAX = 256
-/** Why an account takes no agent of a batch: none of the rest goes either. */
-const TAKES_NONE: ReadonlySet<SwitchWhy> = new Set(['no_room', 'signed_out'])
+/** Why an account takes no agent of a batch: none of the rest goes either. Its login no longer working there is its being
+ *  signed out (#6030). */
+const TAKES_NONE: ReadonlySet<SwitchWhy> = new Set(['no_room', 'signed_out', 'login_expired'])
 
 export interface AutomaticDeps {
   switcher: Pick<ReturnType<typeof createSwitcher>, 'ask' | 'check' | 'dropAutomatic' | 'state'>

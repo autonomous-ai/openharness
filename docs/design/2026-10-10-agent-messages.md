@@ -102,7 +102,7 @@ Agent traffic never interrupts the person. Harness alerts only when the rate lim
 ```
 harness send <name>[,<name>…] "text"      # or --text-file PATH, a file in the temporary folder
 harness send                              # every harness of the account, by tab, the rules, your last messages
-harness send <name> --fyi "text"          # news no one must act on now: it waits for their next tool call
+harness send <name> --fyi "text"          # news no one must act on now: it starts no turn of theirs
 harness send <name> "text" --file PATH    # and one file, from the temporary folder (Files, below)
 ```
 
@@ -177,6 +177,11 @@ message to it waited "for its next tool call" for an hour while it read them wit
 the hook and a typed prompt never give it again, and a restart does not replay an hour of them. A message that has
 waited ten minutes on a working agent's hook stops promising the next tool call and says it may have started
 before Agent Messages, that it reads them with `harness send`, and that restarting it gives them at once.
+
+Only Claude Code and Codex have that hook (`inbox` in their hook contracts). A message to any other engine's working
+agent is typed once its turn ends, so its sender reads that (`AGENT_IN_TURN`), however long it waits, and news to one
+arrives only when it lists its messages (`NEWS_UNTIL_READ`). When its turn is over but its prompt can't be read, the sender
+reads that the message arrives when the agent reads its messages (`PROMPT_UNREAD`).
 
 So that a reply never waits on a permission question, the daemon allows `harness send` in each engine's own
 rules when it installs the messages hook: `Bash(harness send:*)` in Claude Code's `permissions.allow`, beside

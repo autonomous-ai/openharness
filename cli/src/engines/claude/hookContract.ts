@@ -24,8 +24,8 @@ export const hooks: HookContract = {
     // matcher (`upToDate`): a CLI update leaves the hook's command as it was (kit/notifyHooks.ts HOOK_SCRIPT), so a
     // block an earlier release wrote would keep its matcher, and a new type would never reach the hook.
     // In a pane, PreToolUse (`AskUserQuestion` only, so no hook runs for any other tool), PermissionRequest and
-    // Elicitation say the session waits on the person as the dialog opens. SubagentStart/SubagentStop count a
-    // turn's open subagents, so its Stop does not end it while one still works. No PreCompact, PostToolBatch or
+    // Elicitation say the session waits on the person as the dialog opens. SubagentStart/SubagentStop name a
+    // turn's subagents, so its Stop does not end it while one still works. No PreCompact, PostToolBatch or
     // ElicitationResult: a wait ends on what follows it.
     events: [{ event: 'SessionStart' }, { event: 'SessionEnd' }, { event: 'UserPromptSubmit' }, { event: 'Stop' }, { event: 'StopFailure' },
       { event: 'Notification', matcher: 'permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_stale|agent_needs_input' },
@@ -70,6 +70,7 @@ export const hooks: HookContract = {
   },
   sessionFile: { suffix: '.jsonl' },
   stopClosesTurns: true,
+  subagentFiles: { folder: 'subagents', runs: 'workflows', prefix: 'agent-' },
   // `/clear`. A `resume` or a `compact` brings history back, and `startup` is its process's first conversation.
   newConversation: { event: 'SessionStart', sources: ['clear'] },
 }

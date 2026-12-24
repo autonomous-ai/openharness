@@ -163,6 +163,12 @@ describe('read-only engine screen workers', () => {
     })
 })
 
+// Messages waiting under Codex's working line pick the Stop's key (#6069): only `true`, or absent.
+it('takes a reading with messages waiting, and refuses any other value there', () => {
+  expect(screenReading({ ...answer, waiting: true })).toBe(true)
+  for (const waiting of [false, null, 'yes', 1, {}]) expect(screenReading({ ...answer, waiting })).toBe(false)
+})
+
 describe('a queued question in a screen reading (#5520)', () => {
   const line = { line: { key: 'S-Left' }, message: false, view: null, submitted: [], sent: [] }
   const view = { title: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL', 'Other'], of: { k: 1, n: 2 }, mainPrompt: 'S-Right' }
