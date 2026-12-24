@@ -35,7 +35,7 @@ export function questionPane(capture: string): PaneView {
 
 // A question with boxes to tick, asked alone, draws its Submit as an unnumbered row under its choices, and with the cursor
 // on it the footer asks for Enter (2.1.339 on, __fixtures__/ticks-*): the answer is sent there (#6158).
-const SUBMIT_ROW_RE = /^\s*[❯›>]\s+Submit\s*$/
+const SUBMIT_ROW_RE = /^\s*❯\s+Submit\s*$/ // the cursor as 2.1.339 on draws it, dark and light
 const CONFIRM_FOOTER_RE = /\benter to confirm\b/i // `Enter to confirm` on 2.1.339
 
 /** Whether the tab bar over the review at [at] draws a question unanswered: no ` ✔` on its tab from 2.1.339 (askBar), a `☐`
