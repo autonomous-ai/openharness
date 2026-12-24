@@ -660,8 +660,10 @@ only why it waits. The terminal view, which has no bubbles, says all of it.
 message the agent hasn't read yet stands at the chat's foot, under `Working…`,
 as the person's own bubble with `Waiting` under its right edge, in the meta size
 and the secondary color, never cut. Several stand in the order sent. Read, it
-takes its place in the conversation, without `Waiting`. Nothing on it can be
-pressed. A message says its wait in one place: while the line over the message
+takes its place in the conversation, without `Waiting`. Left in the agent's own
+prompt, as Codex leaves it at Stop, it goes from there, and its words are not
+put back in the message box too: the line over the box says where they are.
+Nothing on it can be pressed. A message says its wait in one place: while the line over the message
 box gives its reason, the bubble has no `Waiting`. While one stands, `Stopped
 after 12s` is left out: the message is the next turn. A screen reader hears the
 words and `Waiting` as one item, and `Waiting` as it comes. Only the phone that

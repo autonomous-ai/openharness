@@ -22,7 +22,7 @@ ComposerAgent composerAgent() => (
     session: (_, _) => null,
     readEnd: (_, _, _, _) async => null,
     lineRead: (_, _) async => true,
-    paneRests: (_, _) async => null,
+    screen: (_, _) async => null,
   ),
   machineId: 'm',
   agentId: 'a',

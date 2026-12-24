@@ -33,7 +33,7 @@ class _App {
 
   /// The agents whose screen was asked for, and the answers still out.
   final panes = <String>[];
-  final _panes = <Completer<bool?>>[];
+  final _panes = <Completer<AgentScreen?>>[];
 
   /// The chats read again, and the read that is still out, if one is to be.
   final chats = <String>[];
@@ -53,9 +53,9 @@ class _App {
       chats.add('$machineId/$agentId');
       return await chat?.future ?? true;
     },
-    paneRests: (machineId, agentId) {
+    screen: (machineId, agentId) {
       panes.add('$machineId/$agentId');
-      final pane = Completer<bool?>();
+      final pane = Completer<AgentScreen?>();
       _panes.add(pane);
       return pane.future;
     },
@@ -87,7 +87,7 @@ class _App {
   /// A line of the person's comes into the conversation, live.
   void says(String text) => sent.lineHeard('m', 'a', text);
 
-  void rest({bool ended = true}) => sent.rested('m', 'a', ended: ended);
+  void rest([AgentRest rest = AgentRest.ended]) => sent.rested('m', 'a', rest);
 
   /// Answers the oldest read still out.
   void read(ConversationEnd? end) {
@@ -96,8 +96,8 @@ class _App {
   }
 
   /// Answers the oldest ask of a screen still out.
-  void pane(bool? rests) {
-    _panes.removeAt(0).complete(rests);
+  void pane(AgentScreen? shows) {
+    _panes.removeAt(0).complete(shows);
     _time.flushMicrotasks();
   }
 
@@ -1923,7 +1923,7 @@ void main() {
       // Nor in the conversation, where it is from before.
       app.rest();
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       app.read([(ask: 'go on', at: _start, dated: true)]);
       isBack(app, 'go on');
     });
@@ -2040,7 +2040,7 @@ void main() {
       app.working = false;
       app.rest();
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       app.read([]);
       expect(app.sent.box('m', 'a'), 'fix the footer');
       expect(app.line, (text: _words, error: true));
@@ -2223,26 +2223,30 @@ void main() {
   });
 
   group('not taken', () {
-    _run('ended: nothing asked before 30 s, then the pane once', (app) {
-      queued(app);
-      app.rest();
-      app.after(29900);
-      expect(app.panes, isEmpty);
-      app.after(200);
-      expect(app.panes, ['m/a']);
-      app.after(14000);
-      expect(app.panes, ['m/a']);
-      expect(app.reads, isEmpty);
-      waitsOn(app);
-    });
+    for (final rest in [AgentRest.ended, AgentRest.idle]) {
+      _run('${rest.name}: nothing asked before 30 s, then the pane once', (
+        app,
+      ) {
+        queued(app);
+        app.rest(rest);
+        app.after(29900);
+        expect(app.panes, isEmpty);
+        app.after(200);
+        expect(app.panes, ['m/a']);
+        app.after(14000);
+        expect(app.panes, ['m/a']);
+        expect(app.reads, isEmpty);
+        waitsOn(app);
+      });
+    }
 
-    _run('the pane rests, or holds a draft, and it is not in the conversation: '
-        'words back, the line', (app) {
+    _run('the pane rests, and it is not in the conversation: words back, the '
+        'line', (app) {
       final (:box, id: _) = queued(app);
       box.type('next');
       app.rest();
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       expect(app.reads, ['m/a']);
       app.read([app.asked('fix the page', const Duration(minutes: 1))]);
       expect(box.text, 'fix the footer\n\nnext');
@@ -2254,11 +2258,52 @@ void main() {
       expect(app.panes, hasLength(1));
     });
 
+    _run("the pane holds a draft: it is in the agent's own prompt, not in the "
+        'box too, and the line says so until it goes there', (app) {
+      queued(app);
+      app.hear(app.send('then the header'), 'sent');
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.draft);
+      app.read([app.asked('fix the page', const Duration(minutes: 1))]);
+      expect(app.rows, isEmpty);
+      expect(app.sent.box('m', 'a'), '');
+      expect(app.line, (text: kStillInPrompt, error: true));
+      expect(app.kept, isEmpty);
+      app.after(3600000);
+      expect(app.reads, hasLength(1));
+      expect(app.panes, hasLength(1));
+      // Enter there, in its terminal here.
+      app.sent.entered('m', 'a');
+      expect(app.line, isNull);
+    });
+
+    _run('the pane holds a draft, and it was read: no row, no line', (app) {
+      queued(app);
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.draft);
+      app.read([app.asked('fix the footer')]);
+      expect(app.rows, isEmpty);
+      expect(app.line, isNull);
+    });
+
+    _run('the pane holds a draft, and Harness never said that it went: words '
+        'back', (app) {
+      app.working = true;
+      app.send('fix the footer');
+      app.rest();
+      app.after(30000);
+      app.pane(AgentScreen.draft);
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
     _run('there: no row, the chat read again first', (app) {
       queued(app);
       app.rest();
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       app.chat = Completer();
       app.read([app.asked('fix the footer')]);
       expect(app.chats, ['m/a']);
@@ -2276,7 +2321,7 @@ void main() {
       final its = app.asked('fix the footer');
       app.rest();
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       for (var tried = 1; tried <= 3; tried++) {
         app.chat = Completer();
         app.read([its]);
@@ -2363,12 +2408,12 @@ void main() {
       for (var asked = 1; asked <= 10; asked++) {
         app.after(30000);
         expect(app.panes, hasLength(asked));
-        app.pane(false);
+        app.pane(AgentScreen.busy);
         expect(app.reads, isEmpty);
         waitsOn(app);
       }
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       app.read([]);
       isBack(app, 'fix the footer');
     });
@@ -2397,32 +2442,58 @@ void main() {
       isBack(app, 'fix the footer');
     });
 
-    _run(
-      'no end heard, idle or unknown: the look at 60 s, the pane never asked',
-      (app) {
-        queued(app);
-        app.rest(ended: false);
-        // Told again meanwhile, it counts on from the first.
-        app.after(40000);
-        app.rest(ended: false);
-        app.after(19900);
-        expect(app.reads, isEmpty);
-        app.after(200);
-        expect(app.panes, isEmpty);
-        app.read([]);
-        isBack(app, 'fix the footer');
-      },
-    );
-
-    _run('an end after an idle word: the pane is asked', (app) {
+    _run('no word but unknown: the look at 60 s, the pane never asked', (app) {
       queued(app);
-      app.rest(ended: false);
+      app.rest(AgentRest.unknown);
+      // Told again meanwhile, it counts on from the first.
+      app.after(40000);
+      app.rest(AgentRest.unknown);
+      app.after(19900);
+      expect(app.reads, isEmpty);
+      app.after(200);
+      expect(app.panes, isEmpty);
+      app.read([]);
+      isBack(app, 'fix the footer');
+    });
+
+    _run('an end after an idle word: counted from the end', (app) {
+      queued(app);
+      app.rest(AgentRest.idle);
       app.after(10000);
       app.rest();
       // And an idle word after the end changes nothing.
-      app.rest(ended: false);
+      app.rest(AgentRest.idle);
       app.after(29900);
       expect(app.panes, isEmpty);
+      app.after(200);
+      expect(app.panes, ['m/a']);
+    });
+
+    _run('unknown after an idle word: the pane is asked all the same, and '
+        'again while it works', (app) {
+      queued(app);
+      app.rest(AgentRest.idle);
+      app.after(10000);
+      app.rest(AgentRest.unknown);
+      app.after(20000);
+      expect(app.panes, hasLength(1));
+      app.rest(AgentRest.unknown);
+      app.pane(AgentScreen.busy);
+      app.rest(AgentRest.unknown);
+      app.after(30000);
+      expect(app.panes, hasLength(2));
+      expect(app.reads, isEmpty);
+      waitsOn(app);
+    });
+
+    _run('an idle word after unknown: the pane is asked from then on', (app) {
+      queued(app);
+      app.rest(AgentRest.unknown);
+      app.after(50000);
+      app.rest(AgentRest.idle);
+      app.after(29900);
+      expect(app.panes, isEmpty);
+      expect(app.reads, isEmpty);
       app.after(200);
       expect(app.panes, ['m/a']);
     });
@@ -2494,7 +2565,7 @@ void main() {
         expect(app.sent.box('m', 'a'), 'fix the footer');
         app.rest();
         app.after(30000);
-        app.pane(true);
+        app.pane(AgentScreen.empty);
         app.read([]);
         expect(app.rows, isEmpty);
         expect(app.sent.box('m', 'a'), 'fix the footer\n\ngo on');
@@ -2506,7 +2577,7 @@ void main() {
       app.hear(app.send('fix the footer'), 'waiting');
       app.rest();
       app.after(300000);
-      app.rest(ended: false);
+      app.rest(AgentRest.idle);
       app.after(300000);
       app.sent.engineGone('m', 'a');
       expect(app.panes, isEmpty);
@@ -2528,7 +2599,7 @@ void main() {
         app.rest();
         app.after(30000);
         works();
-        app.pane(true);
+        app.pane(AgentScreen.empty);
         app.after(600000);
         app.panes.clear();
       }
@@ -2552,7 +2623,7 @@ void main() {
       app.asking = true;
       app.rest();
       app.after(600000);
-      app.rest(ended: false);
+      app.rest(AgentRest.idle);
       app.after(600000);
       expect(app.panes, isEmpty);
       expect(app.reads, isEmpty);
@@ -2635,7 +2706,7 @@ void main() {
       final id = app.send('fix the footer');
       app.hear(id, 'waiting', _words);
       app.after(3000);
-      app.sent.reconnected('m', app.now, resting: {'a'});
+      app.sent.reconnected('m', app.now, resting: {'a': AgentRest.unknown});
       app.read([]);
       expect(app.rows, ['fix the footer']);
       app.after(60000);
@@ -2649,14 +2720,14 @@ void main() {
       queued(app);
       app.rest();
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       app.sent.worked('m', 'a');
       app.read([]);
       waitsOn(app);
       // The next rest looks again.
       app.rest();
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       app.read([]);
       isBack(app, 'fix the footer');
     });
@@ -2690,7 +2761,7 @@ void main() {
       expect(app.rows, ['fix the footer']);
       expect(app.sent.box('m', 'a'), '');
       // It rests, by the computer's list.
-      app.sent.reconnected('m', app.now, resting: {'a'});
+      app.sent.reconnected('m', app.now, resting: {'a': AgentRest.unknown});
       app.read([]);
       expect(app.rows, ['fix the footer']);
       app.after(60000);
@@ -2713,7 +2784,7 @@ void main() {
       app.rest();
       app.after(30000);
       app.sent.agentGone('m', 'a');
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       expect(app.reads, isEmpty);
       expect(app._time.pendingTimers, isEmpty);
       queued(app);
@@ -2803,7 +2874,7 @@ void main() {
       expect(app.sent.rows('m', 'a').single.id, again);
       app.rest();
       app.after(30000);
-      app.pane(true);
+      app.pane(AgentScreen.empty);
       app.read([app.asked('fix the footer', const Duration(seconds: 30))]);
       expect(app.rows, isEmpty);
       expect(box.text, '');
@@ -2890,7 +2961,11 @@ void main() {
     _run('at rest and not found: words back after 60 s', (app) {
       queued(app);
       final again = app.reopened();
-      again.sent.reconnected('m', app.now, resting: {'a', 'b'});
+      again.sent.reconnected(
+        'm',
+        app.now,
+        resting: {'a': AgentRest.unknown, 'b': AgentRest.unknown},
+      );
       again.read([]);
       waitsOn(again);
       again.after(60000);
@@ -2915,7 +2990,7 @@ void main() {
         app.working = true;
         app.hear(app.send('fix the footer'), 'waiting', _words);
         final again = app.reopened();
-        again.sent.reconnected('m', app.now, resting: {'a'});
+        again.sent.reconnected('m', app.now, resting: {'a': AgentRest.unknown});
         again.read([]);
         expect(again.rows, ['fix the footer']);
         again.after(60000);

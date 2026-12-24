@@ -646,7 +646,7 @@ class AppNotifier extends ChangeNotifier {
       agentId,
       _sessionOf(machineId, agentId),
     ),
-    paneRests: _paneRests,
+    screen: _agentScreen,
     store: _waitingMessages,
     now: () => syncClock(),
   );
@@ -6447,7 +6447,7 @@ class AppNotifier extends ChangeNotifier {
         resting: {
           for (final row in listed)
             if (row case {'id': final String id, 'activity': final Object said})
-              if (_saysRest(machineId, id, row['engine'], said)) id,
+              id: ?_restOf(machineId, id, row['engine'], said),
         },
       );
     }
@@ -6457,20 +6457,21 @@ class AppNotifier extends ChangeNotifier {
     }
   });
 
-  /// Whether [activity] says that the agent rests. `unknown` does of these two alone: other engines read so while quietly
-  /// at work. Not with a turn held open for commands.
-  bool _saysRest(
+  /// The rest that [activity] says the agent is at; null for none. `unknown` is one of these two alone: other engines read
+  /// so while quietly at work. Nor is a turn held open for commands.
+  AgentRest? _restOf(
     String machineId,
     String agentId,
     Object? engine,
     Object? activity,
-  ) =>
-      switch (activity) {
-        {'state': 'idle'} => true,
-        {'state': 'unknown'} => engine == 'claude' || engine == 'codex',
-        _ => false,
-      } &&
-      !_turnWaitsForCommands(machineId, agentId);
+  ) => _turnWaitsForCommands(machineId, agentId)
+      ? null
+      : switch (activity) {
+          {'state': 'idle'} => AgentRest.idle,
+          {'state': 'unknown'} when engine == 'claude' || engine == 'codex' =>
+            AgentRest.unknown,
+          _ => null,
+        };
 
   /// Tells [sentMessages] when [agent] has no engine any more, or one that starts in place of the one it had [before]:
   /// neither has what the old one had not read. An agent's first engine, still starting, may have a message to read.
@@ -8865,17 +8866,18 @@ class AppNotifier extends ChangeNotifier {
     timeout: const Duration(seconds: 15),
   );
 
-  /// Whether the agent's screen is at rest, nothing being typed into it; null when its computer can't tell.
-  Future<bool?> _paneRests(String machineId, String agentId) async {
+  /// [SentMessages.screen].
+  Future<AgentScreen?> _agentScreen(String machineId, String agentId) async {
     final agent = stateOf(machineId)?.agents
         .where((agent) => agent.id == agentId)
         .firstOrNull;
     if (agent == null || !canStopAfterTask(agent)) return null;
     final seen = await _askClose(machineId, agent, 'inspect');
-    if (seen['inputUnderWay'] == true) return false;
+    if (seen['inputUnderWay'] == true) return AgentScreen.busy;
     return switch (seen['activity']) {
-      'idle' || 'draft' => true,
-      'working' || 'needs_input' => false,
+      'idle' => AgentScreen.empty,
+      'draft' => AgentScreen.draft,
+      'working' || 'needs_input' => AgentScreen.busy,
       _ => null,
     };
   }
@@ -12867,7 +12869,9 @@ class AppNotifier extends ChangeNotifier {
         if (agentId != null) {
           final replay = event['replay'] == true;
           sentMessages.turnEnded(machineId, agentId, replay: replay);
-          if (!replay) sentMessages.rested(machineId, agentId, ended: true);
+          if (!replay) {
+            sentMessages.rested(machineId, agentId, AgentRest.ended);
+          }
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
           _cancelTurnActivity(
@@ -12910,8 +12914,9 @@ class AppNotifier extends ChangeNotifier {
               .where((agent) => agent.id == agentId)
               .firstOrNull
               ?.engine;
-          if (_saysRest(machineId, agentId, engine, payload['activity'])) {
-            sentMessages.rested(machineId, agentId, ended: false);
+          final said = payload['activity'];
+          if (_restOf(machineId, agentId, engine, said) case final rest?) {
+            sentMessages.rested(machineId, agentId, rest);
           }
         }
         if (payload case {'activity': {'state': 'idle'}}) {
