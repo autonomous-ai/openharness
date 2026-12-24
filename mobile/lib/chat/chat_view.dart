@@ -135,8 +135,8 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
     return false;
   }
 
-  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓ and the question's card
-  /// say it too: a screen reader's tap has no finger, and one pressed slowly is no tap here.
+  /// The finger is only watched, so whatever it is on keeps its own tap, drag and long press. ↓, a fold's button and the
+  /// question's card say it too: a screen reader's tap has no finger, and one pressed slowly is no tap here.
   @override
   Widget build(BuildContext context) => NotificationListener(
     onNotification: (ScrollStartNotification start) {
@@ -256,7 +256,16 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
           waiting: widget.waiting.isNotEmpty,
         ),
         for (final (:id, :text, :says) in widget.waiting)
-          _WaitingBubble(key: ValueKey(id), text: text, says: says),
+          _WaitingBubble(
+            key: ValueKey(id),
+            text: text,
+            says: says,
+            open: conversation.openWaiting.contains(id),
+            onFold: () {
+              widget.onTouched?.call();
+              conversation.foldWaiting(id);
+            },
+          ),
       ],
     );
     final top = conversation.hasMore || conversation.loadingOlder ? 1 : 0;
@@ -295,7 +304,15 @@ class ChatTranscriptViewState extends State<ChatTranscriptView> {
                       final item = items[items.length - index];
                       final key = ObjectKey(item);
                       return switch (item.role) {
-                        ChatRole.user => _UserBubble(key: key, text: item.text),
+                        ChatRole.user => _UserBubble(
+                          key: key,
+                          text: item.text,
+                          open: item.open,
+                          onFold: () {
+                            widget.onTouched?.call();
+                            conversation.fold(item);
+                          },
+                        ),
                         ChatRole.assistant => _AssistantText(
                           key: key,
                           item: item,
@@ -429,10 +446,89 @@ class ChatFlash extends StatelessWidget {
   }
 }
 
-class _UserBubble extends StatelessWidget {
-  const _UserBubble({super.key, required this.text});
+/// A message's [text], its first [_folded] lines until it is [open]. One no longer than that is whole, with no button.
+class _FoldingText extends StatelessWidget {
+  const _FoldingText({
+    required this.text,
+    required this.open,
+    required this.onFold,
+  });
 
   final String text;
+  final bool open;
+  final VoidCallback onFold;
+
+  static const _folded = 8;
+
+  /// More letters than that many lines hold on any phone: a long paste isn't measured again at each event of the chat.
+  static const _surelyLong = 4000;
+
+  /// [SelectableText] breaks its lines this much before its edge: its caret, and the gap to it.
+  static const _caretRoom = 3.0;
+
+  bool _isLong(BuildContext context, TextStyle style, double width) {
+    if (text.length > _surelyLong) return true;
+    final words = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: _folded,
+    )..layout(maxWidth: math.max(0, width - _caretRoom));
+    final long = words.didExceedMaxLines;
+    words.dispose();
+    return long;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final style = AppType.body(color: AppPalette.textPrimary, height: 1.4);
+    return LayoutBuilder(
+      builder: (context, room) {
+        final long = _isLong(context, style, room.maxWidth);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SelectableText(
+              text,
+              style: style,
+              maxLines: long && !open ? _folded : null,
+              // A finger on it moves the chat, never the words in it.
+              scrollPhysics: const NeverScrollableScrollPhysics(),
+            ),
+            if (long)
+              TextButton(
+                // As a link in an answer: the button's own accent is hard to read on the dark bubble.
+                style: TextButton.styleFrom(
+                  foregroundColor: AppPalette.accentOnSurface,
+                ),
+                onPressed: () {
+                  ChatPlace.hold(context, foot: open);
+                  onFold();
+                },
+                child: Text(open ? 'Show less' : 'Show more'),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _UserBubble extends StatelessWidget {
+  const _UserBubble({
+    super.key,
+    required this.text,
+    required this.open,
+    required this.onFold,
+  });
+
+  final String text;
+  final bool open;
+  final VoidCallback onFold;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -453,10 +549,7 @@ class _UserBubble extends StatelessWidget {
             horizontal: AppSpace.m + 2,
             vertical: AppSpace.s + 2,
           ),
-          child: SelectableText(
-            text.trim(),
-            style: AppType.body(color: AppPalette.textPrimary, height: 1.4),
-          ),
+          child: _FoldingText(text: text.trim(), open: open, onFold: onFold),
         ),
       ),
     ),
@@ -465,17 +558,25 @@ class _UserBubble extends StatelessWidget {
 
 /// A message the agent has not read yet: the person's own bubble, and that it waits.
 class _WaitingBubble extends StatelessWidget {
-  const _WaitingBubble({super.key, required this.text, required this.says});
+  const _WaitingBubble({
+    super.key,
+    required this.text,
+    required this.says,
+    required this.open,
+    required this.onFold,
+  });
 
   final String text;
   final bool says;
+  final bool open;
+  final VoidCallback onFold;
 
   @override
   Widget build(BuildContext context) => MergeSemantics(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _UserBubble(text: text),
+        _UserBubble(text: text, open: open, onFold: onFold),
         if (says)
           Semantics(
             liveRegion: true,

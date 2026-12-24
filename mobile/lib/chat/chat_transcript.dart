@@ -7,7 +7,12 @@ import 'tool_input.dart';
 /// One row of an agent's conversation as chat (`chat/chat_view.dart`).
 enum ChatRole { user, assistant, tool }
 
-class ChatItem {
+sealed class ChatRow {
+  /// Somebody opened what it folds, and has not folded it since ([ChatConversation.fold]).
+  bool open = false;
+}
+
+class ChatItem extends ChatRow {
   ChatItem.user(this.text) : role = ChatRole.user, toolId = null, tool = null;
 
   ChatItem.assistant(this.text, {this.commentary = false})
@@ -424,11 +429,27 @@ class ChatConversation extends ChangeNotifier {
     }
   }
 
+  /// Opens [row], or folds it again.
+  void fold(ChatRow row) {
+    row.open = !row.open;
+    _changed();
+  }
+
+  /// The messages that wait and are open, by their ids. Read by the agent, one is a row of its own, folded.
+  final Set<String> openWaiting = {};
+
+  /// Opens the message [id] that waits, or folds it again.
+  void foldWaiting(String id) {
+    if (!openWaiting.remove(id)) openWaiting.add(id);
+    _changed();
+  }
+
   /// Lets go of everything heard, at once: a shared agent's chat whose access ended is held nowhere. Not disposed, as a
   /// page may still listen; a read still out lands nowhere.
   void forget() {
     _generation++;
     items.clear();
+    openWaiting.clear();
     hasMore = false;
     _oldestCursor = null;
     loadingOlder = false;

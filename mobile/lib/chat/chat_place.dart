@@ -22,6 +22,19 @@ class ChatPlace extends ScrollController {
     }
   }
 
+  /// Called in a tap on [tapped], before what it changes in its row: that row's top edge stays where it is on the glass
+  /// as the change is laid out, or its bottom edge for [foot], at the chat's end too. The chat is not on its way to the
+  /// end any more, and follows again once a reader is there.
+  static void hold(BuildContext tapped, {bool foot = false}) {
+    var row = tapped.findRenderObject();
+    while (row != null && row.parent is! _RenderChatRows) {
+      row = row.parent;
+    }
+    if (row?.parent case final _RenderChatRows rows) {
+      rows.holdTapped(row! as RenderBox, foot: foot);
+    }
+  }
+
   @override
   ScrollPosition createScrollPosition(
     ScrollPhysics physics,
@@ -69,6 +82,16 @@ class _ChatPosition extends ScrollPositionWithSingleContext
     _toEnd = activity;
   }
 
+  /// A tap changes a row in the frame being made ([ChatPlace.hold]): it is held at the end too.
+  bool _tapped = false;
+
+  void tapped() {
+    goIdle();
+    _toEnd = null;
+    _tapped = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _tapped = false);
+  }
+
   /// The way is over before the layout that shows the end: rows that came on it are still to be left out there.
   @override
   void goIdle() {
@@ -98,7 +121,7 @@ class _ChatPosition extends ScrollPositionWithSingleContext
   /// the position moves as far. The keyboard is meant to move them: the last line over the message box stays the last.
   @override
   bool applyViewportDimension(double viewportDimension) {
-    follows = ChatPlace.atEnd(pixels) || goesToEnd;
+    follows = !_tapped && (ChatPlace.atEnd(pixels) || goesToEnd);
     if (hasViewportDimension && !follows && !_keyboardMoves) {
       correctPixels(pixels + this.viewportDimension - viewportDimension);
     }
@@ -106,7 +129,7 @@ class _ChatPosition extends ScrollPositionWithSingleContext
   }
 
   /// What went at the foot can leave the held lines lower than the end lets them stand, once all of it is counted: the
-  /// end wins.
+  /// end wins. So does the chat's beginning, where a tapped row has too little under it to give way.
   @override
   bool correctForNewDimensions(
     ScrollMetrics oldPosition,
@@ -114,6 +137,10 @@ class _ChatPosition extends ScrollPositionWithSingleContext
   ) {
     if (!follows && pixels < 0) {
       correctPixels(0);
+      return false;
+    }
+    if (_tapped && pixels > newPosition.maxScrollExtent) {
+      correctPixels(newPosition.maxScrollExtent);
       return false;
     }
     return super.correctForNewDimensions(oldPosition, newPosition);
@@ -130,7 +157,8 @@ class _ChatPosition extends ScrollPositionWithSingleContext
 /// messages that wait), and the conversation's rows are 1 to [rows], each with a key of its own.
 ///
 /// The list lays out from its end, so a row that comes there, or grows, would push every line over it. While a reader is
-/// up, the rows are laid out from the top edge of the topmost one on the screen instead, in the same frame.
+/// up, the rows are laid out from the top edge of the topmost one on the screen instead, in the same frame. As a tap
+/// changes a row, they are laid out from that one.
 class ChatRows extends SliverList {
   const ChatRows({super.key, required super.delegate, required this.rows});
 
@@ -152,6 +180,10 @@ class ChatRows extends SliverList {
     ..rows = rows;
 }
 
+/// Where a row stands: its top edge, or its bottom one for [foot], and its index then, which goes up as rows come under
+/// it.
+typedef _Place = ({RenderBox row, double edge, bool foot, int at});
+
 class _RenderChatRows extends RenderSliverList {
   _RenderChatRows({
     required super.childManager,
@@ -162,12 +194,23 @@ class _RenderChatRows extends RenderSliverList {
   _ChatPosition position;
   int rows;
 
-  /// The rows on the screen as they were last laid out, the topmost first, each with the place of its top edge. The
-  /// first still there is held: the oldest rows are let go of as new ones come.
-  List<(RenderBox, double)> _onScreen = const [];
+  /// The rows on the screen as they were last laid out, the topmost first. The first still there is held: the oldest
+  /// rows are let go of as new ones come.
+  List<_Place> _onScreen = const [];
 
-  /// Where the first of [_onScreen] stood among the rows: it moves up as rows come under it.
-  int _heldAt = 0;
+  /// [row] is the one held in the frame being made.
+  void holdTapped(RenderBox row, {required bool foot}) {
+    position.tapped();
+    _onScreen = [
+      (
+        row: row,
+        edge: foot ? childScrollOffset(row)! : _topOf(row),
+        foot: foot,
+        at: indexOf(row),
+      ),
+      ..._onScreen,
+    ];
+  }
 
   /// Rows that came are not built yet, and no place is kept for them: the end is further than the offsets say.
   bool _endIsFurther = false;
@@ -189,7 +232,10 @@ class _RenderChatRows extends RenderSliverList {
     position.setsOff = false;
     final correction = geometry!.scrollOffsetCorrection;
     if (correction != null) {
-      _onScreen = [for (final (row, top) in _onScreen) (row, top + correction)];
+      _onScreen = [
+        for (final (:row, :edge, :foot, :at) in _onScreen)
+          (row: row, edge: edge + correction, foot: foot, at: at),
+      ];
       return;
     }
     final bottom = constraints.scrollOffset;
@@ -198,9 +244,8 @@ class _RenderChatRows extends RenderSliverList {
       for (var row = lastChild; row != null; row = childBefore(row))
         if (indexOf(row) case final index when index > 0 && index <= rows)
           if (childScrollOffset(row)! < top && _topOf(row) > bottom)
-            (row, _topOf(row)),
+            (row: row, edge: _topOf(row), foot: false, at: index),
     ];
-    if (_onScreen.firstOrNull case (final row, _)?) _heldAt = indexOf(row);
   }
 
   double _topOf(RenderBox row) => childScrollOffset(row)! + paintExtentOf(row);
@@ -215,18 +260,19 @@ class _RenderChatRows extends RenderSliverList {
     collectGarbage(childCount, 0);
   }
 
-  /// Puts the held row's top edge back where it was, and the rows under it one under the other. True when the scroll
-  /// offset has to follow, and the list is laid out again with it.
+  /// Puts the held row's edge back where it was, and the rows under it one under the other. True when the scroll offset
+  /// has to follow, and the list is laid out again with it.
   bool _hold() {
     final held = _onScreen
-        .where((each) => each.$1.parent == this && !_keptAlive(each.$1))
+        .where((each) => each.row.parent == this && !_keptAlive(each.row))
         .firstOrNull;
     if (held == null) return false;
-    final (row, top) = held;
+    final (:row, :edge, :foot, :at) = held;
     final box = constraints.asBoxConstraints();
     row.layout(box, parentUsesSize: true);
-    var offset = top - paintExtentOf(row);
+    var offset = foot ? edge : edge - paintExtentOf(row);
     _place(row, offset);
+    final top = _topOf(row);
 
     var first = row;
     for (
@@ -255,32 +301,31 @@ class _RenderChatRows extends RenderSliverList {
       _place(first, offset);
     }
 
-    final under = indexOf(first), screen = constraints.viewportMainAxisExtent;
-    _endIsFurther =
-        under > 0 && (_endIsFurther || indexOf(row) != _heldAt || offset < 0);
-    _heldAt = indexOf(row);
+    final under = indexOf(first), now = indexOf(row);
+    final screen = constraints.viewportMainAxisExtent;
+    _endIsFurther = under > 0 && (_endIsFurther || now != at || offset < 0);
     // The foot is where the list begins, and nothing is before it. Until it is built, the end is kept a screen away or
     // more, by the height of the rows built: nobody gets there before the rows do.
     final off = under == 0
         ? offset
         : _endIsFurther && offset < screen
-        ? offset -
-              math.max(
-                screen,
-                under * (top - offset) / (indexOf(row) - under + 1),
-              )
+        ? offset - math.max(screen, under * (top - offset) / (now - under + 1))
         : 0.0;
-    if (off.abs() < precisionErrorTolerance) return false;
+    if (off.abs() < precisionErrorTolerance) {
+      _onScreen = [(row: row, edge: edge, foot: foot, at: now), ..._onScreen];
+      return false;
+    }
     for (RenderBox? each = first; each != null; each = childAfter(each)) {
       _place(each, childScrollOffset(each)! - off);
       if (each == row) break;
     }
-    _onScreen = [(row, top - off)];
+    _onScreen = [(row: row, edge: edge - off, foot: foot, at: now)];
     geometry = SliverGeometry(scrollOffsetCorrection: -off);
     return true;
   }
 
-  /// A row only kept alive, for the words selected in it, has no place to show: a rising keyboard asks for it.
+  /// A row only kept alive, for the words selected in it, has no place to show: a rising keyboard asks for it. Nor have
+  /// the words a folded message leaves out: Select all asks for the last of them.
   @override
   void showOnScreen({
     RenderObject? descendant,
@@ -293,6 +338,11 @@ class _RenderChatRows extends RenderSliverList {
       row = row.parent;
     }
     if (row is RenderBox && _keptAlive(row)) return;
+    if (rect != null &&
+        descendant is RenderEditable &&
+        descendant.maxScrollExtent > 0) {
+      return;
+    }
     super.showOnScreen(
       descendant: descendant,
       rect: rect,
