@@ -29,6 +29,7 @@ function setup(over: Partial<QuestionDeps> = {}) {
     followedByTool: () => false,
     deviceInput: { setUserAction: vi.fn() },
     waitOver: vi.fn(),
+    liveTurn: () => undefined,
     ...over,
   }
   return { deps, asking: createQuestions(deps) }
@@ -412,6 +413,27 @@ describe('questions', () => {
     const requestId = questionRequestId('s1', question)
     expect(await asking.answer({ requestId, sessionId: 's1', answers: { 'Drink?': 'Tea' } })).toEqual({ ok: true })
     expect(noteAnswered).toHaveBeenCalledExactlyOnceWith('s1', requestId)
+  })
+
+  // What an approval's id rests on (#6147): the watcher names it by this and an answer is checked by the same.
+  it('says which asking an agent\'s turn is at by its live reader, in doubt when it can\'t, and nothing before the transcript is attached', () => {
+    const row = (over: object) => ({ agentId: 'a1', sessionId: 's1', engine: 'claude', boundAt: 1, ...over }) as RegisteredSession
+    const read = (turn: object, engine = 'claude') => ({ engine, snapshot: () => ({ identity: 't', turnOpen: true, continued: false, ...turn }) })
+    const asked = (session: RegisteredSession | undefined, live: ReturnType<typeof read> | undefined) => {
+      const { asking } = setup({ resolve: () => session, liveTurn: (sessionId) => sessionId === 's1' ? live : undefined })
+      const said = given(asking.questionWatcher).asking('a1')
+      expect(given(asking.questions).asking('a1')).toBe(said)
+      return said
+    }
+    expect(asked(row({}), read({ asking: '7|c1' }))).toBe('7|c1')
+    expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }, 'codex'))).toBe('7|c1')
+    expect(asked(row({}), read({}))).toBeNull()
+    expect(asked(row({}), read({ asking: '7|c1', turnOpen: false }))).toBeNull()
+    expect(asked(row({ boundAt: null }), read({ asking: '7|c1' }))).toBeNull()
+    expect(asked(row({ engine: 'opencode' }), undefined)).toBeNull()
+    expect(asked(undefined, undefined)).toBeNull()
+    expect(asked(row({}), undefined)).toBeUndefined()
+    expect(asked(row({ engine: 'codex' }), read({ asking: '7|c1' }))).toBeUndefined()
   })
 
   it('answers from the hook questions the watcher keeps', () => {
