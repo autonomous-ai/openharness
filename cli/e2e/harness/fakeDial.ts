@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { getCurrentTest } from 'vitest/suite'
+import { TestRunner } from 'vitest'
 import { CableDecoder, CableType, encodeCableFrame } from '../../src/cable/cableFrame.js'
 import { isUsbConsoleUser } from '../../src/cable/usbConsoleUser.js'
 import { CAROUSEL_REFRESH_MS, DialCarousel, type DialMessage } from '../../src/testing/dialCarousel.js'
@@ -130,10 +130,10 @@ export class FakeDial {
   }
 
   /** Skips the test it is called from where the daemon would never open the dial (usbConsoleUser.ts), before it starts
-   *  anything: the test would wait for it in vain. A hook has no test to skip, so there it throws. */
+   *  anything: the test would wait for it in vain. A `beforeAll` has no test to skip, so there it throws. */
   static async open(options: FakeDialOptions = {}): Promise<FakeDial> {
     if (!isUsbConsoleUser()) {
-      getCurrentTest()?.context.skip(SCREEN_IS_ANOTHERS)
+      TestRunner.getCurrentTest()?.context.skip(SCREEN_IS_ANOTHERS)
       throw new Error(SCREEN_IS_ANOTHERS)
     }
     const bridge = spawn('python3', [join(here, 'ptyBridge.py')], { stdio: ['pipe', 'pipe', 'pipe'] })

@@ -3,8 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { getCurrentTest } from 'vitest/suite'
+import { afterEach, beforeAll, expect, it, TestRunner, vi } from 'vitest'
 import { CableDecoder, CableType, encodeCableFrame } from '../cable/cableFrame.js'
 import { echoesCodeMoves } from '../cable/cableSession.js'
 import { shouldOffer } from '../cable/fwPush.js'
@@ -40,7 +39,7 @@ const ANOTHERS = "this computer's screen belongs to another user, and the daemon
 it("skips the test it is called from, saying why and starting nothing, when the screen is another user's", async () => {
   screen.isOurs = false
   const skipped = new Error('skipped')
-  const skip = vi.spyOn(getCurrentTest()!.context, 'skip').mockImplementation(() => { throw skipped })
+  const skip = vi.spyOn(TestRunner.getCurrentTest()!.context, 'skip').mockImplementation(() => { throw skipped })
   vi.mocked(spawn).mockClear()
   await expect(FakeDial.open()).rejects.toBe(skipped)
   expect(skip).toHaveBeenCalledExactlyOnceWith(ANOTHERS)
@@ -53,7 +52,7 @@ beforeAll(async () => {
   outsideTest = await FakeDial.open().catch((error: unknown) => error)
   screen.isOurs = true
 })
-it("throws the same reason in a hook, which has no test to skip", () => {
+it("throws the same reason in a beforeAll, which has no test to skip", () => {
   expect(outsideTest).toEqual(new Error(ANOTHERS))
 })
 

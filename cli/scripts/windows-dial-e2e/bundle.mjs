@@ -45,9 +45,9 @@ execFileSync(process.execPath, ['build-bundle.mjs', '--test-home'], { cwd: cliRo
 const noVitest = {
   name: 'no-vitest',
   setup(build) {
-    build.onResolve({ filter: /^vitest(\/suite)?$/ }, () => ({ path: 'vitest', namespace: 'no-vitest' }))
+    build.onResolve({ filter: /^vitest$/ }, () => ({ path: 'vitest', namespace: 'no-vitest' }))
     build.onLoad({ filter: /.*/, namespace: 'no-vitest' }, () => ({
-      contents: 'export const afterAll = () => {}, beforeEach = () => {}, expect = { getState: () => ({}) }, inject = () => undefined, getCurrentTest = () => undefined',
+      contents: 'export const afterAll = () => {}, beforeEach = () => {}, expect = { getState: () => ({}) }, inject = () => undefined, TestRunner = { getCurrentTest: () => undefined }',
       loader: 'js',
     }))
   },
