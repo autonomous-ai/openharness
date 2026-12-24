@@ -53,6 +53,7 @@ import type { TabProcess } from '../cable/hosts/tabsType.js'
 import { settleMs } from '../cable/hosts/twoStep.js'
 import type { SendKind } from '../cable/hosts/types.js'
 import type { RowKind } from '../cable/noticeFrames.js'
+import { NoticePosts } from '../cable/noticePosts.js'
 import { NOTICE_RULES } from '../cable/noticeRules.js'
 import { REMIND_EVERY_MS } from '../cable/noticeReminder.js'
 import { DIALOG_ROW_ID, QUOTA_ROW_ID, QUOTA_TURN_MS, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID } from '../cable/needs.js'
@@ -12496,6 +12497,114 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         await host().listAgentSnapshot()
         expect(rows()).toEqual([expect.objectContaining({ id, agentId: observedAgentId('claude', 'sess-9'), where: 'the app' })])
         expect(listener.noticeList(MINE)).toEqual({ cards: [] })
+      })
+
+      /** h1's turn starts, as the core tells it. */
+      const starts = (port: DevicesPort) => {
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+        port.card(processing())
+      }
+      /** h1 rings in its turn before the copy holds its session, and the next read holds it: its card's id. */
+      const moved = async ({ port, listener, state }: ReturnType<typeof early>): Promise<string> => {
+        starts(port)
+        const id = ring(listener, ASK, 's-h1')
+        await vi.advanceTimersByTimeAsync(0)
+        state.next = H1
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1' })])
+        return id
+      }
+
+      it('its turn\'s end is the turn its card rang in: silent, rung once', async () => {
+        const made = early()
+        made.port.swarms(null)
+        await plugged([NEEDS], async ([dial]) => {
+          const id = await moved(made)
+          made.port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'summary', text: 'done', recap: 'Built.', tier: 'alert' } })
+          await vi.advanceTimersByTimeAsync(0)
+          expect(calls('summary').map(([agentId, , , tier]) => [agentId, tier])).toEqual([['h1', 'silent']])
+          expect(logs).toContain('[cable] notify · silent · rule:notice · notice · 0ms')
+          expect(rang(dial)).toEqual([`${id} take`])
+        })
+      })
+
+      it('at its stop it rang: no second look, and no reminder of the card it rang', async () => {
+        const made = early()
+        made.port.swarms(null)
+        await plugged([NEEDS], async () => {
+          await moved(made)
+          expect(made.listener.nudge({ engine: 'claude', sessionId: 's-h1', ask: true, again: false })).toEqual({ nudge: false })
+        })
+      })
+
+      // docs/product-measurement.md: as the devices held it when it was shown.
+      it('it ends as the kind it was shown as', async () => {
+        const made = early()
+        made.port.swarms(null)
+        await plugged([NEEDS], async () => {
+          const id = await moved(made)
+          expect(made.listener.noticeDone(MINE, id)).toEqual({ closed: 1 })
+        })
+        const counts = Object.entries(await counted(made.port)).filter(([name]) => name.startsWith('dial_notice_waiting_'))
+        expect(Object.fromEntries(counts)).toEqual({ dial_notice_waiting_claude_shown: 1, dial_notice_waiting_claude_unprompted: 1,
+          dial_notice_waiting_claude_installation_days: 1 })
+      })
+
+      it('a tap on its row under the id it was filed under answers it on the dial', async () => {
+        const made = early()
+        made.port.swarms(null)
+        await plugged([NEEDS], async () => {
+          const id = await moved(made)
+          seen.host.tapped!(OBSERVED, id)
+          expect(made.listener.noticeDone(MINE, id)).toEqual({ closed: 1 })
+        })
+        expect(await counted(made.port)).toMatchObject({ dial_wait_dial_under_30s: 1 })
+      })
+
+      it.each<[string, (made: ReturnType<typeof early>) => void]>([
+        ['a turn start of h1, not yet listed', ({ port }) => { starts(port) }],
+        ['the core\'s connection', ({ connected }) => { for (const run of connected) run() }],
+      ])('a read of the core\'s agents at %s moves it too: its own list and its same ring find it', async (_, read) => {
+        const made = early()
+        made.port.swarms(null)
+        await plugged([NEEDS], async ([dial]) => {
+          const id = ring(made.listener, ASK, 's-h1')
+          await vi.advanceTimersByTimeAsync(0)
+          made.state.next = H1
+          read(made)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ id, agentId: 'h1' })])
+          expect(made.listener.noticeList(MINE)).toEqual({ cards: [expect.objectContaining({ id, line: ASK })] })
+          expect(made.listener.notice({ text: ASK, ...MINE })).toEqual({ result: 'shown', id })
+          expect(rang(dial)).toEqual([`${id} take`])
+        })
+      })
+
+      it('on a Pro it is h1\'s row in place, rung once, and posted once more to the dials elsewhere', async () => {
+        const reposts = vi.spyOn(NoticePosts.prototype, 'repost')
+        const made = early()
+        made.port.swarms(null)
+        await plugged([POD], async ([pro]) => {
+          await moved(made)
+          expect(framed(pro, 'question')).toHaveLength(1)
+          expect(framed(pro, 'notif.replace').at(-1)).toEqual(expect.objectContaining({
+            items: [expect.objectContaining({ agentId: 'h1', summary: ASK, question: true })] }))
+        })
+        expect(reposts).toHaveBeenCalledTimes(1)
+      })
+
+      // The observed source lists a session under the id its card was filed under: the card names its app from then.
+      it('an outside session\'s card that moves under the same id is held again in its app, on a dial that does not say needs', async () => {
+        const { port, listener } = early()
+        port.swarms(null)
+        await plugged([ROUND], async ([round]) => {
+          const id = ring(listener, ASK)
+          await vi.advanceTimersByTimeAsync(0)
+          port.observed(hook('session-start'))
+          await vi.advanceTimersByTimeAsync(0)
+          expect(calls('hold').at(-1)).toEqual([ID, expect.stringContaining(id), card('Orca', ASK)])
+          expect(framed(round, 'question')).toHaveLength(1)
+        })
       })
     })
 
