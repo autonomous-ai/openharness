@@ -3,7 +3,8 @@ import { machineAlive, prisma } from './prisma.js'
 import { machineBillingAllowsDataPlane } from './billingState.js'
 import { logger } from '../utils/logger.js'
 
-const PENDING_RESERVATION_MS = 20 * 60_000
+/** A reservation still pending after this is given back: a running one must have ended before it. */
+export const PENDING_RESERVATION_MS = 20 * 60_000
 const RETENTION_MS = 35 * 24 * 60 * 60_000
 const TRANSACTION_RETRIES = 3
 
@@ -84,7 +85,7 @@ async function limitForMachine(machineId: string, db: DbClient = prisma): Promis
 export const userVoiceBucket = (userId: string): string => `user:${userId}`
 
 /** The Free tier's allowance (lib/db/seed.ts), for an account whose plans cannot be read at all. */
-const FALLBACK_USER_LIMIT_SECONDS = 30 * 60
+const FALLBACK_USER_LIMIT_SECONDS = 120 * 60
 
 /**
  * An account's daily voice seconds: the most generous plan among its live machines (0, unlimited, beats

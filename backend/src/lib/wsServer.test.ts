@@ -11,7 +11,7 @@ vi.mock('ws', () => {
     on(event: string, cb: Function) { (this.handlers[event] ??= []).push(cb); return this }
     emit(event: string, ...args: unknown[]) { for (const cb of this.handlers[event] ?? []) cb(...args) }
   }
-  return { WebSocketServer: FakeWss }
+  return { WebSocketServer: FakeWss, WebSocket: class {} }
 })
 
 const { createWss, RELEASE_UPGRADE_SLOT } = await import('./wsServer.js')

@@ -10,9 +10,10 @@
  *        then a close
  *
  * WHAT BOUNDS IT, all before Deepgram is asked anything: the person's own sign-in (the token as the first subprotocol,
- * as the device socket), the per-minute count /api/voice/stt keeps (one name, so clips and streams count together), and
- * a day with voice left. Then while it runs: 16 KB a frame, 615 s of audio, 15 s without audio, and the day's voice, and
- * Deepgram's own bounds (deepgramLive.ts), 4 s of audio it does not answer among them.
+ * as the device socket), one of the account's 10 streams and uploads running at once (lib/voiceSlots.ts, #6105), held
+ * until the socket closes, and a day with a whole slice of voice left. Then while it runs: 16 KB a frame, 615 s of audio,
+ * 15 s without audio, 12 minutes open, the day's voice, and Deepgram's own bounds (deepgramLive.ts), 4 s of audio it does
+ * not answer among them.
  *
  * WHAT IT CHARGES. The day's voice is reserved as the audio comes, a 10 s slice as the audio enters it, each in the
  * quota's transaction, so streams running at once see each other and stop at the limit. The slices stay pending until
@@ -20,7 +21,8 @@
  * audio up to the end of the last word Deepgram confirmed, as those words reached the daemon, whose fallback posts
  * only the audio after them (design §5.4). Held slices inside that are committed, the rest released; whole slices it
  * covers that the stream ended before holding are reserved then, one by one, and the slice it ends in becomes its exact
- * rest. What the day refuses at the end goes unpaid, logged as `unpaidMs`. No transcript reaches a log.
+ * rest. What the day refuses at the end goes unpaid, logged as `unpaidMs`. The audio received and not charged is logged
+ * in a line of its own, seconds only. No transcript reaches a log.
  *
  * WHAT IT COUNTS. The paid audio adds to the day's voice totals (lib/voiceUsage.ts) as the dial's, unless the query
  * says `surface=rest`: the phone's stream (#5723), counted as its posts to /api/voice/stt are.
@@ -32,8 +34,8 @@ import type { RawData, WebSocket } from 'ws'
 import { accessTokenFromProtocol, createWss, upgradeStatusText, WS_LIMITS } from './wsServer.js'
 import { authenticateAccessToken, SsoAuthError } from './ssoAuth.js'
 import { parseAutonomousEnvironment, type AutonomousEnvironment } from './autonomousEnvironment.js'
-import { voiceRateLimiter } from './rateLimit.js'
 import { VoiceQuotaExceededError, voiceQuotaService } from './voiceQuota.js'
+import { takeVoiceSlot } from './voiceSlots.js'
 import { voiceIncrements, type VoiceSurface } from './voiceUsage.js'
 import { recordVoiceUsage } from './productUsage.js'
 import { pickVoiceLang } from './deepgramWav.js'
@@ -46,7 +48,10 @@ export const VOICE_STREAM_PATH = '/api/voice-stream-ws'
 /** The daemon's own cap on a turn (VOICE_MAX_MS). */
 export const STREAM_MAX_AUDIO_MS = 615_000
 export const STREAM_IDLE_MS = 15_000
-/** The day's voice a stream reserves at a time. */
+/** Over the longest recording at the pace it is spoken, and well under PENDING_RESERVATION_MS (voiceQuota.ts), after
+ *  which a running stream's slices would be given back. */
+export const STREAM_MAX_OPEN_MS = 12 * 60_000
+/** The day's voice a stream reserves at a time, and the least the day must have left for one to open. */
 export const STREAM_SLICE_MS = 10_000
 
 type StreamCode = 'DAILY_VOICE_LIMIT_REACHED' | 'VOICE_QUOTA_UNAVAILABLE' | 'UPSTREAM_FAILED' | 'UPSTREAM_SLOW'
@@ -63,8 +68,7 @@ export interface VoiceStreamOptions {
 const wss = createWss(WS_LIMITS.voiceStream, { echoFirstProtocol: true })
 
 /** An upgrade refused with an HTTP status. The daemon refreshes its token once on a 401, and falls back to its batch
- *  path on a 429 as on any other: its first upload to /api/voice/stt comes later, when the minute's limit may have
- *  passed, and a 429 there is the batch path's own to say. */
+ *  path on any other. */
 function refuse(socket: Duplex, status: number): void {
   if (socket.destroyed) return
   try { socket.write(`HTTP/1.1 ${status} ${upgradeStatusText(status)}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`) } catch { /* ignore */ }
@@ -77,7 +81,6 @@ const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(er
 export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: IncomingMessage, socket: Duplex, head: Buffer) => void {
   const { apiKey } = opts
   if (!apiKey) logger.info('voice stream off: no DEEPGRAM_API_KEY')
-  const perMinute = voiceRateLimiter()
 
   return (req, socket, head) => {
     if (!apiKey) { refuse(socket, 503); return }
@@ -103,13 +106,23 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
           : code === 'AUTONOMOUS_ENV_MISMATCH' || code === 'AUTONOMOUS_ENV_NOT_ALLOWED' ? 403 : 503)
         return
       }
-      if (!(await perMinute.allows(user.sub))) { refuse(socket, 429); return }
-      // A spent day never opens Deepgram. Read before the upgrade, answered after it: the daemon needs the code (and when
-      // it resets), which only a frame carries. What a stream may spend is reserved as it runs.
+      const release = await takeVoiceSlot(user.sub)
+      if (!release) {
+        logger.warn('voice-stream: too many running at once', { user: user.sub })
+        refuse(socket, 503)
+        return
+      }
+      // The socket's close is the one end every stream has: refused, gone before the upgrade, done, dropped or shut down.
+      if (socket.destroyed) { release(); return }
+      socket.once('close', release)
+      // A day that cannot hold one slice never opens Deepgram. Read before the upgrade, answered after it: the daemon needs
+      // the code (and when it resets), which only a frame carries. What a stream may spend is reserved as it runs.
       let refusal: Refusal | undefined
       try {
         const quota = await voiceQuotaService.snapshotForUser(user.sub, user.autonomousEnv)
-        if (quota.remainingSeconds === 0) refusal = { code: 'DAILY_VOICE_LIMIT_REACHED', resetAt: quota.resetAt }
+        if (quota.remainingSeconds !== null && quota.remainingSeconds * 1000 < STREAM_SLICE_MS) {
+          refusal = { code: 'DAILY_VOICE_LIMIT_REACHED', resetAt: quota.resetAt }
+        }
       } catch (err) {
         logger.error('voice-stream: daily voice quota unavailable', { user: user.sub, error: errMsg(err) })
         refusal = { code: 'VOICE_QUOTA_UNAVAILABLE' }
@@ -140,6 +153,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     let partials = 0
     let phase: 'opening' | 'streaming' | 'finalizing' | 'ended' = 'opening'
     let idle: NodeJS.Timeout | undefined
+    let longest: NodeJS.Timeout | undefined
     let live: DeepgramLive | undefined
     // The quota's work, one step at a time: the slices in order, then the settle after the last of them.
     let quotaWork: Promise<unknown> = Promise.resolve()
@@ -160,13 +174,18 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
       if (phase === 'ended') return false
       phase = 'ended'
       clearTimeout(idle)
+      clearTimeout(longest)
       live?.close()
       const chargedMs = whole ? audioMs() : Math.min(confirmedMs, audioMs())
       // Settled whatever the steps before it did: a step that threw never skips the settle or its line.
       quotaWork = quotaWork
         .catch((err) => logger.error('voice-stream: quota step failed', { user: userId, error: errMsg(err) }))
         .then(() => settle(chargedMs, whole?.ms ?? 0))
-        .then(({ raced, unpaidMs }) => logLine(raced ? 'quota_race' : outcome, code, unpaidMs))
+        .then(({ raced, unpaidMs }) => {
+          logLine(raced ? 'quota_race' : outcome, code, unpaidMs)
+          const unchargedMs = audioMs() - chargedMs + unpaidMs
+          if (unchargedMs >= 1000) logger.info('voice-stream audio not charged', { seconds: Math.round(unchargedMs / 1000) })
+        })
       return true
     }
     const fail = (code: StreamCode, outcome: Outcome = 'error', extra: object = {}) => {
@@ -188,6 +207,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     ws.on('close', () => stop('dropped'))
     if (refusal) { fail(refusal.code, 'error', refusal.resetAt ? { resetAt: refusal.resetAt } : {}); return }
     armIdle()
+    longest = setTimeout(() => fail('TOO_LONG'), STREAM_MAX_OPEN_MS)
 
     /** Reserves the next slice. A day that cannot hold it, or a quota that cannot answer, ends the stream. */
     function reserveSlice(): void {

@@ -260,6 +260,29 @@ describe('daily voice quota', () => {
     expect(state.usage?.usedMs).toBe(690_000)
   })
 
+  it('accepts an account refused at its old 30 minutes once its plan gives 120, the same day, up to exactly 120', async () => {
+    const now = new Date('2026-12-24T12:00:00.000Z')
+    state.limitSeconds = 1800
+    await voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-old', 1_800_000, now)
+    await expect(voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-refused', 1_000, now))
+      .rejects.toBeInstanceOf(VoiceQuotaExceededError)
+
+    state.limitSeconds = 7200 // the deploy's seeding (lib/db/seed.test.ts)
+    const raised = await voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-refused', 1_000, now)
+    expect(raised).toMatchObject({ state: 'reserved', usedMsBefore: 1_800_000, snapshot: { limitSeconds: 7200, usedSeconds: 1801 } })
+    await expect(voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-last', 5_399_000, now))
+      .resolves.toMatchObject({ snapshot: { usedSeconds: 7200, remainingSeconds: 0 } })
+    await expect(voiceQuotaService.reserveForUser('user-1', 'prod', 'stt-past', 1, now))
+      .rejects.toMatchObject({ code: 'DAILY_VOICE_LIMIT_REACHED', snapshot: { limitSeconds: 7200, usedSeconds: 7200 } })
+    expect(state.usage).toMatchObject({ machineId: 'user:user-1', dayKey: '2026-12-24', usedMs: 7_200_000 })
+  })
+
+  it('gives an account with no plan to read 120 minutes a day', async () => {
+    db.planFind.mockResolvedValue(null)
+    await expect(voiceQuotaService.snapshotForUser('user-1', 'prod', new Date('2026-12-24T12:00:00.000Z')))
+      .resolves.toMatchObject({ limitSeconds: 7200, remainingSeconds: 7200 })
+  })
+
   // #5666: a stream does not know its length at open, so it reads what is left, and stops before it would be refused.
   it('snapshots the account bucket reserveForUser charges, its remaining seconds what a reserve there accepts', async () => {
     const now = new Date('2026-07-24T12:00:00.000Z')
