@@ -22,11 +22,9 @@ void main() {
     };
   }
 
-  /// The app with [_text] sent to an agent at work in the conversation [sentIn], which then ends in [endsIn]. [answer] is
-  /// the computer's to each read of a conversation.
-  Future<ViewerRig> look({
-    String? sentIn = 'one',
-    String? endsIn = 'one',
+  /// The app, its agent `a` at work in the conversation [session]. [answer] is the computer's to each read of one.
+  Future<ViewerRig> atWork({
+    String? session = 'one',
     required Map<String, dynamic> Function(Map<String, dynamic> asked) answer,
   }) async {
     final rig = viewerApp();
@@ -34,7 +32,7 @@ void main() {
     rig.api.onMachines = () async => [remoteMachine('m')];
     rig.conn('m').answers.addAll({
       'agents_list': (_) => {
-        'agents': [agentJson('a', sessionId: sentIn)],
+        'agents': [agentJson('a', sessionId: session)],
       },
       'terminal_capabilities': (_) => capabilities(),
       'session_tail': answer,
@@ -48,6 +46,16 @@ void main() {
       'agentId': 'a',
       'userMessage': 'fix the page',
     });
+    return rig;
+  }
+
+  /// [_text] sent to it in the conversation [sentIn]; then its engine ends, in [endsIn].
+  Future<ViewerRig> look({
+    String? sentIn = 'one',
+    String? endsIn = 'one',
+    required Map<String, dynamic> Function(Map<String, dynamic> asked) answer,
+  }) async {
+    final rig = await atWork(session: sentIn, answer: answer);
     final sent = rig.app.sentMessages;
     final id = sent.begin('m', 'a', _text);
     await push(rig, 'm', 'message_outcome', {'messageId': id, 'state': 'sent'});
@@ -139,4 +147,22 @@ void main() {
       expect(rig.app.sentMessages.box('m', 'a'), isEmpty);
     });
   }
+
+  test(
+    'sent while the terminals close at a sign-out: nothing of it is left',
+    () async {
+      final rig = await atWork(answer: (_) => tail([]));
+      final sent = rig.app.sentMessages;
+      var last = false;
+      // It lets go of the messages first, and has not come to its next step.
+      sent.addListener(() {
+        if (last) return;
+        last = true;
+        scheduleMicrotask(() => sent.begin('m', 'a', _text));
+      });
+      await rig.app.logout();
+      expect(last, isTrue);
+      expect(sent.rows('m', 'a'), isEmpty);
+    },
+  );
 }

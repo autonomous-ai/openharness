@@ -161,6 +161,18 @@ void main() {
     );
 
     test(
+      'a snapshot is forgotten with what a crash mid-write left of it',
+      () async {
+        final store = FileSnapshotStore('cache', directory: dir);
+        await store.write('fix the page');
+        File('${store.file.path}.tmp').writeAsStringSync('fix the footer');
+
+        await store.clear();
+        expect(dir.listSync(), isEmpty);
+      },
+    );
+
+    test(
       'a snapshot that cannot be written or read is simply not there',
       () async {
         // A directory where the file should be: every operation on it fails.
