@@ -21,7 +21,7 @@
 //     docs/plans/2026-11-16-hook-driven-agent-status-plan.md say the real ones run them: both run Stop after a
 //     finished turn's answer (Codex before its task_complete) and none after an interrupt or an error; Codex runs
 //     Interrupt before a stopped turn's turn_aborted; a question runs PreToolUse (AskUserQuestion, request_user_input)
-//     before its dialog; a permission runs PermissionRequest, Codex's before its dialog, Claude Code's beside it (and
+//     before its dialog (Claude Code's call is in its transcript by then: see `askQuestion`); a permission runs PermissionRequest, Codex's before its dialog, Claude Code's beside it (and
 //     for AskUserQuestion's dialog too); Claude Code runs Elicitation before an MCP server's input dialog, Notification
 //     after a permission or input dialog waited 6 s, and SubagentStart and SubagentStop for its subagents, with what still
 //     runs beside its lead in `background_tasks` on each Stop and SubagentStop (see `inBackground`). Codex runs no subagent hook: Harness installs none for it;
@@ -2316,16 +2316,28 @@ export async function run(engine, config = {}, { native = false } = {}) {
    * A question asked through the engine's question tool, its dialog drawn from [state]: the tool's PreToolUse hooks
    * first, waited for, as both CLIs wait for them before the tool runs; Claude Code then also runs its
    * PermissionRequest hooks beside the dialog, a second wait on the same one (facts-claude §5). Resolves with the answer.
+   *
+   * Claude Code's call is in its transcript before the dialog is drawn (0.3 s before on 2.1.337 and 2.1.358, up to 0.1 s
+   * after on 2.1.209, #6153), its result once it is answered, or rejected at Esc.
    */
   const askQuestion = async (questions, state) => {
     const tool = { tool_name: engine === 'claude' ? 'AskUserQuestion' : 'request_user_input', tool_input: { questions } }
-    await runHooks('PreToolUse', { ...(engine === 'codex' ? { turn_id: open } : {}), ...tool, tool_use_id: engine === 'claude' ? `toolu_${turn}` : `call_${turn}_q` })
-    return new Promise((resolve) => {
+    const id = engine === 'claude' ? `toolu_${turn}` : `call_${turn}_q`
+    if (engine === 'claude') claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: tool.tool_name, input: tool.tool_input }], stop_reason: 'tool_use' } })
+    await runHooks('PreToolUse', { ...(engine === 'codex' ? { turn_id: open } : {}), ...tool, tool_use_id: id })
+    const choice = await new Promise((resolve) => {
       eraseComposer()
       dialog = { cursor: 0, drawn: 0, ...state, resolve }
       drawDialog()
       if (engine === 'claude') void runHooks('PermissionRequest', { ...tool, permission_suggestions: [] })
     })
+    if (engine === 'claude') {
+      const [{ question }] = questions
+      const result = choice === null ? { content: 'The tool use was rejected.', is_error: true } : { content: `User has answered your questions: "${question}"="${choice}"` }
+      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, ...result }] } })
+      if (choice !== null) say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${question} → ${choice}\r\n`)
+    }
+    return choice
   }
   // `!permitnext`: the request waiting for the next paste.
   let armed = null
@@ -2727,13 +2739,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
         await finish('(question cancelled)')
         return
       }
-      // The tool call is written once it is answered, with its result. The real Claude Code writes it as it draws the dialog.
-      if (engine === 'claude') {
-        const id = `toolu_${turn}`
-        claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }], stop_reason: 'tool_use' } })
-        claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${QUESTION}"="${choice}"` }] } })
-        say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${QUESTION} → ${choice}\r\n`)
-      } else {
+      if (engine === 'codex') {
+        // Written once it is answered, with its output.
         const id = `call_${turn}_q`
         codex('response_item', { type: 'function_call', call_id: id, name: 'request_user_input', arguments: JSON.stringify({ questions }) })
         codex('response_item', { type: 'function_call_output', call_id: id, output: JSON.stringify({ answers: { [QUESTION]: choice } }) })
@@ -2754,10 +2761,6 @@ export async function run(engine, config = {}, { native = false } = {}) {
         await finish('(question cancelled)')
         return
       }
-      const id = `toolu_${turn}`
-      claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }], stop_reason: 'tool_use' } })
-      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${REGION}"="${choice}"` }] } })
-      say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${REGION} → ${choice}\r\n`)
       await finish(`you chose ${choice}`)
       return
     }
@@ -2770,10 +2773,6 @@ export async function run(engine, config = {}, { native = false } = {}) {
         await finish('(question cancelled)')
         return
       }
-      const id = `toolu_${turn}`
-      claude({ type: 'assistant', message: { id: `msg_${turn}_q`, role: 'assistant', model: claudeModel, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions } }], stop_reason: 'tool_use' } })
-      claude({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `User has answered your questions: "${MANY}"="${choice}"` }] } })
-      say(`⏺ User answered Claude's questions:\r\n  ⎿  · ${MANY} → ${choice}\r\n`)
       await finish(`you chose ${choice || 'nothing'}`)
       return
     }

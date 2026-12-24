@@ -235,18 +235,19 @@ describe('a question at its edges', () => {
     client.close()
   })
 
-  it.each(engines)('%s: asked again in the same words while the daemon was down, it is another question, and the old answer types nothing', async (engine) => {
+  // Codex alone: any question of Claude Code's is another after a restart (above).
+  it('codex: asked again in the same words while the daemon was down, it is another question, and the old answer types nothing', async () => {
     const d = await fresh()
     let client = await LocalClient.connect(d)
-    const agent = await create(d, client, engine, `ask-again-down-${engine}`)
+    const agent = await create(d, client, 'codex', 'ask-again-down-codex')
     const question = client.next(asked(agent.id), 30_000, 'commander_question')
     client.send('message', { agentId: agent.id, content: '!ask' })
     const before = await question
     client.close()
     await d.stop()
     // Answered in the terminal while nobody watches, and asked again.
-    const open = async () => /enter to (?:select|submit answer)/i.test(await d.capture(agent.tmuxPane))
-    await pickInPane(d, engine, agent.tmuxPane, ['2'])
+    const open = async () => /enter to submit answer/i.test(await d.capture(agent.tmuxPane))
+    await pickInPane(d, 'codex', agent.tmuxPane, ['2'])
     await until('the first answer to be taken', async () => (await d.capture(agent.tmuxPane)).includes('you chose Coffee') || null, 15_000, 100)
     expect(await open()).toBe(false)
     await d.tmux.run('send-keys', '-t', agent.tmuxPane, '-l', '!ask')
