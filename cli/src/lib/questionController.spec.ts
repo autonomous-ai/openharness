@@ -1729,6 +1729,19 @@ describe('a permission prompt whose row wraps (#5622)', () => {
     expect(list('  Press Esc to stop me, or say which.')).toBeNull()
     expect(list(FOOTER)?.length).toBe(2)
   })
+
+  // A narrow pane wraps the key hints too: under a long choice they are read from the row they start on.
+  it.each([
+    [' tab to amend · ctrl+x ctrl+k twice to stop', ' background agents · esc to cancel'],
+    [' ↑/↓ to navigate · enter to', ' select · esc to cancel'],
+    [' ↑/↓ navigate · enter', ' select · ctrl+e explain'],
+  ])('reads a prompt with a long choice whose key hints wrap: %s', (...hints) => {
+    const long = [' ❯ 1. Yes', '   2. Yes, and allow', ...Array<string>(4).fill('      a'), '   3. No', '']
+    expect(labels([...long, ...hints])?.length).toBe(3)
+    // Only from a row that starts with a key, and with no blank row between.
+    expect(labels([...long, ' You can wait here, or press', hints[1]])).toBeNull()
+    expect(labels([...long, hints[0], '', hints[1]])).toBeNull()
+  })
 })
 
 // #6063: a command's card says its command apart, for the dial, which shows it alone.
