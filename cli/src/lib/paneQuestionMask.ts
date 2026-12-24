@@ -125,6 +125,31 @@ function cutAtBreak(own: string[], width: number): string | null {
   return null
 }
 
+/** A row of Claude Code's question behind its gutter (engines/kit/questionPane.ts `gutteredQuestion`). */
+const QUESTION_GUTTER = /^ {2}\u2502 /
+
+/**
+ * [question] as its reader joined it from rows behind Claude Code's `│ ` gutter, cut before a row's last run that the
+ * next row's first completes as one the mask hides, as a command's rows are (#6166): joined at a space, the mask would
+ * see neither half. Null where it has no such rows, or no such run.
+ */
+function gutterCut(lines: string[], question: string): string | null {
+  for (let end = lines.length - 1; end > 0; end--) {
+    if (!QUESTION_GUTTER.test(lines[end])) continue
+    let start = end
+    while (start > 0 && QUESTION_GUTTER.test(lines[start - 1])) start--
+    const rows = lines.slice(start, end + 1).map((line) => line.trimEnd().replace(QUESTION_GUTTER, ''))
+    if (rows.length < 2 || rows.join(' ') !== question) { end = start; continue }
+    for (let k = 0; k + 1 < rows.length; k++) {
+      if (maskSecrets(`${lastRun(rows[k])}${/^\S*/.exec(rows[k + 1])![0]}`).count === 0) continue
+      const words = rows.slice(0, k + 1).join(' ')
+      return `${words.slice(0, Math.max(0, words.lastIndexOf(' ')))}\u2026`
+    }
+    return null
+  }
+  return null
+}
+
 /** [text] masked, with the run at each end the pane broke ([head], [tail]) dropped for `…`, unless it ends in a mask. */
 function maskBroken(text: string, head: boolean, tail: boolean): string {
   if (!head && !tail) return maskSecrets(text).text
@@ -186,7 +211,9 @@ function maskQuestion(view: QuestionView, capture: string, place: number | null,
   const read = masked.map(norm)
   const raw = view.rows.map((row) => norm(row.label))
   const cut = view.permission && view.question.length === TITLE_CUT && view.question.endsWith('\u2026')
-  const question = maskBroken(view.question, startsBroken(view.question), cut || endsBroken(view.question))
+  const guttered = gutterCut(lines, view.question)
+  const question = guttered !== null ? maskSecrets(guttered).text
+    : maskBroken(view.question, startsBroken(view.question), cut || endsBroken(view.question))
   if (view.command !== undefined) {
     // A command card's words are its command's: masked a row at a time, a key the pane broke at a row's end (or over two
     // rows) dropped for `…`, and then not whole, as the reader can't be sure of that row. Claude Code wraps a long row at
