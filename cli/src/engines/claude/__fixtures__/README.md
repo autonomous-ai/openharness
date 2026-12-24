@@ -617,6 +617,7 @@ again at each width, back at 100 columns as at first.
 | permission-width-2.1.358-{100x40,60x40,43x40}.txt | the lead's own command: its folder's row and its third row wrap at 60 and 43 |
 | permission-width-edit-2.1.358-{100x40,60x40,43x40}.txt | the lead's own Edit: its second row wraps at each, and at 43 its question too, before `notes.txt?` |
 | permission-subagent-width-2.1.358-{100x40,60x40,43x40}.txt | a background subagent's command: at 43 its heading stands in two columns over two rows |
+| permission-subagent-edit-2.1.358-{100x40,43x40}.txt | a background subagent's Edit: at 43 `Edit file · from the general-purpose` stands whole and `agent` under its `·`. Its work folder's name was put for another of the same length |
 
 ## Claude Code 2.1.358 MCP elicitation (form, choice, URL)
 
