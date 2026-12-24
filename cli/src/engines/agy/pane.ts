@@ -29,7 +29,8 @@ const REWIND_HINT = /^ {2}press esc again to rewind$/
 /** The row of a background task or a sub-agent when it is picked, in a tray under the box: `>` right under a rule, but no box. */
 const PICKED_IN_TRAY = /^> ● (?:\[\d\d:\d\d:\d\d\] .*\brunning$|Agent\()/
 /** What the tray says still runs, its two columns taken off: a command, a timer or a daemon command, and a sub-agent that
- *  waits for its own, by the words agy ends its row with. Before those are the model's own words, which can say the same. */
+ *  waits for its own, by the words agy ends its row with. A sub-agent at work has its model's own summary there: one that ends
+ *  in exactly those words can't be told from agy's, and is taken for a wait, as only the word shown for the agent depends on it. */
 const RUNNING_ROW = /^● \[\d\d:\d\d:\d\d\] .* running$/
 const WAITING_HELPER = /^● Agent\(.* {2}Waiting for (\d{1,3}) background tasks? · [\dhms ]+$/
 /** The keys of a list or a dialog of agy's own. A picker's are headed `Keyboard:`. */
@@ -84,7 +85,8 @@ export function readAgyPane(capture: string): { pane: PaneInspection; composer: 
 
 /** How many commands the tray says run on after the turn, a waiting sub-agent's among them (#6127). 0 too where that can't
  *  be said: a turn at work, by agy's own row or, with a status line of the person's in its place, by its spinner; or a row
- *  that is neither, a sub-agent at work among them. */
+ *  that is neither, a sub-agent at work among them. Nor is a folded tray counted: past 4 rows, 2 in a short pane, agy ends it
+ *  `↓ 7 more`, and what is folded may be a sub-agent at work. */
 function leftRunning(lines: string[], box: Box): number {
   const over = lines.slice(0, box.top)
   if (WORKING_ROW.test(box.footer) || over.slice(over.lastIndexOf('') + 1).some((row) => SPINNER.test(row))) return 0

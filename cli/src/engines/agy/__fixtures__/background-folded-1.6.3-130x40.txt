@@ -1,0 +1,40 @@
+  Done with the tool.
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> CALL run_command {"CommandLine":"sleep 308","toolSummary":"Wait","WaitMsBeforeAsync":500}[0m[39m[49m
+
+[33m●[39m [1m[33mRunning[0m[39m[49m [37m(sleep 308)[39m [37m(ctrl+o to expand)[39m
+
+  Done with the tool.
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> CALL run_command {"CommandLine":"sleep 309","toolSummary":"Wait","WaitMsBeforeAsync":500}[0m[39m[49m
+
+[33m○[39m [1m[33mRunning[0m[39m[49m [37m(sleep 309)[39m [37m(ctrl+o to expand)[39m
+
+  Done with the tool.
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> CALL run_command {"CommandLine":"sleep 3010","toolSummary":"Wait","WaitMsBeforeAsync":500}[0m[39m[49m
+
+[33m●[39m [1m[33mRunning[0m[39m[49m [37m(sleep 3010)[39m [37m(ctrl+o to expand)[39m
+
+  Done with the tool.
+
+[90m────────────────────────────────────────────────────────────[39m
+[1m[34m> CALL run_command {"CommandLine":"sleep 3011","toolSummary":"Wait","WaitMsBeforeAsync":500}[0m[39m[49m
+
+[33m○[39m [1m[33mRunning[0m[39m[49m [37m(sleep 3011)[39m [37m(ctrl+o to expand)[39m
+
+  Done with the tool.
+
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[94m>[39m
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [33m●[39m [08:43:00] [94msleep 3011[39m [33mrunning
+[39m  [33m●[39m [08:42:56] [94msleep 3010[39m [33mrunning[39m
+  [33m●[39m [08:42:51] [94msleep 309[39m [33mrunning[39m
+  [33m●[39m [08:42:47] [94msleep 308[39m [33mrunning[39m
+[2m  ↓ 7 more[0m[39m[49m
+[90m──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts[39m                                                                         [2mGemini 4 Neon · high · 11 task(s) · /tasks

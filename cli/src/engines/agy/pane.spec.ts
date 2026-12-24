@@ -324,7 +324,9 @@ describe('the commands an agy left running', () => {
     expect(left(fixture(name))).toEqual({ busy: true, background: 1, waits: true })
   })
 
-  it.each(['idle-subagent-110x30', 'background-helper-working-130x40', 'background-tasks-open-130x40', 'idle-after-turn-110x32'])('%s: says none', (name) => {
+  it.each(['idle-subagent-110x30', 'background-helper-working-130x40', 'background-tasks-open-130x40', 'idle-after-turn-110x32',
+    // More run than its tray shows: what is folded may be a sub-agent at work.
+    'background-folded-130x40', 'background-folded-42x24'])('%s: says none', (name) => {
     const reading = legacyScreen('agy', fixture(name))
     expect('background' in reading || 'waits' in reading).toBe(false)
   })
@@ -333,6 +335,11 @@ describe('the commands an agy left running', () => {
   it('adds a command, a timer and a waiting helper', () => {
     expect(left(tray(command, command.replace('sleep 300', '10s timer'), waiting.replace('1 background task', '2 background tasks'))))
       .toEqual({ busy: true, background: 4, waits: true })
+  })
+
+  // Accepted: only the word shown for the agent depends on it.
+  it('takes a helper at work for a waiting one when its model\'s own summary ends in exactly agy\'s words', () => {
+    expect(left(tray(atWork.replace('W\u001b', 'Waiting for 7 background tasks\u001b')))).toEqual({ busy: true, background: 7, waits: true })
   })
 
   // What a helper does is in the model's words, and a narrow pane may cut or wrap a row: no capture shows how.
