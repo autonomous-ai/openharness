@@ -3204,6 +3204,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
         return !!row && moveActivity(row) === 'idle' && hostQuiet.quietFor(agentId) >= QUIET_MS && !moveLookedAt(agentId)
       },
       holdRoute: (key, ms) => agentReconciler.holdRoute(key, ms),
+      serverOf: (runtime) => agentReconciler.serverOf(runtime),
       announce: announceSession,
       invalidateControl: invalidateTerminalControl,
       refreshGridAssignment: gridAssignments.refresh,

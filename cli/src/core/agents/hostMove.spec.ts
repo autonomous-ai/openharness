@@ -66,7 +66,7 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
   const w: HostMoveWiring = {
     registry: {
       byAgent: vi.fn(() => row),
-      clearProcessIdentity: vi.fn((_id: string, awaited?: boolean) => { row.processIdentity = null; if (awaited) row.awaitsEngine = true; else delete row.awaitsEngine; return true }),
+      clearProcessIdentity: vi.fn((_id: string, awaited?: string | true) => { row.processIdentity = null; if (awaited) row.awaitsEngine = awaited; else delete row.awaitsEngine; return true }),
       updateProcessIdentity: vi.fn((_id: string, identity: RegisteredSession['processIdentity']) => { row.processIdentity = identity; delete row.awaitsEngine; return true }),
       confirmLaunch: vi.fn<HostMoveWiring['registry']['confirmLaunch']>(async (_id, input, authority) => {
         if (authority?.current?.() === false) return { state: 'not-published' }
@@ -89,6 +89,7 @@ function wiring(overrides: Partial<HostMoveWiring> = {}) {
     retarget: vi.fn(async () => {}),
     gate: new MoveGate(),
     eligible: vi.fn(() => true),
+    serverOf: vi.fn(() => '4242:1766000000'),
     holdRoute: vi.fn(() => { const release = vi.fn(); releases.push(release); return release }),
     announce: vi.fn(),
     refreshGridAssignment: vi.fn(),
@@ -358,7 +359,7 @@ describe('the move, wired to the core', () => {
     await deps.buildLaunch(row, { resumeSessionId: 's1', current: () => true, prepare: false })
     expect(await deps.relaunchOld(row)).toBe(false)
     expect(swapDeps.respawn).toHaveBeenCalledOnce()
-    expect([row.processIdentity, row.awaitsEngine]).toEqual(left === 'starting' ? [null, true] : [OLD_ID, undefined])
+    expect([row.processIdentity, row.awaitsEngine]).toEqual(left === 'starting' ? [null, '4242:1766000000'] : [OLD_ID, undefined])
   })
 
   it('a relaunch in the old pane that failed is logged by its code, or its detail\'s length', async () => {

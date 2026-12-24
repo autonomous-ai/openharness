@@ -161,8 +161,9 @@ export interface RegisteredSession {
   launch?: AgentLaunch
   /** A restart or a retarget started its engine in its pane and has not seen it: the one that comes up there is this
    *  agent's (core/agents/restart.ts `namingNone`). Only with no process and nothing else said of its launch
-   *  (`awaitsEngine`), so whatever records its process, or ends or replaces its launch, ends the wait. */
-  awaitsEngine?: true
+   *  (`awaitsEngine`), so whatever records its process, or ends or replaces its launch, ends the wait. Its value is the
+   *  terminal server the pane is on (`TerminalAgentReconciler.serverOf`): on another, the pane of that id is not its. */
+  awaitsEngine?: string | true
   /** Fresh evidence is unavailable; retain the binding and expose its reason without persisting an authority verdict. */
   identityHold?: string
   /** Pending native hook evidence; it does not revoke an already-bound conversation. */
@@ -752,14 +753,15 @@ function paneProjection(runtimes: readonly TerminalRuntimeRef[]): string {
   return runtimes.length ? primaryRuntime({ runtimes }).paneId : ''
 }
 
-/** Whether [row]'s own `awaitsEngine` still holds, live and as read back from disk. */
-function awaitsEngine(row: Pick<Partial<RegisteredSession>, 'awaitsEngine' | 'processIdentity' | 'launch' | 'engine'>): boolean {
-  return row.awaitsEngine === true && !row.processIdentity && (row.launch?.state ?? 'ready') === 'ready' && row.engine !== 'terminal'
+/** Whether [row]'s own `awaitsEngine` still holds, live and as read back from disk: a server is `<pid>:<start>`. */
+function awaitsEngine<T extends Pick<Partial<RegisteredSession>, 'awaitsEngine' | 'processIdentity' | 'launch' | 'engine'>>(row: T): row is T & { awaitsEngine: string | true } {
+  return (row.awaitsEngine === true || (typeof row.awaitsEngine === 'string' && /^\d+:\d+$/.test(row.awaitsEngine)))
+    && !row.processIdentity && (row.launch?.state ?? 'ready') === 'ready' && row.engine !== 'terminal'
 }
 
 function persistedRow(entry: RegisteredSession): RegisteredSession | Omit<RegisteredSession, 'tmuxPane'> {
   const { identityHold: _hold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, awaitsEngine: _awaits, ...rest } = entry
-  const saved: RegisteredSession = { ...rest, ...(awaitsEngine(entry) ? { awaitsEngine: true } : {}) }
+  const saved: RegisteredSession = { ...rest, ...(awaitsEngine(entry) ? { awaitsEngine: entry.awaitsEngine } : {}) }
   if (saved.tmuxPane) return { ...saved, runtimes: saved.runtimes.map((runtime) => ({ ...runtime })) }
   const { tmuxPane: _legacy, ...row } = saved
   return { ...row, runtimes: row.runtimes.map((runtime) => ({ ...runtime })) }
@@ -812,7 +814,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
     ...(externalResume ? { externalResume } : {}),
     ...storedFirstTask(row),
     ...storedWordsInBox(rawWordsInBox, row.processIdentity),
-    ...(awaitsEngine(row) ? { awaitsEngine: true as const } : {}),
+    ...(awaitsEngine(row) ? { awaitsEngine: row.awaitsEngine } : {}),
     ...(validCreationId(rawCreationId) ? { creationId: rawCreationId } : {}),
     ...(openclawLocal ? { openclawLocal } : {}),
     ...(earlierSessionIds ? { earlierSessionIds } : {}),
@@ -1651,7 +1653,7 @@ class Registry {
           ...storedFirstTask(raw),
           ...storedWordsInBox(raw.wordsInBox, processIdentity),
           // Not over a reboot: its pane is gone, and its id another's.
-          ...(!rebooted && awaitsEngine(raw) ? { awaitsEngine: true } : {}),
+          ...(!rebooted && awaitsEngine(raw) ? { awaitsEngine: raw.awaitsEngine } : {}),
           ...(validCreationId(raw.creationId) ? { creationId: raw.creationId } : {}),
           ...(storedOpenclawLocal(raw.openclawLocal) ? { openclawLocal: storedOpenclawLocal(raw.openclawLocal) } : {}),
           ...(earlierSessionKeys(raw.earlierSessionIds) ? { earlierSessionIds: earlierSessionKeys(raw.earlierSessionIds) } : {}),
@@ -2561,7 +2563,7 @@ class Registry {
         // or failed by a watcher that gave up too early — it is over, and the frame reads `ready`.
         // Nor what a bind ends or never had: `creationId` (the engine ran and has its first task), `previousAgentId` (of
         // the shell this pane was) and `launcherId` (old records alone). `admissionHold` is live: the commit puts it back.
-        ...(existing?.awaitsEngine ? { awaitsEngine: true } : {}),
+        ...(existing?.awaitsEngine ? { awaitsEngine: existing.awaitsEngine } : {}),
         agentId,
         sessionId,
         boundAt: isNew ? now : existing?.boundAt ?? now,
@@ -3193,15 +3195,15 @@ class Registry {
   }
 
   /** Forget the process an agent was last seen as — its pane is gone, so the pid is gone with it. [awaited]: another is
-   *  about to start in that pane, and is this agent's (`awaitsEngine`). */
-  clearProcessIdentity(agentId: string, awaited = false): boolean {
+   *  about to start in that pane, on that server, and is this agent's (`awaitsEngine`). */
+  clearProcessIdentity(agentId: string, awaited?: string | true): boolean {
     this.writer.assertOpen()
     const session = this.agents.get(agentId)
     if (!session) return false
-    if (!session.processIdentity && !session.awaitsEngine === !awaited) return true
+    if (!session.processIdentity && session.awaitsEngine === awaited) return true
     this.drop(session)
     session.processIdentity = null
-    if (awaited) session.awaitsEngine = true
+    if (awaited) session.awaitsEngine = awaited
     else delete session.awaitsEngine
     delete session.wordsInBox
     session.touchedAt = Date.now()

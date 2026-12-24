@@ -3716,15 +3716,16 @@ describe('a row that waits for the engine a restart started', () => {
   const onDisk = () => (JSON.parse(readFileSync(file(), 'utf8')) as Array<Record<string, unknown>>)[0]
   const hook = () => ({ engine: 'claude' as const, sessionId: 'waits', transcriptPath: join(dataDir, 'waits.jsonl'), tmuxPane: '%40', cwd: '/tmp/w' })
   type Registry = Awaited<ReturnType<typeof loadRegistryModule>>['registry']
+  const SERVER = '4242:1766000000'
   const waiting = async (): Promise<{ registry: Registry; agentId: string }> => {
     writeFileSync(join(dataDir, 'waits.jsonl'), '{}\n')
     const { registry } = await loadRegistryModule()
     registry.load()
     const { agentId } = (await registerProcess(registry, hook()))!.entry
-    registry.clearProcessIdentity(agentId, true)
+    registry.clearProcessIdentity(agentId, SERVER)
     await registry.flush()
-    expect(registry.byAgent(agentId)).toMatchObject({ processIdentity: null, awaitsEngine: true })
-    expect(onDisk()).toMatchObject({ processIdentity: null, awaitsEngine: true })
+    expect(registry.byAgent(agentId)).toMatchObject({ processIdentity: null, awaitsEngine: SERVER })
+    expect(onDisk()).toMatchObject({ processIdentity: null, awaitsEngine: SERVER })
     return { registry, agentId }
   }
   const TOKEN = '11111111-1111-1111-1111-111111111111'
@@ -3759,20 +3760,32 @@ describe('a row that waits for the engine a restart started', () => {
   it('waits on over a hook that names no process, and over the next core\'s first step', async () => {
     const { registry, agentId } = await waiting()
     await registry.register(hook())
-    expect(registry.byAgent(agentId)).toMatchObject({ processIdentity: null, awaitsEngine: true })
+    expect(registry.byAgent(agentId)).toMatchObject({ processIdentity: null, awaitsEngine: SERVER })
     await registry.flush()
     const { registry: next } = await loadRegistryModule()
     next.load()
     next.setActive(agentId, false)
     await next.flush()
-    expect(next.byAgent(agentId)).toMatchObject({ sessionId: 'waits', active: false, awaitsEngine: true })
-    expect(onDisk()).toMatchObject({ awaitsEngine: true })
+    expect(next.byAgent(agentId)).toMatchObject({ sessionId: 'waits', active: false, awaitsEngine: SERVER })
+    expect(onDisk()).toMatchObject({ awaitsEngine: SERVER })
+  })
+
+  // `true`: a pty host's, which never gives a pane's number out again.
+  it.each<[string | true]>([[true], ['7:1766000500']])('waits on the server its last restart was on: %s', async server => {
+    const { registry, agentId } = await waiting()
+    registry.clearProcessIdentity(agentId, server)
+    await registry.flush()
+    expect(onDisk()).toMatchObject({ awaitsEngine: server })
+    const { registry: next } = await loadRegistryModule()
+    next.load()
+    expect(next.byAgent(agentId)).toMatchObject({ awaitsEngine: server })
   })
 
   it.each<[string, Record<string, unknown>]>([
     ['another value', { awaitsEngine: 'yes' }],
-    ['a process beside it', { awaitsEngine: true, processIdentity: processIdentity(9) }],
-    ['a launch that says otherwise', { awaitsEngine: true, launch: { state: 'failed', error: 'START_TIMEOUT' } }],
+    ['a server\'s pid alone, which another may have by now', { awaitsEngine: '4242' }],
+    ['a process beside it', { processIdentity: processIdentity(9) }],
+    ['a launch that says otherwise', { launch: { state: 'failed', error: 'START_TIMEOUT' } }],
   ])('is read from disk only as it was written: %s', async (_, saved) => {
     const { registry, agentId } = await waiting()
     await registry.flush()

@@ -315,6 +315,10 @@ export class TerminalAgentReconciler {
     return row.runtimes.some((runtime) => this.ended.get(`${row.agentId}\u0000${terminalPlacementKey(runtime)}`) === processKey)
   }
 
+  /** The server [runtime]'s pane is on, as the last pass saw it; `true` where none is said: a pty host never gives a
+   *  pane's number out again. */
+  serverOf(runtime: TerminalRuntimeRef): string | true { return this.servers.get(terminalInstanceId(runtime)) ?? true }
+
   /** Hide an explicitly deleted process until an authoritative scan proves that process exited. */
   suppress(session: Pick<RegisteredSession, 'engine' | 'processIdentity'>): void {
     if (session.processIdentity) this.suppressed.add(processIdentityKey(session.engine, session.processIdentity))
@@ -531,6 +535,12 @@ export class TerminalAgentReconciler {
       return agent.runtimes.map((runtime) => `${agent.agentId}\u0000${terminalPlacementKey(runtime)}`)
         .filter((key) => this.ended.get(key) === processKey).map((key) => [key, processKey] as const)
     }))
+    // A row that waits for its engine ended with its server too, also for the next core, which never saw that one (#6146).
+    for (const row of this.deps.current()) for (const runtime of row.awaitsEngine ? row.runtimes : []) {
+      const on = targetForRuntime(probe, runtime)?.result
+      if (on?.state !== 'available' || (on.server ?? true) === row.awaitsEngine) continue
+      this.ended.set(`${row.agentId}\u0000${terminalPlacementKey(runtime)}`, currentProcessKey(row))
+    }
     const endedPlacements = new Set([...this.ended.keys()].map((key) => key.slice(key.indexOf('\u0000') + 1)))
     const availableTargets = probe.targets.filter((target) => target.result.state === 'available')
     // A pane of a kept agent's id is another server's: this pass sees neither it nor what runs in it (below), which is

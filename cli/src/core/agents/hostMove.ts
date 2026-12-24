@@ -41,6 +41,8 @@ export interface HostMoveWiring {
   eligible(agentId: string): boolean
   /** `agentReconciler.holdRoute`, asked with no auto-release. */
   holdRoute(routeKey: string, autoReleaseMs: null): () => void
+  /** `agentReconciler.serverOf`. */
+  serverOf(runtime: TerminalRuntimeRef): string | true
   announce(session: RegisteredSession): void
   /** A control lease taken on the old pane is not the new one's (core/terminals/control.ts). */
   invalidateControl(agentId: string): void
@@ -167,7 +169,7 @@ export function hostMoveDeps(session: RegisteredSession, current: () => boolean,
         { engine: recorded.engine, sessionId: recorded.sessionId, ...(recorded.resumeOnly ? { resumeOnly: true as const } : {}) },
         deferred.permission.bypassPermission === true,
         { ...swap, isCurrent: owns, prepareResume: prepared ? undefined : () => deferred.prepare(),
-          respawn: namingNone(w.registry, agentId, swap.respawn, owns,
+          respawn: namingNone(w.registry, agentId, swap.respawn, () => w.serverOf(place.runtime), owns,
             () => { recorded.processIdentity = w.registry.byAgent(agentId)?.processIdentity ?? null }) },
       )
       if (!outcome.ok) {

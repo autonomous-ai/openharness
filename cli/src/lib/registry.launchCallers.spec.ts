@@ -304,7 +304,7 @@ it('host swap does not announce or claim completion before its destination route
     registry, terminals: { backendFor: route => route.backend === 'ptyhost' ? destinationBackend : terminal, capture: async () => ({ state: 'succeeded', value: '' }) }, createBackend: () => destinationBackend,
     restore: { respawn: async () => ({ ok: true }), probeProcess: async () => newProcess }, buildLaunch: async () => ({ argv: [] }),
     paneSwapDeps: () => ({}) as never, retarget: async () => {}, gate: new MoveGate(), eligible: () => true,
-    holdRoute: () => () => {}, announce, invalidateControl: vi.fn(), waitingArgv: () => [], log: vi.fn(),
+    holdRoute: () => () => {}, serverOf: () => true, announce, invalidateControl: vi.fn(), waitingArgv: () => [], log: vi.fn(),
   }
   let completed = false
   const result = Promise.resolve(hostMoveDeps(structuredClone(row), () => true, wiring).swap(row.agentId, destination, newProcess))
@@ -340,7 +340,7 @@ it.each(['restart', 'new pane', 'restore', 'host move'] as const)('revokes prepa
       terminals: { backendFor: route => route.backend === 'ptyhost' ? destinationBackend : terminal, capture: async () => ({ state: 'succeeded', value: '' }) },
       createBackend: () => destinationBackend, restore: { respawn: async () => ({ ok: true }), probeProcess: async () => newProcess },
       buildLaunch: async () => ({ argv: [] }), paneSwapDeps: () => ({}) as never, retarget: async () => {}, gate: new MoveGate(), eligible: () => true,
-      holdRoute: () => () => {}, announce, invalidateControl: vi.fn(), waitingArgv: () => [], log: vi.fn() }).swap(row.agentId, destination, newProcess)
+      holdRoute: () => () => {}, serverOf: () => true, announce, invalidateControl: vi.fn(), waitingArgv: () => [], log: vi.fn() }).swap(row.agentId, destination, newProcess)
   }
   const settled = pending.catch(error => error)
   await held.entered
