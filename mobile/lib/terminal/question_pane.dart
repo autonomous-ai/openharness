@@ -304,6 +304,9 @@ final RegExp _claudeHidden = RegExp(
   r'cannot be (?:reviewed|shown in full)|too large to preview|could not be parsed for preview|was not previewed|…',
 );
 
+/// What it asks of a page, the last rows of a fetch's box.
+final RegExp _claudePrompt = RegExp(r'^ prompt:(?: |$)');
+
 /// The line it draws beside a question's words.
 final RegExp _claudeGutter = RegExp(r'^\s*│ ?');
 
@@ -312,10 +315,15 @@ final RegExp _claudeSaid = RegExp(r'^[⏺●❯✻]|^\s*⎿');
 
 /// Letters a terminal draws as nothing or as a space they are not, or that turn others around: a command with one reads
 /// as another. The computer's reader has the same (`UNSEEN`, cli/src/engines/kit/questionPane.ts).
+///
+/// ⚠️ **Not in what is only said** ([_letsDo]): French, Japanese, Persian and many an emoji are written with them. Words
+/// read as others only by those that turn letters around, [_turned].
 final RegExp _unseen = RegExp(
   r'[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\u2800]',
   unicode: true,
 );
+
+final RegExp _turned = RegExp(r'[\u202a-\u202e\u2066-\u2069]');
 
 /// Lines that may sit under a live dialog's footer without meaning the engine
 /// has moved on: a second footer line, a bare prompt caret, or a rule.
@@ -432,14 +440,15 @@ List<String> questionPaneLines(Terminal terminal) {
   final from = math.max(0, total - scan);
   final out = <String>[];
   for (var i = from; i < total; i++) {
-    out.add(lines[i].toString().trimRight());
+    out.add(lines[i].toString());
   }
   return out;
 }
 
-/// [lines] with the space an engine's own rows may be drawn with, which breaks no line, as a plain one.
+/// [lines] with the space an engine's own rows may be drawn with, which breaks no line, as a plain one, and none at
+/// their ends.
 List<String> plainSpaces(List<String> lines) => [
-  for (final line in lines) line.replaceAll('\u00a0', ' '),
+  for (final line in lines) line.replaceAll('\u00a0', ' ').trimRight(),
 ];
 
 /// How much of the buffer to read back.
@@ -562,7 +571,7 @@ QuestionPaneView? parseQuestionLines(
       .toList(growable: false);
   if (answerable.isEmpty) return null;
 
-  final shown = drawn.sublist(asked.from, start);
+  final dialog = drawn.sublist(asked.from, footer + 1);
   return QuestionPaneView(
     question: asked.text,
     rows: answerable,
@@ -573,10 +582,36 @@ QuestionPaneView? parseQuestionLines(
         asked.whole &&
         inOrder &&
         _areAnswers(lines, rowsAt) &&
-        !drawn.sublist(asked.from, footer + 1).any(_leftOut.hasMatch) &&
-        !((approval || asked.command) && shown.any(_unseen.hasMatch)),
+        !dialog.any(_leftOut.hasMatch) &&
+        !dialog.any(_turned.hasMatch) &&
+        !((approval || asked.command) &&
+            _letsDo(
+              drawn.sublist(asked.from, start),
+              engine,
+            ).any(_unseen.hasMatch)),
     command: asked.command,
   );
+}
+
+/// The rows [over] an approval's answers, but for the agent's own words on it, which let nothing be done: Codex's reason,
+/// a paragraph over the command, and Claude Code's prompt for a page, under its address.
+List<String> _letsDo(List<String> over, QuestionEngine engine) {
+  final codex = engine == QuestionEngine.codex;
+  final from = codex
+      ? over.indexWhere((row) => _codexReason.hasMatch(row.trim()))
+      : over.indexWhere(_claudePrompt.hasMatch);
+  // Not a row of a command that reads as such words.
+  final own = codex
+      ? from > 0 &&
+            over[from - 1].trim().isEmpty &&
+            !over.take(from).any(_codexDollar.hasMatch)
+      : over.take(math.max(from, 0)).any((row) => row.startsWith(' url:'));
+  if (!own) return over;
+  final to = over.indexWhere(
+    codex ? (row) => row.trim().isEmpty : _dashedRule.hasMatch,
+    from,
+  );
+  return [...over.take(from), if (to > 0) ...over.skip(to)];
 }
 
 /// What a dialog says over its answers, which starts on line [from]: see [QuestionPaneView.whole] and
@@ -990,7 +1025,7 @@ QuestionPaneView? _parseElicitation(
         !shown.any(
           (line) =>
               _leftOut.hasMatch(line) ||
-              _unseen.hasMatch(line) ||
+              _turned.hasMatch(line) ||
               line.contains('…'),
         ),
   );
