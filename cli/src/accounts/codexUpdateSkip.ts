@@ -68,8 +68,9 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
   /** A question of a followed agent closed, or it rests: whatever it showed is gone. */
   rests(agentId: string): void
   /** True once that agent's update screen is gone, as a read here, its question's close or its end tells; false when
-   *  [ms] are over first. Pushed, never polled: a message Harness sends it after a restart waits for this (#6109). */
-  gone(agentId: string, ms: number): Promise<boolean>
+   *  [ms] are over first; null when another wait for it began, or [signal] ended it. Pushed, never polled: a message
+   *  Harness sends it after a restart waits for this (#6109). */
+  gone(agentId: string, ms: number, signal?: AbortSignal): Promise<boolean | null>
 } {
   /** Every Codex of Harness's launch heard of, as last told. */
   const rows = new Map<string, RegisteredSession>()
@@ -81,7 +82,7 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
   const keys = new Map<string, number>()
   const failed = new Map<string, number>()
   /** Who waits for each agent's screen to be gone: one wait each, as each is a switch's. */
-  const waits = new Map<string, (gone: boolean) => void>()
+  const waits = new Map<string, (gone: boolean | null) => void>()
   /** A read due later, after a key or a failed read: no other reads it meanwhile, but a question after a failed read. */
   const due = new Map<string, { timer: NodeJS.Timeout; after: 'key' | 'read' }>()
   /** Left at the screen in this launch: read no more until it launches again, or, left unread, until it asks. */
@@ -269,17 +270,21 @@ export function createCodexUpdateSkip({ door, follow, log, launchMs = LAUNCH_REA
       for (const agentId of ids) look(agentId)
     },
     rests: cleared,
-    gone(agentId, ms) {
-      waits.get(agentId)?.(false)
+    gone(agentId, ms, signal) {
+      waits.get(agentId)?.(null)
       return new Promise((resolve) => {
-        const done = (gone: boolean): void => {
+        const done = (gone: boolean | null): void => {
           clearTimeout(timer)
+          signal?.removeEventListener('abort', ended)
+          // Each way here is the agent's wait of now: one replaced has its timer and its signal let go already.
           waits.delete(agentId)
           resolve(gone)
         }
+        const ended = (): void => { done(null) }
         const timer = setTimeout(() => { done(false) }, ms)
         timer.unref?.()
         waits.set(agentId, done)
+        signal?.addEventListener('abort', ended, { once: true })
       })
     },
   }

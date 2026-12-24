@@ -390,11 +390,27 @@ describe('a Codex Harness launched that stops at its update screen goes on by Sk
       expect(await ended).toBe(true)
     })
 
-    it('false when its time is over first, or another wait for it began, and nothing is left', async () => {
+    it('null for one its caller ended, which leaves a wait that took its place waiting', async () => {
+      const t = setup({ a1: [UPDATE] })
+      const over = new AbortController()
+      const first = t.skip.gone('a1', 60_000, over.signal)
+      over.abort()
+      expect(await first).toBe(null)
+      const stale = new AbortController()
+      const older = t.skip.gone('a1', 60_000, stale.signal)
+      const newer = t.skip.gone('a1', 60_000)
+      expect(await older).toBe(null)
+      stale.abort()
+      t.skip.rests('a1')
+      expect(await newer).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it('null for one another wait took over, false when its time is over first, and nothing is left', async () => {
       const t = setup({ a1: [UPDATE] })
       const first = t.skip.gone('a1', 60_000)
       const second = t.skip.gone('a1', 60_000)
-      expect(await first).toBe(false)
+      expect(await first).toBe(null)
       vi.advanceTimersByTime(60_000)
       expect(await second).toBe(false)
       expect(vi.getTimerCount()).toBe(0)

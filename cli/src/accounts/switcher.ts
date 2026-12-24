@@ -72,8 +72,9 @@ export interface SwitchDeps {
   automatic(): Promise<boolean>
   /** The accounts whose login no longer works here changed (#6030): what is offered is to be made again. */
   marked(): void
-  /** True once Codex's update screen of that agent is gone, false when [ms] are over first (codexUpdateSkip.ts `gone`). */
-  screenGone(agentId: string, ms: number): Promise<boolean>
+  /** True once Codex's update screen of that agent is gone, false when [ms] are over first, null when another wait took
+   *  its place or [signal] ended it (codexUpdateSkip.ts `gone`). */
+  screenGone(agentId: string, ms: number, signal?: AbortSignal): Promise<boolean | null>
 }
 
 /** An agent's background commands as they were read. `lines`: each one's command on one short line, null where it can't be
@@ -951,15 +952,28 @@ export function createSwitcher(deps: SwitchDeps): {
    */
   async function sayLater(job: Job, { text, stays }: NonNullable<Job['later']>): Promise<void> {
     const { agentId, engine, inputId, at, by } = job.record
-    const unsure = (): void => { if (!stays && !jobs.has(agentId)) show({ agentId, by }, shown(job, 'moved', { why: 'unsure' })) }
+    // What its row says as this switch ended: once it says another's, from a switch since, this one is over.
+    const mine = states.get(agentId)
+    const still = (): boolean => !jobs.has(agentId) && states.get(agentId) === mine
+    const unsure = (): void => { if (!stays && still()) show({ agentId, by }, shown(job, 'moved', { why: 'unsure' })) }
     const ours = async (): Promise<AgentView | null> => {
       const row = await rowOf(agentId)
-      return row && row.sessionId === job.row.sessionId && !jobs.has(agentId) ? row : null
+      return row && row.sessionId === job.row.sessionId && still() ? row : null
     }
-    if (isUpdate(await door.look(job.row)) && !await deps.screenGone(agentId, Math.max(0, at + LAUNCH_READ_MS - now()))) {
-      log(`[accounts] ${engine} agent not told · update screen`)
-      return unsure()
-    }
+    // Waited for from before the look: a screen that goes while the look answers is told too.
+    const over = new AbortController()
+    const waited = deps.screenGone(agentId, Math.max(0, at + LAUNCH_READ_MS - now()), over.signal)
+    try {
+      if (isUpdate(await door.look(job.row))) {
+        const gone = await waited
+        // Another switch of it waits now: that one says what there is.
+        if (gone === null) return
+        if (!gone) {
+          log(`[accounts] ${engine} agent not told · update screen`)
+          return unsure()
+        }
+      }
+    } finally { over.abort() }
     const there = await ours()
     if (!there) return
     const { state, coming } = await door.look(there)
