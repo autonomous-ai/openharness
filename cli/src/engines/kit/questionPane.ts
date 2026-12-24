@@ -1290,14 +1290,14 @@ const QUESTION_GUTTER_RE = /^ {2}\u2502 /
  * The question of Claude Code's dialog whose first row is at [start], where it wraps: 2.1.357 draws each of its lines
  * behind a `│ ` gutter, from the row under its `Ask` line's blank to the row over row 1 (#6166). The gutter is the
  * frame's by that place: two rows at least (one line has none), every row between them behind it. Its words joined as
- * Claude Code wrapped them, at a space; a row full to the wrap may have broken a word, so the question is cut before that
- * row's last run. Null for any other.
+ * Claude Code wrapped them, at a space; a row full to its wrap, two cells short of the frame (78 of 80, 41 of 43), may
+ * have broken a word, a key too, so the question is cut before that row's last run. Null for any other.
  */
 function gutteredQuestion(lines: string[], start: number): string | null {
   const blank = askBarEnd(lines, start)
   if (blank < 0 || start - blank - 1 < 2 || range(blank + 1, start).some((i) => !QUESTION_GUTTER_RE.test(lines[i]))) return null
   const rule = lines.slice(0, start).findLastIndex((line) => CLAUDE_FRAME_RE.test(line))
-  const wrap = cells(lines[rule].trimEnd()) - 1
+  const wrap = cells(lines[rule].trimEnd()) - 2
   let words = ''
   for (const i of range(blank + 1, start)) {
     words = `${words}${words ? ' ' : ''}${lines[i].trimEnd().replace(QUESTION_GUTTER_RE, '')}`
