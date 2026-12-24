@@ -205,8 +205,8 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         final a = os.shown.where((s) => s.agentId == 'a').toList();
         final b = os.shown.where((s) => s.agentId == 'b').single;
-        expect(a.map((s) => s.body), ['Finished', 'Waiting on you']);
-        expect(b.body, 'Finished');
+        expect(a.map((s) => s.body), ['Done', 'Needs you']);
+        expect(b.body, 'Done');
         expect(os.shown.first.title, 'Fix login');
         expect(a[0].id, a[1].id);
         expect(a[0].id, isNot(b.id));
@@ -365,7 +365,7 @@ void main() {
       await finish(app);
       await Future<void>.delayed(Duration.zero);
       expect(os.shown.single.title, 'Fix login');
-      expect(os.shown.single.body, 'Finished');
+      expect(os.shown.single.body, 'Done');
     });
 
     test(
@@ -437,7 +437,7 @@ void main() {
         final answer = await mac.show(
           id: 'harness-agent:m1/a1',
           title: 'Fix login',
-          body: 'Finished',
+          body: 'Done',
           machineId: 'm1',
           agentId: 'a1',
         );
@@ -446,7 +446,7 @@ void main() {
         expect(calls.single.arguments, {
           'id': 'harness-agent:m1/a1',
           'title': 'Fix login',
-          'body': 'Finished',
+          'body': 'Done',
           'machineId': 'm1',
           'agentId': 'a1',
         });
@@ -746,7 +746,7 @@ void main() {
     }) => n.show(
       id: 'x',
       title: title,
-      body: 'Finished',
+      body: 'Done',
       machineId: 'm1',
       agentId: 'a1',
     );

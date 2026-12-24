@@ -210,7 +210,7 @@ void main() {
     final field = find.byKey(const ValueKey('swarm-search-input'));
     await tester.enterText(field, 'Workspace sync');
     await tester.pump();
-    expect(find.text('Needs your input'), findsOneWidget);
+    expect(find.text('Needs you'), findsOneWidget);
     app.machineStates['m']!.connectionStatus = ConnectionStatus.disconnected;
     app.notifyListeners();
     await tester.pump();
@@ -226,7 +226,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Needs your input'), findsNothing);
+    expect(find.text('Needs you'), findsNothing);
     expect(
       find.textContaining('Keep shared workspaces in sync'),
       findsOneWidget,
@@ -236,7 +236,7 @@ void main() {
     app.dispose();
   });
 
-  testWidgets('a dialog\'s Needs your input box has no empty body (#5479)', (
+  testWidgets('a dialog\'s Needs you box has no empty body (#5479)', (
     tester,
   ) async {
     final app = createApp();
@@ -274,7 +274,7 @@ void main() {
         (widget) => widget is Text && widget.data?.trim() == '',
       ),
     );
-    expect(find.text('Needs your input'), findsOneWidget);
+    expect(find.text('Needs you'), findsOneWidget);
     expect(emptyBody, findsNothing);
     // Its project's preview lists the agent in short, with no empty excerpt.
     await tester.enterText(
@@ -288,7 +288,7 @@ void main() {
     app.dispose();
   });
 
-  testWidgets('a dialog\'s Needs your input box reads its line (#5694)', (
+  testWidgets('a dialog\'s Needs you box reads its line (#5694)', (
     tester,
   ) async {
     final app = createApp();
@@ -320,7 +320,7 @@ void main() {
       'Workspace sync',
     );
     await tester.pump();
-    expect(inPreview(find.text('Needs your input')), findsOneWidget);
+    expect(inPreview(find.text('Needs you')), findsOneWidget);
     expect(inPreview(find.text('Trust this folder?')), findsOneWidget);
     // Its project's preview gives the agent the same words as its excerpt.
     await tester.enterText(

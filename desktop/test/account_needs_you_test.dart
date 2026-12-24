@@ -202,10 +202,7 @@ class _Window {
   }
 
   /// What its entry says under the agent's name, in the list, its tooltip and to a screen reader.
-  Future<String> said(
-    WidgetTester tester, {
-    String state = 'Needs input',
-  }) async {
+  Future<String> said(WidgetTester tester, {String state = 'Needs you'}) async {
     // What the window reads of an agent as a frame comes waits a moment.
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump();
@@ -245,7 +242,7 @@ void main() {
     await w.account(_choice);
     expect(w.inbox, _entry);
     expect(w.alerts, 1);
-    expect(notificationInbox(w.app).single.label, 'Needs input');
+    expect(notificationInbox(w.app).single.label, 'Needs you');
     await w.account(_choice);
     await w.account({..._choice, 'commands': 2});
     await w.account({..._choice, 'show': 'none'});
@@ -645,7 +642,7 @@ void main() {
       expect(await w.said(tester), question);
       w.app.connectionStatusForTest('m', ConnectionStatus.reconnecting);
       // It can't be opened now, and says what it needs all the same.
-      expect(await w.said(tester, state: 'Needs input · Offline'), limit);
+      expect(await w.said(tester, state: 'Needs you · Offline'), limit);
       expect(tester.widget<InkWell>(_Window._row).onTap, isNull);
       w.app.machineStates['m']!
         ..nodeOnline = true
@@ -837,7 +834,7 @@ void main() {
       ('Codex', 'codex', _choice),
       ('Codex with one account', 'codex', alone),
     ]) {
-      test('is no Finished, and the next turn\'s is: $what', () async {
+      test('is no Done, and the next turn\'s is: $what', () async {
         for (final isRead in [false, true]) {
           final w = _Window();
           await w.turnStarted();
@@ -884,7 +881,7 @@ void main() {
       await w.account(_choice);
       expect(w.inbox, _entry);
       expect(w.alerts, 2);
-      // The same limit refuses the next one: no alert of its own takes that Finished away.
+      // The same limit refuses the next one: no alert of its own takes that Done away.
       await w.account(null);
       await w.works('refused again');
       await w.account({..._choice, 'stop': 'stop-2'});

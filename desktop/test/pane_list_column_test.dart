@@ -196,19 +196,19 @@ void main() {
       );
       final asked = paneListStatus(app, p[1], now);
       expect(asked.activity, HarnessActivity.needsInput);
-      expect(asked.state, 'Needs your input');
-      expect(asked.line, 'Needs your input · 2m · Studio');
+      expect(asked.state, 'Needs you');
+      expect(asked.line, 'Needs you · 2m · Studio');
       expect(asked.needsPerson, isTrue);
 
       // Idle: since the agent's last activity.
       expect(paneListStatus(app, p[2], now).line, 'Idle · 3h · Studio');
 
-      // Finished and unread: one state word, as every other state has, and
+      // Done and unread: one state word, as every other state has, and
       // the word the row colours is that one, never its label's two parts.
       app.agentUnread.mark('m', 'a2', AlertKind.done);
       expect(paneListStatus(app, p[2], now).activity, HarnessActivity.done);
-      expect(paneListStatus(app, p[2], now).state, 'Finished');
-      expect(paneListStatus(app, p[2], now).line, 'Finished · 3h · Studio');
+      expect(paneListStatus(app, p[2], now).state, 'Done');
+      expect(paneListStatus(app, p[2], now).line, 'Done · 3h · Studio');
       app.markAgentSeen('m', 'a2');
 
       // Working with no known start: the state and the computer.
@@ -387,7 +387,7 @@ void main() {
         );
       }
       expect(_line(tester, p[0]), 'Working · Studio');
-      expect(_line(tester, p[1]), 'Needs your input · 2m · Studio');
+      expect(_line(tester, p[1]), 'Needs you · 2m · Studio');
       expect(_line(tester, p[2]), 'Idle · 3h · Studio');
 
       // The state word in the activity colour, the rest in metadata ink:
@@ -398,7 +398,7 @@ void main() {
         (' · Studio', ink),
       ]);
       expect(paneListLineInks(tester, p[1]), [
-        ('Needs your input', paneListActivityInk(HarnessActivity.needsInput)),
+        ('Needs you', paneListActivityInk(HarnessActivity.needsInput)),
         (' · 2m · Studio', ink),
       ]);
       expect(paneListLineInks(tester, p[2]), [
@@ -586,7 +586,7 @@ void main() {
       spoken.single,
       isSemantics(
         label: 'Session a1',
-        value: 'Needs your input · 2m · Studio',
+        value: 'Needs you · 2m · Studio',
         isButton: true,
         hasSelectedState: true,
         isSelected: false,

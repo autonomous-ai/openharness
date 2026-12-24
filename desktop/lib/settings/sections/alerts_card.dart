@@ -20,7 +20,7 @@ bool get _touch =>
 ///
 /// One switch per CHANNEL, because people differ about them — a banner is
 /// welcome in a quiet office where a sound is not, and a notification from the
-/// system reaches somebody the window cannot. "Finished" and
+/// system reaches somebody the window cannot. "Done" and
 /// "needs you" are not split the same way: those are two triggers of one thing,
 /// and somebody who wants to know about a stuck agent wants to know about a
 /// finished one.

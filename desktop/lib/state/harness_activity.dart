@@ -7,9 +7,9 @@ import 'swarm.dart';
 /// The TUI's states, ordered by a tab's most urgent member. Activity is
 /// separate from unread results: a new turn always looks busy, not finished.
 enum HarnessActivity {
-  needsInput('?', 'Needs your input'),
+  needsInput('?', 'Needs you'),
   failed('✗', 'Failed'),
-  done('✓', 'Finished · unread'),
+  done('✓', 'Done · unread'),
   working('⠋', 'Working'),
   starting('◌', 'Starting'),
   unknown('◌', 'Status unavailable'),

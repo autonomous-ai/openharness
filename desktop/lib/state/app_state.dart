@@ -14446,7 +14446,7 @@ class AppNotifier extends ChangeNotifier {
     if (agentUnread.kindFor(machineId, agentId) == null) return;
     final readToken = agentUnread.readTokenFor(machineId, agentId);
     agentUnread.clear(machineId, agentId);
-    // Notification Center would otherwise keep saying "Finished" about an agent
+    // Notification Center would otherwise keep saying "Done" about an agent
     // the person has already gone and looked at.
     systemNotifications.withdraw(machineId, agentId);
     agentAlerts.dismiss(

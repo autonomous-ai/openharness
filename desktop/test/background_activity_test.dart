@@ -250,7 +250,7 @@ void main() {
   );
 
   testWidgets(
-    'the preview: Finished until read, then Background while the engine only '
+    'the preview: Done until read, then Background while the engine only '
     'waits, and Working once it works again',
     (tester) async {
       final app = _app();
@@ -259,7 +259,7 @@ void main() {
       app.agentUnread.mark('m', 'a0', AlertKind.done);
       await mount(tester, app);
       await _search(tester, 'Release build');
-      expect(_previewSays('Finished'), findsOneWidget);
+      expect(_previewSays('Done'), findsOneWidget);
       app.markAgentSeen('m', 'a0');
       await tester.pump();
       expect(_previewSays('Background'), findsOneWidget);
@@ -336,7 +336,7 @@ void main() {
   });
 
   testWidgets(
-    'a project\'s preview: Finished and Failed stand over Idle, and reading '
+    'a project\'s preview: Done and Failed stand over Idle, and reading '
     'what finished moves nothing',
     (tester) async {
       final app = _app();

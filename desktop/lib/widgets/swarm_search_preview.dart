@@ -799,7 +799,7 @@ class _AgentPreview extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Needs your input',
+                  HarnessActivity.needsInput.label,
                   style: desktop
                       ? DesktopChrome.text(size: 12, medium: true, color: color)
                       : terminal
@@ -809,8 +809,11 @@ class _AgentPreview extends StatelessWidget {
                           color: color,
                         ),
                 ),
-                if (!terminal) const SizedBox(height: 8),
-                Text(_displayText(waiting.line), style: body),
+                // A wait with no words of its own has the state's for its line: the heading says it already (#6169).
+                if (waiting.line != HarnessActivity.needsInput.label) ...[
+                  if (!terminal) const SizedBox(height: 8),
+                  Text(_displayText(waiting.line), style: body),
+                ],
                 if (waiting.options.isNotEmpty) ...[
                   SizedBox(height: terminal ? cell.height : 12),
                   Text(waiting.options.take(6).join('  ·  '), style: muted),
