@@ -9,7 +9,7 @@ import { PROFILE } from './lib/codexConfig.js'
 import { codexRun, readExec, readRollout, rolloutFault, type Expected, type Fault } from './lib/codexRollout.js'
 import { forbidden } from './lib/codexRules.js'
 import type { Turn } from './lib/parse.js'
-import { BOARD_V3, LOGGER_EVAL, RATE_LIMIT, RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
+import { BOARD_V3, LOGGER_EVAL, PASS3_FIRST, PASS3_LATER, RATE_LIMIT, RATE_LIMIT_COMMANDS } from './testing/unsureScripts.js'
 
 type Line = { timestamp?: string; type: string; payload: Record<string, any> }
 const linesOf = (text: string): Line[] => text.trimEnd().split('\n').map((line) => JSON.parse(line) as Line)
@@ -365,8 +365,10 @@ describe('readRollout', () => {
       expect(unsure([script(RATE_LIMIT), ...RATE_LIMIT_COMMANDS.slice(0, 3).map((cmd, i) => command(`exec-${i + 1}`, cmd))])).toBe(false)
     })
 
-    it('a script that runs a stored text as code stays unsure', () => {
-      expect(unsure([script(LOGGER_EVAL), command('exec-1', 'node --test test/package-logging.test.js')])).toBe(true)
+    // It stores the text it runs before it: read in place, its one command is built with +, so its item tells it.
+    it('a script that runs a text it stored is told as that text, by its items where that builds its command', () => {
+      expect(unsure([script(LOGGER_EVAL), command('exec-1', 'node --test test/package-logging.test.js')])).toBe(false)
+      expect(unsure([script(LOGGER_EVAL)])).toBe(true)
     })
 
     it('a literal call that left no item is sure: it was refused, and its words are known', () => {
@@ -428,6 +430,10 @@ describe('readRollout', () => {
         ['a function built at run time', [call(0, 'await run.constructor(body)()', 'a'), began(1, '1'), said(9, 'a')], true],
         ['a wait beside a command in a const', [call(0, "const cmd = 'npm test'\nlet r = await tools.exec_command({ cmd })\nwhile (r.session_id) r = await tools.write_stdin({ session_id: r.session_id })", 'a'), said(9, 'a')], false],
         ['a patch in a const, which was refused', [call(0, "const patch = '*** Begin Patch\\n+b'\nawait tools.apply_patch(patch)", 'a'), said(9, 'a')], false],
+        // Pass 3 of #6075: a helper the first script stored, run by eval of what load gives there and in each script after.
+        ['a helper a script stored', [call(0, PASS3_FIRST, 'a'), began(1, '1'), said(9, 'a'), call(10, PASS3_LATER, 'b'), began(11, '2'), said(19, 'b')], false],
+        ['a helper a script stored, whose command was refused', [call(0, PASS3_FIRST, 'a'), began(1, '1'), said(9, 'a'), call(10, PASS3_LATER, 'b'), said(19, 'b')], false],
+        ['a helper run before its store had completed', [call(0, PASS3_FIRST, 'a'), call(1, PASS3_LATER, 'b'), began(2, '1'), said(8, 'a'), said(9, 'b')], true],
       ])('%s', (_, added, want) => {
         expect(unsure(added)).toBe(want)
       })
