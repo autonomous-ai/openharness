@@ -186,6 +186,26 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.t.sent).toEqual(['the first ask', 'another', 'the next ask'])
   })
 
+  it('the same text sent again: whoever asked hears its Enter go in, and may still refuse it', async () => {
+    const a = agent(engine), steps: string[] = []
+    let goes = false
+    const typing = { goes: () => goes, at: (step: string) => { steps.push(step) } }
+    a.t.box = 'the first ask'
+    a.t.began = () => { steps.push('sent') }
+    a.left.keep('a1', 'the first ask')
+    expect(await a.write('a1', 'the first ask', undefined, undefined, typing)).toMatchObject({ dispatch: 'not_started' })
+    expect([steps, a.t.keys]).toEqual([[], []])
+    goes = true
+    expect(await a.write('a1', 'the first ask', undefined, undefined, typing)).toEqual(ok)
+    expect(steps).toEqual(['entering', 'sent'])
+    // Another's words sent first are none of its own.
+    a.t.box = 'another'
+    a.left.keep('a1', 'another')
+    steps.length = 0
+    expect(await a.write('a1', 'the next ask', undefined, undefined, typing)).toMatchObject({ reason: LEFT_IN_BOX })
+    expect(steps).toEqual(['sent'])
+  })
+
   it('waits while nothing reads its box, and while the engine folds it past proof', async () => {
     const a = await leave()
     a.t.readable = true
@@ -204,11 +224,11 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
 
   it('given up, typed into a process the agent no longer has: the new one\'s box holds none of it', () => {
     const a = agent(engine), typed = a.t.session
-    a.left.keep('a1', 'the first ask', typed)
+    a.left.keep('a1', 'the first ask', typed.processIdentity)
     expect(a.t.session.wordsInBox?.process.pid).toBe(1)
     a.left.forget('a1')
     a.t.session = { ...typed, wordsInBox: undefined, processIdentity: { pid: 2, startMarker: 'two' } } as RegisteredSession
-    a.left.keep('a1', 'the first ask', typed)
+    a.left.keep('a1', 'the first ask', typed.processIdentity)
     expect([a.left.has('a1'), a.t.session.wordsInBox]).toEqual([false, undefined])
   })
 

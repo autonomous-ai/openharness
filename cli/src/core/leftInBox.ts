@@ -14,6 +14,7 @@ import type { SubmissionReading } from '../engines/facets/submission.js'
 import { fingerprint, LEFT_IN_BOX, LEFT_UNREAD, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd } from '../lib/sessionInput.js'
 import type { SubmissionReader } from '../lib/submissionReader.js'
 import { sameProcessIdentity } from '../lib/terminalRuntime.js'
+import type { ProcessIdentity } from '../lib/terminalTypes.js'
 import type { TerminalControl } from './terminals/control.js'
 import { launchBound } from './engines/sessionBinding.js'
 
@@ -107,10 +108,10 @@ export class LeftInBox {
   }
 
   /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept.
-   *  [typed]: the agent as it was typed into, where it may have a new process since, whose box holds none of it. */
-  keep(agentId: string, text: string, typed?: RegisteredSession): void {
+   *  [typedInto]: the process it was typed into, where the agent may have a new one since, whose box holds none of it. */
+  keep(agentId: string, text: string, typedInto?: ProcessIdentity | null): void {
     const session = this.deps.resolve(agentId)
-    if (session && (!typed || sameProcess(launchBound(typed, session), session)) && !this.entry(agentId)) this.typed(session, text, { entered: true })
+    if (session && (!typedInto || sameProcessIdentity(typedInto, session.processIdentity)) && !this.entry(agentId)) this.typed(session, text, { entered: true })
   }
 
   /** A Stop left a teammate's [texts], queued by the engine or typed and not entered, in the box, joined by a newline as engines

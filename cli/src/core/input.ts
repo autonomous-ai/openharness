@@ -22,7 +22,7 @@ import { ENGINES, isTerminalEngine, type AgentEngine } from '../engines/types.js
 import { engineName } from '../lib/agentNames.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOLD_REFUSAL_TEXT, type MoveGate } from '../lib/hostMove/gate.js'
-import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps, type Typing } from '../lib/sessionInput.js'
+import { ANSWER_WITHIN_MS, behindLeft, BOX_NOT_EMPTY, entersOf, GONE, LEFT_IN_BOX, LEFT_UNREADABLE, NOT_CONFIRMED, OPENCLAW_NOT_READY, QUEUE_FULL, SessionInputController, STOPPED_FIRST, type MessageOutcome, type MessageReceipt, type SessionInputDelivery, type SessionInputDeps, type Typing } from '../lib/sessionInput.js'
 import { isMessageHold, messageHoldText, messageStillWaitsText, messageWithheldText, passingHold } from '../lib/messageHolds.js'
 import { pasteComesAsKeys, pasteOnScreen } from '../lib/pasteOnScreen.js'
 import type { ScreenReader } from '../lib/screenReader.js'
@@ -137,10 +137,10 @@ export function messageWriter({ readScreen, submission, resolve, terminal: { cap
     // Nor do words a Stop just put back in the box go for a message it stops.
     if (stopped()) return terminalActionNotStarted(STOPPED_FIRST)
     // Words an earlier message left in the box go first. Its Enter just pressed, this one is asked for again, so that the box
-    // is read empty before it is typed into; the same text sent again was sent by that Enter.
+    // is read empty before it is typed into; the same text sent again was sent by that Enter: until then nothing of it went in.
     if (left?.has(session.agentId)) {
       const again = left.again(session.agentId, text)
-      const before = await left.look(session.agentId)
+      const before = await left.look(session.agentId, again && typing ? entersOf(typing) : undefined)
       // Not read at this look, the screen holds it as one not read below does: a delivery and the Device's wait for it.
       if (before.end === 'waits') return terminalActionNotStarted((before.reason === 'screen_unreadable' && hold?.(session, null, null)) || before.reason)
       if (before.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
@@ -378,7 +378,7 @@ export function sessionInputDeps(
     left: {
       look: (agentId, enters) => deviceInput().legacyWrite(agentId, () => left.look(agentId, enters)),
       has: (agentId) => left.has(agentId),
-      keep: (agentId, text, typed) => left.keep(agentId, text, typed),
+      keep: (agentId, text, typedInto) => left.keep(agentId, text, typedInto),
       stop: (agentId) => left.stop(agentId),
       back: (session, texts, unsent) => left.back(session, texts, unsent),
       holds: (agentId, texts) => deviceInput().legacyWrite(agentId, () => left.holds(agentId, texts)),

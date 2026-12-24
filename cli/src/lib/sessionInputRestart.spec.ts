@@ -931,6 +931,37 @@ describe('what is being pasted when Harness stops', () => {
     expect([receipts, t.errors]).toEqual([[answer], answer.slice(1)])
   })
 
+  // The registry changes a row's process in place (`updateProcessIdentity`), so the row alone can't say which it was typed into.
+  it('kept by the process it was typed into: the one there as its paste began, not as it was sent or as the stop answers', async () => {
+    const process = (pid: number) => ({ pid, executable: 'codex', startMarker: `${pid}` }), keep = vi.fn()
+    const row = { agentId: 'a1', sessionId: 'a1', engine: 'codex', runtimes: [], processIdentity: process(1) } as unknown as RegisteredSession
+    let begins!: () => void
+    const t = setup('codex', { getSession: () => row, inject: (_id, _text, _delivery, typing) => { begins = () => typing!.at('pasting'); return never() } })
+    Object.assign((t.controller as unknown as { deps: SessionInputDeps }).deps.left!, { keep })
+    t.send('go on')
+    await pass(0)
+    row.processIdentity = process(2)
+    begins()
+    row.processIdentity = process(3)
+    await late(t)
+    expect(keep).toHaveBeenCalledExactlyOnceWith('a1', 'go on', process(2))
+  })
+
+  it.each([
+    ['a person\'s', undefined, 'agent_gone'], ['the dial\'s', 'dial:1', 'unknown'], ['a teammate\'s', 'team:1', 'unknown'],
+  ])('%s, not begun as its agent is closed: told so once, and never pasted into the id\'s next process', async (_whose, id, told) => {
+    const { t, pasted, goes } = notBegun(), receipts: unknown[][] = []
+    t.controller.submit('a1', 'go on', id, id ? undefined : (...said: unknown[]) => { receipts.push(said) })
+    await pass(0)
+    t.controller.forget('a1')
+    goes()
+    await pass(60_000)
+    expect(pasted).toEqual([])
+    expect(id ? t.ends() : receipts).toEqual([id ? { deliveryId: id, state: told, reason: 'agent_gone' } : [told, 'This harness is no longer available.']])
+    await late(t)
+    expect([receipts.length, t.ends().length]).toEqual(id ? [0, 1] : [1, 0])
+  })
+
   it('for an agent closed meanwhile, over before the stop: answered then, and not again', async () => {
     const t = setup(), paste = pasting(t), receipts = t.send('go on')
     await pass(0)

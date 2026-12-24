@@ -11,7 +11,7 @@ import type { ScreenReading } from '../engines/facets/screen.js'
 import { errorKind, sid } from './log.js'
 import { isMessageHold, messageBehindText, messageChangedText, messageHoldText, messageStillWaitsText, messageUnreadableText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
 import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
-import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalEnterWithheld, type SubmitStep, type TerminalActionResult } from './terminalTypes.js'
+import { enterWithheldReason, TERMINAL_LEASE_REFUSED, terminalActionNotStarted, terminalEnterWithheld, type ProcessIdentity, type SubmitStep, type TerminalActionResult } from './terminalTypes.js'
 
 const MAX_QUEUE_ITEMS = 8
 const MAX_QUEUE_BYTES = 24 * 1024
@@ -260,7 +260,9 @@ interface UnderWay {
   going: () => boolean
   /** How far its last try at the pane got. */
   step: SubmitStep
-  /** A stop answered it by that step: it goes no further. */
+  /** The agent's process as its paste began: the registry changes a row in place. */
+  typedInto?: ProcessIdentity | null
+  /** It was answered by that step, by a stop or as its agent closed: it goes no further. */
   over?: true
   /** Its last try at the pane, still running or ended: its paste, or a look that may press the Enter held back
    *  ([finishTyped]). None yet, or one that typed nothing: the message only waits. Null: it left the box, unseen how.
@@ -305,8 +307,8 @@ interface InputState {
   turnOpen: boolean
   awaitingFingerprint: string | null
   awaitingContent: string | null
-  /** The agent it was typed into, once a stop answers it: that may be closed since, its id a new process's. */
-  awaitingIn?: RegisteredSession
+  /** The process it was typed into, once a stop answers it: its agent may be closed since, the id a new process's. */
+  awaitingIn?: ProcessIdentity | null
   /** The messages typed since a turn last started or ended, each once another was typed behind it or it was taken with its
    *  turn not seen: a turn that starts with the text of one took the later ones as follow-ups ([onTurnStarted]). Let go when a
    *  turn starts or ends, when the person stops the agent, and minutes after the last message ([pasted]): `/cost` starts none. */
@@ -418,7 +420,7 @@ export interface SessionInputDeps {
   left?: {
     look: (agentId: string, enters?: () => boolean) => Promise<LeftEnd>
     has: (agentId: string) => boolean
-    keep: (agentId: string, text: string, typed?: RegisteredSession) => void
+    keep: (agentId: string, text: string, typedInto?: ProcessIdentity | null) => void
     stop: (agentId: string) => void
     back: (session: RegisteredSession, texts: readonly string[], unsent?: string) => void
     holds: (agentId: string, texts: readonly string[]) => Promise<readonly string[] | null>
@@ -506,9 +508,13 @@ export function leftUnreadable(delivery: boolean | TerminalActionResult): boolea
     && delivery.reason === LEFT_UNREADABLE
 }
 
-/** What a message being [writing] is told by its pane, and asks it. */
-function typingOf(writing: UnderWay): Typing {
-  return { goes: () => !writing.over, at: (step) => { writing.step = step } }
+/** For a look at the box that may press a message's own Enter (core/leftInBox.ts `look`): whether it may, and that it does. */
+export function entersOf({ goes, at }: Typing): () => boolean {
+  return () => {
+    if (!goes()) return false
+    at('entering')
+    return true
+  }
 }
 
 /** A message whose try at the pane has not ended when a stop answers it, or failed: it goes no further, and ended as its last step
@@ -879,13 +885,9 @@ export class SessionInputController {
       () => {
         looking?.()
         // A stop meanwhile is told how it ended, as of a paste, or how far it got: asked for its Enter, the look presses it at once.
-        const writing = state.underWay!, typing = typingOf(writing)
+        const writing = state.underWay!
         writing.step = 'pasted'
-        const look = left.look(session.agentId, () => {
-          if (!typing.goes()) return false
-          typing.at('entering')
-          return true
-        })
+        const look = left.look(session.agentId, entersOf(this.typingOf(writing)))
         writing.paste = look.then((answer) => answer.end === 'sent' ? answer.result : answer.end === 'gone' ? null : delivery, () => undefined)
         return look
       },
@@ -1953,7 +1955,11 @@ export class SessionInputController {
       }
       state.held = []
       state.cancelled = true
-      if (state.underWay) this.forgotten.set(state, sessionId)
+      if (state.underWay) {
+        this.forgotten.set(state, sessionId)
+        // Not pasted yet, it never is: its sender hears that the agent is gone, and the id may be a new process's by then.
+        if (state.underWay.step === 'waiting') state.underWay.over = true
+      }
     }
     this.states.delete(sessionId)
     state?.wake?.()
@@ -2020,7 +2026,7 @@ export class SessionInputController {
         const stopped = !going() || state.attempt?.stopped === true
         if (result === null) this.deps.left?.stop(session.agentId)
         // Cut short with its words in the box, nobody has kept them yet: whatever its sender is told.
-        else if (ended === undefined && enterWithheldReason(result)) this.deps.left?.keep(session.agentId, content, session)
+        else if (ended === undefined && enterWithheldReason(result)) this.deps.left?.keep(session.agentId, content, underWay.typedInto)
         if (result !== null && wasTyped(result) && stopped && !team) {
           this.delivery(sessionId, deliveryId, 'unknown', 'cancelled_after_paste')
           receipt?.('cancelled')
@@ -2043,7 +2049,7 @@ export class SessionInputController {
           state.deliveryId = deliveryId
           state.awaitingFingerprint = fingerprint(content)
           state.awaitingContent = content
-          state.awaitingIn = session
+          state.awaitingIn = underWay.typedInto
           state.awaitingReceipt = receipt
           state.awaitingPersons = personsOwn(underWay)
           state.ambiguousDispatch = result === null || (typeof result !== 'boolean' && result.state !== 'succeeded')
@@ -2097,6 +2103,14 @@ export class SessionInputController {
     if (cursorComposerEchoes(capture, state.lastPrompt ?? '')) await this.key(session.agentId, 'C-u')
   }
 
+  /** What the pane asks of the message being [writing], and tells it. */
+  private typingOf(writing: UnderWay): Typing {
+    return { goes: () => !writing.over, at: (step) => {
+      writing.step = step
+      if (step === 'pasting') writing.typedInto = this.controlSession(writing.session.agentId)?.processIdentity
+    } }
+  }
+
   /** Preserve the established injection path for every caller that opts out of receipts. */
   private async injectLegacy(sessionId: string, session: RegisteredSession, content: string, receipt?: MessageReceipt, firstPaste?: number): Promise<void> {
     const state = this.state(sessionId), writing = state.underWay!, { going } = writing
@@ -2139,7 +2153,7 @@ export class SessionInputController {
       }
     }
     if (!current()) { gone(); return }
-    const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return going() ? this.deps.inject(session.agentId, content, undefined, typingOf(writing)) : stoppedFirst() },
+    const written = await this.injectWhenLeased(state, () => { state.observedStart = undefined; return going() ? this.deps.inject(session.agentId, content, undefined, this.typingOf(writing)) : stoppedFirst() },
       current, () => this.deps.moveGate?.refused(session.agentId) === true, firstPaste, false,
       (open) => {
         receipt?.waits?.(messageBehindText(session.engine, open))
@@ -2247,7 +2261,7 @@ export class SessionInputController {
         throw error
       })
     }
-    const writing = state.underWay!, { going } = writing, typing = typingOf(writing)
+    const writing = state.underWay!, { going } = writing, typing = this.typingOf(writing)
     state.deliveryId = deliveryId
     state.deliveryFingerprint = undefined
     state.dispatching = true
