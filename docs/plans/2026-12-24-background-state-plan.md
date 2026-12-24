@@ -313,11 +313,14 @@ make the reader use `background` instead of `backgroundCommands`, see it fail, p
   860 ms of the daemon's CPU for all 50, a look 10 ms at the median and 34 ms at most, and 49 ms at most with 8 at once.
 
 **What it does.** Of the live agents of the three engines it follows the first 256, by one turn watch for each 128.
-- An agent it did not know is looked at if one `agents_list` says it is idle. At work, its old count is cleared.
+- An agent it did not know is looked at if one `agents_list` says it is idle. At work, its old count is cleared; an
+  Antigravity's stays until a look 2 s later.
 - **A look.** Claude Code: `claudeCommandsIn` over one table for all that are due (Windows: `inspect`). Codex, Antigravity:
   `inspect`, all of a pass over one line.
 - **An answer** with `count` over 0 is published, with its `waits`, and the next look is due in a minute. `count` 0 publishes
-  `{}` and ends the looks, but for a working Antigravity's (question 2), the first of which comes with the start's.
+  `{}` and ends the looks, but for a working Antigravity's (question 2).
+- **A turn that starts** clears what is shown of a Claude Code or a Codex. An Antigravity keeps it and is looked at 2 s later,
+  then each minute: its start is told 5 s in, when a look may have seen it wait already.
 - **No field** with `working` or `needs_input` publishes `{}` now; with anything else, or an error, what is shown stays.
   Either way one more look follows a minute later, and if that has no field either, `{}` and no more looks.
 - One timer, set for the next due look; none when none is due.

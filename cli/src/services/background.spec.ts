@@ -177,13 +177,14 @@ describe('what an agent still runs, after its turn', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('clears as a turn starts, and looks no more until its end', async () => {
-    await resting(agent('a'), idle(1))
+  it.each(['codex', 'claude'])('clears as a turn of %s starts, and looks no more until its end', async (engine) => {
+    table = running({ a: 1 })
+    await resting(agent('a', engine), idle(1))
     works('a')
     expect(said('a')).toEqual([shown(1), {}])
     expect(vi.getTimerCount()).toBe(0)
     await after(10 * LOOK_EVERY_MS)
-    expect(asked).toEqual([])
+    expect([asked, tables]).toEqual([[], 0])
     ends('a')
     await after(LOOK_AFTER_MS)
     expect(said('a')).toEqual([shown(1), {}, shown(1)])
@@ -544,15 +545,42 @@ describe('each engine', () => {
     expect(said('agy')).toEqual([{}])
   })
 
-  it('an Antigravity whose turn starts is cleared then, and first looked at a minute later', async () => {
-    await resting(agent('a', 'agy'), idle(1))
+  it('an Antigravity seen to wait before its turn\'s first beat keeps the word then: looked at 2 s later, and each minute', async () => {
+    const waits = { background: { count: 1, waits: true } }
+    await resting(agent('a', 'agy'), { activity: 'working', ...waits })
     works('a')
-    expect(said('a')).toEqual([shown(1), {}])
-    screens.set('a', { activity: 'working', background: { count: 1, waits: true } })
-    await after(LOOK_EVERY_MS - 1)
+    expect(said('a')).toEqual([waits])
+    await after(LOOK_AFTER_MS - 1)
     expect(asked).toEqual([])
     await after(1)
-    expect(said('a')).toEqual([shown(1), {}, { background: { count: 1, waits: true } }])
+    expect(asked).toEqual(['look a'])
+    await after(LOOK_EVERY_MS - 1)
+    expect(asked).toEqual(['look a'])
+    await after(1)
+    expect([asked, said('a')]).toEqual([['look a', 'look a'], [waits]])
+  })
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ['cleared', { activity: 'working' }, {}],
+    ['updated', { activity: 'working', background: { count: 2, waits: true } }, { background: { count: 2, waits: true } }],
+  ])('what an Antigravity\'s last turn left is %s by the look 2 s after its next one is told', async (_how, screen, then) => {
+    await resting(agent('a', 'agy'), idle(1))
+    screens.set('a', screen)
+    works('a')
+    await after(LOOK_AFTER_MS - 1)
+    expect([asked, said('a')]).toEqual([[], [shown(1)]])
+    await after(1)
+    expect([asked, said('a')]).toEqual([['look a'], [shown(1), then]])
+  })
+
+  it('and where that look fails it stays, with no `waits`, until the one a minute later', async () => {
+    await resting(agent('a', 'agy'), idle(1))
+    screens.set('a', new AgentClientError('TIMEOUT', 'not in time'))
+    works('a')
+    await after(LOOK_AFTER_MS)
+    expect([asked, said('a')]).toEqual([['look a'], [shown(1)]])
+    await after(LOOK_EVERY_MS)
+    expect([asked, said('a')]).toEqual([['look a', 'look a'], [shown(1), {}]])
   })
 
   it('a waiting Antigravity that is told working again keeps its count: it is no new turn', async () => {
