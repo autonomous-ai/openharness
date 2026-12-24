@@ -586,10 +586,14 @@ void main() {
         });
       }
 
-      test('the same words in a sentence of the person stay', () async {
-        const asked = 'why do I see [Request interrupted by user]?';
-        final chat = await opened([said(asked)]);
-        expect(texts(chat), [asked]);
+      test("the person's own words stay as they are", () async {
+        const asked = [
+          'why do I see [Request interrupted by user]?',
+          'where does <pasted_content> come from, and </pasted_content>?',
+          'one\n\n\n\ntwo',
+        ];
+        final chat = await opened([for (final one in asked) said(one)]);
+        expect(texts(chat), asked);
       });
 
       test('a pasted message has no marks', () async {
@@ -604,11 +608,13 @@ void main() {
           said(paste),
           said('Look:\n\n$paste\n\nand go'),
           said('see <pasted_content id="2"> this </pasted_content id="2"> now'),
+          said(paste.replaceFirst('Fix it', 'one\n\n\n\ntwo')),
         ]);
         expect(texts(saved), [
           'Fix it',
           'Look:\n\nFix it\n\nand go',
           'see this now',
+          'one\n\n\n\ntwo',
         ]);
       });
     });
