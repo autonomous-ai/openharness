@@ -107,6 +107,9 @@ export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
   // Claude Code's own view scrolled up over its permission or question (#6144).
   | 'scrolled'
+  // A question cut at its top by a short pane, its words known to nobody (#6154). No screen reads as it: the watcher
+  // tells it (lib/questionController.ts).
+  | 'cut'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
   // Codex's safety stops (#5653).
