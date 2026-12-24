@@ -17502,6 +17502,18 @@ describe('a question before the dial greets (#6157)', () => {
     } finally { await session.stop() }
   })
 
+  // The core asks every open question again as the devices start: a line each would say the same thing many times.
+  it('the log says it once a link, however many questions wait', async () => {
+    const lines: string[] = []
+    const { session } = await connect(makeHost({ log: (line) => { lines.push(line) } }))
+    try {
+      await session.question('h1', 'req-1', QUESTIONS)
+      await session.question('h2', 'req-2', QUESTIONS)
+      await session.question('h1', 'req-3', QUESTIONS)
+      expect(lines.filter((line) => line === 'cable: question · held for the greeting')).toHaveLength(1)
+    } finally { await session.stop() }
+  })
+
   it('a drawer replaced before the greeting gives no question', async () => {
     const { session, port } = await connect()
     try {
