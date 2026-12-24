@@ -2280,8 +2280,9 @@ export class QuestionWatcher {
       const held = this.lastId.get(sessionId)
       if (scrolledOver(held)) return
       if (held === undefined && !this.told.has(sessionId) && !first) return
-    // In the turn before's dialog's place, so that one left, as another question there says it (#6172).
-    } else this.preTurn.delete(sessionId)
+    // In the turn before's dialog's place, so that one left, as another question there says it (#6172). A question cut at
+    // its top (#6154) may be that one still.
+    } else if (dialog !== 'cut') this.preTurn.delete(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
     const fingerprint = `${DIALOG_SHOWN}${dialog}`
