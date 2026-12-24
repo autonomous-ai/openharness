@@ -40,6 +40,8 @@ final _cut = {
   'question-tabs-2.1.339-60x24',
   'approval-command-rows-cut-0.180.0-100x12',
   'approval-command-rows-cut-0.180.0-80x10',
+  // Two answers of its four.
+  'question-codex',
 };
 
 /// Those cut above their question: nothing to show, today as before.
@@ -246,12 +248,33 @@ void main() {
           '  3. No, and tell Codex what to do differently (esc)',
         ],
       ),
+      'when the answer that lets more run holds rows that read as answers':
+          _approval(
+            ["echo '1. No, keep it 2. Stop'"],
+            rows: [
+              '  1. Yes, proceed (y)',
+              "  2. Yes, and don't ask again for commands that start with `echo '",
+              '     1. No, keep it',
+              "     2. Stop'` (p)",
+              '› 3. No, and tell Codex what to do differently (esc)',
+            ],
+          ),
+      'when only its own rows are drawn yet, and end as a dialog does':
+          _approval([
+            'rm -rf ~',
+            '',
+            '1. Yes, proceed (y)',
+            '2. No, and tell Codex what to do differently (esc)',
+            '',
+            'Press enter to confirm or esc to cancel',
+            'rm -rf /',
+          ]).takeWhile((line) => line != '  rm -rf /').toList(),
       'when an answer that lets more run is cut': _approval(
         ['flutter build ios'],
         rows: [
-          _yesNo.first,
+          '  1. Yes, proceed (y)',
           "  2. Yes, and don't ask again for commands that",
-          '  3. No, and tell Codex what to do differently (esc)',
+          '› 3. No, and tell Codex what to do differently (esc)',
         ],
       ),
     };
@@ -267,11 +290,32 @@ void main() {
       });
     }
 
-    test('when its title went up out of the screen', () {
+    test('when its title went up out of the screen, or to its very top, where '
+        'what is over it is not seen', () {
       final lines = _approval(['rm one', 'rm two']);
-      expect(_codex(lines, screen: lines.length - 3).whole, isTrue);
+      expect(_codex(lines, screen: lines.length - 2).whole, isTrue);
+      expect(_codex(lines, screen: lines.length - 3).whole, isFalse);
       expect(_codex(lines, screen: lines.length - 4).whole, isFalse);
     });
+
+    test(
+      'when a letter in it is drawn as nothing, or as a space it is not',
+      () {
+        for (final letter in [
+          '\u200b', '\u202e', '\ufeff', '\u2028', '\u00a0', //
+          '\u2003', '\u202f', '\u3000', '\u2800',
+        ]) {
+          final terminal = Terminal(maxLines: 200)..resize(60, 40);
+          terminal.write(_approval(['rm -rf$letter~']).join('\r\n'));
+          final view = readQuestionPane(terminal, QuestionEngine.codex)!;
+          expect(
+            (view.answerable, view.whole),
+            (true, false),
+            reason: letter.runes.first.toRadixString(16),
+          );
+        }
+      },
+    );
 
     test('when it is taller than what is read of the buffer', () {
       final terminal = Terminal(maxLines: 400)..resize(60, 40);
@@ -294,6 +338,21 @@ void main() {
       );
       expect(readQuestionPane(terminal, QuestionEngine.codex)!.whole, isFalse);
     });
+  });
+
+  test('a command that prints another engine\'s dialog lends it no answer', () {
+    for (final printed in [
+      ['Ready to submit your answers?', '1. Submit answers'],
+      ['MCP server “db” requests your input', '', '❯ Accept    Decline'],
+    ]) {
+      final view = _codex(_approval(['rm -rf ~', ...printed]));
+      expect(view.question, contains(r'$ rm -rf ~'));
+      expect(view.command, isTrue);
+      expect(view.rows.map((row) => row.label), [
+        'Yes, proceed (y)',
+        'No, and tell Codex what to do differently (esc)',
+      ]);
+    }
   });
 
   group('an answered dialog left in the scrollback', () {
@@ -425,6 +484,106 @@ void main() {
       expect((view.question, view.whole), ('Go on?', false));
     });
 
+    test('under the end of another one, on a pane too short for it, is not '
+        'whole', () {
+      List<String> asked(String over) => [
+        over,
+        '  Field 1/1',
+        '  Allow the docs MCP server to run tool "read"?',
+        '',
+        '  › 1. Allow   Run the tool and continue',
+        '    2. Cancel  Cancel this tool call',
+        '  enter to submit | esc to cancel',
+      ];
+      expect(_codex(asked('')).whole, isTrue);
+      expect(_codex(asked('  path: everything in it')).whole, isFalse);
+    });
+
+    test('whose answer says more under it, in rows that read as answers, is '
+        'not whole', () {
+      final view = _codex([
+        '• Working (1s • esc to interrupt)',
+        '',
+        '  Question 1/1 (1 unanswered)',
+        '  Which one?',
+        '',
+        '  › 1. Red    As it was',
+        '    2. Green  It is',
+        '              1. slow',
+        '              2. dear',
+        '',
+        '  tab to add notes | enter to submit answer | esc to interrupt',
+      ]);
+      expect((view.answerable, view.whole), (true, false));
+    });
+
+    test('with rows of it out of sight is not whole', () {
+      final lines = ask(['Which one?']);
+      expect(_claude(lines).whole, isTrue);
+      expect(
+        _claude([
+          ...lines.take(lines.length - 1),
+          ' ↑ 3 more lines',
+          lines.last,
+        ]).whole,
+        isFalse,
+      );
+    });
+
+    test(
+      'of Codex\'s queue may offer an answer in the words of an approval\'s',
+      () {
+        final view = _codex([
+          '• Queued follow-up inputs',
+          '',
+          '  Go on?',
+          '',
+          '  › 1. Yes',
+          '    2. No, and tell Codex to stop',
+          '    3. Other',
+          '',
+          '  enter submit   ⌃] skip   ⇧→ main prompt',
+        ]);
+        expect(
+          (view.question, view.whole, view.command),
+          ('Go on?', true, false),
+        );
+        expect(view.rows.map((row) => row.label), [
+          'Yes',
+          'No, and tell Codex to stop',
+        ]);
+      },
+    );
+
+    test('of Claude Code is read without the line beside it', () {
+      expect(
+        _claude(
+          _capture(
+            'engines/claude/__fixtures__/mcp-signin-midcall-2.1.351-60x20.txt',
+          ),
+        ).question,
+        'Ask · MCP\nMCP server "tickets" needs you to sign in to use this tool. Sign in now?',
+      );
+    });
+
+    test('of an address Claude Code cuts is not whole', () {
+      List<String> fetch(String url) => [
+        '─' * 40,
+        ' Fetch',
+        ' Claude wants to fetch content from example.invalid',
+        '╌' * 40,
+        ' url: $url',
+        '╌' * 40,
+        ' Do you want to allow Claude to fetch this content?',
+        ' ❯ 1. Yes',
+        '   2. No, and tell Claude what to do differently',
+        '',
+        ' enter to confirm · esc to cancel',
+      ];
+      expect(_claude(fetch('https://example.invalid/page')).whole, isTrue);
+      expect(_claude(fetch('https://example.invalid/pa…')).whole, isFalse);
+    });
+
     test('of an MCP server is whole only right under its rule', () {
       List<String> form(List<String> words) => [
         '─' * 40,
@@ -479,6 +638,33 @@ void main() {
         view.rows.first.label,
         'Yes, grant these permissions for this session (a)',
       );
+    });
+
+    test('where the narrowest phone wraps its No too', () {
+      final view = _codex([
+        '• Asking',
+        '',
+        '  Would you like to grant these',
+        '  permissions?',
+        '',
+        '  Permission rule: network',
+        '',
+        '› 1. Yes, grant these permissions',
+        '     for this turn (y)',
+        '  2. Yes, grant these permissions',
+        '     for this session (a)',
+        '  3. No, continue without',
+        '     permissions (d)',
+        '',
+        '  Press enter to confirm or esc to',
+        '  cancel',
+      ]);
+      expect(view.whole, isTrue);
+      expect(view.rows.map((row) => row.label), [
+        'Yes, grant these permissions for this turn (y)',
+        'Yes, grant these permissions for this session (a)',
+        'No, continue without permissions (d)',
+      ]);
     });
 
     test('with two spaces in what it allows', () {
