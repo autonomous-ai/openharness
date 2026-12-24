@@ -25,6 +25,10 @@ const _pastWatchdog = Duration(seconds: 13);
 
 final _stop = find.byTooltip('Stop');
 final _timed = find.textContaining(RegExp(r'^Working… \d+s$'));
+final _toolRuns = find.descendant(
+  of: find.byType(ChatTranscriptView),
+  matching: find.byType(CircularProgressIndicator),
+);
 final _worked = find.textContaining(RegExp('^(Worked for|Stopped after) '));
 
 /// Agent `a`'s chat on its own page, and the frames its computer sends as cli/src/core/turns sends them.
@@ -373,7 +377,6 @@ void main() {
       phone.works(timed: false);
 
       await phone.reads('idle');
-      await tester.pump(_pastWatchdog);
       phone.rests();
       expect(_worked, findsNothing);
       await phone.close();
@@ -439,9 +442,18 @@ void main() {
       await phone.open();
       await phone.starts();
       await phone.beats();
+      await phone.hear('tool_start', {
+        'id': 't',
+        'tool': 'Bash',
+        'input': 'make',
+      });
+      expect(_toolRuns, findsOneWidget);
+      var ended = 0;
+      phone.app.onTurnEnded = (_) => ended++;
       // Such a cancel tells every window the activity alone (cli/src/core/turns/cancel.ts).
       await phone.reads('idle');
-      await tester.pump(_pastWatchdog);
+      expect(_toolRuns, findsNothing);
+      expect(ended, 0, reason: 'no turn is announced as finished');
       phone.rests();
       expect(_worked, findsNothing);
 
@@ -455,6 +467,72 @@ void main() {
       await phone.close();
     },
   );
+
+  testWidgets("idle said after a turn's end redraws nothing", (tester) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    await phone.starts();
+    await phone.hear('tool_start', {'id': 't', 'tool': 'Bash'});
+    await phone.ends();
+    var redraws = 0;
+    phone.app.addListener(() => redraws++);
+    phone.app.chatConversations
+        .open('m', 'a', 'session-a')
+        .addListener(() => redraws++);
+
+    await phone.reads('idle');
+    expect(redraws, 0);
+    phone.rests();
+    expect(_worked, findsOneWidget);
+    await phone.close();
+  });
+
+  // Esc twice within a second opens Claude Code's rewind, and the chat shows nothing of it.
+  testWidgets(
+    'Stop again within a second, there or in the sheet, sends no second Esc',
+    (tester) async {
+      final phone = _Phone(tester);
+      await phone.open();
+      await phone.starts();
+      await tester.tap(_stop);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(_stop);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(phone.keys, ['\x1b']);
+      await tester.tap(find.byKey(const ValueKey('terminal-title')));
+      await frames(tester);
+      await tester.tap(find.text('Interrupt'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(phone.keys, ['\x1b']);
+
+      await frames(tester);
+      await tester.tap(_stop);
+      await tester.pump();
+      expect(phone.keys, ['\x1b', '\x1b']);
+      await phone.close();
+    },
+  );
+
+  testWidgets('Stop again while the terminal is taken back sends one Esc', (
+    tester,
+  ) async {
+    final phone = _Phone(tester);
+    await phone.open();
+    await phone.starts();
+    phone._session.status = TerminalSessionStatus.takenOver;
+    await tester.tap(_stop);
+    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.tap(_stop);
+    await tester.pump(const Duration(milliseconds: 1500));
+    expect(phone.keys, isEmpty);
+
+    await goLive(phone._session);
+    phone._session.status = TerminalSessionStatus.controlling;
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(phone.keys, ['\x1b']);
+    await phone.close();
+  });
 
   testWidgets('an agent with no session yet', (tester) async {
     final phone = _Phone(tester, sessionId: null);

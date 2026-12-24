@@ -199,6 +199,8 @@ void main() {
         ('text_delta', {'content': 'Built.'}),
         ('tool_start', {'id': 'b', 'tool': 'Read', 'input': 'b'}),
         ('turn_ended', <String, dynamic>{}),
+        // Idle: what a cancel through Harness says in place of the turn's end.
+        ('agent_activity', <String, dynamic>{}),
         ('turn_started', <String, dynamic>{}),
         ('user_message', {'content': 'And now?'}),
       ]) {
@@ -320,6 +322,16 @@ void main() {
         expect(tools(chat), {'a': 'runs'});
 
         hear(chat, [_event('turn_ended', {})]);
+        expect(tools(chat), {'a': 'over'});
+      });
+
+      test('read as its turn is cancelled, is over', () async {
+        final read = Completer<ChatHistoryPage>();
+        final chat = ChatConversation(read: (_) => read.future);
+        final opening = chat.open();
+        hear(chat, [start('a'), _event('agent_activity', {})]);
+        read.complete(_page([start('a')]));
+        await opening;
         expect(tools(chat), {'a': 'over'});
       });
     });

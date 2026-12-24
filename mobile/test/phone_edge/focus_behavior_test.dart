@@ -620,15 +620,24 @@ void main() {
       await focus.close();
     });
 
-    testWidgets('Interrupt pressed twice on a terminal the phone holds sends '
-        'esc twice, as before', (tester) async {
+    testWidgets('Interrupt again on a terminal the phone holds sends a second '
+        'esc only a second after the first', (tester) async {
       final focus = await openMenu(tester, working: true);
+      var now = DateTime(2026);
+      focus.app.syncClock = () => now;
+      Future<void> interruptAfter(Duration wait) async {
+        now = now.add(wait);
+        await tester.tap(find.byKey(const ValueKey('terminal-title')));
+        await frames(tester);
+        await tester.tap(find.text('Interrupt'));
+        await frames(tester);
+      }
+
       await tester.tap(find.text('Interrupt'));
       await frames(tester);
-      await tester.tap(find.byKey(const ValueKey('terminal-title')));
-      await frames(tester);
-      await tester.tap(find.text('Interrupt'));
-      await frames(tester);
+      await interruptAfter(const Duration(milliseconds: 900));
+      expect(focus.typed.where((key) => key == '\x1b'), hasLength(1));
+      await interruptAfter(const Duration(milliseconds: 100));
       expect(focus.typed.where((key) => key == '\x1b'), hasLength(2));
       await focus.close();
     });
